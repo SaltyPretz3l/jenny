@@ -1,7 +1,7 @@
 """End-to-end verification-gate behaviour through the real tool loop.
 
 ``test_verification_gate.py`` covers the gate module in isolation. This file
-drives ``ChatRouter.build_chat_decision`` -- the actual loop -- because the one
+drives ``AgentKernel.build_chat_decision`` -- the actual loop -- because the one
 property that must never regress is a property of the *turn*, not of the module:
 
     a gate failure, an exhausted retry cap, a held single-run lock, and a
@@ -27,7 +27,7 @@ from sidecar.ai.mcp.exceptions import MCPError
 from sidecar.ai.mcp.models import MCPToolDescriptor
 from sidecar.ai.routing import verification_gate as _gate
 from sidecar.ai.routing.loop_runtime import LoopRuntime
-from sidecar.ai.routing.router import ChatRouter
+from sidecar.ai.routing.router import AgentKernel
 from sidecar.ai.routing.tool_loop_finalize import _FinalResponseMixin
 from sidecar.ai.routing.tool_loop_run import _ToolLoopRun
 from sidecar.ai.routing.verification_gate import VERIFICATION_GATE_FLAG
@@ -66,7 +66,7 @@ def _build_gate_router(
     gate_enabled: bool = True,
     verify_enabled: bool = True,
     mcp_success: bool = True,
-) -> ChatRouter:
+) -> AgentKernel:
     config = RuntimeConfig(
         engine_type="ollama",
         model="qwen",
@@ -78,7 +78,7 @@ def _build_gate_router(
         feature_flags={VERIFICATION_GATE_FLAG: gate_enabled},
         tools_verify_enabled=verify_enabled,
     )
-    router = ChatRouter(
+    router = AgentKernel(
         config=config,
         engine=engine,
         mcp_client=_StubMCPClient((_edit_descriptor(),), success=mcp_success),
@@ -119,7 +119,7 @@ def _edit_then_answer(*answers: str) -> _ToolLoopEngine:
     return _ToolLoopEngine(plans=plans)
 
 
-def _decide(router: ChatRouter, *, max_iterations: int = 4, has_writer: bool = True):
+def _decide(router: AgentKernel, *, max_iterations: int = 4, has_writer: bool = True):
     return router.build_chat_decision(
         request_id=_REQUEST_ID,
         messages=[{"role": "user", "content": "fix the widget"}],

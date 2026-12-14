@@ -9,7 +9,7 @@ const { JSDOM } = require('jsdom');
 
 const actionButton = require('../renderer/inventory/action-button');
 const { buildMemoryResultBlockMarkup, createMemoryChatEntry } = require('../renderer/features/renderer-memory-chat-entry');
-const { escapeHtml } = require('../renderer/shared/string-utils');
+const { escapeHtml } = require('../shared/string-utils');
 
 function memoryMetadata(overrides = {}) {
   return {

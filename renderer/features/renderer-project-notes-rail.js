@@ -42,7 +42,7 @@
   const IDLE_RELEASE_MS = 5000;
   function noop() {}
 
-  const fallbackEscapeHtml = (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+  const fallbackEscapeHtml = (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
   const newProjectState = () => ({
     note: null, loading: false, loaded: false, fetchSeq: 0, view: 'preview', draft: '', dirty: false, baseRevision: 0,

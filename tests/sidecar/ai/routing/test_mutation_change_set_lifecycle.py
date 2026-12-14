@@ -15,8 +15,8 @@ from sidecar.ai.mcp.builtin_server import (
     _build_workspace_guard,
     _default_tools,
     _handle_tools_call,
-    _prepare_call_arguments,
 )
+from sidecar.ai.mcp.builtin_server_arguments import _prepare_call_arguments
 from sidecar.ai.routing import mutation_change_set_lifecycle as lifecycle_module
 from sidecar.ai.routing.loop_runtime import LoopRuntime
 from sidecar.ai.routing.mutation_change_set_lifecycle import (

@@ -10,6 +10,7 @@ const { normalizeString } = require('./backend/path-utils');
 const { resolveOllamaCommand } = require('./ollama-runtime-paths');
 const { aggregatePullStats, parsePullLine, stripAnsi } = require('./ollama-pull-progress');
 const { createRequestId, normalizeRequestId, publicPullState } = require('./setup-service-helpers');
+const { localOnlyMessage, readLocalOnly } = require('./ollama-local-only-gate');
 
 const MODEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}$/;
 const PROGRESS_INTERVAL_MS = 250;
@@ -51,8 +52,10 @@ class OllamaPullService extends EventEmitter {
     deleteTimeoutMs = DELETE_TIMEOUT_MS,
     logger = null,
     ensureDaemon = null,
+    isLocalOnly = () => false,
   } = {}) {
     super();
+    this.isLocalOnly = isLocalOnly;
     // Ollama is lazy at boot (D2) and the `ollama` CLI starts the tray app when no daemon answers: a pull
     // or removal first starts Jenny's own. A late-bound function from the constructor's owner, which can reach
     // the backend service; null (no start attempt) when there is none.
@@ -157,6 +160,7 @@ class OllamaPullService extends EventEmitter {
     const key = pullKey(model);
     const active = this.activeByModel.get(key);
     if (active) return active;
+    if (readLocalOnly(this.isLocalOnly)) return this._localOnlyRefusal(model);
     let requestId = normalizeRequestId(payload.requestId || payload.request_id)
       || normalizeRequestId(this.requestIdProvider()) || createRequestId();
     if (this.activeByRequestId.has(requestId)) {
@@ -189,8 +193,23 @@ class OllamaPullService extends EventEmitter {
     return entry;
   }
 
+  // A refused start never joins the active maps and has no promise: nothing was started.
+  _localOnlyRefusal(model) {
+    const message = localOnlyMessage();
+    const now = this._nowIso();
+    return {
+      requestId: '', model, status: 'failed', code: 'local_only', reason: 'local_only', ok: false, message,
+      summary: message, error: message, startedAt: now, updatedAt: now, exitCode: null, percent: 0, bytes: 0,
+      totalBytes: 0, label: '', terminationConfirmed: true, finished: true,
+    };
+  }
+
   _launch(entry) {
     const { model, requestId } = entry;
+    if (readLocalOnly(this.isLocalOnly)) { // turned on while Jenny's engine was still starting
+      this._finish(entry, { status: 'failed', code: 'local_only', summary: localOnlyMessage(), terminationConfirmed: true });
+      return;
+    }
     try {
       entry.child = this.spawnImpl(this._command(), ['pull', model], {
         windowsHide: true,
@@ -203,6 +222,8 @@ class OllamaPullService extends EventEmitter {
     this._resetInactivity(entry);
     const consumeLine = (rawLine) => {
       if (entry.finished) return;
+      // Local only turned on mid-pull: stop at this progress tick.
+      if (readLocalOnly(this.isLocalOnly)) { void this._cancelEntry(entry, 'local_only'); return; }
       const line = stripAnsi(rawLine).trim();
       if (line) {
         entry.summary = boundedError(line);
@@ -369,7 +390,9 @@ class OllamaPullService extends EventEmitter {
           }, { retainChild: !entry.childExited });
         } else if (!entry.finished) {
           const stalled = reason === 'pull_inactivity_timeout';
-          this._finish(entry, stalled
+          this._finish(entry, reason === 'local_only'
+            ? { status: 'failed', code: 'local_only', summary: localOnlyMessage(), terminationConfirmed: true }
+            : stalled
             ? {
                 status: 'failed', code: 'pull_inactivity',
                 summary: 'Ollama pull stalled and was stopped.',

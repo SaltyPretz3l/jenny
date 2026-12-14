@@ -12,6 +12,7 @@ const { createBoardCardAdd, PIN_NOTE_CHARS } = require('../../server/team/boards
 const { command, createFixture } = require('../helpers/command-router-fixture');
 const { dataFrames } = require('./helpers/session-scope-fixture');
 const { setupBoards } = require('./helpers/team-board-live-kit');
+require('./helpers/no-disk-flush').stubForFile();
 
 const OP = 'team.board.card_add';
 const CANARY = 'canaryword-zx81';

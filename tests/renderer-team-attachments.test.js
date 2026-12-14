@@ -12,6 +12,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { readTeamCss } = require('./helpers/team-stylesheets');
 const { OTHER, ME, CHAN, flush, memberTeam, message, msgId, openChat, heldAnswers, type, key, openThreadChat, openThreadFrom, threadOf,
   harness, shell } = require('./helpers/team-settings-harness');
 
@@ -557,7 +558,7 @@ test('the renderer teardown leaves no waiting file, object URL, expiry timer or 
 // ------------------------------------------------------------------ styles (criteria 6, 12)
 
 test('team-chat.css draws pictures at a fixed height and carries none of the declined forks', () => {
-  const css = fs.readFileSync(path.join(__dirname, '..', 'styles', 'team-chat.css'), 'utf8');
+  const css = readTeamCss('team-chat', { flat: true });
   assert.match(css, /\.team-img \{[^}]*block-size: 220px;/);
   assert.match(css, /\.team-imgs\[data-many="true"\] \.team-img \{ block-size: 140px;/);
   assert.match(css, /\.team-img img \{[^}]*object-fit: contain;/);

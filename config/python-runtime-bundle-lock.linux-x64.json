@@ -40,7 +40,8 @@
     "matplotlib==3.10.8",
     "seaborn==0.13.2",
     "scipy==1.17.1",
-    "tabulate==0.10.0"
+    "tabulate==0.10.0",
+    "duckdb==2.0.1"
   ],
   "bootstrap_packages": [
     "pip==26.2"

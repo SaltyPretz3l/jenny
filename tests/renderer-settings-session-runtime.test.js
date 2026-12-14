@@ -19,11 +19,7 @@ const {
   createSettingsSectionBinders,
 } = require('../renderer/shell/renderer-settings-section-binders');
 
-function deferred() {
-  let resolve;
-  const promise = new Promise((done) => { resolve = done; });
-  return { promise, resolve };
-}
+const { deferred } = require('./helpers/deferred');
 
 async function settle() {
   await new Promise((resolve) => setImmediate(resolve));

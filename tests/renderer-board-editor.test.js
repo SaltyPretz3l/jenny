@@ -8,7 +8,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const model = require('../services/boards/board-model');
-const { createMemoryBoardSource } = require('../renderer/features/board/board-source-memory');
+const { createMemoryBoardSource } = require('./helpers/board-source-memory');
 const { createBoardEditor } = require('../renderer/features/board/board-editor');
 
 const uid = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;

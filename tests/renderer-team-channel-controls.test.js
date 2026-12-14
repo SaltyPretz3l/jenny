@@ -10,6 +10,7 @@ const assert = require('node:assert/strict');
 const jenny = require('../renderer/team/renderer-team-channel-jenny');
 const channelControls = require('../renderer/team/renderer-team-channel-controls');
 const { OTHER, CHAN, DOT, ME, flush, message, harness, openChat, memberTeam, type, key } = require('./helpers/team-settings-harness');
+const { assertDeclares, loadCascade } = require('./helpers/css-cascade');
 
 const strip = (text) => String(text).replace(/[⁨⁩]/g, '').replace(/\s+/g, ' ').trim();
 const PEOPLE = { member_me: 'Olive', member_maya: 'Maya', member_dot: 'Dot' };
@@ -428,4 +429,25 @@ test('modelWhy: the sentence Catch me up and Ask Jenny share, for a default nobo
   assert.equal(channelControls.modelWhy({ row: { jenny: { ...JENNY, model: 'old:7b' } }, pool: POOL }), 'old:7b is offline. Pick another model or use the team default.');
   assert.equal(channelControls.modelWhy({ row: { jenny: { ...JENNY, model: 'gemma4:12b' } }, pool: DOWN }), '', 'a pick that is offered needs the default no more');
   assert.equal(channelControls.modelWhy({ row: { jenny: { ...JENNY, model: 'qwen3:14b' } }, pool: { ...POOL, nodes: [node({ paused: true })] } }), 'qwen3:14b is paused. Pick another model or use the team default.');
+});
+
+test('CSS: channel and thread composers wrap cleanly and let the model pill shrink; quiet system lines keep left padding under 720px', () => {
+  const css = loadCascade();
+  assertDeclares(css, '.team-composer', { container: 'teambar / inline-size' });
+  assertDeclares(css, '.team-composer__bar:has(.team-composer__slot)', { 'flex-wrap': 'wrap', 'row-gap': 'var(--space-2)' });
+  assertDeclares(css, '.team-composer__bar .team-conv-ctl--model', { flex: '0 1 auto', 'min-inline-size': '0', 'margin-inline-start': 'auto' });
+  assertDeclares(css, '.team-composer__bar:has(.team-composer__slot) .team-composer__hint', { flex: '1 1 140px', 'min-inline-size': '0' });
+  // Gate run 2026-12-12: a wrapped row keeps Ask Jenny and Send at the end; the offline line's button never squeezes into a blob.
+  assertDeclares(css, '.team-composer__bar:has(.team-composer__slot)', { 'justify-content': 'flex-end' });
+  assertDeclares(css, '.team-drive .btn', { flex: 'none', 'white-space': 'nowrap' });
+  assertDeclares(css, '.team-drive--above', { 'flex-wrap': 'wrap' });
+  assertDeclares(css, '.team-chan-event', { 'padding-inline': '60px 18px' });
+  assert.deepEqual(css.values('.team-chan-event', 'margin-inline'), [], 'margin-inline would be zeroed by the centered column rule');
+  for (const selector of ['.team-chan-event', '.team-conv-note', '.team-pruned', '.team-timeline-error']) {
+    const paddingRules = css.rulesFor(selector).filter((rule) => rule.declarations.some(([prop]) => prop === 'padding-inline'));
+    assert.ok(paddingRules.length >= 2, `${selector} has base and narrow padding-inline rules`);
+    const last = paddingRules.at(-1);
+    assert.match(String(last.at), /@container teamview \(max-width: 720px\)/, `${selector} narrow override wins in cascade order`);
+    assert.deepEqual(last.declarations.filter(([prop]) => prop === 'padding-inline'), [['padding-inline', '54px 12px', false]]);
+  }
 });

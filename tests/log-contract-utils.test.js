@@ -10,7 +10,7 @@ const {
   isSensitiveLogKey,
   redactLogReportValue,
   redactLogText,
-} = require('../renderer/shared/log-contract-utils');
+} = require('../shared/log-contract-utils');
 
 test('shared value redaction drops unsafe dynamic keys recursively without renaming them', () => {
   const secretKey = 'sk-test-SYNTHETIC123';

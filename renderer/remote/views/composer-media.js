@@ -1,23 +1,23 @@
 'use strict';
 
-// The + sheet of the phone's message field (row 229, phone C8, owner pick D4 A): Photo, File, Voice note, Model and
-// Mode. Photos, files and voice notes upload through the page's transport for the open chat and wait here as chips
-// until the next send or steer takes their ids. A voice note is recorded on the phone and converted to a 16 kHz mono
-// WAV (remote-wav.js) before it uploads. Mode offers Ask, Plan and Plan Plus only; Auto is set on the desktop. The
-// phone asks and the server decides: a refusal is shown as the server gave it. Nothing here is stored.
+// The + sheet & media capture for the phone's message field (row 229, phone C8 + v1.1 inline voice bar & thumbs):
+// Photo (with local object-URL thumbnail chip), File, Voice note (live level bar with Cancel, Attach chip, and
+// Record & Send), plus Model and Mode (also reachable in 1 tap via openModelModeSheet from the chat header, D3 A).
+// Mode offers Ask, Plan and Plan Plus only; Auto is set on the desktop. Nothing here is stored on phone.
 const {
   el, clear, button, rowButton, sheet,
 } = require('../remote-dom');
+const { icon } = require('../remote-icons');
 const inventoryFileInput = require('../../inventory/file-input.js');
 const { encodeWav16kMono, MAX_SECONDS } = require('../remote-wav');
 const { refusalText } = require('./inbox-view');
 
 const MIB = 1024 * 1024;
-// What the PC takes (services/remote/remote-limits.js); the PC still decides.
 const SIZE_LIMITS = Object.freeze({ image: 12 * MIB, audio: 20 * MIB, file: 8 * MIB });
 const MAX_ATTACHMENTS = 8;
 const RECORDING_STOP_SECONDS = MAX_SECONDS - 5;
 const RUN_MODE_WORDS = Object.freeze(['ask', 'plan', 'plan_plus']);
+const LEVEL_BARS = 12;
 const voiceDisabledReason = (jt) => jt('remote.pwa.chat.voiceDisabled', 'Needs Tailscale. Use your keyboard’s dictation.');
 
 function modeLabel(word, jt) {
@@ -51,7 +51,7 @@ function concat(parts) {
 }
 
 function createComposerMedia({
-  doc, host, state, transport, jt, sessionId, env = {}, getPreferences, onPreferences, onProblem, onChange,
+  doc, host, state, transport, jt, sessionId, env = {}, getPreferences, onPreferences, onProblem, onChange, onVoiceSend,
 }) {
   const node = el(doc, 'div', { className: 'rp-chips', data: { role: 'media' } });
   const chips = [];
@@ -60,7 +60,16 @@ function createComposerMedia({
   let uploading = 0;
   let disposed = false;
 
-  // ---- what this phone can record with ----
+  function urlApi() {
+    const win = doc && doc.defaultView;
+    return (win && win.URL) || globalThis.URL || null;
+  }
+
+  function revokeThumb(chip) {
+    if (!chip || !chip.thumbUrl) return;
+    try { urlApi()?.revokeObjectURL?.(chip.thumbUrl); } catch { /* already gone */ }
+    chip.thumbUrl = '';
+  }
 
   function support() {
     const media = env.media || {};
@@ -81,8 +90,6 @@ function createComposerMedia({
     return Boolean(have.getUserMedia && have.Recorder && have.AudioContextClass);
   }
 
-  // ---- the chips ----
-
   function renderChips() {
     for (const old of [...node.querySelectorAll('[data-role="chip"]')]) old.remove();
     for (const chip of chips) {
@@ -91,11 +98,26 @@ function createComposerMedia({
       });
       remove.addEventListener('click', () => {
         const at = chips.indexOf(chip);
-        if (at >= 0) chips.splice(at, 1);
+        if (at >= 0) {
+          revokeThumb(chip);
+          chips.splice(at, 1);
+        }
         renderChips();
         onChange();
       });
-      node.appendChild(el(doc, 'span', { className: 'rp-chip', data: { role: 'chip' } }, [el(doc, 'span', { className: 'rp-chip__name', text: chip.name }), remove]));
+      let preview = null;
+      if (chip.thumbUrl) {
+        preview = doc.createElement('img');
+        preview.className = 'rp-chip__img';
+        preview.setAttribute('data-remote-thumb', '1');
+        preview.setAttribute('alt', '');
+        preview.src = chip.thumbUrl;
+      }
+      node.appendChild(el(doc, 'span', { className: 'rp-chip', data: { role: 'chip' } }, [
+        preview,
+        el(doc, 'span', { className: 'rp-chip__name', text: chip.name }),
+        remove,
+      ]));
     }
   }
 
@@ -108,10 +130,11 @@ function createComposerMedia({
     return refusalText(reason, jt);
   }
 
-  async function uploadBytes(kind, name, bytes) {
+  async function uploadBytes(kind, name, bytes, { thumbUrl = '', sendImmediately = false } = {}) {
     if (chips.length >= MAX_ATTACHMENTS) {
+      if (thumbUrl) try { urlApi()?.revokeObjectURL?.(thumbUrl); } catch { /* ignore */ }
       onProblem(jt('remote.pwa.chat.tooManyAttachments', 'You can attach up to {count} things to one message.', { count: MAX_ATTACHMENTS }));
-      return;
+      return null;
     }
     uploading += 1;
     onChange();
@@ -119,11 +142,18 @@ function createComposerMedia({
       const answer = await transport.upload({
         kind, name, scope: 'personal', targetId: sessionId, bytes,
       });
-      if (disposed) return;
-      chips.push({ id: answer.asset_id, name: String(answer.name || name), kind });
+      if (disposed) {
+        if (thumbUrl) try { urlApi()?.revokeObjectURL?.(thumbUrl); } catch { /* ignore */ }
+        return null;
+      }
+      chips.push({ id: answer.asset_id, name: String(answer.name || name), kind, thumbUrl });
       renderChips();
+      if (sendImmediately && typeof onVoiceSend === 'function') onVoiceSend(answer.asset_id);
+      return answer.asset_id;
     } catch (error) {
+      if (thumbUrl) try { urlApi()?.revokeObjectURL?.(thumbUrl); } catch { /* ignore */ }
       if (!disposed) onProblem(uploadProblem(error));
+      return null;
     } finally {
       uploading -= 1;
       if (!disposed) onChange();
@@ -139,10 +169,12 @@ function createComposerMedia({
     }
     let bytes;
     try { bytes = await readBytes(file); } catch { onProblem(jt('remote.pwa.chat.unreadable', 'Could not read that file.')); return; }
-    await uploadBytes(kind, file.name, bytes);
+    let thumbUrl = '';
+    if (kind === 'image' && typeof urlApi()?.createObjectURL === 'function') {
+      try { thumbUrl = urlApi().createObjectURL(file); } catch { thumbUrl = ''; }
+    }
+    await uploadBytes(kind, file.name, bytes, { thumbUrl });
   }
-
-  // ---- photo and file ----
 
   function fileChooser(pick, kind, accept) {
     const input = inventoryFileInput(doc, { accept, hidden: true });
@@ -159,34 +191,87 @@ function createComposerMedia({
   const photoInput = fileChooser('photo', 'image', 'image/*');
   const fileInput = fileChooser('file', 'file', '');
 
-  // ---- voice note ----
+  // ---- inline voice note recording with live level meter ----
 
   function releaseStream(rec) {
     if (rec.released) return;
     rec.released = true;
+    try { if (rec.meterCtx && typeof rec.meterCtx.close === 'function') void rec.meterCtx.close(); } catch { /* ignore */ }
     try { for (const track of rec.stream.getTracks()) track.stop(); } catch { /* already stopped */ }
+  }
+
+  function setupMeter(rec, have) {
+    try {
+      const ctx = new have.AudioContextClass();
+      if (typeof ctx.createMediaStreamSource !== 'function' || typeof ctx.createAnalyser !== 'function') {
+        if (typeof ctx.close === 'function') void ctx.close();
+        return;
+      }
+      const source = ctx.createMediaStreamSource(rec.stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 64;
+      source.connect(analyser);
+      rec.meterCtx = ctx;
+      rec.analyser = analyser;
+      rec.bins = new Uint8Array(analyser.frequencyBinCount);
+    } catch {
+      /* fallback pulse meter */
+    }
+  }
+
+  function sampleMeter(rec, tick) {
+    if (!rec.bars) return;
+    if (rec.analyser && rec.bins) {
+      rec.analyser.getByteFrequencyData(rec.bins);
+      const step = Math.max(1, Math.floor(rec.bins.length / rec.bars.length));
+      rec.bars.forEach((bar, i) => {
+        const pct = Math.max(18, Math.min(96, Math.round((rec.bins[i * step] / 255) * 100)));
+        bar.style.blockSize = `${pct}%`;
+      });
+      return;
+    }
+    rec.bars.forEach((bar, i) => {
+      const pct = 24 + Math.round(Math.abs(Math.sin((tick + i) * 0.65)) * 64);
+      bar.style.blockSize = `${pct}%`;
+    });
   }
 
   function renderRecording() {
     for (const old of [...node.querySelectorAll('[data-role="recording"]')]) old.remove();
     if (!recording) return;
     const rec = recording;
-    const stop = button(doc, { id: 'rec-stop', size: 'sm', variant: 'primary', label: jt('remote.pwa.chat.recStop', 'Stop') });
-    const cancel = button(doc, { id: 'rec-cancel', size: 'sm', variant: 'ghost', label: jt('remote.pwa.chat.recCancel', 'Cancel') });
-    rec.elapsed = el(doc, 'span', { className: 'rp-rec__time', data: { role: 'elapsed' }, text: clock(0) });
-    stop.addEventListener('click', () => stopRecording(rec, false));
-    cancel.addEventListener('click', () => stopRecording(rec, true));
-    node.appendChild(el(doc, 'span', { className: 'rp-rec', data: { role: 'recording' } }, [
-      el(doc, 'span', { className: 'rp-dot', data: { tone: 'waiting' } }),
-      el(doc, 'span', { text: jt('remote.pwa.chat.recording', 'Recording') }),
-      rec.elapsed, stop, cancel,
+    const cancel = button(doc, {
+      id: 'rec-cancel', plain: true, className: 'rp-round', ariaLabel: jt('remote.pwa.chat.recCancel', 'Cancel'), children: [icon(doc, 'x')],
+    });
+    const attach = button(doc, {
+      id: 'rec-stop', plain: true, className: 'rp-round', ariaLabel: jt('remote.pwa.chat.recAttach', 'Attach voice note'), children: [icon(doc, 'check')],
+    });
+    const sendNow = button(doc, {
+      id: 'rec-send', plain: true, className: 'rp-round rp-round--go', ariaLabel: jt('remote.pwa.chat.recSend', 'Send voice note'), children: [icon(doc, 'send')],
+    });
+    rec.elapsed = el(doc, 'span', { className: 'rp-recbar__time', data: { role: 'elapsed' }, text: clock(0) });
+    rec.bars = Array.from({ length: LEVEL_BARS }, () => el(doc, 'span', { className: 'rp-recbar__bar' }));
+    cancel.addEventListener('click', () => stopRecording(rec, { cancelled: true, sendNow: false }));
+    attach.addEventListener('click', () => stopRecording(rec, { cancelled: false, sendNow: false }));
+    sendNow.addEventListener('click', () => stopRecording(rec, { cancelled: false, sendNow: true }));
+    node.appendChild(el(doc, 'div', { className: 'rp-field', data: { role: 'recording' } }, [
+      el(doc, 'div', { className: 'rp-recbar' }, [
+        cancel,
+        el(doc, 'span', { className: 'rp-dot', data: { tone: 'waiting' } }),
+        el(doc, 'div', { className: 'rp-recbar__bars', aria: { hidden: 'true' } }, rec.bars),
+        rec.elapsed,
+        attach,
+        sendNow,
+      ]),
     ]));
+    sampleMeter(rec, 0);
   }
 
-  function stopRecording(rec, cancelled) {
+  function stopRecording(rec, { cancelled = false, sendNow = false } = {}) {
     if (rec.stopping) return;
     rec.stopping = true;
     rec.cancelled = cancelled;
+    rec.sendNow = sendNow;
     clearInterval(rec.timer);
     if (rec.recorder.state === 'inactive') { void finishRecording(rec); return; }
     try { rec.recorder.stop(); } catch { void finishRecording(rec); }
@@ -198,7 +283,10 @@ function createComposerMedia({
     clearInterval(rec.timer);
     releaseStream(rec);
     if (recording === rec) recording = null;
-    if (!disposed) renderRecording();
+    if (!disposed) {
+      renderRecording();
+      onChange();
+    }
     if (rec.cancelled || disposed) return;
     try {
       const have = support();
@@ -209,7 +297,7 @@ function createComposerMedia({
       try { audio = await context.decodeAudioData(concat(parts).buffer); } finally { if (typeof context.close === 'function') void context.close(); }
       const channels = [];
       for (let i = 0; i < audio.numberOfChannels; i += 1) channels.push(audio.getChannelData(i));
-      await uploadBytes('audio', 'voice-note.wav', encodeWav16kMono(channels, audio.sampleRate));
+      await uploadBytes('audio', 'voice-note.wav', encodeWav16kMono(channels, audio.sampleRate), { sendImmediately: rec.sendNow === true });
     } catch (error) {
       if (error && error.code === 'too_long') onProblem(jt('remote.pwa.chat.recTooLong', 'That recording is too long. Keep it under ten minutes.'));
       else if (error && error.code === 'empty') onProblem(jt('remote.pwa.chat.recEmpty', 'That recording was empty.'));
@@ -227,7 +315,7 @@ function createComposerMedia({
       return;
     }
     if (disposed || recording) { try { for (const track of stream.getTracks()) track.stop(); } catch { /* released */ } return; }
-    const rec = { stream, chunks: [], startedAt: Date.now() };
+    const rec = { stream, chunks: [], startedAt: Date.now(), tick: 0 };
     try {
       rec.recorder = new have.Recorder(stream);
       rec.recorder.ondataavailable = (event) => { if (event.data && event.data.size > 0) rec.chunks.push(event.data); };
@@ -238,17 +326,21 @@ function createComposerMedia({
       onProblem(jt('remote.pwa.chat.recFailed', 'Could not use that recording. Try again.'));
       return;
     }
+    setupMeter(rec, have);
     recording = rec;
     renderRecording();
     rec.timer = setInterval(() => {
+      rec.tick += 1;
       const seconds = (Date.now() - rec.startedAt) / 1000;
       if (rec.elapsed) rec.elapsed.textContent = clock(seconds);
-      if (seconds >= RECORDING_STOP_SECONDS) stopRecording(rec, false);
-    }, 500);
+      sampleMeter(rec, rec.tick);
+      if (seconds >= RECORDING_STOP_SECONDS) stopRecording(rec, { cancelled: false, sendNow: false });
+    }, 220);
+    if (rec.timer && typeof rec.timer.unref === 'function') rec.timer.unref();
     onChange();
   }
 
-  // ---- the sheet ----
+  // ---- sheets ----
 
   function closeSheet() {
     if (sheetNode && sheetNode.parentNode) sheetNode.parentNode.removeChild(sheetNode);
@@ -276,11 +368,11 @@ function createComposerMedia({
     }
   }
 
-  function showModels() {
+  function modelRows() {
     const current = getPreferences().model || '';
     const models = (state.get().bootstrap && state.get().bootstrap.models) || [];
     const choices = [{ id: '', label: jt('remote.pwa.chat.modelDefault', 'Default'), available: true }, ...models];
-    const rows = choices.map((model) => {
+    return choices.map((model) => {
       const row = rowButton(doc, {
         title: model.label || model.id,
         fact: model.available === false ? jt('remote.pwa.chat.modelOff', 'Not available') : '',
@@ -291,18 +383,35 @@ function createComposerMedia({
       row.addEventListener('click', () => { void choose({ preferred_model: model.id }, { model: model.id }); });
       return el(doc, 'li', {}, [row]);
     });
-    showSheet(jt('remote.pwa.chat.modelTitle', 'Model'), [el(doc, 'ul', { className: 'rp-list' }, rows)]);
   }
 
-  function showModes() {
+  function modeRows() {
     const current = getPreferences().run_mode || 'ask';
-    const rows = RUN_MODE_WORDS.map((word) => {
+    return RUN_MODE_WORDS.map((word) => {
       const row = rowButton(doc, { title: modeLabel(word, jt), trailing: word === current ? tick() : null, data: { mode: word } });
       row.addEventListener('click', () => { void choose({ run_mode: word }, { run_mode: word }); });
       return el(doc, 'li', {}, [row]);
     });
+  }
+
+  function showModels() {
+    showSheet(jt('remote.pwa.chat.modelTitle', 'Model'), [el(doc, 'ul', { className: 'rp-list' }, modelRows())]);
+  }
+
+  function showModes() {
     showSheet(jt('remote.pwa.chat.modeTitle', 'Mode'), [
-      el(doc, 'ul', { className: 'rp-list' }, rows),
+      el(doc, 'ul', { className: 'rp-list' }, modeRows()),
+      el(doc, 'p', { className: 'rp-note rp-note--block', text: jt('remote.pwa.chat.autoOnDesktop', 'Auto is set on the desktop.') }),
+    ]);
+  }
+
+  // D3 A: 1-tap Model & Mode sheet opened directly from the chat header subtitle.
+  function openModelModeSheet() {
+    showSheet(jt('remote.pwa.chat.modelModeTitle', 'Model & Mode'), [
+      el(doc, 'p', { className: 'rp-heading', text: jt('remote.pwa.chat.modelTitle', 'Model') }),
+      el(doc, 'ul', { className: 'rp-list' }, modelRows()),
+      el(doc, 'p', { className: 'rp-heading', text: jt('remote.pwa.chat.modeTitle', 'Mode') }),
+      el(doc, 'ul', { className: 'rp-list' }, modeRows()),
       el(doc, 'p', { className: 'rp-note rp-note--block', text: jt('remote.pwa.chat.autoOnDesktop', 'Auto is set on the desktop.') }),
     ]);
   }
@@ -330,9 +439,16 @@ function createComposerMedia({
     showSheet(jt('remote.pwa.chat.sheetTitle', 'Add or change'), [el(doc, 'ul', { className: 'rp-list' }, rows)]);
   }
 
+  function clearAttachments() {
+    for (const chip of chips) revokeThumb(chip);
+    chips.length = 0;
+    renderChips();
+  }
+
   function dispose() {
     disposed = true;
     closeSheet();
+    clearAttachments();
     const rec = recording;
     recording = null;
     if (rec) {
@@ -348,11 +464,12 @@ function createComposerMedia({
   return Object.freeze({
     node,
     openSheet,
+    openModelModeSheet,
     closeSheet,
     startVoice,
     voiceAvailable,
     attachmentIds: () => chips.map((chip) => chip.id),
-    clearAttachments: () => { chips.length = 0; renderChips(); },
+    clearAttachments,
     isBusy: () => uploading > 0 || recording !== null,
     isRecording: () => recording !== null,
     dispose,

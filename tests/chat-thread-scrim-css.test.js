@@ -1,57 +1,50 @@
 'use strict';
 
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const test = require('node:test');
 
-const rootDir = path.resolve(__dirname, '..');
-const chatThreadCss = fs.readFileSync(path.join(rootDir, 'styles', 'chat-thread.css'), 'utf8');
-const chatMediaQueriesCss = fs.readFileSync(
-  path.join(rootDir, 'styles', 'chat-media-queries.css'),
-  'utf8'
-);
+const { assertDeclares, loadCascade } = require('./helpers/css-cascade');
+
+const css = loadCascade();
+const EFFECT = '.chat-surface-effect-gutter[data-widget-modifier]:not([data-widget-modifier="none"])';
 // :where() is pinned because the no-blur fallback cascade relies on source order.
-const gatedScrimSelector = String.raw`:where\(\.chat-view:has\(\.chat-surface-effect-gutter\[data-widget-modifier\]:not\(\[data-widget-modifier="none"\]\)\)\)\s+\.chat-thread-column::before,\s*:where\(\.chat-view\.chat-empty:has\(\.chat-surface-effect-gutter\[data-widget-modifier\]:not\(\[data-widget-modifier="none"\]\)\)\)\s+\.hero-stage::before`;
-const fallbackScrimSelector = String.raw`\.chat-thread-column::before(?:,\s*\.chat-view\.chat-empty\s+\.hero-stage::before)?`;
+const THREAD_ARM = `:where(.chat-view:has(${EFFECT})) .chat-thread-column::before`;
+const HERO_ARM = `:where(.chat-view.chat-empty:has(${EFFECT})) .hero-stage::before`;
+const THREAD = '.chat-thread-column::before';
+const HERO = '.chat-view.chat-empty .hero-stage::before';
 
 test('chat thread scrim feathers its palette wash and blur without intercepting input', () => {
-  assert.ok(
-    new RegExp(`${gatedScrimSelector}\\s*\\{[\\s\\S]*?pointer-events:\\s*none;[\\s\\S]*?background:\\s*color-mix\\(in srgb,\\s*var\\(--bg-base\\)\\s*76%,\\s*transparent\\);[\\s\\S]*?backdrop-filter:\\s*blur\\(6px\\);[\\s\\S]*?-webkit-backdrop-filter:\\s*blur\\(6px\\);`).test(chatThreadCss),
-    'expected the active-effect-gated scrim rule with its wash, blur, and input contract'
-  );
-  assert.match(
-    chatThreadCss,
-    new RegExp(`${gatedScrimSelector}\\s*\\{[\\s\\S]*?mask-image:\\s*linear-gradient\\([\\s\\S]*?transparent\\s*0%[\\s\\S]*?#000\\s*24%[\\s\\S]*?#000\\s*76%[\\s\\S]*?transparent\\s*100%[\\s\\S]*?-webkit-mask-image:\\s*linear-gradient\\(`)
-  );
-  assert.doesNotMatch(
-    chatThreadCss,
-    new RegExp(`${gatedScrimSelector}\\s*\\{[^}]*color-mix\\([^)]*var\\(--surface-body-background\\)`)
+  const gated = css.rulesFor(THREAD_ARM);
+  assert.ok(gated.length > 0, 'expected the active-effect-gated scrim rule');
+  assert.ok(gated.some((rule) => rule.selectors.includes(HERO_ARM)), 'the thread and hero arms share one rule');
+  assertDeclares(css, THREAD_ARM, {
+    'pointer-events': 'none',
+    background: 'color-mix(in srgb, var(--bg-base) 76%, transparent)',
+    'backdrop-filter': 'blur(6px)',
+    '-webkit-backdrop-filter': 'blur(6px)',
+    'mask-image': /^linear-gradient\(.*transparent 0%.*#000 24%.*#000 76%.*transparent 100%/,
+    '-webkit-mask-image': /^linear-gradient\(/,
+  });
+  assert.equal(
+    gated.some((rule) => rule.declarations.some(([, value]) => /color-mix\([^)]*var\(--surface-body-background/.test(value))),
+    false,
+    'the gated scrim does not wash with the surface body background',
   );
 });
 
 test('chat thread scrim generation requires an active background surface effect', () => {
   let threadArmAssertions = 0;
   let heroArmAssertions = 0;
-  for (const match of chatThreadCss.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
-    const [, selector, body] = match;
-    if (!/(?:^|;)\s*content\s*:/.test(body)) {
-      continue;
-    }
-    for (const complexSelector of selector.split(',')) {
-      if (/\.chat-thread-column::before/.test(complexSelector)) {
+  for (const rule of css.rulesMatching(/(?:\.chat-thread-column|\.hero-stage)::before/)) {
+    if (!rule.declarations.some(([prop]) => prop === 'content')) continue;
+    for (const selector of rule.selectors) {
+      if (/\.chat-thread-column::before/.test(selector)) {
         threadArmAssertions += 1;
-        assert.ok(
-          /:where\(\.chat-view:has\(\.chat-surface-effect-gutter\[data-widget-modifier\]:not\(\[data-widget-modifier="none"\]\)\)\)\s+\.chat-thread-column::before/.test(complexSelector),
-          'chat thread scrim content must be gated on an active background surface effect'
-        );
+        assert.equal(selector, THREAD_ARM, 'chat thread scrim content must be gated on an active background surface effect');
       }
-      if (/\.hero-stage::before/.test(complexSelector)) {
+      if (/\.hero-stage::before/.test(selector)) {
         heroArmAssertions += 1;
-        assert.ok(
-          /:where\(\.chat-view\.chat-empty:has\(\.chat-surface-effect-gutter\[data-widget-modifier\]:not\(\[data-widget-modifier="none"\]\)\)\)\s+\.hero-stage::before/.test(complexSelector),
-          'empty-chat scrim content must be gated on an active background surface effect'
-        );
+        assert.equal(selector, HERO_ARM, 'empty-chat scrim content must be gated on an active background surface effect');
       }
     }
   }
@@ -60,12 +53,10 @@ test('chat thread scrim generation requires an active background surface effect'
 });
 
 test('chat thread scrim degrades to a stronger no-blur wash', () => {
-  assert.match(
-    chatMediaQueriesCss,
-    new RegExp(`@supports not \\(backdrop-filter:\\s*blur\\(1px\\)\\)[\\s\\S]*?${fallbackScrimSelector}\\s*\\{[\\s\\S]*?var\\(--bg-base\\)\\s*84%[\\s\\S]*?backdrop-filter:\\s*none;[\\s\\S]*?-webkit-backdrop-filter:\\s*none;`)
-  );
-  assert.match(
-    chatMediaQueriesCss,
-    new RegExp(`@media \\(prefers-reduced-motion:\\s*reduce\\)[\\s\\S]*?\\.chat-thread-column::before,[\\s\\S]*?backdrop-filter:\\s*none;[\\s\\S]*?${fallbackScrimSelector}\\s*\\{[\\s\\S]*?var\\(--bg-base\\)\\s*84%`)
-  );
+  const noBlur = { background: /^color-mix\(in srgb, var\(--bg-base\) 84%/, 'backdrop-filter': 'none', '-webkit-backdrop-filter': 'none' };
+  for (const selector of [THREAD, HERO]) {
+    assertDeclares(css, selector, noBlur, { at: '@supports not (backdrop-filter: blur(1px))' });
+    assertDeclares(css, selector, { background: noBlur.background }, { at: 'prefers-reduced-motion: reduce' });
+  }
+  assertDeclares(css, THREAD, { 'backdrop-filter': 'none' }, { at: 'prefers-reduced-motion: reduce' });
 });

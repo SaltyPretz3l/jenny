@@ -22,6 +22,7 @@ from sidecar.ai.tools.builtins import new_image_note, output_chunk_slot
 from sidecar.ai.tools.builtins.shell import (
     _parse_command,
     run_command_tool,
+    script_body_for_guard,
 )
 from sidecar.ai.tools.builtins.temp_script_interpreter import (
     SCRIPT_INTERPRETERS,
@@ -80,9 +81,10 @@ def run_temp_script_tool(
         command = script_command(script_path, language=language, interpreter=interpreter)
         delegated = _delegated_arguments(arguments, command=command, cwd=cwd)
         execution_entered = True
-        result = _run_with_redacted_live_output(
-            delegated, workspace=workspace, temp_root=temp_root,
-        )
+        with script_body_for_guard(script):
+            result = _run_with_redacted_live_output(
+                delegated, workspace=workspace, temp_root=temp_root,
+            )
     except ToolExecutionFailure as error:
         if execution_entered:
             raise

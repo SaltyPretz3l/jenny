@@ -228,6 +228,59 @@ test('readPicture finds a styled code at a scale the decoder misses once, by try
   }
 });
 
+test('ensure loads both libraries as globals while Monaco\'s AMD define is present, then restores define.amd', async () => {
+  const previous = { loader: globalThis.scriptLoaderUtils, define: globalThis.define, qrcode: globalThis.qrcode, jsQR: globalThis.jsQR };
+  const saved = qr.withLibraries(null);
+  const amd = { jQuery: true };
+  let anonymousDefines = 0;
+  const define = function fakeDefine() { anonymousDefines += 1; };
+  define.amd = amd;
+  const seen = [];
+  globalThis.define = define;
+  delete globalThis.qrcode;
+  delete globalThis.jsQR;
+  // Stands in for a classic <script>: the UMD wrappers read the global define, as they do in the page.
+  globalThis.scriptLoaderUtils = {
+    ensureScript: async ({ src, isReady }) => {
+      seen.push(globalThis.define.amd);
+      if (globalThis.define.amd) { anonymousDefines += 1; return false; }
+      if (src.endsWith('qrcode.js')) globalThis.qrcode = require('../vendor/qr/qrcode.js');
+      if (src.endsWith('jsQR.js')) globalThis.jsQR = require('../vendor/qr/jsQR.js');
+      return isReady();
+    },
+  };
+  try {
+    assert.equal(await qr.ensure(), true);
+    assert.deepEqual(seen, [undefined, undefined]);
+    assert.equal(anonymousDefines, 0);
+    assert.equal(globalThis.define.amd, amd);
+  } finally {
+    for (const [key, value] of Object.entries({ scriptLoaderUtils: previous.loader, define: previous.define, qrcode: previous.qrcode, jsQR: previous.jsQR })) {
+      if (value === undefined) delete globalThis[key]; else globalThis[key] = value;
+    }
+    qr.withLibraries(saved);
+  }
+});
+
+test('ensure restores define.amd when a library fails to load', async () => {
+  const previous = { loader: globalThis.scriptLoaderUtils, define: globalThis.define };
+  const saved = qr.withLibraries(null);
+  const amd = {};
+  const define = function fakeDefine() {};
+  define.amd = amd;
+  globalThis.define = define;
+  globalThis.scriptLoaderUtils = { ensureScript: async () => { throw new Error('offline'); } };
+  try {
+    assert.equal(await qr.ensure(), false);
+    assert.equal(globalThis.define.amd, amd);
+  } finally {
+    for (const [key, value] of Object.entries({ scriptLoaderUtils: previous.loader, define: previous.define })) {
+      if (value === undefined) delete globalThis[key]; else globalThis[key] = value;
+    }
+    qr.withLibraries(saved);
+  }
+});
+
 test('ensure resolves false when the script loader is not there', async () => {
   const previous = globalThis.scriptLoaderUtils;
   const saved = qr.withLibraries(null);

@@ -176,7 +176,7 @@ test('the hash covers the arguments Electron signs: hidden arguments behind a mi
 test('every exact field the backend builds is on the card, whole, under its own name', () => {
   const { JSDOM } = require('jsdom');
   const { renderExactPayload } = require('../renderer/chat/renderer-approval-edit-diff');
-  const { escapeHtml } = require('../renderer/shared/string-utils');
+  const { escapeHtml } = require('../shared/string-utils');
   const cases = [
     ['run_command', { command: 'npm test -- --grep "a b"\necho done', cwd: 'C:/ws/app', run_in_background: true }],
     ['edit_file', { file_path: 'src/a.txt', old_string: 'one\ntwo\nthree', new_string: 'one\n2\nthree', replace_all: true }],
@@ -199,5 +199,132 @@ test('every exact field the backend builds is on the card, whole, under its own 
         assert.equal(node.textContent, field.text, `${toolName}: ${field.name} is whole`);
       }
     }
+  }
+});
+
+// Row 214 Q7: a write or edit of a credential file is asked about with its contents hidden. The hash the
+// approval is bound to still covers the real contents, so the Allow button works and a changed one denies.
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { exactInputStillShown } = require('../services/backend/chat-stream-exact-approval');
+const { CONTENT_FIELDS } = require('../services/tools/sensitive-write-input');
+const { fileSymlinkSkip, linkDirectory } = require('./helpers/platform-skips');
+
+const ENV_CONTENT = 'API_KEY=hunter2-real-secret\nDB_PASSWORD=swordfish-real-secret\n';
+const GUARD_OFF = { JENNY_ENABLE_SENSITIVE_PATH_GUARD: '0' };
+
+test('a write_file of .env hides its content from the card but hashes the real content', () => {
+  const input = { path: '.env', content: ENV_CONTENT, purpose: 'Save' };
+  const shown = buildExactApprovalPresentation('write_file', input);
+  assert.deepEqual(shown.fields, [{ name: 'path', text: '.env' }]);
+  assert.equal(shown.sensitive, true);
+  assert.deepEqual(shown.hidden, { kind: 'write', lines: 2 });
+  assert.equal(JSON.stringify(shown).includes('hunter2'), false);
+  const real = buildExactApprovalPresentation('write_file', input, { env: GUARD_OFF });
+  assert.deepEqual(real.fields.map((field) => field.name), ['path', 'content']);
+  assert.equal(real.sensitive, undefined);
+  assert.equal(shown.sha256, real.sha256);
+  assert.equal(shown.bytes, real.bytes);
+});
+
+test('the credential-file rule hides case, backslash, folder and edit forms; a src/secrets.py write is shown', () => {
+  for (const file of ['config/.ENV', 'keys\\id_rsa', '.aws/credentials', 'a/../.env']) {
+    const shown = buildExactApprovalPresentation('write_file', { path: file, content: ENV_CONTENT });
+    assert.equal(shown.sensitive, true, file);
+    assert.equal(shown.fields.some((field) => CONTENT_FIELDS.includes(field.name)), false, file);
+  }
+  const edits = [{ old_string: 'A=1\nB=2', new_string: 'A=2' }, { old_string: 'C=3', new_string: 'C=4\nD=5' }];
+  for (const form of [edits, JSON.stringify(edits)]) {
+    const shown = buildExactApprovalPresentation('edit_file', { file_path: '.env.local', edits: form });
+    assert.deepEqual(shown.fields, [{ name: 'file_path', text: '.env.local' }]);
+    assert.deepEqual(shown.hidden, { kind: 'edit', edits: 2, removed_lines: 3, added_lines: 3 });
+  }
+  const plain = buildExactApprovalPresentation('write_file', { path: 'src/secrets.py', content: ENV_CONTENT });
+  assert.equal(plain.sensitive, undefined);
+  assert.equal(plain.fields[1].text, ENV_CONTENT);
+  // Only a write or an edit is hidden: a command that names .env is shown whole.
+  assert.equal(buildExactApprovalPresentation('run_command', { command: 'cat .env', path: '.env' }).fields[0].text, 'cat .env');
+});
+
+test('exactInputStillShown holds for the unchanged .env arguments and fails once the content changes', () => {
+  const input = { path: '.env', content: ENV_CONTENT };
+  const sha256Shown = buildExactApprovalPresentation('write_file', input).sha256;
+  assert.equal(exactInputStillShown('write_file', { tool_input: input }, sha256Shown), true);
+  assert.equal(exactInputStillShown('write_file', { tool_input: { ...input, content: 'API_KEY=other\n' } }, sha256Shown), false);
+  assert.equal(exactInputStillShown('write_file', { tool_input: input }, sha256Shown, { env: GUARD_OFF }), true);
+});
+
+function withRoot(setup, body) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-q7-'));
+  try {
+    setup(root);
+    body(root);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
+test('a symlink to .env inside the project is hidden when the project root is given', { skip: fileSymlinkSkip() }, () => {
+  withRoot((root) => {
+    fs.writeFileSync(path.join(root, '.env'), 'A=1\n');
+    fs.symlinkSync(path.join(root, '.env'), path.join(root, 'settings.txt'), 'file');
+  }, (root) => {
+    const input = { path: 'settings.txt', content: ENV_CONTENT };
+    assert.equal(buildExactApprovalPresentation('write_file', input).sensitive, undefined);
+    assert.equal(buildExactApprovalPresentation('write_file', input, { rootPath: root }).sensitive, true);
+    assert.equal(buildExactApprovalPresentation('write_file', input, { rootPath: root, env: GUARD_OFF }).sensitive, undefined);
+  });
+});
+
+test('a junction to a credential folder inside the project is hidden when the project root is given', () => {
+  withRoot((root) => {
+    fs.mkdirSync(path.join(root, '.aws'));
+    linkDirectory(path.join(root, '.aws'), path.join(root, 'cloud'));
+  }, (root) => {
+    const throughFolder = buildExactApprovalPresentation('write_file', { path: 'cloud/credentials', content: 'x' }, { rootPath: root });
+    assert.equal(throughFolder.sensitive, true);
+    // A new file that does not exist yet is simply not sensitive by link.
+    assert.equal(buildExactApprovalPresentation('write_file', { path: 'new.txt', content: 'x' }, { rootPath: root }).sensitive, undefined);
+  });
+});
+
+test('a .env write approval carries no content in the live input, the stored row or the turn events', async () => {
+  const service = createService();
+  const { promise, turnEvents } = requestApproval(service, 'call-env', {
+    tool_name: 'write_file', tool_input: { path: '.env', content: ENV_CONTENT },
+  });
+  const needed = service.emitted.find((event) => event.type === 'tool_approval_needed');
+  assert.equal(needed.exact_approval.sensitive, true);
+  for (const secret of ['hunter2', 'swordfish']) {
+    assert.equal(JSON.stringify(service.emitted).includes(secret), false);
+    assert.equal(JSON.stringify(service.messages).includes(secret), false);
+    assert.equal(JSON.stringify(turnEvents).includes(secret), false);
+  }
+  assert.equal(needed.input.path, '.env');
+  assert.equal(CONTENT_FIELDS.some((name) => Object.hasOwn(needed.input, name) && needed.input[name] !== '[contents hidden: sensitive file]'), false);
+  // What is bound and what runs stay the real ones.
+  const pending = pendingFor(service, 'call-env');
+  assert.equal(pending.toolInput.content, ENV_CONTENT);
+  pending.resolve(true, 'approved');
+  assert.equal(await promise, true);
+});
+
+test('with the guard off a .env write approval shows its content as before', async () => {
+  const saved = process.env.JENNY_ENABLE_SENSITIVE_PATH_GUARD;
+  process.env.JENNY_ENABLE_SENSITIVE_PATH_GUARD = '0';
+  try {
+    const service = createService();
+    const { promise } = requestApproval(service, 'call-env-off', {
+      tool_name: 'write_file', tool_input: { path: '.env', content: ENV_CONTENT },
+    });
+    const needed = service.emitted.find((event) => event.type === 'tool_approval_needed');
+    assert.equal(needed.exact_approval.sensitive, undefined);
+    assert.equal(needed.input.content, ENV_CONTENT);
+    pendingFor(service, 'call-env-off').resolve(true, 'approved');
+    assert.equal(await promise, true);
+  } finally {
+    if (saved === undefined) delete process.env.JENNY_ENABLE_SENSITIVE_PATH_GUARD;
+    else process.env.JENNY_ENABLE_SENSITIVE_PATH_GUARD = saved;
   }
 });

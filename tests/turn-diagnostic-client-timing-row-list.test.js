@@ -8,7 +8,7 @@ const path = require('node:path');
 
 const { dumpTurnDiagnostic } = require('../services/backend/turn-diagnostic-dump');
 const {
-  storePendingClientTiming, takePendingClientTiming, CLIENT_TIMING_PENDING_TTL_MS,
+  storePendingClientTiming, takePendingClientTiming, CLIENT_TIMING_PENDING_TTL_MS, normalizeClientTiming,
 } = require('../services/backend/turn-diagnostic-client-timing');
 
 function makeTempDir(t) {
@@ -98,4 +98,10 @@ test('client_timing keeps the row-list morph counters and their bounded reason h
   assert.equal(payload.client_timing.scroll_snaps, 3);
   assert.equal(payload.client_timing.scroll_snap_max_px, 218);
   assert.deepEqual(payload.client_timing.scroll_snap_reasons, { 'tail_cushion:reply_end': 2, virtualizer: 1 });
+});
+
+test('render wall-time fields pass the client_timing allowlist (row 239 F4)', () => {
+  assert.deepEqual(normalizeClientTiming({
+    render_ms_total: 449.95, render_ms_max: 312.46, renders_over_16ms: 4, renders_over_50ms: 2, render_ms_other: 9,
+  }), { render_ms_total: 449.95, render_ms_max: 312.46, renders_over_16ms: 4, renders_over_50ms: 2 });
 });

@@ -3,7 +3,7 @@
  * mapping the artifact panel and the image viewer share. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('../shared/string-utils'));
+    module.exports = factory(require('../../shared/string-utils'));
     return;
   }
   root.inventoryArtifactFigure = factory(root.stringUtils);
@@ -43,12 +43,12 @@
 
   /* A disabled frame (an unavailable image) announces itself unavailable and keeps its "View …"
    * label in data-inv-artifact-view-aria for the card utils to restore after a successful retry. */
-  function renderMedia({ kind, id, sessionId, image, viewAria, actions, labels, width, height, unavailable, disabled }) {
+  function renderMedia({ kind, viewerKind, id, sessionId, image, viewAria, viewTitle, actions, labels, width, height, unavailable, disabled }) {
     const aria = disabled ? labels.unavailable : viewAria;
     const open = id
-      ? `<button type="button" class="inv-artifact-figure-frame" data-image-viewer-open="${escapeHtml(kind)}" data-image-id="${escapeHtml(id)}" data-session-id="${escapeHtml(sessionId)}"`
+      ? `<button type="button" class="inv-artifact-figure-frame" data-image-viewer-open="${escapeHtml(viewerKind || kind)}" data-image-id="${escapeHtml(id)}" data-session-id="${escapeHtml(sessionId)}"`
         + (disabled ? ` aria-disabled="true" data-inv-artifact-view-aria="${escapeHtml(viewAria)}"` : '')
-        + ` aria-label="${escapeHtml(aria)}" title="${escapeHtml(aria)}">${image}${unavailable || ''}</button>`
+        + ` aria-label="${escapeHtml(aria)}" title="${escapeHtml(disabled ? aria : (viewTitle || aria))}">${image}${unavailable || ''}</button>`
       : `<span class="inv-artifact-figure-frame">${image}${unavailable || ''}</span>`;
     return `<div class="inv-artifact-figure-media"${ratioStyle(width, height)}>${open}`
       + (id && actions.length ? renderTools(kind, id, sessionId, actions, labels) : '') + '</div>';
@@ -88,16 +88,25 @@
   }
 
   /* An attached or tool-output image with a ready source. Without an id it cannot be addressed,
-   * so it renders framed but without the viewer button or tools. */
+   * so it renders framed but without the viewer button or tools. Row 143 S4 options, all additive:
+   * viewerKind (what the viewer opens), actions ([] = no tools), className, captionParts
+   * ([stem, ext]) and meta (a second caption line); labels.viewTitle is the frame's tooltip. */
   function renderSourceFigure(opts) {
     const o = opts || {};
     const labels = o.labels || {};
     const kind = o.kind === 'tool' ? 'tool' : 'attachment';
     const image = `<img class="inv-artifact-figure-image" src="${escapeHtml(o.src)}" alt="${escapeHtml(o.alt)}" decoding="async">`;
-    return `<figure class="inv-artifact-figure inv-artifact-figure--${kind}">`
-      + renderMedia({ kind, id: o.id, sessionId: o.sessionId, image, viewAria: labels.viewAria, actions: ['copy', 'save-as'], labels,
+    const parts = Array.isArray(o.captionParts) ? o.captionParts : null;
+    const title = o.caption
+      ? `<span class="inv-artifact-figure-title"${parts ? ' dir="auto"' : ''} title="${escapeHtml(o.caption)}">`
+        + (parts ? `<span class="attachment-name-stem">${escapeHtml(parts[0])}</span>${parts[1] ? `<span class="attachment-name-ext">${escapeHtml(parts[1])}</span>` : ''}` : escapeHtml(o.caption))
+        + '</span>' : '';
+    const meta = o.meta ? `<span class="inv-artifact-figure-meta">${escapeHtml(o.meta)}</span>` : '';
+    return `<figure class="inv-artifact-figure inv-artifact-figure--${kind}${o.className ? ` ${escapeHtml(o.className)}` : ''}">`
+      + renderMedia({ kind, viewerKind: o.viewerKind, id: o.id, sessionId: o.sessionId, image, viewAria: labels.viewAria, viewTitle: labels.viewTitle,
+        actions: Array.isArray(o.actions) ? o.actions : ['copy', 'save-as'], labels,
         unavailable: `<span class="inv-artifact-figure-unavailable">${escapeHtml(labels.unavailable)}</span>` })
-      + (o.caption ? `<figcaption class="inv-artifact-figure-caption"><span class="inv-artifact-figure-title" title="${escapeHtml(o.caption)}">${escapeHtml(o.caption)}</span></figcaption>` : '')
+      + (title || meta ? `<figcaption class="inv-artifact-figure-caption">${title}${meta}</figcaption>` : '')
       + '</figure>';
   }
 

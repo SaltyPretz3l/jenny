@@ -1,3 +1,4 @@
+const { jpegStill } = require('./helpers/jpeg-still');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
@@ -43,6 +44,25 @@ test('the page-facing prepare keeps rejecting the same out-of-root text', async 
   assert.match(result.rejected[0].reason, /outside the tools workspace root/i);
 });
 
+test('the page-facing prepare rejects an image outside the roots, whatever its extension', async () => {
+  const { handlers, preparedCalls } = createHandlers();
+  const result = await handlers['attachments.prepare']({}, ['D:/outside/photo.png']);
+
+  assert.deepEqual(preparedCalls.map((call) => call.paths), [[]]);
+  assert.equal(result.accepted.length, 0);
+  assert.equal(result.rejected.length, 1);
+  assert.match(result.rejected[0].reason, /outside the tools workspace root/i);
+});
+
+test('prepareDroppedPaths still admits an image outside the roots', async () => {
+  const { handlers, preparedCalls } = createHandlers();
+  const result = await handlers['attachments.prepareDroppedPaths']({}, ['D:/outside/photo.png']);
+
+  assert.deepEqual(preparedCalls.map((call) => call.paths), [['D:/outside/photo.png']]);
+  assert.equal(result.accepted.length, 1);
+  assert.equal(result.rejected.length, 0);
+});
+
 test('prepareDroppedPaths tolerates a missing path list', async () => {
   const { handlers, preparedCalls } = createHandlers();
   const result = await handlers['attachments.prepareDroppedPaths']({}, undefined);
@@ -79,7 +99,14 @@ function mediaFixture(t, { enabled = true, owner = null } = {}) {
   t.after(() => fs.rmSync(rootDir, { recursive: true, force: true }));
   const attachmentAssetStore = new AttachmentAssetStore({ rootDir, nativeImage: null });
   const decoded = [];
-  const worker = { decodeAudio: async (file) => { decoded.push(file); return { wav: wavBuffer(), durationMs: 1500 }; } };
+  const worker = {
+    decodeAudio: async (file) => { decoded.push(file); return { wav: wavBuffer(), durationMs: 1500 }; },
+    decodeVideo: async (file) => {
+      decoded.push(file);
+      const jpeg = jpegStill({ width: 64, height: 36 });
+      return { stills: Array.from({ length: 8 }, () => jpeg), wav: wavBuffer(), durationMs: 8000, width: 64, height: 36 };
+    },
+  };
   const handlers = createAttachmentIpcHandlers({
     backendService: owner
       ? { projectAuthority: {}, sessionAttachmentAuthority: Object.assign(Object.create(SessionAttachmentAuthority.prototype), owner) }
@@ -135,13 +162,15 @@ test('flag off: an mp3 is rejected by the sync path and the worker is never call
   assert.equal(decoded.length, 0);
 });
 
-test('flag on: the page-facing prepare lets an audio file bypass the root check', async (t) => {
-  const { handlers, file } = mediaFixture(t);
+test('flag on: the page-facing prepare keeps an outside audio file under the root check', async (t) => {
+  const { handlers, decoded, file } = mediaFixture(t);
   const clip = file('outside.flac');
   const note = file('outside.txt');
   const result = await handlers['attachments.prepare']({}, [clip, note]);
-  assert.deepEqual(result.accepted.map((entry) => entry.kind), ['audio']);
-  assert.match(result.rejected[0].reason, /tools workspace root/);
+  assert.equal(result.accepted.length, 0);
+  assert.equal(result.rejected.length, 2);
+  for (const entry of result.rejected) assert.match(entry.reason, /tools workspace root/);
+  assert.equal(decoded.length, 0);
 });
 
 test('flag off: the page-facing prepare keeps an audio file out of the bypass', async (t) => {
@@ -181,5 +210,41 @@ test('imports register audio receipts and a failed registration deletes the audi
 
   const failing = mediaFixture(t, { owner: { ...owner, registerImportedAssets: () => { throw new Error('refused'); } } });
   await assert.rejects(() => failing.handlers['attachments.prepareDroppedPaths']({}, [failing.file('y.mp3')], { session_id: 's1' }), /refused/);
+  assert.deepEqual(failing.attachmentAssetStore.listManagedAssetPaths({ minAgeMs: 0 }), []);
+});
+
+// Row 143 S3: video takes the same flag-gated, user-granted path as audio.
+test('flag on: a dropped video is accepted, a page-supplied outside path is not; off, it stays unsupported', async (t) => {
+  const on = mediaFixture(t);
+  const refusedByPage = await on.handlers['attachments.prepare']({}, [on.file('outside.mp4')]);
+  assert.equal(refusedByPage.accepted.length, 0);
+  assert.match(refusedByPage.rejected[0].reason, /tools workspace root/);
+  assert.equal(on.decoded.length, 0);
+  const result = await on.handlers['attachments.prepareDroppedPaths']({}, [on.file('dropped.mp4')]);
+  assert.deepEqual(result.accepted.map((entry) => entry.kind), ['video']);
+  const off = mediaFixture(t, { enabled: false });
+  const refused = await off.handlers['attachments.prepareDroppedPaths']({}, [off.file('clip.mp4')]);
+  assert.equal(refused.accepted.length, 0);
+  assert.match(refused.rejected[0].reason, /Unsupported attachment type/);
+  assert.equal(off.decoded.length, 0);
+  let filters = null;
+  const withDialog = createAttachmentIpcHandlers({
+    backendService: {}, shellConfigService: {}, getMainWindow: () => null, prepareAttachmentEntries,
+    dialog: { showOpenDialog: async (_window, options) => { filters = options.filters; return { canceled: true }; } },
+    attachmentAssetStore: null, processRef: { cwd: () => '.' }, isChildPath: () => false, log: () => null,
+    isMediaAttachmentsEnabled: () => true, getMediaWorker: () => ({}),
+  });
+  await withDialog['attachments.pick']({}, {});
+  for (const extension of ['mp4', 'm4v', 'mov', 'mkv', 'webm']) assert.ok(filters[0].extensions.includes(extension), extension);
+  assert.equal(filters[0].extensions.filter((extension) => extension === 'webm').length, 1);
+});
+
+test('a failed registration deletes every file of an imported video', async (t) => {
+  const owner = {
+    captureImportScope: (sessionId) => ({ sessionId }),
+    registerImportedAssets: () => { throw new Error('refused'); },
+  };
+  const failing = mediaFixture(t, { owner });
+  await assert.rejects(() => failing.handlers['attachments.prepareDroppedPaths']({}, [failing.file('v.mp4')], { session_id: 's1' }), /refused/);
   assert.deepEqual(failing.attachmentAssetStore.listManagedAssetPaths({ minAgeMs: 0 }), []);
 });

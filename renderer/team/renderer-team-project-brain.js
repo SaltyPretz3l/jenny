@@ -4,12 +4,13 @@
  * project and when someone asks @Jenny in its channels, plus one switch that adds JENNY.md from the project folder. The decisions are
  * short agreed items (at most 30), newest first by the day they last changed, each with where it came from. Writers and admins edit
  * the brief and add, edit and archive decisions; only project admins restore and delete (delete asks first); readers read, and every
- * control that does not apply is greyed with its reason, never hidden.
+ * control that does not apply is greyed with its reason as its title, never hidden (the page says a role's reason once for the whole
+ * group, row 231 D4 A: no visible line here; a missing precondition, no project files, is the JENNY.md row's own help).
  *
  * The brief and the decisions are one document on the host with one revision. Every write names the revision last read (`expected_rev`).
  * The brief editor sends the revision read when it opened; a `team_brain_conflict` keeps the person's text, reads again, says who
  * saved first and offers "Show {name}’s version", "Save over it" (sends the re-read revision) and Cancel. A decision write that meets
- * a conflict says so and reads again. The switch saves at once with the saved text unchanged. One call at a time (every write control
+ * a conflict says so and reads again. The JENNY.md switch (a Settings row) saves at once with the saved text unchanged. One call at a time (every write control
  * is disabled while one is out), the focus goes back to the control that was used, a `brain_changed` push reads both again when its
  * revision is newer and leaves an open editor or form alone. Off on this host (`team_brain_off`): one fact line, no controls.
  * Nothing is kept outside this instance; `dispose()` drops it all and ignores late answers. Host and member text is untrusted: the
@@ -31,7 +32,7 @@
 
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
-    || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+    || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
   const { BRIEF_MAX, TITLE_MAX, BODY_MAX, DECISIONS_MAX } = dataModule.BOUNDS; // the host's text bounds, counted in code points: one table
   const { points } = dataModule;
@@ -43,6 +44,7 @@
     body: 'teamBrainBody', save: 'teamBrainFormSave', sure: 'teamBrainDeleteCancel', row: 'teamBrainEdit-', briefSave: 'teamBrainSave' });
 
   function inv() { return globalThis.inventory || {}; }
+  const settingsRow = (options) => (inv().settingsField || (typeof require === 'function' ? require('../inventory/settings-field') : null))({ variant: 'row', ...options });
   // The inventory text field (a Node test that builds its own inventory reaches the primitive directly).
   function textField(options) {
     const draw = globalThis.inventoryTextField || (typeof require === 'function' ? require('../inventory/text-field') : null);
@@ -286,8 +288,8 @@
 
     const note = (...lines) => lines.filter(Boolean).map((line) => '<p class="team-set-note" role="status">' + escapeHtml(line) + '</p>').join('');
     const fact = (line) => '<p class="team-page__fact">' + escapeHtml(line) + '</p>';
-    const section = (name, heading, body, count = '') => '<section data-team-project-section="' + name + '"><h3>' + escapeHtml(heading)
-      + (count ? ' <span class="team-set-count">' + escapeHtml(count) + '</span>' : '') + '</h3>' + body + '</section>';
+    const section = (name, heading, body, count = '') => '<section data-team-project-section="' + name + '"><h4>' + escapeHtml(heading)
+      + (count ? ' <span class="team-set-count">' + escapeHtml(count) + '</span>' : '') + '</h4>' + body + '</section>';
     function btn(action, label, { variant = 'secondary', title = label, disabled = false, id = '', dataset = {}, pressed } = {}) {
       return inv().actionButton({ label, variant, size: 'sm', title, disabled, domId: id, ariaPressed: pressed, dataset: { 'project-action': action, ...dataset } });
     }
@@ -321,14 +323,17 @@
         const edit = btn('brain-edit', jt('team.brain.edit', 'Edit brief'), { disabled: !may || busy, id: ID.edit, title: may ? jt('team.brain.edit', 'Edit brief') : readerWhy('brief') });
         body = (brief.text ? '<div class="team-brief__text chat-bubble-markdown" dir="auto">' + markdown(brief.text) + '</div>'
           : fact(jt('team.brain.briefEmpty', 'No brief yet. Tell Jenny what this project is, its conventions and what to avoid.')))
-          + '<div class="team-page__acts">' + edit + '</div>' + (may ? '' : fact(readerWhy('brief')));
+          + '<div class="team-page__acts">' + edit + '</div>';
       }
-      const mdWhy = !may ? readerWhy('brief') : !data.mdAvailable ? jt('team.brain.noFiles', 'This team’s host offers no project files, so there is no JENNY.md to read.') : '';
+      // A reader's reason is the page's group line (the Edit button and the switch keep it as their title); no project files is this row's own.
+      const noFiles = data.mdAvailable ? '' : jt('team.brain.noFiles', 'This team’s host offers no project files, so there is no JENNY.md to read.');
+      const mdWhy = !may ? readerWhy('brief') : noFiles;
       const label = jt('team.brain.mdLabel', 'Also read JENNY.md from the project folder');
-      const switchHtml = inv().toggleSwitch({ id: ID.md, domId: ID.md, label, checked: brief.include_jenny_md, disabled: Boolean(mdWhy) || busy, tooltip: mdWhy || label,
-        description: jt('team.brain.mdDescription', 'JENNY.md at the top of {project}’s files, up to 8 KB.', { project: project() }) });
+      const switchHtml = settingsRow({ id: 'teamBrainMdRow', titleId: 'teamBrainMdTitle', label, className: mdWhy ? 'settings-field--unavailable' : '', reason: noFiles,
+        help: jt('team.brain.mdDescription', 'JENNY.md at the top of {project}’s files, up to 8 KB.', { project: project() }),
+        controlHtml: inv().toggleSwitch({ id: ID.md, domId: ID.md, bare: true, labelledBy: 'teamBrainMdTitle', checked: brief.include_jenny_md, disabled: Boolean(mdWhy) || busy, tooltip: mdWhy || label }) });
       const intro = fact(jt('team.brain.briefFact', 'Jenny reads this in every Project Chat here and when someone asks @Jenny in this project’s channels.'));
-      return section('brief', jt('team.brain.briefHeading', 'Brief for Jenny'), intro + body + switchHtml + (mdWhy && may ? fact(mdWhy) : '') + note(readError, notes.brief), who);
+      return section('brief', jt('team.brain.briefHeading', 'Brief for Jenny'), intro + body + switchHtml + note(readError, notes.brief), who);
     }
 
     // `{name} · {date} · {source}`: the source is a link that opens the channel or the conversation, or plain words.

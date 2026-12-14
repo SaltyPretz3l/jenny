@@ -9,7 +9,7 @@ const {
 const {
   ENGINE_TUNING_FIELDS,
   ENGINE_TUNING_GROUPS,
-} = require('../../renderer/shared/engine-tuning-schema');
+} = require('../../shared/engine-tuning-schema');
 
 const inventory = {
   settingsField: require('../../renderer/inventory/settings-field'),

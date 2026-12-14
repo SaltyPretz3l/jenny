@@ -157,6 +157,31 @@ test('an unlisted artifact falls back to a single open and an unlisted attachmen
   assert.equal(h.calls.length, before);
 });
 
+test('select of a sent video opens its stills only, in order from still 1, and an unknown video opens nothing', async () => {
+  const state = galleryState();
+  state.messagesBySession.get('s1').push({ id: 'u2', role: 'user', attachments: [
+    { id: 'vid-1', kind: 'video', assetPath: 'C:\\x\\video\\20261212_ab12cd34ef56_s01.jpg', stillCount: 8, durationMs: 8000, displayName: 'Beach.mp4' },
+    { id: 'vid-far', kind: 'video', assetPath: 'https://example.invalid/clip_s01.jpg' },
+  ] });
+  const h = harness({ state });
+  const launcher = h.window.rendererImageViewerController;
+  const contextNode = { node: true };
+  await launcher.open({ sessionId: 's1', select: { kind: 'video', id: 'vid-1' }, contextNode });
+  const [, opened] = h.calls.find(Array.isArray);
+  assert.equal(opened.index, 0);
+  assert.equal(opened.contextNode, contextNode);
+  assert.deepEqual(opened.items.map((item) => item.key), Array.from({ length: 8 }, (_, i) => `video:vid-1:${i + 1}`));
+  assert.equal(opened.items[0].src, 'file:///C:/x/video/20261212_ab12cd34ef56_s01.jpg');
+  assert.equal(opened.items[7].src, 'file:///C:/x/video/20261212_ab12cd34ef56_s08.jpg');
+  assert.equal(opened.items[2].caption, 'At 0:02 \u00b7 what Jenny sent to the model');
+  assert.equal(opened.items.every((item) => item.messageId === 'u2' && item.sessionId === 's1' && !('ref' in item)), true);
+  const before = h.calls.length;
+  assert.equal(await launcher.open({ sessionId: 's1', select: { kind: 'video', id: 'unknown' } }), false);
+  assert.equal(await launcher.open({ sessionId: 's1', select: { kind: 'video', id: 'vid-far' } }), false, 'a non-local still is not opened');
+  assert.equal(await launcher.open({ sessionId: 'other', select: { kind: 'video', id: 'vid-1' } }), false);
+  assert.equal(h.calls.length, before);
+});
+
 test('source items route copy/save/reveal to chat images; copy prompt uses the clipboard', async () => {
   const h = harness({ state: galleryState() });
   await h.window.rendererImageViewerController.open({ sessionId: 's1', select: { kind: 'attachment', id: 'att-1' } });

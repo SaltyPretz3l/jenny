@@ -9,6 +9,10 @@
   const controllers = new WeakMap();
   const roles = { rolesPointerRow: (...args) => (globalThis.rendererSettingsLazyRenderers || require('./renderer-settings-lazy-renderers')).rolesPointerRow(...args) };
   const providers = ['chatgpt', 'codex-cli', 'api-provider'];
+  // The fixed alias the sidecar and the validator know for the local helper (row 179).
+  const LOCAL_ALIAS = 'local';
+  const localLabel = () => jt('settings.subagents.localHelper', 'Local helper');
+  const engineLabel = (engine) => (engine === 'ninfer' ? 'NInfer' : engine === 'llama-server' ? 'llama-server' : '');
   const clone = (row) => ({ defaultModel: row?.defaultModel || '', defaultEffort: row?.defaultEffort || '',
     preferredModels: [...(row?.preferredModels || [])], allowedModels: [...(row?.allowedModels || [])],
     maxEffort: row?.maxEffort || '' });
@@ -59,6 +63,11 @@
     const draft = () => pending || saved();
     const toolDisabled = () => getFeatures().tools?.subagents === false || getFeatures().availability?.tools?.subagents?.enabled === false;
     const models = () => (Array.isArray(catalog[provider]?.models) ? catalog[provider].models : []).slice(0, 128);
+    // The picked local helper ({ engine, model }), or null when none is set.
+    const localHelper = () => {
+      const picked = getFeatures().localSubagentEngine;
+      return picked && engineLabel(picked.engine) && picked.model ? { engine: picked.engine, model: String(picked.model) } : null;
+    };
     const efforts = () => {
       const row = models().find((model) => model.id === draft().defaultModel);
       return Array.isArray(row?.reasoning_efforts) ? row.reasoning_efforts.filter((effort) => Object.hasOwn(effortLabels(), effort)) : [];
@@ -88,16 +97,23 @@
       if (current.defaultEffort && !effortChoices.some((choice) => choice.value === current.defaultEffort)) {
         effortChoices.push({ value: current.defaultEffort, label: effortLabels()[current.defaultEffort] || current.defaultEffort, disabled: true });
       }
-      const staleDefault = current.defaultModel && !available.some((model) => model.id === current.defaultModel && model.available !== false);
+      const staleDefault = current.defaultModel && current.defaultModel !== LOCAL_ALIAS && !available.some((model) => model.id === current.defaultModel && model.available !== false);
       const staleEffort = current.defaultEffort && !efforts().includes(current.defaultEffort);
       let status = message || (staleEffort && !staleDefault ? jt('settings.subagents.defaultEffortUnavailable', 'Saved default effort is no longer available. Delegation uses a supported effort automatically.') : '') || (staleDefault ? jt('settings.subagents.defaultUnavailable', 'Saved default is no longer available. Delegation uses an available model automatically.') : '');
       if (!status) status = loading ? jt('settings.subagents.catalogLoading', 'Checking available models…')
         : !available.length ? jt('settings.subagents.catalogEmpty', 'No model catalog is available for this provider. Connect it in Models and refresh.')
           : catalog[provider]?.available === false ? jt('settings.subagents.providerUnavailable', 'This provider is unavailable. Saved preferences apply when it is ready.')
             : catalog[provider]?.stale ? jt('settings.subagents.catalogStale', 'Showing a cached model catalog. Refresh to check availability.') : '';
-      const markup = roles.rolesPointerRow('subagentPointer', jt('settings.subagents.pointer.title', 'Helper models'),
-        jt('settings.subagents.pointer.text', '{provider} chats hand side work to {model}.', { provider: providerName,
-          model: current.defaultModel ? helperModel?.label || current.defaultModel : jt('settings.subagents.pointer.same', 'the same model as the chat') }))
+      const helper = localHelper();
+      const pointerModel = current.defaultModel === LOCAL_ALIAS ? jt('settings.subagents.pointer.local', 'the local helper')
+        : current.defaultModel ? helperModel?.label || current.defaultModel : jt('settings.subagents.pointer.same', 'the same model as the chat');
+      const pointerText = `${jt('settings.subagents.pointer.text', '{provider} chats hand side work to {model}.', { provider: providerName, model: pointerModel })} `
+        + (helper ? jt('settings.subagents.pointer.localSet', 'Local helper: {model} on {engine}.', { model: helper.model, engine: engineLabel(helper.engine) })
+          : jt('settings.subagents.pointer.localNone', 'No local helper is set.'));
+      const allowedChoices = [{ value: '', label: jt('settings.subagents.addAllowed', 'Add allowed model') }, ...available
+        .filter((model) => !current.allowedModels.includes(model.id)).map((model) => ({ value: model.id, label: model.label || model.id, disabled: model.available === false })),
+      ...(current.allowedModels.includes(LOCAL_ALIAS) ? [] : [{ value: LOCAL_ALIAS, label: localLabel(), disabled: !helper }])];
+      const markup = roles.rolesPointerRow('subagentPointer', jt('settings.subagents.pointer.title', 'Helper models'), pointerText)
         + row('subagent-routing-provider', jt('settings.subagents.limitsFor', 'Limits for'), select('provider', provider,
         [{ value: 'chatgpt', label: jt('settings.subagents.chatgpt', 'ChatGPT') }, { value: 'codex-cli', label: jt('settings.subagents.codexCli', 'Codex CLI') },
           { value: 'api-provider', label: jt('settings.subagents.apiProvider', 'API providers') }]),
@@ -111,15 +127,13 @@
           button('up', jt('settings.subagents.moveUp', 'Move up'), index, index === 0, id)
           + button('down', jt('settings.subagents.moveDown', 'Move down'), index, index === current.preferredModels.length - 1, id)
           + button('remove', jt('settings.subagents.remove', 'Remove'), index, false, id))).join('')
-        + row('subagent-routing-allowed', jt('settings.subagents.allowedModels', 'Allowed models'), select('allowed', '',
-          [{ value: '', label: jt('settings.subagents.addAllowed', 'Add allowed model') }, ...available
-            .filter((model) => !current.allowedModels.includes(model.id)).map((model) => ({ value: model.id, label: model.label || model.id, disabled: model.available === false }))], current.allowedModels.length >= 16),
-        jt('settings.subagents.allowedHelp', 'An empty list allows every available model. A populated list restricts every subagent to these models.'))
-        + current.allowedModels.map((id, index) => row(`subagent-allowed-${index}`, available.find((model) => model.id === id)?.label || id,
-          button('remove', jt('settings.subagents.remove', 'Remove'), index, false, id, 'allowed'))).join('')
+        + row('subagent-routing-allowed', jt('settings.subagents.allowedModels', 'Allowed models'), select('allowed', '', allowedChoices, current.allowedModels.length >= 16),
+        jt('settings.subagents.allowedHelpLocal', 'An empty list allows every available model and the local helper. A populated list restricts every subagent to these models, the local helper included.'))
+        + current.allowedModels.map((id, index) => row(`subagent-allowed-${index}`, id === LOCAL_ALIAS ? localLabel() : available.find((model) => model.id === id)?.label || id,
+          button('remove', jt('settings.subagents.remove', 'Remove'), index, false, id === LOCAL_ALIAS ? localLabel() : id, 'allowed'))).join('')
         + row('subagent-routing-maximum', jt('settings.subagents.maximumEffort', 'Maximum effort'), select('maximum', current.maxEffort,
           [{ value: '', label: jt('settings.subagents.noMaximum', 'No maximum') }, ...Object.keys(effortLabels()).filter((effort) => effort !== 'default').map((effort) => ({ value: effort, label: effortLabels()[effort] }))]),
-        jt('settings.subagents.maximumHelp', 'This limit applies to explicit choices, defaults and inherited effort. The primary agent cannot override it.'))
+        jt('settings.subagents.maximumHelpLocal', 'This limit applies to explicit choices, defaults and inherited effort, on the local helper too. The primary agent cannot override it.'))
         + row('subagent-routing-actions', '', button('reset', jt('settings.subagents.reset', 'Reset provider'), undefined, equal(current, empty()))
           + button('refresh', jt('settings.subagents.refresh', 'Refresh models'), undefined, loading));
       host.setAttribute('aria-disabled', String(toolDisabled()));

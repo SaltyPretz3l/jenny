@@ -373,7 +373,6 @@ test('safe runner partitions sequential-risk suites from parallel-safe suites', 
     'tests/packaging-launch-probe.test.js',
     'tests/main-lifecycle.test.js',
     'tests/electron-shell-smoke.test.js',
-    'tests/plugins/lifecycle/real-store-e2e.test.js',
     // 2026-07-20 lane narrowing: light renderer-*shell* VM-harness suites are
     // parallel-safe locally (self-contained, own child process) and no longer
     // ride the sequential lane. The heavy/contention-sensitive tail (e.g.
@@ -398,7 +397,6 @@ test('safe runner partitions sequential-risk suites from parallel-safe suites', 
     'tests/packaging-launch-probe.test.js',
     'tests/main-lifecycle.test.js',
     'tests/electron-shell-smoke.test.js',
-    'tests/plugins/lifecycle/real-store-e2e.test.js',
     'tests/renderer-shell-settings.test.js',
     'tests/renderer-workspace-shell.test.js',
     'tests/renderer-incremental-dom.test.js',

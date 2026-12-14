@@ -405,40 +405,60 @@ test('dashboard manager registers and owns the away digest Home widget', async (
   assert.equal(state.awayDigestReader, null);
 });
 
-test('dashboard manager registers the Usage widget after the away digest; home_usage_stats=false hides it at paint time', async () => {
-  const build = (featureFlags) => {
-    const { documentRef, grid, infoStrip } = createDom();
-    const state = { ui: { activeView: 'home' }, features: { featureFlags } };
-    const manager = createDashboardManager({
-      state,
-      documentRef,
-      shell: null,
-      dom: { homeInfoStrip: infoStrip, homeDashboardGrid: grid },
-      modules: {
-        dashboardRegistry: dashboardRegistryModule,
-        dashboardCalendar: dashboardCalendarModule,
-        dashboardAwayDigest: dashboardAwayDigestModule,
-        dashboardUsageStats: dashboardUsageStatsModule,
-        dashboardLoops: dashboardLoopsModule,
-      },
-      actionButton: inventoryActionButton,
-      callbacks: { appendClientLog: () => {} },
-    });
-    return { manager, grid, state };
-  };
+test('dashboard manager registers and paints the Usage widget after the away digest', async () => {
+  const { documentRef, grid, infoStrip } = createDom();
+  const state = { ui: { activeView: 'home' }, features: { featureFlags: {} } };
+  const manager = createDashboardManager({
+    state,
+    documentRef,
+    shell: null,
+    dom: { homeInfoStrip: infoStrip, homeDashboardGrid: grid },
+    modules: {
+      dashboardRegistry: dashboardRegistryModule,
+      dashboardCalendar: dashboardCalendarModule,
+      dashboardAwayDigest: dashboardAwayDigestModule,
+      dashboardUsageStats: dashboardUsageStatsModule,
+      dashboardLoops: dashboardLoopsModule,
+    },
+    actionButton: inventoryActionButton,
+    callbacks: { appendClientLog: () => {} },
+  });
 
-  const on = build({});
-  assert.deepEqual(on.manager.registry.list().map((widget) => widget.id), ['calendar', 'away-digest', 'usage-stats', 'open-loops']);
-  assert.equal(on.manager.registry.list()[2].title, 'Usage');
-  await on.manager.dispose();
-
-  // Flags hydrate after boot, so the switch is read on every paint, not at registration.
-  const off = build({ home_usage_stats: false });
-  assert.ok(off.manager.registry.list().some((widget) => widget.id === 'usage-stats'));
-  off.manager.render();
-  assert.equal(off.grid.querySelector('[data-widget-id="usage-stats"]'), null, 'killed: not painted');
-  off.state.features.featureFlags.home_usage_stats = true;
-  off.manager.render();
-  assert.ok(off.grid.querySelector('[data-widget-id="usage-stats"]'), 'flag on after hydration: painted');
-  await off.manager.dispose();
+  assert.deepEqual(manager.registry.list().map((widget) => widget.id), ['calendar', 'away-digest', 'usage-stats', 'open-loops']);
+  assert.equal(manager.registry.list()[2].title, 'Usage');
+  manager.render();
+  assert.ok(grid.querySelector('[data-widget-id="usage-stats"]'), 'Usage widget is always painted');
+  await manager.dispose();
 });
+
+// Merged from tests/renderer-dashboard-pinned-notes-key.test.js (row 235 W4.6)
+(() => {
+  // The scratchpad echo drives a full-app renderAll only when the pinned overlay's
+  // content changed; this key is that gate.
+  const assert = require('node:assert/strict');
+  const test = require('node:test');
+
+  const { pinnedNotesKey } = require('../renderer/features/renderer-dashboard-manager');
+
+  const pad = (pins, notes) => ({ pins, notes });
+  const note = (id, text, title = id) => ({ id, title, text });
+
+  test('no pins means an empty key, whatever the notes hold', () => {
+    assert.equal(pinnedNotesKey(pad([], [note('a', 'x')])), '');
+    assert.equal(pinnedNotesKey(undefined), '');
+  });
+
+  test('editing an unpinned note leaves the key unchanged', () => {
+    const before = pinnedNotesKey(pad(['a'], [note('a', 'pinned'), note('b', 'one')]));
+    const after = pinnedNotesKey(pad(['a'], [note('a', 'pinned'), note('b', 'two')]));
+    assert.equal(after, before);
+  });
+
+  test('a pinned note text or title edit, or a pin-set change, changes the key', () => {
+    const base = pinnedNotesKey(pad(['a'], [note('a', 'x'), note('b', 'y')]));
+    assert.notEqual(pinnedNotesKey(pad(['a'], [note('a', 'x2'), note('b', 'y')])), base);
+    assert.notEqual(pinnedNotesKey(pad(['a'], [note('a', 'x', 'Renamed'), note('b', 'y')])), base);
+    assert.notEqual(pinnedNotesKey(pad(['a', 'b'], [note('a', 'x'), note('b', 'y')])), base);
+    assert.notEqual(pinnedNotesKey(pad([], [note('a', 'x'), note('b', 'y')])), base);
+  });
+})();

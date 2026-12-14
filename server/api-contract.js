@@ -447,6 +447,9 @@ const PARAM_SCHEMAS = Object.freeze({
     approval_ttl_ms: { type: 'integer', minimum: 600_000, maximum: 604_800_000 },
     default_model: { anyOf: [{ type: 'null' }, { type: 'string', minLength: 1, maxLength: 200 }] }, carried_names: { type: 'array', maxItems: 2, uniqueItems: true, items: { enum: ['.github', '.vscode'] } } }, // carried_names: row 225 wave 4
   ['project_id', 'expected_rev']), minProperties: 3 },
+  // Row 145 E1: the team host's execution switchboard (server/team/execution/).
+  'team.execution.status': object({}), 'team.execution.set': { ...object({ enabled: { type: 'boolean' }, allow_dep_prepare: { type: 'boolean' }, retry: { const: true } }), minProperties: 1 },
+  'team.project.execution.set': object({ project_id: projectId, mode: { enum: ['off', 'copy', 'synced'] }, expected_rev: teamCount }, ['project_id', 'mode', 'expected_rev']), 'team.project.env.prepare': object({ project_id: projectId }, ['project_id']),
   // Row 223 Phase 5: resume a waiting approval; the conversation is the envelope's `session_id`, as in `approval.resolve`.
   'team.project.approval.resume': object({ approval_id: { ...text(512), minLength: 1 }, decision_revision: id },
     ['approval_id', 'decision_revision']),
@@ -562,7 +565,7 @@ const WITHOUT_SESSION = new Set([
   'team.chat.search', 'team.chat.typing', 'team.presence.set', 'team.chat.react', 'team.chat.pin', 'team.chat.edits',
   'team.chat.pins', 'team.chat.dm_open', 'team.chat.channel_create', 'team.chat.channel_update',
   'team.chat.channel_archive', 'team.chat.channel_delete', 'team.chat.psub_create', 'team.chat.promote_to_conversation',
-  'team.project.settings.get', 'team.project.settings.set', 'team.project.brief.get', 'team.project.decisions.list',
+  'team.project.settings.get', 'team.project.settings.set', 'team.execution.status', 'team.execution.set', 'team.project.execution.set', 'team.project.env.prepare', 'team.project.brief.get', 'team.project.decisions.list',
   'team.project.brief.set', 'team.project.decisions.add', 'team.project.decisions.update', 'team.project.decisions.archive',
   'team.project.decisions.delete', 'team.project.decisions.restore', 'team.chat.catch_up', 'team.chat.catch_up_cancel', 'team.chat.jenny_prefs', 'team.chat.brief_get', 'team.chat.brief_set',
   'team.chat.brief_run', 'team.project.create', 'team.project.rename', 'team.project.members.list',

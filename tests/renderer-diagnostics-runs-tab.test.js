@@ -5,6 +5,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadRendererApp, waitForUi } = require('./helpers/renderer-shell-harness');
+const { waitForUiState } = require('./helpers/wait-for-ui-state');
 const { snapshot, item } = require('./helpers/runs-orchestration-harness');
 
 const OBSERVED_SOURCES = {
@@ -47,7 +48,9 @@ test('Diagnostics › Runs: a third tab mounts the Runs board (owner, 2026-10-03
   assert.equal(reads, 0, 'no runs poll before the tab is shown');
 
   // The board rides the runtime console the Settings page group publishes (lazy since row 32 W2), so the first show loads that group.
-  doc.querySelector('[data-tab="runs"]').click(); await waitForUi(window, 400);
+  doc.querySelector('[data-tab="runs"]').click();
+  // The lazy page group has to load before the board mounts; wait for the board and its first read, which the assertions below need.
+  await waitForUiState(window, () => panel.querySelector('.runs-header') && reads >= 1 && panel.querySelector('.runs-row[data-work-id="work_a"]'), { timeoutMs: 10000, message: 'the Runs board never mounted and read' });
   assert.equal(panel.hidden, false);
   assert.equal(doc.getElementById('diagnosticsOverview').hidden, true);
   assert.equal(doc.getElementById('diagnosticsActivity').hidden, true);
@@ -93,7 +96,8 @@ test('Diagnostics › Runs: the header evidence controls step away, and renderer
   doc.getElementById('logsTopRailTab').click(); await waitForUi(window, 40);
   const actions = doc.querySelector('#logsMasthead .diagnostics-header-actions');
   assert.equal(actions.hidden, false, 'Overview keeps the evidence window and report');
-  doc.querySelector('[data-tab="runs"]').click(); await waitForUi(window, 400);
+  doc.querySelector('[data-tab="runs"]').click();
+  await waitForUiState(window, () => reads >= 1 && actions.hidden, { timeoutMs: 10000, message: 'the Runs board never read while it shows' });
   assert.equal(actions.hidden, true, '"Current run" would read as part of the Runs board');
   assert.ok(reads >= 1);
   assert.ok(window.rendererRuntimeConsole, 'the console seam is published');

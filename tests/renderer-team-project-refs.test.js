@@ -407,7 +407,7 @@ test('L41: the rows draw the author with its title and the "asked Jenny" tag the
     const holder = dom.window.document.createElement('div');
     holder.innerHTML = rows.html([item('p1', 'message', MAYA, 31, 'Why twice?'), item('p2', 'message', MAYA, 32, sneaky), item('t1', 'team_message', DOT, 50, 'Looks right'), item('f1', 'team_message', 'member_gone', 55, 'Old')]);
     const meta = (id) => holder.querySelector('[data-message-id="' + id + '"] .team-msg__meta').innerHTML.replace(/<time[\s\S]*$/, '');
-    assert.equal(meta('p1'), '<span class="team-msg__author" dir="auto" title="Maya · Admin">Maya</span><span class="team-msg__role">asked Jenny</span>');
+    assert.equal(meta('p1'), '<span class="team-msg__author" dir="auto" title="Maya · Admin">Maya</span><span class="team-msg__role team-msg__asked-tag">asked Jenny</span>');
     assert.equal(meta('t1'), '<span class="team-msg__author" dir="auto" title="Dot">Dot</span>');
     assert.equal(meta('f1'), '<span class="team-msg__author" dir="auto" data-former="true" title="This person is no longer on the team">Former member</span>');
     assert.equal(holder.querySelector('[data-message-id="p2"] .team-msg__text').innerHTML, '<p>' + sneaky + '</p>', 'the body is untouched');
@@ -484,4 +484,16 @@ test('the file pane opened at a line shows the file as source with that line mar
   const row = dom.window.document.querySelector('[data-preview-line="3"]');
   assert.ok(row, 'a Markdown file opened at a line shows as source');
   assert.deepEqual([row.classList.contains('is-cited'), row.getAttribute('aria-current'), scrolled.includes('3')], [true, 'true', true]);
+});
+
+test('C7: Board chip marks data-chip-idle="true" when none is picked and clears it once a board is selected', async (t) => {
+  const m = mountConv(t);
+  await flush();
+  const chip = () => m.q('[data-board-chip]');
+  assert.equal(chip().getAttribute('data-chip-idle'), 'true', 'Board none is idle');
+  click(m, chip());
+  await flush();
+  key(m, boardList(m), 'ArrowDown');
+  key(m, boardList(m), 'Enter');
+  assert.equal(chip().hasAttribute('data-chip-idle'), false, 'selected board is active');
 });

@@ -18,15 +18,7 @@ const {
 const { WORKSPACE_FS_ERROR_CODES } = require('../services/backend/error-codes');
 const { linkDirectory } = require('./helpers/platform-skips');
 
-function createDeferred() {
-  let resolve;
-  let reject;
-  const promise = new Promise((resolvePromise, rejectPromise) => {
-    resolve = resolvePromise;
-    reject = rejectPromise;
-  });
-  return { promise, resolve, reject };
-}
+const { createDeferred } = require('./helpers/deferred');
 
 function createRootCoordinator(rootPath, { rootId = 'root-a', generation = 7 } = {}) {
   let context = Object.freeze({ rootPath, rootId, generation, phase: 'ready' });

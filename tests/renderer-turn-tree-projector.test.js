@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const { normalizeChatMessages } = require('../renderer/chat/chat-message-utils');
-const { projectTurnTree } = require('../renderer/chat/renderer-turn-tree-projector');
+const { projectTurnTree } = require('../shared/renderer-turn-tree-projector');
 
 function project(messages) {
   return projectTurnTree({ messages: normalizeChatMessages(messages) });

@@ -11,7 +11,7 @@ const assert = require('node:assert/strict');
 const { JSDOM } = require('jsdom');
 const liveBox = require('../renderer/chat/renderer-reasoning-live-box-follow');
 
-const { createReasoningLiveBoxFollow, capturePatchState, isAnyReaderAway, requestChase } = liveBox;
+const { createReasoningLiveBoxFollow, capturePatchState, isAnyReaderAway, isAnyBodyPaused, isBodyPaused, requestChase } = liveBox;
 
 const NOW_WINDOW_HTML = '<div class="turn-row-list" data-turn-live="true"><div class="chat-row" data-row-id="turn-1:now_line" data-row-kind="now_line">'
   + '<div class="turn-activity-row now-line" data-steady-line="true"></div><div class="now-window">text</div></div></div>';
@@ -192,4 +192,56 @@ test('hover pause: after the window is released, pointer events neither throw no
   assert.equal(h.pendingFrames(), 0);
   assert.doesNotThrow(() => requestChase(h.body));
   assert.equal(h.pendingFrames(), 0);
+});
+
+test('hover pause: sync does not spin frames while hovered, mouseenter/mouseleave work, and paused helpers reflect hover', (t) => {
+  const h = withCleanup(t, setup(NOW_WINDOW_HTML));
+  h.follow.sync(h.timeline);
+  assert.equal(h.body.scrollTop, 800);
+  assert.equal(isBodyPaused(h.body), false);
+  assert.equal(isAnyBodyPaused(), false);
+
+  h.fire('mouseenter');
+  assert.equal(isBodyPaused(h.body), true);
+  assert.equal(isAnyBodyPaused(), true);
+  assert.equal(isAnyReaderAway(), false, 'hover is not a reader release');
+
+  h.metrics.scrollHeight = 1200;
+  h.follow.sync(h.timeline);
+  assert.equal(h.pendingFrames(), 0, 'sync schedules no chase frame while hovered');
+  assert.equal(h.body.scrollTop, 800);
+
+  h.fire('mouseleave');
+  assert.equal(isBodyPaused(h.body), false);
+  assert.equal(isAnyBodyPaused(), false);
+  h.runFrames();
+  assert.equal(h.body.scrollTop, 1100, 'leaving glides to the end');
+});
+
+test('hover pause: attaching or rebuilding under a resting :hover pointer keeps scrollTop instead of snapping to the bottom', (t) => {
+  const h = withCleanup(t, setup(NOW_WINDOW_HTML));
+  // Simulate a window already hovered before liveBoxFollow first attaches (e.g. just opened and hovered).
+  h.body.scrollTop = 450;
+  const origMatches = h.body.matches.bind(h.body);
+  let hovered = true;
+  h.body.matches = (sel) => (sel === ':hover' ? hovered : origMatches(sel));
+  h.follow.sync(h.timeline);
+  assert.equal(h.body.scrollTop, 450, 'attach under live :hover keeps existing scrollTop');
+  assert.equal(h.pendingFrames(), 0);
+
+  // Rebuild replaces the DOM node while still hovered: the paused scrollTop survives without releasing follow.
+  const article = h.document.getElementById('a');
+  article.innerHTML = NOW_WINDOW_HTML;
+  const rebuilt = article.querySelector('.now-window');
+  stubBody(h.win, rebuilt, { scrollHeight: 1200, clientHeight: 100 });
+  const origRebuiltMatches = rebuilt.matches.bind(rebuilt);
+  rebuilt.matches = (sel) => (sel === ':hover' ? hovered : origRebuiltMatches(sel));
+  h.follow.sync(h.timeline);
+  assert.equal(rebuilt.scrollTop, 450, 'rebuilt hovered window restores its paused position');
+  assert.equal(capturePatchState(rebuilt).following, true, 'still following after hovered rebuild');
+
+  hovered = false;
+  rebuilt.dispatchEvent(new h.win.Event('pointerleave'));
+  h.runFrames();
+  assert.equal(rebuilt.scrollTop, 1100, 'leaving the rebuilt window glides to the end');
 });

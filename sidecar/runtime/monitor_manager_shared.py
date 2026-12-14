@@ -15,7 +15,7 @@ from sidecar.ai.error_codes import (
     CMP_TOOL_EXECUTION_FAILED,
 )
 from sidecar.ai.memory.datetime_utils import utc_now_iso_ms as _utc_now_iso
-from sidecar.ai.tools.builtins.shell_background import (
+from sidecar.ai.tools.builtins.shell_background_process import (
     ManagedBackgroundProcess,
 )
 from sidecar.ai.tools.contracts import ToolExecutionFailure

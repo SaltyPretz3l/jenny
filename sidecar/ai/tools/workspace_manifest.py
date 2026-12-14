@@ -50,6 +50,7 @@ MANIFEST_PROJECT_TYPE_LINE_PREFIX = "Project type: "
 MANIFEST_TOP_DIRS_LINE_PREFIX = "Top directories: "
 MANIFEST_ENTRY_POINTS_LINE_PREFIX = "Entry points: "
 MANIFEST_GIT_LINE_PREFIX = "Git: "
+MANIFEST_STATUS_LINE_PREFIX = "Status: "
 PROMPT_LIST_LIMIT = 6
 # One rendered manifest item (directory, entry point, branch) in the prompt.
 MANIFEST_PROMPT_ITEM_CHARS = 80
@@ -230,7 +231,12 @@ def build_workspace_manifest(
         )
 
 
-def render_workspace_manifest_block(workspace_root: str | Path | None) -> str:
+def render_workspace_manifest_block(
+    workspace_root: str | Path | None,
+    *,
+    manifest_read_state: str = "available",
+    include_git: bool = True,
+) -> str:
     if workspace_root is None:
         return ""
     manifest = get_workspace_manifest_cache().read(workspace_root)
@@ -250,20 +256,25 @@ def render_workspace_manifest_block(workspace_root: str | Path | None) -> str:
     ]
     git = _object_dict(manifest.get("git"))
     totals = _object_dict(manifest.get("totals"))
-    partial = " (partial)" if bool(totals.get("truncated")) else ""
 
     lines = [
         WORKSPACE_MANIFEST_PROMPT_HEADING,
-        f"{MANIFEST_GENERATED_LINE_PREFIX}"
-        f"{_string_value(manifest.get('generated_at'), 'unknown')}{partial}",
         f"{MANIFEST_PROJECT_TYPE_LINE_PREFIX}{project_type}",
         f"{MANIFEST_TOP_DIRS_LINE_PREFIX}{_format_list(top_dirs)}",
         f"{MANIFEST_ENTRY_POINTS_LINE_PREFIX}{_format_list(entry_points)}",
     ]
-    git_line = _git_prompt_line(git)
-    if git_line:
-        lines.append(git_line)
-    lines.append("Use workspace_manifest_read for full JSON detail when needed.")
+    if include_git:
+        git_line = _git_prompt_line(git)
+        if git_line:
+            lines.append(git_line)
+    if bool(totals.get("truncated")):
+        lines.append(f"{MANIFEST_STATUS_LINE_PREFIX}partial")
+    if manifest_read_state == "available":
+        lines.append("Use workspace_manifest_read for full JSON detail when needed.")
+    elif manifest_read_state == "deferred":
+        lines.append(
+            "Load workspace_manifest_read via tool_search if you need full JSON detail."
+        )
     return "\n".join(lines)
 
 

@@ -43,55 +43,28 @@ const { assertSafeFile } = require('./path-guard');
 const { hostFailure } = require('../../server/api-contract');
 const { safeLogger } = require('../../server/team/safe-logger');
 const schema = require('./team-chat-schema');
-const { isBriefNote, isPulse, isScopeNote } = require('./team-chat-extras');
 const retention = require('./team-chat-retention');
 const channels = require('./team-chat-channel');
 const files = require('./team-chat-files');
-const { readStateMethods } = require('./team-chat-read-state');
-const { readMethods } = require('./team-chat-reads');
-const { marksMethods } = require('./team-chat-marks');
-const { loaderMethods, yieldToEventLoop } = require('./team-chat-loader');
-const { blobMethods, createTeamChatBlobs, isIdList, itemOf } = require('./team-chat-blobs');
-const { roomMethods } = require('./team-chat-room');
-const { removeMethods } = require('./team-chat-remove');
-const { manageMethods } = require('./team-chat-manage');
-const { jennyMethods } = require('./team-chat-jenny-prefs');
+const { createTeamChatReadState } = require('./team-chat-read-state');
+const { createTeamChatReads } = require('./team-chat-reads');
+const { createTeamChatMarks } = require('./team-chat-marks');
+const { createTeamChatLoader, yieldToEventLoop } = require('./team-chat-loader');
+const { createTeamChatBlobOps, createTeamChatBlobs } = require('./team-chat-blobs');
+const { createTeamChatRoom } = require('./team-chat-room');
+const { createTeamChatRemove } = require('./team-chat-remove');
+const { createTeamChatManage } = require('./team-chat-manage');
+const { createTeamChatJennyPrefs } = require('./team-chat-jenny-prefs');
+const { createTeamChatWrites } = require('./team-chat-writes');
 
 const { LIMITS, SCHEMA_VERSION } = schema;
-const { bytesOf, segmentMeta } = channels;
 const { checked, corrupt, isSharingLock, isTransient, logChannel, refuse } = files;
-const { sumBytes } = retention;
 const INDEX_FILE = 'index.json';
 const CHANNEL_FILE = 'channel.json';
 const HARD = LIMITS.SEGMENT_HARD_MAX_BYTES;
 
 const iso = (ms) => new Date(ms).toISOString();
 const { logCode } = durable; // null, a fixed token (corrupt(), readFailure), or an fs code word
-
-// The extra fields a post of this author kind takes (row 223 Phase 3): a Jenny reply's `served_by` and `scope_note`, a
-// pulse row's `pulse` or (row 226) a daily brief's quiet line's `brief_note`, never both; a member's post takes none.
-// `digest` is what joins the request digest (null for none). A field of the wrong kind or shape refuses the post.
-function postExtras(authorKind, input) {
-  if (authorKind === 'jenny') {
-    const servedBy = input.servedBy === undefined ? null : input.servedBy;
-    if ((servedBy !== null && !schema.isMemberId(servedBy)) || !isScopeNote(input.scopeNote)) {
-      refuse('invalid', 'team_chat_request_invalid');
-    }
-    return { fields: { served_by: servedBy, scope_note: input.scopeNote }, digest: [servedBy, input.scopeNote] };
-  }
-  if (authorKind === 'system' && input.briefNote !== undefined) {
-    if (input.pulse !== undefined || !isBriefNote(input.briefNote)) refuse('invalid', 'team_chat_request_invalid');
-    return { fields: { brief_note: input.briefNote }, digest: [input.briefNote] };
-  }
-  if (authorKind === 'system') {
-    if (!isPulse(input.pulse)) refuse('invalid', 'team_chat_request_invalid');
-    return { fields: { pulse: input.pulse }, digest: [input.pulse] };
-  }
-  if (input.servedBy !== undefined || input.scopeNote !== undefined || input.pulse !== undefined || input.briefNote !== undefined) {
-    refuse('invalid', 'team_chat_request_invalid');
-  }
-  return { fields: {}, digest: null };
-}
 
 class TeamChatStore {
   constructor({
@@ -135,6 +108,104 @@ class TeamChatStore {
     // The prune reports of the mutation running now, so a failure after a
     // committed prune still carries them.
     this._pruned = [];
+
+    const ctx = this._createStoreContext();
+    const pick = (keys) => {
+      const slice = {};
+      for (const key of keys) {
+        const desc = Object.getOwnPropertyDescriptor(ctx, key);
+        if (!desc) throw new Error(`TeamChatStore missing context key: ${key}`);
+        Object.defineProperty(slice, key, desc);
+      }
+      return slice;
+    };
+    this._loader = createTeamChatLoader(pick([
+      'chain', 'channels', 'clock', 'io', 'loadFailures', 'loads', 'log', 'open', 'readSegment', 'tails', 'waiting', 'yieldTo',
+    ]));
+    this._reads = createTeamChatReads(pick([
+      'blobs', 'broken', 'channel', 'channelDoc', 'channels', 'find', 'index', 'io', 'materialize', 'readOp', 'rootEntry',
+    ]));
+    this._readState = createTeamChatReadState(pick([
+      'afterLoad', 'channel', 'channelDoc', 'clock', 'file', 'files', 'find', 'mutate', 'readOp', 'rootEntry', 'tails',
+    ]));
+    this._marks = createTeamChatMarks(pick([
+      'afterLoad', 'channel', 'find', 'materialize', 'mutate', 'nowIso', 'readOp', 'requestKey', 'rewrite',
+    ]));
+    this._blobOps = createTeamChatBlobOps(pick([
+      'afterLoad', 'blobs', 'channel', 'channelDoc', 'ensureLoaded', 'file', 'find', 'forgetWrite', 'makeRoom', 'mutate', 'pruned', 'readOp', 'roomFits',
+    ]));
+    this._room = createTeamChatRoom(pick([
+      'afterLoads', 'blobs', 'blobsReady', 'channels', 'clock', 'commitChannel', 'dropBlobs', 'file', 'files', 'limits', 'loadChannel', 'log', 'mutate', 'pruned', 'sweep', 'totalBytes',
+    ]));
+    this._remove = createTeamChatRemove(pick([
+      'blobs', 'channels', 'dir', 'files', 'index', 'loadFailures', 'log', 'mutate', 'setIndex',
+    ]));
+    this._manage = createTeamChatManage(pick([
+      'channelDoc', 'channels', 'clock', 'commitChannel', 'create', 'log', 'mutate', 'randomBytes', 'replay', 'requestKey',
+    ]));
+    this._jennyPrefs = createTeamChatJennyPrefs(pick([
+      'channelDoc', 'clock', 'commitProfile', 'mutate',
+    ]));
+    this._writes = createTeamChatWrites(pick([
+      'afterLoad', 'blobs', 'blobsReady', 'channel', 'clock', 'commitChannel', 'file', 'files', 'find', 'io', 'limits', 'log', 'makeRoom', 'markTarget', 'mutate', 'postAttachments', 'randomBytes', 'replay', 'requestKey', 'rootEntry', 'sweep', 'withAttachments',
+    ]));
+  }
+
+  _createStoreContext() {
+    const store = this;
+    return {
+      dir: this.dir,
+      clock: () => store._clock(),
+      randomBytes: this._randomBytes,
+      log: this._log,
+      get limits() { return store._limits; },
+      files: this._files,
+      blobs: this._blobs,
+      io: this._io,
+      yieldTo: this._yieldTo,
+      get index() { return store._index; },
+      setIndex: (index) => { store._index = index; },
+      get channels() { return store._channels; },
+      get broken() { return store._broken; },
+      get chain() { return store._chain; },
+      get pruned() { return store._pruned; },
+      loads: this._loads,
+      waiting: this._waiting,
+      tails: this._tails,
+      get loadFailures() { return store._loadFailures; },
+      file: (channelId, name) => store._file(channelId, name),
+      nowIso: () => store._nowIso(),
+      open: () => store.open(),
+      mutate: (fn) => store._mutate(fn),
+      readOp: (fn) => store._readOp(fn),
+      channel: (channelId) => store._channel(channelId),
+      channelDoc: (channelId) => store._channelDoc(channelId),
+      loadChannel: (state) => store._loadChannel(state),
+      readSegment: (channelId, n) => store._readSegment(channelId, n),
+      find: (state, messageId) => store._find(state, messageId),
+      rootEntry: (state, messageId) => store._rootEntry(state, messageId),
+      materialize: (state, entries) => store._materialize(state, entries),
+      requestKey: (input) => store._requestKey(input),
+      replay: (state, key, digest) => store._replay(state, key, digest),
+      create: (channelId, participants, profile) => store._create(channelId, participants, profile),
+      commitChannel: (state, nextDoc) => store._commitChannel(state, nextDoc),
+      forgetWrite: (filePath) => store._forgetWrite(filePath),
+      sweep: (state) => store._sweep(state),
+      // Cross-collaborator hooks resolved lazily through composed instances.
+      ensureLoaded: (channelId) => store._loader.ensureLoaded(channelId),
+      afterLoad: (channelId, start) => store._loader.afterLoad(channelId, start),
+      afterLoads: (start) => store._loader.afterLoads(start),
+      blobsReady: (state) => store._blobOps.blobsReady(state),
+      postAttachments: (state, actorId, ids) => store._blobOps.postAttachments(state, actorId, ids),
+      withAttachments: (state, records, append) => store._blobOps.withAttachments(state, records, append),
+      dropBlobs: (state, gone) => store._blobOps.dropBlobs(state, gone),
+      roomFits: (delta, upload, freed) => store._room.roomFits(delta, upload, freed),
+      makeRoom: (state, protectedNs, incoming, delta, upload) => store._room.makeRoom(state, protectedNs, incoming, delta, upload),
+      totalBytes: () => store._reads.totalBytes(),
+      markTarget: (state, messageId) => store._marks.markTarget(state, messageId),
+      commitProfile: (state, nextDoc) => store._manage.commitProfile(state, nextDoc),
+      rewrite: (state, key, digest, found, change, pinsAfter) => store._writes.rewrite(state, key, digest, found, change, pinsAfter),
+    };
   }
 
   _file(channelId, name) { return path.join(this.dir, channelId, name); }
@@ -267,7 +338,7 @@ class TeamChatStore {
 
   _channel(channelId) {
     const state = this._channelDoc(channelId);
-    const failed = state.loaded ? undefined : this._takeLoadFailure(channelId);
+    const failed = state.loaded ? undefined : this._loader.takeLoadFailure(channelId);
     if (failed !== undefined) throw failed;
     this._loadChannel(state);
     return state;
@@ -323,30 +394,11 @@ class TeamChatStore {
     return { ok: true, ...entry.result, replayed: true, pruned: [] };
   }
 
-  _textInput(input) {
-    if (!schema.isMessageText(input.text)) refuse('invalid', 'team_chat_text_invalid');
-    const mentions = input.mentions === undefined ? [] : input.mentions;
-    if (!schema.isMentionList(mentions)) refuse('invalid', 'team_chat_request_invalid');
-    return { text: input.text, mentions };
-  }
-
-  _meta(state, n) { return state.doc.segments.find((meta) => meta.n === n); }
-
   // The thread root a message id names: itself, or the root of a reply.
   _rootEntry(state, messageId) {
     const found = schema.isMessageId(messageId) ? state.byId.get(messageId) : undefined;
     if (!found) refuse('forbidden', 'team_chat_not_found');
     return found.root === null ? found : state.byId.get(found.root);
-  }
-
-  // Draws again on a collision; repeated collisions are refused, never latched.
-  _newId(state, now) {
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      const id = schema.newMessageId(now, this._randomBytes);
-      if (!state.byId.has(id)) return id;
-    }
-    this._log('WARN', 'team_chat.id_collision', { channel_id: logChannel(state.doc.channel_id) });
-    return refuse('persistence', 'team_chat_store_failed');
   }
 
   _commitChannel(state, nextDoc) {
@@ -361,8 +413,6 @@ class TeamChatStore {
     state.strays = state.strays.filter((name) => !listed.has(name)
       && !this._files.remove(this._file(state.doc.channel_id, name), state.doc.channel_id));
   }
-
-  // Retention and the room a mutation needs (`_makeRoom`, `_prune`, `applyRetention`): team-chat-room.js.
 
   // ------------------------------------------------------------ channels
 
@@ -393,9 +443,6 @@ class TeamChatStore {
   // other channel takes one.
   _create(channelId, participants, profile = null) {
     const kind = schema.channelKind(channelId);
-    // A direct conversation exists only through openDirect: one made without its participants would show to nobody.
-    // A custom channel exists only through createCustomChannel: one made without its name would not load.
-    // A project sub-channel (row 223 Phase 3) exists only through createSubChannel, the same way.
     if (kind === null || (kind === 'dm' && participants === null)
       || (kind === 'channel' || kind === 'project_sub') !== (profile !== null)) {
       refuse('forbidden', 'team_chat_not_found');
@@ -420,166 +467,72 @@ class TeamChatStore {
     return { ok: true, channel_id: channelId, kind, created: true, rev: doc.rev };
   }
 
-  // Custom channels, a channel's name and topic, and archive (`createCustomChannel`, `updateChannel`,
-  // `archiveChannel`): team-chat-manage.js.
+  // ------------------------------------------------------------ composed collaborator facades
 
-  // ------------------------------------------------------------ messages
+  // Loader (team-chat-loader.js)
+  ensureLoaded(channelId) { return this._loader.ensureLoaded(channelId); }
+  isLoading(channelId) { return this._loader.isLoading(channelId); }
+  settled() { return this._loader.settled(); }
 
-  post(input = {}) {
-    return this._afterLoad(input.channelId, () => this._mutate(() => {
-      const state = this._channel(input.channelId);
-      const key = this._requestKey(input);
-      const authorKind = input.authorKind === undefined ? 'member' : input.authorKind;
-      if (!schema.AUTHOR_KINDS.includes(authorKind)) refuse('invalid', 'team_chat_request_invalid');
-      const { text, mentions } = this._textInput(input);
-      if (input.refs !== undefined && !schema.isRefList(input.refs)) refuse('invalid', 'team_chat_ref_invalid');
-      const refs = schema.normalizeRefs(input.refs || []);
-      const threadRootId = input.threadRootId === undefined ? null : input.threadRootId;
-      const attachmentIds = input.attachmentIds === undefined ? [] : input.attachmentIds;
-      if (!isIdList(attachmentIds)) refuse('invalid', 'team_chat_request_invalid');
-      // The ids join the digest only when there are some, so a post's digest without them is unchanged.
-      // Row 223 Phase 3: a Jenny reply's `served_by` and `scope_note`, a pulse row's `pulse` (team-chat-extras.js);
-      // only the host's own coordinators pass them, and they join the digest only when given.
-      const extras = postExtras(authorKind, input);
-      const digest = channels.digestOf('post', [key.actorId, authorKind, text, refs, threadRootId,
-        ...(attachmentIds.length > 0 ? [attachmentIds] : []), ...(extras.digest ? [extras.digest] : [])]);
-      const replay = this._replay(state, key, digest);
-      if (replay) return replay;
-      if (state.doc.archived) refuse('forbidden', 'team_chat_archived');
-      const records = this._postAttachments(state, key.actorId, attachmentIds);
-      const root = threadRootId === null ? null : this._find(state, this._rootEntry(state, threadRootId).id);
-      const now = this._clock();
-      const message = {
-        id: this._newId(state, now), channel_id: state.doc.channel_id, seq: state.doc.next_seq, rev: state.doc.rev + 2,
-        author: { kind: authorKind, member_id: key.actorId }, created_at: iso(now), edited_at: null, text,
-        thread_root_id: root ? root.entry.id : null, reply_count: 0, last_reply_at: null, mentions: [...mentions],
-        refs, attachments: records.map(itemOf), edits: [], reactions: {}, pinned: null, deleted: null, served_by: null,
-        ...extras.fields,
-      };
-      if (!schema.validateMessage(message, state.doc.channel_id)) throw corrupt('message_build_invalid');
-      return this._withAttachments(state, records, () => this._append(state, key, digest, message, root, records));
-    }));
-  }
+  // Reads (team-chat-reads.js)
+  totalBytes() { return this._reads.totalBytes(); }
+  brokenReason() { return this._reads.brokenReason(); }
+  channelHeader(channelId) { return this._reads.channelHeader(channelId); }
+  channelInfo(channelId) { return this._reads.channelInfo(channelId); }
+  listChannels() { return this._reads.listChannels(); }
+  getMessage(channelId, messageId) { return this._reads.getMessage(channelId, messageId); }
+  history(channelId, options) { return this._reads.history(channelId, options); }
+  changedAfter(channelId, options) { return this._reads.changedAfter(channelId, options); }
+  thread(channelId, options) { return this._reads.thread(channelId, options); }
+  segmentBefore(channelId, beforeSeq) { return this._reads.segmentBefore(channelId, beforeSeq); }
+  recentMessages(channelId, options) { return this._reads.recentMessages(channelId, options); }
+  rootIdOf(channelId, messageId) { return this._reads.rootIdOf(channelId, messageId); }
 
-  // The room check runs on segments built with a revision at least as long as
-  // the real one (a prune adds at most one), so it never under-counts. The
-  // current head is protected as well as the target: retention removes it on
-  // a later pass.
-  _append(state, key, digest, message, root, records = []) {
-    const channelId = state.doc.channel_id;
-    const estimate = channels.buildAppend(state, message, root, this._limits);
-    const rootSegment = estimate.rootSegment;
-    if (rootSegment && bytesOf(rootSegment) > HARD) refuse('limit', 'team_chat_storage_limit');
-    const rootGrowth = rootSegment ? bytesOf(rootSegment) - this._meta(state, root.entry.n).bytes : 0;
-    const headN = state.head ? state.head.n : null;
-    const protectedNs = new Set([estimate.n, headN, root ? root.entry.n : null].filter((n) => n !== null));
-    const pruned = this._makeRoom(state, protectedNs, 1, bytesOf(estimate.target) - estimate.headBytes + rootGrowth);
-    message.rev = state.doc.rev + 1;
-    const built = channels.buildAppend(state, message, root, this._limits);
-    // Every size is known before a byte is written (a write answers bytesOf of what it wrote), so after the blobs
-    // move (2c host) nothing but an I/O failure can stop the post.
-    const targetBytes = bytesOf(built.target);
-    const rootBytes = built.rootSegment ? bytesOf(built.rootSegment) : 0;
-    const metas = state.doc.segments.filter((meta) => meta.n !== built.n).map((meta) => (
-      built.rootSegment && meta.n === root.entry.n ? segmentMeta(meta.n, built.rootSegment, rootBytes, meta.newest_at) : meta));
-    metas.push(segmentMeta(built.n, built.target, targetBytes, built.newestAt));
-    const result = { message_id: message.id, seq: message.seq, rev: message.rev };
-    const nextDoc = { ...state.doc, next_seq: message.seq + 1, rev: message.rev, segments: metas, bytes: sumBytes(metas),
-      requests: channels.requestsWith(state.doc, key, digest, result, this._clock()) };
-    if (targetBytes > HARD || rootBytes > HARD || bytesOf(nextDoc) > LIMITS.CHANNEL_MAX_BYTES) {
-      refuse('limit', 'team_chat_storage_limit');
-    }
-    if (records.length > 0) this._blobs.attach(channelId, message.id, records); // before the message names them
-    if (built.roll && state.headDirty) this._files.write(this._file(channelId, `seg-${headN}.json`), state.head, HARD);
-    this._files.write(this._file(channelId, `seg-${built.n}.json`), built.target, HARD);
-    if (built.rootSegment) this._files.write(this._file(channelId, `seg-${root.entry.n}.json`), built.rootSegment, HARD);
-    this._commitChannel(state, nextDoc);
-    channels.rememberAppend(state, message, built.n, built.target, root ? root.message : null);
-    this._sweep(state);
-    this._log('INFO', 'team_chat.posted', { channel_id: logChannel(channelId), seq: message.seq, rev: message.rev, bytes: targetBytes });
-    return { ok: true, ...result, replayed: false, pruned };
-  }
+  // Read state (team-chat-read-state.js)
+  markRead(input) { return this._readState.markRead(input); }
+  markReadLoads(input) { return this._readState.markReadLoads(input); }
+  setNotify(input) { return this._readState.setNotify(input); }
+  follow(input) { return this._readState.follow(input); }
+  readState(channelId, memberId) { return this._readState.readState(channelId, memberId); }
+  threadMembers(channelId, rootId) { return this._readState.threadMembers(channelId, rootId); }
+  readPositions(channelId) { return this._readState.readPositions(channelId); }
+  readStates(channelId) { return this._readState.readStates(channelId); }
 
-  edit(input = {}) {
-    return this._afterLoad(input.channelId, () => this._mutate(() => {
-      const state = this._channel(input.channelId);
-      const key = this._requestKey(input);
-      const { text, mentions } = this._textInput(input);
-      if (!schema.isPositive(input.expectedRev)) refuse('invalid', 'team_chat_request_invalid');
-      const digest = channels.digestOf('edit', [key.actorId, input.messageId, text, input.expectedRev]);
-      const replay = this._replay(state, key, digest);
-      if (replay) return replay;
-      const found = this._markTarget(state, input.messageId);
-      if (found.message.rev !== input.expectedRev) refuse('conflict', 'team_chat_stale');
-      const old = found.message;
-      const edits = [...old.edits, { text: old.text, edited_at: old.edited_at || old.created_at }].slice(-LIMITS.EDITS_MAX);
-      return this._rewrite(state, key, digest, found,
-        (rev) => ({ ...old, text, mentions: [...mentions], edits, edited_at: iso(this._clock()), rev }));
-    }));
-  }
+  // Message writes (team-chat-writes.js)
+  post(input) { return this._writes.post(input); }
+  edit(input) { return this._writes.edit(input); }
+  delete(input) { return this._writes.delete(input); }
 
-  delete(input = {}) {
-    return this._afterLoad(input.channelId, () => this._mutate(() => {
-      const state = this._channel(input.channelId);
-      const key = this._requestKey(input);
-      const digest = channels.digestOf('delete', [key.actorId, input.messageId]);
-      const replay = this._replay(state, key, digest);
-      if (replay) return replay;
-      if (state.doc.archived) refuse('forbidden', 'team_chat_archived');
-      const found = this._find(state, input.messageId);
-      if (!found) refuse('forbidden', 'team_chat_not_found');
-      this._blobsReady(state);
-      // Already deleted: its tombstone's revision, flagged so nothing is announced twice.
-      if (found.message.deleted !== null) {
-        return { ok: true, rev: found.message.rev, replayed: false, already_deleted: true, pruned: [] };
-      }
-      const old = found.message;
-      // A tombstone keeps no mentions and its thread no implicit follow it alone created (read before the write,
-      // so a read failure never follows a landed segment).
-      const follows = channels.followsWithout(state, old, this._io);
-      const result = this._rewrite(state, key, digest, found, (rev) => ({
-        ...old, text: '', mentions: [], edits: [], reactions: {}, attachments: [], refs: [], pinned: null,
-        deleted: { by: key.actorId, at: iso(this._clock()) }, rev,
-      }), (pins) => pins.filter((messageId) => messageId !== old.id));
-      channels.setFollows(state, follows);
-      this._blobs.removeMessage(state.doc.channel_id, old.id);
-      return result;
-    }));
-  }
+  // Marks (team-chat-marks.js)
+  react(input) { return this._marks.react(input); }
+  pin(input) { return this._marks.pin(input); }
+  pinned(channelId) { return this._marks.pinned(channelId); }
+  edits(channelId, messageId) { return this._marks.edits(channelId, messageId); }
 
-  // Rewrites the one segment holding a message, then channel.json. A null `key` records no request in the
-  // ledger (reactions and pins are idempotent by state and must not evict the entries that protect a post).
-  _rewrite(state, key, digest, found, change, pinsAfter = (pins) => pins) {
-    const channelId = state.doc.channel_id;
-    const n = found.entry.n;
-    let updated = null;
-    const build = (rev) => {
-      updated = change(rev);
-      if (!schema.validateMessage(updated, channelId)) throw corrupt('message_build_invalid');
-      return channels.withMessage(found.segment, updated);
-    };
-    const estimate = bytesOf(build(state.doc.rev + 2));
-    if (estimate > HARD) refuse('limit', 'team_chat_storage_limit');
-    const pruned = this._makeRoom(state, new Set([n, ...retention.headOnly(state.doc.segments)]), 0,
-      estimate - this._meta(state, n).bytes);
-    const rev = state.doc.rev + 1;
-    const segment = build(rev);
-    const bytes = this._files.write(this._file(channelId, `seg-${n}.json`), segment, HARD);
-    const metas = state.doc.segments.map((meta) => (meta.n === n ? segmentMeta(n, segment, bytes, meta.newest_at) : meta));
-    this._commitChannel(state, {
-      ...state.doc, rev, segments: metas, bytes: sumBytes(metas), pins: pinsAfter(state.doc.pins),
-      requests: key === null ? state.doc.requests : channels.requestsWith(state.doc, key, digest, { rev }, this._clock()),
-    });
-    if (state.head && state.head.n === n) Object.assign(state, { head: segment, headDirty: false });
-    found.entry.rev = rev;
-    channels.rememberMentions(state, updated);
-    this._sweep(state);
-    this._log('INFO', 'team_chat.rewritten', { channel_id: logChannel(channelId), seq: found.entry.seq, rev });
-    return { ok: true, rev, replayed: false, pruned };
-  }
+  // Attachment blobs (team-chat-blobs.js)
+  uploadPrecheck(channelId, memberId) { return this._blobOps.uploadPrecheck(channelId, memberId); }
+  stageAttachment(input) { return this._blobOps.stageAttachment(input); }
+  discardAttachment(id) { return this._blobOps.discardAttachment(id); }
+  stagedAttachmentCount(memberId) { return this._blobOps.stagedAttachmentCount(memberId); }
+  sweepStagedAttachments() { return this._blobOps.sweepStagedAttachments(); }
+  readAttachment(channelId, attachmentId) { return this._blobOps.readAttachment(channelId, attachmentId); }
+
+  // Retention (team-chat-room.js)
+  applyRetention() { return this._room.applyRetention(); }
+
+  // Channel removal (team-chat-remove.js)
+  removeChannel(input) { return this._remove.removeChannel(input); }
+  removeProjectSubChannels(input) { return this._remove.removeProjectSubChannels(input); }
+  removeDeadProjectChannels(input) { return this._remove.removeDeadProjectChannels(input); }
+
+  // Channel profile & management (team-chat-manage.js)
+  createCustomChannel(input) { return this._manage.createCustomChannel(input); }
+  createSubChannel(input) { return this._manage.createSubChannel(input); }
+  updateChannel(input) { return this._manage.updateChannel(input); }
+  archiveChannel(input) { return this._manage.archiveChannel(input); }
+
+  // Channel Jenny settings (team-chat-jenny-prefs.js)
+  setJenny(input) { return this._jennyPrefs.setJenny(input); }
 }
-
-Object.assign(TeamChatStore.prototype, readStateMethods, readMethods, loaderMethods, marksMethods, blobMethods,
-  roomMethods, removeMethods, manageMethods, jennyMethods);
 
 module.exports = { TeamChatStore };

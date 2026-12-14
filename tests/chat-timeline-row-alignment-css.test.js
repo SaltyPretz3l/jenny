@@ -4,47 +4,89 @@
 // misalignment the rule fixes, so a later edit that undoes one fails here.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 
-const read = (file) => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
-const ruleBody = (css, selector) => {
-  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return css.match(new RegExp(`${escaped}\\s*\\{([^}]+)\\}`))?.[1] || '';
-};
+const { assertDeclares, loadCascade } = require('./helpers/css-cascade');
 
 test('the commentary kicker takes no flex-gap slot in its row', () => {
   // An inline span is still a flex item in the .chat-row column and took a
   // row-gap slot, dropping commentary text 8px below other rows.
-  assert.match(ruleBody(read('styles/chat-commentary-v2.css'), '.chat-commentary-kicker'), /display:\s*contents/);
+  assertDeclares(loadCascade(), '.chat-commentary-kicker', { display: 'contents' }, { sheet: 'styles/chat-commentary-v2.css' });
 });
 
 test('narrow chat does not indent the first child wrapper off the root rail', () => {
-  const css = read('styles/chat-media-queries.css');
-  const narrow = css.slice(css.indexOf('@media (max-width: 700px)'));
-  assert.match(ruleBody(narrow, '.chat-view .chat-thread-children[data-thread-depth="1"]'), /padding-inline-start:\s*0/);
+  assertDeclares(loadCascade(), '.chat-view .chat-thread-children[data-thread-depth="1"]', { 'padding-inline-start': '0' },
+    { sheet: 'styles/chat-media-queries.css', at: '(max-width: 700px)' });
 });
 
 test('rows carry no gutter dot or rail line: the per-kind dot axis and the root rail are gone', () => {
-  const css = read('styles/chat-thread-rail.css');
-  assert.doesNotMatch(css, /--row-dot-center/);
-  assert.doesNotMatch(css, /\.chat-row-node-dot/);
-  assert.doesNotMatch(css, /\.chat-thread-root::before/);
+  const css = loadCascade();
+  const rail = css.rules.filter((rule) => rule.sheet === 'styles/chat-thread-rail.css');
+  assert.ok(rail.length > 0, 'the thread rail sheet has rules');
+  const mentions = (pattern) => rail.filter((rule) => pattern.test(rule.selector)
+    || rule.declarations.some(([prop, value]) => pattern.test(`${prop}: ${value}`))).map((rule) => rule.selector);
+  assert.deepEqual(mentions(/--row-dot-center/), []);
+  assert.deepEqual(mentions(/\.chat-row-node-dot/), []);
+  assert.deepEqual(mentions(/\.chat-thread-root::before/), []);
   // The retired tool_step approval side bar never matched a rendered row.
-  assert.doesNotMatch(css, /data-row-kind="tool_step"/);
+  assert.deepEqual(mentions(/data-row-kind="tool_step"/), []);
 });
 
 test('approval cards hang their dot and mark on the tool row dot axis', () => {
-  const tools = read('styles/chat-tools.css');
-  assert.match(tools, /--approval-text-inset:\s*calc\(2 \* var\(--space-3\) \+ var\(--tl-dot-size\)\)/);
-  assert.match(ruleBody(tools, '.approval-gap-row .tool-approval-block'), /padding-inline-start:\s*var\(--approval-text-inset\)/);
-  assert.match(ruleBody(tools, '.approval-gap-row .tool-approval-kicker'), /margin-inline-start:\s*calc\(-1 \* \(var\(--tl-dot-size\) \+ var\(--space-3\)\)\)/);
-  const markers = read('styles/chat-tool-markers.css');
-  assert.match(ruleBody(markers, '.approval-gap-row > .tool-approval-receipt--resolved > .tool-approval-receipt-mark'), /flex-basis:\s*var\(--approval-text-inset\)/);
+  const css = loadCascade();
+  const tools = { sheet: 'styles/chat-tools.css' };
+  assertDeclares(css, '.approval-gap-row', { '--approval-text-inset': 'calc(2 * var(--space-3) + var(--tl-dot-size))' }, tools);
+  assertDeclares(css, '.approval-gap-row .tool-approval-block', { 'padding-inline-start': 'var(--approval-text-inset)' }, tools);
+  assertDeclares(css, '.approval-gap-row .tool-approval-kicker', { 'margin-inline-start': 'calc(-1 * (var(--tl-dot-size) + var(--space-3)))' }, tools);
+  assertDeclares(css, '.approval-gap-row > .tool-approval-receipt--resolved > .tool-approval-receipt-mark', { 'flex-basis': 'var(--approval-text-inset)' },
+    { sheet: 'styles/chat-tool-markers.css' });
 });
 
 test('narrow tool rows keep the name ahead of the path chip', () => {
-  const css = read('styles/chat-machinery.css');
-  assert.match(ruleBody(css, '.tool-call-row--minimal .tool-call-name'), /max-width:\s*max\(40%, 6em\)/);
-  assert.match(ruleBody(css, '.tool-call-row--minimal .tool-call-main'), /overflow:\s*hidden/);
+  const css = loadCascade();
+  const machinery = { sheet: 'styles/chat-machinery.css' };
+  assertDeclares(css, '.tool-call-row--minimal .tool-call-name', { 'max-width': 'max(40%, 6em)' }, machinery);
+  assertDeclares(css, '.tool-call-row--minimal .tool-call-main', { overflow: 'hidden' }, machinery);
+});
+
+test('machinery lines that are never ledger members keep the 32px row pitch after a folded step', () => {
+  // 2026-12-14: the live "Thinking" line and a "Background job ... finished" receipt took the 16px prose break
+  // after a folded step, and the receipt sat 6px short of a row, so the run read 44px above and 28px below it.
+  const css = loadCascade();
+  const rail = { sheet: 'styles/chat-thread-rail.css' };
+  assertDeclares(css, '.turn-row-list .chat-row[data-ledger-member]:not([data-ledger-show="true"]) + .chat-row:not([data-ledger-member]):not([data-row-kind="now_line"]):not(:has(.chat-job-receipt))',
+    { 'margin-block-start': 'var(--tl-cluster-gap)' }, rail);
+  assertDeclares(css, '.turn-row-list .chat-row[data-row-kind="system_notice"]:has(.chat-job-receipt)',
+    { 'min-block-size': 'var(--tl-row-h)', 'padding-block': '0' }, rail);
+});
+
+test('a thought row draws no status dot in the Thinking view, whatever its state', () => {
+  // 2026-12-14: only finished thoughts dropped the dot, so a streaming or failed
+  // thought still drew one and its words sat a dot-width off the row edge.
+  assertDeclares(loadCascade(), '.chat-timeline[data-transcript-view="thinking"] .reasoning-row-header > .status-dot',
+    { display: 'none' }, { sheet: 'styles/chat-machinery.css' });
+});
+
+test('the live activity row under a message starts on the message edge', () => {
+  // 2026-12-14: "Preparing the plan" kept its hidden dot's room (visibility) and its
+  // own start padding, so its words sat ~19px in from the message text.
+  const css = loadCascade();
+  const sheet = { sheet: 'styles/chat-activity-row.css' };
+  assertDeclares(css, '.chat-timeline[data-transcript-view="thinking"] .turn-activity-row:not(.now-line)',
+    { 'margin-inline-start': 'calc(-1 * var(--space-3))' }, sheet);
+  assertDeclares(css, '.chat-sprite-layer.visible ~ .chat-timeline[data-transcript-view="thinking"] .turn-activity-row > .status-dot',
+    { display: 'none' }, sheet);
+  assertDeclares(css, '.chat-sprite-layer.visible ~ .chat-timeline[data-transcript-view="thinking"] .turn-activity-row > .turn-activity-glyph',
+    { display: 'none' }, sheet);
+});
+
+test('a test command record starts on its row words in the Thinking view', () => {
+  // 2026-12-14: the record's 18px inset counts the toggle padding and a status dot, but the
+  // Thinking view pulls the padding back and a settled step draws no dot, so the failed
+  // files sat 18px right of "Bash" and every other row's words.
+  const css = loadCascade();
+  const sheet = { sheet: 'styles/chat-thinking-steps.css' };
+  const row = '.chat-timeline[data-transcript-view="thinking"] .turn-row-list .tool-call-row--minimal > .tool-test-progress';
+  assertDeclares(css, row, { 'padding-inline-start': '0' }, sheet);
+  assertDeclares(css, `${row}[data-test-progress-state="live"]`,
+    { 'padding-inline-start': 'calc(var(--tl-dot-size) + var(--space-3))' }, sheet);
 });

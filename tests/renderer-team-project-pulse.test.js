@@ -11,6 +11,7 @@ const { JSDOM } = require('jsdom');
 
 const pulseModule = require('../renderer/team/renderer-team-project-pulse');
 const { openProjects, projectRow, pageSection, P1, P2, OTHER } = require('./helpers/team-project-renderer-host');
+const { settle } = require('./helpers/team-settings-harness');
 const words = require('../renderer/shell/renderer-settings-team-strings');
 
 const TEAM = 'team_BBBBBBBBBBBBBBBBBBBBBB';
@@ -18,14 +19,15 @@ const PROJECT = 'project_aaaaaaaaaaaa';
 const ALL = ['plan', 'upload', 'conversation', 'approval'];
 const settings = (rev, enabled, events) => ({ ok: true, settings: { project_id: PROJECT, rev, pulse: { enabled, events }, review_mode: 'any_writer', protected_paths: [], approval_ttl_ms: 604800000, default_model: null, updated_by: 'member_maya', updated_at: 1 } });
 const refusal = (reason) => ({ ok: false, error: { code: 'CMP-HOST-0001', reason } });
-const flush = async () => { for (let i = 0; i < 12; i += 1) await new Promise((resolve) => setTimeout(resolve, 0)); };
+const flush = async () => { for (let i = 0; i < 12; i += 1) await settle(); };
 
 function open(t, { admin = true, answers = {}, name = 'jenny-site' } = {}) {
   const dom = new JSDOM('<!doctype html><body><div id="root"></div></body>');
   const saved = { window: globalThis.window, document: globalThis.document, inventory: globalThis.inventory };
   globalThis.window = dom.window;
   globalThis.document = dom.window.document;
-  globalThis.inventory = { toggleSwitch: require('../renderer/inventory/toggle-switch').toggleSwitch, checkbox: require('../renderer/inventory/checkbox').checkbox };
+  globalThis.inventory = { toggleSwitch: require('../renderer/inventory/toggle-switch').toggleSwitch, checkbox: require('../renderer/inventory/checkbox').checkbox,
+    settingsField: require('../renderer/inventory/settings-field') };
   t.after(() => { for (const [key, value] of Object.entries(saved)) { if (value === undefined) delete globalThis[key]; else globalThis[key] = value; } });
   const calls = [];
   const answer = { projectSettingsGet: settings(0, false, []), ...answers };
@@ -44,6 +46,7 @@ function open(t, { admin = true, answers = {}, name = 'jenny-site' } = {}) {
   const sentOf = (method) => calls.filter((c) => c.method === method).map((c) => c.payload);
   return { pulse, root, q, calls, sentOf, answer };
 }
+const ROW = '[data-settings-field="teamPulseRow"]';
 const track = (h) => h.q('[data-inv-toggle="teamPulseSwitch"]');
 const boxes = (h) => [...h.root.querySelectorAll('input[data-pulse-kind]')];
 
@@ -51,10 +54,14 @@ test('read lazily with the project ids; off by default: the switch alone, with i
   const h = open(t);
   assert.deepEqual(h.calls, [{ method: 'projectSettingsGet', payload: { team_id: TEAM, project_id: PROJECT } }], 'one read when the section is made');
   await flush();
-  assert.equal(h.q('[data-team-project-section="pulse"] > h3').textContent, 'Channel');
+  assert.equal(h.q('[data-team-project-section="pulse"] > h4').textContent, 'Channel');
+  assert.ok(h.q('[data-team-project-section="pulse"] > h4').classList.contains('team-sec-quiet'), 'the row names the section: the heading is for screen readers');
   assert.equal(track(h).getAttribute('aria-checked'), 'false');
-  assert.equal(h.q('.inv-toggle-label').textContent, 'Milestones in #jenny-site');
-  assert.equal(h.q('.inv-toggle-description').textContent, 'A quiet line in the channel when something happens in this project’s chats. Never a ping. Off until an admin turns it on.');
+  assert.ok(track(h).closest(ROW), 'the switch sits in the Settings row');
+  assert.equal(h.q(ROW + ' .settings-field-title').textContent, 'Milestones in #jenny-site');
+  assert.equal(track(h).getAttribute('aria-labelledby'), h.q(ROW + ' .settings-field-title').id, 'the row’s title names the switch');
+  assert.equal(h.q(ROW + ' .settings-field-help').textContent, 'A quiet line in the channel when something happens in this project’s chats. Never a ping. Off until an admin turns it on.');
+  assert.equal(h.q(ROW).classList.contains('settings-field--unavailable'), false);
   assert.equal(boxes(h).length, 0);
   assert.equal(track(h).disabled, false, 'an admin may change it');
 });
@@ -119,7 +126,12 @@ test('a writer or reader sees every control disabled with the reason; a click se
   assert.equal(track(h).disabled, true);
   assert.equal(h.q('.inv-toggle').getAttribute('title'), 'Only jenny-site’s admins can change this.', 'the switch’s tooltip');
   assert.ok(boxes(h).length === 4 && boxes(h).every((b) => b.disabled));
-  assert.match(h.root.textContent, /Only jenny-site’s admins can change this\./, 'and the visible note');
+  assert.deepEqual([...h.root.querySelectorAll('.team-set-note')].map((el) => el.textContent), [], 'no visible “Only …” line: the page says it once for the group');
+  const why = h.q('#teamPulseWhy');
+  assert.ok(why.classList.contains('sr-only'), 'a screen-reader description');
+  assert.equal(why.textContent, 'Only jenny-site’s admins can change this.');
+  assert.equal(track(h).getAttribute('aria-describedby'), 'teamPulseWhy');
+  assert.ok(h.q(ROW).classList.contains('settings-field--unavailable'), 'the greyed row look');
   track(h).click();
   boxes(h)[0].dispatchEvent(new h.root.ownerDocument.defaultView.Event('change', { bubbles: true }));
   await flush();
@@ -160,7 +172,7 @@ test('the project name is text, and nothing is read after dispose', async (t) =>
   const h = open(t, { name: '<img src=x onerror=alert(1)>' });
   await flush();
   assert.equal(h.root.querySelectorAll('img').length, 0);
-  assert.match(h.q('.inv-toggle-label').textContent, /<img src=x/);
+  assert.match(h.q(ROW + ' .settings-field-title').textContent, /<img src=x/);
   h.pulse.dispose();
   const before = h.calls.length;
   await h.pulse.refresh();

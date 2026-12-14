@@ -70,7 +70,7 @@ const unavailable = () => hostFailure('unavailable', 'team_board_unavailable', '
 const auditUnavailable = () => hostFailure('unavailable', 'team_audit_unavailable');
 const notViewing = () => hostFailure('forbidden', 'team_board_not_viewing');
 
-const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+const { isRecord: isObject } = require('../../../services/value-utils');
 const opsOf = (batch) => (Array.isArray(batch?.ops) ? batch.ops.filter(isObject) : []);
 
 // The conversation ids a batch would put on the board: a chat card added, and a card's data edited to name one

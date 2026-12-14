@@ -66,7 +66,7 @@ function setup(overrides = {}) {
     loadStatic: () => world.staticResult,
     createRuntime: (options) => {
       const runtime = {
-        options, severed: 0, closed: 0, revoked: [], dropped: 0, listenArgs: [],
+        options, severed: 0, closed: 0, revoked: [], dropped: 0, listenArgs: [], droppedOrigins: [],
         listen: async (args) => {
           runtime.listenArgs.push(args);
           if (world.listenError && world.listenError(args)) throw world.listenError(args);
@@ -76,6 +76,7 @@ function setup(overrides = {}) {
         close: async () => { runtime.closed += 1; },
         revokeDevice: (id) => runtime.revoked.push(id),
         dropAllDevices: () => { runtime.dropped += 1; },
+        dropOrigins: (gone) => runtime.droppedOrigins.push(gone),
         connectedDeviceIds: () => [],
       };
       world.runtimes.push(runtime);
@@ -205,6 +206,27 @@ test('Tailscale Serve becomes an origin; Funnel never does', async () => {
   assert.deepEqual(custom('https://A.ts.net:8443', true), []);
   assert.deepEqual(custom('https://jenny.example', true), ['https://jenny.example']);
   assert.deepEqual(custom('https://a.ts.net:8443', false), ['https://a.ts.net', 'https://a.ts.net:8443']);
+});
+
+test('JB-010: an address that leaves the origin table has its open sockets cut, at every rebuild', async () => {
+  const ctx = setup();
+  const serve = { installed: true, running: true, dns_name: 'pc.tail1.ts.net', serve: { active: true, https_origin: 'https://pc.tail1.ts.net' }, funnel: false, command: '', reason: '' };
+  ctx.world.tailscale = serve;
+  await update(ctx, { enabled: true, custom_https_origin: 'https://jenny.example.net' });
+  const runtime = ctx.world.runtimes[0];
+  assert.deepEqual(runtime.droppedOrigins, []);
+  // The owner clears the custom origin (no restart).
+  await update(ctx, { custom_https_origin: '' });
+  // Funnel found on after sleep.
+  ctx.world.tailscale = { ...serve, funnel: true };
+  await ctx.service.reconcile('resume');
+  // Serve back, then Funnel found on by Check again; an origin that comes back cuts nothing.
+  ctx.world.tailscale = serve;
+  await ctx.service.handle('probeTailscale', {});
+  ctx.world.tailscale = { ...serve, funnel: true };
+  await ctx.service.handle('probeTailscale', {});
+  assert.equal(ctx.world.runtimes.length, 1);
+  assert.deepEqual(runtime.droppedOrigins, [['https://jenny.example.net'], ['https://pc.tail1.ts.net'], ['https://pc.tail1.ts.net']]);
 });
 
 test('pairing opens only for an origin in the table and answers the link once', async () => {

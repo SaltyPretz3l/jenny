@@ -33,7 +33,7 @@
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   const jtn = (globalThis.jennyI18n && globalThis.jennyI18n.tn) || function (k, count, params, one, other) { return jt.call(null, k, count === 1 ? one : other, Object.assign({ count }, params || {})); };
   const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
-    || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+    || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
   const CHANNEL_KINDS = new Set(['team', 'channel', 'project', 'project_sub']);
   const LIVE = new Set(['waiting', 'reading', 'writing']);
@@ -261,7 +261,7 @@
     if (frame.state === 'writing') {
       // Her words so far, as text: no markdown until the stored reply arrives.
       html = '<div class="team-jenny-live__row"><span class="team-avatar" data-jenny="true" aria-hidden="true">J</span><div class="team-msg__body"><div class="team-msg__meta">'
-        + '<span class="team-msg__author" dir="auto">' + escapeHtml(c.author({ kind: 'jenny' }).name) + '</span><span class="team-msg__role">' + escapeHtml(jt('team.chat.model', 'model')) + '</span></div>'
+        + '<span class="team-msg__author" dir="auto">' + escapeHtml(c.author({ kind: 'jenny' }).name) + '</span></div>'
         + '<div class="team-msg__text team-jenny-live__text" dir="auto">' + escapeHtml(frame.text || '') + '</div>' + line + '</div></div>';
     }
     // `base` is what a redraw is for; `text` alone changes while she writes (`patchLive`).

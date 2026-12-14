@@ -8,6 +8,7 @@
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
+const Module = require('node:module');
 const nodeTest = require('node:test');
 
 const { MARK_BLOCK, createTeamSharing } = require('../services/team/node/team-sharing');
@@ -67,6 +68,30 @@ const holdEngine = (engine) => {
   engine.handle = (req, res) => { res.writeHead(200, { 'Content-Type': 'text/event-stream' }); res.write(sse('first')); held.push(res); };
   return held;
 };
+// Loads a private copy of each named services/team/node module under a recording Module._load and
+// returns, per file, the module names that copy asked for; the real cached modules are put back.
+function requestsMadeBy(files) {
+  const paths = Object.fromEntries(files.map((file) => [require.resolve(`../services/team/node/${file}`), file]));
+  const cached = Object.keys(paths).map((modulePath) => [modulePath, require.cache[modulePath]]);
+  const requested = Object.fromEntries(files.map((file) => [file, []]));
+  const realLoad = Module._load;
+  Module._load = function recordingLoad(request, parent, ...rest) {
+    if (parent && paths[parent.filename]) requested[paths[parent.filename]].push(request);
+    return realLoad.call(this, request, parent, ...rest);
+  };
+  for (const [modulePath] of cached) delete require.cache[modulePath];
+  try {
+    for (const [modulePath] of cached) require(modulePath);
+  } finally {
+    Module._load = realLoad;
+    for (const [modulePath, entry] of cached) {
+      delete require.cache[modulePath];
+      if (entry) require.cache[modulePath] = entry;
+    }
+  }
+  return requested;
+}
+
 const zero = (agent) => assert.deepEqual(agent.resources(), { timers: 0, sleepers: 0, teamCalls: 0, engineRequests: 0 });
 const idleResources = (s) => assert.deepEqual(s.sharing.resources(), { agents: 0, timers: 0, ending: 0, agent: null });
 
@@ -93,9 +118,13 @@ test('the first turn-on asks for the notice; once confirmed it registers once th
   'every command carries the registered client of the one connection');
   assert.ok(s.manager.borrows() > 0, 'calls borrow the live connection');
   // No second connection: neither sharing module can open one (team-link.js holds none of its own).
-  for (const file of ['team-sharing', 'team-link', 'sharing-file']) {
+  const requested = requestsMadeBy(['team-sharing', 'team-link', 'sharing-file']);
+  for (const [file, names] of Object.entries(requested)) {
+    assert.ok(names.length > 0, `${file} was observed loading`);
+    assert.deepEqual(names.filter((name) => /transport|bridge|^(node:)?(net|tls)$|http-client/u.test(name)), [], `${file} opens nothing`);
+    // source-text: a require inside a function body does not run at load, so the recording above cannot see it.
     const source = fs.readFileSync(require.resolve(`../services/team/node/${file}`), 'utf8');
-    assert.doesNotMatch(source, /require\([^)]*(transport|bridge|node:net|node:tls|http-client)[^)]*\)/u, `${file} opens nothing`);
+    assert.doesNotMatch(source, /require\([^)]*(transport|bridge|node:net|node:tls|http-client)[^)]*\)/u, `${file} names no transport`);
   }
   assert.equal(s.store.records.get(TEAM).on, true);
   // A later turn-on of a team shared before does not ask again.

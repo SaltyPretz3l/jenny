@@ -204,6 +204,13 @@ function createInboxView({ state, transport, nav, jt }) {
       deny.addEventListener('click', () => { void answer(item, 'deny'); });
       allow.addEventListener('click', () => { void answer(item, 'approve_once'); });
       parts.push(el(doc, 'div', { className: 'rp-tray__acts' }, [deny, allow]));
+      if (item.can_allow === false) {
+        parts.push(el(doc, 'p', {
+          className: 'rp-note rp-tray__why',
+          data: { role: 'allow-on-pc' },
+          text: jt('remote.pwa.inbox.allowOnPc', 'This one can only be allowed on your PC.'),
+        }));
+      }
     }
     return el(doc, 'li', { data: { 'item-key': info.key } }, parts);
   }

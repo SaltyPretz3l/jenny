@@ -6,7 +6,7 @@ const {
   createTurnReducerState,
   applyTurnStreamEvent,
 } = require('../renderer/chat/renderer-turn-reducer');
-const { projectTurnRows } = require('../renderer/chat/renderer-turn-row-projector');
+const { projectTurnRows } = require('../renderer/chat/renderer-stream-rehydrate');
 const { buildTurnViewModel } = require('../renderer/chat/renderer-turn-view-model');
 
 const STREAM_ID = 'stream-reasoning-wire-deltas';

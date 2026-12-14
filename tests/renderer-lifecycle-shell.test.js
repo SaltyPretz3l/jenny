@@ -5,7 +5,7 @@ const {
 } = require('../renderer/shell/renderer-shell-runtime-utils.js');
 
 const {
-  loadRendererApp,
+  loadRendererTestApp,
   waitForUi,
 } = require('./helpers/renderer-shell-harness');
 const { waitForState } = require('./helpers/shell-shared-wait');
@@ -30,13 +30,6 @@ function buildSession(sessionId, overrides = {}) {
   };
 }
 
-async function loadRendererTestApp(t, options) {
-  const app = await loadRendererApp(options);
-  t.after(async () => {
-    await app.dispose();
-  });
-  return app;
-}
 
 // Three features.onChanged subscriptions are owned by the loaded modules
 // (renderer-app-lifecycle-composition, renderer-app-shell-bindings and

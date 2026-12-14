@@ -436,7 +436,9 @@ def test_tool_family_helpers_treat_mermaid_as_diagram_alias() -> None:
         tool_family_for_status(name="mermaid_generate", tool_family="diagram")
         == "diagram"
     )
-    assert requested_tool_families("Please create a Mermaid diagram") == ("diagram",)
+    # Row 234 3B: retired diagram family still classifies persisted transcripts
+    # but no longer triggers ## Requested Tool Availability keyword matching.
+    assert requested_tool_families("Please create a Mermaid diagram") == ()
 
 
 def test_tool_family_for_status_keeps_retired_lsp_transcript_names_classified() -> None:

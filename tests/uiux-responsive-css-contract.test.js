@@ -12,46 +12,38 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
+const { loadCascade } = require('./helpers/css-cascade');
 
-const stylesDir = path.join(__dirname, '..', 'styles');
-
-function readStyle(name) {
-  return fs.readFileSync(path.join(stylesDir, name), 'utf8');
-}
-
-function blockFor(css, selector) {
-  const start = css.indexOf(`${selector} {`);
-  assert.notEqual(start, -1, `expected a "${selector} {" block`);
-  const end = css.indexOf('}', start);
-  return css.slice(start, end);
-}
+const cascadeOf = (name) => loadCascade({ sheets: [`styles/${name}`] });
 
 test('composer width never derives from the viewport', () => {
-  const composer = readStyle('chat-composer.css');
-  const wrapBlock = blockFor(composer, '.composer-wrap');
-  assert.ok(
-    !/100vw/.test(wrapBlock),
-    'base .composer-wrap sizing must be column-relative (no 100vw): a viewport-derived width overflows the grid column when the artifact rail is open'
-  );
-
-  const media = readStyle('chat-media-queries.css');
-  // Any .composer-wrap rule inside media queries must not size via 100vw either.
-  const composerRules = media.split('.composer-wrap').slice(1).map((chunk) => chunk.slice(0, chunk.indexOf('}')));
-  for (const rule of composerRules) {
+  const composer = cascadeOf('chat-composer.css');
+  const wrapRules = composer.rulesFor('.composer-wrap', { sheet: 'styles/chat-composer.css', at: null });
+  assert.ok(wrapRules.length > 0, 'expected a base ".composer-wrap" rule');
+  for (const rule of wrapRules) {
     assert.ok(
-      !/width:\s*[^;]*100vw/.test(rule),
-      `media-query .composer-wrap width must not use 100vw (found: ${rule.trim().slice(0, 120)})`
+      !rule.declarations.some(([, value]) => /100vw/.test(value)),
+      'base .composer-wrap sizing must be column-relative (no 100vw): a viewport-derived width overflows the grid column when the artifact rail is open'
     );
+  }
+
+  const media = cascadeOf('chat-media-queries.css');
+  // Any .composer-wrap rule inside media queries must not size via 100vw either.
+  for (const rule of media.rulesMatching(/\.composer-wrap/, { sheet: 'styles/chat-media-queries.css' })) {
+    for (const [prop, value] of rule.declarations) {
+      assert.ok(
+        !(/width$/.test(prop) && /100vw/.test(value)),
+        `media-query .composer-wrap width must not use 100vw (found: ${rule.selector} { ${prop}: ${value} })`
+      );
+    }
   }
 });
 
 test('narrow-layout breakpoint ladder stays intact for the lowered window floor', () => {
-  const diagnostics = readStyle('diagnostics-activity.css');
-  assert.match(diagnostics, /@media \(max-width: 1240px\)/, 'Diagnostics list/detail collapse breakpoint must exist');
-  assert.match(diagnostics, /@media \(max-width: 620px\)/, 'Diagnostics inspector-replaces-list breakpoint must exist');
+  const diagnostics = cascadeOf('diagnostics-activity.css');
+  assert.ok(diagnostics.rulesMatching(/./, { at: '@media (max-width: 1240px)' }).length > 0, 'Diagnostics list/detail collapse breakpoint must exist');
+  assert.ok(diagnostics.rulesMatching(/./, { at: '@media (max-width: 620px)' }).length > 0, 'Diagnostics inspector-replaces-list breakpoint must exist');
 
-  const media = readStyle('chat-media-queries.css');
-  assert.match(media, /@media \(max-width: 700px\)/, 'Chat narrow-collapse breakpoint (700) must exist');
+  const media = cascadeOf('chat-media-queries.css');
+  assert.ok(media.rulesMatching(/./, { at: '@media (max-width: 700px)' }).length > 0, 'Chat narrow-collapse breakpoint (700) must exist');
 });

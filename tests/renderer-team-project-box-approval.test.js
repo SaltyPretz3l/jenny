@@ -322,3 +322,25 @@ test('L10: an ask that joined Next up is this member\'s turn once it leaves the 
   assert.ok(stop(await run(false)), 'it started: Dot may stop it');
   assert.equal(stop(await run(true)), null, 'cancelled before it started: the turn that follows is not Dot\'s');
 });
+
+test('C6 & C7: header project name is a clickable link to Project Home, Board keeps span, and composer icon order is @ # </> clip', async (t) => {
+  const m = mount(t);
+  await flush();
+  const link = m.q('.team-head__project-link');
+  assert.ok(link, 'non-board Project Chat renders clickable project breadcrumb');
+  assert.equal(link.tagName, 'BUTTON');
+  assert.equal(link.dataset.teamTabAction, 'project-open');
+  assert.equal(link.dataset.projectId, 'project_aaaaaaaaaaaa');
+  assert.equal(link.getAttribute('title'), 'Open jenny-site home');
+  assert.equal(link.textContent.trim(), 'jenny-site');
+  assert.equal(m.q('.team-head__sub'), null, 'no dead span on non-board Project Chat');
+
+  const icons = [...m.q('[data-conv-box="left"]').querySelectorAll(':scope > button[data-project-action]')]
+    .map((el) => el.dataset.projectAction);
+  assert.deepEqual(icons.slice(0, 4), ['at-file', 'ref-open', 'code', 'attach'], 'composer icon order matches #team (@ # </> clip)');
+
+  const b = mount(t, { board: { id: () => 'board_1', viewers: () => '2 viewing' } });
+  await flush();
+  assert.equal(b.q('.team-head__project-link'), null, 'Board column keeps plain span');
+  assert.equal(b.q('.team-head__sub').textContent, '2 viewing');
+});

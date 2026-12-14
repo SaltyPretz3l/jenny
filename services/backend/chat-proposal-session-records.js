@@ -9,7 +9,7 @@
 
 const crypto = require('crypto');
 const R = require('./chat-proposal-records');
-const { normalizeReasoningEffort } = require('../../reasoning-effort-profiles');
+const { normalizeReasoningEffort } = require('../../shared/reasoning-effort-profiles');
 
 const {
   isPlainObject, isHex64, isNonEmptyString, nullOr, validText, checkKeys, fail, INVISIBLE_RE, wellFormed, validCommonBinding,

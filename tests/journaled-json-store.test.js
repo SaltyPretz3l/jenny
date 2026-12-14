@@ -86,11 +86,7 @@ function createRng(seed) {
   };
 }
 
-function deferred() {
-  let resolve;
-  const promise = new Promise((done) => { resolve = done; });
-  return { promise, resolve };
-}
+const { deferred } = require('./helpers/deferred');
 
 async function waitFor(check, timeoutMs = 3000) {
   const deadline = Date.now() + timeoutMs;

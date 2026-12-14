@@ -11,7 +11,7 @@ const assert = require('node:assert/strict');
 const { JSDOM } = require('jsdom');
 
 const model = require('../services/boards/board-model');
-const { createMemoryBoardSource } = require('../renderer/features/board/board-source-memory');
+const { createMemoryBoardSource } = require('./helpers/board-source-memory');
 const { createBoardEditor } = require('../renderer/features/board/board-editor');
 const { createBoardCanvasView } = require('../renderer/features/board/board-canvas-view');
 const interactions = require('../renderer/features/board/board-canvas-interactions');

@@ -55,6 +55,27 @@
     return ids;
   }
 
+  function nonNegativeInt(value) {
+    const num = Number(value);
+    return Number.isFinite(num) && num > 0 ? Math.floor(num) : 0;
+  }
+
+  function editCounts(change) {
+    const adds = nonNegativeInt(change && change.additions);
+    const dels = nonNegativeInt(change && change.deletions);
+    if (adds > 0 || dels > 0) return { additions: adds, deletions: dels };
+    let hAdd = 0;
+    let hDel = 0;
+    for (const hunk of Array.isArray(change && change.hunks) ? change.hunks : []) {
+      for (const line of Array.isArray(hunk && hunk.lines) ? hunk.lines : []) {
+        const marker = String(line == null ? '' : line).charAt(0);
+        if (marker === '+') hAdd += 1;
+        else if (marker === '-') hDel += 1;
+      }
+    }
+    return { additions: hAdd, deletions: hDel };
+  }
+
   function emptyFile(change) {
     return {
       path: change.path,
@@ -62,6 +83,9 @@
       created: false,
       sensitive: false,
       failedAfter: false,
+      additions: 0,
+      deletions: 0,
+      edits: [],
       writers: [],
       toolCallIds: [],
       changeIds: [],
@@ -87,6 +111,27 @@
     if (!file.writers.includes(writer)) file.writers.push(writer);
     if (change.toolCallId && !file.toolCallIds.includes(change.toolCallId)) file.toolCallIds.push(change.toolCallId);
     file.changeIds.push(change.changeId);
+    const counts = editCounts(change);
+    file.additions += counts.additions;
+    file.deletions += counts.deletions;
+    file.edits.push({
+      changeId: text(change.changeId),
+      turnId: text(change.turnId),
+      fileKey: text(change.fileKey),
+      path: change.path,
+      toolName: text(change.toolName),
+      writer,
+      status: text(change.status) || 'modified',
+      additions: counts.additions,
+      deletions: counts.deletions,
+      truncated: change.truncated === true,
+      truncationReason: text(change.truncationReason) || null,
+      hunks: Array.isArray(change.hunks) ? change.hunks : [],
+      afterHash: change.afterHash || null,
+      hashKind: text(change.hashKind),
+      sensitive: change.sensitive === true,
+      callOutcome: text(change.callOutcome),
+    });
     // The last change decides the after-state undo compares against, and
     // whether a script failed after writing this file.
     file.failedAfter = writer !== 'edit' && FAILED_OUTCOMES.has(text(change.callOutcome));
@@ -202,5 +247,19 @@
     };
   }
 
-  return { buildChangesHistory, createTurnTimeLookup, writerKind, turnTitle };
+  function summarizeHistoryTotals(turns) {
+    let fileCount = 0;
+    let additions = 0;
+    let deletions = 0;
+    for (const turn of Array.isArray(turns) ? turns : []) {
+      for (const file of Array.isArray(turn && turn.files) ? turn.files : []) {
+        fileCount += 1;
+        additions += nonNegativeInt(file && file.additions);
+        deletions += nonNegativeInt(file && file.deletions);
+      }
+    }
+    return { fileCount, additions, deletions };
+  }
+
+  return { buildChangesHistory, createTurnTimeLookup, summarizeHistoryTotals, writerKind, turnTitle };
 });

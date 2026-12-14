@@ -1,14 +1,9 @@
-"""Focused tests for the Phase 9 ``loop_event_emit`` helpers.
+"""Focused tests for the ``loop_event_emit`` helpers.
 
 Covers:
-* Extracted helpers behave identically to the pre-Phase-9 ``tool_loop``
-  inline implementations for the ``ToolExecutingEvent`` /
+* Extracted helpers for the ``ToolExecutingEvent`` /
   ``ToolResultEvent`` / ``StreamResetEvent`` shapes.
-* :func:`pre_dispatch_emit_executing` emits one ``ToolExecutingEvent``
-  per call, records the call_id on the runtime, and is idempotent when
-  combined with the in-loop ``emit_tool_executing`` (no double-emit).
-* Defensive: emit_tool_executing on a runtime whose ``emit`` callable
-  raises does not propagate the exception out of ``pre_dispatch_emit_executing``.
+* Interrupted orphan settlement via ``emit_interrupted_results_for_pending_calls``.
 """
 
 from __future__ import annotations
@@ -23,7 +18,6 @@ from sidecar.ai.routing.loop_event_emit import (
     emit_stream_reset_for_retry,
     emit_tool_executing,
     emit_tool_result,
-    pre_dispatch_emit_executing,
 )
 from sidecar.ai.routing.loop_events import (
     LoopEvent,
@@ -132,78 +126,6 @@ def test_emit_stream_reset_for_retry_forwards_reason() -> None:
     assert len(captured) == 1
     assert isinstance(captured[0], StreamResetEvent)
     assert captured[0].reason == "tool_continuation"
-
-
-def test_pre_dispatch_emit_executing_emits_one_event_per_call() -> None:
-    runtime, captured = _make_runtime()
-    calls = (_call("c1", "read_file"), _call("c2", "glob_files"))
-    pre_dispatch_emit_executing(
-        runtime=runtime, tool_calls=calls, request_id="req_x"
-    )
-    assert len(captured) == 2
-    assert all(isinstance(e, ToolExecutingEvent) for e in captured)
-    assert [e.call_id for e in captured] == ["c1", "c2"]
-
-
-def test_pre_dispatch_emit_executing_records_call_ids_on_runtime() -> None:
-    runtime, _captured = _make_runtime()
-    calls = (_call("c1"), _call("c2"))
-    pre_dispatch_emit_executing(
-        runtime=runtime, tool_calls=calls, request_id="req_x"
-    )
-    assert runtime.pre_dispatch_emitted_call_ids == {"c1", "c2"}
-
-
-def test_pre_dispatch_then_in_loop_emit_does_not_double_emit() -> None:
-    runtime, captured = _make_runtime()
-    call = _call("c1")
-    pre_dispatch_emit_executing(
-        runtime=runtime, tool_calls=(call,), request_id="req_x"
-    )
-    # Simulate the in-loop call site (sequential dispatch path).
-    returned = emit_tool_executing(runtime, call, "req_x", index=0)
-    assert returned == "c1"  # caller still gets the call_id back
-    # Only the pre-dispatch event should be in captured.
-    assert len(captured) == 1
-    assert isinstance(captured[0], ToolExecutingEvent)
-
-
-def test_pre_dispatch_emit_executing_swallows_emit_failures() -> None:
-    """A failing emit must not raise out of pre_dispatch_emit_executing."""
-    failures: list[str] = []
-
-    def _bad_emit(event: LoopEvent) -> None:
-        failures.append("called")
-        raise RuntimeError("boom")
-
-    runtime = LoopRuntime(emit=_bad_emit, request_id="req_x", streaming=True)
-    runtime.phase_events_enabled = False
-    calls = (_call("c1"), _call("c2"))
-    # No exception expected.
-    pre_dispatch_emit_executing(
-        runtime=runtime, tool_calls=calls, request_id="req_x"
-    )
-    assert len(failures) == 2  # both calls were attempted
-
-
-def test_pre_dispatch_emit_executing_no_op_for_empty_tool_calls() -> None:
-    runtime, captured = _make_runtime()
-    pre_dispatch_emit_executing(
-        runtime=runtime, tool_calls=(), request_id="req_x"
-    )
-    assert captured == []
-    assert runtime.pre_dispatch_emitted_call_ids == set()
-
-
-def test_pre_dispatch_emitted_set_is_per_runtime_instance() -> None:
-    """Each fresh LoopRuntime gets its own emitted set; no leakage."""
-    runtime_a, _ = _make_runtime()
-    runtime_b, _ = _make_runtime()
-    pre_dispatch_emit_executing(
-        runtime=runtime_a, tool_calls=(_call("c1"),), request_id="req_x"
-    )
-    assert runtime_a.pre_dispatch_emitted_call_ids == {"c1"}
-    assert runtime_b.pre_dispatch_emitted_call_ids == set()
 
 
 # ---------------------------------------------------------------------------

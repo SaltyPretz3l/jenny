@@ -9,7 +9,7 @@
   'use strict';
 
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d) { return d; };
-  const { isPrimarySessionId = () => false } = (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)) || {};
+  const { isPrimarySessionId = () => false } = (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)) || {};
 
   function createActivityCommandHandler(deps = {}) {
     const state = deps.state && typeof deps.state === 'object' ? deps.state : {};

@@ -7,7 +7,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const {
-  loadRendererApp,
+  loadRendererTestApp,
   waitForUi,
 } = require('./helpers/renderer-shell-harness');
 const { exactApprovalFor, withExactApproval } = require('./helpers/exact-approval-fixtures');
@@ -32,13 +32,6 @@ function buildSession(sessionId, overrides = {}) {
   };
 }
 
-async function loadRendererTestApp(t, options) {
-  const app = await loadRendererApp(options);
-  t.after(async () => {
-    await app.dispose();
-  });
-  return app;
-}
 
 async function runApprovalScenario(t, { sessionId, streamId, rowModelEnabled, omitToolUseEvent, rehydratedShape, otherSessionId, roundApproval }) {
   // A live approval carries the backend's exact presentation; `rehydratedShape` drops it, the

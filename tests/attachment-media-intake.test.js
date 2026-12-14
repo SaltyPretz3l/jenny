@@ -3,6 +3,7 @@
 // Row 143 S2: picked or dropped audio is decoded by the media worker into a managed WAV attachment.
 // The worker is faked; the asset store is the real one on a temp dir.
 
+const { jpegStill } = require('./helpers/jpeg-still');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
@@ -206,7 +207,159 @@ test('mixed intake keeps the input order and enforces eight across both kinds', 
   assert.equal(result.accepted.length, 8);
   assert.equal(result.rejected.length, 1);
   assert.match(result.rejected[0].reason, /Attachment limit reached/);
-  const overCap = assetStore.listManagedAssetPaths({ minAgeMs: 0 });
-  assert.equal(overCap.length, 1, 'the over-cap clip asset is deleted');
+  assert.equal(assetStore.listManagedAssetPaths({ minAgeMs: 0 }).length, 1);
   assert.equal(result.accepted[7].kind, 'audio');
+  assert.deepEqual(fake.calls, [clips[0]], 'a clip past the cap is refused before it is decoded (S3 repays S2)');
+});
+
+// Row 143 S3: a picked or dropped video becomes eight stills and an optional soundtrack.
+const { MAX_VIDEO_SOURCE_BYTES, MEDIA_VIDEO_EXTENSIONS } = require('../services/attachment-media-intake');
+
+const JPEG = jpegStill();
+
+function fakeVideoWorker({ wav = wavBytes(), fail = null, audioFail = null } = {}) {
+  const calls = [];
+  return {
+    calls,
+    worker: {
+      async decodeVideo(filePath) {
+        calls.push(['video', filePath]);
+        if (fail) throw Object.assign(new Error('worker failed'), { code: fail });
+        return { stills: Array.from({ length: 8 }, () => JPEG), wav, durationMs: 8000, width: 640, height: 360 };
+      },
+      async decodeAudio(filePath) {
+        calls.push(['audio', filePath]);
+        if (audioFail) throw Object.assign(new Error('worker failed'), { code: audioFail });
+        return { wav: wavBytes(), durationMs: 4200 };
+      },
+    },
+  };
+}
+
+test('the video extensions are the five containers and the source cap is 200 MB', () => {
+  for (const extension of ['.mp4', '.m4v', '.mov', '.webm', '.mkv']) assert.ok(MEDIA_VIDEO_EXTENSIONS.has(extension), extension);
+  assert.equal(isMediaPath('C:/x/Trip.MOV'), true);
+  assert.equal(MAX_VIDEO_SOURCE_BYTES, 200 * 1024 * 1024);
+});
+
+test('an accepted video becomes a managed video attachment named by its first still', async (t) => {
+  const { assetStore, audioFile } = fixture(t);
+  const fake = fakeVideoWorker();
+  const file = audioFile('Trip.mp4');
+  const { accepted, rejected } = await prepareMediaEntries([file], { getMediaWorker: () => fake.worker, assetStore });
+  assert.deepEqual(rejected, []);
+  assert.equal(accepted.length, 1);
+  const [entry] = accepted;
+  assert.deepEqual([entry.kind, entry.displayName, entry.stillCount, entry.hasSound, entry.durationMs], ['video', 'Trip.mp4', 8, true, 8000]);
+  assert.equal(entry.path, path.resolve(file));
+  assert.equal(assetStore.resolveVideoGroup(entry.assetPath).stills.length, 8);
+  assert.deepEqual(fake.calls, [['video', path.resolve(file)]]);
+});
+
+test('a video with no soundtrack is accepted without sound', async (t) => {
+  const { assetStore, audioFile } = fixture(t);
+  const fake = fakeVideoWorker({ wav: null });
+  const { accepted } = await prepareMediaEntries([audioFile('silent.mp4')], { getMediaWorker: () => fake.worker, assetStore });
+  assert.equal(accepted[0].hasSound, false);
+  assert.equal(assetStore.resolveVideoGroup(accepted[0].assetPath).soundPath, '');
+});
+
+test('an undecodable video is refused with the formats that work, and stores nothing', async (t) => {
+  for (const code of ['decode_failed', 'no_video']) {
+    const { assetStore, audioFile } = fixture(t);
+    const fake = fakeVideoWorker({ fail: code });
+    const { accepted, rejected } = await prepareMediaEntries([audioFile('broken.mkv')], { getMediaWorker: () => fake.worker, assetStore });
+    assert.deepEqual(accepted, []);
+    assert.equal(rejected[0].reason, 'Jenny could not decode this video. MP4 (H.264) and WebM work.');
+    assert.deepEqual(assetStore.listManagedAssetPaths({ minAgeMs: 0 }), []);
+  }
+  const { assetStore, audioFile } = fixture(t);
+  const long = await prepareMediaEntries([audioFile('film.mp4')], { getMediaWorker: () => fakeVideoWorker({ fail: 'too_long' }).worker, assetStore });
+  assert.equal(long.rejected[0].reason, 'Video is longer than 2 hours.');
+});
+
+test('a webm with no picture is taken as an audio clip', async (t) => {
+  const { assetStore, audioFile } = fixture(t);
+  const fake = fakeVideoWorker({ fail: 'no_video' });
+  const file = audioFile('voice.webm');
+  const { accepted } = await prepareMediaEntries([file], { getMediaWorker: () => fake.worker, assetStore });
+  assert.equal(accepted[0].kind, 'audio');
+  assert.deepEqual(fake.calls.map(([kind]) => kind), ['video', 'audio']);
+});
+
+test('a picture-less webm stays under the clip cap, and a webm after a video is tried as audio', async (t) => {
+  const { assetStore, audioFile } = fixture(t);
+  const fake = fakeVideoWorker({ fail: 'no_video' });
+  const voices = ['v1.webm', 'v2.webm', 'v3.webm'].map((name) => audioFile(name));
+  const three = await prepareMediaEntries(voices, { getMediaWorker: () => fake.worker, assetStore });
+  assert.deepEqual(three.accepted.map((entry) => entry.kind), ['audio', 'audio']);
+  assert.equal(three.rejected[0].reason, 'Up to 2 audio clips per message.');
+  assert.deepEqual(fake.calls.map(([kind]) => kind), ['video', 'audio', 'video', 'audio', 'video'], 'no third audio decode');
+  const mixed = fakeVideoWorker();
+  const after = await prepareMediaEntries([audioFile('film.mp4'), audioFile('note.webm')], {
+    getMediaWorker: () => mixed.worker, assetStore,
+  });
+  assert.deepEqual(after.accepted.map((entry) => entry.kind), ['video', 'audio']);
+  assert.deepEqual(mixed.calls.map(([kind]) => kind), ['video', 'audio']);
+});
+
+test('a broken webm keeps the video reason, and a slow video says so', async (t) => {
+  const { assetStore, audioFile } = fixture(t);
+  const broken = fakeVideoWorker({ fail: 'decode_failed', audioFail: 'decode_failed' });
+  const result = await prepareMediaEntries([audioFile('bad.webm')], { getMediaWorker: () => broken.worker, assetStore });
+  assert.equal(result.rejected[0].reason, 'Jenny could not decode this video. MP4 (H.264) and WebM work.');
+  for (const code of ['too_slow', 'timeout']) {
+    const slow = await prepareMediaEntries([audioFile(`slow-${code}.mp4`)], {
+      getMediaWorker: () => fakeVideoWorker({ fail: code }).worker, assetStore,
+    });
+    assert.match(slow.rejected[0].reason, /took too long to read this video/);
+  }
+});
+
+test('a second video is refused before it is decoded', async (t) => {
+  const { assetStore, audioFile } = fixture(t);
+  const fake = fakeVideoWorker();
+  const { accepted, rejected } = await prepareMediaEntries([audioFile('a.mp4'), audioFile('b.mov')], {
+    getMediaWorker: () => fake.worker, assetStore,
+  });
+  assert.equal(accepted.length, 1);
+  assert.equal(rejected[0].reason, 'One video per message.');
+  assert.equal(fake.calls.length, 1);
+});
+
+test('a video past the eight-attachment cap is refused before it is decoded', async (t) => {
+  const { assetStore, audioFile } = fixture(t);
+  const fake = fakeVideoWorker();
+  const syncPrepare = (paths) => ({
+    accepted: paths.map((p) => ({ kind: 'text', path: path.resolve(p), displayName: path.basename(p) })),
+    rejected: [],
+  });
+  const texts = Array.from({ length: 8 }, (_, index) => path.join('C:\\docs', `t${index}.txt`));
+  const result = await prepareMixedEntries([...texts, audioFile('late.mp4')], {
+    prepareSync: syncPrepare, getMediaWorker: () => fake.worker, assetStore,
+  });
+  assert.equal(result.accepted.length, 8);
+  assert.match(result.rejected[0].reason, /Attachment limit reached/);
+  assert.deepEqual(fake.calls, []);
+});
+
+test('a short-name spelling of a credential folder is rejected without calling the worker', async (t) => {
+  const { assetStore, rootDir } = fixture(t);
+  const real = path.join(rootDir, '.docker');
+  fs.mkdirSync(real);
+  const file = path.join(real, 'voice.mp3');
+  fs.writeFileSync(file, 'x');
+  const alias = path.join(rootDir, 'DOCKER~1');
+  let aliased = false;
+  try { aliased = fs.lstatSync(alias, { bigint: true }).ino === fs.lstatSync(real, { bigint: true }).ino; } catch { /* no alias */ }
+  if (!aliased) {
+    if (process.env.JENNY_REQUIRE_SHORT_NAMES === '1') assert.fail('8.3 names are off on the test volume');
+    t.skip('this volume has no 8.3 short names');
+    return;
+  }
+  const fake = fakeWorker();
+  const result = await prepareMediaEntries([path.join(alias, 'voice.mp3')], { getMediaWorker: () => fake.worker, assetStore });
+  assert.equal(result.accepted.length, 0);
+  assert.match(result.rejected[0].reason, /Sensitive credential/);
+  assert.equal(fake.calls.length, 0);
 });

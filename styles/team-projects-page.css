@@ -1,0 +1,585 @@
+/* The Team tab's shared projects (row 123, slice 3-10; owner picks 3-10,
+ * mockup team-projects, proposed.css). Loaded with the tab's other stylesheets. Tokens only and
+ * logical properties only; no side bars, no cards, state never by colour alone (every count and "running" is also
+ * said in the row's accessible name). Names are cut with an ellipsis; the full name is the tooltip. */
+
+/* ---------------------------------------------------------------- column */
+
+.team-projects {
+  display: flex;
+  flex-direction: column;
+}
+
+.team-proj {
+  display: flex;
+  flex-direction: column;
+}
+
+/* One left line: the caret's drawn edge sits on the headings' line, a child's glyph under the project's name. */
+.team-proj[data-open="true"] {
+  margin-block-end: var(--space-3);
+}
+
+.team-proj__head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding-inline-start: 5px;
+}
+
+.team-proj__head .team-row {
+  flex: 1;
+  min-inline-size: 0;
+  padding-inline-start: var(--space-2);
+}
+
+.team-proj__gap {
+  flex: none;
+  inline-size: 18px;
+}
+
+.team-proj__chev {
+  flex: none;
+  inline-size: 18px;
+  block-size: 18px;
+  display: inline-grid;
+  place-items: center;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: 0;
+  border-radius: var(--radius-sm);
+}
+
+.team-proj__chev:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-outline);
+  outline-offset: -2px;
+}
+
+.team-proj__chev svg {
+  inline-size: 12px;
+  block-size: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  transition: transform var(--motion-duration-fast, 120ms);
+}
+
+.team-proj[data-open="false"] .team-proj__chev svg {
+  transform: rotate(-90deg);
+}
+
+.team-proj__kids {
+  display: flex;
+  flex-direction: column;
+  padding-inline-start: 23px;
+}
+
+.team-proj[data-open="false"] .team-proj__kids {
+  display: none;
+}
+
+.team-proj__kids .team-row__name {
+  font-size: var(--font-size-footnote);
+}
+
+/* Row 223 Phase 3: a project's sub-channels sit one step in from its channel, with no bar. */
+.team-proj__kids .team-row--sub {
+  padding-inline-start: calc(var(--space-4) + var(--space-5));
+}
+
+.team-proj .team-row__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.team-proj .team-row__name[data-muted="true"] {
+  color: var(--text-muted);
+}
+
+.team-row__role {
+  margin-inline-start: auto;
+  font-size: var(--font-size-caption);
+  color: var(--text-muted);
+}
+
+.team-proj__new,
+.team-proj__new .team-row__name {
+  color: var(--text-muted);
+}
+
+/* A waiting approval is the pending dot and a number, never the unread pill (row 221 D4 A). */
+.team-wait {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--font-size-caption);
+  font-weight: 600;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.team-proj__note {
+  margin: 0;
+  padding-block: var(--space-2);
+  padding-inline: var(--space-4);
+}
+
+.team-inline-name {
+  display: flex;
+  gap: var(--space-3);
+  padding-block: var(--space-2) var(--space-4);
+  padding-inline: 18px var(--space-4);
+}
+
+.team-inline-name .inv-text-field,
+.team-inline-name input {
+  flex: 1;
+  min-inline-size: 0;
+}
+
+.team-head .team-inline-name {
+  flex: 1;
+  padding: 0;
+}
+
+/* ---------------------------------------------------------- project page */
+
+.team-project-root {
+  flex: 1;
+  min-block-size: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* The page's parts and the box's slots are written one by one; they draw no box of their own. */
+[data-page-part],
+[data-conv-box="above"],
+[data-conv-box="below"] {
+  display: contents;
+}
+
+.team-page {
+  flex: 1;
+  min-block-size: 0;
+  overflow: auto;
+  padding-block: var(--space-10) var(--space-16);
+  padding-inline: var(--space-12);
+}
+
+.team-page__inner {
+  max-inline-size: 760px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-12);
+}
+
+.team-page__lede {
+  margin: 0;
+  font-size: var(--font-size-body);
+  color: var(--text-secondary);
+  line-height: 1.5;
+  max-inline-size: 620px;
+  overflow-wrap: anywhere;
+}
+
+.team-page h3 {
+  margin-block: 0 var(--space-4);
+  margin-inline: 0;
+  font-size: var(--font-size-footnote);
+  font-weight: 600;
+  color: var(--text-primary);
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-4);
+}
+
+.team-page h3 .team-set-count {
+  font-weight: 400;
+}
+
+.team-page__acts {
+  display: flex;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+  margin-block-start: var(--space-5);
+}
+
+.team-page__fact {
+  margin: 0;
+  font-size: var(--font-size-body);
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.team-set-list--paused {
+  opacity: 0.6;
+}
+
+.team-page .team-set-person__name,
+.team-page .team-set-person__fact {
+  overflow-wrap: anywhere;
+}
+
+.team-progress {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin-block-start: var(--space-5);
+  max-inline-size: 560px;
+}
+
+.team-progress__line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-5);
+  font-size: var(--font-size-footnote);
+  color: var(--text-secondary);
+}
+
+.team-progress__line .btn {
+  margin-inline-start: auto;
+}
+
+.team-progress__note {
+  margin-block-start: var(--space-3);
+  font-size: var(--font-size-caption);
+  color: var(--text-muted);
+}
+
+/* Row 225: the import and update preview: the page's confirm block, with a short list of counts. */
+.team-import {
+  max-inline-size: 640px;
+  margin-block-start: var(--space-5);
+}
+
+.team-import__counts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  column-gap: var(--space-5);
+  row-gap: var(--space-1);
+  margin: 0 0 var(--space-4);
+  font-size: var(--font-size-footnote);
+  color: var(--text-secondary);
+}
+
+.team-import__counts dt {
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+
+.team-import__counts dd {
+  margin: 0;
+}
+
+.team-import .inv-toggle {
+  margin-block-end: var(--space-4);
+}
+
+/* The linked folder: one quiet line under the actions. */
+.team-link-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2) var(--space-4);
+  margin: var(--space-4) 0 0;
+  font-size: var(--font-size-footnote);
+  color: var(--text-secondary);
+}
+
+/* Update and Unlink wrap as one pair, so Unlink never drops to a row of its own. */
+.team-link-line__actions {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+
+.team-link-line__path {
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-inline-size: 36ch;
+}
+
+.team-note-line {
+  margin: 0;
+  padding-block: var(--space-5);
+  padding-inline: var(--space-8);
+  border-block-end: 1px solid var(--line);
+  font-size: var(--font-size-footnote);
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+/* ------------------------------------------------------ shared conversation */
+
+.team-conv {
+  flex: 1;
+  min-block-size: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.team-conv__scroll {
+  flex: 1;
+  min-block-size: 0;
+  overflow: auto;
+  overflow-anchor: none;
+}
+
+.team-conv .team-head__name,
+.team-page ~ .team-head__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.team-head__sub b {
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+
+.team-drive {
+  display: flex;
+  align-items: center;
+  gap: var(--space-5);
+  padding-block: var(--space-6);
+  padding-inline: var(--space-8);
+  border-block-start: 1px solid var(--line);
+  font-size: var(--font-size-body);
+  color: var(--text-secondary);
+}
+
+.team-drive .btn {
+  flex: none;
+  margin-inline-start: auto;
+  white-space: nowrap;
+}
+
+/* A narrow column (a thread) puts the button under the words rather than squeezing it into a tall blob (gate run 2026-12-12). */
+.team-drive--above {
+  flex-wrap: wrap;
+  row-gap: var(--space-3);
+}
+
+.team-drive--above > span {
+  flex: 1 1 16ch;
+  min-inline-size: 0;
+}
+
+.team-drive__note {
+  margin: 0;
+  padding-inline: var(--space-8);
+}
+
+.tool-approval-who {
+  margin-block: var(--space-3) 0;
+  margin-inline: 0;
+  font-size: var(--font-size-caption);
+  color: var(--text-muted);
+}
+
+/* --------------------------------------- shared conversation: stage and box (row 169) */
+
+/* What the channel (row 171, below) keeps from row 169's chat look: the stage, the earlier-page button, the hero, the
+ * question's who-line, the jump pill and the box's sentences, model fact and readers' line. */
+.team-conv__stage {
+  position: relative;
+  flex: 1;
+  min-block-size: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.team-conv__earlier {
+  align-self: center;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-size: var(--font-size-footnote);
+  color: var(--text-muted);
+  cursor: pointer;
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-sm);
+}
+
+.team-conv__earlier:hover:not(:disabled) {
+  color: var(--text-primary);
+  background: var(--rail-hover-bg);
+}
+
+.team-conv__earlier:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-outline);
+  outline-offset: 2px;
+}
+
+.team-conv__earlier:disabled {
+  cursor: default;
+}
+
+.team-conv__hero {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  text-align: center;
+  padding-block: var(--space-10);
+}
+
+.team-conv__hero .hero-title {
+  margin: 0;
+}
+
+.team-conv__hero p {
+  margin: 0;
+  max-inline-size: 460px;
+  font-size: var(--font-size-body);
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+.team-conv__who {
+  margin: var(--space-3) 0 0;
+  font-size: var(--font-size-footnote);
+  color: var(--text-muted);
+}
+
+.team-conv__stage > .chat-jump-latest {
+  bottom: var(--space-5);
+}
+
+/* The message box. */
+.team-conv__box {
+  flex: none;
+  padding-inline: var(--space-8);
+}
+
+.team-conv__box .team-composer__hint {
+  margin: 0;
+  padding-inline: var(--space-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* "Markdown · Enter to send" beside a long model name (row 172): shown whole or not at all, never "M…". The words are one
+ * item after an empty one in a wrapping line one line tall, so when they do not fit they wrap out of sight (the empty
+ * item is one line tall: a line of no height would leave the wrapped words in view). It gives up its room before the
+ * model pill shortens its name. */
+.team-conv__box .team-composer__hint[data-hint="send"] {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  max-block-size: 1lh;
+  text-overflow: clip;
+  flex-shrink: 1000;
+}
+
+.team-conv__box .team-composer__hint[data-hint="send"]::before {
+  content: "";
+  inline-size: 0;
+  block-size: 1lh;
+}
+
+/* Above the box: "Nobody is sharing a GPU": in the unified column, no rule across the page. */
+.team-conv__box .team-note-line,
+.team-conv__box .team-drive--above {
+  inline-size: min(var(--team-col-max, calc(var(--chat-measure-cap) + 42px)), calc(100% - 36px));
+  max-inline-size: var(--team-col-max, calc(var(--chat-measure-cap) + 42px));
+  margin-inline: auto;
+  box-sizing: border-box;
+  border: 0;
+  padding-inline: var(--space-5);
+}
+
+/* Two or more approvals wait in one turn (row 175 item 15): the batch banner above the box, like the chat's. */
+.team-batch {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-5);
+  inline-size: min(var(--team-col-max, calc(var(--chat-measure-cap) + 42px)), calc(100% - 36px));
+  max-inline-size: var(--team-col-max, calc(var(--chat-measure-cap) + 42px));
+  margin-inline: auto;
+  margin-block-end: var(--space-3);
+  padding-block: var(--space-3);
+  padding-inline: var(--space-5);
+  box-sizing: border-box;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  font-size: var(--font-size-body);
+  color: var(--text-secondary);
+}
+
+.team-batch__title {
+  flex: 1;
+  min-inline-size: 0;
+}
+
+.team-batch__actions {
+  display: flex;
+  gap: var(--space-3);
+}
+
+/* Row 240 F5: clickable project breadcrumb in Project Chat header. */
+.team-head__project-link {
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  max-inline-size: 28ch;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding-block: 2px;
+  padding-inline: 6px;
+  margin-inline-start: -4px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: var(--font-size-footnote);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+.team-head__project-link:hover {
+  background: var(--rail-hover-bg);
+  color: var(--text-primary);
+}
+
+.team-head__project-link:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-outline);
+  outline-offset: 1px;
+}
+
+.team-head__project-link span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.team-head__project-link svg {
+  flex: none;
+  inline-size: 12px;
+  block-size: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  opacity: 0.7;
+}
+
+/* The title keeps its own width, up to half the head; the project link beside it gives way first (gate 2026-12-12). */
+.team-conv .team-head__name {
+  flex: 0 0 auto;
+  min-inline-size: 0;
+  max-inline-size: min(46ch, 50%);
+}

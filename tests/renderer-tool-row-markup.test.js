@@ -306,9 +306,8 @@ test('a settled scripted or move row keeps Review changes in the trace row', () 
  * in every transcript view. The headless harness loads no stylesheet, so the markup is proven
  * from the real builder and the layout from the sheets' rules; the rendered row is an owner gate. */
 test('the minimal tool row puts the path after the verb in every view (row 221 C7)', () => {
-  const fs = require('node:fs');
-  const path = require('node:path');
   const { JSDOM } = require('jsdom');
+  const { loadCascade } = require('./helpers/css-cascade');
 
   const markup = utils.buildToolCallRowMarkup(
     buildCallRow('completed', { tool_name: 'write_file', input_json: '{"path":"Cargo.toml"}' }),
@@ -327,46 +326,167 @@ test('the minimal tool row puts the path after the verb in every view (row 221 C
     'the toggle holds the verb before the status cluster');
   assert.equal(toggle.querySelector('.tool-call-status-cluster .tool-call-disclosure') !== null, true, 'the caret closes the cluster');
 
-  // Layout: the sheets read as rules. `rules(css)` returns every { selector, body } pair.
-  const sheet = (file) => fs.readFileSync(path.join(__dirname, '..', 'styles', file), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
-  const rules = (css) => [...css.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
-    .map((match) => ({ selector: match[1].trim().replace(/\s+/g, ' '), body: match[2].replace(/\s+/g, ' ').trim() }));
+  // Layout: the rules are found by selector in the cascade, wherever their sheet is.
+  const css = loadCascade();
   const THINKING = '.chat-timeline[data-transcript-view="thinking"] .turn-row-list';
-  const ownGrid = /display: grid;[\s\S]*grid-template-columns:\s*\[dot\][\s\S]*\[file\][\s\S]*\[more\][\s\S]*\[words\]/;
+  const ownGrid = (rule) => {
+    const decls = new Map(rule.declarations);
+    assert.equal(decls.get('display'), 'grid');
+    assert.match(decls.get('grid-template-columns'), /\[dot\][\s\S]*\[file\][\s\S]*\[more\][\s\S]*\[words\]/);
+  };
+  // The one rule for a selector, as a Map of its declarations.
+  const oneRule = (selector, message) => {
+    const hits = css.rulesFor(selector);
+    assert.equal(hits.length, 1, message || `one rule for ${selector}`);
+    return new Map(hits[0].declarations);
+  };
 
   // Outside the thinking view (no view prefix): the header is a grid with the path column between the verb and the words.
-  const base = rules(sheet('chat-tool-block-v2.css')).filter((rule) => !rule.selector.includes('data-transcript-view'));
+  // The header names the children that may follow the toggle: a :has() argument that matches any element (a bare
+  // :not()) restyled the whole document on every DOM insertion (gate 2026-12-12, about 0.5 s a chunk beside a large Preview).
+  const PAST = '.tool-path-chip, > .tool-path-text, > .tool-call-approval-note';
+  const HEADER = `.tool-call-row--minimal .tool-call-row-header:has(> ${PAST})`;
+  // The children's rules sit in a style query on the header's flag, with nothing written after the :has()
+  // (row 239 F4, the test below); the class is doubled to keep the weight the :has() gave them.
+  const CHILD = '.tool-call-row--minimal .tool-call-row-header.tool-call-row-header';
   const baseRule = (tail) => {
-    const hits = base.filter((rule) => rule.selector.startsWith('.tool-call-row--minimal .tool-call-row-header:has(') && !rule.selector.includes(':hover') && rule.selector.endsWith(tail));
+    const hits = css.rulesFor(`${CHILD}${tail}`);
     assert.equal(hits.length, 1, `one view-free rule for ${tail}`);
-    return hits[0].body;
+    assert.ok(hits[0].at.some((cond) => cond.includes('style(--tool-row-header-grid: 1)')), `${tail} asks for the header's flag`);
+    return new Map(hits[0].declarations);
   };
-  const headerBody = base.find((rule) => /^\.tool-call-row--minimal \.tool-call-row-header:has\(.+\)$/.test(rule.selector))?.body || '';
-  assert.match(headerBody, ownGrid, 'the header is a named grid in every view');
-  const columns = headerBody.match(/grid-template-columns:([^;]+);/)[1];
+  const headerRule = css.rulesFor(HEADER);
+  assert.ok(headerRule.length > 0, 'the view-free header rule exists');
+  ownGrid(headerRule[0]);
+  assert.equal(new Map(headerRule[0].declarations).get('--tool-row-header-grid'), '1', 'the header raises the flag its children ask for');
+  const columns = new Map(headerRule[0].declarations).get('grid-template-columns');
   assert.ok(columns.indexOf('[name]') < columns.indexOf('[file]') && columns.indexOf('[file]') < columns.indexOf('[words]'), 'file column sits between the verb and the words');
   assert.ok(columns.indexOf('[words]') < columns.indexOf('1fr') && columns.indexOf('1fr') < columns.indexOf('[meta]'), 'the slack comes before the status cluster, which ends the row');
-  assert.match(baseRule('> .tool-call-row-toggle'), /grid-column: 1 \/ -1;[\s\S]*grid-template-columns: subgrid;/, 'the toggle keeps its own box and spans every column');
+  const toggleRule = baseRule(' > .tool-call-row-toggle');
+  assert.equal(toggleRule.get('grid-column'), '1 / -1', 'the toggle keeps its own box and spans every column');
+  assert.equal(toggleRule.get('grid-template-columns'), 'subgrid', 'the toggle keeps its own box and spans every column');
   // Any direct child past the toggle and the path menu button (the file link, or a bare span a surface leaves in its place).
-  assert.match(baseRule('> :not(.tool-call-row-toggle, .chat-path-more)'), /grid-row: 1;[\s\S]*grid-column: file;[\s\S]*z-index: 1;[\s\S]*max-width: 100%;/);
-  assert.match(baseRule('.chat-path-more'), /grid-row: 1;[\s\S]*grid-column: more;/);
-  assert.match(baseRule('.tool-call-name'), /grid-column: name;/);
-  assert.match(baseRule('.tool-call-row-summary'), /grid-column: words;[\s\S]*max-width: none;/);
-  assert.match(baseRule('.tool-call-status-cluster'), /grid-column: meta;/);
-  assert.match(baseRule('.tool-call-main'), /display: contents;/);
-  assert.doesNotMatch(baseRule('> .tool-call-row-toggle'), /display: contents/, 'the hover wash and the focus ring need the toggle\'s box');
+  const past = baseRule(' > :is(.tool-path-chip, .tool-path-text, .tool-call-approval-note)');
+  assert.equal(past.get('grid-row'), '1');
+  assert.equal(past.get('grid-column'), 'file');
+  assert.equal(past.get('z-index'), '1');
+  assert.equal(past.get('max-width'), '100%');
+  const more = baseRule(' > .chat-path-more');
+  assert.equal(more.get('grid-row'), '1');
+  assert.equal(more.get('grid-column'), 'more');
+  assert.equal(baseRule(' .tool-call-name').get('grid-column'), 'name');
+  const summary = baseRule(' .tool-call-row-summary');
+  assert.equal(summary.get('grid-column'), 'words');
+  assert.equal(summary.get('max-width'), 'none');
+  assert.equal(baseRule(' .tool-call-status-cluster').get('grid-column'), 'meta');
+  assert.equal(baseRule(' .tool-call-main').get('display'), 'contents');
+  assert.notEqual(toggleRule.get('display'), 'contents', 'the hover wash and the focus ring need the toggle\'s box');
 
   // The thinking view keeps its own placements, its hover time and its settled-icon rule.
-  const thinking = rules(sheet('chat-thinking-steps.css')).filter((rule) => rule.selector.startsWith(THINKING));
-  const thinkingBody = (tail) => thinking.find((rule) => rule.selector.endsWith(tail))?.body || '';
-  assert.match(thinkingBody('.tool-call-row-header'), ownGrid);
-  assert.match(thinkingBody('.tool-call-row-header'), /\[meta\] auto minmax\(0, 1fr\)/, 'the status cluster still follows the words there');
-  assert.match(thinkingBody('.tool-path-chip'), /grid-column: file;[\s\S]*max-width: 100%;/);
-  assert.match(thinkingBody('.chat-path-more'), /grid-column: more;/);
-  assert.match(thinkingBody('.tool-call-name'), /grid-column: name;[\s\S]*max-width: 16em;/);
-  assert.match(thinkingBody('.tool-call-row-summary'), /grid-column: words;/);
-  assert.match(thinkingBody('.tool-call-status-cluster'), /grid-column: meta;/);
-  assert.match(thinkingBody('.tool-result-duration'), /opacity: 0;/);
-  assert.match(thinkingBody('.tool-call-file-settled .tool-call-file-icon'), /display: none;/);
-  assert.match(thinkingBody('.tool-call-file-icon'), /grid-column: icon;/);
+  const MINIMAL = `${THINKING} .tool-call-row--minimal`;
+  const thinking = (selector) => {
+    const rules = css.rulesFor(selector);
+    assert.ok(rules.length > 0, `no rule for ${selector}`);
+    return new Map(rules.flatMap((rule) => rule.declarations));
+  };
+  const thinkingHeader = css.rulesFor(`${MINIMAL} .tool-call-row-header`);
+  assert.ok(thinkingHeader.length > 0, 'the thinking header rule exists');
+  ownGrid(thinkingHeader[0]);
+  assert.match(new Map(thinkingHeader[0].declarations).get('grid-template-columns'), /\[meta\] auto minmax\(0, 1fr\)/, 'the status cluster still follows the words there');
+  const chipRule = thinking(`${MINIMAL} .tool-path-chip`);
+  assert.equal(chipRule.get('grid-column'), 'file');
+  assert.equal(chipRule.get('max-width'), '100%');
+  assert.equal(thinking(`${MINIMAL} .chat-path-more`).get('grid-column'), 'more');
+  const nameRule = thinking(`${MINIMAL} .tool-call-name`);
+  assert.equal(nameRule.get('grid-column'), 'name');
+  assert.equal(nameRule.get('max-width'), '16em');
+  assert.equal(thinking(`${MINIMAL} .tool-call-row-summary`).get('grid-column'), 'words');
+  assert.equal(thinking(`${MINIMAL} .tool-call-status-cluster`).get('grid-column'), 'meta');
+  assert.equal(thinking(`${MINIMAL}:not([data-tool-status="running"], [data-tool-status="executing"]) .tool-result-duration`).get('opacity'), '0');
+  assert.equal(thinking(`${THINKING} .tool-call-file-settled .tool-call-file-icon`).get('display'), 'none');
+  assert.equal(thinking(`${MINIMAL} .tool-call-file-icon`).get('grid-column'), 'icon');
+});
+
+test('no rule pairs an any-element :has() with an any-element subject, which restyled the whole document on every insertion (gate 2026-12-12)', () => {
+  const { loadCascade } = require('./helpers/css-cascade');
+  const argsOf = (selector) => {
+    const out = [];
+    for (let at = selector.indexOf(':has('); at !== -1; at = selector.indexOf(':has(', at + 5)) {
+      let depth = 0; let end = at + 4;
+      for (; end < selector.length; end += 1) { if (selector[end] === '(') depth += 1; else if (selector[end] === ')' && (depth -= 1) === 0) break; }
+      let part = ''; depth = 0;
+      for (const ch of selector.slice(at + 5, end)) { if (ch === '(') depth += 1; if (ch === ')') depth -= 1; if (ch === ',' && depth === 0) { out.push(part); part = ''; } else part += ch; }
+      out.push(part);
+    }
+    return out;
+  };
+  // The element an argument looks for is its last compound; with its pseudo-classes taken off, it must still name
+  // a class, id, attribute or tag (`:not(.a)` or `*` alone matches any element).
+  const looksForAny = (arg) => {
+    let depth = 0; let last = '';
+    for (const ch of arg.trim()) { if (ch === '(') depth += 1; if (ch === ')') depth -= 1; if (depth === 0 && /[\s>+~]/.test(ch)) last = ''; else last += ch; }
+    const named = last.replace(/::?[a-z-]+(\((?:[^()]|\([^()]*\))*\))?/g, '').replace(/^\*/, '');
+    return named === '';
+  };
+  // Measured live: only a rule whose :has() looks for any element AND whose own subject is any element made each
+  // insertion restyle the document; an any-element argument under a named subject (count rules) stayed cheap.
+  const open = loadCascade().rulesMatching((rule) => looksForAny(rule.selector) && argsOf(rule.selector).some(looksForAny));
+  assert.deepEqual(open.map((rule) => `${rule.sheet}: ${rule.selector}`), [], 'name the element a :has() looks for');
+});
+
+test('a path a surface shows without a chip still carries a class the header rule names', () => {
+  const { JSDOM } = require('jsdom');
+  const markup = utils.buildToolCallRowMarkup(
+    buildCallRow('completed', { tool_name: 'write_file', input_json: '{"path":"Cargo.toml"}' }),
+    [],
+    { mode: 'untrusted-compact', pairedToolResultRow: buildResultRow({ tool_name: 'write_file', metadata: { diff: { additions: 3, deletions: 0 } } }) }
+  );
+  const header = new JSDOM(`<body>${markup}</body>`).window.document.querySelector('.tool-call-row-header');
+  const past = [...header.children].slice(1);
+  assert.ok(past.length > 0, 'the path follows the toggle');
+  for (const child of past) assert.ok(child.matches('.tool-path-chip, .tool-path-text'), `named child: ${child.outerHTML}`);
+});
+
+// Row 239 F4. Chromium keeps ONE set of "what a :has() change may restyle": every class written after any
+// :has() in any sheet. A row class there cost every row of a 1,000-call turn a restyle on each keystroke and
+// streamed row. A rule keeps its :has() on the element it styles and reaches the children through a style query.
+test('no :has() is followed by a class of a transcript row', () => {
+  const { loadCascade } = require('./helpers/css-cascade');
+  const ROW_CLASS = /\.(chat-row|tool-call-[\w-]+|tool-path-[\w-]+|tool-result-[\w-]+|status-dot|chat-path-more|reasoning-row-[\w-]+|turn-activity-[\w-]+)(?![\w-])/;
+  // What each :has(...) of a selector leads to: the text after it, past the rest of its own compound. A
+  // sibling (+ or ~) is left alone: it restyles the next row only (measured, 4 ms at 1,978 rows).
+  const afterEachHas = (selector) => {
+    const tails = [];
+    for (let at = selector.indexOf(':has('); at !== -1; at = selector.indexOf(':has(', at + 1)) {
+      let depth = 0;
+      for (let i = at + 4; i < selector.length; i += 1) {
+        if (selector[i] === '(') depth += 1;
+        else if (selector[i] === ')') { depth -= 1; if (depth === 0) { tails.push(selector.slice(i + 1).replace(/^[^\s>+~]*/, '').trim()); break; } }
+      }
+    }
+    return tails.filter((tail) => tail && !/^[+~]/.test(tail));
+  };
+  assert.deepEqual(afterEachHas('.a:has(> .b):hover > .chat-row'), ['> .chat-row']);
+  assert.deepEqual(afterEachHas('.a:has(.b) + .chat-row'), []);
+  assert.deepEqual(afterEachHas('.list:has(> .x) > .chat-row:has(.y)'), ['> .chat-row:has(.y)']);
+  const offenders = loadCascade().rules.flatMap((rule) => rule.selectors
+    .filter((selector) => afterEachHas(selector).some((tail) => ROW_CLASS.test(tail)))
+    .map((selector) => `${rule.sheet}: ${selector}`));
+  assert.deepEqual(offenders, []);
+});
+
+// A custom property inherits: one that a :has() raises on the row list restyles every element of the turn
+// each time it flips (measured: 160 ms per now line shown or hidden at 1,978 rows, 7 ms as a sibling rule).
+// The now line is the last row of a running turn, so the thought only looks after itself.
+test('the live thought hides before a now line by a sibling rule, with no flag on the row list', () => {
+  const { loadCascade, assertDeclares } = require('./helpers/css-cascade');
+  const css = loadCascade();
+  const flags = css.rulesMatching(/\.turn-row-list[^\s>+~]*:has\([^)]*\)[^\s>+~]*$/)
+    .filter((rule) => rule.declarations.some(([name]) => name.startsWith('--')))
+    .map((rule) => `${rule.sheet}: ${rule.selector}`);
+  assert.deepEqual(flags, []);
+  const LIST = '.chat-timeline[data-transcript-view="thinking"] .turn-row-list[data-turn-live="true"]';
+  const TAIL = '.chat-row[data-row-kind="reasoning"]:has(.reasoning-row-block[data-reasoning-live-tail="true"])';
+  const NOW = '.chat-row[data-row-kind="now_line"]';
+  assertDeclares(css, `${LIST} > ${TAIL}:has(~ ${NOW})`, { display: 'none' }, { at: null });
 });

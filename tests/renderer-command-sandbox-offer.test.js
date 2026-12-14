@@ -1,0 +1,169 @@
+'use strict';
+
+// new-test-file: renderer-command-sandbox-offer.js is a new module (row 214 Q3 one-time offer).
+// The one-time toast that offers an existing profile the command sandbox: the bridge, storage and toast are fakes.
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+
+const { createCommandSandboxOffer } = require('../renderer/shell/renderer-command-sandbox-offer.js');
+
+const KEY = 'jenny.commandSandbox.offerShown.v1';
+const flush = () => new Promise((resolve) => setImmediate(resolve));
+
+function makeStorage({ initial = null, getThrows = false, setThrows = false } = {}) {
+  const data = new Map();
+  if (initial !== null) data.set(KEY, initial);
+  const log = [];
+  return {
+    data,
+    log,
+    getItem(key) {
+      if (getThrows) throw new Error('blocked');
+      return data.has(key) ? data.get(key) : null;
+    },
+    setItem(key, value) {
+      log.push('set');
+      if (setThrows) throw new Error('quota');
+      data.set(key, value);
+    },
+  };
+}
+
+function setup({ state = { offer: true }, getState, storage = makeStorage(), setEnabled, noToast = false, noBridge = false } = {}) {
+  const calls = { toasts: [], sections: [], enabled: [], unsubscribed: 0 };
+  let push = null;
+  const bridge = noBridge ? null : {
+    getState: getState || (async () => ({ ok: true, ...state })),
+    setEnabled: setEnabled || (async (payload) => { calls.enabled.push(payload); return { ok: true, offer: false }; }),
+    onChanged: (cb) => { push = cb; return () => { calls.unsubscribed += 1; push = null; }; },
+  };
+  const offer = createCommandSandboxOffer({
+    bridge,
+    showToastMessage: noToast ? undefined : (message, options) => { storage.log.push('toast'); calls.toasts.push({ message, options }); return 'toast'; },
+    openSettingsSection: (id) => { calls.sections.push(id); },
+    storage,
+  });
+  return { offer, calls, storage, push: (value) => push && push(value), hasPush: () => push !== null };
+}
+
+test('offer true from getState shows one sticky toast with two actions, storage written first', async () => {
+  const { offer, calls, storage } = setup();
+  await offer.start();
+  await flush();
+  assert.equal(calls.toasts.length, 1);
+  const { message, options } = calls.toasts[0];
+  assert.equal(typeof message, 'string');
+  assert.equal(options.title, 'Run commands in a sandbox?');
+  assert.equal(options.tone, 'info');
+  assert.equal(options.sticky, true);
+  assert.equal(options.dedupeKey, 'command-sandbox-offer');
+  assert.deepEqual(options.actions.map((a) => a.id), ['command_sandbox_offer_turn_on', 'command_sandbox_offer_keep']);
+  assert.equal(storage.data.get(KEY), '1');
+  assert.deepEqual(storage.log, ['set', 'toast']);
+});
+
+test('offer false shows nothing; a later push with offer true shows once, a second push does not', async () => {
+  const { offer, calls, push } = setup({ state: { offer: false } });
+  await offer.start();
+  await flush();
+  assert.equal(calls.toasts.length, 0);
+  push({ offer: false });
+  assert.equal(calls.toasts.length, 0);
+  push({ offer: true });
+  assert.equal(calls.toasts.length, 1);
+  push({ offer: true });
+  assert.equal(calls.toasts.length, 1);
+});
+
+test('a stored answer shows nothing; a throwing read still shows; a throwing write does not break the toast', async () => {
+  const seen = setup({ storage: makeStorage({ initial: '1' }) });
+  await seen.offer.start();
+  await flush();
+  assert.equal(seen.calls.toasts.length, 0);
+
+  const unreadable = setup({ storage: makeStorage({ getThrows: true }) });
+  await unreadable.offer.start();
+  await flush();
+  assert.equal(unreadable.calls.toasts.length, 1);
+
+  const unwritable = setup({ storage: makeStorage({ setThrows: true }) });
+  await unwritable.offer.start();
+  await flush();
+  assert.equal(unwritable.calls.toasts.length, 1);
+});
+
+test('Turn it on enables the sandbox and opens Settings only when that fails', async () => {
+  const run = async (setEnabled) => {
+    const t = setup({ setEnabled });
+    await t.offer.start();
+    await flush();
+    const action = t.calls.toasts[0].options.actions[0];
+    await action.onClick();
+    return t;
+  };
+
+  const enabled = [];
+  const ok = await run(async (payload) => { enabled.push(payload); return { ok: true }; });
+  assert.deepEqual(enabled, [{ enabled: true }]);
+  assert.deepEqual(ok.calls.sections, []);
+
+  const refused = await run(async () => ({ ok: false, reason: 'docker_missing' }));
+  assert.deepEqual(refused.calls.sections, ['tools']);
+
+  const rejected = await run(async () => { throw new Error('ipc down'); });
+  assert.deepEqual(rejected.calls.sections, ['tools']);
+
+  const thrown = await run(() => { throw new Error('sync'); });
+  assert.deepEqual(thrown.calls.sections, ['tools']);
+});
+
+test('Keep commands on this computer answers with enabled false and swallows a failure', async () => {
+  const enabled = [];
+  const t = setup({ setEnabled: async (payload) => { enabled.push(payload); return { ok: true }; } });
+  await t.offer.start();
+  await flush();
+  const keep = t.calls.toasts[0].options.actions[1];
+  assert.equal(keep.label, 'Keep commands on this computer');
+  await keep.onClick();
+  assert.deepEqual(enabled, [{ enabled: false }]);
+
+  const failing = setup({ setEnabled: async () => { throw new Error('nope'); } });
+  await failing.offer.start();
+  await flush();
+  await assert.doesNotReject(async () => failing.calls.toasts[0].options.actions[1].onClick());
+  assert.deepEqual(failing.calls.sections, []);
+});
+
+test('getState throwing or rejecting shows nothing; stop unsubscribes and is safe twice or before start', async () => {
+  const thrown = setup({ getState: () => { throw new Error('sync'); } });
+  await assert.doesNotReject(async () => thrown.offer.start());
+  await flush();
+  assert.equal(thrown.calls.toasts.length, 0);
+
+  const rejected = setup({ getState: async () => { throw new Error('async'); } });
+  await assert.doesNotReject(async () => rejected.offer.start());
+  await flush();
+  assert.equal(rejected.calls.toasts.length, 0);
+
+  const t = setup({ state: { offer: false } });
+  t.offer.stop();
+  await t.offer.start();
+  await flush();
+  assert.equal(t.hasPush(), true);
+  t.offer.stop();
+  t.offer.stop();
+  assert.equal(t.calls.unsubscribed, 1);
+  t.push({ offer: true });
+  assert.equal(t.calls.toasts.length, 0);
+});
+
+test('no bridge or no showToastMessage: start does nothing and does not throw', async () => {
+  const noBridge = setup({ noBridge: true });
+  await assert.doesNotReject(async () => noBridge.offer.start());
+  const noToast = setup({ noToast: true });
+  await assert.doesNotReject(async () => noToast.offer.start());
+  await flush();
+  noToast.push({ offer: true });
+  assert.equal(noToast.storage.data.has(KEY), false);
+});

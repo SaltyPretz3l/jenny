@@ -8,10 +8,14 @@ the model shelled out to count lines and re-read a gap it could not place.
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-from sidecar.ai.routing.harness_helpers import MAX_RESPONSE_CHARS
+from sidecar.ai.routing.harness_helpers import (
+    MAX_RESPONSE_CHARS,
+    read_file_budget_for_kernel,
+)
 from sidecar.ai.routing.tool_execution_results import bounded_tool_output
 from sidecar.ai.tools.builtins.file_state import (
     READ_SNAPSHOT_SCOPE_FULL,
@@ -22,6 +26,11 @@ from sidecar.ai.tools.builtins.filesystem_read_window import (
     MAX_READ_BYTES,
     READ_FILE_MAX_LINE_CHARS,
     READ_OUTPUT_CHAR_BUDGET,
+    READ_OUTPUT_CHAR_BUDGET_ARG,
+    READ_OUTPUT_CHAR_BUDGET_LARGE,
+    READ_OUTPUT_ROUTER_HEADROOM_CHARS,
+    read_output_char_budget_for_context,
+    read_output_char_budget_from_arguments,
 )
 from sidecar.ai.tools.contracts import ToolExecutionFailure
 from sidecar.ai.tools.workspace import WorkspaceGuard
@@ -223,3 +232,63 @@ def test_window_header_states_that_offset_is_zero_based(tmp_path: Path) -> None:
     assert "0-based; first line returned is 251" in result.output
     assert "returned: lines 251-252 of 400" in result.output
     assert result.output.split("\n\n", 1)[1] == "".join(lines[250:252])
+
+
+def test_read_output_budget_scales_for_large_context_windows() -> None:
+    assert read_output_char_budget_for_context(None) == READ_OUTPUT_CHAR_BUDGET
+    assert read_output_char_budget_for_context(32_768) == READ_OUTPUT_CHAR_BUDGET
+    assert read_output_char_budget_for_context(64_000) == READ_OUTPUT_CHAR_BUDGET_LARGE
+    assert read_output_char_budget_for_context(262_144) == READ_OUTPUT_CHAR_BUDGET_LARGE
+
+    assert read_output_char_budget_from_arguments({}) == READ_OUTPUT_CHAR_BUDGET
+    assert read_output_char_budget_from_arguments({READ_OUTPUT_CHAR_BUDGET_ARG: 30_000}) == 30_000
+    assert (
+        read_output_char_budget_from_arguments({READ_OUTPUT_CHAR_BUDGET_ARG: 999_999})
+        == READ_OUTPUT_CHAR_BUDGET
+    )
+    assert (
+        read_output_char_budget_from_arguments({READ_OUTPUT_CHAR_BUDGET_ARG: "30000"})
+        == READ_OUTPUT_CHAR_BUDGET
+    )
+
+
+def test_large_context_budget_reads_medium_file_in_one_call_without_router_cut(
+    tmp_path: Path,
+) -> None:
+    # 360 lines * 67 chars = ~24,120 chars: over 15 KB default, under 30 KB large budget.
+    lines = _write_lines(tmp_path / "medium.py", 360)
+    guard = WorkspaceGuard(str(tmp_path))
+
+    default_res = read_file_tool({"path": "medium.py"}, guard)
+    assert default_res.metadata["truncated_by_output_budget"] is True
+    assert default_res.metadata["has_more"] is True
+
+    large_kernel = SimpleNamespace(
+        _engine=SimpleNamespace(get_model_context_length=lambda: 131_072),
+        _config=SimpleNamespace(context_length=131_072),
+    )
+    budget, router_limit = read_file_budget_for_kernel(large_kernel)
+    assert budget == READ_OUTPUT_CHAR_BUDGET_LARGE
+    assert router_limit == READ_OUTPUT_CHAR_BUDGET_LARGE + READ_OUTPUT_ROUTER_HEADROOM_CHARS
+
+    large_res = read_file_tool(
+        {"path": "medium.py", READ_OUTPUT_CHAR_BUDGET_ARG: budget}, guard
+    )
+    assert large_res.output == "".join(lines)
+    assert "paginated" not in large_res.metadata
+    assert large_res.metadata["read_snapshot"]["scope"] == READ_SNAPSHOT_SCOPE_FULL
+
+    sanitized, router_truncated = bounded_tool_output(
+        large_res.output, tool_name="read_file", max_chars=router_limit, keep_edges=True
+    )
+    assert not router_truncated
+    assert sanitized == large_res.output
+
+    small_kernel = SimpleNamespace(
+        _engine=SimpleNamespace(get_model_context_length=lambda: 32_768),
+        _config=SimpleNamespace(context_length=32_768),
+    )
+    assert read_file_budget_for_kernel(small_kernel) == (
+        READ_OUTPUT_CHAR_BUDGET,
+        MAX_RESPONSE_CHARS,
+    )

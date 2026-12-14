@@ -5,6 +5,7 @@ const { spawnSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
 const path = require('node:path');
 const test = require('node:test');
+const { roundTripThroughPython } = require('../helpers/session-runtime-python-codec');
 
 const {
   CONTINUATION_KIND,
@@ -122,16 +123,8 @@ test('normalization is fresh and encoding is canonical and deterministic', () =>
   assert.equal(normalized.wait.dependency_id, null);
 });
 
-for (const kind of ['resource', 'resource_progress', 'approved_resource', 'explicit_pause', 'dependency', 'repeated_dependency', 'approval', 'user_questions', 'repeated_decision', 'unexecuted_failure', 'approval_bundle', 'mixed_dependency']) for (const withQuota of [false, true]) test(`${kind} (quota=${withQuota}) canonical bytes round-trip through the Python continuation codec`, () => {
-  const python = path.join(process.cwd(), '.venv', process.platform === 'win32'
-    ? path.join('Scripts', 'python.exe') : path.join('bin', 'python'));
-  const probe = [
-    'import base64, json, sys',
-    'from sidecar.runtime.continuation_codec import decode_continuation_checkpoint, encode_continuation_checkpoint',
-    'body = base64.b64decode(sys.stdin.buffer.read(), validate=True)',
-    'encoded = encode_continuation_checkpoint(decode_continuation_checkpoint(body))',
-    "sys.stdout.write(json.dumps({'body': base64.b64encode(encoded.body).decode('ascii'), 'sha256': encoded.sha256}, sort_keys=True, separators=(',', ':')))",
-  ].join('\n');
+const CODEC_KINDS = ['resource', 'resource_progress', 'approved_resource', 'explicit_pause', 'dependency', 'repeated_dependency', 'approval', 'user_questions', 'repeated_decision', 'unexecuted_failure', 'approval_bundle', 'mixed_dependency'];
+function codecCaseEncoding(kind, withQuota) {
   const value = ['approval', 'user_questions', 'repeated_decision', 'unexecuted_failure', 'approval_bundle'].includes(kind) ? decisionFixture(kind)
     : kind === 'mixed_dependency' ? mixedDependencyFixture() : kind === 'repeated_dependency' ? repeatedDependencyFixture() : kind === 'dependency' ? dependencyFixture() : fixture();
   if (kind === 'resource_progress') {
@@ -149,16 +142,19 @@ for (const kind of ['resource', 'resource_progress', 'approved_resource', 'expli
   if (kind === 'explicit_pause') value.wait = { ...value.wait, kind, resource_class: null };
   if (withQuota) Object.assign(value, { base_schema_version: value.schema_version, schema_version: 7,
     quota_state: require('../helpers/quota-state-fixture').quotaState() });
-  const encoded = encodeContinuation(value);
-  const result = spawnSync(python, ['-c', probe], {
-    cwd: process.cwd(),
-    input: Buffer.from(encoded.body.toString('base64'), 'ascii'),
-    encoding: 'utf8',
-    timeout: 10_000,
-    windowsHide: true,
-  });
-  assert.equal(result.status, 0, result.stderr);
-  const pythonResult = JSON.parse(result.stdout);
+  return encodeContinuation(value);
+}
+// One Python start decodes and re-encodes every case's bytes (on first use), not one start per case.
+let pythonRoundTrips = null;
+const pythonResultFor = (kind, withQuota) => {
+  pythonRoundTrips ??= roundTripThroughPython(Object.fromEntries(CODEC_KINDS.flatMap(name => [false, true].map(quota =>
+    [`${name}:${quota}`, codecCaseEncoding(name, quota).body.toString('base64')]))));
+  return pythonRoundTrips[`${kind}:${withQuota}`];
+};
+for (const kind of CODEC_KINDS) for (const withQuota of [false, true]) test(`${kind} (quota=${withQuota}) canonical bytes round-trip through the Python continuation codec`, () => {
+  const encoded = codecCaseEncoding(kind, withQuota);
+  const pythonResult = pythonResultFor(kind, withQuota);
+  assert.equal(pythonResult.error, undefined, pythonResult.error);
   assert.equal(pythonResult.body, encoded.body.toString('base64'));
   assert.equal(pythonResult.sha256, encoded.sha256);
 });
@@ -238,7 +234,7 @@ test('position counters encode the actual pre-dispatch whole-batch reservation',
 
 test('a turn budget may reach the largest tools-per-turn setting plus the browser and computer steps', () => {
   // Settings offer up to 1000 calls per turn; a browsing chat adds 30 and computer use 60 (iteration_limits.py).
-  const { ENGINE_TUNING_FIELDS } = require('../../renderer/shared/engine-tuning-schema');
+  const { ENGINE_TUNING_FIELDS } = require('../../shared/engine-tuning-schema');
   const largest = Math.max(...ENGINE_TUNING_FIELDS
     .filter(field => /^(cloudM|m)axToolsPerTurn$/u.test(field.key)).map(field => field.max));
   assert.equal(MAX_CONTINUATION_TOOL_CALL_LIMIT, largest + 30 + 60);

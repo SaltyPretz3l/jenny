@@ -108,10 +108,11 @@ function stageMidTurnCompactionCandidate(ctx, params) {
       || String(params?.phase || '') !== 'tool_loop'
       || String(params?.summary_status || '') !== 'created'
       || !isPlainObject(params?.summary_message)
-      || !coveredThroughToolCallId
     ) {
       return false;
     }
+    // No covered id: the tail kept every call of the turn, so the summary covers the history through the
+    // task itself and the boundary is the user's message (gate 2026-12-12: these were dropped unlogged).
     candidate.midTurn = {
       summaryMessage: params.summary_message,
       tokensBefore: params.tokens_before,
@@ -164,7 +165,7 @@ function commitMidTurnCompactionSnapshotUnsafe(ctx) {
     return false;
   }
 
-  const coveredIndex = messages.findIndex((message, index) => (
+  const coveredIndex = !midTurn.coveredThroughToolCallId ? userIndex : messages.findIndex((message, index) => (
     index > userIndex
     && message?.kind === 'tool_result'
     && String(message?.tool_result?.call_id) === midTurn.coveredThroughToolCallId

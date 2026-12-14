@@ -108,9 +108,7 @@ function appendTurnEventsToSession(store, sessionId, events, {
       duplicateCount += 1;
       logTurnEventDedupeDropped(
         store._logger,
-        store.conversationStore?.kind === 'shadow'
-          ? 'session_shadow_store'
-          : 'electron_session_store',
+        'electron_session_store',
         sessionId,
         retainedEvent,
         normalized

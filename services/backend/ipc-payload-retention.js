@@ -10,9 +10,7 @@ function normalizePayloadKey(value) {
   return String(value).replace(/\\/g, '/').toLowerCase();
 }
 
-function isObjectRecord(value) {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
+const { isRecord: isObjectRecord } = require('../value-utils');
 
 function addMetadataPayloadPaths(target, metadata) {
   if (!isObjectRecord(metadata) || !isObjectRecord(metadata.external_payloads)) return;

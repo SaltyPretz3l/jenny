@@ -286,6 +286,7 @@ _TOOL_FIELDS: dict[str, Callable[[Any], Any]] = {
     "tools_python_runtime_root": _as_nullable_string,
     "tools_python_runtime_bundled_python": _as_nullable_string,
     "tools_python_runtime_wheelhouse_dir": _as_nullable_string,
+    "tools_dataset_enabled": partial(_as_bool, default=True),
     "tools_web_searxng_url": _as_nullable_string,
     "tools_web_search_provider_keys": _as_string_mapping,
     "tools_web_rate_limit_per_min": partial(

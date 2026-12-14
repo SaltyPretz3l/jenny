@@ -7,6 +7,10 @@ session (chat delete) removes that chat's chat-scope rows, reflection cursor
 and pending rows, stubs their operations and leaves a marker so a late write
 for the chat is ``refused: session_purged``. Both are idempotent. Logs carry
 ids and counts only.
+
+The store's SQLite file upkeep lives here too: its size on disk, the live page
+bytes, the checkpoint-and-vacuum step, and the monotonic ``write_revision``
+every write transaction bumps (vector matrix cache upkeep, row 236 W2.4).
 """
 
 from __future__ import annotations
@@ -14,6 +18,7 @@ from __future__ import annotations
 import logging
 import sqlite3
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 from sidecar.ai.error_codes import CMP_MEMORY_FAILED
@@ -73,6 +78,52 @@ def _undoable(row: Any, now: datetime) -> bool:
 class _MemoryLifecycleMixin(_MemoryWriteSupportMixin):
     # The hub-owned attributes (_connection, _now, _guarded_write, ...) are
     # declared on _MemoryWriteSupportMixin for mypy.
+    _db_path: Path
+    _write_revision = 0
+
+    @property
+    def write_revision(self) -> int:
+        """Monotonic count of write transactions, bumped inside each one."""
+        return self._write_revision
+
+    def _bump_write_revision(self) -> None:
+        """Called inside a write transaction, under the store lock."""
+        self._write_revision += 1
+
+    @_locked
+    def vector_cache_identity(self) -> tuple[object, int, int]:
+        """``(store token, write revision, data_version)``: the vector matrix cache's key part."""
+        token = self.__dict__.setdefault("_vector_cache_token", object())
+        row = self._connection.execute("PRAGMA data_version").fetchone()
+        return token, self._write_revision, int(row[0]) if row else 0
+
+    def _database_physical_bytes(self) -> int:
+        total = 0
+        for suffix in ("", "-wal", "-shm"):
+            candidate = Path(f"{self._db_path}{suffix}")
+            try:
+                total += candidate.stat().st_size
+            except OSError:
+                continue
+        return total
+
+    def _database_live_bytes(self) -> int:
+        page_size_row = self._connection.execute("PRAGMA page_size").fetchone()
+        page_count_row = self._connection.execute("PRAGMA page_count").fetchone()
+        free_count_row = self._connection.execute("PRAGMA freelist_count").fetchone()
+        page_size = int(page_size_row[0] if page_size_row else 0)
+        page_count = int(page_count_row[0] if page_count_row else 0)
+        free_count = int(free_count_row[0] if free_count_row else 0)
+        return max(0, page_count - free_count) * max(0, page_size)
+
+    def _checkpoint_and_vacuum(self) -> None:
+        try:
+            checkpoint = self._connection.execute("PRAGMA wal_checkpoint(PASSIVE)").fetchone()
+            if checkpoint and int(checkpoint[0] or 0) > 0:
+                logger.warning("%s memory_checkpoint_busy", CMP_MEMORY_FAILED)
+            self._connection.execute("PRAGMA incremental_vacuum")
+        except sqlite3.DatabaseError:
+            logger.warning("%s memory_reclamation_failed", CMP_MEMORY_FAILED)
 
     @_locked
     def archive_project(self, project_id: str) -> dict[str, int]:

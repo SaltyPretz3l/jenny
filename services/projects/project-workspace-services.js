@@ -103,8 +103,48 @@ function createProjectWorkspaceServiceResolver(service, { gitFactory = options =
           return agent.query(captured.root_path, args);
         },
       }) : null;
+    // Row 237: desktop local worktree operations scoped to this live project authority.
+    const worktreeAllowed = () => service.hostMode !== 'server'
+      && service.commandSandbox?.enabled !== true
+      && service.configService?.getState?.()?.commandSandbox?.enabled !== true;
+    const rawWorktreeService = service.worktreeService || null;
+    const pinnedWorktreeRequest = (request) => ({
+      ...(request && typeof request === 'object' ? request : {}),
+      workspaceRoot: captured.root_path,
+    });
+    const unavailableWorktree = () => ({ success: false, reason: 'worktree_unavailable' });
+    const worktreeService = rawWorktreeService && captured.root_path && worktreeAllowed()
+      ? Object.freeze({
+        listWorktrees(request = {}) {
+          owner.requireCurrent(authority);
+          if (!worktreeAllowed()) return Promise.resolve(unavailableWorktree());
+          return rawWorktreeService.listWorktrees(pinnedWorktreeRequest(request));
+        },
+        createWorktree(request = {}) {
+          owner.requireCurrent(authority);
+          if (!worktreeAllowed()) return Promise.resolve(unavailableWorktree());
+          return rawWorktreeService.createWorktree(pinnedWorktreeRequest(request));
+        },
+        resolveSelectableWorktree(request = {}) {
+          owner.requireCurrent(authority);
+          if (!worktreeAllowed()) return Promise.resolve(unavailableWorktree());
+          return rawWorktreeService.resolveSelectableWorktree(pinnedWorktreeRequest(request));
+        },
+        deleteWorktree(request = {}) {
+          owner.requireCurrent(authority);
+          if (!worktreeAllowed()) return Promise.resolve(unavailableWorktree());
+          return rawWorktreeService.deleteWorktree(pinnedWorktreeRequest(request));
+        },
+        describeStatus(request = {}) {
+          owner.requireCurrent(authority);
+          if (!worktreeAllowed()) return null;
+          return typeof rawWorktreeService.describeStatus === 'function'
+            ? rawWorktreeService.describeStatus(pinnedWorktreeRequest(request))
+            : null;
+        },
+      }) : null;
     const bundle = Object.freeze({ configService, workspaceGitService, artifactService, workspaceTestRunnerService, automationService,
-      workspaceTargetsService, workspaceLspService, homeAssistantService: service.homeAssistantService || null });
+      workspaceTargetsService, workspaceLspService, worktreeService, homeAssistantService: service.homeAssistantService || null });
     captures.set(authority, { sessionId, bundle });
     return bundle;
   };

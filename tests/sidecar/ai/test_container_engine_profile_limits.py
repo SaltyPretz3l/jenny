@@ -54,7 +54,7 @@ def _install_container_stubs(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) ->
     monkeypatch.setattr(container_mod, "MemoryStore", lambda _path: MagicMock())
     monkeypatch.setattr(container_mod, "ContextBuilder", lambda *args, **kwargs: MagicMock())
     monkeypatch.setattr(container_mod, "MCPClient", lambda **kwargs: MagicMock())
-    monkeypatch.setattr(container_mod, "ChatRouter", lambda **kwargs: MagicMock())
+    monkeypatch.setattr(container_mod, "AgentKernel", lambda **kwargs: MagicMock())
     monkeypatch.setattr(
         container_mod,
         "HarnessSnapshotBuilder",

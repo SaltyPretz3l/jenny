@@ -8,6 +8,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { assertDeclares, loadCascade } = require('./helpers/css-cascade');
 const { OTHER, ME, DOT, CHAN, flush, snapshot, memberTeam, hostState, harness, inventory, chatChannel, chatMember, overview, ROSTER } = require('./helpers/team-settings-harness');
 
 const menuOf = (h) => h.window.document.querySelector('.inv-context-menu.team-switch-menu');
@@ -182,14 +183,19 @@ test('Alt+Down and Alt+Up move between channel rows (one today)', async (t) => {
 // stand-in had, so the Team tab threw on open in the real app and passed here.
 test('the harness inventory and every inv() call in the team files name only members the real barrel has', () => {
   const rendererDir = path.join(__dirname, '..', 'renderer');
-  const barrel = fs.readFileSync(path.join(rendererDir, 'inventory', 'index.js'), 'utf8');
-  const start = barrel.indexOf('var inventory = {');
-  const members = new Set(Array.from(barrel.slice(start, barrel.indexOf('};', start)).matchAll(/^\s+(\w+):/gmu), (m) => m[1]));
-  assert.ok(members.has('actionButton') && members.has('statusRow') && !members.has('textField'), 'the barrel was read');
+  // The barrel's own members, read from the module it exports (its lazy registry included), not from its text.
+  const barrelPath = require.resolve('../renderer/inventory/index');
+  const savedInventory = globalThis.inventory;
+  delete require.cache[barrelPath];
+  const members = new Set(Object.keys(require(barrelPath)));
+  delete require.cache[barrelPath];
+  if (savedInventory === undefined) delete globalThis.inventory; else globalThis.inventory = savedInventory;
+  assert.ok(members.has('actionButton') && members.has('statusRow') && members.has('textField'), 'the barrel was read');
   for (const name of Object.keys(inventory())) assert.ok(members.has(name), `harness inventory: ${name}`);
   const teamDir = path.join(rendererDir, 'team');
   let calls = 0;
   for (const file of fs.readdirSync(teamDir).filter((name) => name.endsWith('.js'))) {
+    // source-text: an inv() call sits in view paths no harness test drives, so only the source lists which barrel members the team files ask for.
     for (const call of fs.readFileSync(path.join(teamDir, file), 'utf8').matchAll(/\binv\(\)\.(\w+)/gu)) {
       calls += 1;
       assert.ok(members.has(call[1]), `${file}: inv().${call[1]}`);
@@ -203,19 +209,10 @@ test('the harness inventory and every inv() call in the team files name only mem
 // 271 px) and the switch shrank to its padding. The status rule must outrank the inventory rule in any order, may
 // shrink, and the head wraps the status under the name before the name gives way.
 test('D1: the team name keeps its room in the panel head whatever order the stylesheets load in', () => {
-  const css = fs.readFileSync(path.join(__dirname, '..', 'styles', 'team-tab.css'), 'utf8');
-  const rule = (selector) => {
-    const at = css.indexOf(selector + ' {');
-    assert.ok(at >= 0, selector);
-    return css.slice(at, css.indexOf('}', at));
-  };
-  const head = rule('.team-panel__head');
-  assert.match(head, /flex-wrap: wrap;/u, 'the status wraps under the name');
-  const host = rule('.team-panel__head > .team-panel__host');
-  assert.match(host, /flex: 0 1 auto;/u, 'the status may shrink');
-  assert.match(host, /width: auto;/u);
-  assert.match(host, /min-width: 0;/u);
-  assert.equal(/\n\.team-panel__host \{/u.test(css), false, 'no bare rule the inventory row can outrank');
-  assert.match(rule('.team-panel__head > .team-switch'), /max-width: 100%;/u, 'a long name ellipsizes inside the head');
-  assert.match(rule('.team-panel__title'), /overflow: hidden;[\s\S]*text-overflow: ellipsis;/u);
+  const css = loadCascade();
+  assertDeclares(css, '.team-panel__head', { 'flex-wrap': 'wrap' }); // the status wraps under the name
+  assertDeclares(css, '.team-panel__head > .team-panel__host', { flex: '0 1 auto', width: 'auto', 'min-width': '0' }); // the status may shrink
+  assert.deepEqual(css.rulesFor('.team-panel__host').map((rule) => rule.selector), [], 'no bare rule the inventory row can outrank');
+  assertDeclares(css, '.team-panel__head > .team-switch', { 'max-width': '100%' }); // a long name ellipsizes inside the head
+  assertDeclares(css, '.team-panel__title', { overflow: 'hidden', 'text-overflow': 'ellipsis' });
 });

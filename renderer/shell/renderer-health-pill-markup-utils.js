@@ -1,7 +1,7 @@
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
     module.exports = factory(
-      require('../shared/string-utils'),
+      require('../../shared/string-utils'),
       require('../inventory/action-button'),
       require('../inventory/badge'),
       require('./renderer-health-pill-facts'),
@@ -43,7 +43,14 @@
     const opts = options || {};
     const tone = escapeHtml(toneLabel.tone || 'muted');
     const words = normString(toneLabel.words);
-    const labelHtml = escapeHtml(words || toneLabel.label || 'Unknown');
+    // A load's clock keeps its own box so a long model name gives way before it (gate 2026-12-12).
+    const clock = toneLabel.loading ? String(toneLabel.clock || '') : '';
+    const fullLabel = String(words || toneLabel.label || '');
+    const clocked = Boolean(clock) && fullLabel.endsWith(clock);
+    const labelHtml = clocked
+      ? '<span class="workbench-health-pill-name">' + escapeHtml(fullLabel.slice(0, fullLabel.length - clock.length)) + '</span>'
+        + '<span class="workbench-health-pill-clock">' + escapeHtml(clock) + '</span>'
+      : escapeHtml(words || toneLabel.label || 'Unknown');
     const runMode = opts.runMode === 'auto' ? 'auto' : 'ask';
     const pauseState = ['requested', 'paused'].includes(opts.pauseState) ? opts.pauseState : 'none';
     const unseen = Number(opts.unseenErrorCount) || 0;
@@ -73,23 +80,25 @@
         dataset: { 'run-mode': 'auto', 'pause-state': pauseState, 'health-pill-action': 'open-run-mode' },
       })
       : '';
-    return ''
-      + '<button type="button" class="workbench-health-pill' + (words ? ' workbench-health-pill--named' : '') + '"'
-      + ' id="' + ID_PILL_BUTTON + '"'
-      + ' data-health-tone="' + tone + '"'
-      + ' aria-haspopup="dialog"'
-      + ' aria-expanded="false"'
-      + ' aria-controls="' + ID_POPOVER + '"'
-      + ' aria-label="' + escapeHtml(accessibleLabel) + '"'
-      + ' title="' + escapeHtml(words ? words + '. ' + jt('healthPill.named.hint', 'Click for the engine and graphics memory.') : accessibleLabel) + '">'
-      + '<span class="workbench-health-pill-dot" aria-hidden="true"></span>'
-      + (toneLabel.tone === 'success' && !words
-        ? ''
-        : '<span class="workbench-health-pill-label">' + labelHtml + '</span>')
-      + segmentHtml
-      + badge
-      + '</button>'
-      + modeChip;
+    const actionBtn = resolveActionButtonPrimitive();
+    const pillMarkup = actionBtn({
+      plain: true,
+      className: 'workbench-health-pill' + (words ? ' workbench-health-pill--named' : ''),
+      domId: ID_PILL_BUTTON,
+      dataset: { 'health-tone': tone },
+      ariaHaspopup: 'dialog',
+      ariaExpanded: false,
+      ariaControls: ID_POPOVER,
+      ariaLabel: accessibleLabel,
+      title: words ? words + '. ' + jt('healthPill.named.hint', 'Click for the engine and graphics memory.') : accessibleLabel,
+      trustedHtml: '<span class="workbench-health-pill-dot" aria-hidden="true"></span>'
+        + (toneLabel.tone === 'success' && !words
+          ? ''
+          : '<span class="workbench-health-pill-label' + (clocked ? ' workbench-health-pill-label--clocked' : '') + '">' + labelHtml + '</span>')
+        + segmentHtml
+        + badge,
+    });
+    return pillMarkup + modeChip;
   }
 
   const resolvePrimitive = facts.resolvePrimitive;

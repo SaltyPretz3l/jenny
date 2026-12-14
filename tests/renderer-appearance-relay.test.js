@@ -6,7 +6,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const appearanceModel = require('../renderer/shared/appearance-utils');
+const appearanceModel = require('../shared/appearance-utils');
 const { createLifecycleAppearanceUtils } = require('../renderer/shell/renderer-lifecycle-appearance-utils');
 
 function createHarness({ saveFails = false, applyThrows = false } = {}) {

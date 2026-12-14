@@ -21,7 +21,7 @@
   var jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   var jtn = (globalThis.jennyI18n && globalThis.jennyI18n.tn) || function (k, count, params, one, other) { return jt.call(null, k, count === 1 ? one : other, Object.assign({ count: count }, params || {})); };
   function lazy(name, path) { return root[name] || (typeof require === 'function' ? require(path) : null); }
-  var escapeHtml = function (value) { return lazy('stringUtils', '../../shared/string-utils').escapeHtml(value); };
+  var escapeHtml = function (value) { return lazy('stringUtils', '../../../shared/string-utils').escapeHtml(value); };
   function button(options) { return lazy('inventoryActionButton', '../../inventory/action-button')(options); }
   function progressBar(options) { return lazy('inventoryProgressBar', '../../inventory/progress-bar')(options); }
 

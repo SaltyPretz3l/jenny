@@ -14,12 +14,14 @@ from sidecar.ai.error_codes import (
     CMP_TOOL_CAP_EXCEEDED,
     CMP_TOOL_EXECUTION_FAILED,
     CMP_TOOL_INVALID_PATH,
+    CMP_TOOL_POLICY_DENIED,
 )
 from sidecar.ai.tools.builtins.file_state import (
+    hides_file_text,
     load_existing_text_state_for_mutation,
     refuse_reserved_internal_path,
 )
-from sidecar.ai.tools.builtins.filesystem import (
+from sidecar.ai.tools.builtins.filesystem_common import (
     current_max_edit_file_bytes,
     failure_result,
     workspace_relative_path,
@@ -123,6 +125,16 @@ def _replace_texts(
             message="old_string and new_string are identical. Nothing to suggest.",
             error_code=CMP_TOOL_EXECUTION_FAILED,
         )
+    if hides_file_text(relative_path):
+        # Matching never writes, so a suggestion would test guesses about the text, and its diff
+        # would carry the old lines.
+        return failure_result(
+            message=(
+                f"{relative_path} is a credentials or key file, so Jenny does not suggest changes "
+                "to its text (sensitive_path). Describe the change to the user instead."
+            ),
+            error_code=CMP_TOOL_POLICY_DENIED,
+        )
     try:
         existing = load_existing_text_state_for_mutation(
             path=resolved,
@@ -159,9 +171,12 @@ def propose_change_tool(  # noqa: PLR0911 - one refusal per validation stage.
     group = raw_group if isinstance(raw_group, str) else None
     depends_on = tuple(raw_depends) if isinstance(raw_depends, list) else ()
     try:
+        root = workspace.require_root()
+        workspace.ensure_scratch_dir_safe(path)
         resolved = _resolve_target(path, kind, workspace)
-        relative_path = workspace_relative_path(resolved, workspace.require_root())
+        relative_path = workspace_relative_path(resolved, root)
         refuse_reserved_internal_path(relative_path, action=_ACTION)
+        workspace.ensure_scratch_dir_safe(relative_path)
     except ToolExecutionFailure as error:
         return failure_result(message=error.message, error_code=error.code)
 

@@ -503,3 +503,47 @@ def test_get_reliability_counters_returns_current_snapshot() -> None:
     refreshed = store.get_reliability_counters(profile_id=profile_id)
     assert refreshed is not None
     assert refreshed.tool_call_parse_success_count == 1
+
+
+def test_profile_store_caps_entries_and_evicts_expired_first() -> None:
+    store = ProviderCapabilityProfileStore(expiry_seconds=10)
+    for idx in range(store.MAX_PROFILES + 12):
+        store.record_probe_result(
+            endpoint_id="http://localhost:8033",
+            model_id=f"model-{idx}",
+            features=ProviderCapabilityFeatures(),
+            observed=ProviderCapabilityObserved(),
+            now=float(idx),
+        )
+    assert len(store.all_profiles(monotonic_now=100.0)) <= store.MAX_PROFILES
+
+
+def test_profile_store_evicts_stalest_not_reprobed_primary() -> None:
+    store = ProviderCapabilityProfileStore(expiry_seconds=1000)
+    for idx in range(store.MAX_PROFILES):
+        store.record_probe_result(
+            endpoint_id="http://localhost:8033",
+            model_id=f"model-{idx}",
+            features=ProviderCapabilityFeatures(),
+            observed=ProviderCapabilityObserved(),
+            now=float(idx + 1),
+        )
+    # Re-probe model-0 with a fresher timestamp; inserting one more should evict model-1, not model-0.
+    store.record_probe_result(
+        endpoint_id="http://localhost:8033",
+        model_id="model-0",
+        features=ProviderCapabilityFeatures(),
+        observed=ProviderCapabilityObserved(),
+        now=float(store.MAX_PROFILES + 10),
+    )
+    store.record_probe_result(
+        endpoint_id="http://localhost:8033",
+        model_id="model-overflow",
+        features=ProviderCapabilityFeatures(),
+        observed=ProviderCapabilityObserved(),
+        now=float(store.MAX_PROFILES + 11),
+    )
+    remaining = {p.model_id for p in store.all_profiles(monotonic_now=float(store.MAX_PROFILES + 12))}
+    assert len(remaining) == store.MAX_PROFILES
+    assert "model-0" in remaining
+    assert "model-1" not in remaining

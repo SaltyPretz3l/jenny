@@ -79,8 +79,10 @@
 
   function errorText(error) {
     const raw = String((error && error.message) || error || '');
-    // Electron prefixes an error thrown by a handler with the channel it came through.
-    return raw.replace(/^Error invoking remote method '[^']*': (Error: )?/, '').slice(0, MAX_ERROR_CHARS);
+    const strip = (globalThis.stringUtils && globalThis.stringUtils.stripIpcErrorPrefix)
+      || (typeof require === 'function' ? require('../../shared/string-utils').stripIpcErrorPrefix : null);
+    const cleaned = typeof strip === 'function' ? strip(raw) : raw;
+    return cleaned.slice(0, MAX_ERROR_CHARS);
   }
 
   /** Puts text on the clipboard the way a code block's Copy does: the clipboard API, else a hidden textarea. */

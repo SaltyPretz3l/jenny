@@ -8,7 +8,6 @@ const {
   collectDeletedSessionPayloadKeys,
   collectRemainingReferencedPayloadKeys,
   listCanonicalSessionIds,
-  listShadowSessionIds,
   readStoreMessages,
 } = require('./backend-session-reference-scan');
 const { hydrateMessagesWithTerminalRepairs } = require('./terminal-repair-service');
@@ -76,7 +75,7 @@ function linkHandoffSource(store, session, sourceId) {
 // `sessionRole` comes only from the internal primary-session ensure path: BackendService.createSession
 // (the sessions.create IPC entry) never forwards it, so no renderer payload can mint a primary chat.
 async function createSession(service, {
-  title, preferences, sessionType, providerAuthority, initialPrompt, linkedTaskId, projectId, draftImageAttachments,
+  title, preferences, sessionType, initialPrompt, linkedTaskId, projectId, draftImageAttachments,
   handoffFromSessionId, sessionRole,
 } = {}) {
     // No explicit project: the configured Workspace folder's project (provisioned
@@ -106,8 +105,7 @@ async function createSession(service, {
       error.code = PRIMARY_PROTECTED;
       throw error;
     }
-    const wantsPluginSession = providerAuthority != null
-      || ['plugin', 'image'].includes(String(sessionType || '').trim().toLowerCase());
+    const wantsPluginSession = ['plugin', 'image'].includes(String(sessionType || '').trim().toLowerCase());
     if (wantsPluginSession) {
       // Session providers are retired: saved plugin sessions stay readable but
       // no new one can be created.
@@ -117,7 +115,7 @@ async function createSession(service, {
     }
     if (draftImageAttachments !== undefined && (!Array.isArray(draftImageAttachments)
       || draftImageAttachments.length > 8
-      || draftImageAttachments.some(image => image?.kind !== 'image' && image?.kind !== 'audio'))) throw new TypeError('session_draft_images_invalid');
+      || draftImageAttachments.some(image => !['image', 'audio', 'video'].includes(image?.kind)))) throw new TypeError('session_draft_images_invalid');
     const createOptions = {
       title,
       preferences: normalizedPreferences,
@@ -234,15 +232,9 @@ function collectMessageAssetPaths(messages) {
 }
 
 function collectDeletedSessionAssetPaths(service, sessionId) {
-  const paths = [
-    ...collectMessageAssetPaths(
-      readStoreMessages(service.sessionStore, 'getSessionMessages', sessionId)
-    ),
-    ...collectMessageAssetPaths(
-      readStoreMessages(service.shadowStore, 'getMessages', sessionId)
-    ),
-  ];
-  return [...new Set(paths)];
+  return [...new Set(collectMessageAssetPaths(
+    readStoreMessages(service.sessionStore, 'getSessionMessages', sessionId)
+  ))];
 }
 
 function collectRemainingReferencedAssetPaths(service, deletedSessionId) {
@@ -255,22 +247,12 @@ function collectRemainingReferencedAssetPaths(service, deletedSessionId) {
       readStoreMessages(service.sessionStore, 'getSessionMessages', sessionId)
     ));
   }
-  for (const sessionId of listShadowSessionIds(service)) {
-    if (sessionId === deletedSessionId) {
-      continue;
-    }
-    referencedPaths.push(...collectMessageAssetPaths(
-      readStoreMessages(service.shadowStore, 'getMessages', sessionId)
-    ));
-  }
   return [...new Set(referencedPaths)];
 }
 
 function collectRemainingSessionIds(service, deletedSessionId) {
-  return [...new Set([
-    ...listCanonicalSessionIds(service),
-    ...listShadowSessionIds(service),
-  ])].filter((sessionId) => sessionId !== deletedSessionId);
+  return [...new Set(listCanonicalSessionIds(service))]
+    .filter((sessionId) => sessionId !== deletedSessionId);
 }
 
 function recordDeleteCleanupError(service, sessionId, cleanupErrors, step, code, error = null) {
@@ -340,45 +322,14 @@ async function cleanupDeletedSession(
   attachmentPreparationError,
   deletedPayloadPaths,
   payloadPreparationError,
-  { deleteShadow = false, artifactDeletion = null, artifactPreparationError = null } = {}
+  { artifactDeletion = null, artifactPreparationError = null } = {}
 ) {
   const cleanupErrors = [];
   const tally = await beginFreedTally(service, sessionId, { assetPaths: deletedAssetPaths, payloadPaths: deletedPayloadPaths });
 
-  if (deleteShadow) {
-    try {
-      const shadowDeleted = service.shadowStore?.deleteSession?.(
-        sessionId,
-        { scrubLinks: false }
-      );
-      if (shadowDeleted !== true) {
-        recordDeleteCleanupError(
-          service,
-          sessionId,
-          cleanupErrors,
-          'shadow_session',
-          'delete_refused'
-        );
-      }
-    } catch (error) {
-      recordDeleteCleanupError(
-        service,
-        sessionId,
-        cleanupErrors,
-        'shadow_session',
-        'delete_failed',
-        error
-      );
-    }
-  }
-
-  for (const [step, store] of [
-    ['canonical_links', service.sessionStore],
-    ['shadow_links', service.shadowStore],
-  ]) {
-    if (typeof store?.scrubLinkedSessionReferences !== 'function') continue;
-    await runDeleteCleanupStep(service, sessionId, cleanupErrors, step, async () => {
-      const result = store.scrubLinkedSessionReferences(sessionId);
+  if (typeof service.sessionStore?.scrubLinkedSessionReferences === 'function') {
+    await runDeleteCleanupStep(service, sessionId, cleanupErrors, 'canonical_links', async () => {
+      const result = service.sessionStore.scrubLinkedSessionReferences(sessionId);
       if (result?.ok !== true) throw new Error('link scrub refused');
     });
   }
@@ -389,13 +340,6 @@ async function cleanupDeletedSession(
     cleanupErrors,
     'canonical_store_flush',
     service.sessionStore
-  );
-  await flushDeletedSessionStore(
-    service,
-    sessionId,
-    cleanupErrors,
-    'shadow_store_flush',
-    service.shadowStore
   );
 
   if (typeof service.turnEventJournal?.purgeTurnsAfter === 'function') {
@@ -579,8 +523,7 @@ async function deleteSession(service, sessionId) {
       attachmentPreparationError,
       deletedPayloadPaths,
       payloadPreparationError,
-      { deleteShadow: Boolean(service.shadowStore?.getSession?.(sessionId)),
-        artifactDeletion, artifactPreparationError }
+      { artifactDeletion, artifactPreparationError }
     );
     return {
       object: 'session',

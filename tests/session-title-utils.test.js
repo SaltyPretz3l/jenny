@@ -5,7 +5,7 @@ const {
   SESSION_TITLE_MAX_LENGTH,
   deriveSessionTitleFromMessage,
   resolveDefaultTitle,
-} = require('../renderer/shared/string-utils');
+} = require('../shared/string-utils');
 const { deriveTitleFromFirstMessage } = require('../renderer/shell/renderer-session-autotitle');
 const { prepareManagedSession } = require('../services/backend/managed-sidecar-session-preflight');
 

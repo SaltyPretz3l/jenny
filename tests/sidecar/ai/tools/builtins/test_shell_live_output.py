@@ -9,7 +9,8 @@ from typing import Any
 
 import pytest
 
-from sidecar.ai.tools.builtins import shell_settings
+from sidecar.ai.tools.builtins import settings as shell_settings
+from sidecar.ai.tools.builtins import shell_live_output as live_module
 from sidecar.ai.tools.builtins.shell import check_background_job_tool, run_command_tool
 from sidecar.ai.tools.builtins.shell_background import TOOL_RESULTS_DIR
 from sidecar.ai.tools.builtins.shell_live_output import (
@@ -106,6 +107,8 @@ def test_first_chunk_writes_the_schema_and_small_output_is_not_truncated() -> No
     store = FakeStore()
     tap = _tap(store)
     tap.on_chunk("stdout", b"building\n")
+    assert store.writes == []  # the pipe thread only buffers
+    FakeTimer.created[0].fire()
     assert len(store.writes) == 1
     ref, body, max_bytes = store.writes[0]
     assert ref == f"ref/{LIVE_OUTPUT_FILE}"
@@ -186,21 +189,45 @@ def test_live_text_runs_the_status_redaction_pipeline() -> None:
 # ----------------------------------------------------------------------------- throttling
 
 
+def test_the_reader_thread_only_buffers_and_arms_a_daemon_flush(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sanitized: list[str] = []
+
+    def recording_sanitize(text: str, *, tool_name: str) -> str:
+        sanitized.append(text)
+        return text
+
+    monkeypatch.setattr(live_module, "sanitize_tool_output_no_truncate", recording_sanitize)
+    store = FakeStore()
+    tap = _tap(store)
+    tap.on_chunk("stdout", b"first\n")
+    tap.on_chunk("stderr", b"second\n")
+    assert (sanitized, store.writes) == ([], []), "redaction or the write ran on the pipe thread"
+    assert len(FakeTimer.created) == 1
+    timer = FakeTimer.created[0]
+    assert timer.started and timer.daemon
+    timer.fire()
+    assert sanitized == ["first\nsecond\n"]
+    assert store.last["text"] == "first\nsecond\n"
+
+
 def test_two_chunks_inside_one_interval_write_once_and_the_trailing_timer_writes_the_second() -> None:
     store, clock = FakeStore(), Clock()
     tap = _tap(store, clock)
     tap.on_chunk("stdout", b"first\n")
+    FakeTimer.created[0].fire()
     clock.now += 0.4
     tap.on_chunk("stdout", b"second\n")
     assert len(store.writes) == 1
     assert store.last["text"] == "first\n"
-    assert len(FakeTimer.created) == 1
-    timer = FakeTimer.created[0]
+    assert len(FakeTimer.created) == 2
+    timer = FakeTimer.created[1]
     assert timer.started and timer.daemon
     assert timer.delay == pytest.approx(0.6)
     clock.now += 0.4
     tap.on_chunk("stdout", b"third\n")
-    assert len(FakeTimer.created) == 1  # at most one trailing timer
+    assert len(FakeTimer.created) == 2  # at most one pending timer
     clock.now += 0.3
     timer.fire()
     assert len(store.writes) == 2
@@ -211,14 +238,15 @@ def test_close_cancels_the_timer_and_forces_the_last_write() -> None:
     store, clock = FakeStore(), Clock()
     tap = _tap(store, clock)
     tap.on_chunk("stdout", b"start\n")
+    FakeTimer.created[0].fire()
     clock.now += 0.1
     tap.on_chunk("stdout", b"partial line \xe2\x9c")  # throttled, ends mid-character
     assert len(store.writes) == 1
     tap.close()
-    assert FakeTimer.created[0].cancelled
+    assert FakeTimer.created[1].cancelled
     assert len(store.writes) == 2
     assert store.last["text"] == "start\npartial line " + REPLACEMENT  # the decoder flushed
-    FakeTimer.created[0].fire()  # a timer that raced close() writes nothing more
+    FakeTimer.created[1].fire()  # a timer that raced close() writes nothing more
     assert len(store.writes) == 2
 
 

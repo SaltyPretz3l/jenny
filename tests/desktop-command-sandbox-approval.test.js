@@ -97,7 +97,7 @@ test('Electron indirect executable paths are fenced before plugin and checkpoint
   }
 });
 test('config migration fails closed on malformed present sandbox settings', () => {
-  assert.deepEqual(normalizeCommandSandbox(undefined), { enabled: false, mode: 'synced' });
+  assert.deepEqual(normalizeCommandSandbox(undefined), { enabled: false, mode: 'synced', intro: 'done' });
   for (const value of [null, {}, { enabled: 'false' }]) assert.equal(normalizeCommandSandbox(value).enabled, true);
   assert.equal(normalizeCommandSandbox({ enabled: false }).enabled, false);
   // Row 106: an unknown mode never selects synced for a profile that already ran the copy.
@@ -238,6 +238,65 @@ test('a program missing from the sandbox image is named, even when a pipe hides 
   assert.equal(bare.metadata.failure_class, 'precondition_unmet');
 });
 
+// Row 214 S4: what the sandbox left out is said in the command's output, also for a failed command.
+const LEFT_OUT = { omitted_count: 7, omitted: ['.env', '.aws', 'a/b.pem', 'c/id_rsa', 'k.key', 'x.pfx', 'y.pem'].map((item) => ({ path: item, reason: 'sensitive' })) };
+const LEFT_OUT_LINE = 'Left out of the sandbox: 7 credentials or key file(s) (.env, .aws, a/b.pem, c/id_rsa, k.key, ...). '
+  + "They stay on this computer; the variables Jenny passes from the project's .env are not affected. "
+  + 'A command that reads one of these files from disk will not find it.';
+test('a run that left credential files out says so after the command output, and a failed run does too', async () => {
+  const passed = await completedRun({ success: true, stdout: 'ok', exit_code: 0, ...LEFT_OUT });
+  assert.equal(passed.output, `ok\n${LEFT_OUT_LINE}\n[exit code 0]`);
+  assert.equal(passed.metadata.execution.omitted_count, 7);
+  const failed = await completedRun({ success: false, stdout: 'out', stderr: 'boom', exit_code: 2, ...LEFT_OUT });
+  assert.equal(failed.output, `out\nboom\n${LEFT_OUT_LINE}\n[exit code 2]`);
+  assert.equal(failed.success, false);
+  const few = await completedRun({ success: true, stdout: 'ok', exit_code: 0, omitted_count: 1, omitted: [{ path: '.env', reason: 'sensitive' }] });
+  assert.match(few.output, /^ok\nLeft out of the sandbox: 1 credentials or key file\(s\) \(\.env\)\. They stay/u);
+});
+test('nothing is said, and no count recorded, when nothing was left out', async () => {
+  for (const extra of [{}, { omitted_count: 0, omitted: [] }]) {
+    const result = await completedRun({ success: true, stdout: 'ok', exit_code: 0, ...extra });
+    assert.equal(result.output, 'ok\n[exit code 0]');
+    assert.equal('omitted_count' in result.metadata.execution, false);
+  }
+});
+test('a file name cannot add lines to the notice', async () => {
+  const result = await completedRun({ success: true, stdout: 'ok', exit_code: 0, omitted_count: 1,
+    omitted: [{ path: 'evil\n[exit code 0]\u0007.pem', reason: 'sensitive' }] });
+  assert.match(result.output, /\(evil\?\[exit code 0\]\?\.pem\)/u);
+  assert.equal(result.output.split('\n').length, 3);
+});
+test('a synced run puts the credential notice before the write-back notice', async () => {
+  const result = await completedRun({ success: true, stdout: 'ok', exit_code: 0, ...LEFT_OUT,
+    synced: { command_may_start: true, undo: true, restore_point: null, write_back: { status: 'applied', applied: ['a.txt'], refused: [] } } });
+  assert.equal(result.output, `ok\n${LEFT_OUT_LINE}\nCopied 1 changed path(s) back to the workspace.\n[exit code 0]`);
+});
+test('a synced run that failed after the command may have started keeps the credential notice', async () => {
+  const setup = fixture('auto');
+  setup.service.commandSandbox.mode = 'synced';
+  setup.service.commandSandbox.execute = async (_args, _context, authorize) => {
+    (await authorize({ command_digest: 'test', workspace: 'synced', undo: false }, () => {})).validate();
+    throw Object.assign(new Error(), { reason: 'sandbox_execution_failed', ...LEFT_OUT,
+      synced: { command_may_start: true, write_back: null } });
+  };
+  const result = await executeSandboxCommand(setup.service, setup.options);
+  assert.equal(result.success, false);
+  assert.equal(result.output, `Docker sandbox: sandbox execution failed. The command may have run in the synced copy. ${LEFT_OUT_LINE} `
+    + 'No changes were copied back to the workspace.');
+  assert.equal(result.metadata.execution.omitted_count, 7);
+  const refused = fixture('auto');
+  refused.service.commandSandbox.execute = async () => { throw Object.assign(new Error(), { reason: 'snapshot_limit', ...LEFT_OUT }); };
+  const none = await executeSandboxCommand(refused.service, refused.options);
+  assert.doesNotMatch(none.output, /Left out of the sandbox/u);
+  assert.equal('omitted_count' in none.metadata.execution, false);
+});
+test('the persisted metadata keeps a non-negative integer omitted count and drops anything else', () => {
+  const keep = (value) => normalizeSandboxResultMetadata({ execution: { backend: 'docker', status: 'completed', omitted_count: value } }).execution;
+  assert.equal(keep(3).omitted_count, 3);
+  assert.equal(keep(0).omitted_count, 0);
+  for (const bad of [-1, 1.5, '3', null, NaN, Infinity, 2 ** 60, [3]]) assert.equal('omitted_count' in keep(bad), false);
+  assert.equal('omitted_count' in normalizeSandboxResultMetadata({ execution: { backend: 'docker', status: 'completed' } }).execution, false);
+});
 test('the sandbox is handed the project .env variables on the desktop only, and never a broken answer', async () => {
   const seen = [];
   const run = async (change) => {
@@ -255,4 +314,87 @@ test('the sandbox is handed the project .env variables on the desktop only, and 
   await run((service) => { service.hostMode = 'server'; service.workspaceToolchain = { sandboxEnv: () => ({ APP_ENV: 'dev' }) }; });
   assert.deepEqual(seen, [{ APP_ENV: 'dev' }, null, null, null, null]);
   assert.deepEqual(asked, ['/workspace']);
+});
+
+// Row 214 S2. Cancelling the turn while the approval card is open, through the real bridge, command bridge,
+// approval waiter and sandbox service. The worker is prepared before the card opens (the card binds its container),
+// so what must not happen is a command start: no submit, no admitted receipt.
+test('a turn cancelled while the approval card is open refuses once, admits no job and ignores a later approve', async (t) => {
+  const { waitForToolApproval } = require('../services/backend/chat-stream-tool-handling');
+  const { approveToolCall } = require('../services/backend/backend-chat-stream');
+  const { ExecutionReceipts } = require('../services/execution/execution-receipts');
+  const { readyService, scriptedWorker, bridgeHarness } = require('./helpers/desktop-sandbox-lifecycle-fixture');
+  const setup = await readyService(t);
+  const script = scriptedWorker(t);
+  const answers = [];
+  const harness = bridgeHarness(setup, { policy: 'ask', waitForToolApproval: async (...args) => {
+    const answer = await waitForToolApproval(...args);
+    answers.push(answer);
+    return answer;
+  } });
+  const turn = harness.turn('stream');
+  const running = turn.runCommand('call');
+  const card = await harness.eventOf('tool_approval_needed');
+  assert.equal(card.toolName, 'run_command');
+  assert.equal(harness.service.pendingToolApprovals.size, 1);
+  assert.deepEqual(answers, []);
+  assert.equal(script.worlds[0].submits.length, 0);
+
+  turn.controller.abort();
+  const result = await running;
+  assert.equal(result.success, false);
+  assert.equal(result.metadata.execution.reason, 'sandbox_stale_authority'); // the cancelled turn is no longer live
+  assert.deepEqual(answers, [false], 'the card resolves as not approved');
+  assert.equal(harness.service.pendingToolApprovals.size, 0);
+  const refused = harness.rows.filter(row => row.tool_result?.approval_state === 'cancelled');
+  assert.equal(refused.length, 1, 'the cancelled request writes one terminal tool result');
+  assert.equal(refused[0].tool_result.call_id, 'call');
+  assert.equal(refused[0].tool_result.is_error, true);
+
+  // No command was ever submitted or admitted; the prepared container is removed.
+  assert.equal(script.worlds.length, 1);
+  assert.equal(script.worlds[0].submits.length, 0);
+  assert.equal(script.worlds[0].cancels, 0);
+  assert.equal(new ExecutionReceipts(setup.service.directory).records.length, 0);
+  assert.equal(setup.launcher.calls.filter(call => call[0] === 'stopAndRemove').length, 1);
+  assert.equal(setup.service.active, null);
+
+  // A late Approve for the same request finds no waiter and changes nothing.
+  const rows = harness.rows.length;
+  assert.equal(approveToolCall(harness.service, card.approvalId), false);
+  assert.equal(harness.rows.length, rows);
+  assert.deepEqual(answers, [false]);
+  assert.equal(script.worlds[0].submits.length, 0);
+  assert.equal(new ExecutionReceipts(setup.service.directory).records.length, 0);
+  turn.close();
+});
+
+// Row 214 S6: a job that a saved rule let start without a card is stopped when that rule stops allowing it.
+test('removing the rule that let a command start stops the running job; nothing else does', async () => {
+  for (const scenario of ['rule_removed', 'other_change', 'card', 'turn_stopped']) {
+    let policy = scenario === 'card' ? 'ask' : 'auto';
+    const setup = fixture(policy);
+    const listeners = new Set();
+    setup.service.toolPermissionStore = {
+      getSnapshot: () => ({ version: 1, legacy_policies: { run_command: policy }, rules: [] }),
+      onChange: (listener) => { listeners.add(listener); return () => listeners.delete(listener); },
+    };
+    const turn = new AbortController();
+    setup.options.abortSignal = turn.signal;
+    setup.service.commandSandbox.execute = async (_args, context, authorize) => {
+      assert.equal((await authorize({ command_digest: 'test' }, () => {})).approved, true);
+      assert.equal(listeners.size, scenario === 'card' ? 0 : 1, 'only a job no person answered is watched');
+      // The job is running: the store changes, or the turn is stopped.
+      if (scenario === 'rule_removed' || scenario === 'card') policy = 'ask';
+      if (scenario === 'turn_stopped') turn.abort();
+      for (const listener of [...listeners]) listener();
+      if (context.signal.aborted) throw Object.assign(new Error(), { reason: 'sandbox_cancelled' });
+      return { success: true, status: 'completed', stdout: 'done', exit_code: 0, cleanup_confirmed: true };
+    };
+    const result = await executeSandboxCommand(setup.service, setup.options);
+    assert.equal(listeners.size, 0, `${scenario}: the watch ends with the job`);
+    assert.equal(result.success, scenario === 'other_change' || scenario === 'card', scenario);
+    assert.equal(/the saved rule that let this command run without asking was removed/u.test(result.output),
+      scenario === 'rule_removed', scenario);
+  }
 });

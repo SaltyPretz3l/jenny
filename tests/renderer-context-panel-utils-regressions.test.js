@@ -3,7 +3,6 @@ const assert = require('node:assert/strict');
 const { JSDOM } = require('jsdom');
 
 const { createContextPanelController } = require('../renderer/features/renderer-chat-activity.js');
-const orbitCard = require('../renderer/inventory/orbit-card.js');
 
 // Row 115 slice 2a: the context panel is Activity's host and nothing else. No bar button opens it,
 // it lists no log, and it is collapsed unless Activity is open.
@@ -34,26 +33,6 @@ test('the context panel is collapsed whatever an older version stored, and adds 
     assert.equal(collapsed, true, `collapsed for ${JSON.stringify(stored)}: a stored expand would leave an empty column with no way to close it`);
     assert.equal(barButtons, 0, 'the bar gets no context panel toggle');
   }
-});
-
-test('orbitCard renders tone, tooltip and a leading escaped status span', () => {
-  const html = orbitCard({ id: 'a"1', title: '<b>T</b>', meta: 'x<y', tooltip: 'say "hi"', tone: 'muted', status: '<Failed>', statusTone: 'danger' });
-  const { window } = new JSDOM(`<!doctype html><body>${html}</body>`);
-  const button = window.document.querySelector('button.orbit-card');
-  assert.equal(button.dataset.tone, 'muted');
-  assert.equal(button.getAttribute('title'), 'say "hi"');
-  assert.equal(button.dataset.orbitCardId, 'a"1');
-  assert.equal(button.querySelector('.orbit-card-title').textContent, '<b>T</b>');
-  const status = button.querySelector('.orbit-card-meta .orbit-card-status');
-  assert.equal(status.textContent, '<Failed>');
-  assert.equal(status.dataset.tone, 'danger');
-  // Status leads the meta line so a long detail can never ellipsize it away.
-  assert.equal(button.querySelector('.orbit-card-meta').textContent, '<Failed> · x<y');
-  // Existing opts keep their existing output; the title takes its own
-  // direction (2026-09-27 gate N4: English under the Arabic locale).
-  assert.equal(orbitCard({ id: 'b', title: 'T', meta: 'M' }),
-    '<button class="orbit-card" type="button" data-orbit-card-id="b"><span class="orbit-card-icon" aria-hidden="true"></span>'
-    + '<span class="orbit-card-body"><span class="orbit-card-title" dir="auto">T</span><span class="orbit-card-meta">M</span></span></button>');
 });
 
 const RAIL_MARKUP = '<aside id="panel"><div class="context-panel-scroll"></div></aside>';

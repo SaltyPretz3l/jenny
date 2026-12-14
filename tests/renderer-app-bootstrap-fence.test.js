@@ -2,11 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadRendererApp, waitForUi } = require('./helpers/renderer-shell-harness');
 
-function deferred() {
-  let resolve;
-  const promise = new Promise((done) => { resolve = done; });
-  return { promise, resolve };
-}
+const { deferred } = require('./helpers/deferred');
 
 test('cleanup registered after owner disposal runs immediately exactly once', async (t) => {
   let registerCleanup;

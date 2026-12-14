@@ -68,17 +68,21 @@ test('a delta goes to publishDelta with its channel and is not flushed first', (
   assert.deepEqual(fakes.calls, [{ kind: 'delta', arg: { sessionId: 's1', streamId: 'st1', channel: 'text', text: 'hello' } }]);
 });
 
-test('R5.2 review: no delta work with no phone listening, and the thinking channel is never sent', () => {
+test('v1.1: no delta work with no phone listening; text and thinking deltas both forward while a phone listens', () => {
   const fakes = createFakes();
   let streams = 0;
   fakes.eventBus.streamCount = () => streams;
   make(fakes).start();
   fakes.backend.emit('chat-stream', { ...EVENT, type: 'delta', channel: 'response', content: 'nobody' });
+  fakes.backend.emit('chat-stream', { ...EVENT, type: 'delta', channel: 'reasoning', reasoning: { entriesDelta: [{ append: 'quiet' }] } });
   assert.deepEqual(fakes.calls, []);
   streams = 1;
-  fakes.backend.emit('chat-stream', { ...EVENT, type: 'delta', channel: 'reasoning', content: 'hmm' });
+  fakes.backend.emit('chat-stream', { ...EVENT, type: 'delta', channel: 'reasoning', reasoning: { entriesDelta: [{ append: 'hmm' }] } });
   fakes.backend.emit('chat-stream', { ...EVENT, type: 'delta', channel: 'response', content: 'seen' });
-  assert.deepEqual(fakes.calls, [{ kind: 'delta', arg: { sessionId: 's1', streamId: 'st1', channel: 'text', text: 'seen' } }]);
+  assert.deepEqual(fakes.calls, [
+    { kind: 'delta', arg: { sessionId: 's1', streamId: 'st1', channel: 'thinking', text: 'hmm' } },
+    { kind: 'delta', arg: { sessionId: 's1', streamId: 'st1', channel: 'text', text: 'seen' } },
+  ]);
 });
 
 test('events for a chat that is not visible are dropped and publish nothing', () => {

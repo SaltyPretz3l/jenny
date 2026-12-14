@@ -7,7 +7,7 @@
 
 const { resolveWalkIgnorePolicy } = require('./workspace-ide-ignore-policy');
 const { searchWorkspaceFiles } = require('./workspace-ide-search');
-const { sanitizeGlobList } = require('../renderer/features/renderer-ide-search-filters');
+const { sanitizeGlobList } = require('../shared/renderer-ide-search-filters');
 
 // Streamed find-in-files over the pinned workspace root; enumeration, byte,
 // result, and deadline budgets live in workspace-ide-search.js.

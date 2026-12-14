@@ -22,6 +22,7 @@ const path = require('path');
 
 const { extractRuntimeZip } = require('./llama-server-runtime-extract');
 const { removeFile, removeTree } = require('./fs-remove-no-follow');
+const { SHARING_LOCK_ERROR_CODES, renameWithRetryAsync } = require('./shared/durable-fs');
 const {
   ARCHITECTURE, DEFAULT_CATALOG_PATH, loadRuntimeCatalog, validateCatalog,
 } = require('./llama-server-runtime-catalog');
@@ -365,15 +366,11 @@ function createLlamaServerRuntimeDownload({
   }
 
   async function renameInto(from, to) {
-    for (let attempt = 0; ; attempt += 1) {
-      try {
-        await fsp.rename(from, to);
-        return;
-      } catch (error) {
-        if (attempt >= 3 || !['EPERM', 'EBUSY', 'EACCES'].includes(error?.code)) throw error;
-        await new Promise((resolve) => setTimeout(resolve, 200 * (attempt + 1)));
-      }
-    }
+    await renameWithRetryAsync(from, to, {
+      fsImpl,
+      delaysMs: [200, 400, 600],
+      retryCodes: SHARING_LOCK_ERROR_CODES,
+    });
   }
 
   async function runJob(data, variant, active) {

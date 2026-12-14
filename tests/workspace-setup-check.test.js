@@ -321,3 +321,77 @@ test('the project name is the folder name, capped at 80 characters, and no path 
   const posix = await run({ root: '/home/me/app/', deps: { fsImpl: fakeFs({}) } });
   assert.equal(posix.project.name, 'app');
 });
+
+// Row 236 W3.1: finder answers are kept for 60 s per platform, PATH and project folder.
+function countingFinders(answers = {}) {
+  const calls = { server: 0, adapter: 0, containers: 0, onPath: 0 };
+  return {
+    calls,
+    deps: {
+      resolveServer: () => { calls.server += 1; return answers.server || { ok: false, code: 'not_found' }; },
+      resolveDebugAdapter: () => { calls.adapter += 1; return { ok: false, code: 'not_found' }; },
+      findDevcontainerTools: () => { calls.containers += 1; return { cli: null, docker: null }; },
+      findOnPath: () => { calls.onPath += 1; return answers.onPath ?? null; },
+    },
+  };
+}
+
+test('a second check inside 60 seconds asks no finder again; a changed PATH or project folder does', async () => {
+  const { calls, deps } = countingFinders();
+  await run({ root: '/p', deps });
+  const first = { ...calls };
+  assert.ok(first.server > 0 && first.adapter > 0 && first.containers > 0 && first.onPath > 0);
+  await run({ root: '/p', deps });
+  assert.deepEqual({ ...calls }, first);
+  await run({ root: '/other', deps });
+  assert.ok(calls.server > first.server, 'another project folder is another key');
+  const afterRoot = { ...calls };
+  await run({ root: '/p', env: { PATH: '/usr/local/bin' }, deps });
+  assert.ok(calls.server > afterRoot.server, 'another PATH is another key');
+});
+
+test('refresh searches again and replaces what was kept', async () => {
+  let program = '/usr/bin/cmake';
+  const calls = { onPath: 0 };
+  const deps = { findOnPath: (name) => { calls.onPath += 1; return name === 'cmake' ? program : null; } };
+  assert.equal(byId(await run({ deps })).cmake.where, '/usr/bin/cmake');
+  program = '/opt/cmake';
+  assert.equal(byId(await run({ deps })).cmake.where, '/usr/bin/cmake', 'kept for 60 seconds');
+  assert.equal(byId(await run({ deps, refresh: true })).cmake.where, '/opt/cmake');
+  const searched = calls.onPath;
+  assert.equal(byId(await run({ deps })).cmake.where, '/opt/cmake', 'the refreshed answer is the one kept');
+  assert.equal(calls.onPath, searched);
+});
+
+test('a finder that throws is not remembered, and a language override is part of the key', async () => {
+  let mode = 'throw';
+  const resolveServer = ({ language, overrides }) => {
+    if (language !== 'cpp') return { ok: false, code: 'not_found' };
+    if (mode === 'throw') throw new Error('boom');
+    return { ok: true, server: { program: overrides?.cpp?.program || '/usr/bin/clangd', args: [], version: '', source: 'path' } };
+  };
+  assert.equal(byId(await run({ deps: { resolveServer } })).clangd.found, false);
+  mode = 'ok';
+  assert.equal(byId(await run({ deps: { resolveServer } })).clangd.where, '/usr/bin/clangd');
+  const overrides = { cpp: { program: '/custom/clangd' } };
+  assert.equal(byId(await run({ overrides, deps: { resolveServer } })).clangd.where, '/custom/clangd');
+});
+
+test('row 236 W3.2: the real language-server resolver is remembered once per probe, and refresh still searches again', async () => {
+  const real = globalThis.structuredClone;
+  let clones = 0;
+  globalThis.structuredClone = (value) => { clones += 1; return real(value); };
+  const deps = { resolveServer: require('../services/workspace-lsp-servers').resolveLanguageServer, resolveDebugAdapter: () => null, findDevcontainerTools: () => null };
+  const options = { root: '/w32-no-such-project', env: { PATH: '/w32-no-such-bin' }, deps };
+  try {
+    const first = byId(await run(options));
+    assert.equal(first.clangd.found, false);
+    assert.equal(clones, 8, 'four server probes, one stored copy and one read copy each');
+    await run(options);
+    assert.equal(clones, 12, 'the second check reads four kept answers');
+    await run({ ...options, refresh: true });
+    assert.equal(clones, 20, 'refresh searches the four again and stores them');
+  } finally {
+    globalThis.structuredClone = real;
+  }
+});

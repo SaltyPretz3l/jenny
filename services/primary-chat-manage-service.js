@@ -18,7 +18,7 @@
 const { randomBytes } = require('crypto');
 const { CHANGE_ID } = require('./primary-settings-contract');
 const { normalizeRunMode } = require('./backend/session-preferences-patch');
-const { CANONICAL_REASONING_EFFORTS, AUTOMATIC_REASONING_EFFORT, normalizeReasoningEffort } = require('../reasoning-effort-profiles');
+const { CANONICAL_REASONING_EFFORTS, AUTOMATIC_REASONING_EFFORT, normalizeReasoningEffort } = require('../shared/reasoning-effort-profiles');
 
 // A project move changes which folder the chat may work in, so it rides the always-carded tool with the preferences.
 const ORGANIZE_ACTIONS = Object.freeze(['rename', 'pin', 'unpin', 'archive', 'unarchive']);

@@ -48,8 +48,9 @@
 // cannot suppress the fallback estimate or outlive the first real reading of
 // the reopened session.
 //
-// Only a TERMINAL reading is eligible: mid-turn `context.usage` snapshots are
-// ephemeral by contract and renderer estimates are not authoritative at all.
+// A TERMINAL reading is the authoritative one. A mid-turn `context.usage` snapshot is stored only
+// as the fallback for a turn that ended with no chat.done usage (live-context-usage.js), marked
+// `reading_source: 'mid_turn'`; renderer estimates are not authoritative at all.
 //
 // The record describes a history that no longer exists once that history is
 // rewritten, so the store drops it on truncate / edit-and-resend and on a full
@@ -58,6 +59,8 @@
 
 const SESSION_CONTEXT_USAGE_VERSION = 1;
 const CONTEXT_USAGE_SOURCES = new Set(['provider', 'estimate']);
+// The one accepted `reading_source`: a record written from the latest mid-turn reading (F5).
+const MID_TURN_READING_SOURCE = 'mid_turn';
 const CONTEXT_USAGE_MODEL_MAX_CHARS = 200;
 const CONTEXT_USAGE_UPDATED_AT_MAX_CHARS = 64;
 const CALIBRATION_LABEL_MAX_CHARS = 200;
@@ -116,13 +119,18 @@ function normalizeSessionContextUsage(input) {
   const usedTokens = positiveInteger(input.used_tokens);
   if (usedTokens <= 0) return null;
   const contextWindow = positiveInteger(input.context_window);
-  const compactThresholdTokens = positiveInteger(input.compact_threshold_tokens);
+  // A compaction point past the window is a unit slip (gate 2026-12-12: 33,848 and 35,187 stored
+  // against 32,768): keep the ring's line on the window, never beyond it.
+  const compactThresholdTokens = contextWindow > 0
+    ? Math.min(positiveInteger(input.compact_threshold_tokens), contextWindow)
+    : positiveInteger(input.compact_threshold_tokens);
   // A reading with no denominator at all cannot seed a ring.
   if (contextWindow <= 0 && compactThresholdTokens <= 0) return null;
   const usageSource = String(input.usage_source || '').trim();
   if (!CONTEXT_USAGE_SOURCES.has(usageSource)) return null;
   const calibration = normalizeContextCalibration(input.calibration);
   const toolTrimMark = normalizeToolTrimMark(input.tool_trim_mark);
+  const midTurn = input.reading_source === MID_TURN_READING_SOURCE;
   return {
     version: SESSION_CONTEXT_USAGE_VERSION,
     used_tokens: usedTokens,
@@ -133,6 +141,7 @@ function normalizeSessionContextUsage(input) {
     updated_at: String(input.updated_at || '').trim().slice(0, CONTEXT_USAGE_UPDATED_AT_MAX_CHARS),
     ...(calibration ? { calibration } : {}),
     ...(toolTrimMark ? { tool_trim_mark: toolTrimMark } : {}),
+    ...(midTurn ? { reading_source: MID_TURN_READING_SOURCE } : {}),
   };
 }
 
@@ -199,7 +208,12 @@ function toolTrimSendFields(session, { now = Date.now(), withIdle = true } = {})
 // keeps the session's previous calibration rather than dropping it; the sidecar
 // still checks its engine/model/estimator labels before trusting it.
 function persistTerminalContextUsage(ctx, usage) {
-  const record = buildSessionContextUsageRecord(usage);
+  return writeContextUsageRecord(ctx, buildSessionContextUsageRecord(usage), usage?.tool_trim_mark !== '');
+}
+
+// The shared store write behind the chat.done seam and the mid-turn fallback (live-context-usage.js).
+// `keepToolTrimMark` is false only for a chat.done reading that explicitly cleared the mark.
+function writeContextUsageRecord(ctx, record, keepToolTrimMark = true) {
   if (!record) return false;
   const sessionId = String(ctx?.resolvedSessionId || '').trim();
   if (!sessionId) return false;
@@ -211,7 +225,7 @@ function persistTerminalContextUsage(ctx, usage) {
       const previous = normalizeContextCalibration(previousRecord?.calibration);
       if (previous) record.calibration = previous;
     }
-    if (!record.tool_trim_mark && usage?.tool_trim_mark !== '') {
+    if (!record.tool_trim_mark && keepToolTrimMark) {
       // A turn that reported no mark (the trim switched off) keeps the last one; an explicit ''
       // means the stored mark names no row any more (a compaction replaced them), so it goes.
       const previousMark = normalizeToolTrimMark(previousRecord?.tool_trim_mark);
@@ -248,4 +262,5 @@ module.exports = {
   normalizeToolTrimMark,
   persistTerminalContextUsage,
   toolTrimSendFields,
+  writeContextUsageRecord,
 };

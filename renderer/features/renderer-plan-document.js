@@ -22,7 +22,7 @@
     }
   }
 
-  const escapeFallback = (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+  const escapeFallback = (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
   function bounded(value, limit) {
     return String(value || '').trim().slice(0, limit);

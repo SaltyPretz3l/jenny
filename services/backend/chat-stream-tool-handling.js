@@ -266,7 +266,7 @@ function handleToolNotification(service, context, notification, options = {}) {
       params.policy_decision_id || params.policyDecisionId || ''
     ).trim();
     const input = normalizeToolInputFromNotification(params.tool_input);
-    const persistedInputSnapshot = buildPersistedToolInputSnapshot(input);
+    const persistedInputSnapshot = buildPersistedToolInputSnapshot(input, { rootPath: context.workspaceRoot || null });
     const externalPayloads = normalizeExternalPayloadsFromNotification(
       params._external_payloads,
       service
@@ -379,7 +379,7 @@ function handleToolNotification(service, context, notification, options = {}) {
       params.policy_decision_id || params.policyDecisionId || ''
     ).trim();
     const input = normalizeToolInputFromNotification(params.tool_input);
-    const persistedInputSnapshot = buildPersistedToolInputSnapshot(input);
+    const persistedInputSnapshot = buildPersistedToolInputSnapshot(input, { rootPath: context.workspaceRoot || null });
     const externalPayloads = normalizeExternalPayloadsFromNotification(
       params._external_payloads,
       service

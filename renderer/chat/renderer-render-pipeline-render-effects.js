@@ -36,6 +36,8 @@
     || (typeof require === 'function' ? require('./renderer-render-pipeline-projection-cache') : null)
     || {};
   const LONG_THREAD_BUDGETS = longThreadBudget.BUDGETS || { rootMarkupEntries: 128 };
+  const tailFirstReopenUtils = (typeof globalThis !== 'undefined' && globalThis.rendererRenderPipelineTailFirstReopen)
+    || (typeof require === 'function' ? require('./renderer-render-pipeline-tail-first-reopen') : null);
   const pruneMapOldestFirst = typeof longThreadBudget.pruneMapOldestFirst === 'function'
     ? longThreadBudget.pruneMapOldestFirst
     : () => ({ evicted: [], remaining: 0 });
@@ -108,7 +110,9 @@
       isFollowingLatest = () => state.ui?.followLatest === true,
     } = callbacks;
     let pendingVirtualizerRebuildFrame = null;
-    let latestVirtualizedArticleContext = null;
+    // What a virtualized article (unmounted row or tail-first shell) is rebuilt from.
+    const virtualizedArticleSource = tailFirstReopenUtils.createVirtualizedArticleSource();
+    let mountedSessionId = null; // the chat whose articles the timeline holds (row 236 W2.1)
     // A click inside a settled root (tool row toggle, Show more, a reasoning
     // panel) changes DOM state its memoized markup lacks: drop that root's memo
     // so the next full render rebuilds it, not morphs it stale.
@@ -171,6 +175,18 @@
         chatTimeline.innerHTML = html;
       }
       recordTimelineDomWrite('full_render', outcome, stats);
+    }
+
+    // A full render of another chat (a cold reopen) of a long chat mounts its older settled articles
+    // as shells (renderer-render-pipeline-tail-first-reopen.js); null when this render mounts them all.
+    function beginTailFirstPass(paneSessionId, messageCount, projectionContext) {
+      // Also cold: the timeline holds no article (an empty chat opened in between clears it without a
+      // full render, so mountedSessionId still names the chat before it).
+      const coldReopen = paneSessionId !== mountedSessionId || !chatTimeline?.querySelector?.('article[data-message-id]');
+      if (messageCount > 0) mountedSessionId = paneSessionId;
+      if (!coldReopen || state.features?.featureFlags?.chat_tail_first_reopen === false
+        || virtualizerFacade.canAdoptShells?.() !== true) return null;
+      return tailFirstReopenUtils.createTailFirstPass({ projectionContext });
     }
 
     // Both render paths use the same per-render buildArticle closure; centralize it so the dispatcher argument order has one owner.
@@ -301,12 +317,8 @@
         latestRegenerateRequest,
         projectionContext,
       });
-      const messageById = new Map();
-      for (let index = 0; index < messages.length; index += 1) {
-        const messageId = String(messages[index]?.id || '').trim();
-        if (messageId && !messageById.has(messageId)) messageById.set(messageId, messages[index]);
-      }
-      latestVirtualizedArticleContext = { buildArticle, messageById };
+      virtualizedArticleSource.remember(buildArticle, messages);
+      const tailFirst = beginTailFirstPass(paneSessionId, messages.length, projectionContext);
 
       // Finding 3: settled-root markup memoization. Flag-gated the same way
       // other renderer rollout flags read straight off state.features.featureFlags
@@ -405,7 +417,7 @@
         || rememberedRootId
         || String(tailRootNode?.message?.id || tailRootNode?.id || '').trim();
       const activeTurnMessageIds = collectTurnMessageIds(threadTree, reconcileRootId);
-      const activeRowList = captureRowListSegments(buildArticle,
+      const activeRowList = captureRowListSegments(tailFirst ? tailFirst.wrap(buildArticle) : buildArticle,
         (message) => activeTurnMessageIds.has(String(message?.id || '').trim()));
       const html = renderThreadTree(threadTree, paneSessionId, forcedOpenIds, activeRowList.buildArticle, {
         dividerByMessageId: timelineDividerByMessageId,
@@ -431,8 +443,10 @@
       if (state.ui && typeof state.ui === 'object') {
         state.ui.longThreadBudgetStats = longThreadBudgetStats;
       }
+      const mounted = tailFirst ? tailFirst.finish(html) : { html, shells: null };
       virtualizerFacade.prepareForStructuralMorph?.();
-      setTimelineMarkup(html, activeRowList.resolve());
+      setTimelineMarkup(mounted.html, activeRowList.resolve());
+      if (mounted.shells) virtualizerFacade.adoptShells(mounted.shells);
       updateStreamRevealTailState([], computeTailFingerprint);
       const streamingRowTarget = resolveProjectionStreamingRowTarget(projectionContext);
 
@@ -600,15 +614,17 @@
         if (!optedIn && !hasProactive && !isSubstantial) {
           continue;
         }
-        const followUpBtn = document.createElement('button');
-        followUpBtn.className = 'chat-hover-action chat-hover-action-text message-action-button';
-        followUpBtn.type = 'button';
-        followUpBtn.textContent = jt('chat.renderEffects.followUp', 'Follow up');
-        followUpBtn.dataset.action = 'follow-up';
-        followUpBtn.dataset.messageAction = 'follow-up';
-        followUpBtn.dataset.messageId = messageId;
-        followUpBtn.setAttribute('aria-label', jt('chat.renderEffects.saveToOpenLoops', 'Save to Open Loops'));
-        followUpBtn.setAttribute('title', jt('chat.renderEffects.saveToOpenLoops', 'Save to Open Loops'));
+        const actionBtn = (typeof globalThis !== 'undefined' && globalThis.inventoryActionButton)
+          || (typeof require === 'function' ? require('../inventory/action-button') : null);
+        const followUpBtn = actionBtn.createElement(document, {
+          plain: true,
+          className: 'chat-hover-action chat-hover-action-text message-action-button',
+          textContent: jt('chat.renderEffects.followUp', 'Follow up'),
+          id: 'follow-up',
+          dataset: { 'message-action': 'follow-up', 'message-id': messageId },
+          ariaLabel: jt('chat.renderEffects.saveToOpenLoops', 'Save to Open Loops'),
+          title: jt('chat.renderEffects.saveToOpenLoops', 'Save to Open Loops'),
+        });
         actionContainer.append(followUpBtn);
       }
     }
@@ -740,19 +756,6 @@
       } catch (_picturesErr) { /* best-effort */ }
     }
 
-    function buildVirtualizedEntryInnerHtml(entryEl) {
-      const messageId = String(entryEl?.getAttribute?.('data-message-id') || '').trim();
-      const context = latestVirtualizedArticleContext;
-      const message = messageId ? context?.messageById?.get?.(messageId) : null;
-      if (!message || typeof context?.buildArticle !== 'function') return '';
-      const articleMarkup = String(context.buildArticle(message) || '').trim();
-      const doc = entryEl?.ownerDocument || (typeof document !== 'undefined' ? document : null);
-      const template = doc?.createElement?.('template') || null;
-      if (!articleMarkup || !template) return '';
-      template.innerHTML = articleMarkup;
-      return String(template.content?.querySelector?.('.chat-entry[data-message-id]')?.innerHTML || '');
-    }
-
     function syncPostRenderChrome() {
       // Inlines the former local utils.js wrappers `syncSurfaceStates()` and
       // `renderOriginChip()` directly onto chromePipeline. Both wrappers were
@@ -837,7 +840,7 @@
     }
 
     function dispose() {
-      latestVirtualizedArticleContext = null;
+      virtualizedArticleSource.clear();
       chatTimeline?.removeEventListener?.('click', forgetInteractedRoot, true);
       if (pendingVirtualizerRebuildFrame === null) return;
       if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(pendingVirtualizerRebuildFrame);
@@ -859,7 +862,7 @@
       // without sweeping the whole timeline.
       decorateTranscriptFollowUpButtonsIn,
       redecorateVirtualizedEntry,
-      buildVirtualizedEntryInnerHtml,
+      buildVirtualizedEntryInnerHtml: virtualizedArticleSource.buildInnerHtml,
     };
   }
 

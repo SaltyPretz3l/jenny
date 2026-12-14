@@ -260,7 +260,7 @@
   function resolveAppearanceUtils(deps) {
     return (deps && deps.appearanceUtils)
       || (root && root.appearanceUtils)
-      || (typeof require === 'function' ? require('../shared/appearance-utils') : null)
+      || (typeof require === 'function' ? require('../../shared/appearance-utils') : null)
       || null;
   }
 

@@ -53,17 +53,11 @@ def _closing_response_reader(
 
 
 _PATH_METADATA_KEYS = {
-    "absolute_path",
-    "absolutePath",
-    "local_path",
-    "localPath",
-    "path",
-    "full_path",
-    "fullPath",
-    "generatedArtifacts",
-    "generated_artifacts",
-    "preview_image", "previewImage", "data_base64", "trusted_attachments",
+    "absolute_path", "absolutePath", "local_path", "localPath", "path", "full_path", "fullPath",
+    "generatedArtifacts", "generated_artifacts", "preview_image", "previewImage", "data_base64",
+    "trusted_attachments", "worktree_root_transition", "worktreeRootTransition",
 }
+_WORKTREE_TRANSITION_TOOLS = frozenset({"worktree_select", "worktree_delete"})
 _PREVIEW_IMAGE_TOOLS = frozenset({  # a bounded PNG may reach a vision model; see preview_vision
     "preview_test", "image_generate", "browser", "run_view_look", "computer"})
 # Electron owns message consent inside its producer and command consent in prepare.
@@ -266,6 +260,7 @@ def _sanitize_metadata(value: Any) -> dict[str, Any]:
 
 def _normalize_result_payload(
     payload: Any, *, fallback_tool_name: str, preview_call_id: str = "",
+    worktree_call_id: str = "",
 ) -> MCPToolResult:
     if not isinstance(payload, dict):
         return _failure_result(
@@ -280,24 +275,19 @@ def _normalize_result_payload(
             output="Electron tool bridge result omitted a valid success flag.",
         )
     raw_generated_artifacts = result.get("generated_artifacts")
-    generated_artifacts = (
-        tuple(
-            sanitized
-            for item in raw_generated_artifacts[:_MAX_METADATA_ITEMS]
-            if isinstance(item, dict)
-            for sanitized in [_sanitize_generated_artifact(item)]
-            if sanitized is not None
-        )
-        if isinstance(raw_generated_artifacts, list)
-        else ()
+    generated_artifacts = tuple(
+        sanitized
+        for item in (raw_generated_artifacts[:_MAX_METADATA_ITEMS]
+                     if isinstance(raw_generated_artifacts, list) else ())
+        if isinstance(item, dict)
+        for sanitized in (_sanitize_generated_artifact(item),)
+        if sanitized is not None
     )
-    raw_metadata = result.get("metadata")
-    metadata = _sanitize_metadata(raw_metadata)
+    metadata = _sanitize_metadata(result.get("metadata"))
     raw_error_code = result.get("error_code")
     error_code = (
-        str(raw_error_code).strip()
-        if isinstance(raw_error_code, str) and str(raw_error_code).strip()
-        else None
+        raw_error_code.strip() or None
+        if isinstance(raw_error_code, str) else None
     )
     content_type = str(result.get("content_type") or "text").strip() or "text"
     if content_type not in {"text", "mcp_ui"}:
@@ -306,24 +296,29 @@ def _normalize_result_payload(
     if len(output) > _MAX_BRIDGE_OUTPUT_CHARS:
         output = output[:_MAX_BRIDGE_OUTPUT_CHARS]
         metadata["output_truncated"] = True
+    raw_preview = result.get("preview_image")
+    preview = (
+        dict(raw_preview)
+        if fallback_tool_name in _PREVIEW_IMAGE_TOOLS and preview_call_id
+        and result.get("tool_name") == fallback_tool_name
+        and isinstance(raw_preview, dict) and raw_preview.get("call_id") == preview_call_id
+        else None
+    )
+    raw_wt = result.get("worktree_root_transition")
+    wt_transition = (
+        dict(raw_wt)
+        if raw_success and fallback_tool_name in _WORKTREE_TRANSITION_TOOLS and worktree_call_id
+        and result.get("tool_name") == fallback_tool_name and isinstance(raw_wt, dict)
+        and raw_wt.get("call_id") == worktree_call_id
+        and isinstance(raw_wt.get("execution_context"), dict)
+        else None
+    )
     return MCPToolResult(
-        tool_name=str(result.get("tool_name") or fallback_tool_name).strip()
-        or fallback_tool_name,
-        output=output,
-        success=raw_success,
-        content_type=content_type,
+        tool_name=str(result.get("tool_name") or fallback_tool_name).strip() or fallback_tool_name,
+        output=output, success=raw_success, content_type=content_type,
         ui_payload=_bounded_ui_payload(result.get("ui_payload")),
-        generated_artifacts=generated_artifacts,
-        error_code=error_code,
-        metadata=metadata,
-        preview_image=(
-            dict(result["preview_image"])
-            if fallback_tool_name in _PREVIEW_IMAGE_TOOLS and preview_call_id
-            and result.get("tool_name") == fallback_tool_name
-            and isinstance(result.get("preview_image"), dict)
-            and result["preview_image"].get("call_id") == preview_call_id
-            else None
-        ),
+        generated_artifacts=generated_artifacts, error_code=error_code,
+        metadata=metadata, preview_image=preview, worktree_root_transition=wt_transition,
     )
 
 
@@ -468,6 +463,9 @@ def execute_electron_tool(request: ElectronToolBridgeRequest) -> MCPToolResult:
                     or (request.tool_name == "browser"
                         and request.arguments.get("action") in ("screenshot", "wait"))
                     else ""
+                ),
+                worktree_call_id=(
+                    request.tool_call_id if request.tool_name in _WORKTREE_TRANSITION_TOOLS else ""
                 ),
             )
             # The auto-checkpoint reports "not a git repository" as success=False

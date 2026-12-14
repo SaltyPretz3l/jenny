@@ -2,6 +2,7 @@ const { HOST_ERROR_CODES, TOOL_ERROR_CODES } = require('./error-codes');
 const { SidecarClient } = require('./sidecar-client');
 const { REQUESTED_CHAT_WORKSPACE_CAPABILITIES } = require('./chat-workspace-capabilities');
 const { liveTeamSelection } = require('./team-engine-models');
+const { isModelTransitionActive } = require('./managed-engine-load');
 const {
   handleMonitorNotification,
 } = require('./monitor-event-service');
@@ -148,12 +149,6 @@ async function initializeManagedSidecar(
       service._emitServiceLog('ERROR', 'backend.host_execution_policy_missing', { expectedVersion });
       const error = new Error('Hosted sidecar execution policy is unavailable.');
       Object.assign(error, { error_code: HOST_ERROR_CODES.INVALID, category: 'policy', retryable: false });
-      throw error;
-    }
-    if (payload.feature_flags?.multiplexer !== true || payload.feature_flags?.chat_cancel !== true) {
-      service._emitServiceLog('ERROR', 'backend.host_transport_missing', {});
-      const error = new Error('Hosted sidecar streaming and cancellation are unavailable.');
-      Object.assign(error, { error_code: HOST_ERROR_CODES.UNAVAILABLE, category: 'transport', retryable: false });
       throw error;
     }
     if (payload.active_engine !== service.options?.modelEndpoint?.engine) {
@@ -368,6 +363,35 @@ async function refreshManagedConfig(service, reason = 'config_updated', {
     });
     return null;
   }
+  // Row 233 Wave 3B: coalesce settings refreshes arriving during a model load
+  // or boot transition so Saves resolve at once and apply once on settle.
+  const activeLoadFlight = service._managedInitializeFlight
+    && service._managedInitializeFlight.configRefresh !== true;
+  if (activeLoadFlight || isModelTransitionActive(service) || service._bootModelLoadPending === true) {
+    const prev = service._deferredConfigRefreshWhileLoading;
+    const normalizedReason = String(reason || 'config_updated');
+    const featureSettingsOnly = (prev ? prev.featureSettingsOnly === true : true)
+      && normalizedReason === 'feature_settings_updated';
+    service._deferredConfigRefreshWhileLoading = {
+      reason: featureSettingsOnly
+        ? normalizedReason
+        : (normalizedReason === 'feature_settings_updated' && prev?.reason ? prev.reason : normalizedReason),
+      requestedEngineType: String(requestedEngineType || prev?.requestedEngineType || ''),
+      inactivityTimeoutMs: inactivityTimeoutMs ?? prev?.inactivityTimeoutMs,
+      absoluteTimeoutMs: absoluteTimeoutMs ?? prev?.absoluteTimeoutMs,
+      featureSettingsRevision: Math.max(
+        Number(service._featureSettingsRevision) || 0,
+        Number(prev?.featureSettingsRevision) || 0
+      ),
+      featureSettingsOnly,
+    };
+    service._emitServiceLog('INFO', 'sidecar.config_refresh_deferred', {
+      reason,
+      activeStreams: service.activeStreams?.size || 0,
+      scope: 'model_loading',
+    });
+    return null;
+  }
   service._emitServiceLog('INFO', 'sidecar.config_refresh_requested', { reason });
   // Snapshot state before the RPC so we can roll back on failure.
   const prevModel = service.currentModel;
@@ -431,9 +455,64 @@ async function refreshManagedConfig(service, reason = 'config_updated', {
   }
 }
 
+function flushDeferredConfigRefreshWhileLoading(service) {
+  const pending = service?._deferredConfigRefreshWhileLoading;
+  if (!pending || service._disposed || service._stopping) return;
+  const activeLoadFlight = service._managedInitializeFlight
+    && service._managedInitializeFlight.configRefresh !== true;
+  if (activeLoadFlight || isModelTransitionActive(service) || service._bootModelLoadPending === true) {
+    return;
+  }
+  service._deferredConfigRefreshWhileLoading = null;
+  if (!service.sidecarClient || !service.sidecarManager?.process) return;
+  if (
+    pending.featureSettingsOnly === true
+    && pending.featureSettingsRevision > 0
+    && Number(service._publishedFeatureSettingsRevision) >= pending.featureSettingsRevision
+  ) {
+    service._emitServiceLog?.('INFO', 'sidecar.config_refresh_coalesced_already_published', {
+      reason: pending.reason,
+      revision: pending.featureSettingsRevision,
+    });
+    return;
+  }
+  const run = typeof service.refreshManagedConfig === 'function'
+    ? () => service.refreshManagedConfig(pending.reason, {
+      ...(pending.requestedEngineType ? { requestedEngineType: pending.requestedEngineType } : {}),
+      ...(pending.inactivityTimeoutMs != null ? { inactivityTimeoutMs: pending.inactivityTimeoutMs } : {}),
+      ...(pending.absoluteTimeoutMs != null ? { absoluteTimeoutMs: pending.absoluteTimeoutMs } : {}),
+    })
+    : () => refreshManagedConfig(service, pending.reason, {
+      requestedEngineType: pending.requestedEngineType,
+      inactivityTimeoutMs: pending.inactivityTimeoutMs,
+      absoluteTimeoutMs: pending.absoluteTimeoutMs,
+    });
+  // The Save that queued this already resolved as a deferred success, so this
+  // WARN is what ties a failed apply back to it; the renderer shows it as a
+  // toast. refreshManagedConfig has already logged the failure and restored the
+  // status. A sidecar that was replaced meanwhile starts from the saved config,
+  // so that case is not a failure of the save.
+  const flushProcess = service.sidecarManager.process;
+  Promise.resolve().then(run).catch((error) => {
+    if (service._disposed || service._stopping) return;
+    if (service.sidecarManager?.process !== flushProcess) {
+      service._emitServiceLog?.('INFO', 'sidecar.deferred_config_refresh_superseded', {
+        reason: pending.reason,
+      });
+      return;
+    }
+    service._emitServiceLog?.('WARN', 'sidecar.deferred_config_refresh_failed', {
+      reason: pending.reason,
+      requestedEngineType: pending.requestedEngineType || '',
+      message: String(error?.message || error),
+    });
+  });
+}
+
 module.exports = {
   createSidecarClient,
   disposeSidecarClient,
+  flushDeferredConfigRefreshWhileLoading,
   getConfiguredToolsWorkspaceRoot,
   buildManagedSidecarConfig,
   buildManagedSidecarSecrets,

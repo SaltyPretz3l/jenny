@@ -438,6 +438,103 @@
     };
   }
 
+  // Telemetry: the distinct row kinds on screen (first 200 rows scanned).
+  function readViewportRowKinds(scrollContainer, timelineContainer, max) {
+    if (!timelineContainer?.querySelectorAll || !scrollContainer?.getBoundingClientRect) return [];
+    let viewportRect;
+    let rows;
+    try {
+      viewportRect = scrollContainer.getBoundingClientRect();
+      rows = timelineContainer.querySelectorAll('.chat-row[data-row-kind]');
+    } catch (_error) {
+      return [];
+    }
+    const kinds = [];
+    const seen = new Set();
+    for (let index = 0; index < rows.length && index < 200 && kinds.length < max; index += 1) {
+      let rect;
+      try { rect = rows[index]?.getBoundingClientRect?.(); } catch (_error2) { rect = null; }
+      if (!rect || rect.bottom <= viewportRect.top || rect.top >= viewportRect.bottom) continue;
+      const kind = String(rows[index]?.getAttribute?.('data-row-kind') || '').trim();
+      if (!kind || seen.has(kind)) continue;
+      seen.add(kind);
+      kinds.push(kind);
+    }
+    return kinds;
+  }
+
+  // A chat's reading position while the reader is in another chat: the entry at
+  // the viewport top and its offset. Plain data (no DOM nodes), so a remembered
+  // chat keeps no detached transcript alive. A restore waits for that entry to
+  // render (a cold chat loads first), and gives up after the timeout (2026-12-11).
+  const SESSION_POSITION_CAP = 32;
+  const SESSION_RESTORE_TIMEOUT_MS = 4000;
+  function createSessionPositionMemory(options = {}) {
+    const now = typeof options.now === 'function' ? options.now : () => Date.now();
+    const timeoutMs = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : SESSION_RESTORE_TIMEOUT_MS;
+    const positions = new Map();
+    let pending = null;
+    const rectOf = (node) => { try { return node?.getBoundingClientRect?.() || null; } catch (_error) { return null; } };
+
+    // Only when the transcript on screen is this chat's (its top entry is one of `messages`):
+    // the caller may already point at the next chat, or a fast switch may not have rendered
+    // this one yet. `detached` false forgets the chat (the reader was at the latest).
+    function remember(sessionId, container, rootNode = container, { messages, detached } = {}) {
+      const id = String(sessionId || '').trim();
+      const containerRect = id && container ? rectOf(container) : null;
+      if (!containerRect) return false;
+      const entry = collectLogicalRows(rootNode, { preferEntries: true }).find((node) => {
+        const rect = rectOf(node);
+        return rect && rect.bottom > containerRect.top;
+      });
+      const messageId = String(entry?.getAttribute?.('data-message-id') || '').trim();
+      if (!messageId || !Array.isArray(messages)
+        || !messages.some((message) => String(message?.id || '').trim() === messageId)) return false;
+      positions.delete(id);
+      if (!detached) return false;
+      positions.set(id, { messageId, offset: Number(rectOf(entry).top - containerRect.top) || 0 });
+      while (positions.size > SESSION_POSITION_CAP) positions.delete(positions.keys().next().value);
+      return true;
+    }
+
+    function arm(sessionId) {
+      const id = String(sessionId || '').trim();
+      const position = id ? positions.get(id) : null;
+      pending = position ? { sessionId: id, position, until: now() + timeoutMs } : null;
+      return pending !== null;
+    }
+
+    // 'idle' | 'waiting' | 'restored' | 'expired'. Message ids are unique per chat, so the
+    // entry rendering is what says the armed chat is on screen (split view syncs pane ids late).
+    // write(top, found): the restored position, or the bottom once the entry never rendered.
+    function apply(container, rootNode, write) {
+      if (!pending) return 'idle';
+      const current = pending;
+      const entryRect = rectOf(findMessageEntry(rootNode, current.position.messageId));
+      const containerRect = rectOf(container);
+      if (!entryRect || !containerRect) {
+        if (now() <= current.until) return 'waiting';
+        pending = null;
+        positions.delete(current.sessionId);
+        write(Number(container?.scrollHeight) || 0, false);
+        return 'expired';
+      }
+      pending = null;
+      positions.delete(current.sessionId);
+      write(Math.max(0, (Number(container.scrollTop) || 0) + entryRect.top - containerRect.top - current.position.offset), true);
+      return 'restored';
+    }
+
+    return {
+      apply,
+      arm,
+      cancel() { pending = null; },
+      isPending() { return pending !== null; },
+      remember,
+      size() { return positions.size; },
+    };
+  }
+
   // HB-005 diagnostic: programmatic scroll writes and native scroll events per
   // window. Each note returns the summary of the window it closed (or null),
   // so the caller decides whether a closed window is worth one log line.
@@ -489,11 +586,13 @@
     collectLogicalRows,
     createLogicalScrollAnchorRegistry,
     createScrollWriteRateMeter,
+    createSessionPositionMemory,
     deriveFollowLatestFromScroll,
     findMessageEntry,
     getLatestUserMessageId,
     isNearBottom,
     readLogicalRowIdentity,
+    readViewportRowKinds,
     shouldAutoScrollThread,
   };
 });

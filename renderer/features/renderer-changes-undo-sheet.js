@@ -9,7 +9,7 @@
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
     module.exports = factory(
-      require('../shared/string-utils'),
+      require('../../shared/string-utils'),
       require('../inventory/action-button'),
       require('../inventory/toggle-switch')
     );
@@ -23,7 +23,7 @@
 
   const escapeDefault = typeof stringUtils.escapeHtml === 'function'
     ? stringUtils.escapeHtml
-    : (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+    : (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
   const toggleSwitch = toggleSwitchModule && typeof toggleSwitchModule.toggleSwitch === 'function'
     ? toggleSwitchModule.toggleSwitch
     : null;

@@ -6,6 +6,12 @@
 // command with no safe prefix is saved as its exact text; a chained,
 // redirected or substituted command can only be allowed once.
 //
+// 2026-12-11 (session review: test runs asked every time): a test runner
+// launched through an interpreter (`python -m pytest`, `node --test`) is saved
+// as that runner, any arguments, and a trailing `2>&1` and `| tail -N` /
+// `| head -N` only trim output, so they are ignored when deriving and matching.
+// A leading `cd` is not: the rule would then also cover other folders.
+//
 // Mirrored exactly by sidecar/ai/tools/command_prefix.py; both are driven by
 // tests/fixtures/command-prefix-cases.json.
 
@@ -28,6 +34,17 @@ const WRAPPER_PROGRAMS = Object.freeze([
 ]);
 const WRAPPER_SET = new Set(WRAPPER_PROGRAMS);
 const RUNNER_SUBCOMMANDS = Object.freeze(new Set(['run', 'exec', 'x', 'dlx', 'tool']));
+// Test runners an interpreter launches: saved as this whole prefix.
+const TEST_RUNNER_PREFIXES = Object.freeze([
+  ['python', '-m', 'pytest'], ['python', '-m', 'unittest'],
+  ['python3', '-m', 'pytest'], ['python3', '-m', 'unittest'],
+  ['py', '-m', 'pytest'], ['py', '-m', 'unittest'],
+  ['node', '--test'],
+]);
+// Node flags that run inline code instead of test files.
+const NODE_INLINE_CODE_FLAGS = Object.freeze(new Set(['-e', '--eval', '-p', '--print', '-i', '--interactive']));
+// Trailing output trimming: `2>&1`, `| tail -40`, `2>&1 | tail -n 40`, `| head -20`.
+const OUTPUT_TRIM_SUFFIX_RE = /(?:[ \t]+2>&1)?(?:[ \t]*\|[ \t]*(?:tail|head)(?:[ \t]+-n)?[ \t]+-?[0-9]{1,6})?$/u;
 const PROGRAM_RE = /^[A-Za-z0-9][A-Za-z0-9._+-]*$/u;
 const WORD_RE = /^[A-Za-z][A-Za-z0-9:_-]*$/u;
 const EXECUTABLE_SUFFIX_RE = /\.(?:exe|cmd|bat|com)$/iu;
@@ -79,9 +96,13 @@ function tokenize(text) {
 
 // The pre-checks every derivation and every match runs: null means the
 // command can only be allowed once.
+function stripOutputTrim(text) {
+  return trimCommand(text.replace(OUTPUT_TRIM_SUFFIX_RE, ''));
+}
+
 function analyzeCommand(command) {
   if (typeof command !== 'string') return null;
-  const text = trimCommand(command);
+  const text = stripOutputTrim(trimCommand(command));
   if (!text || [...text].length > MAX_COMMAND_CHARS) return null;
   for (const character of text) {
     if (UNSCOPED_CHARACTERS.has(character) || isControlCharacter(character)) return null;
@@ -101,9 +122,18 @@ function isWrapperProgram(program) {
 
 // The normalized prefix tokens for an analyzed command, or null when it has
 // no safe prefix (exact scope).
+function testRunnerPrefix(program, tokens) {
+  const runner = TEST_RUNNER_PREFIXES.find((candidate) => candidate[0] === program
+    && candidate.every((token, index) => index === 0 || tokens[index] === token));
+  if (!runner) return null;
+  if (program === 'node' && tokens.some((token) => NODE_INLINE_CODE_FLAGS.has(token.split('=')[0]))) return null;
+  return [...runner];
+}
+
 function prefixTokens(tokens) {
   const program = normalizeProgram(tokens[0]);
-  if (!program || isWrapperProgram(program)) return null;
+  if (!program) return null;
+  if (isWrapperProgram(program)) return testRunnerPrefix(program, tokens);
   const subcommand = tokens[1];
   if (subcommand === undefined || !WORD_RE.test(subcommand)) return null;
   if (!RUNNER_SUBCOMMANDS.has(subcommand)) return [program, subcommand];
@@ -134,8 +164,9 @@ function isCanonicalCommandPrefix(value) {
 }
 
 function isCanonicalCommandExact(value) {
-  return typeof value === 'string' && deriveCommandScope(value).scope !== 'none'
-    && trimCommand(value) === value;
+  if (typeof value !== 'string') return false;
+  const derived = deriveCommandScope(value);
+  return derived.scope !== 'none' && (derived.command ?? value) === value && trimCommand(value) === value;
 }
 
 function commandMatchesPrefix(command, prefix) {
@@ -144,8 +175,11 @@ function commandMatchesPrefix(command, prefix) {
   if (!analyzed) return false;
   const expected = prefix.split(' ');
   if (analyzed.tokens.length < expected.length) return false;
-  if (normalizeProgram(analyzed.tokens[0]) !== expected[0]) return false;
-  return expected.every((token, index) => index === 0 || analyzed.tokens[index] === token);
+  const program = normalizeProgram(analyzed.tokens[0]);
+  if (program !== expected[0]) return false;
+  if (!expected.every((token, index) => index === 0 || analyzed.tokens[index] === token)) return false;
+  // A wrapper program matches only as the test runner it was saved as.
+  return !isWrapperProgram(program) || testRunnerPrefix(program, analyzed.tokens) !== null;
 }
 
 function commandMatchesExact(command, exact) {

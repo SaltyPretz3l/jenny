@@ -144,6 +144,27 @@ class RuntimeLineageStore {
     return retired;
   }
 
+  retireRoot(rootRunId, isSettled) {
+    this._available();
+    if (!validId(rootRunId) || typeof isSettled !== 'function') fail('lineage_retire_invalid');
+    if (!this.rootIds.has(rootRunId)) return false;
+    let document;
+    try { document = this._read(rootRunId); } catch (error) { this._block(error); throw error; }
+    const workIds = [document.root_work_id, ...document.children.map(child => child.work_id)];
+    if (!workIds.every(id => isSettled(id) === true)) return false;
+    try {
+      const directory = rootDirectory(this.root, document.root_run_id);
+      if (stableJson(this._read(rootRunId)) !== stableJson(document)) fail('lineage_publication_conflict');
+      this.generation += 1;
+      this.io.remove(path.join(directory, 'record.json'));
+      assertDirectory(this.root, this.identity);
+      fs.rmdirSync(directory);
+      this.rootIds.delete(document.root_run_id);
+      this.rootWorkIds.delete(document.root_work_id);
+      return true;
+    } catch (error) { this._block(error); throw error; }
+  }
+
   exportPortableSnapshot() {
     if (this.readOnly) fail(this.reason || 'lineage_store_read_only');
     try {

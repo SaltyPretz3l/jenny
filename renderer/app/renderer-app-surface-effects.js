@@ -73,7 +73,12 @@
       registerCleanup = () => {},
       getEffectRegistry = () => [],
       resolveActivityPhase = null,
+      ensureFactories = null,
     } = callbacks;
+    // `factories` is a map or a resolver read at activation: effect scripts may load on first use (row 236).
+    const resolveFactory = (effectId) => (typeof factories === 'function' ? factories(effectId) : factories[effectId]);
+    let factoryLoad = null;
+    let resumingAfterLoad = false;
 
     let desiredEffectId = 'none';
     let activeEffectId = 'none';
@@ -677,7 +682,17 @@
           'activation refused: effect is runtime-disabled (' + getRuntimeState(effectId).disableReason + ')');
         return;
       }
-      const factoryFn = factories[effectId];
+      const factoryFn = resolveFactory(effectId);
+      if (typeof factoryFn !== 'function' && typeof ensureFactories === 'function' && !resumingAfterLoad) {
+        // Resume this activation once the scripts ran, unless a newer one superseded it.
+        factoryLoad = factoryLoad || Promise.resolve().then(ensureFactories).finally(() => { factoryLoad = null; });
+        factoryLoad.then(() => {
+          if (generation !== activationGeneration || isManagerDisposed()) return;
+          resumingAfterLoad = true;
+          try { activateSurfaceEffect(effectId); } finally { resumingAfterLoad = false; }
+        }, (err) => { if (generation === activationGeneration) logFailure(SURFACE_EFFECT_STAGES.FACTORY, effectId, err); });
+        return;
+      }
       if (typeof factoryFn !== 'function') {
         logFailure(SURFACE_EFFECT_STAGES.FACTORY, effectId, 'unknown surface effect id');
         return;

@@ -5,8 +5,8 @@ const path = require('node:path');
 const { recoverTurnEventJournal } = require('../session-recovery-service');
 const { TerminalCoordinator } = require('./chat-stream-terminal-coordinator');
 const { ElectronSessionStore } = require('./electron-session-store');
+const { removeLegacyShadowStore } = require('./legacy-shadow-cleanup');
 const { ensureSessionTurnActorRegistry } = require('./session-turn-actor');
-const { SessionShadowStore } = require('./session-shadow-store');
 const { TerminalRepairStore } = require('./terminal-repair-store');
 const { TurnEventJournal } = require('./turn-event-journal');
 const { initializeApplicationProjects } = require('../projects/application-project-scope');
@@ -14,15 +14,12 @@ const { initializeApplicationProjects } = require('../projects/application-proje
 function initializeConversationStorage(service, options) {
   const logger = (level, event, details) => service._emitServiceLog(level, event, details);
   const writeDebounceMs = 500;
-  // Flags are assigned later in the service constructor: use the options' flag; unset follows the default.
-  const sessionJournal = options?.featureFlags?.session_journal;
   service.sessionStore = new ElectronSessionStore(
     path.join(options.userDataPath, 'sessions.json'),
     {
       shellConfigService: service.configService,
       logger,
       writeDebounceMs,
-      sessionJournal,
     }
   );
   initializeApplicationProjects(service, options);
@@ -31,10 +28,6 @@ function initializeConversationStorage(service, options) {
       () => service.sessionStore.getSessionIds()
     );
   }
-  service.shadowStore = new SessionShadowStore(
-    path.join(options.userDataPath, 'session-shadow.json'),
-    { logger, writeDebounceMs }
-  );
   service.turnEventJournal = new TurnEventJournal(
     path.join(options.userDataPath, 'turn-event-journal.json'),
     { logger }
@@ -45,7 +38,6 @@ function initializeConversationStorage(service, options) {
   );
   service.sessionTurnActors = ensureSessionTurnActorRegistry(service);
   service.sessionConversationStore = service.sessionStore.conversationStore;
-  service.shadowConversationStore = service.shadowStore.conversationStore;
   service.conversationStore = service.sessionConversationStore;
   service.terminalCoordinator = new TerminalCoordinator({
     actorRegistry: service.sessionTurnActors,
@@ -78,6 +70,9 @@ function initializeConversationStorage(service, options) {
     journal: service.turnEventJournal,
     logger,
   });
+  // The retired shadow store's leftover chat copies (row 235 W2.1); async and best effort.
+  service.legacyShadowCleanup = removeLegacyShadowStore(options.userDataPath, { logger })
+    .catch(() => ({ removed: 0, failed: 1 }));
 }
 
 module.exports = {

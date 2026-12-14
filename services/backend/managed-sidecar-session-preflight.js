@@ -1,13 +1,13 @@
 'use strict';
 
-const { isAudioAttachment, isImageAttachment, isTextAttachment } = require('../attachment-service');
+const { isAudioAttachment, isImageAttachment, isTextAttachment, isVideoAttachment } = require('../attachment-service');
 const {
   createSessionWithImageAdmission,
   validateAssetAttachmentsForManagedSend,
 } = require('./managed-sidecar-attachments');
 const { shouldApplyAutomaticSessionTitle } = require('./interactive-session-utils');
 // The renderer auto-title's rule, so a tab and the stored title agree.
-const { deriveSessionTitleFromMessage } = require('../../renderer/shared/string-utils');
+const { deriveSessionTitleFromMessage } = require('../../shared/string-utils');
 const { createSessionId, getLocalISODate, localIsoDateFromTimestamp } = require('./electron-session-store');
 
 function getSessionSummary(store, sessionId) {
@@ -31,8 +31,16 @@ function prepareManagedSession(service, {
     ? normalizedAttachments.filter(entry => isAudioAttachment(entry)
       && entry.sourceKind === 'file' && entry.mimeType === 'audio/wav')
     : [];
+  // Row 143 S3: a video goes only with the flag on; the send-time check lists its stills from disk.
+  // Flag off, it is refused rather than kept: an unchecked entry must never be persisted, since
+  // deleting the message later acts on its whole group.
+  const videoAttachments = normalizedAttachments.filter(entry => isVideoAttachment(entry));
+  if (videoAttachments.length && service.featureFlags?.media_attachments !== true) {
+    throw new Error('Video attachments are turned off.');
+  }
   const textAttachments = normalizedAttachments.filter(entry => isTextAttachment(entry));
-  if ((imageAttachments.length || audioAttachments.length)
+  const assetAttachments = [...imageAttachments, ...audioAttachments, ...videoAttachments];
+  if (assetAttachments.length
     && typeof service.attachmentAssetStore?.resolveManagedAssetRealPath !== 'function') {
     throw new Error('Image attachments must come from the app-managed local asset store.');
   }
@@ -47,8 +55,8 @@ function prepareManagedSession(service, {
       ...existingSession, messages: service.sessionStore?.peekSession?.(resolvedSessionId)?.messages,
     }, automaticTitleCandidate)
     ? automaticTitleCandidate : '';
-  const imageAdmission = imageAttachments.length || audioAttachments.length ? validateAssetAttachmentsForManagedSend(
-    service, [...imageAttachments, ...audioAttachments], { requestedSessionId, resolvedSessionId }
+  const imageAdmission = assetAttachments.length ? validateAssetAttachmentsForManagedSend(
+    service, assetAttachments, { requestedSessionId, resolvedSessionId }
   ) : null;
   if (!requestedSessionId) {
     const created = createSessionWithImageAdmission(imageAdmission, () => service.sessionStore.createSessionWithId(
@@ -60,7 +68,7 @@ function prepareManagedSession(service, {
     if (!created) throw new Error('Chat could not start: session storage rejected the write.');
   }
   return {
-    audioAttachments, automaticTitleCandidate, exchangeTitle, existingSession, imageAttachments,
+    audioAttachments, videoAttachments, automaticTitleCandidate, exchangeTitle, existingSession, imageAttachments,
     normalizedAttachments, requestedSessionId, resolvedSessionId, sessionStartDate,
     textAttachments, transcriptPrompt,
   };

@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 
 const toolCallUtils = require('../renderer/chat/tool-call-utils');
-const { escapeHtml } = require('../renderer/shared/string-utils');
+const { escapeHtml } = require('../shared/string-utils');
 const {
   createTranscriptToolCallRenderer,
 } = require('../renderer/chat/renderer-transcript-tool-calls');

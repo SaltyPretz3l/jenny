@@ -31,7 +31,7 @@ const CANDIDATE_DIRS = Object.freeze(['', 'scripts', 'tools', '.venv/Scripts', '
 const DOTENV_RE = /^\.env(\.[^\\/]+)?$/;
 const SCRIPT_RE = /\.(ps1|bat|cmd|sh)$/i;
 
-const isPlainObject = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+const { isRecord: isPlainObject } = require('../../value-utils');
 // eslint-disable-next-line no-control-regex
 const hasControl = (text) => /[\u0000-\u001f]/.test(text);
 

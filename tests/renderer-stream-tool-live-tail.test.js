@@ -274,3 +274,113 @@ test('steady chunks reuse the cached row, append to one text node and never wake
   tail.appendChunk(chunkPayload('call-perf', [{ stream: 'stdout', text: 'four' }]));
   assert.equal(timeline.querySelector('.tool-live-output-text').textContent, 'one\ntwo\n! three\nfour');
 });
+
+// Debt C5 (owner decision 2026-12-12): streaming command output repaints at most once per animation frame.
+function makeFrameQueue() {
+  const queue = new Map();
+  let next = 1;
+  const api = {
+    requested: 0,
+    cancelled: 0,
+    requestFrame(callback) { api.requested += 1; const id = next++; queue.set(id, callback); return id; },
+    cancelFrame(id) { if (queue.delete(id)) api.cancelled += 1; },
+    pending: () => queue.size,
+    run() { const callbacks = [...queue.values()]; queue.clear(); callbacks.forEach((callback) => callback()); },
+  };
+  return api;
+}
+
+function watchTimeline(dom, timeline) {
+  const observer = new dom.window.MutationObserver(() => {});
+  observer.observe(timeline, { childList: true, characterData: true, subtree: true, attributes: true });
+  return observer;
+}
+
+function lineChunk(text) {
+  return [{ stream: 'stdout', text }];
+}
+
+test('many chunks inside one frame write the DOM once, and the text matches the unbatched result', () => {
+  const { dom, timeline, block } = makeTimeline('call-frame');
+  const frames = makeFrameQueue();
+  const tail = createToolLiveTail({ getChatTimeline: () => timeline, requestFrame: frames.requestFrame, cancelFrame: frames.cancelFrame });
+  const observer = watchTimeline(dom, timeline);
+
+  for (let i = 0; i < 25; i += 1) tail.appendChunk(chunkPayload('call-frame', lineChunk(`first-${i}`)));
+  assert.equal(frames.requested, 1, 'one frame requested for the whole burst');
+  assert.equal(observer.takeRecords().length, 0, 'no DOM write before the frame');
+
+  frames.run();
+  const text = block.querySelector('.tool-live-output-text');
+  assert.equal(text.textContent, Array.from({ length: 25 }, (_, i) => `first-${i}`).join('\n'));
+  observer.takeRecords();
+
+  for (let i = 0; i < 25; i += 1) tail.appendChunk(chunkPayload('call-frame', lineChunk(`second-${i}`)));
+  assert.equal(frames.requested, 2, 'the next burst asks for one more frame');
+  assert.equal(observer.takeRecords().length, 0, 'still no DOM write before the second frame');
+  frames.run();
+  const writes = observer.takeRecords().filter((record) => record.type === 'characterData');
+  assert.equal(writes.length, 1, 'the second burst is one text append');
+  assert.equal(text.textContent.split('\n').length, 50);
+  assert.equal(text.textContent.endsWith('second-24'), true);
+  assert.equal(frames.pending(), 0, 'no frame loop keeps running');
+});
+
+test('flush paints pending output at once and cancels the frame; dispose does the same', () => {
+  const { timeline, block } = makeTimeline('call-flush');
+  const frames = makeFrameQueue();
+  const tail = createToolLiveTail({ getChatTimeline: () => timeline, requestFrame: frames.requestFrame, cancelFrame: frames.cancelFrame });
+
+  tail.appendChunk(chunkPayload('call-flush', lineChunk('a')));
+  tail.appendChunk(chunkPayload('call-flush', lineChunk('b')));
+  assert.equal(block.querySelector('[data-tool-live-output]'), null, 'nothing painted before the frame');
+  tail.flush();
+  assert.equal(block.querySelector('.tool-live-output-text').textContent, 'a\nb');
+  assert.equal(frames.pending(), 0);
+  assert.equal(frames.cancelled, 1);
+
+  tail.appendChunk(chunkPayload('call-flush', lineChunk('c')));
+  tail.dispose();
+  assert.equal(block.querySelector('.tool-live-output-text').textContent, 'a\nb\nc', 'dispose writes what is pending');
+  assert.equal(frames.pending(), 0);
+});
+
+test('settling the call drops the pending frame instead of painting a pane that is removed', () => {
+  const { timeline, block } = makeTimeline('call-settle');
+  const frames = makeFrameQueue();
+  const tail = createToolLiveTail({ getChatTimeline: () => timeline, requestFrame: frames.requestFrame, cancelFrame: frames.cancelFrame });
+
+  tail.appendChunk(chunkPayload('call-settle', lineChunk('a')));
+  tail.settle({ callId: 'call-settle' });
+  assert.equal(frames.pending(), 0, 'no frame left after the stream ended');
+  frames.run();
+  assert.equal(block.querySelector('[data-tool-live-output]'), null);
+
+  tail.appendChunk(chunkPayload('call-settle', lineChunk('b')));
+  tail.settleStream('');
+  tail.reset();
+  assert.equal(frames.pending(), 0);
+});
+
+test('a hidden session or a row that is gone never keeps a frame loop alive', () => {
+  const { timeline, block } = makeTimeline('call-hidden');
+  const frames = makeFrameQueue();
+  let visible = false;
+  const tail = createToolLiveTail({
+    getChatTimeline: () => timeline,
+    isSessionVisible: () => visible,
+    requestFrame: frames.requestFrame,
+    cancelFrame: frames.cancelFrame,
+  });
+
+  assert.equal(tail.appendChunk({ sessionId: 's1', callId: 'call-hidden', lines: lineChunk('a') }), false);
+  assert.equal(frames.requested, 0, 'a hidden view asks for no frame');
+
+  visible = true;
+  tail.appendChunk({ sessionId: 's1', callId: 'call-hidden', lines: lineChunk('b') });
+  block.setAttribute('data-tool-status', 'done'); // the row settled before the frame ran
+  frames.run();
+  assert.equal(block.querySelector('[data-tool-live-output]'), null);
+  assert.equal(frames.requested, 1, 'the empty frame did not request another');
+  assert.equal(frames.pending(), 0);
+});

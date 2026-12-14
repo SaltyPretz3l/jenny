@@ -18,15 +18,8 @@ const {
   dataLifecycleResult,
   retainedPartial,
 } = require('./data-lifecycle-result');
-const {
-  findRestoreCandidates,
-  isMeaningfullyFresh,
-  inspectWorkspaceRestore,
-  recoverWorkspaceRestoreStages,
-  restoreWorkspace,
-  stageRestore,
-  workspaceRootIdentity,
-} = require('./restore-service');
+// restore-service (982 lines) loads on first use, not with every launch.
+const loadRestoreService = () => require('./restore-service');
 
 const REVIEW_TTL_MS = 10 * 60 * 1000;
 
@@ -67,7 +60,7 @@ async function workspaceInventorySummary(inventory, workspaceRoot) {
     .filter((entry) => entry.logicalPath.startsWith('workspace/'))
     .sort((left, right) => left.logicalPath.localeCompare(right.logicalPath));
   const totalBytes = entries.reduce((total, entry) => total + Number(entry.data?.length || entry.size || 0), 0);
-  const identity = workspaceRootIdentity(workspaceRoot);
+  const identity = loadRestoreService().workspaceRootIdentity(workspaceRoot);
   const hashes = new Map();
   for (const entry of entries) hashes.set(entry.logicalPath, await hashInventoryEntry(entry));
   const digest = crypto.createHash('sha256')
@@ -269,7 +262,7 @@ class DataLifecycleService extends EventEmitter {
         workspace: workspaceRoot ? countFiles(path.join(workspaceRoot, '.jenny')) : 0,
       },
       workspace: { available: Boolean(workspaceRoot), name: workspaceRoot ? path.basename(workspaceRoot) : '' },
-      freshProfile: isMeaningfullyFresh({ userDataPath: this.userDataPath, sessionStore: this.sessionStore }),
+      freshProfile: loadRestoreService().isMeaningfullyFresh({ userDataPath: this.userDataPath, sessionStore: this.sessionStore }),
       defaultArchiveRoot: buildDefaultArchiveRoot(this.documentsPath, process.env, this.userDataPath),
       appearance: portablePreferences?.appearance || { paletteId: 'obsidian' },
       ...(storageModels ? { storageModels: await storageModels } : {}),
@@ -444,7 +437,7 @@ class DataLifecycleService extends EventEmitter {
             reason: 'workspace_transitioning',
           });
         }
-        return await recoverWorkspaceRestoreStages({ workspaceRoot, logger: this.logger });
+        return await loadRestoreService().recoverWorkspaceRestoreStages({ workspaceRoot, logger: this.logger });
       } finally {
         lease?.release?.();
       }
@@ -460,14 +453,14 @@ class DataLifecycleService extends EventEmitter {
 
   findRestoreCandidates() {
     return this._result('', 'ready', {
-      candidates: findRestoreCandidates(buildDefaultArchiveRoot(this.documentsPath, process.env, this.userDataPath)),
-      freshProfile: isMeaningfullyFresh({ userDataPath: this.userDataPath, sessionStore: this.sessionStore }),
+      candidates: loadRestoreService().findRestoreCandidates(buildDefaultArchiveRoot(this.documentsPath, process.env, this.userDataPath)),
+      freshProfile: loadRestoreService().isMeaningfullyFresh({ userDataPath: this.userDataPath, sessionStore: this.sessionStore }),
     });
   }
 
   stageRestore(options = {}) {
     return this._run('restore', async (operation) => {
-      const result = await stageRestore({
+      const result = await loadRestoreService().stageRestore({
         archivePath: options.archivePath,
         userDataPath: this.userDataPath,
         runtimePath: this.runtimePath,
@@ -488,7 +481,7 @@ class DataLifecycleService extends EventEmitter {
   previewWorkspaceRestore(options = {}) {
     return this._run('workspace_restore_preview', async (operation) => {
       await this._ensureWorkspaceRecovery();
-      const inspection = await inspectWorkspaceRestore({
+      const inspection = await loadRestoreService().inspectWorkspaceRestore({
         archivePath: options.archivePath,
         passphrase: options.passphrase || '',
         workspaceRoot: this._workspaceRoot(),
@@ -542,7 +535,7 @@ class DataLifecycleService extends EventEmitter {
       }
       const workspaceRoot = String(lease?.context?.rootPath || this._workspaceRoot());
       try {
-        const result = await restoreWorkspace({
+        const result = await loadRestoreService().restoreWorkspace({
           archivePath: options.archivePath,
           userDataPath: this.userDataPath,
           passphrase: options.passphrase || '',

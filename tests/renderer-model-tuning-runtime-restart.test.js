@@ -166,7 +166,7 @@ function setField(host, selector, value) {
 }
 
 async function flush() {
-  for (let index = 0; index < 5; index += 1) await new Promise((resolve) => setTimeout(resolve, 0));
+  for (let index = 0; index < 5; index += 1) await new Promise((resolve) => setImmediate(resolve));
 }
 
 async function click(host, action) {
@@ -177,7 +177,7 @@ async function click(host, action) {
 async function apply(host) {
   button(host, 'save-model-tuning').click();
   for (let attempt = 0; attempt < 100 && /Applying|Restarting/.test(statusText(host)); attempt += 1) {
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await new Promise((resolve) => setImmediate(resolve));
   }
   await flush();
 }

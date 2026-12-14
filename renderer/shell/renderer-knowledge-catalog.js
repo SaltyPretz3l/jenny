@@ -31,7 +31,7 @@
     return (root && root[name]) || (typeof require === 'function' ? require(path) : null) || null;
   }
 
-  var escapeHtml = (resolve('stringUtils', '../shared/string-utils') || {}).escapeHtml;
+  var escapeHtml = (resolve('stringUtils', '../../shared/string-utils') || {}).escapeHtml;
 
   function actionButton(opts) {
     var fn = resolve('inventoryActionButton', '../inventory/action-button');

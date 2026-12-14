@@ -48,7 +48,7 @@ function createRoute({ acquire } = {}) {
 
 function fixture(t, { turnRoute } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-turn-route-'));
-  const service = createManagedChatServiceStub({ featureFlags: { canonical_bridge: false, canonical_turn_events: false } });
+  const service = createManagedChatServiceStub();
   service.userDataPath = root;
   service.pendingUserQuestions = new Map();
   service.sessionStore = new ElectronSessionStore(path.join(root, 'sessions.json'), { writeDebounceMs: 0 });

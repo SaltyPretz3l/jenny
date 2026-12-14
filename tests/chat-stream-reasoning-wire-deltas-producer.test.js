@@ -18,7 +18,6 @@ const { mergeDeltaPayloads } = require('../services/chat-stream-bridge-support')
 const {
   buildFeatureFlags,
   FEATURE_OVERRIDE_KEYS,
-  INTERNAL_FEATURE_FLAG_KEYS,
 } = require('../services/feature-flags');
 const {
   callsOf,
@@ -52,7 +51,7 @@ function createDirectReasoningMerger(options = {}) {
 const COALESCE_GROUP_SIZES = [1, 3, 7, 2, 5, 1, 8, 4, 6, 2, 3, 1, 5, 7];
 
 function makeReasoningProducerCtx(flagValue) {
-  const ctx = makeCtx({ canonicalBridgeEnabled: false, textSegmentIndex: 0 });
+  const ctx = makeCtx({ textSegmentIndex: 0 });
   if (flagValue !== undefined) {
     ctx.service.featureFlags.reasoning_wire_deltas = flagValue;
   }
@@ -159,7 +158,7 @@ test('reasoning wire producer keeps 400 ascii deltas exact and edit-dominant', (
     buildFeatureFlags({ JENNY_ENABLE_REASONING_WIRE_DELTAS: '0' }).reasoning_wire_deltas,
     false
   );
-  assert.ok(INTERNAL_FEATURE_FLAG_KEYS.includes('reasoning_wire_deltas'));
+  assert.equal(FEATURE_OVERRIDE_KEYS.includes('reasoning_wire_deltas'), false);
   assert.ok(!FEATURE_OVERRIDE_KEYS.includes('reasoning_wire_deltas'));
 
   const chunks = Array.from({ length: 400 }, (_value, index) => (

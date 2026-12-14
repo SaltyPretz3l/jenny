@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import random
 import time
 from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 
+import sidecar.ai.semantic.vectors as vectors_module
 from sidecar.ai.memory import hybrid_recall, store_vectors
 from sidecar.ai.memory.contracts import (
     ALWAYS_ON_BUDGET_CHARS,
@@ -200,7 +202,7 @@ def test_a_deadline_passed_during_the_vector_read_skips_scoring(
 
 def test_the_python_cosine_fallback_stops_at_the_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
     # Without numpy, scoring the capped rows takes over 100 ms at 1,024 floats.
-    monkeypatch.setattr(hybrid_recall, "load_numpy", lambda: None)
+    monkeypatch.setattr(vectors_module, "load_numpy", lambda: None)
     blob, _dim, norm = pack_vector([1.0, 0.0])
     rows = [StoredVector(memory_id, blob, norm) for memory_id in range(1, 600)]
     checks: list[int] = []
@@ -297,3 +299,54 @@ def test_the_hybrid_flag_defaults_off_and_reads_config_or_env(
     ).memory_hybrid_recall_enabled is True
     monkeypatch.setenv("JENNY_ENABLE_MEMORY_HYBRID_RECALL", "1")
     assert parse_runtime_config({}).memory_hybrid_recall_enabled is True
+
+
+def _seeded_rows() -> tuple[list[float], list[StoredVector]]:
+    """300 seeded 24-float vectors (two tied pairs) and a query near row 120."""
+    rng = random.Random(236)
+    vectors: list[list[float]] = []
+    for position in range(300):
+        tie = position in (121, 200)
+        vectors.append(vectors[-1] if tie else [rng.gauss(0.0, 1.0) for _ in range(24)])
+    rows = []
+    for memory_id, vector in zip(range(300, 0, -1), vectors, strict=True):
+        blob, _dim, norm = pack_vector(vector)
+        rows.append(StoredVector(memory_id, blob, norm))
+    query = [value + 0.7 * rng.gauss(0.0, 1.0) for value in vectors[120]]
+    return query, rows
+
+
+# Captured from the pre-change implementation (float32 matmul / fsum loop) on this fixture.
+EXPECTED_COSINE_IDS: list[int] = [180, 179, 238, 220, 127, 212, 80, 111, 148, 228]
+EXPECTED_COSINE_IDS_NO_FLOOR: list[int] = [180, 179, 238, 220, 127, 212, 80, 111, 148, 228, 66, 107, 109, 117, 39, 131, 5, 296, 218, 86,
+ 160, 284, 162, 167, 263, 181, 153, 240, 32, 191, 249, 68, 89, 13, 33, 77, 135, 133, 204, 56]
+
+
+@pytest.mark.parametrize("numpy_available", [True, False])
+def test_cosine_hits_match_the_pre_change_order(
+    monkeypatch: pytest.MonkeyPatch, numpy_available: bool
+) -> None:
+    query, rows = _seeded_rows()
+    if not numpy_available:
+        monkeypatch.setattr(vectors_module, "load_numpy", lambda: None)
+
+    assert hybrid_recall.cosine_hits(query, rows) == EXPECTED_COSINE_IDS
+    assert hybrid_recall.cosine_hits(query, rows, floor=-1.0, top_k=40) == (
+        EXPECTED_COSINE_IDS_NO_FLOOR)
+
+
+def test_the_vector_leg_reuses_its_matrix_until_the_next_write(store: MemoryStore) -> None:
+    ids = _seed(store)
+    _service(store, FakeEmbedder()).embed_step()
+    scope = {"model_key": "fake-hash-64", "dim": 64, "project_id": PROJECT,
+             "include_general": True, "scope_session_id": CHAT}
+    try:
+        first = hybrid_recall.vector_candidates(store, scope)
+        assert hybrid_recall.vector_candidates(store, scope) is first
+        assert ids["car"] in first.keys
+        remember(store, "A brand new durable note.")
+        assert hybrid_recall.vector_candidates(store, scope) is not first
+        vectors_module.configure_vector_matrix_cache({"vector_matrix_cache": False})
+        assert isinstance(hybrid_recall.vector_candidates(store, scope), list)
+    finally:
+        vectors_module.VECTOR_MATRIX_CACHE.configure(enabled=True)

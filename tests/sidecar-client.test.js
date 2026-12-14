@@ -378,40 +378,6 @@ test('aborted chatSend preserves timeout cancellation metadata from abort reason
   assert.equal(cancelRequest.params.cancel_reason, 'timeout');
 });
 
-test('aborted chatSend skips chat.cancel when Batch 4 transport flags are disabled', async () => {
-  const client = new SidecarClient();
-  client.sidecarFeatureFlags = {
-    multiplexer: false,
-    chat_cancel: false,
-  };
-  const proc = createMockProcess();
-  const writes = [];
-  proc.stdin.write = (chunk) => {
-    writes.push(Buffer.from(chunk));
-    return true;
-  };
-  client.attachProcess(proc);
-  client.sidecarFeatureFlags = {
-    multiplexer: false,
-    chat_cancel: false,
-  };
-
-  const controller = new AbortController();
-  const promise = client.chatSend(
-    {
-      request_id: 'req_no_cancel',
-      messages: [],
-    },
-    {
-      signal: controller.signal,
-    }
-  );
-
-  controller.abort(new Error('chat cancelled'));
-  await assert.rejects(promise, /chat cancelled/i);
-  assert.equal(writes.length, 1);
-});
-
 test('aborted initialize clears pending request state', async () => {
   const client = new SidecarClient();
   const proc = createMockProcess();

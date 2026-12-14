@@ -8,11 +8,11 @@ from pathlib import Path
 import pytest
 
 from sidecar.runtime import diagnostics
-from sidecar.runtime.diagnostics import (
+from sidecar.runtime.diagnostics import log_tool_execution
+from sidecar.runtime.diagnostics_handlers import (
     ContextQueueHandler,
     NdjsonRollingFileHandler,
     StructuredLogFormatter,
-    log_tool_execution,
 )
 from sidecar.runtime.diagnostics_queue import BoundedDiagnosticsListener, BoundedDiagnosticsQueue
 from sidecar.runtime.diagnostics_stream import DiagnosticsFanoutHandler, DiagnosticsStreamHandler

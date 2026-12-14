@@ -17,6 +17,7 @@
 const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
 const { JSDOM } = require('jsdom');
+const { assertDeclares, loadCascade } = require('./helpers/css-cascade');
 
 const chromeRender = require('../renderer/features/renderer-artifact-panel-chrome-render');
 const artifactsUtils = require('../renderer/features/renderer-artifacts-utils');
@@ -150,7 +151,7 @@ describe('manager wiring — the header Open in IDE button follows the rail mode
 });
 
 describe('chrome-render — one 36px header row (area 3, owner pick A + Copy visible)', () => {
-  const ARTIFACT_PANEL_CSS = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'styles', 'artifact-panel.css'), 'utf8');
+  const css = loadCascade();
 
   function mount(html = chromeRender.buildPanelHtml()) {
     const dom = new JSDOM('<!doctype html><body><div id="host"></div></body>');
@@ -196,7 +197,7 @@ describe('chrome-render — one 36px header row (area 3, owner pick A + Copy vis
     assert.equal(image.querySelector('.artifact-panel-kind-caption').textContent, 'image');
     const code = mount(chromeRender.buildTitleHtml({ artifact: { artifactType: 'generated_file', title: 'matcher.py', generatedFile: { language: 'python', fileName: 'matcher.py' } }, artifactCount: 1, kind: 'code', formatLanguageLabel: () => 'Python' }));
     assert.equal(code.querySelector('.artifact-panel-kind-caption').textContent, 'python', 'sentence-case caption');
-    assert.doesNotMatch(ARTIFACT_PANEL_CSS, /\.artifact-panel-type-chip/, 'the chip style is removed with it');
+    assert.deepEqual(css.rulesMatching(/\.artifact-panel-type-chip/).map((rule) => rule.selector), [], 'the chip style is removed with it');
   });
 
   test('a failed tool call says "failed" in the danger tone', () => {
@@ -204,7 +205,7 @@ describe('chrome-render — one 36px header row (area 3, owner pick A + Copy vis
     const status = doc.querySelector('.artifact-panel-title-status');
     assert.ok(status, 'the failed state reaches the chrome');
     assert.equal(status.textContent, 'failed');
-    assert.match(ARTIFACT_PANEL_CSS, /\.artifact-panel-title-status \{[^}]*color: var\(--state-danger\);/);
+    assertDeclares(css, '.artifact-panel-title-status', { color: 'var(--state-danger)' });
   });
 
   test('a file-like title middle-ellipsizes and keeps its last eight characters', () => {
@@ -216,10 +217,10 @@ describe('chrome-render — one 36px header row (area 3, owner pick A + Copy vis
     assert.equal(doc.querySelector('.artifact-panel-title').title, 'Read REQUIREMENTS.md', 'the full title on hover');
     const plain = mount(chromeRender.buildTitleHtml({ artifact: { artifactType: 'tool_output', title: 'Run the tests' }, artifactCount: 1, kind: 'text' }));
     assert.equal(plain.querySelector('.artifact-panel-title-tail'), null, 'no split without an extension');
-    assert.match(ARTIFACT_PANEL_CSS, /\.artifact-panel-title-tail \{[^}]*flex: none;/, 'the tail never shrinks');
-    assert.match(ARTIFACT_PANEL_CSS, /\.artifact-panel-title-head \{[^}]*text-overflow: ellipsis;/, 'the head takes the ellipsis');
+    assertDeclares(css, '.artifact-panel-title-tail', { flex: 'none' }); // the tail never shrinks
+    assertDeclares(css, '.artifact-panel-title-head', { 'text-overflow': 'ellipsis' }); // the head takes the ellipsis
     // A flex item collapses a trailing space under nowrap ("Readhello.py"); pre keeps "Read ".
-    assert.match(ARTIFACT_PANEL_CSS, /\.artifact-panel-title-head \{[^}]*white-space: pre;/, 'the head keeps its trailing space');
+    assertDeclares(css, '.artifact-panel-title-head', { 'white-space': 'pre' }); // the head keeps its trailing space
   });
 
   test('the middle ellipsis counts characters, so an emoji at the cut is never split', () => {
@@ -233,20 +234,21 @@ describe('chrome-render — one 36px header row (area 3, owner pick A + Copy vis
   });
 
   test('the header is one 36px row, its icons are 28px hit areas, and the caption drops whole', () => {
-    assert.match(ARTIFACT_PANEL_CSS, /\.artifact-panel-header \{[^}]*height: 36px;/);
-    assert.match(ARTIFACT_PANEL_CSS, /\.artifact-panel-header \.artifact-panel-icon-btn \{[^}]*width: 28px;[^}]*height: 28px;/);
-    assert.match(ARTIFACT_PANEL_CSS, /\.artifact-panel-kind-caption \{[^}]*font-size: var\(--font-size-caption\);[^}]*color: var\(--text-muted\);/);
-    assert.match(ARTIFACT_PANEL_CSS, /\.artifact-panel-header-primary \{[^}]*flex-wrap: wrap;[^}]*overflow: hidden;/, 'the caption wraps out of view instead of ellipsizing');
-    assert.match(ARTIFACT_PANEL_CSS, /\.artifact-panel-wrap\[aria-pressed="true"\][^{]*\{[^}]*background: var\(--widget-action-bg\);/, 'pressed Wrap is visible');
+    assertDeclares(css, '.artifact-panel-header', { height: '36px' });
+    assertDeclares(css, '.artifact-panel-header .artifact-panel-icon-btn', { width: '28px', height: '28px' });
+    assertDeclares(css, '.artifact-panel-kind-caption', { 'font-size': 'var(--font-size-caption)', color: 'var(--text-muted)' });
+    assertDeclares(css, '.artifact-panel-header-primary', { 'flex-wrap': 'wrap', overflow: 'hidden' }); // the caption wraps out of view instead of ellipsizing
+    assertDeclares(css, '.artifact-panel-wrap[aria-pressed="true"]', { background: 'var(--widget-action-bg)' }); // pressed Wrap is visible
   });
 
   test('no side accent bars on diff or cited rows', () => {
-    assert.doesNotMatch(ARTIFACT_PANEL_CSS, /box-shadow: inset 2px 0 0/, 'diff rows keep only the row tint');
-    const cited = ARTIFACT_PANEL_CSS.match(/\.artifact-file-preview-row\.is-cited \{[^}]*\}/);
-    assert.ok(cited);
-    assert.doesNotMatch(cited[0], /border-left/);
-    const row = ARTIFACT_PANEL_CSS.match(/\.artifact-file-preview-row \{[^}]*\}/);
-    assert.doesNotMatch(row[0], /border-left/);
+    const accentBars = css.rulesMatching(/artifact/).filter((rule) => rule.declarations.some(([prop, value]) => prop === 'box-shadow' && /inset 2px 0 0/.test(value)));
+    assert.deepEqual(accentBars.map((rule) => rule.selector), [], 'diff rows keep only the row tint');
+    for (const selector of ['.artifact-file-preview-row.is-cited', '.artifact-file-preview-row']) {
+      const rules = css.rulesFor(selector);
+      assert.ok(rules.length > 0, selector);
+      assert.deepEqual(rules.flatMap((rule) => rule.declarations.map(([prop]) => prop)).filter((prop) => prop.startsWith('border-left')), [], selector);
+    }
   });
 
   test('the controls row holds only view, stepper and save slots', () => {

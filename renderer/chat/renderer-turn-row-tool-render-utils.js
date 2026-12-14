@@ -10,7 +10,7 @@
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   const formatElapsedLabel = turnElapsedClockUtils.formatElapsedLabel;
 
-  const fallbackEscapeHtml = (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+  const fallbackEscapeHtml = (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
   // Split out of this module; index.html loads each just before it.
   const mermaidFallback = (typeof globalThis !== 'undefined' && globalThis.rendererTurnRowMermaidFallback)
     || (typeof require === 'function' ? require('./renderer-turn-row-mermaid-fallback') : null);
@@ -130,6 +130,8 @@
     materializeToolRowDetails, forgetToolRowDetails,
     setToolRowExpansion,
     getToolRowExpansion,
+    hasToolRowExpansionOverrides,
+    getToolRowExpansionResetEpoch,
     clearToolRowExpansionOverrides,
     clearToolRowExpansionOverridesForSession,
   } = toolRowExpansionState.createToolRowExpansionState();
@@ -169,6 +171,8 @@
     const getNow = typeof settings.getNow === 'function'
       ? settings.getNow
       : function defaultGetNow() { return Date.now(); };
+    const isUntrustedCompact = (renderOptions) => renderOptions?.mode === 'untrusted-compact' || settings.mode === 'untrusted-compact';
+    const shouldSkipLazyDetails = (renderOptions) => renderOptions?.skipLazyDetailRegistration === true || settings.skipLazyDetailRegistration === true;
     const { buildMermaidFallbackBlockMarkup } = mermaidFallback.createMermaidFallbackRenderer({ escapeHtml, normalizeId });
     const { buildApprovalGapMarkup, readApprovalCardState } = approvalGapMarkup.createApprovalGapMarkup({
       settings, toolCallUtils, normalizeId, escapeHtml, renderApprovalBlock, resolveProjectedRowCallId,
@@ -191,11 +195,17 @@
 
     // W1-4: the summary's path as an open-in-IDE chip (normalized path, original text). A summary
     // without the literal path stays unchipped; the row's data-chat-path menu covers it.
-    function buildSummaryParts(rowSummary, primaryPath, chipPath, pathTarget) {
+    function buildSummaryParts(rowSummary, primaryPath, chipPath, pathTarget, summaryOpts) {
       const summary = String(rowSummary || '');
       const path = String(primaryPath || '');
       const kindAttr = pathTarget && pathTarget.kind ? ` data-chat-path-kind="${escapeHtml(pathTarget.kind)}"` : '';
-      const chipMarkup = `<span class="tool-path-chip" role="link" tabindex="0" data-chat-path-open="${escapeHtml(chipPath)}"${kindAttr} title="${escapeHtml(jt('chat.toolRow.openInIde', 'Open {path} in the IDE', { path: chipPath }))}">${escapeHtml(path)}</span>`;
+      const untrustedCompact = Boolean(summaryOpts && summaryOpts.untrustedCompact);
+      const allowPathChips = Boolean(summaryOpts && summaryOpts.allowPathChips);
+      const chipMarkup = untrustedCompact
+        ? (allowPathChips
+          ? `<span class="tool-path-chip" data-chat-path-open="${escapeHtml(chipPath)}"${kindAttr}>${escapeHtml(path)}</span>`
+          : `<span class="tool-path-text">${escapeHtml(path)}</span>`)
+        : `<span class="tool-path-chip" role="link" tabindex="0" data-chat-path-open="${escapeHtml(chipPath)}"${kindAttr} title="${escapeHtml(jt('chat.toolRow.openInIde', 'Open {path} in the IDE', { path: chipPath }))}">${escapeHtml(path)}</span>`;
       if (!path || !chipPath) {
         return { summaryText: summary, summaryMarkup: escapeHtml(summary), pathMarkup: '' };
       }
@@ -319,6 +329,8 @@
       const rowSummary = resultRowSummary || (toolCallUtils && typeof toolCallUtils.formatToolCallSummary === 'function'
         ? toolCallUtils.formatToolCallSummary(toolName, summaryInput)
         : toolName);
+      const untrustedCompact = isUntrustedCompact(renderOptions);
+      const allowPathChips = renderOptions.allowPathChips === true || settings.allowPathChips === true;
       // W1-4 clickable paths: file-target tools stamp their path on the row
       // (context-menu hook) and render the path portion of the summary as a
       // chip that dispatches ide:open-file-at-line (renderer-chat-path-open).
@@ -328,8 +340,8 @@
       const primaryPath = pathTarget ? String(pathTarget.path || '') : '';
       const chipPath = primaryPath.replace(/\\/g, '/');
       // data-chat-path-kind="dir" is the interface with renderer-chat-path-open (omitted when the kind is unknown).
-      const chatPathAttr = chipPath ? ` data-chat-path="${escapeHtml(chipPath)}"${pathTarget.kind ? ` data-chat-path-kind="${escapeHtml(pathTarget.kind)}"` : ''}` : '';
-      const summaryParts = buildSummaryParts(rowSummary, primaryPath, chipPath, pathTarget);
+      const chatPathAttr = !untrustedCompact && chipPath ? ` data-chat-path="${escapeHtml(chipPath)}"${pathTarget.kind ? ` data-chat-path-kind="${escapeHtml(pathTarget.kind)}"` : ''}` : '';
+      const summaryParts = buildSummaryParts(rowSummary, primaryPath, chipPath, pathTarget, { untrustedCompact, allowPathChips });
       let markerBannerMarkup = '';
       let resultBodyIsError = false;
       let durationLabel = '';
@@ -431,23 +443,24 @@
         artifacts: resultPayload && Array.isArray(resultPayload.generated_artifacts)
           ? resultPayload.generated_artifacts
           : [],
-        trustedAttachmentImages: toolCallUtils
+        trustedAttachmentImages: !untrustedCompact && toolCallUtils
           && typeof toolCallUtils.getTrustedToolResultImages === 'function'
           ? toolCallUtils.getTrustedToolResultImages(resultPayload)
           : [],
         retryMessageId: renderOptions.retryMessageId,
         sessionId: String(renderOptions.sessionId || ''),
+        untrustedCompact,
       };
-      if (!detailsMaterialized) {
+      if (!detailsMaterialized && !shouldSkipLazyDetails(renderOptions)) {
         registerToolDetailContext(rowKey, detailBodyBuilder, detailModel);
       }
       const detailBodyMarkup = detailsMaterialized && detailBodyBuilder
         ? detailBodyBuilder.buildDetailBodyMarkup(detailModel)
         : '';
       const mermaidFallbackMarkup = resultPayload
-        ? buildMermaidFallbackBlockMarkup(resultPayload, domToken, renderOptions)
+        ? buildMermaidFallbackBlockMarkup(resultPayload, domToken, untrustedCompact ? { ...renderOptions, untrustedCompact: true } : renderOptions)
         : '';
-      const resultArtifacts = resultPayload
+      const resultArtifacts = !untrustedCompact && resultPayload
         ? buildResultArtifactsMarkup(resultPayload.generated_artifacts, toolCallId, {
           seed: detailModel.metadata?.provenance?.seed,
           prompt: detailModel.metadata?.provenance?.image_prompt,
@@ -457,7 +470,7 @@
         })
         : { figures: '', open: '' };
       const artifactFiguresMarkup = resultArtifacts.figures;
-      const calendarBlockMarkup = resultPayload && calendarChatBlock
+      const calendarBlockMarkup = !untrustedCompact && resultPayload && calendarChatBlock
         && typeof calendarChatBlock.buildHomeResultBlockMarkup === 'function'
         ? calendarChatBlock.buildHomeResultBlockMarkup(resultPayload.metadata, {
           escapeHtml,
@@ -465,7 +478,7 @@
           hasLiveJournalEntry: globalThis.rendererCalendarChatBindings?.hasLiveJournalEntry,
           isExpanded: globalThis.rendererCalendarChatBindings?.isCalendarBlockExpanded,
         }) : '';
-      const notesBlockMarkup = !resultPayload ? ''
+      const notesBlockMarkup = untrustedCompact || !resultPayload ? ''
         : detailModel.metadata.result_kind === 'project_notes'
           ? projectNotesEntry()?.buildProjectNotesResultBlockMarkup?.(detailModel.metadata, { escapeHtml }) || ''
           : detailModel.metadata.result_kind === 'memory' // the memory chip shares the notes row slot
@@ -474,7 +487,7 @@
             : detailModel.metadata.result_kind === 'session_message'
               ? messageStrip()?.conversationReceiptMarkup?.(detailModel.metadata, { escapeHtml }) || '' : globalThis.rendererApprovalBlockCards?.terminalRunResultLinkMarkup?.(detailModel) || '';
       // Row 64: a report_findings result renders its findings list beside the header.
-      const reviewFindings = resultPayload && !resultBodyIsError && normalizeId(toolName) === 'report_findings' ? reviewFindingsModule() : null;
+      const reviewFindings = !untrustedCompact && resultPayload && !resultBodyIsError && normalizeId(toolName) === 'report_findings' ? reviewFindingsModule() : null;
       const reviewFindingsMarkup = reviewFindings
         ? reviewFindings.buildReviewFindingsBlockMarkup(reviewFindings.parseReviewFindings(detailModel.outputText), {
           escapeHtml, toolCallId, sessionId: detailModel.sessionId, domToken,
@@ -486,11 +499,11 @@
       // F30: a running image render shows its developing figure (with Stop)
       // beside the header, outside the inert body; the result render replaces
       // it with the real figure.
-      const pendingImageFigureMarkup = isRunning && !resultPayload && normalizeId(toolName) === 'image_generate'
+      const pendingImageFigureMarkup = !untrustedCompact && isRunning && !resultPayload && normalizeId(toolName) === 'image_generate'
         ? (resolveArtifactCardUtils()?.renderImagePendingFigure?.(toolCallId, summaryInput) || '')
         : '';
       // Row 96: a finished test command keeps its record (skipped, the folded grid, failures) beside the header.
-      const testSummaryMarkup = resultPayload ? (testSummary()?.renderFinished?.(toolName, detailModel.metadata) || '') : '';
+      const testSummaryMarkup = !untrustedCompact && resultPayload ? (testSummary()?.renderFinished?.(toolName, detailModel.metadata) || '') : '';
       const fileOperationClass = isFileOperation
         ? ` tool-call-file-operation${isRunning ? ' tool-call-file-composing' : (toolCallUtils.isFileOperationSettledStatus(status) ? ' tool-call-file-settled' : '')}`
         : '';
@@ -498,11 +511,12 @@
       // here, not in the tool shell, so it carries its own review affordance.
       const reviewTurnId = normalizeId(row && row.turn_id);
       const approvalNoteMarkup = buildApprovalNoteMarkup(toolCallId, renderOptions);
-      const reviewableChange = normalizeId(toolName) === 'propose_change'
-        ? (resultPayload && !resultBodyIsError && detailModel.metadata.suggested_change && reviewTurnId && toolCallId
-          ? { scope: 'suggested', turnId: reviewTurnId, toolCallId } : null)
-        : resolveReviewableChange({ toolCallId, toolName, state: status, resultIsError: resultBodyIsError,
-          resultMetadata: detailModel.metadata, input: summaryInput }, reviewTurnId);
+      const reviewableChange = untrustedCompact ? null
+        : (normalizeId(toolName) === 'propose_change'
+          ? (resultPayload && !resultBodyIsError && detailModel.metadata.suggested_change && reviewTurnId && toolCallId
+            ? { scope: 'suggested', turnId: reviewTurnId, toolCallId } : null)
+          : resolveReviewableChange({ toolCallId, toolName, state: status, resultIsError: resultBodyIsError,
+            resultMetadata: detailModel.metadata, input: summaryInput }, reviewTurnId));
       const isComputerRow = normalizeId(toolName) === 'computer';
       const computerStep = isComputerRow && !resultBodyIsError ? computerStepDisplay()?.computerStepDisplay(detailModel.metadata) : null;
       const headerInner = toolCallUtils.buildToolHeaderInner({
@@ -562,12 +576,12 @@
       // CMP-TOOL-0047 (PDF reading add-on missing): one quiet link, a sibling of
       // the header so it stays visible on the collapsed row. The transcript's
       // data-inv-error-action delegate opens Settings > Tools at the add-on.
-      const pdfAddonLinkMarkup = resultBodyIsError && detailModel.errorCode === 'CMP-TOOL-0047'
+      const pdfAddonLinkMarkup = !untrustedCompact && resultBodyIsError && detailModel.errorCode === 'CMP-TOOL-0047'
         ? `<div class="tool-call-row-action"><span class="tool-call-row-link" role="link" tabindex="0" data-inv-error-action="open_pdf_addon_settings">${escapeHtml(jt('chat.toolRow.setUpPdfReading', 'Set up PDF reading'))}</span></div>`
         : '';
       // TR-008: the turn's first per-chat budget block (the sidecar flags one
       // per turn) offers the existing start_new_session recovery action.
-      const sessionBudgetLinkMarkup = resultBodyIsError
+      const sessionBudgetLinkMarkup = !untrustedCompact && resultBodyIsError
         && detailModel.metadata.session_budget_notice === true
         && typeof toolCallUtils?.isSessionToolBudgetBlock === 'function'
         && toolCallUtils.isSessionToolBudgetBlock(detailModel)
@@ -635,6 +649,7 @@
       const domToken = toolCallUtils && typeof toolCallUtils.buildToolRowDomToken === 'function'
         ? toolCallUtils.buildToolRowDomToken(rowKey)
         : encodeURIComponent(rowKey || toolCallId || 'unknown');
+      const untrustedCompact = isUntrustedCompact(options);
       const detailModel = {
         toolName: String(payload.tool_name || 'Result'),
         toolKind: toolCallUtils && typeof toolCallUtils.normalizeToolKind === 'function'
@@ -656,16 +671,17 @@
         resultSummary: String(payload.result_summary || payload.summary || ''),
         domToken,
         artifacts: Array.isArray(payload.generated_artifacts) ? payload.generated_artifacts : [],
-        trustedAttachmentImages: toolCallUtils
+        trustedAttachmentImages: !untrustedCompact && toolCallUtils
           && typeof toolCallUtils.getTrustedToolResultImages === 'function'
           ? toolCallUtils.getTrustedToolResultImages(payload)
           : [],
         retryMessageId: options && options.retryMessageId,
+        untrustedCompact,
       };
       const resultBodyMarkup = detailBodyBuilder
         ? detailBodyBuilder.buildDetailBodyMarkup(detailModel)
         : '';
-      const artifactsMarkup = detailModel.artifacts.map((artifact) => renderArtifactTeaser(artifact)).join('');
+      const artifactsMarkup = untrustedCompact ? '' : detailModel.artifacts.map((artifact) => renderArtifactTeaser(artifact)).join('');
       return `
         ${markerBannerMarkup}
         <div class="tool-result-row" data-tool-call-id="${escapeHtml(toolCallId)}" data-is-error="${isError ? 'true' : 'false'}"${severityAttr}>
@@ -674,7 +690,7 @@
             <span class="tool-result-label">${escapeHtml(String(payload.tool_name || 'Result'))}</span>
             ${durationLabel ? `<span class="tool-result-duration">${escapeHtml(durationLabel)}</span>` : ''}
           </div>
-          ${buildMermaidFallbackBlockMarkup(payload, domToken, options)}
+          ${buildMermaidFallbackBlockMarkup(payload, domToken, untrustedCompact ? { ...(options || {}), untrustedCompact: true } : options)}
           ${resultBodyMarkup}
           ${artifactsMarkup}
         </div>
@@ -695,6 +711,8 @@
     isRetriedValidationSlip,
     setToolRowExpansion,
     getToolRowExpansion,
+    hasToolRowExpansionOverrides,
+    getToolRowExpansionResetEpoch,
     clearToolRowExpansionOverrides,
     clearToolRowExpansionOverridesForSession,
     materializeToolRowDetails, forgetToolRowDetails,

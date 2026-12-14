@@ -14,6 +14,11 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { EventEmitter } = require('node:events');
 const { removeFile, removeTree } = require('./fs-remove-no-follow');
+const {
+  PUBLISH_RENAME_DELAYS_MS,
+  SHARING_LOCK_ERROR_CODES,
+  renameWithRetryAsync,
+} = require('./shared/durable-fs');
 const { resolveHuggingFaceAssetUrl } = require('./ninfer-artifact-download');
 const { isHuggingFaceDownloadHost } = require('./ninfer-manifests');
 const {
@@ -387,12 +392,10 @@ class DictationModelService extends EventEmitter {
   }
 
   async _renameWithRetry(from, to) {
-    for (let attempt = 1; ; attempt += 1) {
-      try { await fs.promises.rename(from, to); return; } catch (error) {
-        if (attempt >= 4 || !['EPERM', 'EBUSY', 'EACCES'].includes(error.code)) throw error;
-        await new Promise((resolve) => setTimeout(resolve, 500));
-      }
-    }
+    await renameWithRetryAsync(from, to, {
+      delaysMs: PUBLISH_RENAME_DELAYS_MS,
+      retryCodes: SHARING_LOCK_ERROR_CODES,
+    });
   }
 
   // Stops the download and keeps the .part files for a later resume. Like the PDF

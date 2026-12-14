@@ -4,9 +4,7 @@
  * Applied only at the sessions.create IPC entry: BackendService.createSession also serves the CLI
  * and the hosted router, which have no Browser row, and cannot tell those callers apart. */
 
-function isObject(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-}
+const { isRecord: isObject } = require('../value-utils');
 
 function seedRememberedBrowserChoice(payload, shellConfigService) {
   const request = payload === undefined ? {} : payload;

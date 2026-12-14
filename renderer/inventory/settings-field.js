@@ -30,7 +30,7 @@
   var VALID_VARIANTS = { inline: true, stacked: true, toggle: true, row: true };
 
   const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
-    || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+    || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
   function sanitizeToken(value, fallback) {
     var normalized = String(value || '').trim();

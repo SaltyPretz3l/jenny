@@ -224,3 +224,78 @@ def test_kill_switch(monkeypatch: pytest.MonkeyPatch) -> None:
     assert ps.prefix_meter_enabled() is True
     monkeypatch.setenv("JENNY_ENABLE_PREFIX_METER", "0")
     assert ps.prefix_meter_enabled() is False
+
+
+def test_next_turn_executable_tools_catchup_after_tool_search_is_expected_tools() -> None:
+    """Row 234: on the user turn after a mid-turn tool_search un-deferral,
+    tools stay unchanged while ``system:executable_tools`` catches up and the
+    previous turn's ephemeral ``## Turn Context`` row is dropped. That drop
+    must classify as ``expected_tools`` (INFO), not ``client_break`` (WARNING).
+    """
+    meter = ps.PrefixStabilityMeter()
+    tools = [{"name": "read_file"}, {"name": "tool_search"}, {"name": "workspace_manifest_read"}]
+    sys_turn3 = StructuredSystemPrompt(
+        sections=(
+            CacheSection(name="runtime_prompt", content="You are Jenny."),
+            CacheSection(
+                name="executable_tools",
+                content="## Executable Tools\nAvailable now: read_file, tool_search",
+            ),
+        )
+    )
+    sys_turn4 = StructuredSystemPrompt(
+        sections=(
+            CacheSection(name="runtime_prompt", content="You are Jenny."),
+            CacheSection(
+                name="executable_tools",
+                content=(
+                    "## Executable Tools\n"
+                    "Available now: read_file, tool_search, workspace_manifest_read"
+                ),
+            ),
+        )
+    )
+    from sidecar.ai.context.turn_context import build_turn_context_row
+
+    turn3_row = build_turn_context_row(["Branch: main"])
+    turn4_row = build_turn_context_row(["Branch: main"])
+    assert turn3_row is not None and turn4_row is not None
+    turn3_messages = [
+        turn3_row,
+        {"role": "user", "content": "Load workspace_manifest_read"},
+        {"role": "assistant", "content": "Loaded it."},
+    ]
+    turn4_messages = [
+        {"role": "user", "content": "Load workspace_manifest_read"},
+        {"role": "assistant", "content": "Loaded it."},
+        turn4_row,
+        {"role": "user", "content": "Now summarize."},
+    ]
+    obs1 = meter.observe(
+        "sess:catchup", system_prompt=sys_turn3, tool_schemas=tools, messages=turn3_messages
+    )
+    assert obs1 is not None
+    meter.evaluate_cache_break(
+        "sess:catchup",
+        reused_tokens=3000,
+        observation=obs1,
+        engine_type="openai-compatible",
+        now=5.0,
+    )
+    obs = meter.observe(
+        "sess:catchup", system_prompt=sys_turn4, tool_schemas=tools, messages=turn4_messages
+    )
+    assert obs is not None
+    assert obs.divergence == ps.DIVERGENCE_BREAK
+    assert obs.tools_changed is False
+    assert obs.changed_system_sections == ("executable_tools",)
+    assert obs.only_tools_and_executable_changed is True
+    verdict = meter.evaluate_cache_break(
+        "sess:catchup",
+        reused_tokens=100,
+        observation=obs,
+        engine_type="openai-compatible",
+        now=10.0,
+    )
+    assert verdict.kind == ps.CACHE_BREAK_KIND_EXPECTED_TOOLS
+    assert verdict.detected is True

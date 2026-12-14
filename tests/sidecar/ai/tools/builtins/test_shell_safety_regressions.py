@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 from sidecar.ai.tools.builtins import shell as shell_module
+from sidecar.ai.tools.builtins import shell_command_args, shell_command_output, shell_command_result
 from sidecar.ai.tools.builtins import shell_command_split as split_module
 from sidecar.ai.tools.builtins import shell_security_tokens as tokens_module
 from sidecar.ai.tools.builtins.shell_security import (
@@ -347,7 +348,10 @@ def test_windows_semicolon_is_not_reported_as_a_chained_command(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
-    monkeypatch.setattr(shell_module, "os", SimpleNamespace(**{**vars(os), "name": "nt"}))
+    nt_os = SimpleNamespace(**{**vars(os), "name": "nt"})
+    monkeypatch.setattr(shell_module, "os", nt_os)
+    monkeypatch.setattr(shell_command_args, "os", nt_os)
+    monkeypatch.setattr(shell_command_result, "os", nt_os)
     monkeypatch.setattr(shell_module, "_which_on_explicit_path", lambda *_args, **_kwargs: "cmd.exe")
     result, body = _successful_command_with_stderr(
         monkeypatch,
@@ -368,7 +372,7 @@ def test_compound_warning_uses_raw_stderr_before_distillation(
     tmp_path: Path,
 ) -> None:
     monkeypatch.setattr(
-        shell_module,
+        shell_command_output,
         "_maybe_distill_output",
         lambda *args, **kwargs: ("distilled", "", False),
     )

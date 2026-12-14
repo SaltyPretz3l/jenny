@@ -4,6 +4,7 @@
 // a phone can show as plain text (row 229). Pure: it never reads a file, so a
 // write_file diff is "everything added" and says it is new content.
 const { REMOTE_LIMITS } = require('./remote-limits');
+const { hiddenSummary, isSensitiveWriteInput } = require('../tools/sensitive-write-input');
 
 const PATH_LABEL_MAX = 200;
 // Above this many lines per side the LCS table would grow too large; the
@@ -175,13 +176,26 @@ function firstString(...values) {
   return values.find(isString);
 }
 
-function projectToolDiff(toolName, toolInput) {
+// Row 214 Q7: a credential file's change is only counted, never shown. `truncated` keeps the diff from
+// being a whole one, and `hidden` carries the counts (absent when the input was already hidden).
+function projectHidden(toolName, input, label) {
+  const hidden = hiddenSummary(toolName, input);
+  return {
+    path_label: label, unified: '', added: hidden?.lines ?? hidden?.added_lines ?? 0, removed: hidden?.removed_lines ?? 0,
+    truncated: true, sensitive: true, ...(hidden ? { hidden } : {}),
+  };
+}
+
+// `options.sensitive`: the approval card already hid this change (a link to a credential file the path alone does not show).
+function projectToolDiff(toolName, toolInput, options = {}) {
   if (toolName !== 'edit_file' && toolName !== 'write_file') return null;
   if (!toolInput || typeof toolInput !== 'object' || Array.isArray(toolInput)) return null;
   const path = firstString(toolInput.file_path, toolInput.path);
   if (path === undefined) return null;
   const label = pathLabel(path);
-  const diff = toolName === 'edit_file' ? projectEdit(toolInput, label) : projectWrite(toolInput, label);
+  const diff = options.sensitive === true || isSensitiveWriteInput(toolInput)
+    ? projectHidden(toolName, toolInput, label)
+    : (toolName === 'edit_file' ? projectEdit(toolInput, label) : projectWrite(toolInput, label));
   // A label that was cut or had characters removed is not the real destination: the diff is not whole.
   if (diff && label !== path) diff.truncated = true;
   return diff;

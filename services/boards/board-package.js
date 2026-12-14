@@ -38,7 +38,7 @@ const ALIAS_CEILING = 999999999; // the model's ALIAS_MAX: the highest number a 
 const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
 
 const fail = (reason, extra) => (extra ? { ok: false, reason, ...extra } : { ok: false, reason });
-const isPlainObject = (v) => v !== null && typeof v === 'object' && Object.prototype.toString.call(v) === '[object Object]';
+const { isRecord } = require('../value-utils');
 const extraKey = (obj, keys) => Object.keys(obj).some((key) => !keys.includes(key));
 const missingKey = (obj, keys) => keys.some((key) => !Object.prototype.hasOwnProperty.call(obj, key));
 const base64Length = (bytes) => Math.ceil(bytes / 3) * 4;
@@ -104,12 +104,12 @@ function pack({ board, assets = [], now } = {}) {
 
 // The top level and the board: every listed key present, nothing else.
 function readEnvelope(value) {
-  if (!isPlainObject(value) || value.format !== FORMAT) return fail('format');
+  if (!isRecord(value) || value.format !== FORMAT) return fail('format');
   if (Number.isInteger(value.version) && value.version > VERSION) return fail('version');
   if (value.version !== VERSION) return fail('format');
   if (extraKey(value, TOP_KEYS)) return fail('unknown_key');
   if (missingKey(value, TOP_KEYS) || typeof value.exported_at !== 'string' || value.exported_at.length > ISO_MAX || !ISO_RE.test(value.exported_at)) return fail('format');
-  if (!isPlainObject(value.board) || !Array.isArray(value.assets)) return fail('format');
+  if (!isRecord(value.board) || !Array.isArray(value.assets)) return fail('format');
   if (extraKey(value.board, BOARD_KEYS)) return fail('unknown_key');
   if (missingKey(value.board, BOARD_KEYS)) return fail('invalid');
   return null;
@@ -121,7 +121,7 @@ function readAssets(list) {
   const pictures = [];
   let total = 0;
   for (const entry of list) {
-    if (!isPlainObject(entry)) return fail('asset');
+    if (!isRecord(entry)) return fail('asset');
     if (extraKey(entry, ASSET_KEYS)) return fail('unknown_key');
     const { ext, base64 } = entry;
     if (typeof ext !== 'string' || typeof base64 !== 'string' || !EXTENSIONS.includes(ext)) return fail('asset');

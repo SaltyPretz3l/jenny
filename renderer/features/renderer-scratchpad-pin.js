@@ -29,8 +29,11 @@
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
 
   const windowRef = typeof globalThis !== 'undefined' ? globalThis : {};
-  const MAX_NOTE_CHARS = 4000; // mirrors MAX_HOME_SCRATCHPAD_CHARS
+  const limits = globalThis.rendererScratchpadLimits || (typeof require === 'function' ? require('./renderer-scratchpad-limits.js') : null);
+  const { MAX_NOTE_CHARS } = limits;
   const PREVIEW_CHARS = 80;
+  // Dispatched on the document by the dashboard manager (renderer-dashboard-manager.js).
+  const PINNED_NOTES_REPAINT_EVENT = 'jenny:pinned-notes-repaint';
   const EDITOR_ID = 'scratchpadPinEditor';
   const POPOVER_GAP = 6; // px below the active tab
 
@@ -73,6 +76,11 @@
     const onOpenInHome = typeof deps.onOpenInHome === 'function' ? deps.onOpenInHome : noop;
     const showToastMessage = typeof deps.showToastMessage === 'function' ? deps.showToastMessage : noop;
     const appendClientLog = typeof deps.appendClientLog === 'function' ? deps.appendClientLog : noop;
+    // Boot hydration: before the (lazy) Home dashboard has primed state.homeConfig there are no pins
+    // to read. The shell passes an async reader that adopts the stored config into state; it runs at
+    // most once, and only while the state carries no pins array (the placeholder seed has none).
+    const hydrate = typeof deps.hydrate === 'function' ? deps.hydrate : null;
+    let hydrateRequested = false;
     const escapeHtml = (actionButton && actionButton.escapeHtml)
       || (textField && textField.escapeHtml)
       || ((value) => String(value == null ? '' : value));
@@ -247,12 +255,28 @@
       layerEl.style.top = `${Math.round(rect.bottom + POPOVER_GAP)}px`;
     }
 
+    function requestHydration(scratchpad) {
+      if (!hydrate || hydrateRequested || (scratchpad && Array.isArray(scratchpad.pins))) {
+        return;
+      }
+      hydrateRequested = true;
+      Promise.resolve().then(hydrate).then(
+        () => { render(); },
+        (error) => {
+          appendClientLog('WARN', 'scratchpad.pin_hydrate_failed', {
+            message: String((error && error.message) || error),
+          });
+        }
+      );
+    }
+
     function render() {
       if (disposed || !tabsEl || !layerEl || !actionButton || !textField) {
         return;
       }
       const state = getState();
       const scratchpad = state && state.homeConfig ? state.homeConfig.scratchpad : null;
+      requestHydration(scratchpad);
       const pinned = resolvePinned(scratchpad);
       // Drop an expanded pin that was unpinned/deleted out from under us.
       if (expandedId && !pinned.some((note) => note.id === expandedId)) {
@@ -447,6 +471,26 @@
       }
     }
 
+    // The dashboard manager asks for an overlay-only repaint when a pinned note's text moved but
+    // its id and title did not (an autosave echo), so the whole app is not re-rendered.
+    function onRepaintRequest() {
+      render();
+    }
+
+    // Persist a pending debounced pin edit when the page hides or goes away. Flush only: a
+    // blocked navigation fires beforeunload and the page lives on, so nothing is torn down here.
+    function flushPendingEdit() {
+      if (actions && typeof actions.flushSave === 'function') {
+        actions.flushSave();
+      }
+    }
+
+    function onVisibilityChange() {
+      if (documentRef && documentRef.visibilityState === 'hidden') {
+        flushPendingEdit();
+      }
+    }
+
     function bind() {
       if (bound) {
         return;
@@ -463,9 +507,13 @@
       }
       if (documentRef && typeof documentRef.addEventListener === 'function') {
         documentRef.addEventListener('pointerdown', onPointerDownDoc, true);
+        documentRef.addEventListener(PINNED_NOTES_REPAINT_EVENT, onRepaintRequest);
+        documentRef.addEventListener('visibilitychange', onVisibilityChange);
       }
       if (viewRef && typeof viewRef.addEventListener === 'function') {
         viewRef.addEventListener('resize', onViewResize);
+        viewRef.addEventListener('beforeunload', flushPendingEdit);
+        viewRef.addEventListener('pagehide', flushPendingEdit);
       }
     }
 
@@ -483,9 +531,13 @@
         }
         if (documentRef && typeof documentRef.removeEventListener === 'function') {
           documentRef.removeEventListener('pointerdown', onPointerDownDoc, true);
+          documentRef.removeEventListener(PINNED_NOTES_REPAINT_EVENT, onRepaintRequest);
+          documentRef.removeEventListener('visibilitychange', onVisibilityChange);
         }
         if (viewRef && typeof viewRef.removeEventListener === 'function') {
           viewRef.removeEventListener('resize', onViewResize);
+          viewRef.removeEventListener('beforeunload', flushPendingEdit);
+          viewRef.removeEventListener('pagehide', flushPendingEdit);
         }
       }
       if (tabsEl) {

@@ -66,6 +66,15 @@ function writeBackNotice(writeBack) {
   }
   return lines.join(' ');
 }
+// Row 214 S4: credential files the sandbox left out; the model's next read of one would otherwise look like a bug.
+function omittedNotice(count, listed) {
+  if (!(count > 0)) return '';
+  const paths = (Array.isArray(listed) ? listed : []).slice(0, 5).map((item) => String(item?.path).replace(/\p{Cc}/gu, '?'));
+  return `Left out of the sandbox: ${count} credentials or key file(s) (${paths.join(', ')}${count > paths.length ? ', ...' : ''}). `
+    + "They stay on this computer; the variables Jenny passes from the project's .env are not affected. "
+    + 'A command that reads one of these files from disk will not find it.';
+}
+const RULE_REMOVED_NOTICE = 'Stopped: the saved rule that let this command run without asking was removed while it ran.';
 function sandboxEnabled(service) {
   return service?.commandSandbox?.enabled === true
     || service?.configService?.getState?.()?.commandSandbox?.enabled === true;
@@ -148,19 +157,24 @@ async function executeSandboxCommand(service, { input, sessionId, streamId, call
   const sandbox = service.commandSandbox;
   const mode = sandboxMode(service);
   let authority = null;
+  // Row 214 S6: a job that a saved rule let start without a card is stopped when that rule stops allowing it.
+  const revoked = new AbortController();
+  let stopWatching = () => {};
   const failure = (reason, error = null) => {
     // Bounded to the last refusal: a command card's Run reads it to say why nothing ran.
     service.lastSandboxFailure = { streamId, reason };
     const { review, workspace } = authority ? workspaceMetadata(mode, error, { authority, callId, success: false })
       : { workspace: mode === 'synced' ? 'synced' : 'disposable_copy' };
     const ran = error?.synced?.command_may_start === true;
+    const omittedCount = ran && error.omitted_count > 0 ? error.omitted_count : 0;
     return {
       tool_name: 'run_command', success: false, content_type: 'text', generated_artifacts: [],
       output: ran ? 'Docker sandbox: ' + reason.replaceAll('_', ' ') + '. The command may have run in the synced copy. '
-        + writeBackNotice(error.synced.write_back) : failureOutput(reason, mode),
+        + [omittedNotice(omittedCount, error.omitted), writeBackNotice(error.synced.write_back)].filter(Boolean).join(' ')
+        : failureOutput(reason, mode),
       error_code: TOOL_ERROR_CODES.EXECUTION_FAILED,
       metadata: { execution: { backend: 'docker', status: 'failed', cleanup_confirmed: sandbox?.state !== 'recovery-required' && !['sandbox_cleanup_unconfirmed', 'sandbox_execution_uncertain'].includes(reason),
-        workspace, reason }, ...(review || {}) },
+        workspace, reason, ...(omittedCount ? { omitted_count: omittedCount } : {}) }, ...(review || {}) },
     };
   };
   if (!sandbox || !sandbox.enabled || typeof authorize !== 'function') return failure('sandbox_unavailable');
@@ -181,7 +195,8 @@ async function executeSandboxCommand(service, { input, sessionId, streamId, call
       operationId: callId, toolName: 'run_command', input,
       required: !!service.sessionRuntime });
     const result = await sandbox.execute(args, {
-      sessionId, streamId, callId, signal: abortSignal, readOnly, planMode, projectAuthority: scope.authority,
+      sessionId, streamId, callId, signal: abortSignal ? AbortSignal.any([abortSignal, revoked.signal]) : revoked.signal,
+      readOnly, planMode, projectAuthority: scope.authority,
       resourceClaim, beforeProducer, env: sandboxEnv(service, scope.authority.root_path),
       isLive: () => service.activeStreams?.has(streamId) === true
         && service._desktopPolicyProcess === service.sidecarManager?.process,
@@ -211,6 +226,11 @@ async function executeSandboxCommand(service, { input, sessionId, streamId, call
         || (final.digest !== current.digest && !(current.decision === 'ask' && final.decision === 'auto'))) return { approved: false };
       // A grant is a person's approval: a Full auto answer must not outlive Full auto (row 111).
       if (runMode === 'synced' && asked && grant && service.primaryFullAuto?.isArmed?.(sessionId) !== true) await sandbox.synced?.stampGrant?.(grant);
+      if (!asked && final.decision === 'auto') {
+        stopWatching = service.toolPermissionStore?.onChange?.(() => {
+          if (authorizationPolicy(service, input, scope.authority, runMode).decision !== 'auto') revoked.abort();
+        }) || stopWatching;
+      }
       return { approved: true, digest: digest([binding, final.digest]),
         validate: () => {
           assertLive();
@@ -226,17 +246,22 @@ async function executeSandboxCommand(service, { input, sessionId, streamId, call
     const report = completedRunReport(result);
     return {
       tool_name: 'run_command', success, content_type: 'text', generated_artifacts: [],
-      output: [result.stdout, result.stderr, result.synced && writeBackNotice(writeBack), ...report.notes]
+      output: [result.stdout, result.stderr, omittedNotice(result.omitted_count, result.omitted),
+        result.synced && writeBackNotice(writeBack), revoked.signal.aborted && RULE_REMOVED_NOTICE, ...report.notes]
         .filter(Boolean).join('\n'),
       error_code: success ? null : TOOL_ERROR_CODES.EXECUTION_FAILED,
       metadata: { execution: { backend: 'docker', job_id: result.job_id, status: result.status,
         exit_code: result.exit_code, output_truncated: result.output_truncated === true,
-        cleanup_confirmed: result.cleanup_confirmed === true, workspace }, ...(review || {}), ...report.metadata },
+        cleanup_confirmed: result.cleanup_confirmed === true, workspace,
+        ...(result.omitted_count > 0 ? { omitted_count: result.omitted_count } : {}) }, ...(review || {}), ...report.metadata },
     };
   } catch (error) {
     if (projectToolResourceWait(error)) throw error;
     const reason = /^[a-z_]{1,100}$/u.test(error?.reason || '') ? error.reason : 'sandbox_execution_failed';
-    return failure(reason, error);
+    const failed = failure(reason, error);
+    return revoked.signal.aborted ? { ...failed, output: `${failed.output} ${RULE_REMOVED_NOTICE}` } : failed;
+  } finally {
+    stopWatching();
   }
 }
 module.exports = { executeSandboxCommand, sandboxEnabled, sandboxReady, sandboxMode, ALLOWED, normalizeCommand, authorizationPolicy };

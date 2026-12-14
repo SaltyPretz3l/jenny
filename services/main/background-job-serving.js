@@ -135,7 +135,36 @@ function createServingWatcher({
   };
 }
 
+// Read-only running-job descriptors for one chat's live OS-ownership checks (browser-use).
+function listRunningSessionJobs(jobs, sessionId, lookupStartTime) {
+  const wanted = String(sessionId || '').trim();
+  if (!wanted) return [];
+  const running = [];
+  for (const job of jobs.values()) {
+    if (job.sessionId !== wanted || job.state !== 'running' || !job.pid) continue;
+    // Sensitive-pid floor: never treat system/self/parent PIDs as a chat-owned server root.
+    if (job.pid <= 4 || job.pid === process.pid || job.pid === process.ppid) continue;
+    const isTrackedLive = () => jobs.get(job.jobId) === job && job.state === 'running';
+    running.push({
+      jobId: job.jobId,
+      pid: job.pid,
+      waitForStartTime: () => Promise.resolve(job.identityReady).then(
+        () => (isTrackedLive() ? job.processStartTime : ''),
+        () => '',
+      ),
+      matchesIdentity: async () => {
+        await job.identityReady;
+        if (!job.processStartTime || !isTrackedLive()) return false;
+        const current = await lookupStartTime(job.pid);
+        return isTrackedLive() && current !== '' && current === job.processStartTime;
+      },
+    });
+  }
+  return running;
+}
+
 module.exports = {
   findLoopbackAddress,
   createServingWatcher,
+  listRunningSessionJobs,
 };

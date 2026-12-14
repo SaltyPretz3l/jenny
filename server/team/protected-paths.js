@@ -34,18 +34,19 @@ function segmentsEqual(left, right) {
     || foldKey(left) === foldKey(right);
 }
 
-const pathKey = (path) => path.split('/').map((segment) => foldKey(segment.toLowerCase())).join('/');
+const pathsEqual = (left, right) => left.length === right.length
+  && left.every((part, index) => segmentsEqual(part, right[index]));
 
 // A list of protected paths: an array of at most PROTECTED_PATHS_MAX valid paths, none repeated under the
 // case-insensitive comparison.
 function validateProtectedPaths(list) {
   if (!Array.isArray(list) || list.length > LIMITS.PROTECTED_PATHS_MAX) return { ...INVALID };
-  const seen = new Set();
+  const seen = [];
   for (const path of list) {
     if (!validateProtectedPath(path).ok) return { ...INVALID };
-    const key = pathKey(path);
-    if (seen.has(key)) return { ...INVALID };
-    seen.add(key);
+    const parts = path.split('/');
+    if (seen.some((prior) => pathsEqual(prior, parts))) return { ...INVALID };
+    seen.push(parts);
   }
   return { ok: true };
 }

@@ -25,7 +25,6 @@ const { assertStartable } = require('./maintenance-markers');
 const { assertSafeFile } = require('../../services/host/path-guard');
 const { chatAudit, chatRoster, createTeamChatHost } = require('../../services/host/team-chat-host');
 const { ClientRegistry } = require('../client-registry');
-const { ControlLeases, projectLeaseRevoker } = require('../control-leases');
 const { log, acquireConfiguredProfile, assertTeamProjectsRoot, createHostCore, diskRootsFor } = require('../host-core');
 const { createAuthorizer } = require('./authorize');
 const { PUBLIC_KEY_BYTES, decodeBase64url, encodeBase64url, keyPairFromSeed } = require('./ids');
@@ -38,10 +37,12 @@ const { createRateLimiter } = require('./rate-limit');
 const { createTeamBoardHost } = require('./boards/team-board-host');
 const { startSweeps } = require('./sweep-timer');
 const { safeLogger } = require('./safe-logger');
+const { createStandaloneHostLogger } = require('./standalone-log');
 const { writeReadyMarker, removeReadyMarker } = require('./ready-marker');
 const { createTeamApprovals } = require('./team-approvals');
 const { createTeamCommands, TEAM_LIST_LIMIT } = require('./team-commands');
 const { createTeamCollabHost } = require('./team-collab-host');
+const { createExecutionWiring } = require('./execution/execution-wiring');
 const { createProjectAnnouncer, createTeamProjectCommands, subscribeProjectChanges } = require('./team-project-commands');
 const { createProjectDeleter } = require('./team-project-delete');
 const { startTeamProjectRules } = require('./team-project-rules');
@@ -140,18 +141,12 @@ function poolAccess({ store, authorize }) {
 }
 
 // The revoke fan-out (spec "Revocation fan-out"): separate subscribers so that one that throws marks the store degraded
-// while the rest still run. An owner transfer changes the previous owner's role: the event names the new owner and both
-// owners' devices, so the previous owner's are the event's devices less the new owner's. With a pool, every membership
-// or role change asks again about every shared GPU (a node whose device may no longer share leaves at once), then about
-// every live lease.
-function subscribeRevokeFanOut({ store, clients, leases, events, parent, dropKey, pool = null, nodes = null }) {
+// while the rest still run. With a pool, every membership or role change asks again about every shared GPU (a node
+// whose device may no longer share leaves at once), then about every live lease.
+function subscribeRevokeFanOut({ store, clients, events, parent, dropKey, pool = null, nodes = null }) {
   const revokes = REVOKE_EVENT_KINDS;
   const each = (event, action) => { for (const deviceId of event.device_ids) action(deviceId); };
   const subscribe = (listener) => store.onMembershipChange(listener);
-  const previousOwnerDevices = (event) => {
-    const newOwner = new Set(store.listDevices(event.member_id).map((device) => device.device_id));
-    return event.device_ids.filter((deviceId) => !newOwner.has(deviceId));
-  };
   return [
     subscribe((event) => {
       if (!revokes.has(event.kind)) return;
@@ -162,10 +157,6 @@ function subscribeRevokeFanOut({ store, clients, leases, events, parent, dropKey
       });
     }),
     subscribe((event) => { if (revokes.has(event.kind)) each(event, (id) => clients.revokeDevice(id)); }),
-    subscribe((event) => {
-      if (revokes.has(event.kind) || event.kind === 'role_changed') each(event, (id) => leases.revokeDevice(id));
-      else if (event.kind === 'owner_transferred') for (const id of previousOwnerDevices(event)) leases.revokeDevice(id);
-    }),
     subscribe((event) => { if (revokes.has(event.kind)) each(event, (id) => events.revokeDevice(id)); }),
     ...(pool ? [subscribe((event) => {
       const { kind } = event;
@@ -183,12 +174,18 @@ function subscribeRevokeFanOut({ store, clients, leases, events, parent, dropKey
 async function startTeamHost(configPath, parent, options = {}) {
   const {
     teamInit = false, teamRecover = false, spawnBridge = null, createListener = createTeamListener,
-    createBackend, acquireProfileImpl, keyTimeoutMs = 10_000, logger = log, randomBytes = crypto.randomBytes,
+    createBackend, acquireProfileImpl, keyTimeoutMs = 10_000, logger: baseLogger = log, randomBytes = crypto.randomBytes,
     createPool = createPoolComposition, createEngineRoutes = defaultEngineRoutes, clock = Date.now,
     createNodeRates = defaultNodeRates, createInvites = createInviteService, networkInterfaces = os.networkInterfaces,
     reachDebounceMs = REACH_DEBOUNCE_MS, inviteMappingWaitMs = INVITE_MAPPING_WAIT_MS, createFolders = createProjectFolders, sweepIntervalMs = TRASH_SWEEP_INTERVAL_MS,
+    standaloneLog = null,
   } = options;
   parent = parent ?? null;
+  const wantsStandaloneLog = standaloneLog === true
+    || (standaloneLog !== false && !parent && baseLogger === log && process.env.JENNY_TEAM_HOST_LOG !== '0');
+  let fileLog = null;
+  let currentLogger = baseLogger;
+  const logger = (level, event, fields) => currentLogger(level, event, fields);
   // This file's own log lines: a logger that throws must not break a start or a stop.
   const say = safeLogger(logger);
 
@@ -271,9 +268,13 @@ async function startTeamHost(configPath, parent, options = {}) {
     if (errors.length > 0) {
       sendError(errors[0]);
       say('ERROR', 'team.stop_failed', { reason: reasonOf(errors[0]) });
+      fileLog?.close();
+      fileLog = null;
       settleStopped.reject(errors[0]);
     } else {
       if (stopRequested) parent?.send({ type: 'stopped' });
+      fileLog?.close();
+      fileLog = null;
       settleStopped.resolve();
     }
     return stopped;
@@ -366,6 +367,10 @@ async function startTeamHost(configPath, parent, options = {}) {
     const config = acquired.config;
     lockedUserData = config.userDataPath;
     if (!config.team) throw failure('team_config_required');
+    if (wantsStandaloneLog && config.logPath) {
+      fileLog = createStandaloneHostLogger({ logsDir: config.logPath, baseLogger, now: clock });
+      currentLogger = fileLog.log;
+    }
     alive();
 
     // 3. The host key: from the parent, or from the mounted secret file.
@@ -401,7 +406,6 @@ async function startTeamHost(configPath, parent, options = {}) {
 
     // 6. The shared composition, in team mode.
     const clients = new ClientRegistry({ capacity: CLIENT_CAPACITY, perDeviceCapacity: CLIENT_CAPACITY_PER_DEVICE });
-    const leases = new ControlLeases();
     // A conversation's project comes from the host's own session index; before the
     // core exists, or for an id or summary without one, it is General (owner only).
     let core = null;
@@ -470,7 +474,10 @@ async function startTeamHost(configPath, parent, options = {}) {
     // Team chat: its own store on this profile; a store that fails to open stops chat, not the host.
     const publish = (type, payload, options) => core?.events.publish(type, payload, options);
     // Row 223 Phase 3: @Jenny in channels, project settings and the milestone pulse (team-collab-host.js); all lazy.
-    const collab = createTeamCollabHost({ config, store, authorize, approvals, chat: () => chat, files: () => files, pool: () => pool, folders: { carried: (id) => folders.carried(id), locate: (id) => folders.locate(id), readListed: (...args) => folders.readListed(...args), writeFile: (...args) => folders.writeFile(...args), removeFile: (...args) => folders.removeFile(...args), stageFile: (bytes) => folders.stageFile(bytes), dropStaged: (staged) => folders.dropStaged(staged), sweepWrites: () => folders.sweepWrites(), serialized: (fn) => projects.serialized(fn) }, publish, logger, clock, backend: () => core?.composition?.backend ?? null, sessionAudience: (id) => sessionScope.audience(id) });
+    // Row 145 E1: commands in Docker (off until the owner turns it on); the collab host and the folders are read lazily.
+    const execution = createExecutionWiring({ config, store, publish, logger, clock, collab: () => collab, locate: (id) => folders.locate(id),
+      projectAudit: (entry) => approvals.append(entry) });
+    const collab = createTeamCollabHost({ execution, config, store, authorize, approvals, chat: () => chat, files: () => files, pool: () => pool, folders: { carried: (id) => folders.carried(id), locate: (id) => folders.locate(id), readListed: (...args) => folders.readListed(...args), writeFile: (...args) => folders.writeFile(...args), removeFile: (...args) => folders.removeFile(...args), stageFile: (bytes) => folders.stageFile(bytes), dropStaged: (staged) => folders.dropStaged(staged), sweepWrites: () => folders.sweepWrites(), serialized: (fn) => projects.serialized(fn) }, publish, logger, clock, backend: () => core?.composition?.backend ?? null, sessionAudience: (id) => sessionScope.audience(id) });
     chat = createTeamChatHost({ profileDir: config.userDataPath, directory: store.directory, logger, jenny: collab.jenny, roleOf: collab.roleOf, authorize,
       maxResponseBytes: config.resourceLimits?.maxResponseBytes, roster: chatRoster(store), audit: chatAudit(store), publish });
     // Shared projects (slice 3-4a): the application project service and the chat store are read
@@ -536,20 +543,19 @@ async function startTeamHost(configPath, parent, options = {}) {
     usageLog.openAtStart(); // a file refused for its content is set aside (E46's rule, slice 3-4b)
     engineRoutes = createEngineRoutes({ pool, usageLog, clock, logger });
     try {
-      core = createHostCore({ config: coreConfig, clients, leases, authorize, guardRequired: true, maxEventClients: EVENT_CLIENT_CAPACITY,
+      core = createHostCore({ config: coreConfig, clients, authorize, guardRequired: true, maxEventClients: EVENT_CLIENT_CAPACITY,
         logger, createBackend, teamCommands, sessionScope, teamApprovals: collab.withReview(rules.withApprovals(approvals)), teamCollab: collab.teamCollab, ...poolInputs });
     } catch (error) { coreHandle = error.hostCore ?? null; throw error; }
     coreHandle = core;
 
     // 7. The revoke fan-out, before anything can connect.
-    unsubscribes.push(...subscribeRevokeFanOut({ store, clients, leases, events: core.events, parent, dropKey, pool,
+    unsubscribes.push(...subscribeRevokeFanOut({ store, clients, events: core.events, parent, dropKey, pool,
       nodes: nodeCommands }));
     // Row 223: a conversation's audience hears where its turn waits for a shared GPU (gpu-wait.js).
     if (pool) unsubscribes.push(createGpuWaitFeed({ scheduler: pool.scheduler, publish, audienceOf: (id) => sessionScope.audience(id) }));
     unsubscribes.push(...approvals.attach({ core, store }), ...files.attach(), ...rules.attach({ core, store }), ...models.attach(),
       ...boards.attach({ core, store }), ...collab.attach(core.composition.backend));
     unsubscribes.push(subscribeProjectChanges({ store, announce, pool: () => pool, logger,
-      revokeLeases: projectLeaseRevoker({ leases, sessionProject }),
       dropViewers: (event) => { try { approvals.dropForProject(event); } finally { boards.dropForProject(event); } },
       dropFiles: files.dropForProject }));
     await chat.start();
@@ -568,7 +574,7 @@ async function startTeamHost(configPath, parent, options = {}) {
     const chatFiles = createChatAttachmentRoutes({ chat: () => chat, logger, diskRoots: diskRootsFor(config), statfs: options.statfs });
     const context = Object.freeze({
       config, bootEpoch: core.bootEpoch, bootSecret, store, directory: store.directory, invites, authorize, sessionScope,
-      clients, leases, events: core.events, router: core.router,
+      clients, events: core.events, router: core.router,
       // The asset and artifact routes answer first, as before; the engine and node routes take only their paths.
       assetRoutes: async (ctx) => await core.assetRoutes(ctx) || await engineRoutes(ctx) || await nodeRoutes(ctx)
         || await files.routes(ctx) || await collab.routes(ctx) || await chatFiles(ctx) || await models.routes(ctx) || await boards.routes(ctx),

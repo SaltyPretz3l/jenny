@@ -93,3 +93,63 @@ test('an offline backend still refuses a send instead of queueing it', async (t)
   assert.equal(harness.state.sendOutboxBySession?.get?.('session-1'), undefined);
   assert.equal(harness.chatInput.value, 'Nobody home');
 });
+
+test('row 233 Q1/Q4: Cloud and Team sends dispatch immediately while local boot model loads; local sends stay in outbox', async (t) => {
+  const { createBackendStartQueue } = require('../renderer/chat/renderer-send-outbox-dispatch');
+  const { isCloudOrTeamModelId } = require('../renderer/shared/model-load-failure');
+
+  assert.equal(isCloudOrTeamModelId('gpt-5.4'), true);
+  assert.equal(isCloudOrTeamModelId('api-provider/openai/gpt-4o'), true);
+  assert.equal(isCloudOrTeamModelId('codex-cli/gpt-5.5'), true);
+  assert.equal(isCloudOrTeamModelId('team/team-1/qwen'), true);
+  assert.equal(isCloudOrTeamModelId('gpt-oss:20b'), false);
+  assert.equal(isCloudOrTeamModelId('Qwen4-35B-A3B'), false);
+  assert.equal(isCloudOrTeamModelId(''), false);
+
+  const state = {
+    currentSessionId: 's-cloud',
+    backend: { phase: 'model_loading', runtime_phase: 'ready', model_state: 'loading' },
+    sessions: [
+      { id: 's-cloud', preferred_model: 'api-provider/openai/gpt-4o' },
+      { id: 's-team', preferred_model: 'team/t1/model-a' },
+      { id: 's-local', preferred_model: 'llama3:8b' },
+      { id: 's-default', preferred_model: '' },
+    ],
+    modelList: { data: [] },
+  };
+  let listener = null;
+  const dispatched = [];
+  const queue = createBackendStartQueue({
+    state,
+    shell: { backend: { onStatus: (fn) => { listener = fn; return () => {}; } } },
+    getDispatch: () => async (sid) => dispatched.push(sid),
+  });
+  t.after(() => queue.dispose());
+
+  // While runtime_phase is ready and local model is loading:
+  assert.equal(queue.isBackendUsable('s-cloud'), true);
+  assert.equal(queue.claim('s-cloud', false), false, 'Cloud send bypasses Row 62 outbox');
+  assert.equal(queue.isBackendUsable('s-team'), true);
+  assert.equal(queue.claim('s-team', false), false, 'Team send bypasses Row 62 outbox');
+  assert.equal(queue.isBackendUsable('s-local'), false);
+  assert.equal(queue.claim('s-local', false), true, 'Different local model stays in Row 62 outbox');
+  assert.equal(queue.isBackendUsable('s-default'), false);
+  assert.equal(queue.claim('s-default', false), true, 'Default local chat stays in Row 62 outbox');
+
+  // Before sidecar runtime is ready, even Cloud parks in outbox:
+  state.backend = { phase: 'starting', runtime_phase: 'starting', model_state: 'loading' };
+  assert.equal(queue.isBackendUsable('s-cloud'), false);
+  assert.equal(queue.claim('s-cloud', false), true);
+
+  // Runtime flips ready while model still loads -> Cloud drains immediately, local stays parked!
+  state.backend = { phase: 'model_loading', runtime_phase: 'ready', model_state: 'loading' };
+  listener(state.backend);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.deepEqual(dispatched, ['s-cloud']);
+
+  // Model settles ready -> local chats drain!
+  state.backend = { phase: 'ready', runtime_phase: 'ready', model_state: 'ready' };
+  listener(state.backend);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.deepEqual(dispatched, ['s-cloud', 's-local', 's-default']);
+});

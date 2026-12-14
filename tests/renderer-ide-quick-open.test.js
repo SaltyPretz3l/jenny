@@ -22,11 +22,7 @@ const FILES = {
   'styles/main.css': '4',
 };
 
-function deferred() {
-  let resolve;
-  const promise = new Promise((done) => { resolve = done; });
-  return { promise, resolve };
-}
+const { deferred } = require('./helpers/deferred');
 
 function pressCtrlP(harness) {
   harness.getDom().ideView.dispatchEvent(new harness.dom.window.KeyboardEvent('keydown', {

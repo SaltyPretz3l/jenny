@@ -87,6 +87,20 @@ test('publication failure diagnostics identify bounded stages without exposing e
   }
 });
 
+test('publication failure diagnostics name a proof rule token and drop anything else', async () => {
+  for (const [rule, expected] of [['effect_refs_mismatch', { rule: 'effect_refs_mismatch' }], ['C:\\private path', {}]]) {
+    const f = fixture();
+    const diagnostics = [];
+    f.dependencies.resourceOperations.validateResourceWait = () => {
+      throw Object.assign(new Error('runtime_resource_progress_unproven'), { rule });
+    };
+    const handle = createRuntimeContinuationOperationHandler({ ...f.dependencies,
+      onPublicationFailure: detail => diagnostics.push(detail) });
+    assert.equal((await handle(f.params)).reason, 'runtime_continuation_publication_failed');
+    assert.deepEqual(diagnostics, [{ stage: 'wait_validation', error_code: 'runtime_resource_progress_unproven', ...expected }]);
+  }
+});
+
 test('diagnostic failure cannot replace the fail-closed checkpoint rejection', async () => {
   const f = fixture();
   f.dependencies.coordinator.publish = () => { throw new Error('runtime_continuation_resource_unproven'); };

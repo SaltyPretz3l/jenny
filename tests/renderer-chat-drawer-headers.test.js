@@ -10,7 +10,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { JSDOM } = require('jsdom');
 
-const model = require('../renderer/shared/workbench-layout-model');
+const model = require('../shared/workbench-layout-model');
 const ops = require('../renderer/shared/workbench-layout-ops');
 const workbenchUtils = require('../renderer/features/renderer-ide-workbench');
 const { createChatWorkbench } = require('../renderer/chat/renderer-chat-workbench');
@@ -161,6 +161,11 @@ test('the panel\'s own Close and Live\'s Wide are not shown in the drawer, and s
   assert.notEqual(rig.display(wide), 'none');
 });
 
+test('Live\'s title in the drawer is not capped by the side panel\'s glyph allowance (gate 2026-12-12: it read "L.")', () => {
+  const { assertDeclares, loadCascade } = require('./helpers/css-cascade');
+  assertDeclares(loadCascade(), '.chat-right-drawer[data-own-header="true"] .artifact-review-panel[data-artifact-review-mode="live"] .artifact-panel-title', { 'max-width': 'none' });
+});
+
 test('every panel row is 36px and leaves the drawer controls their room', () => {
   const rig = setup();
   const panel = rig.q('#artifactReviewPanel');
@@ -294,4 +299,100 @@ test('controls measured while the room is hidden are measured again on the next 
   await new Promise((resolve) => rig.win.requestAnimationFrame(() => resolve()));
   await new Promise((resolve) => rig.win.requestAnimationFrame(() => resolve()));
   assert.equal(size(), '84px', 'the room is back: the panel leaves the controls their room');
+});
+
+// Row 235 W1.4 (Drift Bug #4): every right-rail mode shares prepareRailPreviewSurface
+// so switching modes clears all 6 header/meta fields AND hides surface.jumpButton.
+test('prepareRailPreviewSurface clears every header/meta field and hides jumpButton across all 7 rail modes', (t) => {
+  const dom = new JSDOM('<!doctype html><body><div id="p"></div></body>');
+  t.after(() => dom.window.close());
+  const doc = dom.window.document;
+  const makeEl = (tag = 'div', text = '') => {
+    const el = doc.createElement(tag);
+    if (text) el.textContent = text;
+    return el;
+  };
+  const makeDirtySurface = () => ({
+    detailPanel: makeEl('div'),
+    detailEmpty: makeEl('div'),
+    metaPane: makeEl('div'),
+    saveButton: makeEl('button'),
+    revertButton: makeEl('button'),
+    revealButton: makeEl('button'),
+    openExternalButton: makeEl('button'),
+    deleteButton: makeEl('button'),
+    jumpButton: makeEl('button'),
+    editorShell: makeEl('div'),
+    dirtyBadge: makeEl('span'),
+    detailKicker: makeEl('span', 'stale kicker'),
+    detailTitle: makeEl('span', 'stale title'),
+    detailPath: makeEl('span', 'stale/path.js'),
+    detailStatus: makeEl('span', 'stale status'),
+    detailNote: makeEl('span', 'stale note'),
+    detailMeta: Object.assign(makeEl('div'), { innerHTML: '<span>stale meta</span>' }),
+    provenanceTimeline: Object.assign(makeEl('div'), { innerHTML: '<span>stale prov</span>' }),
+    previewContent: Object.assign(makeEl('div'), { className: 'hidden' }),
+  });
+
+  const surface = makeDirtySurface();
+  surface.detailPanel.classList.add('hidden');
+  const host = rightStackUtils.prepareRailPreviewSurface(surface);
+  assert.equal(host, surface.previewContent);
+  assert.equal(surface.detailPanel.classList.contains('hidden'), false);
+  assert.equal(surface.previewContent.classList.contains('hidden'), false);
+  for (const key of ['detailEmpty', 'metaPane', 'saveButton', 'revertButton', 'revealButton',
+    'openExternalButton', 'deleteButton', 'jumpButton', 'editorShell', 'dirtyBadge']) {
+    assert.equal(surface[key].classList.contains('hidden'), true, `${key} must be hidden`);
+  }
+  for (const key of ['detailKicker', 'detailTitle', 'detailPath', 'detailStatus', 'detailNote']) {
+    assert.equal(surface[key].textContent, '', `${key} must be cleared`);
+  }
+  assert.equal(surface.detailMeta.innerHTML, '');
+  assert.equal(surface.provenanceTimeline.innerHTML, '');
+
+  // Verify none of the 7 right-rail panels keeps a drifting inline prepareSurface implementation.
+  const panelFiles = [
+    'renderer/chat/renderer-browser-use-panel.js',
+    'renderer/chat/renderer-chat-terminal-panel.js',
+    'renderer/chat/renderer-live-run-panel.js',
+    'renderer/features/renderer-background-tasks-panel.js',
+    'renderer/features/renderer-project-notes-rail-render.js',
+    'renderer/features/renderer-subagent-rail.js',
+    'renderer/features/renderer-task-rail-render.js',
+  ];
+  for (const rel of panelFiles) {
+    // source-text: each panel needs its own full factory harness (session, helpers, jennyShell) to observe the header clear; the helper's behaviour is asserted above
+    const src = fs.readFileSync(path.join(__dirname, '..', rel), 'utf8');
+    assert.match(src, /prepareRailPreviewSurface/, `${rel} must delegate to prepareRailPreviewSurface`);
+  }
+});
+
+test('Changes (code_review) pins its header row under the drawer Wide/Maximize/Close controls while inner diff list scrolls', () => {
+  const changesCss = fs.readFileSync(path.join(__dirname, '..', 'styles', 'chat-changes-detail.css'), 'utf8');
+  const contextCss = fs.readFileSync(path.join(__dirname, '..', 'styles', 'context-panel.css'), 'utf8');
+  const artifactCss = fs.readFileSync(path.join(__dirname, '..', 'styles', 'artifact-panel.css'), 'utf8');
+  const html = '<!doctype html><html><head><style>' + RAIL_CSS + '\n' + artifactCss + '\n' + changesCss + '\n' + contextCss + '</style></head><body>'
+    + '<aside class="chat-right-drawer" id="chatRightDrawer" data-own-header="true">'
+    + '<div class="chat-right-drawer-body"><div class="wb-view-host chat-drawer-host" data-wb-view="panel">'
+    + '<aside class="artifact-review-panel artifact-panel-v2 artifact-panel-v3 code-review-mode" id="artifactReviewPanel" data-artifact-review-mode="code_review">'
+    + '<div class="artifact-panel-header"></div>'
+    + '<div class="artifact-review-scroll artifact-panel-v2-scroll">'
+    + '<div class="artifact-review-detail-panel" id="artifactReviewDetailPanel">'
+    + '<div class="changes-detail-page" data-changes-scope="working_tree">'
+    + '<div class="changes-wt"><div class="changes-wt-scope"><div class="changes-scope"></div></div>'
+    + '<div class="changes-wt-scroll"></div></div></div></div></div></aside></div></div>'
+    + '<div class="chat-right-drawer-header"><div class="chat-right-drawer-controls"></div></div>'
+    + '</aside></body></html>';
+  const dom = new JSDOM(html, { pretendToBeVisual: true });
+  const win = dom.window;
+  const doc = win.document;
+  const outerScroll = win.getComputedStyle(doc.querySelector('.artifact-panel-v2-scroll'));
+  const detailPanel = win.getComputedStyle(doc.querySelector('.artifact-review-detail-panel'));
+  const innerScroll = win.getComputedStyle(doc.querySelector('.changes-wt-scroll'));
+  const drawerHeader = win.getComputedStyle(doc.querySelector('.chat-right-drawer-header'));
+  assert.equal(outerScroll.overflow, 'hidden', 'outer artifact scroller must not scroll .changes-scope away from drawer controls');
+  assert.equal(detailPanel.blockSize || detailPanel.height, '100%');
+  assert.equal(detailPanel.gap, '0px');
+  assert.equal(innerScroll.overflowY, 'auto', 'inner .changes-wt-scroll owns vertical scrolling below the header');
+  assert.ok(Number(drawerHeader.zIndex) >= 3, 'drawer controls stay above sticky diff headers and find bar');
 });

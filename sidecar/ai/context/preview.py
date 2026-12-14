@@ -24,11 +24,6 @@ from sidecar.ai.context.preview_breakdown import (
     breakdown_detail_or_none,
     preview_context_rows,
 )
-from sidecar.ai.context.prompt_modes import append_mode_runtime_overlays
-from sidecar.ai.context.runtime_overlays import (
-    _render_model_identity_block,
-    _render_session_environment_block,
-)
 from sidecar.ai.context.token_budget import (
     CharEstimationBackend,
     apply_budget_check,
@@ -44,20 +39,21 @@ from sidecar.ai.feature_flags import (
     FEATURE_TOOL_SEARCH,
     is_feature_flag_enabled,
 )
-from sidecar.ai.routing.system_messages import build_request_system_messages
+from sidecar.ai.routing.system_messages import (
+    build_leading_runtime_overlays,
+    build_request_system_messages,
+    filter_redundant_codebase_blocks,
+)
 from sidecar.ai.routing.turn_prompt import (
     TurnPromptInput,
     build_system_prompt_for_statuses,
     build_turn_context_row_for_statuses,
     count_full_tool_schemas,
+    is_sub_agent_surface,
 )
 from sidecar.runtime.chat_decision_support import (
-    ToolResolutionContext,
     apply_request_tool_trim,
-    build_search_index,
-    compute_deferral_set,
-    normalize_deferral_mode,
-    scan_history_for_undeferrals,
+    resolve_request_tool_contract,
 )
 from sidecar.runtime.chat_models import ChatRequestContext
 
@@ -115,9 +111,13 @@ def preview_context(
     history: list[dict[str, Any]],
     *,
     context_calibration: Any = None,
+    canonical_session_messages: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     config = kernel._config
-    canonical_history = history
+    # The send reads tool_search loads from the canonical rows and falls back to the provider
+    # rows only when there are none (``canonical_session_messages or messages``); the provider
+    # rows carry no tool_result metadata, so a load is invisible in them (row 242).
+    canonical_history = canonical_session_messages or history
     # Row 230: count the stored cold-trim mark like the send does; the preview never moves it.
     history, _mark = apply_request_tool_trim(
         history, request=request, engine=kernel._engine,
@@ -155,51 +155,36 @@ def preview_context(
         if token_scale is not None
         else inner_backend
     )
-    deferral_window = config.context_length or kernel._engine.get_model_context_length() or 0
-    resolution = None
-    if search:
-        base = kernel._assemble_tool_contract(request_context=request, include_deferred_tools=False)
-        descriptors = base.filtered_descriptors
-        deferred = compute_deferral_set(
-            normalize_deferral_mode(config.tool_search_mode),
-            descriptors,
-            frozenset(d.name for d in descriptors if d.availability.defer_eligible is not True),
-            context_window=deferral_window,
-            tool_token_threshold_pct=config.tool_search_auto_threshold_pct,
-        )
-        resolution = ToolResolutionContext(
-            deferred_names=deferred,
-            un_deferred_names=set(scan_history_for_undeferrals(canonical_history)),
-            search_index=build_search_index(deferred, descriptors) if deferred else None,
-        )
-    contract = kernel._assemble_tool_contract(
-        request_context=request, resolution_context=resolution
+    # The send's own helper, so the list shown is the list the request sends (row 242).
+    contract, resolution = resolve_request_tool_contract(
+        kernel, request_context=request, tool_search_enabled=search, history=canonical_history
     )
-    personality_rendered = resolve_personality_rendered(config, request.context_blocks)
+    tool_statuses = contract.status_entries
+    is_sub_agent = is_sub_agent_surface(request)
+    personality_rendered = (
+        False if is_sub_agent else resolve_personality_rendered(config, request.context_blocks)
+    )
+    filtered_context_blocks = filter_redundant_codebase_blocks(
+        request.context_blocks, tool_statuses
+    )
     # Jenny's always-on memories are placed as a send would place them, never admitted.
     blocks, trailing_blocks, always_on = preview_context_rows(
-        kernel, request, include_personality=personality_rendered
+        kernel,
+        request,
+        include_personality=personality_rendered,
+        context_blocks=filtered_context_blocks,
     )
-    overlays: list[str] = []
-    append_mode_runtime_overlays(overlays, request_context=request, config=config)
-    if config.model_identity_overlay_enabled:
-        overlays.append(
-            _render_model_identity_block(provider=config.engine_type, model=config.model)
-        )
-
     tool_payload = list(contract.prompt_schemas)
-    if config.session_environment_overlay_enabled:
-        overlays.append(
-            _render_session_environment_block(
-                config=config,
-                context_builder=kernel._context_builder,
-                tool_schemas=tool_payload,
-                session_id=None,
-                execution_context=request.execution_context,
-            )
-        )
-    context = TurnPromptInput(
-        kernel=kernel,
+    overlays = build_leading_runtime_overlays(
+        kernel,
+        request,
+        tool_payload=tool_payload,
+        request_id=request.request_id,
+        session_id=None,
+        component="ai.context.preview",
+    )
+    context = TurnPromptInput.from_kernel(
+        kernel,
         request_context=request,
         learned_lessons=[],
         prompt_cache_enabled=is_feature_flag_enabled(flags, FEATURE_PROMPT_CACHE),
@@ -207,7 +192,6 @@ def preview_context(
         latest_user_content="",
         trailing_context_blocks=trailing_blocks,
     )
-    tool_statuses = contract.status_entries
     prompt = build_system_prompt_for_statuses(context, tool_statuses)
     messages = build_request_system_messages(
         kernel,
@@ -220,6 +204,7 @@ def preview_context(
         history=(),
         runtime_system_messages=overlays,
         personality_rendered=personality_rendered,
+        is_sub_agent=is_sub_agent,
         turn_context_row=build_turn_context_row_for_statuses(context, tool_statuses),
         execution_context=request.execution_context,
     )

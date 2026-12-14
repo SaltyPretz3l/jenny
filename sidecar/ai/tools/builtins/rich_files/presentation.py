@@ -12,16 +12,13 @@ from sidecar.ai.tools.builtins.rich_files.base import (
     RichFileSource,
     RichInspectResult,
     build_dependency_missing_result,
-    build_unsupported_result,
-    rich_inspect_result_to_tool_result,
-    source_bytes,
-    string_argument,
+    parse_integer_caps,
+    run_rich_inspect,
     validate_rich_file_source,
 )
 from sidecar.ai.tools.builtins.rich_files.ooxml import (
     bounded_excerpt,
     collapse_whitespace,
-    integer_cap,
     iter_local,
     load_defused_element_tree,
     local_attribute,
@@ -42,60 +39,47 @@ MAX_SLIDES = 50
 TEXT_LOCAL_NAMES = {"t"}
 
 
+_PRESENTATION_CAP_SPECS = {"max_slides": (DEFAULT_MAX_SLIDES, MAX_SLIDES)}
+
+
 def presentation_inspect_tool(
     arguments: dict[str, object],
     workspace: WorkspaceGuard,
 ) -> ToolHandlerResult:
-    requested_path = string_argument(arguments, "path", required=True)
-    source = validate_rich_file_source(
-        requested_path=requested_path,
-        workspace=workspace,
-        adapter="presentation",
-        max_bytes=filesystem_content.MAX_MEDIA_FILE_BYTES,
-        supported_suffixes=SUPPORTED_PRESENTATION_EXTENSIONS,
-    )
-    if source.absolute_path.suffix.lower() not in SUPPORTED_PRESENTATION_EXTENSIONS:
-        return rich_inspect_result_to_tool_result(
-            build_unsupported_result(
-                adapter="presentation",
-                source=source,
-                reason="presentation_format_unsupported",
-            )
-        )
+    state: dict[str, Any] = {}
 
-    # read_file's dispatcher forwards only path/pages/cursor: caps stay at their defaults.
-    caps = _inspect_caps(arguments)
-    try:
-        element_tree = load_defused_element_tree()
-    except ModuleNotFoundError:
-        return rich_inspect_result_to_tool_result(
-            build_dependency_missing_result(
+    def prepare(source: RichFileSource) -> RichInspectResult | None:
+        # read_file's dispatcher forwards only path/pages/cursor: caps stay at their defaults.
+        caps = parse_integer_caps(
+            arguments, _PRESENTATION_CAP_SPECS, tool_name="presentation inspect"
+        )
+        try:
+            element_tree = load_defused_element_tree()
+        except ModuleNotFoundError:
+            return build_dependency_missing_result(
                 adapter="presentation",
                 source=source,
                 dependency="defusedxml",
                 install_hint="Install the optional office extra to enable presentation inspection.",
             )
-        )
+        state.update(caps=caps, element_tree=element_tree)
+        return None
 
-    raw_presentation = source_bytes(
-        source,
+    return run_rich_inspect(
+        arguments=arguments,
         workspace=workspace,
+        adapter="presentation",
         max_bytes=filesystem_content.MAX_MEDIA_FILE_BYTES,
-        message="presentation source changed beyond rich-file size limit",
+        supported_suffixes=SUPPORTED_PRESENTATION_EXTENSIONS,
+        prepare=prepare,
+        validate_fn=validate_rich_file_source,
+        inspect_fn=lambda source, raw: _inspect_presentation(
+            source=source,
+            raw_presentation=raw,
+            caps=state["caps"],
+            element_tree=state["element_tree"],
+        ),
     )
-    try:
-        result = _inspect_presentation(
-            source=source, raw_presentation=raw_presentation, caps=caps, element_tree=element_tree
-        )
-    except Exception:  # noqa: BLE001
-        return rich_inspect_result_to_tool_result(
-            build_unsupported_result(
-                adapter="presentation",
-                source=source,
-                reason="presentation_parse_failed",
-            )
-        )
-    return rich_inspect_result_to_tool_result(result)
 
 
 def _inspect_presentation(
@@ -294,15 +278,3 @@ def _presentation_comment_count(
             continue
         total += sum(1 for _ in iter_local(root, "cm"))
     return total
-
-
-def _inspect_caps(arguments: dict[str, object]) -> dict[str, int]:
-    return {
-        "max_slides": integer_cap(
-            arguments,
-            "max_slides",
-            default=DEFAULT_MAX_SLIDES,
-            maximum=MAX_SLIDES,
-            tool_name="presentation inspect",
-        )
-    }

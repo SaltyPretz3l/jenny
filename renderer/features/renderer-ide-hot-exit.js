@@ -72,6 +72,8 @@
       ? d.now
       : (typeof timers.now === 'function' ? () => timers.now() : () => Date.now());
 
+    const doc = (d.windowRef || globalRef.window || {}).document || null;
+    let bound = false;
     let epoch = 0;
     let tickHandle = null;
     let restoreRun = null;
@@ -165,6 +167,9 @@
           if (startEpoch !== epoch) return;
           state[flag] = false;
           log('WARN', `ide.hot_exit_${kind}_failed`, {});
+        })
+        .finally(() => {
+          if (bound && doc?.visibilityState === 'hidden' && !hasPendingBackupWork()) stopTick();
         });
     }
 
@@ -227,6 +232,49 @@
         writes += 1;
         writeBackup(bridge, path, state, alt, scope);
       }
+      if (doc?.visibilityState === 'hidden' && !hasPendingBackupWork()) stopTick();
+    }
+
+    function hasPendingBackupWork() {
+      for (const [path, state] of states) {
+        if (state.writing || state.removing) return true;
+        const open = isOpenTab(path);
+        const loaded = open && editorHost?.hasDocument?.(path) === true;
+        const dirty = loaded && editorHost?.isDirty?.(path) === true;
+        if (state.hasBackup && (!open || (loaded && !dirty))) return true;
+      }
+      if (!editorHost) return false;
+      for (const tab of getIde()?.openTabs || []) {
+        const path = tab?.path;
+        if (!path || tab.kind !== 'file' || /^outside:\/\//.test(path)) continue;
+        if (editorHost.hasDocument?.(path) !== true || editorHost.getDocumentKind?.(path) !== 'file') continue;
+        if (editorHost.isDirty?.(path) !== true || editorHost.isLargeFile?.(path) === true) continue;
+        const alt = editorHost.getAltVersionId?.(path);
+        if (discarded.has(path) && discarded.get(path) === alt) continue;
+        if (states.get(path)?.backedAlt !== alt) return true;
+      }
+      return false;
+    }
+
+    function startTick() {
+      if (tickHandle !== null || !bound || !api()) return;
+      tickHandle = timers.setInterval(tick, TICK_MS);
+    }
+
+    function stopTick() {
+      if (tickHandle === null) return;
+      timers.clearInterval(tickHandle);
+      tickHandle = null;
+    }
+
+    function onVisibilityChange() {
+      if (!bound) return;
+      if (doc?.visibilityState === 'hidden') {
+        if (!hasPendingBackupWork()) stopTick();
+      } else {
+        startTick();
+        tick();
+      }
     }
 
     // "Close without saving" at a window exit (the close orchestrator's onExitDiscard):
@@ -249,8 +297,10 @@
     }
 
     function bind() {
-      if (tickHandle !== null || !api()) return;
-      tickHandle = timers.setInterval(tick, TICK_MS);
+      if (bound || !api()) return;
+      bound = true;
+      doc?.addEventListener?.('visibilitychange', onVisibilityChange);
+      if (doc?.visibilityState !== 'hidden' || hasPendingBackupWork()) startTick();
     }
 
     // A new epoch forgets per-path state and the captured root; late results are dropped.
@@ -263,10 +313,9 @@
     }
 
     function dispose() {
-      if (tickHandle !== null) {
-        timers.clearInterval(tickHandle);
-        tickHandle = null;
-      }
+      bound = false;
+      doc?.removeEventListener?.('visibilitychange', onVisibilityChange);
+      stopTick();
       nextEpoch();
     }
 

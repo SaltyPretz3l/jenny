@@ -275,7 +275,8 @@ def test_run_lowers_its_timeout_to_the_remaining_bootstrap_deadline(
     with bootstrap_subprocess.bootstrap_deadline(time.monotonic() - 5.0):
         bootstrap_subprocess.run(["python", "-c", "pass"], timeout=120)
 
-    assert seen[0] is not None and 15.0 < seen[0] <= 20.0, "120s must drop to the ~20s left"
+    # (t + 20.0) - t can round to 20.00000000000003 when the monotonic clock has not ticked.
+    assert seen[0] is not None and 15.0 < seen[0] <= 20.0 + 1e-6, "120s must drop to the ~20s left"
     assert seen[1] == 5.0, "a constant below the remaining budget is kept"
     assert seen[2] == 120.0, "outside the deadline block the constant stands"
     assert seen[3] == bootstrap_subprocess._MIN_TIMEOUT_SECONDS, (

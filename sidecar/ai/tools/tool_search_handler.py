@@ -44,7 +44,10 @@ def handle_tool_search(
     place so the router can include full schemas in subsequent
     iterations. ``schema_for`` is only called once a query has matched, so
     a caller can defer building the schema map; ``excluded_names`` (tools
-    retired this turn) never match.
+    retired this turn) never match. A companion tool is added only if the index
+    holds it: the index is built from what the request may still expose, while
+    ``schema_for`` ignores request preferences, so a switched-off companion would
+    otherwise be offered and then refused (JB-015).
     """
     query = str(arguments.get("query", "")).strip()
     if not query:
@@ -109,7 +112,11 @@ def handle_tool_search(
             any_unavailable = True
     for name in tuple(discovered_names):
         for companion in DEFERRED_TOOL_COMPANIONS.get(name, ()):
-            if companion in discovered_names or companion in excluded_names:
+            if (
+                companion in discovered_names
+                or companion in excluded_names
+                or companion not in search_index
+            ):
                 continue
             schema = schema_for(companion)
             if schema:

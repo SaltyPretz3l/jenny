@@ -76,8 +76,8 @@ def test_new_methods_are_versioned_and_embed_step_runs_on_its_own_worker() -> No
         assert method in INBOUND_VERSIONED_REQUEST_METHODS
     assert AUXILIARY_FAMILY_BY_METHOD[MEMORY_EMBED_STEP_METHOD] == "memory_index"
     assert DEFAULT_MAX_WORKERS_BY_FAMILY["memory_index"] == 1
-    assert MEMORY_ERASE_METHOD not in AUXILIARY_FAMILY_BY_METHOD
-    assert MEMORY_OPERATIONS_METHOD not in AUXILIARY_FAMILY_BY_METHOD
+    assert AUXILIARY_FAMILY_BY_METHOD[MEMORY_ERASE_METHOD] == "memory_write"
+    assert AUXILIARY_FAMILY_BY_METHOD[MEMORY_OPERATIONS_METHOD] == "memory"
 
 
 def test_erase_hard_deletes_one_row_and_reports_not_found_after(rpc: _Rpc) -> None:

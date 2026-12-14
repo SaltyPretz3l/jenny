@@ -1708,13 +1708,10 @@ def test_content_modes_are_main_and_full() -> None:
     assert CONTENT_MODES == ("main", "full")
 
 
-def test_a_nul_in_the_requested_url_skips_the_cache(main_content_flag: None) -> None:
+def test_a_nul_in_the_requested_url_skips_the_cache() -> None:
     key = web_fetch_cache.mode_cache_key
-    configure_web_tools({"feature_flags": {"fetch_main_content": True}})
     assert key("https://a.example/", "full") == "https://a.example/\x00full"
     assert key("https://a.example/\x00full", "main") == ""  # never the full entry above
-    configure_web_tools({"feature_flags": {"fetch_main_content": False}})
-    assert key("https://a.example/\x00full", "main") == "https://a.example/\x00full"
 
 
 class TestFetchMainContentWiring:
@@ -1786,51 +1783,3 @@ class TestFetchMainContentWiring:
 
         assert again["cache_hit"] is True
         assert again["extraction"] == {"returned": "main", "reason": "stub"}
-
-
-class TestFetchMainContentFlagOff:
-    @pytest.fixture(autouse=True)
-    def _flag_off(self, main_content_flag: None) -> None:
-        configure_web_tools({"feature_flags": {"fetch_main_content": False}})
-
-    def test_an_html_page_is_exactly_todays_output(self) -> None:
-        from sidecar.ai.tools.builtins.web_extract import convert_html_to_markdown
-        from sidecar.ai.tools.sanitization import sanitize_tool_output
-
-        html = _HTML_PAGE.decode()
-
-        data = _fetch_page(content="full")
-
-        assert list(data) == _TODAY_KEYS
-        assert data["content_format"] == "markdown"
-        assert data["content"] == sanitize_tool_output(
-            convert_html_to_markdown(html)[0][: web_module._FETCH_SANITIZE_INPUT_CHARS],
-            max_chars=web_module._FETCH_CACHED_CONTENT_CHARS,
-            tool_name="fetch_url",
-        )
-
-    def test_a_text_page_has_todays_keys(self) -> None:
-        data = _fetch_page(b"plain words", "text/plain")
-
-        assert list(data) == _TODAY_KEYS
-        assert data["content"] == "plain words"
-
-    def test_the_cache_key_is_todays_for_both_modes(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        _stub_conversion(monkeypatch)
-
-        _fetch_page(content="full")
-
-        assert _fetch_cache.get(_PAGE_URL) is not None
-        assert _fetch_page()["cache_hit"] is True
-
-    def test_flipping_the_flag_clears_the_cache(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        _stub_conversion(monkeypatch)
-        _fetch_page()
-        assert _fetch_cache.get(_PAGE_URL) is not None
-
-        # Re-applying the same setting keeps the entry; changing it drops it.
-        configure_web_tools({"feature_flags": {"fetch_main_content": False}})
-        assert _fetch_cache.get(_PAGE_URL) is not None
-        configure_web_tools({"feature_flags": {"fetch_main_content": True}})
-        assert _fetch_cache.get(_PAGE_URL) is None
-        assert _fetch_page()["cache_hit"] is False

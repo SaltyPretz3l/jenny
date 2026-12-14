@@ -176,8 +176,14 @@
       var entry = list[index];
       if (!entry || typeof entry !== 'object') continue;
       var durationMs = Number(entry.durationMs);
+      var kind = String(entry.kind || '').trim().toLowerCase();
+      if (kind === 'video') {
+        // One image per still (8 when the count is missing, at most 16); the soundtrack is never sent.
+        total += (Number.isInteger(entry.stillCount) && entry.stillCount > 0 ? Math.min(entry.stillCount, 16) : 8) * ATTACHMENT_IMAGE_TOKEN_ESTIMATE;
+        continue;
+      }
       // Audio is about 13 tokens per second; a clip with no usable duration keeps the flat estimate.
-      total += String(entry.kind || '').trim().toLowerCase() !== 'audio' ? ATTACHMENT_IMAGE_TOKEN_ESTIMATE
+      total += kind !== 'audio' ? ATTACHMENT_IMAGE_TOKEN_ESTIMATE
         : Number.isFinite(durationMs) && durationMs > 0 ? Math.ceil(durationMs / 1000 * 13)
           : ATTACHMENT_AUDIO_TOKEN_ESTIMATE;
     }

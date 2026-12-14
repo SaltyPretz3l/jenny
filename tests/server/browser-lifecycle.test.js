@@ -14,15 +14,7 @@ function dom() {
   return instance;
 }
 
-function deferred() {
-  let resolve;
-  let reject;
-  const promise = new Promise((promiseResolve, promiseReject) => {
-    resolve = promiseResolve;
-    reject = promiseReject;
-  });
-  return { promise, resolve, reject };
-}
+const { deferred } = require('../helpers/deferred');
 
 function flush() {
   return new Promise((resolve) => setImmediate(resolve));

@@ -1,6 +1,6 @@
 const path = require('node:path');
 const { buildMemoryPolicy } = require('./backend-memory');
-const { browserOffNote, computerOffNote } = require('./browser-off-note');
+const { chatToolOffNotes } = require('./browser-off-note');
 const { visibleChatPredicate } = require('./memory-reflection-eligibility');
 const { GENERAL_PROJECT_ID, normalizeProjectId } = require('../projects/project-schema');
 
@@ -29,6 +29,10 @@ const {
 const { getTrustedExecutionBinding } = require('./session-execution-authority');
 const { isPrimaryChatTurn } = require('./chat-send-optional-fields');
 const { composeProfileOverviewContextBlock } = require('./profile-overview-block');
+const { isSensitiveFilePath } = require('../tools/sensitive-paths');
+const { sensitiveGuardEnabled } = require('../tools/sensitive-write-input');
+
+const SENSITIVE_MENTION_NOTE = 'Not attached: this is a credentials or key file, and Jenny keeps those out of the conversation.';
 
 function isAuthorizedRelativePath(value) {
   const candidate = typeof value === 'string' ? value.trim() : '';
@@ -39,17 +43,23 @@ function isAuthorizedRelativePath(value) {
     && !normalized.includes('\0');
 }
 
-function scopeAutomaticFileContext(activeFileContext, mentionContents, authority) {
+function scopeAutomaticFileContext(activeFileContext, mentionContents, authority, { env = process.env } = {}) {
   const rootId = String(authority?.root_id || '');
   if (!rootId || !authority?.root_path) return { activeFileContext: null, mentionContents: [] };
+  const guard = sensitiveGuardEnabled(env);
   const active = activeFileContext && typeof activeFileContext === 'object'
     && activeFileContext.workspace_id === rootId
     && isAuthorizedRelativePath(activeFileContext.path)
+    && !(guard && isSensitiveFilePath(activeFileContext.path))
     ? activeFileContext
     : null;
+  // A credential file the owner @-mentioned stays listed so the model can say why it is missing.
   const mentions = Array.isArray(mentionContents)
     ? mentionContents.filter((entry) => entry && typeof entry === 'object'
       && entry.workspace_id === rootId && isAuthorizedRelativePath(entry.path))
+      .map((entry) => (guard && isSensitiveFilePath(entry.path)
+        ? { path: entry.path, workspace_id: entry.workspace_id, content: SENSITIVE_MENTION_NOTE }
+        : entry))
     : [];
   return { activeFileContext: active, mentionContents: mentions };
 }
@@ -100,6 +110,7 @@ async function assembleContextForChat(service, options) {
     mentionContents,
     executionAuthority,
     boardId = null,
+    env = process.env,
   } = options;
   const trustedExecution = getTrustedExecutionBinding(executionAuthority);
   if (!trustedExecution || trustedExecution.sessionId !== resolvedSessionId) {
@@ -110,7 +121,8 @@ async function assembleContextForChat(service, options) {
   const scopedAutomaticContext = scopeAutomaticFileContext(
     activeFileContext,
     mentionContents,
-    projectAuthority
+    projectAuthority,
+    { env }
   );
 
   const usesMinimalSystemPrompt =
@@ -136,16 +148,20 @@ async function assembleContextForChat(service, options) {
   const shouldIncludeMemory = memoryPolicy.recall;
   const shouldIncludeGitContext =
     contextPreferences.include_git_context !== false && Boolean(projectRoot);
-  // Codebase grounding ("local RAG-lite") is opt-in: gated behind the
-  // default-ON workspace_codebase_context flag AND the include_codebase_context
-  // context preference AND a configured workspace root. It is independent of the
-  // git-context preference. An image turn asks about the picture, and a thin
-  // chat query ("hello") only matches noise, so neither grounds.
+  // Codebase grounding ("local RAG-lite") is a fallback for turns where
+  // filesystem search is turned off: when a project root is bound and the
+  // session's `files` surface family (mapping to sidecar `filesystem`) is not
+  // disabled (`tool_category_overrides.files === false`), the model has
+  // `grep_search`/`read_file` directly so heuristic scanning only adds disk
+  // I/O and prompt noise. Sidecar also drops redundant codebase blocks
+  // authoritatively whenever `grep_search` is callable this turn.
   const codebaseQuery = recallQuery || prompt || '';
+  const filesystemFamilyDisabled = sessionSummary?.tool_category_overrides?.files === false;
   const shouldIncludeCodebaseContext =
     service.featureFlags?.workspace_codebase_context === true
     && contextPreferences.include_codebase_context !== false
     && Boolean(projectRoot)
+    && filesystemFamilyDisabled
     && hasImageAttachments !== true
     && isGroundableChatQuery(codebaseQuery);
   // Implicit active-file context + @-mentions (Tier-3): gated behind the
@@ -215,6 +231,7 @@ async function assembleContextForChat(service, options) {
       shouldIncludeCodebaseContext
         ? getCodebaseContext(projectRoot, codebaseQuery, {
           excludePaths: codebaseExcludePaths,
+          env,
         }).catch(() => null)
         : Promise.resolve(null)
     ),
@@ -395,6 +412,16 @@ async function assembleContextForChat(service, options) {
     appendContextBlock('personality', personalityKept.content);
     promptContributions.personality_block = summarizeTextBlock(personalityKept.content);
   }
+  // Session-level Browser/Computer off-notes ride their own leading block (`chat_tool_notes`)
+  // instead of trailing `workspace_presentation`: they stay in the leading system run so they
+  // never reappear between turns as a fresh `## Turn Context` row (sess_1797024830763_010d1a2300ab).
+  const toolOffNotes = chatToolOffNotes(service, resolvedSessionId, {
+    planMode: sessionSummary?.plan_mode === true,
+  });
+  if (toolOffNotes) {
+    appendContextBlock('chat_tool_notes', toolOffNotes);
+    promptContributions.chat_tool_notes_block = summarizeTextBlock(toolOffNotes);
+  }
   const gitKept = keptBlocks.get('git');
   if (gitKept) {
     appendContextBlock('git', gitKept.content);
@@ -427,9 +454,7 @@ async function assembleContextForChat(service, options) {
   // assembly point.
   // Row 94 P3: app_view outcomes ride the same block, so the protocol's block vocabulary stays closed.
   const presentationNote = [service.workspacePresentationService?.consumeOutcomeNote?.(resolvedSessionId),
-    service.appView?.consumeOutcomeNote?.(resolvedSessionId),
-    browserOffNote(service, resolvedSessionId, { planMode: sessionSummary?.plan_mode === true }),
-    computerOffNote(service, resolvedSessionId, { planMode: sessionSummary?.plan_mode === true })].filter(Boolean).join('\n\n');
+    service.appView?.consumeOutcomeNote?.(resolvedSessionId)].filter(Boolean).join('\n\n');
   if (presentationNote) {
     appendContextBlock('workspace_presentation', presentationNote);
     promptContributions.workspace_presentation_block = summarizeTextBlock(presentationNote);

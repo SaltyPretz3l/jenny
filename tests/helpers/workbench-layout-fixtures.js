@@ -2,7 +2,7 @@
 
 const assert = require('node:assert/strict');
 
-const model = require('../../renderer/shared/workbench-layout-model');
+const model = require('../../shared/workbench-layout-model');
 
 const { VIEW_CATALOG, SIZE_MAX, MAX_EDITOR_GROUPS, findView, findStack } = model;
 

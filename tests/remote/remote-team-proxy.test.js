@@ -104,6 +104,14 @@ test('every allowed operation reaches exactly its Desktop methods with exactly t
   assert.equal(ALLOWED_TEAM_METHODS.size, 17);
 });
 
+test('every call the proxy makes names Remote Control as the holder, never Desktop (JB-004)', async () => {
+  const { service, run } = setup();
+  await run('team.project.conversation.snapshot', { team_id: TEAM, session_id: SESSION });
+  await run('team.list', {});
+  assert.ok(service.holders.length >= 2);
+  assert.deepEqual([...new Set(service.holders)], ['remote']);
+});
+
 test('the proxy only ever calls a method in ALLOWED_TEAM_METHODS, and never an admin or attachment one', async () => {
   const t = setup();
   const seen = new Set();

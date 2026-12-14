@@ -9,6 +9,8 @@ const { MCP_ERROR_CODES } = require('../services/backend/error-codes');
 const { registerAuxiliaryIpcHandlers } = require('../services/auxiliary-ipc-handlers');
 const { cleanupTrackedResources } = require('./helpers/resource-cleanup');
 const { userData, writeConfig, approvedServer } = require('./helpers/mcp-discovery-fixtures');
+// Stands in for main's native question about a stdio command (JB-001): the user says yes.
+const yes = async () => true;
 
 test.afterEach(cleanupTrackedResources);
 
@@ -37,7 +39,7 @@ function harness(rows = [approved()], response = { ok: true, text: 'Rendered', c
       if (response instanceof Error) throw response;
       return response;
     } } };
-  const service = new McpDiscoveryService({ userDataPath: directory, backendService,
+  const service = new McpDiscoveryService({ confirmStdio: yes, userDataPath: directory, backendService,
     log: (...entry) => logs.push(entry) });
   return { service, backendService, requests, logs };
 }
@@ -46,7 +48,7 @@ test('Test and approve persist bounded prompt metadata and expose it only after 
   const inspection = { ok: true, tools_digest: 'a'.repeat(64), prompts: PROMPTS,
     prompts_digest: PROMPTS_DIGEST, prompt_count: 1, malformed_prompt_count: 0 };
   const { service, requests } = harness([{ ...CONFIG, enabled: false, trust: pendingTrust(CONFIG) }], inspection);
-  assert.equal(await service.testServer({ name: 'docs', confirmed: true }), inspection);
+  assert.equal(await service.testServer({ name: 'docs' }), inspection);
   assert.deepEqual(service.lastInspections.get('docs'), { configurationDigest: configurationDigest(CONFIG),
     toolsDigest: inspection.tools_digest, promptsDigest: PROMPTS_DIGEST, prompts: PROMPTS });
   assert.deepEqual(service.getState().servers.find((row) => row.name === 'docs').prompts, []);
@@ -79,7 +81,7 @@ test('malformed inspection metadata is discarded without changing the returned i
   ]) {
     const inspection = { ok: true, tools_digest: 'a'.repeat(64), prompts, prompts_digest: digest };
     const { service, requests } = harness([approved()], inspection);
-    assert.equal(await service.testServer({ name: 'docs', confirmed: true }), inspection);
+    assert.equal(await service.testServer({ name: 'docs' }), inspection);
     // Re-testing an approved row with stored prompts still keeps them off the wire.
     assert.equal('prompts' in requests[0][1].server, false);
     const recorded = service.lastInspections.get('docs');

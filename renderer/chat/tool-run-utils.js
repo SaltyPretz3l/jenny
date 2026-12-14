@@ -35,6 +35,7 @@
       delete_file: 'edit',
       Bash: 'run',
       python_execute: 'run',
+      dataset_inspect: 'data', dataset_query: 'data', // row 238
       run_temp_script: 'run',
       web_search: 'web',
       fetch_url: 'fetch',
@@ -166,6 +167,7 @@
         case 'web': return jtn('chat.toolRun.web', count, null, 'searched the web', 'searched the web {count} times');
         case 'fetch': return jtn('chat.toolRun.fetch', count, null, 'fetched a page', 'fetched {count} pages');
         case 'git': return jtn('chat.toolRun.git', count, null, 'checked Git', 'checked Git {count} times');
+        case 'data': return jtn('chat.toolRun.data', count, null, 'looked at data once', 'looked at data {count} times');
         case 'checklist': return jtn('chat.toolRun.checklist', count, null, 'updated the checklist', 'updated the checklist {count} times');
         case 'browser': return jtn('browserUse.row.run', count, null, 'took a browser step', 'took {count} browser steps');
         default: return jtn('chat.toolRun.used', count, { tool: toolLabel }, 'used {tool}', 'used {tool} {count} times');
@@ -276,20 +278,21 @@
         .join(' ');
     }
 
-    // Lines changed, after the sentence and outside it so a narrow row never cuts them; absent when unknown or +0 −0.
+    // Lines changed and folded thought count sit outside the sentence so a narrow row never cuts them.
     function buildToolRunLinesMarkup(lines, esc) {
       if (!lines || typeof lines !== 'object' || !(lines.additions + lines.deletions > 0)) return '';
       return `<span class="tool-run-lines"><span class="tool-run-lines-add">+${esc(lines.additions)}</span> <span class="tool-run-lines-del">\u2212${esc(lines.deletions)}</span></span>`;
     }
+    const buildToolRunThoughtsMarkup = (count, esc) => (count > 0
+      ? `<span class="tool-run-thoughts">${esc(jtn('chat.toolRun.thoughts', count, { count }, '· {count} thought', '· {count} thoughts'))}</span>` : '');
 
-    // Under the heading the heading and a run line share one shape: the sentence (the whole sentence is its
-    // tooltip), lines changed, failed, steps that did not run, then the time and the chevron. No dot.
     function buildLedgerToggleMarkup(model, metaMarkup, esc) {
       return [
         `<span class="tool-run-summary" title="${esc(model.sentence)}">${esc(model.sentence)}</span>`,
         buildToolRunLinesMarkup(model.lines, esc),
         buildToolRunFailedMarkup(model, esc),
         buildToolRunNotRunMarkup(model.notRun, esc),
+        buildToolRunThoughtsMarkup(model.thoughtCount, esc),
         `<span class="tool-call-status-cluster">${metaMarkup}<span class="tool-call-disclosure" aria-hidden="true"></span></span>`,
       ].filter(Boolean).join(' ');
     }
@@ -358,14 +361,9 @@
     // patch lane share these reducers.
 
     /**
-     * What a closed heading keeps in view. members, in list order: [{ kind:
-     * 'step' | 'note' | 'run', pinned, text, inRun, reasoning, streaming }].
-     * Pinned rows (open card, own content, opened, text) always. A turn with no
-     * text is its heading alone; with text, run lines, lone steps and a run's
-     * rows (while it is open) are in view, running and finished alike, and
-     * thinking never is. options.drawn false (no step has ended, so the
-     * heading is not drawn): only pins, and the first finished thought when
-     * the turn opened with thinking, stands in for the heading's place.
+     * What a closed heading keeps in view. Pinned rows always; with no text everything folds under the heading
+     * (except the first finished opening thought when options.drawn is false); with text, run lines, lone steps,
+     * standalone finished thoughts, and a run's rows (while it is open) stay in view.
      */
     function workLedgerTail(members, options) {
       const list = Array.isArray(members) ? members : [];
@@ -381,7 +379,7 @@
       }
       if (!list.some((member) => member && member.text)) return tail;
       list.forEach((member, index) => {
-        if (member) tail[index] ||= member.kind !== 'note' || Boolean(member.inRun);
+        if (member) tail[index] ||= member.kind !== 'note' || Boolean(member.inRun) || Boolean(member.reasoning && !member.streaming);
       });
       return tail;
     }
@@ -418,7 +416,7 @@
       const waiting = live && list.some((member) => TOOL_RUN_BREAK_STATUSES.has(toolRunStatus(member.status)));
       const state = live ? (waiting ? 'waiting' : 'live') : (ctx.failed === true ? 'failed' : 'ok');
       // The heading is drawn once a step has ended; a settled turn always draws it.
-      return { ...summary, state, drawn: summary.drawn || !live, startedAtMs: Number(ctx.startedAtMs) || 0 };
+      return { ...summary, state, drawn: summary.drawn || !live, startedAtMs: Number(ctx.startedAtMs) || 0, thoughtCount: Number(ctx.thoughtCount) || 0 };
     }
 
     function workLedgerToggleTitle(expanded) {
@@ -531,8 +529,9 @@
       const members = memberIndexes.map((index) => ({ ...descriptors[index], kind: descriptors[index].kind === 'step' ? 'step' : 'note' }));
       const live = renderOptions.turnLive === true;
       const startedAtMs = live ? ledgerStartedAtMs(entries, memberIndexes, descriptors, messageById, normalizeId) : 0;
+      const thoughtCount = members.some((member) => member.text) ? 0 : members.filter((member) => member.reasoning && !member.streaming).length;
       const model = summarizeWorkLedger(members.filter((member) => member.kind === 'step').map((member) => member.member), {
-        live, startedAtMs, failed: !live && isLedgerTurnFailed(entries, descriptors[lastStep].status, lastStep, normalizeId),
+        live, startedAtMs, thoughtCount, failed: !live && isLedgerTurnFailed(entries, descriptors[lastStep].status, lastStep, normalizeId),
       });
       const key = host.buildToolRowKey({ sessionId: renderOptions.sessionId, turnId, rowId: 'work_ledger' });
       const override = getExpansion(key);

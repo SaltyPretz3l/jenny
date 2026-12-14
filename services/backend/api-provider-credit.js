@@ -16,7 +16,7 @@ const OUT_OF_CREDIT_CODE = CLOUD_ERROR_CODES.CREDIT_LOW;
 
 const round2 = (value) => Math.round(value * 100) / 100;
 const round6 = (value) => Math.round(value * 1e6) / 1e6;
-const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+const { isRecord: isObject } = require('../value-utils');
 const isoOrNull = (value) => (
   typeof value === 'string' && value.length <= 40 && Number.isFinite(Date.parse(value)) ? value : null
 );

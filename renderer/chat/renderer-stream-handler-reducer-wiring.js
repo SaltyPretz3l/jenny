@@ -36,9 +36,7 @@
       applyTurnStreamEvent,
       reconcileTurnRows,
       turnTreeProjectorUtils,
-      turnRowProjectorUtils,
       streamRehydrateUtils,
-      isCanonicalRendererProjectionEnabled,
       // DC1 flicker cure: per-session resolver for the deterministic-row_id
       // opt-in. Absent/false (the default) => reconcile + its hydrated
       // projection are byte-identical.
@@ -269,7 +267,7 @@
       if (!normalizedSessionId
         || !normalizedTurnId
         || typeof turnTreeProjectorUtils?.projectTurnTree !== 'function'
-        || typeof turnRowProjectorUtils?.projectTurnRows !== 'function') {
+        || typeof streamRehydrateUtils?.projectPersistedEventsWithReducer !== 'function') {
         return null;
       }
       const sessionLiveState = getSessionLiveTurnState(normalizedSessionId);
@@ -343,12 +341,51 @@
       // Live reconciliation stays non-destructive (no row_id changes) and
       // the view-model is stored on the reconciled entry for downstream
       // consumers that want canonical semantics without re-walking events.
-      let hydratedRows;
+      let hydratedRows = [];
       let hydratedViewModel = null;
-      const useCanonicalReducerProjection = typeof isCanonicalRendererProjectionEnabled === 'function'
-        && isCanonicalRendererProjectionEnabled(normalizedSessionId) === true
-        && typeof streamRehydrateUtils?.projectPersistedEventsWithReducer === 'function';
-      if (useCanonicalReducerProjection) {
+      const canProjectTurn = typeof streamRehydrateUtils?.projectTurn === 'function';
+      const canProjectEvents = typeof streamRehydrateUtils?.projectPersistedEventsWithReducer === 'function';
+      if (canProjectTurn) {
+        const messageByIdForTurn = new Map();
+        const toolMessageIdsByCallIdForTurn = new Map();
+        for (const message of Array.isArray(messages) ? messages : []) {
+          if (!message) continue;
+          const id = normalizeId(message.id);
+          if (!id) continue;
+          if (!messageByIdForTurn.has(id)) messageByIdForTurn.set(id, message);
+          const kind = normalizeId(message.kind);
+          let callId = '';
+          if (kind === 'tool_use') callId = normalizeId(message.tool_call && message.tool_call.call_id);
+          else if (kind === 'tool_result') callId = normalizeId(message.tool_result && message.tool_result.call_id);
+          if (!callId) continue;
+          const ids = toolMessageIdsByCallIdForTurn.get(callId) || [];
+          if (!ids.includes(id)) ids.push(id);
+          toolMessageIdsByCallIdForTurn.set(callId, ids);
+        }
+        const projection = streamRehydrateUtils.projectTurn(hydratedTurn, {
+          sessionId: normalizedSessionId,
+          messageById: messageByIdForTurn,
+          toolMessageIdsByCallId: toolMessageIdsByCallIdForTurn,
+          deterministicRowId,
+          assignRenderMessageIds: false,
+          sealPendingApprovals: true,
+        });
+        if (projection && Array.isArray(projection.rows) && projection.rows.length > 0) {
+          hydratedRows = projection.rows;
+          hydratedViewModel = projection.viewModel || null;
+          safeRecordRolloutSignal(normalizedSessionId, 'canonical_projection_applied', {
+            turnId: normalizedTurnId.slice(0, 30),
+            rowCount: hydratedRows.length,
+          });
+        } else if (projection && Array.isArray(projection.rows)) {
+          hydratedRows = projection.rows;
+          hydratedViewModel = projection.viewModel || null;
+          safeRecordRolloutSignal(normalizedSessionId, 'canonical_projection_fallback', {
+            turnId: normalizedTurnId.slice(0, 30),
+            eventCount: Array.isArray(hydratedTurn.events) ? hydratedTurn.events.length : 0,
+          });
+        }
+      } else if (canProjectEvents) {
         const projection = streamRehydrateUtils.projectPersistedEventsWithReducer(
           Array.isArray(hydratedTurn.events) ? hydratedTurn.events : [],
           { sessionId: normalizedSessionId, turnId: normalizedTurnId, deterministicRowId }
@@ -361,49 +398,11 @@
             rowCount: hydratedRows.length,
           });
         } else {
-          // Named deliberately. The flag can be ON and this path still fall back to
-          // the projector -- when the replay resolves no turn, projection is null
-          // and the next branch quietly takes over. Wave 1 spent an entire owner
-          // telemetry pass on exactly that shape of anonymous fallback, and naming
-          // it is what turned "the fix works" into "the fix works 22% of the time".
           safeRecordRolloutSignal(normalizedSessionId, 'canonical_projection_fallback', {
             turnId: normalizedTurnId.slice(0, 30),
             eventCount: Array.isArray(hydratedTurn.events) ? hydratedTurn.events.length : 0,
           });
         }
-      }
-      if (!Array.isArray(hydratedRows) && typeof turnRowProjectorUtils.projectTurn === 'function') {
-        const messageByIdForTurn = new Map();
-        for (const message of Array.isArray(messages) ? messages : []) {
-          const id = normalizeId(message && message.id);
-          if (id && !messageByIdForTurn.has(id)) messageByIdForTurn.set(id, message);
-        }
-        const toolMessageIdsByCallIdForTurn = new Map();
-        for (const message of Array.isArray(messages) ? messages : []) {
-          if (!message) continue;
-          const id = normalizeId(message.id);
-          if (!id) continue;
-          const kind = normalizeId(message.kind);
-          let callId = '';
-          if (kind === 'tool_use') callId = normalizeId(message.tool_call && message.tool_call.call_id);
-          else if (kind === 'tool_result') callId = normalizeId(message.tool_result && message.tool_result.call_id);
-          if (!callId) continue;
-          const ids = toolMessageIdsByCallIdForTurn.get(callId) || [];
-          if (!ids.includes(id)) ids.push(id);
-          toolMessageIdsByCallIdForTurn.set(callId, ids);
-        }
-        const projection = turnRowProjectorUtils.projectTurn(hydratedTurn, {
-          messageById: messageByIdForTurn,
-          toolMessageIdsByCallId: toolMessageIdsByCallIdForTurn,
-          deterministicRowId,
-        });
-        hydratedRows = Array.isArray(projection && projection.rows) ? projection.rows : [];
-        hydratedViewModel = projection && projection.viewModel ? projection.viewModel : null;
-      } else if (!Array.isArray(hydratedRows)) {
-        hydratedRows = turnRowProjectorUtils.projectTurnRows(
-          Array.isArray(hydratedTurn.events) ? hydratedTurn.events : [],
-          { deterministicRowId }
-        );
       }
       const reconciliation = reconcileTurnRows(
         Array.isArray(provisionalTurn.rows) ? provisionalTurn.rows : [],

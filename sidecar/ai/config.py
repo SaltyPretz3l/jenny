@@ -158,6 +158,7 @@ _LIMIT_FIELDS: dict[str, Callable[[Any], Any]] = {
         _as_bounded_int, default=300, min_value=30, max_value=3600
     ),
     "ollama_allow_auto_pull": partial(_as_bool, default=False),
+    "defer_engine_probe": partial(_as_bool, default=False),
     "tools_execution_timeout_seconds": partial(
         _as_bounded_float, default=120.0, min_value=5.0, max_value=600.0
     ),
@@ -248,6 +249,15 @@ _LIMIT_FIELDS: dict[str, Callable[[Any], Any]] = {
     ),
     "tools_python_runtime_max_memory_mb": partial(
         _as_bounded_int, default=512, min_value=64, max_value=4096
+    ),
+    "tools_dataset_timeout_seconds": partial(
+        _as_bounded_int, default=120, min_value=5, max_value=600
+    ),
+    "tools_dataset_max_memory_mb": partial(
+        _as_bounded_int, default=2048, min_value=512, max_value=16384
+    ),
+    "tools_dataset_max_spill_gb": partial(
+        _as_bounded_int, default=8, min_value=1, max_value=64
     ),
     "tools_git_timeout_seconds": partial(
         _as_bounded_float, default=20.0, min_value=1.0, max_value=120.0

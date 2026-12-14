@@ -97,8 +97,8 @@ test('the live message carries the unsaved words and reasoning, or is null', () 
 
 const adapter = require('../renderer/team/renderer-team-turn-adapter');
 const { normalizeChatMessages } = require('../renderer/chat/chat-message-utils');
-const { projectTurnTree } = require('../renderer/chat/renderer-turn-tree-projector');
-const { projectTurnRows } = require('../renderer/chat/renderer-turn-row-projector');
+const { projectTurnTree } = require('../shared/renderer-turn-tree-projector');
+const { projectTurnRows } = require('../renderer/chat/renderer-stream-rehydrate');
 
 const TURN = 'turn-1';
 const savedTurn = () => [
@@ -258,4 +258,24 @@ test('planOf: invisible and directional characters are removed, newlines in note
   const out = adapter.planOf({ id: 'p', kind: 'plan_document', plan_document: { title: 'a' + bidi + 'b' + zero, notes: 'line one\nline two' + bidi, steps: ['x' + zero + 'y'], state: 'bogus' } });
   assert.deepEqual([out.plan.title, out.plan.notes, out.plan.steps, out.plan.state], ['ab', 'line one\nline two', ['xy'], 'pending']);
   assert.equal(adapter.planOf({ id: 'p', kind: 'plan_document', plan_document: { transition: 'approved', state: 'pending' } }).plan.state, 'approved', 'the transition wins, as the local document reads it');
+});
+
+test('row 145 C8: a run_command result keeps a closed set of its metadata and no other tool keeps any', () => {
+  const metadata = { exit_code: 2, timed_out: true, workspace: 'synced', changed_files: 3, skipped_protected: ['.env', 'secrets/key.pem'],
+    stdout: 'x', path: 'C:/x', diff: { path: 'a' }, host_path: 'D:/p', exit_code_text: 'two' };
+  const result = (tool, extra = {}) => toLocalMessages([{ id: 'r', role: 'tool', kind: 'tool_result', turn_id: 'x', tool_result: { call_id: 'c1', tool_name: tool, output_text: 'o', metadata, ...extra } }])[0].tool_result;
+  assert.deepEqual(result('run_command').metadata, { exit_code: 2, timed_out: true, workspace: 'synced', changed_files: 3, skipped_protected: ['.env', 'secrets/key.pem'] });
+  assert.equal(Object.hasOwn(result('read_file'), 'metadata'), false, 'another tool keeps none');
+  assert.equal(Object.hasOwn(result('write_file'), 'metadata'), false);
+});
+
+test('row 145 C8: each key of the run_command set is checked, and a value of the wrong kind is dropped', () => {
+  const keep = (metadata) => toLocalMessages([{ id: 'r', role: 'tool', kind: 'tool_result', tool_result: { call_id: 'c1', tool_name: 'run_command', output_text: 'o', metadata } }])[0].tool_result.metadata || {};
+  assert.deepEqual(keep({ exit_code: '2', timed_out: 'yes', workspace: 'elsewhere', changed_files: -1 }), {}, 'a string code, a string flag, an unknown workspace, a negative count');
+  assert.deepEqual(keep({ exit_code: 1.5, changed_files: 1.5 }), {}, 'integers only');
+  assert.deepEqual(keep({ workspace: 'disposable_copy', changed_files: 0, exit_code: 0, timed_out: false }), { workspace: 'disposable_copy', changed_files: 0, exit_code: 0, timed_out: false });
+  const many = Array.from({ length: 40 }, (_v, i) => 'p' + i);
+  assert.equal(keep({ skipped_protected: many }).skipped_protected.length, 32, 'at most 32 paths');
+  assert.deepEqual(keep({ skipped_protected: ['a', 7, null, 'b'.repeat(300), 'c'] }).skipped_protected, ['a', 'c'], 'strings of at most 200 characters');
+  assert.deepEqual(keep({ skipped_protected: 'a' }), {});
 });

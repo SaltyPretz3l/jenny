@@ -7,7 +7,7 @@ const test = require('node:test');
 const { ROOT, waitFor, createBackend } = require('../helpers/session-runtime-stdio-fixture');
 const { APPLICATION_TURN_SCHEDULED_CHECK } = require('../../services/backend/application-turns');
 const { RETENTION_MS } = require('../../services/session-runtime/terminal-retention-contract');
-const { projectTurn } = require('../../renderer/chat/renderer-turn-row-projector');
+const { projectTurn } = require('../../renderer/chat/renderer-stream-rehydrate');
 
 // Row 186 W0: the end-to-end scenario the parked-approval program builds against. A scheduled check asks
 // for read_file; nobody answers; the card parks; the app restarts; a later Approve runs the call once.

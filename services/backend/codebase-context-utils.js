@@ -26,6 +26,8 @@
 
 const fs = require('fs');
 const path = require('path');
+const { isSensitiveFilePath } = require('../tools/sensitive-paths');
+const { sensitiveGuardEnabled } = require('../tools/sensitive-write-input');
 
 const fsp = fs.promises;
 
@@ -57,8 +59,23 @@ const SKIP_DIRS = new Set([
   'dist', 'build', 'out', 'coverage', 'artifacts', 'tmp',
   '.next', '.nuxt', '.cache', '.parcel-cache', '.turbo',
   'vendor', 'venv', '.venv', 'env', '__pycache__', '.pytest_cache',
+  '.mypy_cache', '.ruff_cache', 'htmlcov',
   '.idea', '.vscode-test', 'node-gyp', '.gradle', 'target',
 ]);
+
+function shouldSkipDir(dirName, parentDir) {
+  if (SKIP_DIRS.has(dirName) || dirName.startsWith('.')) {
+    return true;
+  }
+  const lower = dirName.toLowerCase();
+  if (lower.endsWith('.egg-info') || lower.endsWith('.dist-info')) {
+    return true;
+  }
+  if (lower === 'archive' && path.basename(parentDir).toLowerCase() === 'docs') {
+    return true;
+  }
+  return false;
+}
 
 // Only scan source-ish text files; everything else is skipped before reading.
 // Deliberately omits `.env`: extname() already drops the dotfile forms
@@ -191,7 +208,7 @@ async function collectCandidateFiles(root, deadline) {
         continue; // never follow symlinks (loop / escape safety)
       }
       if (entry.isDirectory()) {
-        if (SKIP_DIRS.has(entry.name) || entry.name.startsWith('.')) {
+        if (shouldSkipDir(entry.name, dir)) {
           continue;
         }
         subDirs.push(path.join(dir, entry.name));
@@ -390,6 +407,7 @@ async function getCodebaseContext(workspaceRoot, query, options = {}) {
   // Cross-source dedupe: paths already carried by another context block (e.g. the
   // active-file slice) are excluded so the same file is never grounded twice.
   const excludeSet = buildExcludeSet(options.excludePaths);
+  const skipSensitive = sensitiveGuardEnabled(options.env);
   const startedAt = Date.now();
   const deadline = startedAt + timeBudgetMs;
 
@@ -441,6 +459,10 @@ async function getCodebaseContext(workspaceRoot, query, options = {}) {
       break;
     }
     const relPath = toPosixRelative(workspaceRoot, absPath);
+    // Checked here, not in the walk, so a listing cached before the flag changed is held to it too.
+    if (skipSensitive && isSensitiveFilePath(relPath)) {
+      continue;
+    }
     if (excludeSet.has(relPath)) {
       // Already supplied by a higher-priority context block — never re-emit it,
       // and don't let it count toward the read budget or truncation note.

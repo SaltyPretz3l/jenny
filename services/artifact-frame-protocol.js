@@ -31,7 +31,7 @@ const { randomUUID } = require('node:crypto');
 
 // Single source of the strict frame CSP (renderer module is plain UMD JS with
 // no DOM access at require time, so the main process can share the constant).
-const { HTML_ARTIFACT_FRAME_CSP } = require('../renderer/features/renderer-html-artifact-frame-utils');
+const { HTML_ARTIFACT_FRAME_CSP } = require('../shared/html-artifact-csp');
 
 const ARTIFACT_FRAME_SCHEME = 'jenny-artifact';
 const ARTIFACT_FRAME_PRIVILEGED_SCHEME = Object.freeze({

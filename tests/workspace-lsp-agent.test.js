@@ -537,3 +537,14 @@ test('what a server said is forgotten when it stops, and the kept list is bounde
   for (let index = 0; index < 300; index += 1) publish(fileOf(`gen/f${index}.c`), 1, []);
   assert.equal((await agent.fileErrors(ROOT, 'a.c', { budgetMs: 40 })).status, 'not_checked');
 });
+
+test('an unavailable language server logs file_errors at DEBUG (a ready answer keeps INFO, above)', async (t) => {
+  const plain = setup(t, { files: { 'notes.txt': '' } });
+  assert.equal((await plain.agent.fileErrors(ROOT, 'notes.txt')).status, 'unavailable');
+  const stopped = setup(t, { files: { 'a.c': '' } });
+  stopped.state.status = { state: 'off', reason: 'not_found' };
+  assert.equal((await stopped.agent.fileErrors(ROOT, 'a.c')).status, 'unavailable');
+  for (const { logs } of [plain, stopped]) {
+    assert.deepEqual(logs.at(-1), { level: 'DEBUG', event: 'workspace_lsp_agent.file_errors', fields: { status: 'unavailable', errors: 0 } });
+  }
+});

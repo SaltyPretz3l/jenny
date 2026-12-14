@@ -6,7 +6,11 @@ from typing import Any
 
 from sidecar.ai.tools.preconditions import PRECONDITION_PROBES, PRECONDITION_SEVERITIES
 from sidecar.ai.tools.tool_actions import valid_tool_action_name
-from sidecar.ai.tools.tool_families import KNOWN_TOOL_FAMILIES
+from sidecar.ai.tools.tool_families import (
+    KNOWN_TOOL_FAMILIES,
+    load_raw_tool_manifest_payload,  # noqa: F401
+    tool_manifest_path,  # noqa: F401
+)
 
 MANAGED_SIDECAR_SURFACE = "managed_sidecar"
 BUILTIN_MCP_SURFACE = "builtin_mcp"

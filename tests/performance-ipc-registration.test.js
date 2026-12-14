@@ -84,12 +84,14 @@ function fakeWiring(overrides = {}) {
     updatePerformanceTelemetry: (patch) => { Object.assign(state.performanceTelemetry, patch); shell.emit('changed', {}, { reason: 'performance_telemetry_updated' }); },
   });
   let ninfer = { state: 'stopped', pid: 0 };
+  let llama = { state: 'stopped', pid: 0 };
   const samples = [];
   const collector = { sample: async (identity) => { samples.push(identity); return { state: 'unavailable', reason: 'test' }; }, dispose() { collector.disposed = true; } };
   const bridge = [];
   const lookups = [];
   const service = createPerformanceWiring({
     backendService: backend, shellConfigService: shell, getNinferManager: () => ({ getStatus: () => ({ ...ninfer }) }),
+    getLlamaServerManager: () => ({ getStatus: () => ({ ...llama }) }),
     sendBridgeEvent: (channel, payload) => bridge.push([channel, payload]), platform: 'win32',
     createCollector: () => collector,
     getProcessStartTime: async (pid) => { lookups.push(pid); return `ticks-${pid}`; },
@@ -98,6 +100,7 @@ function fakeWiring(overrides = {}) {
   return {
     backend, shell, service, bridge, samples, lookups, collector,
     setNinfer: (next) => { ninfer = next; service.refreshRuntime(); },
+    setLlama: (next) => { llama = next; service.refreshRuntime(); },
   };
 }
 const tick = () => new Promise((resolve) => setImmediate(resolve));
@@ -198,5 +201,80 @@ test('a replaced config invalidates open settings views', () => {
   const f = fakeWiring();
   f.shell.emit('changed', {}, { reason: 'state_replaced' });
   assert.ok(f.bridge.some(([channel, payload]) => channel === 'performance.onChanged' && payload.scope === 'settings'));
+  f.service.dispose();
+});
+
+test('row 187 W2: a ready managed llama-server is the sampled runtime when NInfer is not ready, and NInfer wins', async () => {
+  const f = fakeWiring();
+  await f.service.updateSettings({ schema_version: 1, show_counter: true });
+  f.setLlama({ state: 'ready', pid: 41 });
+  await tick(); await tick();
+  assert.deepEqual(f.samples.at(-1), { pid: 41, createdAt: 'ticks-41' });
+  f.setNinfer({ state: 'ready', pid: 77 });
+  await tick(); await tick();
+  assert.deepEqual(f.samples.at(-1), { pid: 77, createdAt: 'ticks-77' }, 'NInfer ready: its process is the runtime');
+  f.setNinfer({ state: 'stopped', pid: 0 });
+  f.setLlama({ state: 'stopped', pid: 0 });
+  await tick();
+  const before = f.samples.length;
+  await tick();
+  assert.equal(f.samples.length, before, 'nothing ready: nothing sampled');
+  f.service.dispose();
+});
+
+test('row 187 W2: with the counter off a ready llama-server is not sampled; turning the counter on starts it', async () => {
+  const f = fakeWiring();
+  f.setLlama({ state: 'ready', pid: 41 });
+  await tick(); await tick();
+  assert.deepEqual(f.lookups, [], 'counter off (warnings on by default): no identity, no sampler, no lookup');
+  assert.deepEqual(f.samples, []);
+  await f.service.updateSettings({ schema_version: 1, show_counter: true });
+  await tick(); await tick();
+  assert.deepEqual(f.lookups, [41], 'the counter change re-reads the runtime');
+  assert.deepEqual(f.samples.at(-1), { pid: 41, createdAt: 'ticks-41' });
+  await f.service.updateSettings({ schema_version: 1, show_counter: false });
+  await tick();
+  const before = f.samples.length;
+  await tick(); await tick();
+  assert.equal(f.samples.length, before, 'counter off again: the llama-server identity is dropped');
+  f.service.dispose();
+});
+
+test('row 187 W2: the calibrated warnings stay NInfer\'s: a llama-server runtime reaches the tracker as none', async () => {
+  const seen = [];
+  const recording = { accept: (_sample, context) => { seen.push(context.runtimeIdentity); return {}; }, snapshot: () => ({}), dismiss: () => ({ ok: false }) };
+  const collector = { sample: async () => ({ state: 'fresh' }), dispose() {} };
+  const f = fakeWiring({ createCollector: () => collector, createTracker: () => recording });
+  await f.service.updateSettings({ schema_version: 1, show_counter: true });
+  f.setLlama({ state: 'ready', pid: 41 });
+  await tick(); await tick(); await tick();
+  assert.ok(seen.length > 0, 'the llama-server identity was sampled');
+  assert.ok(seen.every((identity) => identity === null), 'the tracker never saw the llama-server runtime');
+  seen.length = 0;
+  f.setNinfer({ state: 'ready', pid: 77 });
+  await tick(); await tick(); await tick();
+  assert.deepEqual(seen.at(-1), { pid: 77, createdAt: 'ticks-77' }, 'NInfer keeps its warnings');
+  f.service.dispose();
+});
+
+test('row 187 W2: active generation also follows a live stream on the managed llama-server', async () => {
+  const f = fakeWiring();
+  await f.service.updateSettings({ schema_version: 1, show_counter: true });
+  f.setLlama({ state: 'ready', pid: 41 });
+  await tick(); await tick();
+  f.backend.activeStreams.set('stream_1', {});
+  f.backend.emit('chat-stream', { type: 'started', sessionId: 'sess_1', streamId: 'stream_1' });
+  assert.equal(f.service.getSnapshot({ schema_version: 1, session_id: 'sess_1' }).gpu.cadence_ms, 2000);
+  f.service.dispose();
+});
+
+test('row 187 W2: the snapshot lists the ready llama-server model in model_memory_split while the counter is on', async () => {
+  const f = fakeWiring();
+  await f.service.updateSettings({ schema_version: 1, show_counter: true });
+  // A model path that is not GGUF needs no file read: the entry says not_gguf.
+  f.setLlama({ state: 'ready', pid: 41, alias: 'test-model', modelPath: 'D:\\models\\model.bin', servedContextSize: 4096, memoryLayout: null });
+  await tick(); await tick();
+  const [entry] = f.service.getSnapshot({ schema_version: 1, session_id: 'sess_1' }).model_memory_split;
+  assert.deepEqual([entry.model_name, entry.engine, entry.pid, entry.available, entry.reason], ['test-model', 'llama-server', 41, false, 'not_gguf']);
   f.service.dispose();
 });

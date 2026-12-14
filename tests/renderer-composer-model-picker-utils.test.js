@@ -442,3 +442,34 @@ test('a saved team id in the local default slot is no default: a Default chat re
     modelList: { data: [{ id: 'team/team_alpha1/qwen3:8b', engine_type: 'openai-compatible', team_id: 'team_alpha1' }] } };
   assert.deepEqual(utils.resolveDefaultChatModel(state), { model: 'ornith15:9b-q6-256k', engineType: 'ollama' });
 });
+
+test('unloaded Default chat resolves configured managed boot target or local fallback before model load', () => {
+  const qwen = { id: 'Qwen4-35B-A3B-UD-Q4_K_XL', engine_type: 'openai-compatible', managed: 'llama-server' };
+  const fromManaged = {
+    status: { model: '', engine: 'openai-compatible' },
+    offline: {},
+    localEngines: {
+      openaiCompatible: {
+        managed: {
+          enabled: true,
+          lastUsedTag: 'qwen4-35b-a3b-ud-q4-k-xl',
+          perModel: { 'qwen4-35b-a3b-ud-q4-k-xl': { engine: 'llama-server', tag: 'Qwen4-35B-A3B-UD-Q4_K_XL' } },
+        },
+      },
+    },
+    modelList: { data: [qwen] },
+  };
+  assert.deepEqual(utils.resolveDefaultChatModel(fromManaged), {
+    model: 'Qwen4-35B-A3B-UD-Q4_K_XL',
+    engineType: 'openai-compatible',
+  });
+  const fromFallback = {
+    status: { model: '', engine: 'ollama' },
+    offline: {},
+    modelList: { data: [qwen], default_local_fallback: 'qwen4-35b-a3b-ud-q4_k_xl' },
+  };
+  assert.deepEqual(utils.resolveDefaultChatModel(fromFallback), {
+    model: 'qwen4-35b-a3b-ud-q4_k_xl',
+    engineType: 'openai-compatible',
+  });
+});

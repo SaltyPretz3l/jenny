@@ -1,14 +1,15 @@
 'use strict';
 
 /* services/chat-workspace-instruction-files.js - the instruction files Jenny
- * reads from a chat's folder (row 206, C36): `agentj.md` and the three
- * `BOOTSTRAP` files. The Instructions dialog shows their text and may rewrite
- * `agentj.md` (D18 B); nothing else is written.
+ * reads from a chat's folder (row 206, C36): `agentj.md`, the three `BOOTSTRAP`
+ * files and `AGENTS.md` (the fallback Jenny reads, under the agentj.md cap, when
+ * the folder has no agentj.md). The Instructions dialog shows their text and may
+ * rewrite `agentj.md` (D18 B); nothing else is written.
  *
  * The caller names a file by a closed word, never by a path, and passes the
  * session's bound root. A read returns at most what the sidecar reads
- * (`sidecar/ai/context/builder_shared.py`: 8192 bytes of `agentj.md`, 24 KiB of
- * each `BOOTSTRAP` file) and follows the sidecar reader's path rules
+ * (`sidecar/ai/context/builder_shared.py`: 8192 bytes of `agentj.md` and of
+ * `AGENTS.md`, 24 KiB of each `BOOTSTRAP` file) and follows the sidecar reader's path rules
  * (`sidecar/ai/context/context_io.py`), because Node cannot refuse a link at
  * open on Windows:
  *   - the root is taken by its real path (as the sidecar resolves it), and no
@@ -40,6 +41,8 @@ const INSTRUCTION_FILES = Object.freeze({
   bootstrap_identity: Object.freeze({ segments: Object.freeze(['BOOTSTRAP', 'IDENTITY.md']), name: 'BOOTSTRAP/IDENTITY.md', maxBytes: MAX_BOOTSTRAP_FILE_BYTES }),
   bootstrap_soul: Object.freeze({ segments: Object.freeze(['BOOTSTRAP', 'SOUL.md']), name: 'BOOTSTRAP/SOUL.md', maxBytes: MAX_BOOTSTRAP_FILE_BYTES }),
   bootstrap_user: Object.freeze({ segments: Object.freeze(['BOOTSTRAP', 'USER.md']), name: 'BOOTSTRAP/USER.md', maxBytes: MAX_BOOTSTRAP_FILE_BYTES }),
+  // Read-only: the fallback Jenny reads when the folder has no agentj.md, under the same cap.
+  agents_md: Object.freeze({ segments: Object.freeze(['AGENTS.md']), name: 'AGENTS.md', maxBytes: MAX_AGENTJ_BYTES }),
 });
 const INSTRUCTION_FILE_WORDS = Object.freeze(Object.keys(INSTRUCTION_FILES));
 // The one file the dialog may write (D18 B).

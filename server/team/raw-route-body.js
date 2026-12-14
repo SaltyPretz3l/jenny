@@ -9,8 +9,31 @@
 // connection and loses the answer) and answers at its end, or answers at once and closes without reading it.
 
 const { sendHostFailure } = require('../http-server');
+const { downloadDisposition } = require('../download-headers');
 
 const LENGTH = /^(0|[1-9][0-9]{0,15})$/u;
+
+function parseDeclaredLength(headers, maxBytes) {
+  const text = headers?.['content-length'];
+  if (typeof text !== 'string' || !LENGTH.test(text) || Number(text) === 0) {
+    return { ok: false, reason: 'invalid' };
+  }
+  const declared = Number(text);
+  if (declared > maxBytes) return { ok: false, reason: 'too_large' };
+  return { ok: true, declared };
+}
+
+function sendRawDownload(response, { bytes, contentType, filename }) {
+  response.writeHead(200, {
+    'Content-Type': contentType,
+    'Content-Length': bytes.length,
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+    'Content-Disposition': downloadDisposition(filename),
+  });
+  response.end(bytes);
+  return true;
+}
 
 function authorized(ctx) {
   return typeof ctx.authorized === 'function' ? ctx.authorized() === true : ctx.authorized === true;
@@ -86,4 +109,13 @@ function createInFlight(limit) {
   };
 }
 
-module.exports = { LENGTH, authorized, bodyRule, createInFlight, createRefuser, readExactly };
+module.exports = {
+  LENGTH,
+  authorized,
+  bodyRule,
+  createInFlight,
+  createRefuser,
+  parseDeclaredLength,
+  readExactly,
+  sendRawDownload,
+};

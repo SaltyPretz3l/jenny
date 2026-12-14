@@ -5,12 +5,41 @@
   }
   root.rendererSettingsChrome = factory();
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
-  const settingsOverlays = (typeof globalThis !== 'undefined' && globalThis.rendererSettingsOverlays)
-    || (typeof require === 'function' ? require('./renderer-settings-overlays') : null)
-    || {};
   const settingsComposerMeasure = (typeof globalThis !== 'undefined' && globalThis.rendererSettingsComposerMeasure)
     || (typeof require === 'function' ? require('./renderer-settings-composer-measure') : null)
     || {};
+
+  function positionPopover(button, popover, windowRef) {
+    if (!button || !popover || !windowRef || typeof button.getBoundingClientRect !== 'function') {
+      return;
+    }
+    const buttonRect = button.getBoundingClientRect();
+    const popoverRect = popover.getBoundingClientRect();
+    const viewportWidth = Number(windowRef.innerWidth || 0) || 0;
+    const top = Math.max(buttonRect.top - popoverRect.height - 10, 16);
+    const left = Math.min(
+      Math.max(buttonRect.left, 16),
+      Math.max(viewportWidth - popoverRect.width - 16, 16)
+    );
+    popover.style.top = `${top}px`;
+    popover.style.left = `${left}px`;
+  }
+
+  function createComposerPopoverRenderer(deps) {
+    const state = deps?.state || {};
+    const windowRef = deps?.windowRef || (typeof globalThis !== 'undefined' ? globalThis : {});
+    const { composerAttachMenu, composerAttachShortcut } = deps?.dom || {};
+    function renderComposerPopover() {
+      const open = Boolean(state.ui?.composerPopoverOpen);
+      if (!composerAttachMenu || !composerAttachShortcut) return;
+      composerAttachMenu.classList.toggle('hidden', !open);
+      composerAttachShortcut.setAttribute('aria-expanded', open ? 'true' : 'false');
+      if (!open) return;
+      positionPopover(composerAttachShortcut, composerAttachMenu, windowRef);
+    }
+    function dispose() {}
+    return { renderComposerPopover, dispose };
+  }
 
   function createSettingsRenderer(deps) {
     const { state, composerLayoutRuntime } = deps;
@@ -26,18 +55,14 @@
       normalizeChatZoomPercent = function fallbackNormalizeChatZoomPercent(value) { return Number(value) || 100; },
       resolveComposerModelSelectWidth, updateComposerSafeOffset,
     } = deps.callbacks;
-    const overlayRenderer = settingsOverlays.createSettingsOverlayRenderer?.({
+    const overlayRenderer = createComposerPopoverRenderer({
       state,
+      windowRef,
       dom: {
         composerAttachMenu,
         composerAttachShortcut,
       },
-      callbacks: {
-        getChatZoomOptions,
-        normalizeChatZoomPercent,
-        buildSelectOptionMarkup,
-      },
-    }) || {};
+    });
     const composerMeasure = settingsComposerMeasure.createComposerMeasure?.({
       state, composerLayoutRuntime, chatInput,
       resolveComposerModelSelectWidth, updateComposerSafeOffset,
@@ -173,5 +198,5 @@
     };
   }
 
-  return { createSettingsRenderer };
+  return { createSettingsRenderer, createComposerPopoverRenderer };
 });

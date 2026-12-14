@@ -23,7 +23,7 @@ const ENTRY_MAX_BYTES = 2048;
 const INDEX_FILE_BYTES = 1024 * 1024;
 const ENTRIES_MAX = Math.floor((INDEX_FILE_BYTES - 64) / ENTRY_MAX_BYTES);
 
-const isPlainObject = (v) => v !== null && typeof v === 'object' && Object.getPrototypeOf(v) === Object.prototype;
+const { isPlainObject } = require('../../../services/value-utils');
 const isRev = (v) => Number.isSafeInteger(v) && v >= 0;
 // The model's single-line rule: no control character or line separator, and not empty.
 const isName = (v) => model.isLine(v, NAME_MAX, false);

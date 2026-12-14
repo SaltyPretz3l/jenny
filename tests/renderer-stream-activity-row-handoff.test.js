@@ -8,8 +8,6 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const { JSDOM } = require('jsdom');
 
 const { createStreamActivityRow, RETIRE_FALLBACK_MS } = require('../renderer/chat/renderer-stream-activity-row');
@@ -138,8 +136,37 @@ test('without the option the row is removed synchronously, as before', (t) => {
   assert.equal(node.isConnected, false);
 });
 
-test('the live stream handler opts in to the hand-off', () => {
-  const source = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'chat', 'renderer-stream-handler.js'), 'utf8');
-  const wiring = source.slice(source.indexOf('createStreamActivityRow({'));
-  assert.match(wiring.slice(0, 600), /retireOnTimelineWrite: true/);
+test('the live stream handler opts in to the hand-off', (t) => {
+  // The handler resolves its collaborators from globalThis.rendererStreamHandlerDeps at load.
+  // Load a private copy of it (and of the harness that builds it) with a recording
+  // createStreamActivityRow, then read the options the handler gave the row.
+  const handlerPath = require.resolve('../renderer/chat/renderer-stream-handler');
+  const harnessPath = require.resolve('./helpers/renderer-stream-handler-harness');
+  const realDeps = require('../renderer/chat/renderer-stream-handler-deps');
+  const received = [];
+  const previousDeps = globalThis.rendererStreamHandlerDeps;
+  const cached = [handlerPath, harnessPath].map((file) => [file, require.cache[file]]);
+  for (const [file] of cached) delete require.cache[file];
+  globalThis.rendererStreamHandlerDeps = {
+    ...realDeps,
+    createStreamActivityRow(options) {
+      received.push(options);
+      return realDeps.createStreamActivityRow(options);
+    },
+  };
+  let harness;
+  try {
+    harness = require(harnessPath).createHarness();
+  } finally {
+    if (previousDeps === undefined) delete globalThis.rendererStreamHandlerDeps;
+    else globalThis.rendererStreamHandlerDeps = previousDeps;
+    for (const [file, entry] of cached) {
+      delete require.cache[file];
+      if (entry) require.cache[file] = entry;
+    }
+  }
+  t.after(() => harness.restore());
+
+  assert.equal(received.length, 1, 'the stream handler builds one activity row');
+  assert.equal(received[0].retireOnTimelineWrite, true);
 });

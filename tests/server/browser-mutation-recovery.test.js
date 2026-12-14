@@ -59,12 +59,7 @@ function close(app, instance) {
 
 function flush() { return new Promise((resolve) => setImmediate(resolve)); }
 
-function deferred() {
-  let resolve;
-  let reject;
-  const promise = new Promise((onResolve, onReject) => { resolve = onResolve; reject = onReject; });
-  return { promise, resolve, reject };
-}
+const { deferred } = require('../helpers/deferred');
 
 async function waitFor(predicate, attempts = 30) {
   for (let attempt = 0; attempt < attempts; attempt += 1) {

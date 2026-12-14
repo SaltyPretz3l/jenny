@@ -514,3 +514,86 @@ test('the source fingerprint moves with the Team key, so an arriving or leaving 
   assert.notEqual(sourceFingerprint(state, { ...base, team: { key: 'a' } }), sourceFingerprint(state, { ...base, team: { key: 'b' } }));
   assert.equal(sourceFingerprint(state, { ...base, team: null }), sourceFingerprint(state, { ...base, team: { key: '' } }));
 });
+
+// ---- the session half of the fingerprint is cached by a sessions-store revision (row 236 W2.3) ----
+
+const FINGERPRINT_EXTRAS = { collapsed: false, stuckSends: [], questionCards: [], team: null, verdicts: [new Set(), new Set()] };
+
+function countedSummary(id, title) {
+  const reads = { title: 0 };
+  const summary = { id, pending_question_batch: null };
+  Object.defineProperty(summary, 'title', { enumerable: true, get() { reads.title += 1; return title; } });
+  return { summary, reads };
+}
+
+test('sourceFingerprint reads each summary once per sessions revision, not once per frame', () => {
+  const a = countedSummary('a', 'Alpha');
+  const b = countedSummary('b', 'Beta');
+  const state = { sessions: [a.summary, b.summary], sessionsRevision: 1, pendingToolApprovals: new Map(), currentSessionId: 'a', ui: { activeView: 'chat' } };
+  const first = sourceFingerprint(state, FINGERPRINT_EXTRAS);
+  for (let frame = 0; frame < 50; frame += 1) sourceFingerprint(state, FINGERPRINT_EXTRAS);
+  assert.equal(a.reads.title + b.reads.title, 2, 'the summaries were walked once for fifty frames');
+  assert.equal(sourceFingerprint(state, FINGERPRINT_EXTRAS), first);
+
+  // The other halves still move per frame: the conversation on screen is not cached.
+  assert.notEqual(sourceFingerprint({ ...state, currentSessionId: 'b' }, FINGERPRINT_EXTRAS), first);
+
+  // A revision bump, an array replacement and a length change each re-walk and show the new title.
+  state.sessions[0] = { id: 'a', title: 'Renamed', pending_question_batch: null };
+  state.sessionsRevision += 1;
+  const bumped = sourceFingerprint(state, FINGERPRINT_EXTRAS);
+  assert.notEqual(bumped, first);
+  state.sessions = [{ id: 'a', title: 'Replaced', pending_question_batch: null }, { id: 'b', title: 'Beta', pending_question_batch: null }];
+  const replaced = sourceFingerprint(state, FINGERPRINT_EXTRAS);
+  assert.notEqual(replaced, bumped);
+  state.sessions.push({ id: 'c', title: 'Gamma', pending_question_batch: null });
+  assert.notEqual(sourceFingerprint(state, FINGERPRINT_EXTRAS), replaced);
+});
+
+// A writer that changes a summary without bumping state.sessionsRevision would leave the cached
+// fingerprint stale: this drives each writer the fingerprint depends on and asserts the bump.
+test('every session-summary writer bumps the sessions revision', async () => {
+  const { createSessionManager } = require('../renderer/shell/renderer-session-utils');
+  const { createSessionLifecycleController } = require('../renderer/shell/renderer-session-lifecycle-utils');
+  const state = {
+    sessions: [{ id: 'one', title: 'One' }, { id: 'two', title: 'Two' }],
+    messagesBySession: new Map(), sessionMessageAccessOrder: new Map(), interactiveDraftsBySession: new Map(),
+    queuedSendBySession: new Map(), sendOutboxBySession: new Map(), pendingToolApprovals: new Map(),
+    ui: { composerV2: { draftsBySession: new Map(), lifecycleBySession: new Map(), modeListeners: new Map() } },
+    currentSessionId: 'one', sendPreflight: null, auth: { authenticated: true },
+  };
+  const manager = createSessionManager({
+    state,
+    constants: { INTERACTIVE_SEQUENCE_IDLE: 'idle', MAX_INTERACTIVE_ROUNDS: 4, MAX_INTERACTIVE_QUESTIONS: 4 },
+    callbacks: {
+      normalizeChatMessage: (message) => message, normalizeChatMessages: (messages) => messages,
+      isInteractiveOtherTrigger: () => false, getActiveSession: () => null, patchSessionSummary() {},
+      rekeySessionArtifacts() {}, clearProjectionContextCacheForSession() {},
+      rekeyProjectionContextCache: (_source, target) => target, appendClientLog() {}, notifySessionMessagesReplaced() {},
+    },
+  });
+  let revision = state.sessionsRevision || 0;
+  const bumped = (writer) => {
+    writer();
+    assert.ok((state.sessionsRevision || 0) > revision, `${writer.name || 'writer'} bumps the sessions revision`);
+    revision = state.sessionsRevision;
+  };
+  bumped(function upsertExisting() { manager.upsertSessionSummary({ id: 'one', title: 'Renamed' }); });
+  bumped(function upsertPrepend() { manager.upsertSessionSummary({ id: 'three', title: 'Three' }); });
+  bumped(function upsertAppend() { manager.upsertSessionSummary({ id: 'four', title: 'Four' }, { prepend: false }); });
+  bumped(function rekeyToNewId() { manager.rekeySessionState('four', 'four-real'); });
+  bumped(function rekeyOntoExisting() { manager.rekeySessionState('three', 'two'); });
+  bumped(function removeSession() { manager.removeSessionState('two'); });
+
+  const lifecycle = createSessionLifecycleController({
+    state,
+    sessionCacheController: { async evictColdSessionCaches() {} },
+    thinkingController: { resumeAutoScroll() {} },
+    jennyShell: { sessions: { async list() { return { data: [{ id: 'listed', title: 'Listed' }] }; } } },
+    callbacks: {},
+  });
+  const before = state.sessionsRevision;
+  await lifecycle.refreshSessionSummaries('listed');
+  assert.ok(state.sessionsRevision > before, 'the list refresh bumps the sessions revision');
+  assert.deepEqual(state.sessions.map((session) => session.id), ['listed']);
+});

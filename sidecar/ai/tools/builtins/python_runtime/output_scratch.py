@@ -14,7 +14,7 @@ import re
 from collections.abc import Callable
 from pathlib import Path
 
-from sidecar.ai.tools.error_paths import PathKeeper, error_path_keeper
+from sidecar.ai.tools.error_paths import PathKeeper, combine_keepers, error_path_keeper
 
 SCRATCH_PLACEHOLDER = "<scratch>"
 _SEPARATORS = r"[\\/]+"
@@ -46,7 +46,7 @@ def _root_pattern(root_text: str) -> str:
 def scratch_keeper(base: PathKeeper, scratch_root: Path) -> PathKeeper:
     """``base`` plus the scratch root, so its paths survive until they are rewritten."""
     scratch_keep = error_path_keeper(arguments=None, workspace_root=scratch_root)
-    return lambda path: base(path) or scratch_keep(path)
+    return combine_keepers(base, scratch_keep)
 
 
 def scratch_renderer(

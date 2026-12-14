@@ -7,6 +7,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { JSDOM } = require('jsdom');
 
 const { createShellRuntimeController } = require('../renderer/shell/renderer-shell-runtime-utils');
 
@@ -55,6 +56,7 @@ test('project link hooks pass through to the chat path controller and stay absen
 });
 
 test('the composition builds the project link hooks once and hands them to the shell runtime', () => {
+  // source-text: createControllerComposition is a monolith that needs the whole app ctx to run; no existing harness drives it
   const composition = fs.readFileSync(path.join(__dirname, '..', 'renderer/app/renderer-app-controller-composition.js'), 'utf8');
   assert.match(composition, /createProjectLinkHooks\?\.\(/);
   assert.match(composition, /openProjectFileInIde: projectLinkHooks\.openProjectFileInIde/);
@@ -62,6 +64,7 @@ test('the composition builds the project link hooks once and hands them to the s
 });
 
 test('the reveal handler is threaded through every composition hop', () => {
+  // source-text: the hops are the destructuring lists of the service registry, app.js and two compositions; running them needs the whole app boot
   const read = (file) => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
   const registry = read('renderer/shell/renderer-shell-service-registry.js');
   assert.match(registry, /revealIdePathSafe = openIdeAfterLoad\('revealInExplorer'\)/);
@@ -73,8 +76,9 @@ test('the reveal handler is threaded through every composition hop', () => {
 });
 
 test('index.html loads the shared path rules before the chat path controller', () => {
-  const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
-  const shared = html.indexOf('renderer/shared/workspace-path-resolve.js');
-  const controller = html.indexOf('renderer/chat/renderer-chat-path-open.js');
-  assert.ok(shared > 0 && controller > shared);
+  const { document } = new JSDOM(fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8')).window;
+  const scripts = [...document.querySelectorAll('script[src]')].map((script) => script.getAttribute('src'));
+  const shared = scripts.indexOf('renderer/shared/workspace-path-resolve.js');
+  const controller = scripts.indexOf('renderer/chat/renderer-chat-path-open.js');
+  assert.ok(shared >= 0 && controller > shared);
 });

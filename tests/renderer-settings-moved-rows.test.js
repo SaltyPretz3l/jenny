@@ -249,7 +249,8 @@ test('Data & privacy holds the conversation transfer, About and setup moved out,
   assert.deepEqual(headings, ['Your data', 'Backup and restore', 'Copy a conversation', 'Remove Jenny']);
   assert.equal(card(doc, 'models').querySelector('#conversationTransferHost'), null);
   for (const id of ['localProfileSettingsMount', 'accountSummary']) assert.ok(card(doc, 'general').contains(doc.getElementById(id)), id);
-  for (const id of ['setupSettingsSummary', 'setupSettingsActions', 'setupProgressContainer']) assert.ok(card(doc, 'readiness').contains(doc.getElementById(id)), id);
+  for (const id of ['setupSettingsSummary', 'setupSettingsActions']) assert.ok(card(doc, 'readiness').contains(doc.getElementById(id)), id);
+  assert.equal(doc.getElementById('setupProgressContainer'), null, 'the old setup-progress card is retired');
   await openSection(window, 'general');
   assert.ok(doc.getElementById('localProfileDisplayName'), 'the profile name field renders in General');
   assert.match(doc.getElementById('accountSummary').textContent, /Stored on this device as/);

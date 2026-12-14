@@ -580,9 +580,9 @@
       const panelApi = () => panel?.__jennyChatPanel;
       const inventory = () => doc?.defaultView?.inventory || globalThis.inventory;
       // Settings navigation is shell chrome, so it stays open while composer preferences are locked.
-      const openSettings = (section) => {
+      const openSettings = (section, extraOptions) => {
         inventory()?.popover?.close(panel);
-        openSettingsSection?.(section, { source: 'composer_chat_panel' });
+        openSettingsSection?.(section, { source: 'composer_chat_panel', ...(extraOptions || {}) });
       };
       if (panel) {
         registerListener(panel, 'keydown', (event) => {
@@ -613,6 +613,7 @@
         const fix = event.target.closest('[data-tool-fix]');
         if (fix) {
           if (fix.dataset.toolFix === 'settings') openSettings('tools');
+          if (fix.dataset.toolFix === 'knowledge') openSettings('tools', { focusId: 'knowledgeFoldersGroup' });
           // Row 63: the project pill sits on the composer bar, outside this panel.
           if (fix.dataset.toolFix === 'project') doc.getElementById('composerProjectPillSlot')?.querySelector('button')?.click();
           return;

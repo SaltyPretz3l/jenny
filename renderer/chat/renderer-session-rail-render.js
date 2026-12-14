@@ -22,7 +22,7 @@
      bodyHtml(section)               the rows of the disclosure body (the Changes row for the flat section) */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('../shared/string-utils'), require('../inventory/action-button'), require('../inventory/segmented-control'), require('./renderer-context-preview'));
+    module.exports = factory(require('../../shared/string-utils'), require('../inventory/action-button'), require('../inventory/segmented-control'), require('./renderer-context-preview'));
     return;
   }
   root.rendererSessionRailRender = factory(root.stringUtils, root.inventoryActionButton, root.inventorySegmentedControl, root.rendererContextPreview);
@@ -58,6 +58,18 @@
   });
   const CHEVRON = '<svg class="session-rail-chevron" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="m4 6 4 4 4-4"></path></svg>';
   const CHEVRON_END = '<svg class="session-rail-chevron session-rail-chevron--end" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="m4 6 4 4 4-4"></path></svg>';
+
+  /* ── Jenny's checklist (spec 2026-12-14) ──
+     Four 16px state glyphs (todo: hollow circle; now: circle with a filled core that breathes while the chat
+     streams; paused: circle with quiet pause bars; done: checked circle) and the 12px header completion check.
+     The glyph class carries the state so the stylesheet can key colours and the breathe animation on it. */
+  const CHECKLIST_GLYPH = Object.freeze({
+    todo: glyph('<circle cx="8" cy="8" r="5"></circle>').replace('class="session-rail-icon-glyph"', 'class="session-rail-icon-glyph checklist-glyph--todo"'),
+    now: glyph('<circle cx="8" cy="8" r="5"></circle><circle class="checklist-glyph-core" cx="8" cy="8" r="2"></circle>').replace('class="session-rail-icon-glyph"', 'class="session-rail-icon-glyph checklist-glyph--now"'),
+    paused: glyph('<circle cx="8" cy="8" r="5"></circle><path d="M6.7 6.2v3.6M9.3 6.2v3.6"></path>').replace('class="session-rail-icon-glyph"', 'class="session-rail-icon-glyph checklist-glyph--paused"'),
+    done: glyph('<circle cx="8" cy="8" r="5.25"></circle><path d="M5.75 8.15 7.3 9.7 10.4 6.5"></path>').replace('class="session-rail-icon-glyph"', 'class="session-rail-icon-glyph checklist-glyph--done"'),
+  });
+  const CHECKLIST_HEAD_CHECK = '<svg class="checklist-head-check" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 8.5 6.8 11.3 12 5.5"></path></svg>';
   const CARET = '<svg class="session-hub-caret" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="m4 6 4 4 4-4"></path></svg>';
   const SEP = ' · ';
 
@@ -72,6 +84,16 @@
 
   function valueHtml(section) {
     const dot = dotHtml(section.dot);
+    if (section.checklistMeter) { // Jenny's checklist: the compact fraction, a mini bar (green and a check when all done)
+      const meter = section.checklistMeter;
+      const tone = meter.allDone ? ' data-tone="done"' : '';
+      const countCls = `session-rail-value-text session-context-pct session-checklist-count${meter.allDone ? ' session-checklist-count--done' : ''}`;
+      // The visible fraction is aria-hidden: the sr-only sentence below is the one assistive tech reads, so the
+      // header is never announced twice back-to-back (spec 2026-12-14 review).
+      return `${meter.allDone ? CHECKLIST_HEAD_CHECK : ''}<span class="${countCls}" aria-hidden="true">${escapeHtml(section.valueText)}</span>`
+        + `<span class="session-context-mini session-checklist-mini"${tone} aria-hidden="true"><span style="inline-size:${Number(meter.pct).toFixed(2)}%"></span></span>`
+        + `<span class="sr-only">${escapeHtml(section.valueAria || '')}</span>`;
+    }
     if (section.meter) { // Context: the percent and a small bar, toned together (the numbers are the text)
       const tone = section.meter.tone ? ` data-tone="${escapeHtml(section.meter.tone)}"` : '';
       return `<span class="session-rail-value-text session-context-pct"${tone}>${escapeHtml(section.valueText)}</span>`
@@ -81,7 +103,9 @@
       const parts = section.parts.map((part) => `<span class="session-rail-count session-rail-count--${part.tone === 'add' ? 'add' : 'del'}">${escapeHtml(part.text)}</span>`).join(' ');
       return `${dot}${parts}`;
     }
-    return `${dot}<span class="session-rail-value-text">${escapeHtml(section.valueText)}</span>`;
+    const textCls = `session-rail-value-text${section.valueMissing ? ' session-hub-branch--missing' : ''}`;
+    const tag = section.valueTag ? `<span class="session-hub-branch-tag">${escapeHtml(section.valueTag)}</span>` : '';
+    return `${dot}<span class="${textCls}">${escapeHtml(section.valueText)}</span>${tag}`;
   }
 
   function leadHtml(row) {
@@ -172,13 +196,32 @@
       + '</div>';
   }
 
-  /* The folder: its name, then its full path muted; a click copies the path. */
+  /* The folder: its name, then its full path muted; a click copies the path. A missing worktree folder is muted text. */
   function folderHtml(row) {
+    const inner = `${leadHtml(row)}<span class="session-rail-folder"><span class="session-rail-folder-name">${escapeHtml(row.name)}</span>`
+      + `<span class="session-rail-muted session-rail-ellip session-rail-ellip--path">${escapeHtml(`${SEP}${row.text}`)}</span></span><span class="session-rail-meta" aria-hidden="true"></span>`;
+    if (row.missing) {
+      return `<div class="session-rail-fact session-rail-row--off" data-row-key="${escapeHtml(row.key)}"${row.title ? ` title="${escapeHtml(row.title)}"` : ''}>${inner}</div>`;
+    }
     return button({
       plain: true, className: 'session-rail-fact session-rail-row', title: row.title, dataset: { 'row-key': row.key, 'rail-copy-path': row.copyPath },
-      trustedHtml: `${leadHtml(row)}<span class="session-rail-folder"><span class="session-rail-folder-name">${escapeHtml(row.name)}</span>`
-        + `<span class="session-rail-muted session-rail-ellip session-rail-ellip--path">${escapeHtml(`${SEP}${row.text}`)}</span></span><span class="session-rail-meta" aria-hidden="true"></span>`,
+      trustedHtml: inner,
     });
+  }
+
+  /* Row 237 Slice 3 (D1 A, D2 B): clickable branch/worktree switcher. Caret sits directly after the branch label;
+     "worktree" (or "Switch" when missing) aligns to the right edge inside the same button so the whole row is clickable. */
+  function branchHtml(row) {
+    const tag = row.tag ? `<span class="session-hub-branch-tag">${escapeHtml(row.tag)}</span>` : '';
+    const note = row.showNote && row.reason ? `<p class="session-hub-branch-note">${escapeHtml(row.reason)}</p>` : '';
+    return `<div class="session-hub-row session-hub-row--branch"${reasonAttr(row)}>${leadHtml(row)}`
+      + button({
+        plain: true, className: `session-hub-branch${row.missing ? ' session-hub-branch--missing' : ''}`,
+        title: row.title || '', disabled: row.disabled === true, ariaHaspopup: 'menu', ariaExpanded: false, ariaLabel: row.ariaLabel || row.text,
+        dataset: { 'row-key': row.key, 'rail-worktree': 'switch' },
+        trustedHtml: `<span class="session-rail-ellip">${escapeHtml(row.text)}</span>${CARET}${tag}`,
+      })
+      + `</div>${note}`;
   }
 
   function runModeHtml(row) {
@@ -234,6 +277,7 @@
     if (row.kind === 'job' || row.kind === 'server' || row.kind === 'task') return taskHtml(row);
     if (row.kind === 'project') return projectHtml(row);
     if (row.kind === 'folder') return folderHtml(row);
+    if (row.kind === 'branch') return branchHtml(row);
     if (row.kind === 'runmode') return runModeHtml(row);
     if (row.kind === 'context') return contextHtml(row, section?.open === true);
     if (row.kind === 'changes') return changesHtml(row);
@@ -253,7 +297,23 @@
     });
   }
 
+  /* Jenny's checklist body: one <ul> of <li> steps. The list carries data-checklist-streaming so the stylesheet's
+     breathe animation keys on it and the rail's in-place body patch toggles it when streaming starts or stops
+     (no controller edit; the file is at its line cap). Each row: an aria-hidden state glyph, then the step text
+     with a screen-reader-only state prefix. No ellipsis, no meta column, no tooltip (the text wraps). */
+  function checklistStepHtml(row) {
+    const state = CHECKLIST_GLYPH[row.state] ? row.state : 'todo';
+    return `<li class="session-checklist-step" data-row-key="${escapeHtml(row.key)}" data-step-state="${escapeHtml(state)}">`
+      + `<span class="session-rail-icon session-checklist-icon" aria-hidden="true">${CHECKLIST_GLYPH[state]}</span>`
+      + `<span class="session-checklist-text"><span class="sr-only">${escapeHtml(row.stateLabel || '')}: </span>${escapeHtml(row.text)}</span>`
+      + '</li>';
+  }
+
   function bodyHtml(section) {
+    if (section.key === 'checklist' && section.rows.length && section.rows.every((row) => row.kind === 'checklist_step')) {
+      return `<ul class="session-checklist-list" role="list" data-checklist-streaming="${section.streaming === true ? 'true' : 'false'}">`
+        + section.rows.map(checklistStepHtml).join('') + '</ul>';
+    }
     return section.rows.map((row) => rowHtml(row, section)).join('');
   }
 
@@ -269,12 +329,144 @@
 
   function sectionHtml(section, idPrefix) {
     const slug = section.key.replace(/_/g, '-');
-    const open = `<section class="session-rail-section" data-section="${escapeHtml(section.key)}" data-state="${escapeHtml(section.state)}">`;
+    const cls = `session-rail-section${section.key === 'checklist' ? ' session-rail-section--checklist' : ''}`;
+    const open = `<section class="${cls}" data-section="${escapeHtml(section.key)}" data-state="${escapeHtml(section.state)}">`;
     if (section.flat) return `${open}<div data-rail-body>${bodyHtml(section)}</div></section>`; // no head, no fold
     return open + headHtml(section, idPrefix)
       + `<div class="session-rail-section-body" id="${escapeHtml(idPrefix)}-body-${slug}" role="group" aria-labelledby="${escapeHtml(idPrefix)}-head-${slug}" data-rail-body>${bodyHtml(section)}</div>`
       + '</section>';
   }
 
-  return { ICONS, CHEVRON, valueHtml, bodyHtml, headHtml, sectionHtml };
+
+  /* ── Row 187 W2: the Performance section's GPU read-outs (renderer-session-rail-performance.js builds the section
+     around them; they live here, with the rail's other pure markup builders, so they need no script of their own).
+     One closed line per loaded model (snapshot.model_memory_split): name and measured total, opening to its memory
+     split (weights, context at the served size, other) or to why the split is not available. "Using the GPU now":
+     the managed engine and the other programs in the GPU sample by how busy they keep the GPU, busiest first; a
+     share that rounds to 0% is left out; Jenny's engine is named for its model. A missing or bad reading is "not
+     available", never 0. ── */
+  const GPU_GB = 1024 ** 3;
+
+  function fallbackJt(key, fallback, params) {
+    return params
+      ? String(fallback).replace(/\{(\w+)\}/g, (match, name) => (Object.prototype.hasOwnProperty.call(params, name) ? String(params[name]) : match))
+      : String(fallback);
+  }
+
+  const isObject = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+  const finite = (value) => typeof value === 'number' && Number.isFinite(value);
+
+  function formatGigabytes(bytes, jt = fallbackJt) {
+    return finite(bytes) && bytes >= 0 ? jt('chat.sessionRail.performance.gigabytes', '{value} GB', { value: (bytes / GPU_GB).toFixed(1) }) : '';
+  }
+
+  // 65536 -> "64K", 100000 -> "97.7K"; under 1024 the plain number; anything else is no reading.
+  function formatContextTokens(tokens) {
+    if (!finite(tokens) || tokens <= 0) return '';
+    if (tokens < 1024) return String(Math.round(tokens));
+    const k = Math.round((tokens / 1024) * 10) / 10;
+    return `${Number.isInteger(k) ? k : k.toFixed(1)}K`;
+  }
+
+  // ── Describe ─────────────────────────────────────────────────────────────
+  function splitUnavailableText(reason, jt) {
+    if (reason === 'not_gguf') return jt('chat.sessionRail.performance.splitNotGguf', "Split not available: this engine's model file is not GGUF.");
+    if (reason === 'missing_key') return jt('chat.sessionRail.performance.splitMissingKey', "Split not available: this model's file leaves out a value Jenny needs to work it out.");
+    if (reason === 'placement_unknown') return jt('chat.sessionRail.performance.splitPlacementUnknown', "Split not available: Jenny can't tell how this model's layers are placed on the GPU.");
+    return jt('chat.sessionRail.performance.splitUnavailable', 'Split not available for this model.');
+  }
+
+  /* One loaded model as {key, name, pid, total, available, rows, message}. Every field is validated; a bad one reads
+     "not available" (never 0). `rows` are {label, value, tip}; `message` is the unavailable sentence. */
+  function describeModel(entry, jt) {
+    const raw = typeof entry.model_name === 'string' ? entry.model_name : '';
+    const pid = finite(entry.pid) ? entry.pid : null;
+    const na = jt('chat.sessionRail.performance.notAvailable', 'not available');
+    const size = (bytes) => formatGigabytes(bytes, jt) || na;
+    const model = {
+      key: `model:${pid === null ? '' : pid}:${raw}`, // the engine process and the name: two loaded models never share an open state
+      name: raw.trim() || jt('chat.sessionRail.performance.modelUnnamed', 'Local model'),
+      pid,
+      total: size(entry.total_bytes),
+      available: entry.available === true,
+      rows: [],
+      message: '',
+    };
+    if (!model.available) {
+      model.message = splitUnavailableText(entry.reason, jt);
+      return model;
+    }
+    const tokens = formatContextTokens(isObject(entry.basis) ? entry.basis.context_tokens : null);
+    model.rows = [
+      { label: jt('chat.sessionRail.performance.splitWeights', 'Weights'), value: size(entry.weights_bytes), tip: jt('chat.sessionRail.performance.splitWeightsTip', 'The model itself. Fixed while it is loaded.') },
+      { label: tokens ? jt('chat.sessionRail.performance.splitContext', 'Context \u00b7 {tokens} tokens', { tokens }) : jt('chat.sessionRail.performance.splitContextBare', 'Context'), value: size(entry.context_bytes), tip: jt('chat.sessionRail.performance.splitContextTip', 'Grows with the context size set for this model.') },
+      { label: jt('chat.sessionRail.performance.splitOther', 'Other'), value: size(entry.other_bytes), tip: jt('chat.sessionRail.performance.splitOtherTip', "The rest of the measured total: the engine's working space.") },
+    ];
+    return model;
+  }
+
+  const describeModels = (list, jt) => (Array.isArray(list) ? list.filter(isObject).map((entry) => describeModel(entry, jt)) : []);
+
+  function engineKindWord(type, jt) {
+    if (type === '3D') return jt('chat.sessionRail.performance.engine3d', '3D and display');
+    if (type === 'VideoDecode') return jt('chat.sessionRail.performance.engineVideoDecode', 'video playback');
+    if (type === 'VideoEncode') return jt('chat.sessionRail.performance.engineVideoEncode', 'video recording');
+    if (type === 'Copy') return jt('chat.sessionRail.performance.engineCopy', 'copying memory');
+    return type.startsWith('Compute') ? jt('chat.sessionRail.performance.engineCompute', 'compute') : type;
+  }
+
+  /* "Using the GPU now": {kind: 'na' | 'nothing' | 'rows', text, title, rows: [{name, share, tip}]}.
+     A row is Jenny's engine when it is the managed process or its pid is a loaded model's pid. Only a fresh or
+     partial sample counts: a stale one is old news. "Nothing" only when every row listed has a reading. */
+  function describeGpuUse(gpu, models, jt) {
+    const base = { kind: 'na', text: jt('chat.sessionRail.performance.useNotAvailable', 'Using the GPU now: not available'), title: '', rows: [] };
+    if (!isObject(gpu) || (gpu.state !== 'fresh' && gpu.state !== 'partial')) return base;
+    const candidates = [];
+    if (isObject(gpu.managed_process)) candidates.push({ row: gpu.managed_process, managed: true });
+    if (Array.isArray(gpu.external_processes)) for (const row of gpu.external_processes) if (isObject(row)) candidates.push({ row, managed: false });
+    const measured = candidates.filter(({ row }) => finite(row.engine_percent) && row.engine_percent >= 0);
+    if (!measured.length) return base;
+    const busy = measured.filter(({ row }) => Math.round(row.engine_percent) >= 1).sort((a, b) => b.row.engine_percent - a.row.engine_percent);
+    if (!busy.length) {
+      return measured.length === candidates.length
+        ? { ...base, kind: 'nothing', text: jt('chat.sessionRail.performance.useNothing', 'Nothing is using the GPU right now.') }
+        : base;
+    }
+    const rows = busy.map(({ row, managed }) => {
+      const byPid = finite(row.pid) ? models.find((model) => model.pid === row.pid) : null;
+      const basename = typeof row.basename === 'string' ? row.basename : '';
+      const model = byPid || (managed ? models[0] : null);
+      let name = basename || jt('chat.sessionRail.performance.useUnknown', 'Unknown program');
+      if (managed || byPid) name = model ? jt('chat.sessionRail.performance.useJennyRow', 'Jenny ({model})', { model: model.name }) : jt('chat.sessionRail.performance.useJenny', 'Jenny');
+      const kind = typeof row.engine_type === 'string' && row.engine_type ? engineKindWord(row.engine_type, jt) : '';
+      const held = formatGigabytes(row.dedicated_bytes, jt);
+      const tip = [basename || name,
+        kind ? jt('chat.sessionRail.performance.useTipMostly', 'mostly {kind}', { kind }) : '',
+        held ? jt('chat.sessionRail.performance.useTipHolds', 'holds {size}', { size: held }) : '',
+      ].filter(Boolean).join(' \u00b7 ');
+      return { name, share: `${Math.min(100, Math.round(row.engine_percent))}%`, tip };
+    });
+    return { kind: 'rows', text: '', title: jt('chat.sessionRail.performance.useTitle', 'Using the GPU now'), rows };
+  }
+
+  // ── Markup ───────────────────────────────────────────────────────────────
+  function modelHtml(model, openDetails) {
+    const open = openDetails && openDetails.has(model.key) ? ' open' : '';
+    const inner = model.available
+      ? `<div class="session-rail-perf-split">${model.rows.map((row) => `<div class="session-rail-perf-split-row" title="${escapeHtml(row.tip)}"><span>${escapeHtml(row.label)}</span><span class="session-rail-perf-split-value">${escapeHtml(row.value)}</span></div>`).join('')}</div>`
+      : `<p class="session-rail-perf-detail-line session-rail-perf-split-na">${escapeHtml(model.message)}</p>`;
+    return `<details class="session-rail-perf-details session-rail-perf-model" data-rail-perf-details="${escapeHtml(model.key)}"${open}>`
+      + `<summary><span class="session-rail-perf-model-name">${escapeHtml(model.name)}</span><span class="session-rail-perf-model-total">${escapeHtml(model.total)}</span></summary>${inner}</details>`;
+  }
+
+  function useHtml(use) {
+    if (!use) return '';
+    if (use.kind !== 'rows') return `<div class="session-rail-perf-note session-rail-perf-use" data-gpu-cue="use"><p class="session-rail-perf-note-text">${escapeHtml(use.text)}</p></div>`;
+    return `<div class="session-rail-perf-note session-rail-perf-use" data-gpu-cue="use"><p class="session-rail-perf-use-title">${escapeHtml(use.title)}</p>`
+      + use.rows.map((row) => `<div class="session-rail-perf-use-row" title="${escapeHtml(row.tip)}"><span class="session-rail-perf-use-name">${escapeHtml(row.name)}</span><span class="session-rail-perf-use-share">${escapeHtml(row.share)}</span></div>`).join('') + '</div>';
+  }
+
+  const performanceGpu = Object.freeze({ formatGigabytes, describeModels, describeGpuUse, modelHtml, useHtml });
+
+  return { ICONS, CHEVRON, valueHtml, bodyHtml, headHtml, sectionHtml, performanceGpu };
 });

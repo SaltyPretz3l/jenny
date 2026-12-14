@@ -15,6 +15,7 @@ const { writeJson: durableWrite } = require('../../services/host/durable-json');
 const { waitForToolApproval } = require('../../services/backend/chat-stream-tool-handling');
 const { BOUNDED, STREAM, frames, reasonOf, setup, startTurn } = require('./helpers/team-approvals-fixture');
 const { trustedTurn } = require('../helpers/trusted-turn');
+require('./helpers/no-disk-flush').stubForFile();
 
 async function approveSetup(t, options = {}) {
   const faults = { write: false };

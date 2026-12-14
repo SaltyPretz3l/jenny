@@ -99,10 +99,20 @@ async function retryInfrastructureFailures(parsed, state, runCapturedChild) {
     );
     const firstAttemptOutput = record.output || '';
     record.infrastructureRetryAttempted = true;
-    const retry = await runCapturedChild(['--test', record.file], {
+    const isPureBatch = Array.isArray(record.batchFiles) && record.batchFiles.length > 0;
+    const retryArgs = isPureBatch
+      ? ['--test', require('./run-node-tests-safe-pure-batch').PURE_WORKER_PATH]
+      : ['--test', record.file];
+    const retryOpts = {
       activeChildren: state.activeChildren,
       timeoutMs: record.perFileTimeoutMs,
-    });
+    };
+    if (isPureBatch) {
+      retryOpts.extraEnv = {
+        JENNY_PURE_BATCH_FILES: JSON.stringify(record.batchFiles.map((file) => path.resolve(file))),
+      };
+    }
+    const retry = await runCapturedChild(retryArgs, retryOpts);
     record.attempts += 1;
     record.code = retry.code;
     record.timedOut = retry.timedOut;

@@ -7,12 +7,18 @@ const { pipeChildLogs } = require('./backend/child-process-logging');
 const { resolveLlamaServerOutputLevel } = require('./backend/llama-server-stderr-level');
 const { createEngineActivityForwarder } = require('./backend/engine-activity-lines');
 const { sanitizeSpawnEnv } = require('./backend/sanitize-spawn-env');
-const { forceKillProcessTreeSync, verifyProcessExitedSync } = require('./backend/sidecar-shutdown');
 const { isPortOpen, isProcessAlive } = require('./backend/process-utils');
 const { awaitForcedExit, createExitSignal, stopChildConfirmed } = require('./managed-server-process');
+const {
+  STDERR_SETTLE_TIMEOUT_MS,
+  attachChildExitHandlers,
+  createLineRedactor,
+  forceKillAndClearConfirmedPid,
+  reapOrphanPidFile,
+  stderrSettled,
+} = require('./managed-server-lifecycle-utils');
 const { spawnOffMainThread } = require('./ninfer-spawn-worker'); // CreateProcess can stall on the main thread (Defender)
 const { isOutOfMemoryLine } = require('./backend/llama-server-memory-fit');
-const { requestWithTimeout } = require('./http-fetch-util');
 const {
   DEFAULT_EXISTING_PROBE_TIMEOUT_MS,
   DEFAULT_READINESS_POLL_INTERVAL_MS,
@@ -83,62 +89,19 @@ const MAX_LOAD_FAILURE_LINES = 2_000;
 // backend from <folder>\ggml-cuda.dll"): a folder the user named, often under
 // their user name, so logged lines carry this token instead.
 const RUNTIME_FOLDER_TOKEN = '[llama-server folder]';
-// Lines still in the pipe when the exit is noticed arrive after it; a closed
-// stderr means none are left. Bounded because a stream may never report it.
-const STDERR_SETTLE_TIMEOUT_MS = 250;
 
-// Replaces the build's folder in a logged line, in any case on win32 and with
-// either separator. A drive or filesystem root is left alone: replacing it
-// would rewrite every path in every line (a network share's root names the
-// share, so it is replaced). A folder that starts with a separator matches
-// only from the start of a separator run, so a long run costs linear time.
 function runtimeFolderRedactor(binaryPath, platform) {
-  const folder = path.dirname(String(binaryPath || ''));
-  const parts = folder.replace(/[\\/]+$/, '').split(/[\\/]+/);
-  if (!path.isAbsolute(folder) || !parts.some((part) => part && !/^[A-Za-z]:$/.test(part))) {
-    return (line) => line;
-  }
-  const pattern = new RegExp(
-    (parts[0] === '' ? '(?<![\\\\/])' : '')
-      + parts.map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[\\\\/]+'),
-    platform === 'win32' ? 'gi' : 'g'
-  );
-  return (line) => line.replace(pattern, RUNTIME_FOLDER_TOKEN);
-}
-
-function stderrSettled(child, timeoutMs) {
-  const stream = child && child.stderr;
-  if (!stream || stream.readableEnded || stream.destroyed || typeof stream.once !== 'function') {
-    return Promise.resolve();
-  }
-  return new Promise((resolve) => {
-    const done = () => {
-      clearTimeout(timer);
-      stream.removeListener('end', done);
-      stream.removeListener('close', done);
-      resolve();
-    };
-    const timer = setTimeout(done, timeoutMs);
-    stream.once('end', done);
-    stream.once('close', done);
+  return createLineRedactor({
+    folders: [[path.dirname(String(binaryPath || '')), RUNTIME_FOLDER_TOKEN]],
+    platform,
+    requireAbsolute: true,
   });
 }
 
-function forceKillAndClearConfirmedPid({ pid, pidPath, reason, log, platform, spawnSyncImpl, isProcessAliveImpl, childExitedRef }) {
-  // An exited child was reaped (its pid may be another process's by now).
-  if (childExitedRef && childExitedRef.exited) return true;
-  forceKillProcessTreeSync(pid, { platform, spawnSyncImpl });
-  const exited = verifyProcessExitedSync(pid, { isProcessAliveImpl });
-  if (exited) {
-    clearOwnedPidFile(pidPath, pid);
-    return true;
-  }
-  log('WARN', 'llama.server.force_kill_unconfirmed', {
-    pid: Number(pid) || 0,
-    reason,
-    retained: true,
+function forceKillLlama({ pid, pidPath, reason, log, platform, spawnSyncImpl, isProcessAliveImpl, childExitedRef }) {
+  return forceKillAndClearConfirmedPid({
+    pid, pidPath, reason, log, eventPrefix: 'llama.server', platform, spawnSyncImpl, isProcessAliveImpl, childExitedRef,
   });
-  return false;
 }
 
 function resolveBinaryPath({
@@ -351,13 +314,16 @@ async function startLlamaServer({
     throw new Error(`llama_server_model_not_found:${resolvedModelReason}`);
   }
 
-  const reap = reapStalePidFile({ userDataPath, pidFileName, logger: log, platform, spawnSyncImpl, isProcessAliveImpl });
-  if (reap && reap.retained === true) {
-    log('WARN', 'llama.server.orphan_cleanup_unconfirmed', { pid: reap.pid });
-    const error = new Error('llama_server_orphan_cleanup_unconfirmed');
-    error.cleanupUnconfirmed = true;
-    throw error;
-  }
+  reapOrphanPidFile({
+    userDataPath,
+    pidFileName,
+    eventPrefix: 'llama.server',
+    errorCode: 'llama_server_orphan_cleanup_unconfirmed',
+    log,
+    platform,
+    spawnSyncImpl,
+    isProcessAliveImpl,
+  });
 
   const resolvedBinary = binaryPath || resolveBinaryPath({ repoRoot, resourcesPath, platform, fsImpl });
   if (!resolvedBinary) {
@@ -474,28 +440,15 @@ async function startLlamaServer({
     exitSignal, isGone: childGone, log, kind: 'llama', pid: child.pid,
   });
   let exitInfo = null;
-  child.on('exit', (code, signal) => {
-    exitSignal.mark();
-    exitInfo = { code, signal };
-    clearOwnedPidFile(pidPath, child.pid);
-    log(code === 0 || stopHandleState.stopped ? 'INFO' : 'WARN', 'llama.server.exited', {
-      pid: child.pid || 0,
-      code,
-      signal: String(signal || ''),
-      requested: stopHandleState.stopped,
-    });
-    if (typeof onExit === 'function') {
-      try {
-        onExit({ pid: child.pid || 0, code, signal: String(signal || '') });
-      } catch (_error) { /* an observer must never break the exit path */ }
-    }
-  });
-  child.on('error', (error) => {
-    exitSignal.mark();
-    // The code only: a spawn error's message carries the executable's path.
-    log('ERROR', 'llama.server.spawn_error', {
-      code: String(error && error.code || 'spawn_failed'),
-    });
+  attachChildExitHandlers({
+    child,
+    pidPath,
+    exitSignal,
+    stopState: stopHandleState,
+    eventPrefix: 'llama.server',
+    log,
+    onExit,
+    onExited: (code, signal) => { exitInfo = { code, signal }; },
   });
 
   let ready;
@@ -512,7 +465,7 @@ async function startLlamaServer({
     removeApiKeyFile();
     const message = String(error && error.message || error);
     log('WARN', 'llama.server.readiness_failed', { message, exit: exitInfo });
-    const killConfirmed = forceKillAndClearConfirmedPid({
+    const killConfirmed = forceKillLlama({
       pid: child.pid,
       pidPath,
       reason: 'readiness_failed',
@@ -550,7 +503,7 @@ async function startLlamaServer({
       baseUrl,
       timeoutMs: readinessTimeoutMs,
     });
-    const killConfirmed = forceKillAndClearConfirmedPid({
+    const killConfirmed = forceKillLlama({
       pid: child.pid,
       pidPath,
       reason: 'readiness_timeout',
@@ -583,7 +536,7 @@ async function startLlamaServer({
       isGone: childGone,
       log,
       kind: 'llama',
-      forceKill: () => forceKillAndClearConfirmedPid({
+      forceKill: () => forceKillLlama({
         pid,
         pidPath,
         reason: 'stop_timeout',
@@ -608,7 +561,7 @@ async function startLlamaServer({
       stopHandleState.settled = true;
       return;
     }
-    stopHandleState.settled = forceKillAndClearConfirmedPid({
+    stopHandleState.settled = forceKillLlama({
       pid,
       pidPath,
       reason: 'stop_sync',

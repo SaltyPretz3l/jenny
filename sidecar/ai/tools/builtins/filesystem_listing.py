@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from sidecar.ai.error_codes import CMP_TOOL_INVALID_PATH, CMP_TOOL_IO_FAILED
-from sidecar.ai.tools.builtins.filesystem import _as_path_argument, workspace_relative_path
+from sidecar.ai.tools.builtins.filesystem_common import _as_path_argument, workspace_relative_path
 from sidecar.ai.tools.contracts import ToolExecutionFailure, ToolHandlerResult
 from sidecar.ai.tools.hosted_file_io import (
     HostedEntry,

@@ -188,7 +188,7 @@ test('question reverse RPC projects only a branded pause to its original produce
     const f = questionFixture();
     const frames = [];
     const client = { process: {}, electronToolHandlers: new Map([['stream_1', f.startQuestion]]),
-      _batch4TransportEnabled: () => false, _writeFrame: frame => frames.push(frame) };
+      _isCancelledRequestKey: () => false, _writeFrame: frame => frames.push(frame) };
     const waiting = handleElectronToolRequest(client, { id: 42,
       params: { request_id: 'stream_1', tool_name: 'ask_user' } });
     const reference = [...f.service.pendingUserQuestions.keys()][0];

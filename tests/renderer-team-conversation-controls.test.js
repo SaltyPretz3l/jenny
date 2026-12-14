@@ -403,3 +403,17 @@ test('unanswerable(): true when no ready PC offers the model this conversation w
   assert.equal(make(null, 'gemma4-12b').unanswerable(), false, 'the pool is not read yet');
   assert.equal(make({ nodes: [{ ...node(DOT, 'Dot PC', THINKS), online: false }] }, null).unanswerable(), true, 'an offline PC offers nothing');
 });
+
+test('C7: Tools chip marks data-chip-idle="true" when unavailable or all tools are off, and omits it when active', async (t) => {
+  const active = mount(t, { open: opened(), gpus: GPUS });
+  await flush();
+  assert.equal(active.q('.composer-tools-chip').hasAttribute('data-chip-idle'), false, 'active Tools chip is not idle');
+
+  const allOff = mount(t, { open: opened({ team_tools: { read: false, write: false } }), gpus: GPUS });
+  await flush();
+  assert.equal(allOff.q('.composer-tools-chip').getAttribute('data-chip-idle'), 'true', 'all-off Tools chip is idle');
+
+  const unavail = mount(t, { open: opened({ file_tools: 'unavailable' }), gpus: GPUS });
+  await flush();
+  assert.equal(unavail.q('.composer-tools-chip').getAttribute('data-chip-idle'), 'true', 'unavailable Tools chip is idle');
+});

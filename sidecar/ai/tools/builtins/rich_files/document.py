@@ -13,16 +13,13 @@ from sidecar.ai.tools.builtins.rich_files.base import (
     RichFileSource,
     RichInspectResult,
     build_dependency_missing_result,
-    build_unsupported_result,
-    rich_inspect_result_to_tool_result,
-    source_bytes,
-    string_argument,
+    parse_integer_caps,
+    run_rich_inspect,
     validate_rich_file_source,
 )
 from sidecar.ai.tools.builtins.rich_files.ooxml import (
     bounded_excerpt,
     collapse_whitespace,
-    integer_cap,
     iter_local,
     load_defused_element_tree,
     local_attribute,
@@ -62,69 +59,49 @@ TRACKED_CHANGE_TAGS = {
 EXCLUDED_REVISION_TEXT_TAGS = {"del", "moveFrom"}
 
 
+_DOCUMENT_CAP_SPECS = {"max_paragraphs": (DEFAULT_MAX_PARAGRAPHS, MAX_PARAGRAPHS)}
+
+
 def document_inspect_tool(
     arguments: dict[str, object],
     workspace: WorkspaceGuard,
 ) -> ToolHandlerResult:
-    requested_path = string_argument(arguments, "path", required=True)
-    source = validate_rich_file_source(
-        requested_path=requested_path,
-        workspace=workspace,
-        adapter="document",
-        max_bytes=filesystem_content.MAX_MEDIA_FILE_BYTES,
-        supported_suffixes=SUPPORTED_DOCUMENT_EXTENSIONS,
-    )
-    if source.absolute_path.suffix.lower() not in SUPPORTED_DOCUMENT_EXTENSIONS:
-        return rich_inspect_result_to_tool_result(
-            build_unsupported_result(
-                adapter="document",
-                source=source,
-                reason="document_format_unsupported",
-            )
-        )
+    state: dict[str, Any] = {}
 
-    # read_file's dispatcher forwards only path/pages/cursor: caps stay at their defaults.
-    caps = _inspect_caps(arguments)
-    start_index, end_index = _read_window(arguments, digest=_digest(source))
-    if end_index is not None:
-        caps = {"max_paragraphs": MAX_PARAGRAPHS}
-    try:
-        element_tree = load_defused_element_tree()
-    except ModuleNotFoundError:
-        return rich_inspect_result_to_tool_result(
-            build_dependency_missing_result(
+    def prepare(source: RichFileSource) -> RichInspectResult | None:
+        # read_file's dispatcher forwards only path/pages/cursor: caps stay at their defaults.
+        caps = parse_integer_caps(arguments, _DOCUMENT_CAP_SPECS, tool_name="document inspect")
+        start_index, end_index = _read_window(arguments, digest=_digest(source))
+        if end_index is not None:
+            caps = {"max_paragraphs": MAX_PARAGRAPHS}
+        try:
+            element_tree = load_defused_element_tree()
+        except ModuleNotFoundError:
+            return build_dependency_missing_result(
                 adapter="document",
                 source=source,
                 dependency="defusedxml",
                 install_hint="Install the optional office extra to enable document inspection.",
             )
-        )
+        state.update(caps=caps, window=(start_index, end_index), element_tree=element_tree)
+        return None
 
-    raw_document = source_bytes(
-        source,
+    return run_rich_inspect(
+        arguments=arguments,
         workspace=workspace,
+        adapter="document",
         max_bytes=filesystem_content.MAX_MEDIA_FILE_BYTES,
-        message="document source changed beyond rich-file size limit",
-    )
-    try:
-        result = _inspect_document(
+        supported_suffixes=SUPPORTED_DOCUMENT_EXTENSIONS,
+        prepare=prepare,
+        validate_fn=validate_rich_file_source,
+        inspect_fn=lambda source, raw: _inspect_document(
             source=source,
-            raw_document=raw_document,
-            caps=caps,
-            element_tree=element_tree,
-            window=(start_index, end_index),
-        )
-    except ToolExecutionFailure:
-        raise
-    except Exception:  # noqa: BLE001
-        return rich_inspect_result_to_tool_result(
-            build_unsupported_result(
-                adapter="document",
-                source=source,
-                reason="document_parse_failed",
-            )
-        )
-    return rich_inspect_result_to_tool_result(result)
+            raw_document=raw,
+            caps=state["caps"],
+            element_tree=state["element_tree"],
+            window=state["window"],
+        ),
+    )
 
 
 def _inspect_document(
@@ -482,15 +459,3 @@ def _comment_count(root: Any | None) -> int:
     if root is None:
         return 0
     return sum(1 for _ in iter_local(root, "comment"))
-
-
-def _inspect_caps(arguments: dict[str, object]) -> dict[str, int]:
-    return {
-        "max_paragraphs": integer_cap(
-            arguments,
-            "max_paragraphs",
-            default=DEFAULT_MAX_PARAGRAPHS,
-            maximum=MAX_PARAGRAPHS,
-            tool_name="document inspect",
-        )
-    }

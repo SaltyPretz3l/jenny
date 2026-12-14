@@ -38,7 +38,7 @@ const showButton = (h) => h.view.q('[data-team-region="head"] [data-team-tab-act
 const personButton = (h, id) => h.view.q(`[data-team-people-list] [data-team-tab-action="person-message"][data-member-id="${id}"]`);
 const headName = (h) => h.view.q('[data-team-region="head"] .team-head__name');
 const sectionButton = (h, key) => h.view.q(`[data-team-tab-action="section-fold"][data-section="${key}"]`);
-const rerender = async (h) => { h.listeners.state({ teams: [memberTeam({ team_name: 'Renamed' })] }); await pushed(); };
+const rerender = async (h) => { await pushed(() => h.listeners.state({ teams: [memberTeam({ team_name: 'Renamed' })] })); };
 const reload = async (h) => { prefs.reset(); h.tab.hideTeamTab(); h.showTab(); await flush(); };
 
 // ---------------------------------------------------------------- 1. hide and show
@@ -88,13 +88,11 @@ test('connected: no status row in the head, the switch button says the state; re
   assert.equal(h.view.q('.team-panel__head .team-panel__host'), null);
   assert.equal(switcher().getAttribute('title'), 'Switch team · connected');
   assert.equal(switcher().getAttribute('aria-label'), 'Dot lab, connected, switch team');
-  h.listeners.state({ teams: [memberTeam({ state: 'reconnecting' })] });
-  await pushed();
+  await pushed(() => h.listeners.state({ teams: [memberTeam({ state: 'reconnecting' })] }));
   assert.match(h.view.q('.team-panel__head .team-panel__host').textContent, /reconnecting/);
   assert.equal(switcher().getAttribute('title'), 'Switch team');
   assert.equal(switcher().getAttribute('aria-label'), 'Dot lab, switch team');
-  h.listeners.state({ teams: [memberTeam({ state: 'offline', since: Date.UTC(2026, 10, 9, 13, 20) })] });
-  await pushed();
+  await pushed(() => h.listeners.state({ teams: [memberTeam({ state: 'offline', since: Date.UTC(2026, 10, 9, 13, 20) })] }));
   assert.match(h.view.q('.team-panel__head .team-panel__host').textContent, /offline/);
   assert.equal(switcher().getAttribute('aria-label'), 'Dot lab, switch team');
 });

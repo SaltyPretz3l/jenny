@@ -53,11 +53,7 @@ function fakeHandle(buffer, { openedStats = fakeStats(buffer.length), finalStats
   };
 }
 
-function deferred() {
-  let resolve;
-  const promise = new Promise((resolvePromise) => { resolve = resolvePromise; });
-  return { promise, resolve };
-}
+const { deferred } = require('./helpers/deferred');
 
 function createSearchService(root, extra = {}) {
   const coordinator = extra.rootCoordinator || new WorkspaceRootCoordinator({

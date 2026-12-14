@@ -3,7 +3,7 @@
 // `schedule_change` (row 85 D8): create, update, enable, disable or cancel one of the primary Jenny chat's
 // scheduled checks. Side-effecting with an `ask` policy default, never always-allow
 // (tool-permission-migrations.js), and the sidecar shows its card even in Auto (Q2), with trusted fields from
-// services/backend/schedule-change-approval.js. Refused in Plan mode and read-only chats and when a kill
+// services/backend/chat-stream-tool-approval-adapters.js. Refused in Plan mode and read-only chats and when a kill
 // switch is off. The top-level shape is checked here; the schedule port (`context.primaryScheduleService`)
 // re-checks the caller, validates the cadence and fields, and writes. The caller comes only from the live call
 // binding; `purpose` is the card's headline and is not forwarded; no result carries exception text.

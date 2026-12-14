@@ -51,8 +51,10 @@ const EXPECTED_TRUE_SPELLCHECK_IDENTITIES = Object.freeze({
     "textField:id:'homeAskPill'",
   ],
   'renderer/features/renderer-dashboard-widgets-scratchpad.js': [
-    "textField:id:'homeScratchpadInput'",
     "textField:id:'homeScratchpadRename'",
+  ],
+  'renderer/features/renderer-dashboard-widgets-scratchpad-markup.js': [
+    "textField:id:'homeScratchpadInput'",
   ],
   // The Workspace DOCX editor surface is document prose.
   'renderer/features/renderer-ide-docx-host.js': [
@@ -176,13 +178,18 @@ function propertyValue(objectSource, propertyName) {
 
 function textFieldRecords(source) {
   const records = [];
-  const pattern = /\b(?:[A-Za-z_$][\w$]*\.)?(?:textField|renderTextField|field)\s*\(\s*\{[\s\S]*?\}\s*\)/g;
+  const pattern = /\b(?:[A-Za-z_$][\w$]*\.)?(?:textField|renderTextField|field|textInput)\s*\(\s*\{(?:[^{}]|\{[^{}]*\})*\}\s*\)/g;
   for (const match of source.matchAll(pattern)) {
     if (!/\bspellcheck\s*:\s*true\b/.test(match[0])) continue;
+    const isTextInput = /\btextInput\s*\(/.test(match[0]);
+    const dataAttr = isTextInput ? /['"](data-[a-z0-9_-]+)['"]\s*:/i.exec(match[0])?.[1] : null;
     const id = propertyValue(match[0], 'id');
     const className = propertyValue(match[0], 'className');
+    const identity = dataAttr
+      ? `markup:${dataAttr}`
+      : (id ? `textField:id:${id}` : `textField:className:${className || '<missing>'}`);
     records.push({
-      identity: id ? `textField:id:${id}` : `textField:className:${className || '<missing>'}`,
+      identity,
       start: match.index,
       end: match.index + match[0].length,
     });

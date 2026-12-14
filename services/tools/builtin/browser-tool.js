@@ -21,7 +21,7 @@ const REF_PATTERN = /^\[?(r\d{1,6})\]?$/;
 // several parts must still reach the rest. Everything else counts as a failure, so the loop's
 // repeated-error stop still catches a model that keeps retrying a declined step.
 const RECOVERABLE_STATUSES = new Set(['stale_ref', 'element_changed', 'element_obscured', 'not_visible',
-  'not_editable', 'no_such_option', 'not_selectable', 'no_history', 'paused_by_user', 'refused']);
+  'not_editable', 'no_such_option', 'not_selectable', 'no_history', 'paused_by_user', 'refused', 'download_refused']);
 const MAX_STEP_TEXT_CHARS = 300;
 const CLOSE_ONLY_MESSAGE = 'The user did not start this turn: another chat or a scheduled job did. '
   + 'Here the browser can only close this chat\'s page. Use close if you were asked to, and leave any other browsing for the user.';

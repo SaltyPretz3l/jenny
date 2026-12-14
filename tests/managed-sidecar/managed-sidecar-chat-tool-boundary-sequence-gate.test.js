@@ -20,8 +20,6 @@ const {
 async function runTurn({ withStreamReset }) {
   const service = createManagedChatServiceStub({
     featureFlags: {
-      canonical_bridge: true,
-      canonical_turn_events: true,
     },
   });
   service.sidecarClient = {

@@ -10,8 +10,8 @@ from sidecar.ai.memory.store import MemoryStore
 from sidecar.ai.memory.store_migrations import (
     _execute_schema_script,
     run_migrations,
-    v7_schema_script,
 )
+from sidecar.ai.memory.store_migrations_legacy import v7_schema_script
 from tests.sidecar.ai.memory.memory_v9_helpers import find_row, pending_rows
 
 

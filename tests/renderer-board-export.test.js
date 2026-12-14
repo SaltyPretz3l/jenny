@@ -10,7 +10,7 @@ const { JSDOM } = require('jsdom');
 
 const model = require('../services/boards/board-model');
 const exporter = require('../renderer/features/board/board-export');
-const { createMemoryBoardSource } = require('../renderer/features/board/board-source-memory');
+const { createMemoryBoardSource } = require('./helpers/board-source-memory');
 const { createBoardPage } = require('../renderer/features/board/board-page');
 
 const NOW = '2026-11-13T10:00:00.000Z';

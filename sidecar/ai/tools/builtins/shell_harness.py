@@ -2,21 +2,33 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import re
+import time
 from collections.abc import Mapping
 from pathlib import Path
 
 from sidecar.ai.config import read_environment_value
 from sidecar.ai.error_codes import CMP_TOOL_COMMAND_BLOCKED
-from sidecar.ai.tools.builtins.shell_settings import default_on_feature_enabled
 from sidecar.ai.tools.command_overlay import (
     apply_command_overlay,
     container_command_argv,
-    has_command_overlay,
     in_container,
 )
 from sidecar.ai.tools.contracts import ToolExecutionFailure
+from sidecar.ai.tools.distill import (
+    FILTER_SNIFF_CHARS,
+    FULL_OUTPUT_PATH_PLACEHOLDER,
+    MAX_DISTILL_INPUT_CHARS,
+    distill_command_output,
+    is_distill_enabled,
+    open_omission_store,
+    select_filter,
+)
+from sidecar.ai.tools.workspace_store import GuardedWorkspaceStore, WorkspaceStoreKind
+
+logger = logging.getLogger(__name__)
 
 _NONINTERACTIVE_ENV = {
     "PAGER": "cat",
@@ -24,6 +36,9 @@ _NONINTERACTIVE_ENV = {
     "GIT_EDITOR": "false",
     "GIT_SEQUENCE_EDITOR": "false",
     "GIT_TERMINAL_PROMPT": "0",
+    # Empty on purpose: it outranks a repository's `diff.external`, and git stops
+    # rather than run anything. `--no-ext-diff` gets past it (shell_command_hint
+    # says so); dropping the variable would let repo config launch a program.
     "GIT_EXTERNAL_DIFF": "",
     "GCM_INTERACTIVE": "never",
 }
@@ -77,12 +92,24 @@ def container_argv(
     return argv
 
 
-def noninteractive_env(base: Mapping[str, str]) -> dict[str, str]:
-    """Copy inherited values and override settings that could require interaction."""
+def noninteractive_env(
+    base: Mapping[str, str], *, guard_external_diff: bool = True
+) -> dict[str, str]:
+    """Copy inherited values and override settings that could require interaction.
+
+    ``guard_external_diff=False`` leaves ``GIT_EXTERNAL_DIFF`` as inherited. The
+    caller decides (``shell_git_guard.guards_external_diff``): the empty value protects
+    a git command Jenny would run without asking, but every child inherits it, so
+    an approved test suite that runs plain ``git diff`` in its own temp repos
+    failed with "external diff died" (2026-12-14 session review, F4).
+    """
+    overrides = dict(_NONINTERACTIVE_ENV)
+    if not guard_external_diff:
+        overrides.pop("GIT_EXTERNAL_DIFF")
     env = dict(base)
     if os.name == "nt":
-        env = {key: value for key, value in env.items() if key.upper() not in _NONINTERACTIVE_ENV}
-    env.update(_NONINTERACTIVE_ENV)
+        env = {key: value for key, value in env.items() if key.upper() not in overrides}
+    env.update(overrides)
     return env
 
 
@@ -102,7 +129,9 @@ def powershell_directory() -> Path | None:
     return candidate if (candidate / "powershell.exe").is_file() else None
 
 
-def shell_environment(directory: Path | None) -> dict[str, str] | None:
+def shell_environment(
+    directory: Path | None, *, guard_external_diff: bool = True
+) -> dict[str, str] | None:
     """Keep the legacy Windows PATH repair and optionally disable interaction."""
     # The project environment for this call goes in first, so the PATH repair and the
     # safety settings below are applied over it.
@@ -118,19 +147,14 @@ def shell_environment(directory: Path | None) -> dict[str, str] | None:
             if not any(os.path.normcase(os.path.normpath(entry)) ==
                        os.path.normcase(os.path.normpath(str(directory))) for entry in entries):
                 env["PATH"] = os.pathsep.join([*entries, str(directory)])
-    if default_on_feature_enabled("shell_noninteractive_env"):
-        return noninteractive_env(env if env is not None else inherited)
-    if env is None and has_command_overlay():
-        return inherited  # inheriting would lose the overlay
-    return env
+    return noninteractive_env(
+        env if env is not None else inherited, guard_external_diff=guard_external_diff
+    )
 
 
-def background_spawn_environment() -> dict[str, str] | None:
-    """The background job's env; ``None`` (inherit, as before) when the flag is off on POSIX."""
-    if (os.name != "nt" and not default_on_feature_enabled("shell_noninteractive_env")
-            and not has_command_overlay()):
-        return None
-    return shell_environment(powershell_directory())
+def background_spawn_environment(*, guard_external_diff: bool = True) -> dict[str, str] | None:
+    """The background job's noninteractive environment."""
+    return shell_environment(powershell_directory(), guard_external_diff=guard_external_diff)
 
 
 def truncate_stream(value: str, *, failure: bool = False, display_path: str | None = None) -> str:
@@ -146,14 +170,77 @@ def _middle_marker(display_path: str | None) -> str:
     return _MIDDLE_MARKER
 
 
+def distill_background_output(
+    *, command: str, stdout: str, stderr: str, job_id: str, store: GuardedWorkspaceStore,
+) -> tuple[str, str, bool]:
+    """Model-facing streams of a finished job, distilled like foreground ``run_command`` output.
+
+    Takes already-redacted streams. Returns ``(stdout, stderr, distilled)``; when *distilled* the
+    markers still carry ``FULL_OUTPUT_PATH_PLACEHOLDER`` for the caller to fill with the path of the
+    verbatim capture. Any failure or a no-op run returns the input streams unchanged.
+    """
+    if not is_distill_enabled() or len(stdout) + len(stderr) > MAX_DISTILL_INPUT_CHARS:
+        return stdout, stderr, False
+    try:
+        sniff = (f"{stdout}\n{stderr}" if stderr else stdout)[:FILTER_SNIFF_CHARS]
+        if select_filter(command=command, content=sniff) is None:
+            return stdout, stderr, False
+        result = distill_command_output(
+            stdout=stdout, stderr=stderr, command=command,
+            store=open_omission_store(store), source=job_id,
+        )
+    except Exception:  # noqa: BLE001 - fallback-to-raw is the invariant
+        logger.warning("background output distillation failed; using raw output", exc_info=True)
+        return stdout, stderr, False
+    if result.distilled:
+        return result.stdout, result.stderr, True
+    return stdout, stderr, False
+
+
+def point_markers_at_capture(
+    distilled: tuple[str, str], raw: tuple[str, str], capture_path: str | None,
+) -> tuple[str, str]:
+    """Fill the distilled markers with the capture's path; the raw streams when there is none."""
+    if capture_path is None:  # the markers would point at nothing
+        return raw
+    stdout, stderr = distilled
+    return (
+        stdout.replace(FULL_OUTPUT_PATH_PLACEHOLDER, capture_path),
+        stderr.replace(FULL_OUTPUT_PATH_PLACEHOLDER, capture_path),
+    )
+
+
+def sweep_stale_job_dirs(store: GuardedWorkspaceStore, *, retention_seconds: float) -> None:
+    """Delete background job directories whose status has not changed within the retention."""
+    cutoff = time.time() - max(0, retention_seconds)
+    try:
+        children = store.list_entries(store.resolve(WorkspaceStoreKind.TOOL_RESULTS))
+    except ToolExecutionFailure:
+        return
+    for child in children:
+        if not child.is_directory:
+            continue
+        try:
+            status = store.stat(store.child(child.ref, "status.json"))
+            mtime_ns = status.mtime_ns if status is not None else child.mtime_ns
+        except ToolExecutionFailure:
+            continue
+        if (mtime_ns / 1_000_000_000) >= cutoff:
+            continue
+        try:
+            outcome = store.delete(child.ref, recursive=True)
+            if not outcome.removed:
+                logger.debug("stale background job output remained quarantined")
+        except ToolExecutionFailure:
+            logger.debug("failed to sweep stale background shell job output", exc_info=True)
+
+
 def background_output(
     value: str, *, cap: int, failure: bool = False, display_path: str | None = None,
 ) -> tuple[str, bool]:
     """Fit both edges and the marker in the existing persisted status envelope."""
     if len(value) <= cap:
         return value, False
-    if not default_on_feature_enabled("shell_head_tail_output"):
-        return f"{value[:cap]}\n...[truncated]", True
     marker = _middle_marker(display_path)
     budget = cap + len("\n...[truncated]") - len(marker)
     head = int(budget * (0.3 if failure else 0.7))

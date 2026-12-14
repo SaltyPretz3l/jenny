@@ -171,11 +171,11 @@ const HOST_SETTINGS = (extra = {}) => ({ project_id: PROJECT, rev: 3, review_mod
   updated_by: ME, updated_at: AT, ...extra });
 const answered = (change) => projectAnswer('team.project.settings.get', { ok: true, settings: HOST_SETTINGS(change) }, { project_id: PROJECT });
 
-test('the settings answer carries the four review fields and still drops the host\'s execution_mode', () => {
+test('the settings answer carries the four review fields, the host\'s execution_mode and a default deps report (row 145 E1)', () => {
   const answer = answered();
   assert.deepEqual(answer, { ok: true, settings: { project_id: PROJECT, rev: 3, review_mode: 'second_eyes', protected_paths: ['config', 'src/secrets'],
-    approval_ttl_ms: 3_600_000, default_model: 'qwen3:8b', pulse: { enabled: true, events: ['plan', 'upload'] }, updated_by: ME, updated_at: AT } });
-  assert.equal(Object.hasOwn(answer.settings, 'execution_mode'), false);
+    approval_ttl_ms: 3_600_000, default_model: 'qwen3:8b', pulse: { enabled: true, events: ['plan', 'upload'] }, execution_mode: 'off',
+    deps: { state: 'none', prepared_at: null, prepared_by: null, reason: null }, updated_by: ME, updated_at: AT } });
   assert.equal(answered({ default_model: null, review_mode: 'any_writer', protected_paths: [] }).settings.default_model, null);
 });
 

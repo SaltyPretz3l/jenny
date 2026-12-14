@@ -804,9 +804,10 @@ def test_normalize_context_blocks_keeps_every_allowlisted_kind_in_order() -> Non
         {"kind": "profile_overview", "content": "## Profile Overview"},
         {"kind": "board", "content": "## Board\nBoard now:\nboard Plan"},
         {"kind": "team", "content": "## Team Conversation\nThis turn:\nTeam: Crew"},
+        {"kind": "chat_tool_notes", "content": "The computer tool is off in this chat."},
     ]
     assert normalize_context_blocks(blocks) == blocks
-    assert len(blocks) == len(CONTEXT_BLOCK_KINDS) == MAX_CONTEXT_BLOCKS == 9
+    assert len(blocks) == len(CONTEXT_BLOCK_KINDS) == MAX_CONTEXT_BLOCKS == 10
 
 
 def test_session_role_is_a_closed_enum_or_absent() -> None:
@@ -1087,13 +1088,14 @@ def test_normalize_media_attachments_requires_a_managed_root_for_audio(tmp_path:
         )
 
 
-def test_normalize_media_attachments_still_rejects_video_and_unknown_kinds(
+def test_normalize_media_attachments_still_rejects_unknown_kinds(
     tmp_path: Path,
 ) -> None:
+    # Video is its own kind since row 143 S3; anything else still falls to the image path.
     clip_path = _write_audio(tmp_path)
     config = SimpleNamespace(electron_state_root=str(tmp_path))
 
-    for kind in ("video", "document", ""):
+    for kind in ("document", ""):
         with pytest.raises(ValueError, match="only support image entries"):
             vision_attachments.normalize_media_attachments(
                 [_audio_entry(clip_path), {"kind": kind, "assetPath": str(clip_path)}],
@@ -1139,3 +1141,74 @@ def test_audio_rejection_diagnostics_are_bounded_and_redacted(
         and getattr(record, "data", {}).get("reason") == "audio_signature"
         for record in caplog.records
     )
+
+
+# ---------------------------------------------------------------------------
+# video entries (row 143 S3): stills from the managed video root, one video
+# ---------------------------------------------------------------------------
+
+
+def _write_stills(state_root: Path, stem: str = "1_aaaaaaaaaaaa", folder: str = "video") -> list[str]:
+    from PIL import Image
+
+    root = state_root / "attachments" / folder
+    root.mkdir(parents=True, exist_ok=True)
+    paths = []
+    for index in range(8):
+        buffer = io.BytesIO()
+        Image.new("RGB", (64, 36), (index * 20, 0, 0)).save(buffer, format="JPEG")
+        path = root / f"{stem}_s{index + 1:02d}.jpg"
+        path.write_bytes(buffer.getvalue())
+        paths.append(str(path))
+    return paths
+
+
+def _video_entry(paths: list[str], **extra: object) -> dict[str, object]:
+    return {
+        "id": "v", "kind": "video", "displayName": "Trip.mp4", "durationMs": 8000, "sourceKind": "file",
+        "stills": [{"assetPath": path, "mimeType": "image/jpeg"} for path in paths], **extra,
+    }
+
+
+def test_normalize_media_attachments_loads_a_video_as_its_stills(tmp_path: Path) -> None:
+    from sidecar.ai.engines.media_input import VideoStills
+
+    images, clips, videos = vision_attachments.normalize_media_attachments(
+        [_video_entry(_write_stills(tmp_path))],
+        config=SimpleNamespace(electron_state_root=str(tmp_path)),
+    )
+
+    assert images == [] and clips == []
+    assert len(videos) == 1 and isinstance(videos[0], VideoStills)
+    assert len(videos[0].stills) == 8
+    assert videos[0].note().still_count == 8
+
+
+def test_normalize_media_attachments_refuses_a_second_video(tmp_path: Path) -> None:
+    first = _write_stills(tmp_path)
+    second = _write_stills(tmp_path, stem="2_bbbbbbbbbbbb")
+
+    with pytest.raises(ValueError, match="at most 1 video attachment"):
+        vision_attachments.normalize_media_attachments(
+            [_video_entry(first), _video_entry(second)],
+            config=SimpleNamespace(electron_state_root=str(tmp_path)),
+        )
+
+
+def test_normalize_media_attachments_refuses_stills_outside_the_video_root(tmp_path: Path) -> None:
+    _write_stills(tmp_path)
+    images_folder = _write_stills(tmp_path, folder="images")
+
+    with pytest.raises(ValueError, match="app-managed video still asset store"):
+        vision_attachments.normalize_media_attachments(
+            [_video_entry(images_folder)],
+            config=SimpleNamespace(electron_state_root=str(tmp_path)),
+        )
+
+
+def test_normalize_media_attachments_refuses_a_video_without_stills(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="1 to 16 stills"):
+        vision_attachments.normalize_media_attachments(
+            [_video_entry([])],
+            config=SimpleNamespace(electron_state_root=str(tmp_path)),
+        )

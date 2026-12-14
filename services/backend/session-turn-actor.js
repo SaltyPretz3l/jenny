@@ -1,18 +1,7 @@
 const { randomUUID } = require('node:crypto');
 const { createSessionBusyError } = require('./chat-stream-admission');
-const {
-  hasTerminalMessageEvidence,
-  isTerminalMessageStatus,
-  messageMatchesStream,
-} = require('./active-turn-terminal-evidence');
 const { recordLifecycleDiagnostic } = require('./chat-lifecycle-diagnostics');
-const { INTERACTIVE_ERROR_CODES } = require('./error-codes');
-const {
-  continuationSnapshotMatches,
-  getContinuationToken,
-  getPendingQuestionBatch,
-  normalizeContinuationToken,
-} = require('./session-turn-continuation');
+const { getContinuationToken } = require('./session-turn-continuation');
 const { normalizeIdentifier } = require('./generated-chat-lifecycle-contract');
 const {
   adoptPendingTerminalRepair: adoptRepairLease,
@@ -34,54 +23,18 @@ const {
   queuedSubmissionBlock,
   requireStore,
   resolveCheckpointResumeIdentity,
-  sessionMessages,
 } = require('./session-turn-actor-resume');
+const {
+  asGeneration,
+  recoveryError,
+  sessionTurnActorActiveTurnMethods,
+} = require('./session-turn-actor-active-turn');
+const { sessionTurnActorContinuationMethods } = require('./session-turn-actor-continuation');
+const { sessionTurnActorDeletionMethods } = require('./session-turn-actor-deletion');
+const { sessionTurnActorRecoveryMethods } = require('./session-turn-actor-recovery');
+const { installPrototypeMethods } = require('../shared/install-prototype-methods');
 const { normalizeId } = require('../shared/normalize');
-const { isRecord } = require('../value-utils');
 const DEFAULT_MAX_ACTORS = 512;
-const DEFAULT_QUIESCENCE_TIMEOUT_MS = 5_000;
-const MAX_QUIESCENCE_TIMEOUT_MS = 60_000;
-const INTERRUPTED_MESSAGE = 'This turn was interrupted before it could finish.';
-const RETRYABLE_TERMINAL_STATUSES = new Set([
-  'cancelled', 'denied', 'error', 'errored', 'failed', 'interrupted', 'preempted',
-  'runtime_error', 'timeout']);
-function asGeneration(value, fallback = 0) { const parsed = Number(value); return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : fallback; }
-function normalizeStatus(value) {
-  return normalizeId(value).replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/[\s.-]+/g, '_').toLowerCase();
-}
-function terminalConsumesContinuation(messages, streamId) {
-  const terminal = [...(Array.isArray(messages) ? messages : [])].reverse().find(
-    (message) => messageMatchesStream(message, streamId)
-      && isTerminalMessageStatus(message?.status)
-  );
-  if (!terminal) return false;
-  const status = normalizeStatus(terminal.terminal_status || terminal.status);
-  if (
-    RETRYABLE_TERMINAL_STATUSES.has(status)
-    || terminal.retryable === true
-    || Boolean(normalizeId(terminal.stream_error))
-    || Boolean(normalizeId(terminal.error_code))
-  ) return false;
-  return true;
-}
-function continuationError(reason, retryable = false) {
-  const code = INTERACTIVE_ERROR_CODES.INVALID_CONTINUATION;
-  return Object.assign(new Error(`Interactive continuation rejected (${code}).`), {
-    code, category: 'interactive_continuation',
-    reason: normalizeId(reason) || 'invalid_continuation',
-    retryable: Boolean(retryable),
-  });
-}
-function recoveryError(reason, cause = null) {
-  const error = Object.assign(new Error(
-    'The previous interrupted turn could not be recovered durably.'
-  ), {
-    code: 'active_turn_recovery_failed', category: 'persistence', retryable: true,
-    reason: normalizeId(reason) || 'recovery_failed',
-  });
-  if (cause) error.cause = cause;
-  return error;
-}
 class SessionTurnActorRegistry {
   constructor({ maxActors = DEFAULT_MAX_ACTORS, logger = null,
     now = () => Date.now(), createId = () => randomUUID(), terminalRepairStore = null } = {}) {
@@ -362,160 +315,6 @@ class SessionTurnActorRegistry {
   blockCheckpointOrphan(options) { return blockCheckpointOrphanLease(this, options); }
   pauseRecoveredCheckpoint(options) { return pauseRecoveredCheckpointLease(this, options); }
   settleCheckpointOrphan(options) { return settleCheckpointOrphanLease(this, options); }
-  attachContinuationToken(lease, batch) {
-    const reason = this._leaseReason(lease);
-    if (reason) {
-      this._logDrop(lease, 'attach_continuation_token', reason);
-      throw continuationError(reason);
-    }
-    const batchId = normalizeId(batch?.batch_id);
-    if (!batchId) throw continuationError('missing_batch_id');
-    const token = {
-      token_id: this._id('continuation'), session_id: lease.identity.sessionId,
-      session_incarnation: lease.identity.sessionIncarnation,
-      batch_id: batchId, prior_generation: lease.identity.generation,
-      consumed: false, issued_at: this._timestamp(),
-    };
-    const nextBatch = { ...batch, continuation_token: token };
-    if (!this._writeBatch(lease.store, lease.identity.sessionId, nextBatch, token)) {
-      throw continuationError('token_persist_failed', true);
-    }
-    lease.continuationReplaced = true;
-    lease.consumedContinuation = null;
-    return nextBatch;
-  }
-  beginDeletion(sessionId, { cancel = null, onlyIfIdle = false } = {}) {
-    const id = normalizeId(sessionId);
-    if (!id) throw new TypeError('SessionTurnActor.beginDeletion requires sessionId.');
-    const actor = this._getActor(id, null);
-    if (onlyIfIdle && (actor.deletionHandle || actor.lease || actor.controller || actor.pendingMutations.size)) return null;
-    if (actor.deletionHandle) return actor.deletionHandle;
-    if (actor.tombstoned) {
-      return {
-        sessionId: id,
-        sessionIncarnation: actor.sessionIncarnation,
-        deletionId: this._id('deletion'),
-        actor,
-        lease: null,
-        controller: null,
-        quiesced: true,
-        committed: true,
-        rolledBack: false,
-        alreadyCommitted: true,
-        result: actor.deletionResult || { object: 'session', id, deleted: true },
-      };
-    }
-    actor.deleting = true;
-    const lease = actor.lease;
-    const controller = actor.controller
-      || lease?.controller || lease?.activeStreams?.get?.(lease?.identity?.streamId) || null;
-    const handle = {
-      sessionId: id, sessionIncarnation: actor.sessionIncarnation,
-      deletionId: this._id('deletion'), actor, lease, controller,
-      cancel: typeof cancel === 'function' ? cancel : null,
-      pendingMutationPromises: [...actor.pendingMutations],
-      quiesced: false, committed: false, rolledBack: false, commitPromise: null,
-    };
-    actor.deletionHandle = handle;
-    this._cancelForDeletion(actor, lease, controller);
-    return handle;
-  }
-  async awaitQuiescence(handle, { timeoutMs = DEFAULT_QUIESCENCE_TIMEOUT_MS } = {}) {
-    if (handle?.alreadyCommitted) {
-      return { ok: true, quiesced: true, timedOut: false, alreadyCommitted: true };
-    }
-    if (!this._currentDeletion(handle)) {
-      return { ok: false, quiesced: false, reason: 'stale_deletion_handle' };
-    }
-    const barriers = [
-      ...(handle.lease?.providerQuiescedPromise ? [handle.lease.providerQuiescedPromise] : []),
-      ...(handle.lease?.settledPromise ? [handle.lease.settledPromise] : []),
-      ...(Array.isArray(handle.pendingMutationPromises) ? handle.pendingMutationPromises : []),
-    ];
-    if (!barriers.length) {
-      handle.quiesced = true;
-      return { ok: true, quiesced: true, timedOut: false };
-    }
-    const pending = Promise.allSettled(barriers);
-    const parsed = Number(timeoutMs);
-    const delay = Math.min(Math.max(
-      Number.isFinite(parsed) ? parsed : DEFAULT_QUIESCENCE_TIMEOUT_MS, 0
-    ), MAX_QUIESCENCE_TIMEOUT_MS);
-    let timer;
-    const timeout = new Promise((resolve) => {
-      timer = setTimeout(() => resolve({ timedOut: true }), delay);
-    });
-    const settled = Promise.resolve(pending).then(
-      () => ({ timedOut: false, rejected: false }),
-      () => ({ timedOut: false, rejected: true })
-    );
-    const result = await Promise.race([settled, timeout]);
-    clearTimeout(timer);
-    handle.quiesced = result.timedOut !== true;
-    if (result.timedOut) {
-      return { ok: false, quiesced: false, timedOut: true, reason: 'quiescence_timeout' };
-    }
-    return { ok: true, quiesced: true, timedOut: false, rejected: result.rejected };
-  }
-  commitDeletion(handle, mutation) {
-    if (handle?.alreadyCommitted) {
-      return Promise.resolve({ ok: true, result: handle.result, alreadyCommitted: true });
-    }
-    if (!this._currentDeletion(handle)) {
-      return Promise.resolve({ ok: false, reason: 'stale_deletion_handle' });
-    }
-    if (!handle.quiesced) return Promise.resolve({ ok: false, reason: 'not_quiesced' });
-    if (typeof mutation !== 'function') {
-      throw new TypeError('SessionTurnActor.commitDeletion requires a mutation function.');
-    }
-    if (handle.commitPromise) return handle.commitPromise;
-    const actor = handle.actor;
-    actor.tombstoned = true;
-    handle.commitPromise = (async () => {
-      const result = await mutation();
-      const explicitlyDeleted = result === true || (
-        isRecord(result)
-        && (result.deleted === true || (result.ok === true && result.deleted !== false))
-      );
-      if (!explicitlyDeleted) {
-        return { ok: false, reason: 'delete_refused', result };
-      }
-      if (handle.lease) {
-        this._removeController(handle.lease, actor);
-        handle.lease.released = true;
-        handle.lease.settleLease();
-      }
-      actor.lease = null;
-      actor.deleting = false;
-      actor.tombstoned = true;
-      actor.deletionResult = result;
-      actor.deletionHandle = null;
-      handle.committed = true;
-      this._touch(actor);
-      return { ok: true, result };
-    })();
-    return handle.commitPromise;
-  }
-  rollbackDeletion(handle) {
-    if (!this._currentDeletion(handle)) return false;
-    const actor = handle.actor;
-    actor.deleting = false;
-    actor.tombstoned = false;
-    actor.deletionHandle = null;
-    handle.rolledBack = true;
-    if (handle.lease && actor.lease === handle.lease) {
-      // A timed-out cancellation may still be executing. Keep that lease as
-      // the admission barrier until its own terminal path releases it; a new
-      // generation must never overlap the unresolved zombie.
-      this._log('WARN', 'lifecycle.session_delete_rollback_pending_turn', {
-        sessionId: handle.sessionId,
-        streamId: handle.lease.identity.streamId,
-        generation: handle.lease.identity.generation,
-      });
-    }
-    this._touch(actor);
-    return true;
-  }
   _getActor(sessionId, store) {
     const existing = this._actors.get(sessionId);
     if (existing) {
@@ -580,323 +379,6 @@ class SessionTurnActorRegistry {
       code: 'actor_registry_full', category: 'resource_limit', retryable: true,
     });
   }
-  _recoverOrphan(actor, store, activeTurn) {
-    const { sessionId } = actor;
-    const requestId = normalizeId(activeTurn.request_id);
-    const streamId = normalizeId(activeTurn.stream_id || requestId);
-    if (!requestId || !streamId) {
-      actor.recoveryBlocked = 'invalid_active_turn';
-      throw recoveryError(actor.recoveryBlocked);
-    }
-    try {
-      const messages = sessionMessages(store, sessionId);
-      const terminalEvidence = hasTerminalMessageEvidence(messages, streamId);
-      const session = store.getSession(sessionId);
-      const pendingBatch = getPendingQuestionBatch(session);
-      const continuationToken = getContinuationToken(session, pendingBatch);
-      const restoreRequired = activeTurn.continuation_restore_required === true;
-      const terminalConsumedContinuation = terminalEvidence
-        && terminalConsumesContinuation(messages, streamId);
-      if (
-        pendingBatch
-        && continuationToken?.consumed
-        && (!terminalConsumedContinuation || restoreRequired)
-      ) {
-        const restoredToken = { ...continuationToken, consumed: false };
-        if (!this._writeBatch(store, sessionId, {
-          ...pendingBatch,
-          continuation_token: restoredToken,
-        }, restoredToken)) {
-          throw recoveryError('continuation_restore_failed');
-        }
-        this._log('INFO', 'lifecycle.orphan_continuation_restored', {
-          sessionId,
-          streamId,
-          generation: asGeneration(activeTurn.generation, null),
-        });
-      }
-      if (!terminalEvidence) {
-        const timestamp = this._timestamp();
-        const existing = sessionMessages(store, sessionId)
-          .find((message) => normalizeId(message?.id) === `assistant_${streamId}`);
-        const row = {
-          id: `assistant_${streamId}`, role: 'assistant', content: INTERRUPTED_MESSAGE,
-          status: 'interrupted', terminal_status: 'interrupted', stream_error: INTERRUPTED_MESSAGE,
-          category: 'interrupted', retryable: true, parent_stream_id: streamId, timestamp,
-          finalizedAt: timestamp,
-          client_message_id: `assistant_${streamId}`,
-        };
-        let persisted;
-        if (existing && typeof store.updateMessage === 'function') {
-          persisted = store.updateMessage(sessionId, row.id,
-            { ...row, content: String(existing.content || INTERRUPTED_MESSAGE) });
-        } else {
-          persisted = typeof store.appendMessage === 'function'
-            ? store.appendMessage(sessionId, row, { updatePreview: true })
-            : store.appendLocalMessage?.(sessionId, row, { updatePreview: true });
-        }
-        if (!persisted) throw recoveryError('interrupted_persist_refused');
-        this._flush(store, sessionId, 'interrupted_flush_refused');
-      }
-      if (!this._clearOrphanActiveTurnDurably(store, sessionId, activeTurn)) {
-        throw recoveryError('active_turn_clear_durability_failed');
-      }
-      actor.generation = Math.max(actor.generation, asGeneration(activeTurn.generation));
-      actor.recoveryBlocked = '';
-      this._log('INFO', 'lifecycle.orphan_turn_interrupted', {
-        sessionId, streamId, generation: asGeneration(activeTurn.generation, null),
-      });
-    } catch (error) {
-      const normalized = error?.code === 'active_turn_recovery_failed'
-        ? error
-        : recoveryError('recovery_exception', error);
-      actor.recoveryBlocked = normalized.reason;
-      throw normalized;
-    }
-  }
-  _flush(store, sessionId, reason) {
-    const flushed = typeof store.flushSession === 'function'
-      ? store.flushSession(sessionId)
-      : store.flush?.();
-    if (flushed !== true) throw recoveryError(reason);
-  }
-  _validateContinuation(actor, store, response) {
-    const session = store.getSession(actor.sessionId);
-    const batch = getPendingQuestionBatch(session);
-    const persisted = getContinuationToken(session, batch);
-    const submitted = normalizeContinuationToken(
-      response?.continuation_token || response?.continuationToken
-    );
-    if (!batch) throw continuationError('missing_persisted_batch');
-    const batchId = normalizeId(batch.batch_id);
-    if (!batchId) throw continuationError('missing_batch_id');
-    if (normalizeId(response?.batch_id || response?.batchId) !== batchId) {
-      throw continuationError('batch_mismatch');
-    }
-    if (!continuationSnapshotMatches(batch, response)) {
-      throw continuationError('batch_snapshot_mismatch');
-    }
-    if (!persisted && !submitted) {
-      const priorGeneration = Math.max(actor.generation, 1);
-      const token = {
-        token_id: this._id('continuation'),
-        session_id: actor.sessionId,
-        session_incarnation: actor.sessionIncarnation,
-        batch_id: batchId,
-        prior_generation: priorGeneration,
-        consumed: false,
-        issued_at: this._timestamp(),
-      };
-      actor.generation = priorGeneration;
-      actor.legacyContinuationTokenId = token.token_id;
-      return { batch, token, legacy: true };
-    }
-    if (!persisted) throw continuationError('missing_persisted_token');
-    if (!submitted && actor.legacyContinuationTokenId !== persisted.token_id) {
-      throw continuationError('missing_submitted_token');
-    }
-    const candidate = submitted || persisted;
-    const fields = [
-      'token_id', 'session_id', 'session_incarnation', 'batch_id', 'prior_generation',
-    ];
-    if (fields.some((field) => candidate[field] !== persisted[field])) {
-      throw continuationError('token_mismatch');
-    }
-    if (
-      persisted.session_id !== actor.sessionId
-      || persisted.batch_id !== batchId
-      || persisted.session_incarnation !== actor.sessionIncarnation
-    ) {
-      throw continuationError('token_scope_mismatch');
-    }
-    if (persisted.prior_generation <= 0 || persisted.prior_generation > actor.generation) {
-      throw continuationError('stale_generation');
-    }
-    if (persisted.consumed || candidate.consumed) {
-      throw continuationError('token_consumed');
-    }
-    return { batch, token: persisted };
-  }
-  _consumeContinuation(lease, continuation) {
-    const token = { ...continuation.token, consumed: true };
-    const batch = { ...continuation.batch, continuation_token: token };
-    // Record the rollback snapshot before the store mutation. Some stores
-    // update their in-memory cache before reporting a failed flush; the outer
-    // reservation rollback must still be able to restore the retry token.
-    lease.consumedContinuation = continuation;
-    if (!this._writeBatch(lease.store, lease.identity.sessionId, batch, token)) {
-      throw continuationError('consume_persist_failed', true);
-    }
-  }
-  _restoreContinuation(lease) {
-    const consumed = lease.consumedContinuation;
-    if (!consumed) return false;
-    const session = lease.store.getSession(lease.identity.sessionId);
-    const batch = getPendingQuestionBatch(session);
-    const current = getContinuationToken(session, batch);
-    if (!batch || !current || current.token_id !== consumed.token.token_id) {
-      return false;
-    }
-    if (!current.consumed) return true;
-    const token = { ...current, consumed: false };
-    const restored = this._writeBatch(lease.store, lease.identity.sessionId, {
-      ...batch, continuation_token: token,
-    }, token);
-    if (!restored) {
-      this._log('ERROR', 'lifecycle.continuation_restore_failed', {
-        sessionId: lease.identity.sessionId, streamId: lease.identity.streamId,
-        generation: lease.identity.generation,
-      });
-    }
-    return restored;
-  }
-  _writeBatch(store, sessionId, batch, token) {
-    const previousBatch = getPendingQuestionBatch(store.getSession(sessionId));
-    const result = this._setBatch(store, sessionId, batch);
-    if (!result) return false;
-    const session = store.getSession(sessionId);
-    const persistedBatch = getPendingQuestionBatch(session);
-    const persistedToken = getContinuationToken(session, persistedBatch);
-    const verified = normalizeId(persistedBatch?.batch_id) === normalizeId(batch?.batch_id)
-      && persistedToken?.token_id === token.token_id
-      && persistedToken?.consumed === token.consumed;
-    const flushed = verified
-      && (typeof store.flushSession === 'function'
-        ? store.flushSession(sessionId)
-        : store.flush?.()) === true;
-    if (flushed) return true;
-    const rolledBack = this._setBatch(store, sessionId, previousBatch);
-    const rollbackFlushed = rolledBack
-      && (typeof store.flushSession === 'function'
-        ? store.flushSession(sessionId)
-        : store.flush?.()) === true;
-    if (!rollbackFlushed) {
-      this._log('ERROR', 'lifecycle.continuation_write_rollback_failed', {
-        sessionId,
-        tokenId: normalizeId(token?.token_id) || null,
-      });
-    }
-    return false;
-  }
-  _setBatch(store, sessionId, batch) {
-    const patch = { pending_question_batch: batch };
-    if (typeof store.setSessionPreferences === 'function') {
-      return store.setSessionPreferences(sessionId, patch);
-    }
-    if (typeof store.updateSession === 'function') {
-      return store.updateSession(sessionId, patch);
-    }
-    if (typeof store.upsertSession === 'function') {
-      return store.upsertSession(sessionId, patch);
-    }
-    return null;
-  }
-  _activeTurnMatches(activeTurn, identity) {
-    return Boolean(
-      activeTurn
-      && normalizeId(activeTurn.request_id) === identity.turnId
-      && normalizeId(activeTurn.turn_id) === identity.turnId
-      && normalizeId(activeTurn.stream_id) === identity.streamId
-      && normalizeId(activeTurn.user_message_id) === identity.userMessageId
-      && normalizeId(activeTurn.session_incarnation) === identity.sessionIncarnation
-      && asGeneration(activeTurn.generation, -1) === identity.generation
-    );
-  }
-  _buildActiveTurnClaim(lease, traceId = '') {
-    const timestamp = this._timestamp();
-    const { identity } = lease;
-    return {
-      request_id: identity.turnId,
-      turn_id: identity.turnId,
-      stream_id: identity.streamId,
-      user_message_id: identity.userMessageId,
-      trace_id: normalizeId(traceId) || identity.streamId,
-      session_incarnation: identity.sessionIncarnation,
-      generation: identity.generation,
-      started_at: timestamp,
-      last_event_at: timestamp,
-      status: 'awaiting_assistant',
-    };
-  }
-  _clearActiveTurnDurably(lease) {
-    const { store, identity } = lease;
-    const before = store.getActiveTurn(identity.sessionId);
-    try {
-      if (before) {
-        if (!this._activeTurnMatches(before, identity)) return false;
-        const cleared = store.clearActiveTurn(identity.sessionId, {
-          request_id: identity.turnId,
-          stream_id: identity.streamId,
-        });
-        if (!cleared) return false;
-      }
-      this._flush(store, identity.sessionId, 'active_turn_release_flush_refused');
-      if (!store.getActiveTurn(identity.sessionId)) return true;
-    } catch (_error) {
-      // Restore the conservative in-flight bracket below.
-    }
-    try {
-      const restored = store.setActiveTurn(
-        identity.sessionId,
-        before || lease.activeTurnClaim,
-        { expectedPriorStreamId: identity.streamId }
-      );
-      if (restored) {
-        this._flush(store, identity.sessionId, 'active_turn_release_rollback_flush_refused');
-      }
-    } catch (_error) {
-      // The caller installs a fail-closed recovery barrier.
-    }
-    return false;
-  }
-  _clearOrphanActiveTurnDurably(store, sessionId, activeTurn) {
-    const requestId = normalizeId(activeTurn?.request_id);
-    const streamId = normalizeId(activeTurn?.stream_id || requestId);
-    try {
-      const cleared = store.clearActiveTurn(sessionId, {
-        request_id: requestId,
-        stream_id: streamId,
-      });
-      if (!cleared) return false;
-      this._flush(store, sessionId, 'active_turn_clear_flush_refused');
-      if (!store.getActiveTurn(sessionId)) return true;
-    } catch (_error) {
-      // Restore the exact crash-recovery bracket below.
-    }
-    try {
-      const restored = store.setActiveTurn(
-        sessionId,
-        activeTurn,
-        { expectedPriorStreamId: streamId }
-      );
-      if (restored) {
-        this._flush(store, sessionId, 'active_turn_clear_rollback_flush_refused');
-      }
-    } catch (_error) {
-      // The caller leaves a fail-closed in-memory recovery barrier.
-    }
-    return false;
-  }
-  _ensureActiveTurnDurably(lease) {
-    const { store, identity } = lease;
-    try {
-      const current = store.getActiveTurn(identity.sessionId);
-      if (current && !this._activeTurnMatches(current, identity)) return false;
-      const markerRequired = lease.activeTurnClaim?.continuation_restore_required === true;
-      if (!current || (markerRequired && current.continuation_restore_required !== true)) {
-        const restored = store.setActiveTurn(
-          identity.sessionId,
-          lease.activeTurnClaim,
-          { expectedPriorStreamId: identity.streamId }
-        );
-        if (!restored) return false;
-      }
-      this._flush(store, identity.sessionId, 'active_turn_preserve_flush_refused');
-      return this._activeTurnMatches(store.getActiveTurn(identity.sessionId), identity);
-    } catch (_error) {
-      return false;
-    }
-  }
   _leaseReason(lease, allowDeleting = false) {
     const identity = lease?.identity;
     const actor = this._actors.get(normalizeId(identity?.sessionId));
@@ -919,21 +401,6 @@ class SessionTurnActorRegistry {
     actor.controller = null;
     lease.controller = null;
   }
-  _cancelForDeletion(actor, lease, controller) {
-    const handle = actor.deletionHandle;
-    try {
-      if (handle?.cancel) {
-        handle.cancel(lease?.identity?.streamId || '', controller || null);
-      } else {
-        controller?.abort?.();
-      }
-    } catch (error) {
-      this._log('WARN', 'lifecycle.deletion_abort_failed', {
-        sessionId: actor.sessionId,
-        message: String(error?.message || error).slice(0, 300),
-      });
-    }
-  }
   getQueuedSubmissionBlock(sessionId) { return queuedSubmissionBlock(this, sessionId); }
   hasActiveLifecycle(sessionId) {
     const actor = this._actors.get(normalizeId(sessionId));
@@ -943,15 +410,6 @@ class SessionTurnActorRegistry {
     );
   }
   provePausedRuntimeCleanup(sessionId, handle) { return provePausedRuntimeCleanup(this, sessionId, handle); }
-  _currentDeletion(handle) {
-    return Boolean(
-      handle
-      && this._actors.get(handle.sessionId) === handle.actor
-      && handle.actor.deletionHandle === handle
-      && !handle.committed
-      && !handle.rolledBack
-    );
-  }
   _touch(actor) {
     if (this._actors.get(actor.sessionId) !== actor) return;
     this._actors.delete(actor.sessionId);
@@ -984,6 +442,13 @@ class SessionTurnActorRegistry {
     }
   }
 }
+installPrototypeMethods(
+  SessionTurnActorRegistry.prototype,
+  sessionTurnActorActiveTurnMethods,
+  sessionTurnActorContinuationMethods,
+  sessionTurnActorDeletionMethods,
+  sessionTurnActorRecoveryMethods
+);
 function ensureSessionTurnActorRegistry(service) {
   if (!service || typeof service !== 'object') {
     throw new TypeError('ensureSessionTurnActorRegistry requires a service object.');

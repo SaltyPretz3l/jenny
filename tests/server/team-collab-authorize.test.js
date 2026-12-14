@@ -336,6 +336,11 @@ const OPERATION_ROWS = [
   ['team.project.catch_up_cancel', 'conversation.catch_up'],
   ['team.chat.catch_up', 'chat.jenny'],
   ['team.chat.catch_up_cancel', 'chat.jenny'],
+  // Row 145 E1: the execution switchboard.
+  ['team.execution.status', 'execution.read'],
+  ['team.execution.set', 'execution.manage'],
+  ['team.project.execution.set', 'project.settings'],
+  ['team.project.env.prepare', 'project.env.prepare'],
 ];
 
 // The command a client sends for `operation`, aimed at project_alpha (its conversation or project channel).

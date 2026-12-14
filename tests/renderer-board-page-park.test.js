@@ -11,7 +11,7 @@ const { JSDOM } = require('jsdom');
 
 const model = require('../services/boards/board-model');
 const manifest = require('../renderer/shell/renderer-board-script-manifest');
-const { createMemoryBoardSource } = require('../renderer/features/board/board-source-memory');
+const { createMemoryBoardSource } = require('./helpers/board-source-memory');
 const boardPage = require('../renderer/features/board/board-page');
 const { createBoardPage } = boardPage;
 const { getSharedChatDock } = require('../renderer/features/renderer-ide-chat-dock');

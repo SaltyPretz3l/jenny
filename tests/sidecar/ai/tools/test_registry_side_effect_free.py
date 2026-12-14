@@ -52,4 +52,7 @@ def test_python_execute_binding_follows_the_manifest_platforms(
     bindings = registry_module.build_tool_bindings(config=config, configure=False)
 
     assert "python_execute" not in bindings
-    assert seen == ["python_execute"]
+    # Row 238: the dataset tools follow the same manifest platform rule.
+    assert "dataset_query" not in bindings
+    assert "dataset_inspect" not in bindings
+    assert seen == ["python_execute", "dataset_query"]

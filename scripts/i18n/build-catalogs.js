@@ -3,6 +3,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { renameWithRetrySync, sleepSync } = require('../../services/shared/durable-fs');
 
 function compareOrdinal(left, right) {
   return left < right ? -1 : left > right ? 1 : 0;
@@ -63,6 +64,29 @@ function renderCatalog(catalog) {
   ].join('\n');
 }
 
+// A transient Windows share lock (a scanner, or the running dev app reading its
+// catalogs) failed the whole build once with UNKNOWN (2026-12-14 review, F11).
+const TRANSIENT_WRITE_CODES = new Set(['EBUSY', 'EPERM', 'EACCES', 'UNKNOWN']);
+const WRITE_RETRY_DELAYS_MS = [50, 150, 400];
+
+// Unchanged catalogs are left alone; a changed one is written to a temporary
+// file and renamed over the old one, so a reader never sees half a catalog.
+function writeCatalogFile(filePath, text, { fsImpl = fs, pause = sleepSync } = {}) {
+  try {
+    if (fsImpl.readFileSync(filePath, 'utf8') === text) return false;
+  } catch (_error) { /* missing or unreadable: write it */ }
+  const tempPath = `${filePath}.${process.pid}.tmp`;
+  try {
+    fsImpl.writeFileSync(tempPath, text, 'utf8');
+    renameWithRetrySync(tempPath, filePath, { fsImpl, delaysMs: WRITE_RETRY_DELAYS_MS,
+      retryCodes: TRANSIENT_WRITE_CODES, ignoreCooldown: true, sleep: pause });
+    return true;
+  } catch (error) {
+    try { fsImpl.rmSync(tempPath, { force: true }); } catch (_cleanup) { /* best effort */ }
+    throw error;
+  }
+}
+
 function buildCatalogs(localesDir) {
   const names = fs.readdirSync(localesDir).sort(compareOrdinal);
   const jsonNames = names.filter((name) => name.endsWith('.json'));
@@ -77,7 +101,7 @@ function buildCatalogs(localesDir) {
     }
   }
   for (const [tag, catalog] of catalogs) {
-    fs.writeFileSync(path.join(localesDir, `${tag}.catalog.js`), renderCatalog(catalog), 'utf8');
+    writeCatalogFile(path.join(localesDir, `${tag}.catalog.js`), renderCatalog(catalog));
   }
   return jsonNames.length;
 }
@@ -96,4 +120,4 @@ function main(argv = process.argv.slice(2)) {
 
 if (require.main === module) process.exitCode = main();
 
-module.exports = { buildCatalogs, compareOrdinal, main, parseCatalog, renderCatalog };
+module.exports = { buildCatalogs, compareOrdinal, main, parseCatalog, renderCatalog, writeCatalogFile };

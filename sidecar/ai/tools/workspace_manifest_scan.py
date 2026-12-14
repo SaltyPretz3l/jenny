@@ -15,7 +15,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Callable, Iterable
 
-from sidecar.ai.tools.builtins.filesystem import SEARCH_IGNORE_DIRS, workspace_relative_path
+from sidecar.ai.tools.builtins.filesystem_common import SEARCH_IGNORE_DIRS, workspace_relative_path
 from sidecar.ai.tools.contracts import ToolExecutionFailure
 from sidecar.ai.tools.workspace import WorkspaceGuard
 from sidecar.ai.tools.workspace_manifest_policy import (

@@ -5,15 +5,7 @@ const assert = require('node:assert/strict');
 
 const { WorkspaceRootCoordinator } = require('../services/workspace-root-coordinator');
 
-function deferred() {
-  let resolve;
-  let reject;
-  const promise = new Promise((resolvePromise, rejectPromise) => {
-    resolve = resolvePromise;
-    reject = rejectPromise;
-  });
-  return { promise, resolve, reject };
-}
+const { deferred } = require('./helpers/deferred');
 
 function createTimerHarness() {
   let nextId = 1;

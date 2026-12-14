@@ -128,8 +128,22 @@
       });
       return viewer;
     }
+    // A sent video opens on its own stills only, from still 1 (row 143 S4); the chat's whole list does not hold them.
+    function videoTarget({ sessionId, select, contextNode }) {
+      for (const message of ctx.state?.messagesBySession?.get(sessionId) || []) {
+        const attachment = (Array.isArray(message?.attachments) ? message.attachments : []).find((candidate) => candidate?.id === select.id);
+        if (!attachment) continue;
+        const items = root.rendererSessionImageList.listVideoStills(attachment, {
+          sessionId, messageId: message.id === undefined || message.id === null ? '' : String(message.id),
+          toFileUrl: root.rendererTranscriptAttachmentsUtils.toFileAssetUrl,
+        });
+        return items.length ? { items, index: 0, contextNode } : null;
+      }
+      return null;
+    }
     // The chat's whole image list, opened at the selected image; an unlisted artifact opens alone.
     function galleryTarget({ sessionId, select, contextNode }) {
+      if (select.kind === 'video') return videoTarget({ sessionId, select, contextNode });
       const items = root.rendererSessionImageList.listSessionImages(ctx.state?.messagesBySession?.get(sessionId), {
         sessionId, deletedArtifactIds: ctx.state?.artifacts?.deletedArtifactIds,
         toFileUrl: root.rendererTranscriptAttachmentsUtils.toFileAssetUrl,

@@ -1,0 +1,580 @@
+/* Row 223 C7 + Row 240 F4 (D1 A): #team's typing line above the box, in the unified column; its height stays. */
+.team-conv__box .team-typing {
+  inline-size: min(var(--team-col-max, calc(var(--chat-measure-cap) + 42px)), calc(100% - 36px));
+  max-inline-size: var(--team-col-max, calc(var(--chat-measure-cap) + 42px));
+  margin-inline: auto;
+  padding-inline: 2px;
+  box-sizing: border-box;
+}
+
+/* D1 A: Ask Jenny beside Send. The two buttons keep their size; the hint gives way first. */
+.team-conv--channel .team-composer__bar [data-project-action="ask"] {
+  flex: none;
+  margin-inline-end: var(--space-2);
+}
+
+/* D2 A: Next up, one soft tray above the box (the .team-batch tray's frame), one line per queued ask. */
+.team-next {
+  inline-size: min(var(--team-col-max, calc(var(--chat-measure-cap) + 42px)), calc(100% - 36px));
+  max-inline-size: var(--team-col-max, calc(var(--chat-measure-cap) + 42px));
+  margin-inline: auto;
+  margin-block-end: var(--space-3);
+  padding-block: var(--space-3);
+  padding-inline: var(--space-5);
+  box-sizing: border-box;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  font-size: var(--font-size-body);
+  color: var(--text-secondary);
+}
+
+.team-next__head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-4);
+}
+
+.team-next__title {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.team-next__note {
+  font-size: var(--font-size-caption);
+  color: var(--text-muted);
+}
+
+.team-next__list {
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.team-next__row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  min-block-size: 26px;
+}
+
+.team-next__n {
+  flex: none;
+  inline-size: 1.4em;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.team-next__who {
+  flex: none;
+  color: var(--text-primary);
+}
+
+.team-next__text {
+  flex: 1;
+  min-inline-size: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.team-next__acts {
+  display: flex;
+  flex: none;
+  gap: var(--space-2);
+}
+
+.team-next__edit {
+  flex: 1;
+  min-inline-size: 0;
+}
+
+/* A waiting approval (row 221 D1 + Row 240 F4): Local Chat's own dock directly above the message box in the unified column. */
+.team-conv__box .approval-dock {
+  box-sizing: border-box;
+  inline-size: min(var(--team-col-max, calc(var(--chat-measure-cap) + 42px)), calc(100% - 36px));
+  max-inline-size: var(--team-col-max, calc(var(--chat-measure-cap) + 42px));
+  margin-inline: auto;
+}
+
+/* A reader's card, and one being answered: the buttons are greyed (the reason is on them and in the who-line). */
+.team-conv__box .approval-dock :is(.tool-approve-btn, .tool-deny-btn):disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+/* Read-only: the shell stays where it is and the sentence takes the field's place. */
+.team-conv__locked {
+  display: flex;
+  align-items: center;
+  gap: var(--space-5);
+  min-block-size: 44px;
+  padding-inline: var(--space-5);
+  font-size: var(--font-size-body);
+  color: var(--text-secondary);
+}
+
+.team-conv__locked > span,
+.team-conv__locked > p {
+  flex: 1;
+  min-inline-size: 0;
+  margin: 0;
+}
+
+.team-conv__locked[hidden] {
+  display: none;
+}
+
+/* The readers' line (E68 + Row 240 F4): always there, under the box, aligned with the unified column. */
+.team-conv__standing {
+  box-sizing: border-box;
+  max-inline-size: var(--team-col-max, calc(var(--chat-measure-cap) + 42px));
+  margin: 0 auto;
+  padding-block: 0 var(--space-4);
+  padding-inline: var(--space-8);
+  text-align: center;
+  font-size: var(--font-size-caption);
+  color: var(--text-muted);
+}
+
+.team-head__rename {
+  opacity: 0;
+}
+
+.team-head__rename:disabled {
+  cursor: default;
+}
+
+/* The title being renamed: the field where the title was, no wider than a title needs. */
+.team-head .team-inline-name.team-head__title {
+  flex: 0 1 360px;
+}
+
+.team-head:is(:hover, :focus-within) .team-head__rename {
+  opacity: 1;
+}
+
+/* --------------------------------------- shared conversation as a channel (row 171) */
+
+/* Owner pick 2026-11-16, mockup team-conversation-channel: #team's own scroller, rows and composer (.team-scroll,
+ * .team-msg*, .team-composer*, the team-chat-*.css sheets) under the conversation head. Only what differs is set here: the working
+ * chip in Jenny's row and the frame of the turn's transcript popover (its insides keep the local chat's stylesheets). */
+.team-conv--channel {
+  position: relative;
+}
+
+.team-conv--channel .team-conv__scroll {
+  padding-block: 8px 6px;
+  padding-inline: 0;
+}
+
+.team-conv--channel [data-conv-region="log"],
+.team-conv--channel [data-conv-region="live"],
+.team-conv--channel [data-conv-region="queued"] {
+  display: contents;
+}
+
+.team-conv--channel .team-conv__qform {
+  margin: 0;
+}
+
+/* Approval receipts line up with the rows' text column (.team-msg: 18px padding, 30px avatar, 12px gap). */
+.team-conv--channel .team-conv__receipts {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-block: 2px 4px;
+  padding-inline: 60px 18px;
+}
+
+.team-conv--channel .team-conv__receipts .tool-approval-block {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.team-receipt__what {
+  color: var(--text-secondary);
+}
+
+.team-conv--channel .team-msg__text:empty {
+  display: none;
+}
+
+/* Row 221 C3: Jenny's line stands under what she said. */
+.team-conv--channel .team-msg[data-turn-id] .team-msg__text {
+  margin-block-end: var(--space-2);
+}
+
+/* Owner 2026-11-16: #team's 7% hover wash flickers across a long reply. Jenny's rows keep only their toolbar; members' rows go lighter. */
+.team-conv--channel .team-msg:is(:hover, :focus-within) {
+  background: color-mix(in srgb, var(--text-muted) 3%, transparent);
+}
+
+.team-conv--channel .team-msg[data-turn-id]:is(:hover, :focus-within) {
+  background: transparent;
+}
+
+/* Row 240 F4 (D1 A): centered unified column for Project Chat rows; Board drawer keeps compact full-width fit. */
+.team-conv--channel:not([data-board="true"]) .team-conv__scroll [data-conv-region="log"] > :is(.team-day, .team-new, .team-msg, .team-conv-note),
+.team-conv--channel:not([data-board="true"]) .team-conv__scroll [data-conv-region="live"] > :is(.team-day, .team-new, .team-msg, .team-conv-note) {
+  box-sizing: border-box;
+  inline-size: min(var(--team-col-max, calc(var(--chat-measure-cap) + 42px)), 100%);
+  margin-inline: auto;
+}
+
+/* Row 240 F3 (D2 A): Local Chat prose legibility in Project Chats; side-thread & Board drawer stay compact at 14px. */
+.team-conv--channel:not([data-board="true"]) .team-conv__scroll .team-msg__text {
+  font-size: var(--font-size-prose);
+  line-height: 1.6;
+  color: var(--text-primary);
+}
+
+.team-conv--channel[data-board="true"] .team-msg__text {
+  font-size: var(--font-size-body);
+  line-height: 1.55;
+  max-inline-size: 100%;
+}
+
+.team-conv--channel[data-board="true"] .team-composer-root {
+  align-items: stretch;
+  padding-inline: 0;
+}
+
+.team-conv--channel[data-board="true"] .team-composer-root > :is(.team-typing, .team-composer__scope, .team-composer) {
+  inline-size: auto;
+  max-inline-size: none;
+  margin-inline: 18px;
+}
+
+.team-conv--channel[data-board="true"] .team-conv__box :is(.team-typing, .approval-dock, .team-next, .team-batch, [data-conv-box="recap"], .team-note-line, .team-drive--above) {
+  inline-size: calc(100% - 36px);
+  max-inline-size: none;
+  margin-inline: auto;
+}
+
+.team-conv--channel[data-board="true"] .team-conv__standing {
+  max-inline-size: none;
+}
+
+/* Row 240 F10 (D3 A): turn rhythm, dimmed pre-tool lead-in, quiet prompt tint, accent asked-Jenny tag. */
+.team-conv--channel:not([data-board="true"]) .team-conv__scroll .team-msg[data-first="true"] {
+  margin-block-start: 20px;
+}
+
+.team-conv--channel:not([data-board="true"]) .team-conv__scroll .team-msg[data-turn-id] {
+  margin-block-start: 14px;
+}
+
+.team-conv-note {
+  padding-block: 6px;
+  font-size: var(--font-size-caption);
+}
+
+.team-msg__lead-in {
+  color: var(--text-secondary);
+  margin-block-end: 0.9em;
+}
+
+.team-conv--channel:not([data-board="true"]) .team-conv__scroll .team-msg[data-asked-jenny="true"] {
+  padding-block: 10px;
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--text-primary) 4.5%, transparent);
+}
+
+.team-conv--channel:not([data-board="true"]) .team-conv__scroll .team-msg[data-asked-jenny="true"]:is(:hover, :focus-within) {
+  background: color-mix(in srgb, var(--text-primary) 6%, transparent);
+}
+
+.team-msg__asked-tag {
+  font-size: var(--font-size-caption);
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.team-conv--channel .team-conv__box {
+  padding-inline: 0;
+}
+
+.team-conv--channel .team-composer[hidden],
+.team-conv--channel .team-composer__field[hidden],
+.team-conv--channel .team-composer__bar[hidden] {
+  display: none;
+}
+
+.team-conv--channel .team-composer__bar > [data-conv-box] {
+  display: contents;
+}
+
+.team-conv--channel .team-composer__bar .team-composer__hint {
+  margin-inline-start: auto;
+  min-inline-size: 0;
+}
+
+/* Jenny's work in her turn (row 221 D2 C): one heading for her steps with "Details" beside it, one quiet line per step
+ * (Local Chat's minimal tool row: styles/chat-machinery.css), and one steady line while the turn runs, waits or failed. */
+.team-turn-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.team-turn-state {
+  font-size: var(--font-size-footnote);
+  color: var(--text-muted);
+}
+
+.team-steps__head {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-inline-size: 100%;
+  margin-block: 2px;
+  padding: 3px 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--font-size-body);
+  cursor: pointer;
+  text-align: start;
+}
+
+.team-steps__head > span:first-child {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.team-steps__head:hover {
+  color: var(--text-primary);
+}
+
+.team-steps__head:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-outline);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
+.team-steps__counts {
+  flex: none;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.team-steps__head svg {
+  flex: none;
+  inline-size: 12px;
+  block-size: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  transition: transform var(--motion-duration-fast);
+}
+
+.team-steps__head[aria-expanded="false"] svg {
+  transform: rotate(-90deg);
+}
+
+.team-steps__head[aria-expanded="false"]:dir(rtl) svg {
+  transform: rotate(90deg);
+}
+
+.team-steps__more {
+  margin-inline-start: var(--space-4);
+  padding: 2px var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: var(--font-size-footnote);
+  cursor: pointer;
+}
+
+.team-turn-state + .team-steps__more,
+.team-live-line .team-steps__more {
+  margin-inline-start: var(--space-2);
+}
+
+.team-steps__more:hover,
+.team-steps__more[aria-expanded="true"] {
+  color: var(--text-primary);
+  background: var(--rail-hover-bg);
+}
+
+.team-steps__more:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-outline);
+  outline-offset: 1px;
+}
+
+.team-steps__body {
+  max-inline-size: 72ch;
+  padding-block: 2px 4px;
+}
+
+.team-steps__body .chat-row {
+  padding-inline: 0;
+}
+
+/* A step's line: the verb, the file's name as text (never a link here), the words; the answer, the counts and the status close it. */
+.team-step .tool-call-row-toggle {
+  inline-size: 100%;
+}
+
+.team-step__path {
+  flex: 0 4 auto;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--tl-font-ui);
+  color: var(--text-secondary);
+}
+
+.team-live-line {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-block-size: 24px;
+  margin-block: 4px 2px;
+  font-size: var(--font-size-footnote);
+  color: var(--text-secondary);
+}
+
+.team-live-line .status-dot {
+  flex: none;
+}
+
+.team-live-line__label {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.team-live-line__label.shimmer-active {
+  animation: shimmer-text var(--motion-duration-sheen) var(--motion-ease-standard) infinite;
+}
+
+.team-live-line__time {
+  flex: none;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.team-live-line[data-state="asks"] .team-live-line__label {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.team-live-line[data-state="failed"] .team-live-line__label {
+  color: var(--text-danger-soft);
+}
+
+.team-live-line .team-icon-btn {
+  flex: none;
+  height: 24px;
+  margin-inline-start: var(--space-2);
+}
+
+.team-live-line .team-icon-btn rect {
+  fill: currentColor;
+  stroke: none;
+}
+
+.team-live-line .btn {
+  flex: none;
+  margin-inline-start: var(--space-2);
+}
+
+/* Row 145 C6: the latest line of a running command's output, one quiet line under the turn's live line. */
+.team-live-out {
+  margin: 0 0 var(--space-1);
+  padding-inline-start: 15px; /* under the live line's words, past its dot */
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-caption);
+  color: var(--text-muted);
+}
+
+/* Row 175: why a turn failed, and that Jenny summarised earlier turns: quiet lines under her work. */
+.team-turn-reason,
+.team-turn-compact {
+  margin-block: var(--space-2) 0;
+  margin-inline: 0;
+  font-size: var(--font-size-caption);
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .team-live-line__label.shimmer-active {
+    animation: none;
+  }
+
+  .team-steps__head svg {
+    transition: none;
+  }
+}
+
+/* A question in the channel: the Team's own card at the text's measure, with whose turn asked under it. */
+.team-msg .team-conv__question {
+  max-inline-size: min(560px, var(--chat-measure-cap));
+  margin-block: 6px 2px;
+}
+
+/* The work panel (row 221 C5): a column of the conversation, full height, beside the chat, the dock and the message
+ * box, which narrow while it is open. It never covers them. The conversation is a grid only while the panel is open. */
+.team-turn-pop-host {
+  min-inline-size: 0;
+  min-block-size: 0;
+}
+
+.team-turn-pop-host[hidden] {
+  display: none;
+}
+
+.team-conv--channel[data-work] {
+  --team-side: min(var(--team-side-w, clamp(320px, 36%, 420px)), 70%);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) var(--team-side);
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
+
+.team-conv--channel[data-work] > :not(.team-turn-pop-host) {
+  grid-column: 1;
+}
+
+.team-conv--channel[data-work] > .team-conv__stage {
+  grid-row: 2;
+}
+
+.team-conv--channel[data-work] > .team-turn-pop-host {
+  grid-column: 2;
+  grid-row: 1 / -1;
+}
+
+/* The panel's drag edge (row 221, the list spec's C1): on the border between the chat and the panel, only while the panel is a column. */
+.team-conv--channel > .team-rail-grip {
+  display: none;
+}
+
+.team-conv--channel[data-work]:not([data-board="true"]) > .team-rail-grip {
+  display: block;
+  inset-inline-start: auto;
+  inset-inline-end: calc(var(--team-side) - 3px);
+}
+
+.team-turn-pop {
+  block-size: 100%;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  background: var(--bg-base);
+  border-inline-start: 1px solid var(--line-strong);
+}

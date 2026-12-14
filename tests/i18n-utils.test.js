@@ -11,9 +11,9 @@ const {
   dirForTag,
   interpolate,
   normalizeTag,
-} = require('../renderer/shared/i18n-utils');
+} = require('../shared/i18n-utils');
 
-const I18N_SOURCE = fs.readFileSync(path.join(__dirname, '../renderer/shared/i18n-utils.js'), 'utf8');
+const I18N_SOURCE = fs.readFileSync(path.join(__dirname, '../shared/i18n-utils.js'), 'utf8');
 const BOOTSTRAP_SOURCE = fs.readFileSync(path.join(__dirname, '../renderer/shared/i18n-bootstrap.js'), 'utf8');
 
 function runBrowserBootstrap({ search = '', storedTag = null, throwOnWrite = false } = {}) {

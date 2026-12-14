@@ -73,7 +73,7 @@
     const getIde = typeof options.getIde === 'function' ? options.getIde : () => ({});
     const escapeHtml = typeof options.escapeHtml === 'function'
       ? options.escapeHtml
-      : (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+      : (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
     const actionButton = resolvePrimitive(options.actionButton, 'inventoryActionButton', '../inventory/action-button');
     const textField = resolvePrimitive(options.textField, 'inventoryTextField', '../inventory/text-field');
     // The editor host owns monacoApi + the jenny-workspace model-URI mapping;

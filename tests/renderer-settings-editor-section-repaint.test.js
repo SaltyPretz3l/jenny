@@ -220,3 +220,18 @@ test('an editor write in flight when Settings reopens settles on the coordinator
     assert.equal(state.ui.ide.wordWrap, 'on');
   });
 });
+
+test('row 202: binding the Editor page registers its choice lists by name, so another page reads a value as its label', async () => {
+  await withGlobalsAsync(async () => {
+    const { dom, container } = makeContainer();
+    globalThis.window = dom.window;
+    dom.window.jennyShell = { workspaceIde: { async getState() { return {}; }, async updateSettings(patch) { return { updated: true, ...patch }; } } };
+    const state = { ui: { ide: ideState.createIdeUiState() } };
+    editorSection.bindEditorSection({ container, state, renderSettings: () => {}, registerListener: listen });
+    const descriptors = require('../renderer/shell/renderer-settings-field-descriptors.js');
+    const describe = (id, value) => descriptors.describeSettingDefaultValue({ ...descriptors.getSettingDescriptor(id), default: value, defaultSource: 'static' });
+    assert.equal(describe('editorFontSizeSelect', 0), 'Match text size');
+    assert.equal(describe('editorTabSizeSelect', 4), '4 spaces');
+    assert.notEqual(describe('editorRulersSelect', descriptors.getSettingDescriptor('editorRulersSelect').default), '');
+  });
+});

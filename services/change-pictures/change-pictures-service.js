@@ -22,6 +22,8 @@ const { workspaceRootId } = require('../workspace-root-identity');
 const { joinBlockedHosts, blockedHostsField } = require('./picture-store');
 const { normalizeDiffInputText, sha256Text } = require('../tools/structured-diff');
 const { changeShowsThroughMotion } = require('./picture-compare');
+const { createCaptureQueue } = require('./capture-queue');
+const { STATIC_SETTLE_MS, STATIC_STILL_MS, pageIsStatic } = require('./static-page-probe');
 const {
   MAX_OVERRIDE_ENTRY_BYTES,
   MAX_OVERRIDE_TOTAL_BYTES,
@@ -77,6 +79,8 @@ function createChangePicturesService({
   resolveWorkspaceRoot,
   loadWorkingTree = null,
   isEnabled = () => true,
+  // Off renders a modified page's After and Before one after the other.
+  isParallelCaptureEnabled = () => true,
   fsImpl = require('fs'),
   pathImpl = require('path'),
   logger = () => {},
@@ -86,17 +90,7 @@ function createChangePicturesService({
 }) {
   // One capture at a time: each one opens hidden windows from a pool of four
   // that the preview and browser tools share.
-  let tail = Promise.resolve();
-  const inFlight = new Map();
-
-  function enqueue(key, task) {
-    if (inFlight.has(key)) return inFlight.get(key);
-    const run = tail.then(task);
-    tail = run.catch(() => {});
-    const tracked = run.finally(() => inFlight.delete(key));
-    inFlight.set(key, tracked);
-    return tracked;
-  }
+  const { enqueue } = createCaptureQueue();
 
   const extensionOf = (relPath) => pathImpl.extname(relPath).toLowerCase();
   const absoluteOf = (realRoot, relPath) => pathImpl.join(realRoot, ...relPath.split('/'));
@@ -236,7 +230,10 @@ function createChangePicturesService({
       return { ok: false, busy: /Maximum active browser sessions/.test(String(error?.message || '')) };
     }
     try {
-      await wait(settleMs);
+      // A page with nothing moving or loading is pictured after a short wait;
+      // one that cannot say so keeps the full budget.
+      const isStatic = await pageIsStatic(browserSessionService, sessionId);
+      await wait(isStatic ? Math.min(settleMs, STATIC_SETTLE_MS) : settleMs);
       let shot = await browserSessionService.screenshot(sessionId, {});
       if (!Buffer.isBuffer(shot?.buffer) || shot.buffer.length === 0) return { ok: false };
       // The picture session is offline. A page that waits on a script from
@@ -250,7 +247,7 @@ function createChangePicturesService({
       // is not waited for.
       let earlier = null;
       for (let check = 0; check < MAX_STILL_CHECKS && !bare; check += 1) {
-        await wait(stillMs);
+        await wait(isStatic && check === 0 ? Math.min(stillMs, STATIC_STILL_MS) : stillMs);
         const next = await browserSessionService.screenshot(sessionId, {}).catch(() => null);
         if (!Buffer.isBuffer(next?.buffer) || next.buffer.length === 0) break;
         const still = next.buffer.equals(shot.buffer);
@@ -277,6 +274,20 @@ function createChangePicturesService({
     }
   }
 
+  // A modified page's After and Before in two windows at once. A side that
+  // found no window free is taken again alone once the other has closed, so
+  // the answer is the one the serial order gives.
+  async function renderTogether(realRoot, page, viewport, overrides) {
+    const [firstAfter, firstBefore] = await Promise.all([
+      render(realRoot, page.path, viewport, null),
+      render(realRoot, page.path, viewport, overrides),
+    ]);
+    const after = firstAfter.busy ? await render(realRoot, page.path, viewport, null) : firstAfter;
+    if (after.busy || after.bare) return { after, before: firstBefore };
+    const before = firstBefore.busy ? await render(realRoot, page.path, viewport, overrides) : firstBefore;
+    return { after, before };
+  }
+
   // -> { busy: true } when no hidden window was free, else { pages, failed }.
   // `failed` says a render broke for a reason that may not repeat.
   async function capturePages(realRoot, pages, overrides, viewport) {
@@ -285,14 +296,17 @@ function createChangePicturesService({
     for (const page of pages) {
       let after = null;
       let before = null;
+      const together = page.status === 'modified' && isParallelCaptureEnabled()
+        ? await renderTogether(realRoot, page, viewport, overrides)
+        : null;
       if (page.status !== 'deleted') {
-        after = await render(realRoot, page.path, viewport, null);
+        after = together ? together.after : await render(realRoot, page.path, viewport, null);
         if (after.busy) return { busy: true };
         if (page.status === 'created' && !after.ok) failed = true;
         if (after.bare) continue;
       }
       if (page.status !== 'created') {
-        before = await render(realRoot, page.path, viewport, overrides);
+        before = together ? together.before : await render(realRoot, page.path, viewport, overrides);
         if (before.busy) return { busy: true };
         if (!before.ok) failed = true;
         // No Before, or a Before that needed a file whose earlier text is unknown.
@@ -369,10 +383,15 @@ function createChangePicturesService({
     }));
   }
 
-  async function runCached({ workspace, sessionId, turnId, viewport, signature, force, task }) {
+  // `supersededResult` is the answer when a newer request for the same turn and
+  // viewport takes this one's place in the queue before it starts.
+  async function runCached({ workspace, sessionId, turnId, viewport, signature, force, task, supersededResult }) {
     // The signature and the retake flag are part of the key: a request for other
     // files, or a person's "Try again", never joins an older run's answer.
-    const key = [workspace.workspaceId, sessionId, turnId, viewport, signature, force ? 'retake' : ''].join('\n');
+    const turnParts = [workspace.workspaceId, sessionId, turnId, viewport];
+    const key = [...turnParts, signature, force ? 'retake' : ''].join('\n');
+    // A retake is never replaced by a newer request.
+    const group = force ? null : turnParts.join('\n');
     return enqueue(key, async () => {
       try {
         if (!force) {
@@ -384,7 +403,7 @@ function createChangePicturesService({
         logger('WARN', 'change_pictures.capture_failed', { reason: String(error?.message || error).slice(0, 200) });
         return { ok: false, reason: 'failed' };
       }
-    });
+    }, { group, supersededResult });
   }
 
   function readRequest(payload) {
@@ -409,6 +428,8 @@ function createChangePicturesService({
     const signature = signatureOf(viewport, files.map((file) => [file.path, file.status, file.afterHash]));
     return runCached({
       workspace, sessionId, turnId, viewport, signature, force,
+      // The same answer a capture gives when the files changed while it ran.
+      supersededResult: done(null),
       task: async () => {
         if (!(await diskMatchesTurn(workspace.realRoot, files))) return done(null);
         return captureAndStore({
@@ -456,6 +477,8 @@ function createChangePicturesService({
     const turnId = WORKING_TREE_TURN_ID;
     return runCached({
       workspace, sessionId, turnId, viewport, signature, force,
+      // The same answer a capture gives when a save came during it.
+      supersededResult: { ok: false, reason: 'busy' },
       task: () => captureAndStore({
         workspace, sessionId, turnId, viewport, signature, files,
         // A save during the capture: the next listing asks again.

@@ -17,7 +17,20 @@
   const CHEVRON_GLYPH = '<svg class="file-diff-chevron icon-mirror-rtl" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>';
   const EXTERNAL_LINK_GLYPH = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 6h-6a2 2 0 0 0 -2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2 -2v-6"/><path d="M11 13l9 -9"/><path d="M15 4h5v5"/></svg>';
 
-  const fallbackEscape = (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+  const fallbackEscape = (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
+  const unifiedDiffLines = globalThis.sharedUnifiedDiffLines
+    || (typeof require === 'function' ? require('../../shared/unified-diff-lines') : {});
+  const classifyHunkLine = typeof unifiedDiffLines.classifyHunkLine === 'function'
+    ? unifiedDiffLines.classifyHunkLine
+    : function fallbackClassifyHunkLine(line) {
+      const text = String(line == null ? '' : line);
+      if (text === '') return { kind: 'ctx', content: '' };
+      const marker = text.charAt(0);
+      if (marker === '+') return { kind: 'add', content: text.slice(1) };
+      if (marker === '-') return { kind: 'del', content: text.slice(1) };
+      if (marker === ' ') return { kind: 'ctx', content: text.slice(1) };
+      return { kind: 'meta', content: text };
+    };
 
   function normalizeNonNegative(value) {
     const number = Number(value);
@@ -135,8 +148,9 @@
       : `<span class="diff-gutter"${aria}>${oneText}</span>`;
   }
 
-  function gapLabelRow(both, count, escape) {
-    return `<div class="diff-gap" role="listitem">${gutterCells(both, '⋯', '', '⋯', true)}<span class="diff-gap-label">${escape(unmodifiedText(count))}</span></div>`;
+  function gapLabelRow(both, count, escape, reason) {
+    const attrs = reason ? ` title="${escape(reason)}" aria-description="${escape(reason)}"` : '';
+    return `<div class="diff-gap" role="listitem"${attrs}>${gutterCells(both, '⋯', '', '⋯', true)}<span class="diff-gap-label">${escape(unmodifiedText(count))}</span></div>`;
   }
 
   // Opt-in `gaps`: the unmodified lines before hunk `index` (index === hunks.length: below the last one), new side
@@ -231,6 +245,7 @@
       annotationsByLine.get(item.line).push(item);
     }
     const placed = new Set();
+    const gapReason = typeof settings.gapReason === 'string' && settings.gapReason ? settings.gapReason : '';
     const groups = [];
     hunks.forEach((hunk, hunkIndex) => {
       if (gapCtx) {
@@ -239,7 +254,7 @@
         const previous = hunks[hunkIndex - 1];
         const hidden = Number(hunk?.oldStart) - (Number(previous?.oldStart) + Number(previous?.oldLines));
         groups.push(Number.isInteger(hidden) && hidden > 0 && Number(previous?.oldLines) > 0
-          ? gapLabelRow(both, hidden, escape)
+          ? gapLabelRow(both, hidden, escape, gapReason)
           : `<div class="diff-gap" role="listitem" aria-hidden="true">${gutterCells(both, '⋯', '', '⋯', false)}</div>`);
       }
       let oldLine = Number(hunk?.oldStart) || 0;
@@ -248,34 +263,32 @@
       const hunkLines = Array.isArray(hunk?.lines) ? hunk.lines : [];
       const wordMarks = pairMarks(hunkLines);
       for (const [lineIndex, rawLine] of hunkLines.entries()) {
-        const text = String(rawLine == null ? '' : rawLine);
-        const first = text.charAt(0);
-        const marker = text === '' ? ' ' : first;
-        const content = text === '' ? '' : text.slice(1);
+        const classified = classifyHunkLine(rawLine);
+        const content = classified.content;
         let lineClass = 'diff-line-meta';
         let gutter;
         let oldText = '';
         let markerText;
         let aria = '';
         let lineAttrs;
-        const newSideLine = marker === '+' || marker === ' ' ? newLine : 0;
-        if (marker === '+') {
+        const newSideLine = classified.kind === 'add' || classified.kind === 'ctx' ? newLine : 0;
+        if (classified.kind === 'add') {
           lineClass = 'diff-line-add'; gutter = String(newLine++); markerText = '+';
           lineAttrs = ` data-new-line="${gutter}"`;
           aria = ` aria-label="${escape(jt('chat.fileDiff.addedLine', 'Added line {line}: {content}', { line: gutter, content: content.slice(0, 240) }))}"`;
-        } else if (marker === '-') {
+        } else if (classified.kind === 'del') {
           lineClass = 'diff-line-remove'; gutter = String(oldLine++); markerText = '−'; oldText = gutter;
           lineAttrs = ` data-old-line="${gutter}"`;
           aria = ` aria-label="${escape(jt('chat.fileDiff.removedLine', 'Removed line {line}: {content}', { line: gutter, content: content.slice(0, 240) }))}"`;
-        } else if (marker === ' ') {
+        } else if (classified.kind === 'ctx') {
           lineAttrs = ` data-old-line="${oldLine}" data-new-line="${newLine}"`;
           oldText = String(oldLine);
           lineClass = 'diff-line-context'; gutter = String(newLine++); oldLine += 1; markerText = ' ';
         } else {
-          rows.push(`<div class="diff-line ${lineClass}" role="listitem">${gutterCells(both, '', '', '')}<span class="diff-marker"></span><span class="diff-content">${escape(text)}</span></div>`);
+          rows.push(`<div class="diff-line ${lineClass}" role="listitem">${gutterCells(both, '', '', '')}<span class="diff-marker"></span><span class="diff-content">${escape(content)}</span></div>`);
           continue;
         }
-        const newText = marker === '-' ? '' : gutter;
+        const newText = classified.kind === 'del' ? '' : gutter;
         const atLine = annotationsByLine.get(newSideLine);
         const lineAnnotations = atLine ? atLine.filter((item) => !placed.has(item)) : NO_ANNOTATIONS;
         const severity = lineAnnotations.length && /^(high|medium|low)$/.test(lineAnnotations[0].severity) ? lineAnnotations[0].severity : 'medium';
@@ -384,8 +397,9 @@
     const actionButton = typeof settings.actionButton === 'function' ? settings.actionButton : null;
     const labelShow = jt('chat.fileDiff.showForPath', 'Show diff for {path}', { path: path.slice(0, 240) });
     const labelHide = jt('chat.fileDiff.hideForPath', 'Hide diff for {path}', { path: path.slice(0, 240) });
-    const titleShow = jt('chat.fileDiff.show', 'Show diff');
-    const titleHide = jt('chat.fileDiff.hide', 'Hide diff');
+    const customTitle = typeof settings.toggleTitle === 'string' && settings.toggleTitle.trim() ? settings.toggleTitle.trim() : '';
+    const titleShow = customTitle || jt('chat.fileDiff.show', 'Show diff');
+    const titleHide = customTitle || jt('chat.fileDiff.hide', 'Hide diff');
     const toggle = expandable && actionButton
       ? actionButton({
           plain: true, className: 'file-diff-toggle', ariaLabel: expanded ? labelHide : labelShow,
@@ -396,7 +410,7 @@
           },
           trustedHtml: headContent,
         })
-      : `<span class="file-diff-toggle file-diff-toggle--static">${headContent}</span>`;
+      : `<span class="file-diff-toggle file-diff-toggle--static"${customTitle ? ` title="${escape(customTitle)}"` : ''}>${headContent}</span>`;
     const changeId = String(settings.changeId || '').trim();
     const customOpen = settings.openDataset && typeof settings.openDataset === 'object' && actionButton;
     const openLabel = String(settings.openLabel || jt('chat.fileDiff.openInEditor', 'Open in editor'));

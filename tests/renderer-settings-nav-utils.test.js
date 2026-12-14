@@ -8,8 +8,9 @@ const {
   setNavItemBadge,
   renderSettingsNav,
 } = require('../renderer/shell/renderer-settings-nav-utils.js');
-const fs = require('node:fs');
-const path = require('node:path');
+const { assertDeclares, loadCascade } = require('./helpers/css-cascade');
+
+const navCascade = () => loadCascade();
 const { getSettingsGroups } = require('../renderer/shell/renderer-settings-section-registry');
 
 function setupDom() {
@@ -158,7 +159,7 @@ test('keyboard traverses every visible group and wraps', () => {
     controller.bind();
     for (const [from, key, to] of [
       ['advanced', 'ArrowDown', 'readiness'], ['readiness', 'ArrowUp', 'advanced'],
-      ['models', 'ArrowUp', 'readiness'], ['models', 'ArrowDown', 'permissions'], ['account', 'ArrowDown', 'aboutUpdates'], ['aboutUpdates', 'ArrowDown', 'advanced'],
+      ['models', 'ArrowUp', 'changes'], ['changes', 'ArrowUp', 'readiness'], ['models', 'ArrowDown', 'permissions'], ['account', 'ArrowDown', 'aboutUpdates'], ['aboutUpdates', 'ArrowDown', 'advanced'],
       ['models', 'Home', 'readiness'], ['models', 'End', 'advanced'],
     ]) {
       const item = document.querySelector('.settings-nav [data-settings-section="' + from + '"]');
@@ -347,7 +348,7 @@ test('picker groups visible sections and follows every navigation route and runt
     document.querySelector('.settings-nav [data-settings-section="chat"]').click();
     assert.equal(picker.value, 'chat');
     document.querySelector('.settings-nav [data-settings-section="models"]').dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
-    assert.equal(picker.value, 'readiness');
+    assert.equal(picker.value, 'changes');
     controller.setActiveSection('dataPrivacy');
     assert.equal(picker.value, 'account');
     controller.setActiveSection('runtimeLimits');
@@ -435,16 +436,35 @@ test('setNavItemBadge paints a count with a tone, clears back to the empty slot,
   assert.equal(setNavItemBadge(null, 'readiness', '1', 'warning'), null);
 });
 
+test('row 202: a plain count badge, also read in the small-window picker, which has no badge', () => {
+  const markup = buildSettingsNavMarkup(getSettingsGroups(), 'models');
+  const doc = new JSDOM(`<!doctype html><body><nav class="settings-nav">${markup}<select id="settingsNavPicker">`
+    + '<option value="changes">Changed settings</option><option value="readiness">Readiness</option></select></nav></body>').window.document;
+  const option = doc.querySelector('option[value="changes"]');
+  const slot = setNavItemBadge(doc, 'changes', '3', 'count');
+  assert.equal(slot.textContent, '3');
+  assert.equal(slot.getAttribute('data-tone'), 'count');
+  assert.equal(option.textContent, 'Changed settings (3)');
+  setNavItemBadge(doc, 'changes', '', 'count');
+  assert.equal(slot.getAttribute('data-tone'), '');
+  assert.equal(option.textContent, 'Changed settings');
+  setNavItemBadge(doc, 'readiness', '2', 'warning');
+  assert.equal(doc.querySelector('option[value="readiness"]').textContent, 'Readiness', 'a toned warning keeps the picker text as it was');
+});
+
 test('the nav count badge is a plain toned number and no dirty dot can stack with it', () => {
-  const css = fs.readFileSync(path.join(__dirname, '..', 'styles', 'settings-nav.css'), 'utf8');
-  assert.doesNotMatch(css, /\[data-dirty="true"\]::after/, 'no dirty-dot rule (nothing marks a nav item dirty)');
-  assert.match(css, /\.settings-nav-item-badge\s*\{/, 'badge slot has a rule');
+  const css = navCascade();
+  const dirtyDots = css.rulesMatching((rule) => /\[data-dirty="true"\]::after/.test(rule.selector)
+    && (rule.sheet === 'styles/settings-nav.css' || /\.settings-nav/.test(rule.selector)));
+  assert.deepEqual(dirtyDots.map((rule) => rule.selector), [], 'no dirty-dot rule (nothing marks a nav item dirty)');
+  assert.ok(css.rulesFor('.settings-nav-item-badge').length > 0, 'badge slot has a rule');
   // The count is a plain toned number, not a pill: the tone rules set color only.
-  const toneRules = css.match(/\.settings-nav-item-badge\[data-tone="[a-z]+"\]\s*\{[^}]*\}/g) || [];
+  const toneRules = css.rulesMatching(/^\.settings-nav-item-badge\[data-tone="[a-z]+"\]$/);
   assert.ok(toneRules.length >= 3, 'tone rules present');
   for (const rule of toneRules) {
-    assert.doesNotMatch(rule, /background|border/, `no pill chrome: ${rule}`);
-    assert.match(rule, /color:/);
+    const text = rule.declarations.map(([prop, value]) => `${prop}: ${value}`).join('; ');
+    assert.doesNotMatch(text, /background|border/, `no pill chrome: ${rule.selector} { ${text} }`);
+    assert.ok(rule.declarations.some(([prop]) => prop === 'color'), `${rule.selector} sets color`);
   }
 });
 
@@ -554,7 +574,5 @@ test('keyboard stepping and the picker skip rail items the search box filtered o
 // The rail item sets its own display, which outranks the hidden attribute unless the sheet says otherwise:
 // a page whose feature flag is off (Team) must not show in the rail.
 test('a rail item carrying the hidden attribute is not displayed', () => {
-  const css = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'styles', 'settings-nav.css'), 'utf8');
-  const rule = css.match(/\.settings-nav-item\[hidden\][^{]*\{([^}]*)\}/);
-  assert.ok(rule && /display:\s*none/.test(rule[1]), 'styles/settings-nav.css hides .settings-nav-item[hidden]');
+  assertDeclares(navCascade(), '.settings-nav-item[hidden]', { display: /^none\b/ });
 });

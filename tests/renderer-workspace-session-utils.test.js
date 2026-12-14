@@ -447,7 +447,7 @@ test('a full rail of busy tabs names the cap in sentence case', async () => {
 });
 
 test('a full rail whose only idle tab is shown in the other pane says so instead of "all busy"', async () => {
-  const paneModel = require('../renderer/shell/renderer-pane-model');
+  const paneModel = require('../shared/renderer-pane-model');
   const { wsc, coordinator, toasts } = createHarness({
     getOpenSessionsInNewTab: () => true, paneModel, isSessionBusy: (id) => id !== 's8' && id !== 's3',
   });

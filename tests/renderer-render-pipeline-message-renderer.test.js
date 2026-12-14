@@ -816,7 +816,7 @@ test('a rebuild whose article message fell out of the transcript renders the tim
 
 test('time format changes invalidate settled timestamp markup once in each direction', () => {
   const previous = global.jennyI18n;
-  const i18n = require('../renderer/shared/i18n-utils').createI18n();
+  const i18n = require('../shared/i18n-utils').createI18n();
   global.jennyI18n = i18n;
   const cacheSizes = [];
   const harness = createCacheCountingHarness([
@@ -884,4 +884,17 @@ test('a declined active-turn-root fast path charges its own reason to the full r
   harness.setMessages([{ id: 'a1', role: 'assistant', kind: '', status: 'complete', content: 'settled and more' }]);
   harness.renderOnce();
   assert.equal(reasons.at(-1), 'active_turn_root:root_order_mismatch');
+});
+
+// Row 239 F4: the wall time of a render that wrote the timeline rides the stream metrics.
+test('a render that writes the timeline reports its wall time once, a no-op render none', () => {
+  const durations = [];
+  const harness = createCacheCountingHarness([
+    { id: 'a1', role: 'assistant', kind: '', status: 'complete', content: 'settled' },
+  ], { streamClientMetrics: { noteRenderForSession() {}, noteRenderDuration(_sessionId, ms) { durations.push(ms); } } });
+  harness.renderOnce();
+  assert.equal(durations.length, 1);
+  assert.ok(Number.isFinite(durations[0]) && durations[0] >= 0);
+  harness.renderOnce();
+  assert.equal(durations.length, 1, 'nothing changed: no timeline write, no time');
 });

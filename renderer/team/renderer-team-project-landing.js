@@ -1,7 +1,7 @@
 /* Team tab: landing on a message of a Project Chat (row 223 Phase 7, C13; spec 3.5). A conversation link, a search result, a
  * chip, a decision's source and Show in chat all end here: the chat loads earlier pages until the message is held, scrolls it
  * to the middle, focuses it and gives it the jump tint (`data-jumped="true"` for 2.4 s: the channel's own rule in
- * styles/team-chat.css). While it looks further back a line over the message box reads "Looking for that message…" with Stop;
+ * styles/team-chat-shell.css). While it looks further back a line over the message box reads "Looking for that message…" with Stop;
  * a message that is not there says "That message is no longer in this chat." in the same line, which the next landing clears.
  *
  * - `createLanding({ ready(), has(id), loadEarlier(), reveal(id), note(text, { stop }), maxPages })` -> { land(id), stop() }:
@@ -27,7 +27,7 @@
 
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
-    || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+    || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
   const MAX_PAGES = 40;
   const MESSAGE_ID = /^[A-Za-z0-9_-]{1,128}$/;
   const TINT_MS = link.TINT_MS;

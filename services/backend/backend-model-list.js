@@ -18,6 +18,11 @@ const {
 const { teamCatalogKey, teamModelEntries } = require('./team-engine-models');
 const { ninferModelEntries } = require('./ninfer-model-entries');
 const { strataModelEntries } = require('./strata-load-path');
+const {
+  llamaServerCatalogKey,
+  llamaServerModelEntries,
+  rememberObservedCapabilities,
+} = require('./llama-server-model-entries');
 const { resolveManagedServerOwner } = require('./managed-server-owner');
 const { resolveOpenAICompatibleApiUrl } = require('./managed-sidecar-config-model');
 const { defaultChatLocalFallback } = require('./backend-chat-model-resolution');
@@ -209,7 +214,10 @@ function listModels(service) {
   const now = Date.now();
   const desiredEngineType = resolveManagedModelListEngineType(service);
   const teamRows = teamModelEntries(service);
-  const providerKey = providerCatalogKey(service, desiredEngineType) + apiProviderCatalogKey(service) + teamCatalogKey(teamRows);
+  const providerKey = providerCatalogKey(service, desiredEngineType)
+    + apiProviderCatalogKey(service)
+    + teamCatalogKey(teamRows)
+    + llamaServerCatalogKey(service);
   const lastResult = service._modelListLastResult;
   if (lastResult && lastResult.engineType === desiredEngineType && lastResult.providerKey === providerKey
       && now >= lastResult.at && now - lastResult.at < MODEL_LIST_CACHE_TTL_MS) {
@@ -244,6 +252,9 @@ function listModels(service) {
     if (primarySettled.status === 'rejected') throw primarySettled.reason;
     const payload = primarySettled.value;
     let data = tagModelListEntries(payload.data, desiredEngineType);
+    if (desiredEngineType === 'openai-compatible' && payload.available !== false && data.length > 0) {
+      rememberObservedCapabilities(service, data);
+    }
     const primaryHasModels = data.length > 0;
     let available = payload.available !== false;
     let metadata = normalizeModelListMetadata(payload);
@@ -261,8 +272,13 @@ function listModels(service) {
         }
       }
     }
-    // A downloaded NInfer model is listed while its server is stopped (a running one listed its own row).
-    const managedRows = [...await ninferModelEntries(service), ...strataModelEntries(service)];
+    // Downloaded NInfer, Strata and managed llama-server GGUF models are listed while their servers are stopped
+    // (a running server listed its own row first and wins the merge).
+    const managedRows = [
+      ...await ninferModelEntries(service),
+      ...strataModelEntries(service),
+      ...llamaServerModelEntries(service, { existingEntries: data }),
+    ];
     if (managedRows.length > 0) {
       data = mergeModelListEntries(data, managedRows);
       available = true;

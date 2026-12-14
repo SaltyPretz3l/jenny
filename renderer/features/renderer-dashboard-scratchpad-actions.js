@@ -20,20 +20,13 @@
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   const DEFAULT_SAVE_DEBOUNCE_MS = 600;
   const MAX_LOOP_LABEL_CHARS = 120;
-  // Mirrors services/home-config-schema.js (MAX_HOME_SCRATCHPAD_NOTES /
-  // _TITLE_CHARS). The schema normalizer is the real enforcer; these only give
-  // the UI early feedback so a write that the schema would have capped never
-  // leaves the renderer.
-  const MAX_NOTES = 8;
-  const MAX_TITLE_CHARS = 60;
-  // Mirrors MAX_HOME_SCRATCHPAD_CHARS — the schema truncates the TAIL at this
-  // length, which for a capture (appended at the end) would silently swallow the
-  // new line, so capture pre-checks against it and refuses instead.
-  const MAX_NOTE_CHARS = 4000;
-  // Mirrors MAX_HOME_SCRATCHPAD_PINS — the schema normalizer is the real enforcer;
-  // this only lets pinNote refuse early so a write the schema would have capped
-  // never leaves the renderer.
-  const MAX_PINS = 4;
+  // The shared renderer copy of the schema limits (renderer-scratchpad-limits.js). The schema
+  // normalizer is the real enforcer; these only give the UI early feedback so a write the schema
+  // would have capped never leaves the renderer. The schema truncates the TAIL at MAX_NOTE_CHARS,
+  // which for a capture (appended at the end) would silently swallow the new line, so capture
+  // pre-checks against it and refuses instead.
+  const limits = globalThis.rendererScratchpadLimits || (typeof require === 'function' ? require('./renderer-scratchpad-limits.js') : null);
+  const { MAX_NOTES, MAX_TITLE_CHARS, MAX_NOTE_CHARS, MAX_PINS } = limits;
   const MAX_EVENT_TITLE_CHARS = 200;
   // Workspace-relative, gitignored quick-export target. The workspace-fs path
   // normalizer (_normalizeRelPath) blocks traversal/absolute/NUL, so a

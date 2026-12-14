@@ -180,6 +180,27 @@ test('syncPaneComposer disables Send without a draft, enables it for a queued fi
   assert.equal(approvalRig.pane.sendButton.disabled, true);
 });
 
+test('syncPaneComposer tells a split pane\'s question picks instead of repeating that the card waits', (t) => {
+  const flow = require('../renderer/chat/renderer-send-flow-helpers');
+  globalThis.rendererSendFlowHelpers = { ...flow, findPendingUserQuestionRef: (messages, streamId) => (messages.length && streamId === 'stream-b' ? 'question_ref_1' : '') };
+  globalThis.rendererMultiStreamController = { getStreamIdForSession: (id) => (id === 'b' ? 'stream-b' : '') };
+  let picks = 0;
+  globalThis.rendererUserQuestionsActions = { collectUserQuestionAnswers: () => [], countUserQuestionPicks: () => picks };
+  t.after(() => { delete globalThis.rendererSendFlowHelpers; delete globalThis.rendererMultiStreamController; delete globalThis.rendererUserQuestionsActions; });
+  const rig = makeRig(t, { calls: { isSessionStreaming: () => true, getSessionMessages: () => [{ id: 'm1' }] } });
+  buildPane(rig);
+  rig.rootEl.insertAdjacentHTML('beforeend', '<div class="user-questions-block" data-question-ref="question_ref_1"></div>');
+  const line = () => rig.rootEl.querySelector('.composer-status-line');
+  rig.chrome.syncPaneComposer(rig.pane);
+  assert.equal(line(), null, 'no picks: the card above says it waits, and the line adds nothing');
+  picks = 2;
+  rig.chrome.syncPaneComposer(rig.pane);
+  assert.equal(line().textContent, 'Anything you type is sent with your 2 picks');
+  rig.pane.dom.chatInput.value = 'but not on Fridays';
+  rig.chrome.syncPaneComposer(rig.pane);
+  assert.equal(line().textContent, 'Sends with your 2 picks');
+});
+
 test('syncPaneComposer ignores a missing pane or input and syncs the rail once when present', (t) => {
   const rig = makeRig(t);
   assert.doesNotThrow(() => rig.chrome.syncPaneComposer(null));

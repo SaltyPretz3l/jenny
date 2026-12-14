@@ -14,7 +14,7 @@
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   const jtn = (globalThis.jennyI18n && globalThis.jennyI18n.tn) || function (k, count, params, one, other) { return jt.call(null, k, count === 1 ? one : other, Object.assign({ count }, params || {})); };
   const CODE_PATTERN = /^(CMP-[A-Z]+-\d{4}|invalid_request)$/;
-  const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils) || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+  const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils) || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
   // A key sentence is built with KEY_MARK where the key goes; `keyed` escapes it and puts the key there, in bold.
   const KEY_MARK = '\u0001';
   const keyed = (sentence, key) => escapeHtml(sentence).replace(KEY_MARK, () => '<b class="team-key">' + escapeHtml(key) + '</b>');

@@ -7,15 +7,7 @@ const {
   createWorkspaceInventory,
 } = require('../renderer/features/renderer-ide-workspace-inventory');
 
-function deferred() {
-  let resolve;
-  let reject;
-  const promise = new Promise((done, fail) => {
-    resolve = done;
-    reject = fail;
-  });
-  return { promise, resolve, reject };
-}
+const { deferred } = require('./helpers/deferred');
 
 function buildInventory(listAllFiles, now = () => 0) {
   return createWorkspaceInventory({

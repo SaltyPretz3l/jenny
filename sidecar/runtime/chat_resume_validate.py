@@ -281,6 +281,7 @@ def _raise_approval_plan_drift(
         retry_prompt=retry_prompt,
         terminal_subcode="approval_plan_drift",
         diagnostic_components=tuple(mismatches),
+        diagnostic_sections=tuple(getattr(prompt_prefix, "changed_sections", ()) or ()),
         # The plan is frozen and the live rebuild is deterministic, so a
         # retry cannot clear pure environment drift; fail on this attempt.
         retryable=not set(mismatches) <= _resume_hub._APPROVAL_ENVIRONMENT_DRIFT_COMPONENTS,

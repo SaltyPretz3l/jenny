@@ -10,7 +10,7 @@ const { JSDOM } = require('jsdom');
 const { createApp } = require('../../renderer/remote/app');
 const { deviceLabelFor, pairErrorMessage } = require('../../renderer/remote/views/pair-view');
 const {
-  createRemoteState, openingStop, PREF_OPEN_ON, PREF_LAST_STOP,
+  createRemoteState, openingStop, applyAppearance, PREF_OPEN_ON, PREF_LAST_STOP, PREF_THEME, PREF_TEXT_SIZE,
 } = require('../../renderer/remote/remote-state');
 const { jt } = require('../../renderer/remote/remote-i18n');
 
@@ -322,4 +322,94 @@ test('an unauthorized answer anywhere returns to the pairing screen', async () =
   await settle();
   assert.equal(w.q('h1').textContent, 'Connect to your Jenny');
   assert.equal(w.q('.rp-tabs'), null);
+});
+
+test('v1.1: theme and text size preferences validate values and apply Chalk/Slate palette and text size attributes', () => {
+  const dom = new JSDOM('<!doctype html><html><body></body></html>');
+  const storage = memoryStorage();
+  const state = createRemoteState({ storage });
+  assert.equal(state.theme(), 'system');
+  assert.equal(state.textSize(), 'default');
+  state.setTheme('light');
+  state.setTextSize('large');
+  state.setTheme('bogus');
+  state.setTextSize('huge');
+  assert.equal(state.theme(), 'light');
+  assert.equal(state.textSize(), 'large');
+  assert.deepEqual([...new Set(storage.writes)].sort(), [PREF_TEXT_SIZE, PREF_THEME].sort());
+  applyAppearance(dom.window.document, { theme: 'light', textSize: 'large' });
+  assert.equal(dom.window.document.documentElement.getAttribute('data-palette'), 'chalk');
+  assert.equal(dom.window.document.documentElement.getAttribute('data-rp-size'), 'large');
+  applyAppearance(dom.window.document, { theme: 'dark', textSize: 'default' });
+  assert.equal(dom.window.document.documentElement.getAttribute('data-palette'), 'slate');
+  assert.equal(dom.window.document.documentElement.getAttribute('data-rp-size'), null);
+});
+
+test('v1.1: Chats hub shows Project filters, Active now group, previews, and Load earlier chats pagination', async () => {
+  const page1 = [
+    { session_id: 's_run', project_id: 'p1', title: 'Live deploy', updated_at: '2026-12-09T10:00:00Z', run_mode: 'ask', model: '', is_running: true, waiting_count: 0, is_primary_jenny: false, last_message_preview: 'Running checks' },
+    { session_id: 's_gen', project_id: 'project_general', title: 'Quick chat', updated_at: '2026-12-09T09:00:00Z', run_mode: 'ask', model: '', is_running: false, waiting_count: 0, is_primary_jenny: false, last_message_preview: 'Here is the recipe' },
+  ];
+  const page2 = [
+    { session_id: 's_old', project_id: 'p1', title: 'Old taxes', updated_at: '2026-12-01T09:00:00Z', run_mode: 'ask', model: '', is_running: false, waiting_count: 0, is_primary_jenny: false, last_message_preview: 'Filed!' },
+  ];
+  const w = world({
+    commands: {
+      'sessions.list': (params) => (params && params.cursor === 'cur_2'
+        ? { sessions: page2, next_cursor: null }
+        : { sessions: page1, next_cursor: 'cur_2' }),
+    },
+  });
+  await w.app.start();
+  await settle();
+  assert.ok(w.q('[data-role="active-chats"] [data-session-id="s_run"]'), 'running chat grouped under Active now');
+  assert.match(w.q('[data-session-id="s_gen"]').textContent, /Here is the recipe/);
+  assert.match(w.q('[data-session-id="s_run"]').textContent, /Tax notes/);
+
+  // Filter by project p1 (in-memory only, zero extra storage writes).
+  const writesBefore = w.storage.writes.length;
+  w.q('[data-filter-project="p1"]').click();
+  assert.equal(w.q('[data-session-id="s_gen"]'), null);
+  assert.ok(w.q('[data-session-id="s_run"]'));
+  assert.equal(w.storage.writes.length, writesBefore);
+
+  // Load earlier chats uses cursor and appends page 2.
+  w.q('[data-action="load-more-chats"]').click();
+  await settle();
+  assert.ok(w.q('[data-session-id="s_old"]'));
+  assert.equal(w.q('[data-action="load-more-chats"]'), null, 'button hides when next_cursor is null');
+});
+
+test('v1.1: visualViewport tracks height, offsetTop, and open-keyboard state to pin the app shell on iOS', async () => {
+  const listeners = new Map();
+  const vv = {
+    height: 852,
+    offsetTop: 0,
+    addEventListener(type, fn) { listeners.set(type, fn); },
+    removeEventListener(type) { listeners.delete(type); },
+  };
+  const w = world();
+  Object.defineProperty(w.window, 'innerHeight', { value: 852, configurable: true });
+  Object.defineProperty(w.window, 'visualViewport', { value: vv, configurable: true });
+  await w.app.start();
+  const shell = w.q('.rp-app');
+  assert.equal(shell.style.getPropertyValue('--rp-vh'), '852px');
+  assert.equal(shell.style.getPropertyValue('--rp-vtop'), '0px');
+  assert.equal(shell.getAttribute('data-rp-kb'), null);
+
+  // Simulate iOS keyboard sliding up and nudging offsetTop.
+  vv.height = 492;
+  vv.offsetTop = 128;
+  listeners.get('resize')();
+  assert.equal(shell.style.getPropertyValue('--rp-vh'), '492px');
+  assert.equal(shell.style.getPropertyValue('--rp-vtop'), '128px');
+  assert.equal(shell.getAttribute('data-rp-kb'), 'open');
+
+  // Dismiss keyboard: shell restores full height and clears keyboard attribute.
+  vv.height = 852;
+  vv.offsetTop = 0;
+  listeners.get('scroll')();
+  assert.equal(shell.style.getPropertyValue('--rp-vh'), '852px');
+  assert.equal(shell.style.getPropertyValue('--rp-vtop'), '0px');
+  assert.equal(shell.getAttribute('data-rp-kb'), null);
 });

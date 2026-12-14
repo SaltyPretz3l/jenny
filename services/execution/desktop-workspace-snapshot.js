@@ -4,7 +4,24 @@ const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { sandboxError, digest } = require('./sandbox-errors');
 const { removeTree } = require('../fs-remove-no-follow');
+const { isFeatureEnabledByDefault } = require('../feature-flags');
+const { isSensitiveDirectoryName, isSensitiveFileParts } = require('../tools/sensitive-paths');
 const LIMITS = Object.freeze({ bytes: 64 * 1024 * 1024, entries: 2048, depth: 32, pathBytes: 4096 });
+const OMITTED_LISTED = 32;
+const OMITTED_PATH_CHARS = 512;
+// Row 214 S4: credential files and folders stay out of the sandbox (flag sandbox_omit_sensitive).
+function sandboxOmitSensitive(env = process.env) {
+  return isFeatureEnabledByDefault(env.JENNY_ENABLE_SANDBOX_OMIT_SENSITIVE, true);
+}
+function isOmittedEntry(isDirectory, name, relative) {
+  return isDirectory ? isSensitiveDirectoryName(name) : isSensitiveFileParts(String(relative).split('/'));
+}
+// The bounded list a receipt and the result text carry, and the true total.
+function omittedSummary(paths) {
+  const sorted = [...paths].sort((a, b) => a < b ? -1 : a > b ? 1 : 0);
+  return { omitted: sorted.slice(0, OMITTED_LISTED).map(item => ({ path: item.slice(0, OMITTED_PATH_CHARS), reason: 'sensitive' })),
+    omittedCount: sorted.length };
+}
 function inside(root, candidate) {
   const relative = path.relative(root, candidate);
   return relative === '' || (!relative.startsWith('..' + path.sep) && relative !== '..' && !path.isAbsolute(relative));
@@ -29,7 +46,8 @@ async function createWorkspaceSnapshot(options) {
 }
 // posixNames: a Linux-only consumer (hosted staging) may keep '\' and ':' in names,
 // which the Linux worker accepts; desktop keeps rejecting them for Windows hosts.
-async function stageWorkspaceSnapshot({ root, stagingRoot, forbiddenRoots = [], signal, limits = LIMITS, closeHandle, posixNames = false, id: requestedId = null }) {
+async function stageWorkspaceSnapshot({ root, stagingRoot, forbiddenRoots = [], signal, limits = LIMITS, closeHandle, posixNames = false, id: requestedId = null,
+  omitSensitive = sandboxOmitSensitive() }) {
   root = path.resolve(root);
   const rootInfo = await assertDirectory(root);
   const rootIdentity = digest([root, rootInfo.dev, rootInfo.ino]);
@@ -50,6 +68,7 @@ async function stageWorkspaceSnapshot({ root, stagingRoot, forbiddenRoots = [], 
   let bytes = 0;
   const manifest = [];
   const observed = [];
+  const omittedPaths = [];
   const check = () => { if (signal?.aborted) throw sandboxError('sandbox_cancelled'); };
   async function visit(source, destination, prefix, depth) {
     check();
@@ -70,6 +89,10 @@ async function stageWorkspaceSnapshot({ root, stagingRoot, forbiddenRoots = [], 
       const initial = await fs.lstat(input);
       observed.push([input, initial]);
       if (initial.isSymbolicLink() || !inside(root, await fs.realpath(input))) throw sandboxError('snapshot_link_rejected');
+      if (omitSensitive && isOmittedEntry(initial.isDirectory(), entry.name, relative)) {
+        omittedPaths.push(relative);
+        continue;
+      }
       if (initial.isDirectory()) {
         await fs.mkdir(output, { mode: 0o755 });
         manifest.push([relative, 'directory']);
@@ -109,7 +132,8 @@ async function stageWorkspaceSnapshot({ root, stagingRoot, forbiddenRoots = [], 
       if (!same(initial, await fs.lstat(source)) || !inside(root, await fs.realpath(source))) throw sandboxError('snapshot_changed');
     }
     manifest.sort((a, b) => a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0);
-    return { id, directory, root, rootIdentity, digest: digest(manifest), entries, bytes };
+    return { id, directory, root, rootIdentity, digest: digest(manifest), entries, bytes,
+      ...(omitSensitive ? omittedSummary(omittedPaths) : {}) };
   } catch (error) {
     await removeSnapshot({ directory, stagingRoot });
     throw error;
@@ -166,4 +190,4 @@ async function removeSnapshot({ directory, stagingRoot }) {
   if (process.platform !== 'win32') await writable(resolved);
   await removeTree(resolved, { fsImpl: fs });
 }
-module.exports = { createWorkspaceSnapshot, verifyWorkspaceSnapshot, removeSnapshot, LIMITS, inside };
+module.exports = { createWorkspaceSnapshot, verifyWorkspaceSnapshot, removeSnapshot, LIMITS, inside, sandboxOmitSensitive, isOmittedEntry, omittedSummary };

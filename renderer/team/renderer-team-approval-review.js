@@ -22,7 +22,7 @@
 
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
-    || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+    || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
   const GUIDANCE_MAX = 800;
   const NOTE_MAX = 200;
@@ -61,9 +61,10 @@
     if (!review || review.mode !== 'second_eyes' || !me || a.prompter_member_id !== me || !WRITE_TOOLS.has(String(a.tool_name || ''))) return '';
     return review.sole_writer === true ? 'single_writer' : 'second_eyes';
   }
-  const lockWhy = (kind, project) => (kind === 'single_writer'
+  const lockWhy = (kind, project, tool) => (kind === 'single_writer'
     ? jt('team.review.singleWriter', 'Second Eyes is on, but you are the only writer in this project. Add another writer or switch Review policy to Standard in Project Settings.')
-    : jt('team.review.secondEyes', 'Second Eyes is on in {project}: someone other than you must allow your turn’s changes.', { project }));
+    : tool === 'run_command' ? jt('team.review.secondEyesCommand', 'Second Eyes is on in {project}: someone other than you must allow a command your turn asks for.', { project })
+      : jt('team.review.secondEyes', 'Second Eyes is on in {project}: someone other than you must allow your turn’s changes.', { project }));
   // The ask line's label under a lock ('' keeps the usual one) and, for a lone writer, why it is greyed.
   function askState(a, s) {
     const kind = lockOf(a, s.review, s.me);
@@ -165,6 +166,49 @@
     collision(block, a.collision, s);
   }
 
+  // Row 145 C5 (design spec 3.3): a command's card. `exec` is the host's { cwd, mode, limit_seconds, protected_paths } and untrusted
+  // text: every part is set with textContent, and a part of the wrong type is left out.
+  const COMMAND_LIMIT_DEFAULT = 120;
+  const PATHS_SHOWN = 3;
+  function limitText(value) {
+    const total = Number.isFinite(value) && value >= 1 ? Math.round(value) : COMMAND_LIMIT_DEFAULT;
+    if (total % 60 === 0) {
+      const n = total / 60;
+      return n === 1 ? jt('team.review.cmdMinute', '1 minute') : jt('team.review.cmdMinutes', '{n} minutes', { n });
+    }
+    return total === 1 ? jt('team.review.cmdSecond', '1 second') : jt('team.review.cmdSeconds', '{n} seconds', { n: total });
+  }
+  function pathList(list) {
+    const shown = list.slice(0, PATHS_SHOWN).join(', ');
+    return list.length > PATHS_SHOWN ? jt('team.review.cmdMorePaths', '{paths} and {n} more', { paths: shown, n: list.length - PATHS_SHOWN }) : shown;
+  }
+  function commandFacts(block, a) {
+    const exec = a.exec && typeof a.exec === 'object' && !Array.isArray(a.exec) ? a.exec : null;
+    const list = block.querySelector('.tool-approval-facts');
+    if (list) list.replaceChildren(); // the chat's scope, consequence and Why chips give way to the four below
+    for (const el of block.querySelectorAll('.tool-approval-why, .tool-approval-policy-fallback')) el.remove();
+    const cwd = exec && typeof exec.cwd === 'string' ? exec.cwd.trim() : '';
+    if (cwd && cwd !== '.') fact(block, 'command-cwd', jt('team.review.cmdCwd', 'Runs in {folder}', { folder: cwd }));
+    if (exec && exec.mode === 'copy') fact(block, 'command-mode', jt('team.review.cmdCopy', 'Isolated copy: it works on a throwaway copy of the project. Nothing it changes is kept.'));
+    else if (exec && exec.mode === 'synced') {
+      const paths = Array.isArray(exec.protected_paths) ? exec.protected_paths.filter((one) => typeof one === 'string' && one) : [];
+      fact(block, 'command-mode', paths.length
+        ? jt('team.review.cmdSyncedProtected', 'Synced: it can change this project’s files. Each changed file can be undone from Changes. Protected paths ({paths}) are left alone.', { paths: pathList(paths) })
+        : jt('team.review.cmdSynced', 'Synced: it can change this project’s files. Each changed file can be undone from Changes.'));
+    }
+    fact(block, 'command-limit', jt('team.review.cmdLimit', 'No internet. It stops by itself after {limit}.', { limit: limitText(exec ? exec.limit_seconds : undefined) }));
+    fact(block, 'command-always', jt('team.review.cmdAlways', 'Commands ask every time. No rule can allow one.'));
+  }
+  // The title, the facts and the Allow tooltip of a command's card; Deny…'s tooltip is set in `decorate`, with the rest of Deny….
+  function commandCard(block, a, reader) {
+    head(block, jt('team.review.cmdTitle', 'Run this command?'));
+    commandFacts(block, a);
+    const allow = block.querySelector('.tool-approve-btn[data-approval-scope="once"]');
+    if (reader || !allow) return;
+    allow.title = jt('team.review.cmdAllowTitle', 'Run this command once');
+    allow.setAttribute('aria-label', jt('team.review.cmdAllowLabel', 'Allow this command once'));
+  }
+
   // Row 223 Phase 6: who changed this card's file lately, in which chat. A person's own change names what they did; Jenny's
   // names who asked and who (or which rule) allowed it.
   function editedBy(e, s) {
@@ -205,8 +249,8 @@
       : jt('team.review.waitingWhoNone', 'A turn asked. Anyone who can write in this project can answer, now or later, even after the host restarts.'));
   }
 
-  function lock(block, kind, s) {
-    const why = lockWhy(kind, s.projectName || '');
+  function lock(block, kind, s, tool) {
+    const why = lockWhy(kind, s.projectName || '', tool);
     for (const b of block.querySelectorAll('.tool-approve-btn')) off(b, why);
     const actions = block.querySelector('.tool-approval-actions');
     if (actions) actions.after(note(block, 'lock', why));
@@ -260,16 +304,19 @@
     if (thread) { thread.textContent = jt('team.review.discuss', 'Discuss in thread'); thread.title = jt('team.review.discussTitle', 'Talk it over with your team beside the chat. Jenny does not read threads.'); }
     if (s.changed) { changed(block, a, s); return; }
     if (a.parked && a.state === 'ready_waiting_gpu') { gpu(block, a, s, reader); return; }
+    const isCommand = a.tool_name === 'run_command';
+    if (isCommand) commandCard(block, a, reader);
     facts(block, a, s);
     const caret = block.querySelector('.tool-approve-caret');
     if (a.parked) { waiting(block, a, s); if (caret) caret.remove(); }
     const kind = reader ? '' : lockOf(a, s.review, s.me);
-    if (kind) lock(block, kind, s);
+    if (kind) lock(block, kind, s, a.tool_name);
     else if (caret && a.protected_path && !a.parked) off(caret, jt('team.review.protectedCaret', 'Protected paths are never always allowed.'));
     const deny = block.querySelector('.tool-deny-btn');
     if (reader || !deny) return;
     deny.textContent = jt('team.review.denyMore', 'Deny…');
-    deny.title = jt('team.review.denyMoreTitle', 'Deny this change. You can tell Jenny what to do instead.');
+    deny.title = isCommand ? jt('team.review.cmdDenyTitle', 'Deny this command. You can tell Jenny what to do instead.') : jt('team.review.denyMoreTitle', 'Deny this change. You can tell Jenny what to do instead.');
+    if (isCommand) deny.setAttribute('aria-label', jt('team.review.cmdDenyLabel', 'Deny this command'));
     deny.setAttribute('data-action', 'deny-guidance');
     const actions = block.querySelector('.tool-approval-actions');
     if (s.guidance && actions) { actions.insertAdjacentHTML('beforebegin', guidanceHtml(a, s.guidance.text || '', Boolean(s.busy))); actions.remove(); }

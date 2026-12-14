@@ -17,7 +17,7 @@
    Warnings follow settings.gpu_warnings_enabled and do not depend on the Performance rail section. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('../shared/string-utils'), require('../inventory/action-button'), require('./renderer-health-pill-markup-utils'));
+    module.exports = factory(require('../../shared/string-utils'), require('../inventory/action-button'), require('./renderer-health-pill-markup-utils'));
     return;
   }
   root.rendererHealthPillGpu = factory(root.stringUtils, root.inventoryActionButton, root.rendererHealthPillMarkupUtils);
@@ -293,7 +293,9 @@
     else if (kind === 'cloud') words = providerOf(runtime) + ' · ' + model;
     else if (kind === 'loading') words = signal.label.replace(/ · (\d+:\d\d)$/, ' $1');
     else if (kind === 'idle') words = jt('healthPill.named.none', 'No model loaded');
-    return { ...signal, kind, modelName, words, tone: kind === 'idle' ? 'muted' : signal.tone };
+    // The load clock as it ends the shown words, so the pill can keep it whole beside a long name.
+    const clock = kind === 'loading' ? ((/ \d+:\d\d$/.exec(words) || [''])[0]) : signal.clock;
+    return { ...signal, kind, modelName, words, clock, tone: kind === 'idle' ? 'muted' : signal.tone };
   }
 
   // "NVIDIA GeForce RTX 5090" -> "RTX 5090": the vendor words and the (R) / (TM) marks add nothing beside the memory size.

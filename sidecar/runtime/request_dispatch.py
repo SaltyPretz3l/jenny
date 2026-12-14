@@ -19,7 +19,9 @@ from sidecar.ai.mode_policy import policy_for_mode  # noqa: F401
 from sidecar.ai.tools.catalog import build_tool_catalog  # noqa: F401
 from sidecar.protocol import (
     API_VERSION,
+    CHAT_COMPACT_METHOD,
     CHAT_SEND_METHOD,
+    COMMIT_GENERATE_MESSAGE_METHOD,
     CONTEXT_PREVIEW_METHOD,
     CONTEXT_SET_AUTO_COMPACT_RATIO_METHOD,
     HANDOFF_GENERATE_NOTE_METHOD,
@@ -32,7 +34,9 @@ from sidecar.protocol import (
     MODELS_RESIDENT_METHOD,
     MODELS_UNLOAD_METHOD,
     RUNTIME_PROGRESS_METHOD,
+    SESSION_GENERATE_TITLE_METHOD,
     SHUTDOWN_METHOD,
+    SUGGESTIONS_GENERATE_METHOD,
 )
 from sidecar.runtime.approval import request_tool_approval  # noqa: F401
 from sidecar.runtime.approval_plan import ApprovalPlanCache
@@ -52,8 +56,6 @@ from sidecar.runtime.diagnostics import (
 from sidecar.runtime.initialize_mode import resolve_initialize_mode
 from sidecar.runtime.outcomes import ProcessOutcome
 from sidecar.runtime.request_dispatch_background import process_background_method
-from sidecar.runtime.request_dispatch_commit import process_commit_method
-from sidecar.runtime.request_dispatch_compact import process_compact_method
 from sidecar.runtime.request_dispatch_handlers import (
     INTERNAL_ERROR_CODE,
     INVALID_PARAMS_CODE,
@@ -68,8 +70,6 @@ from sidecar.runtime.request_dispatch_handlers import (
 from sidecar.runtime.request_dispatch_harness import process_harness_method
 from sidecar.runtime.request_dispatch_mcp import process_mcp_method
 from sidecar.runtime.request_dispatch_memory import process_memory_method
-from sidecar.runtime.request_dispatch_session_title import process_session_title_method
-from sidecar.runtime.request_dispatch_suggestions import process_suggestions_method
 from sidecar.runtime.rpc import (
     error_response,
     notification,
@@ -639,51 +639,48 @@ def _dispatch_inference_families(
     response_reader_factory: Callable[..., Callable[[float], dict[str, Any]]] | None,
 ) -> ProcessOutcome | None:
     """Offer the method to each family that runs model inference; None if none claims it."""
-    inference_args = (method, message_id, params, initialized, brain_container, logger)
-    suggestions_outcome = process_suggestions_method(
-        *inference_args, write_message=write_message,
-        response_reader_factory=response_reader_factory,
-    )
-    if suggestions_outcome is not None:
-        return suggestions_outcome
+    # Lazy per-method dispatch keeps auxiliary prompt/compaction/reflection modules
+    # off the sidecar startup import graph.
+    handler: Callable[..., ProcessOutcome | None] | None = None
+    if method == SUGGESTIONS_GENERATE_METHOD:
+        from sidecar.runtime.request_dispatch_suggestions import process_suggestions_method
 
-    if method == MEMORY_REFLECT_METHOD:
-        # Lazy: memory reflection is request-time only, so the module and its
-        # prompt/check helpers stay off the sidecar startup path.
+        handler = process_suggestions_method
+    elif method == MEMORY_REFLECT_METHOD:
         from sidecar.runtime.request_dispatch_memory_reflection import (
             process_memory_reflect_method,
         )
 
-        reflect_outcome = process_memory_reflect_method(*inference_args,
-            write_message=write_message, response_reader_factory=response_reader_factory)
-        if reflect_outcome is not None:
-            return reflect_outcome
+        handler = process_memory_reflect_method
+    elif method == COMMIT_GENERATE_MESSAGE_METHOD:
+        from sidecar.runtime.request_dispatch_commit import process_commit_method
 
-    commit_outcome = process_commit_method(*inference_args, write_message=write_message,
-        response_reader_factory=response_reader_factory)
-    if commit_outcome is not None:
-        return commit_outcome
+        handler = process_commit_method
+    elif method == SESSION_GENERATE_TITLE_METHOD:
+        from sidecar.runtime.request_dispatch_session_title import process_session_title_method
 
-    title_outcome = process_session_title_method(*inference_args, write_message=write_message,
-        response_reader_factory=response_reader_factory)
-    if title_outcome is not None:
-        return title_outcome
+        handler = process_session_title_method
+    elif method == CHAT_COMPACT_METHOD:
+        from sidecar.runtime.request_dispatch_compact import process_compact_method
 
-    compact_outcome = process_compact_method(*inference_args, write_message=write_message,
-        response_reader_factory=response_reader_factory)
-    if compact_outcome is not None:
-        return compact_outcome
-
-    if method == HANDOFF_GENERATE_NOTE_METHOD:
-        # Lazy: the /handoff note is request-time only (startup import cap).
+        handler = process_compact_method
+    elif method == HANDOFF_GENERATE_NOTE_METHOD:
         from sidecar.runtime.request_dispatch_handoff import process_handoff_method
 
-        handoff_outcome = process_handoff_method(*inference_args,
-            write_message=write_message, response_reader_factory=response_reader_factory)
-        if handoff_outcome is not None:
-            return handoff_outcome
+        handler = process_handoff_method
 
-    return None
+    if handler is None:
+        return None
+    return handler(
+        method,
+        message_id,
+        params,
+        initialized,
+        brain_container,
+        logger,
+        write_message=write_message,
+        response_reader_factory=response_reader_factory,
+    )
 
 
 def _dispatch_hardware_and_residency(

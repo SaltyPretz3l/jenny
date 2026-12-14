@@ -5,12 +5,14 @@
 // The table is closed: an operation with no row is refused, never passed through.
 
 const { AUDIT_LIMITS } = require('../../server/team/audit-log');
+const { EXECUTION_MODES, EXECUTION_STATUSES } = require('../../server/team/collab-contract');
 const { isId } = require('../../server/team/ids');
 const { MAX_INVITE_CHARS } = require('../../server/team/invites');
 const {
   INVITE_KINDS, LIMITS, MEMBER_STATES, ROLES, isCleanText, isProjectId,
 } = require('../../server/team/member-schema');
-const { BAD, count, fields, flag, is, list, nullable, oneOf, record } = require('./answer-rules');
+const { BAD, boundedText, count, fields, flag, is, list, nullable, oneOf, optional, record } = require('./answer-rules');
+const { DEPS_STATES } = require('./approval-answers');
 const { failureAnswer, invalidRequest } = require('./team-errors');
 
 const INVALID_REASON = 'team_answer_invalid';
@@ -65,6 +67,13 @@ const ENTRY = {
   project_id: nullable(is(isProjectId)),
 };
 
+// Row 145 E1: the owner's command switch and status (team.execution.*, and the `team_execution_status` event, which carries the
+// same keys but no project rows). `reason` is a word, never text; `projects` is only for the owner, at most 64 rows.
+const EXECUTION_STATUS = { enabled: flag, allow_dep_prepare: flag, state: oneOf(EXECUTION_STATUSES),
+  reason: is((value) => typeof value === 'string' && /^[a-z_]{0,100}$/u.test(value)) };
+const EXECUTION_PROJECT = { project_id: is(isProjectId), name: boundedText(200), mode: oneOf(EXECUTION_MODES), deps: oneOf(DEPS_STATES) };
+const EXECUTION = record({ ...EXECUTION_STATUS, projects: optional(list(record(EXECUTION_PROJECT), 64)) });
+
 // Host operation -> the documented fields of its success answer (without `ok`).
 const ANSWERS = Object.freeze({
   'POST /api/v1/team/leave': {},
@@ -83,6 +92,8 @@ const ANSWERS = Object.freeze({
   'team.audit.read': { entries: list(record(ENTRY), AUDIT_LIMITS.MAX_PAGE), next_cursor: nullable(count) },
   'team.rename': {},
   'team.member.profile': {},
+  'team.execution.status': { execution: EXECUTION },
+  'team.execution.set': { execution: EXECUTION },
 });
 
 /** The host's answer to `operation` as the renderer may see it: rebuilt, a checked failure, or the invalid failure. */
@@ -91,6 +102,12 @@ function adminAnswer(operation, answer) {
   if (!answer || answer.ok !== true) return failureAnswer(answer);
   const checked = fields(answer, ANSWERS[operation]);
   return checked === BAD ? invalidRequest(INVALID_REASON) : { ok: true, ...checked };
+}
+
+/** A `team_execution_status` event's status without any project rows, rebuilt; null when it fails a rule. */
+function checkedExecution(event) {
+  const checked = fields(event, EXECUTION_STATUS);
+  return checked === BAD ? null : checked;
 }
 
 /** A manager's snapshot with its `team.status` facts and device fingerprint kept only when they pass the host's rules. */
@@ -104,4 +121,4 @@ function checkedTeam(row) {
   };
 }
 
-module.exports = { ADMIN_OPERATIONS: Object.freeze(Object.keys(ANSWERS)), adminAnswer, checkedTeam };
+module.exports = { ADMIN_OPERATIONS: Object.freeze(Object.keys(ANSWERS)), adminAnswer, checkedExecution, checkedTeam };

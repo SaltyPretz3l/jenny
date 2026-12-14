@@ -20,6 +20,7 @@ from sidecar.ai.tools.builtins import (
     file_state,
     filesystem,
     filesystem_listing,
+    filesystem_write,
 )
 from sidecar.ai.tools.contracts import ToolExecutionFailure
 from sidecar.ai.tools.hosted_file_io import (
@@ -312,7 +313,7 @@ def test_real_mutation_preserves_change_during_checkpoint(tmp_path: Path, monkey
     target.write_bytes(b"old content")
     workspace = WorkspaceGuard(str(tmp_path))
     snapshot = filesystem.read_file_tool({"path": "file.txt"}, workspace).metadata["read_snapshot"]
-    module = filesystem if tool == "write" else edit_file
+    module = filesystem_write if tool == "write" else edit_file
     if tool == "write":
         monkeypatch.setattr(filesystem, "hosted_file_io_enabled", lambda: True)
     else:
@@ -324,7 +325,7 @@ def test_real_mutation_preserves_change_during_checkpoint(tmp_path: Path, monkey
 
     def checkpoint(*_args, **_kwargs):
         target.write_bytes(b"external change")
-        return filesystem.CheckpointInfo(created=False)
+        return filesystem_write.CheckpointInfo(created=False)
 
     monkeypatch.setattr(module, "create_checkpoint", checkpoint)
     if tool == "write":

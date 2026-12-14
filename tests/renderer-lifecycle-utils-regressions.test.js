@@ -62,8 +62,8 @@ test('the attach menu opens above the paperclip, left aligned and clamped to the
   const clip = page.window.document.getElementById('clip');
   const menu = page.window.document.getElementById('menu');
   const h = createHarness(t, { dom: { composerAttachShortcut: clip, composerAttachMenu: menu } });
-  const { createSettingsOverlayRenderer } = require('../renderer/shell/renderer-settings-overlays');
-  const overlay = createSettingsOverlayRenderer({ state: h.state, windowRef: page.window,
+  const { createComposerPopoverRenderer } = require('../renderer/shell/renderer-settings-chrome');
+  const overlay = createComposerPopoverRenderer({ state: h.state, windowRef: page.window,
     dom: { composerAttachShortcut: clip, composerAttachMenu: menu } });
   h.callbacks.renderComposerPopover = overlay.renderComposerPopover;
   Object.defineProperty(page.window, 'innerWidth', { value: 800 });
@@ -361,4 +361,13 @@ test('a new chat still takes a model the caller names explicitly', async (t) => 
   });
   await controller.handleCreateSession({ preferences: { preferred_model: 'mock-v1' } }).catch(() => {});
   assert.equal(payloads[0]?.preferences?.preferred_model, 'mock-v1');
+});
+
+test('patchSessionSummary bumps the sessions revision the attention fingerprint caches on', (t) => {
+  const { controller, state } = createHarness(t, {
+    state: { ui: { activeView: 'chat' }, logs: [], sessions: [{ id: 's1', title: 'One' }], runtimeDraft: {}, features: { featureFlags: {} } },
+  });
+  controller.patchSessionSummary('s1', { title: 'Renamed' });
+  assert.equal(state.sessions[0].title, 'Renamed');
+  assert.equal(state.sessionsRevision, 1);
 });

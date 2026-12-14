@@ -7,8 +7,50 @@ const { inferEngineTypeFromModel } = require('./backend-service-utils');
 const { AI_ERROR_CODES } = require('./error-codes');
 const { managedServerKindForModel } = require('./ninfer-load-path');
 const { assertTeamModelUsable, isReservedTeamModelId, liveTeamSelection, otherChatRefusal } = require('./team-engine-models');
+const { canonicalModelTransitionKey } = require('./boot-model-plan');
 
 const CLOUD_ENGINE_TYPES = new Set(['chatgpt', 'codex-cli', 'api-provider']);
+
+function createTurnAbortError(signal) {
+  if (signal?.reason instanceof Error) return signal.reason;
+  return Object.assign(new Error('Chat stream cancelled.'), {
+    name: 'AbortError',
+    code: 'ABORT_ERR',
+    cancelled: true,
+  });
+}
+
+function awaitWithTurnSignal(promise, signal) {
+  if (!signal) return promise;
+  if (signal.aborted) {
+    Promise.resolve(promise).catch(() => {});
+    return Promise.reject(createTurnAbortError(signal));
+  }
+  return new Promise((resolve, reject) => {
+    const onAbort = () => reject(createTurnAbortError(signal));
+    signal.addEventListener('abort', onAbort, { once: true });
+    Promise.resolve(promise).then(
+      (value) => { signal.removeEventListener('abort', onAbort); resolve(value); },
+      (error) => { signal.removeEventListener('abort', onAbort); reject(error); }
+    );
+  });
+}
+
+function matchesActiveBootTarget(service, requestedModel, preferredEngineType) {
+  if (service?._bootModelLoadPending !== true || !service._bootModelLoadPromise || !service._bootModelLoadTargetKey) {
+    return false;
+  }
+  const engine = String(
+    preferredEngineType
+    || service._modelEngineHints?.get?.(requestedModel)
+    || (managedServerKindForModel(service, requestedModel, { routing: true }) ? 'openai-compatible' : '')
+    || service.currentEngineType
+    || inferEngineTypeFromModel(requestedModel)
+    || ''
+  ).trim().toLowerCase();
+  const key = canonicalModelTransitionKey(engine, requestedModel);
+  return Boolean(key) && key === service._bootModelLoadTargetKey;
+}
 
 // The model loaded on this PC, or '' when none is: a cloud engine, the mock
 // fallback and a team model (a teammate's GPU) are not on this PC.
@@ -72,22 +114,27 @@ function resolveManagedDefaultModel(service) {
 
 async function loadManagedDefaultModel(service, model, reason, options = {}) {
   const engineType = String(options.engineType || '');
+  const signal = options.signal || null;
   service._emitServiceLog('INFO', 'backend.model_lazy_load_started', {
     requestedModel: model,
     reason,
   });
-  const load = () => service.loadModel(
-    engineType ? { model, engine_type: engineType } : model,
-    { ownStreamId: options.ownStreamId }
-  );
+  const load = () => {
+    if (signal?.aborted) throw createTurnAbortError(signal);
+    return awaitWithTurnSignal(service.loadModel(
+      engineType ? { model, engine_type: engineType } : model,
+      { ownStreamId: options.ownStreamId }
+    ), signal);
+  };
   try {
     await load();
   } catch (error) {
+    if (signal?.aborted) throw error;
     // Another load holds the runtime (a Settings load, a refresh): wait for it
     // once and retry, instead of failing the turn as "model busy".
     const flight = service._managedInitializeFlight;
     if (error?.category !== 'model_busy' || !flight) throw error;
-    await flight.promise.catch(() => null);
+    await awaitWithTurnSignal(flight.promise.catch(() => null), signal);
     await load();
   }
   // service.currentModel is what the load settled (a canonical id the request's spelling must not
@@ -129,7 +176,6 @@ async function modelInstallState(service, model, { engineType = '', listing = nu
 // it fails open when the catalog cannot vouch, so a startup race or an unreachable user server
 // never refuses a chat the user chose a model for. Kill switch: JENNY_ENABLE_MODEL_CATALOG_GUARD=0.
 async function assertModelInstalled(service, model, preferredEngineType) {
-  if (service.featureFlags?.model_catalog_guard === false) return;
   if (await modelInstallState(service, model, { engineType: preferredEngineType }) !== 'missing') return;
   const family = String(preferredEngineType || '').trim().toLowerCase() || inferEngineTypeFromModel(model);
   service._emitServiceLog?.('WARN', 'backend.model_not_installed', { model, engine: family });
@@ -157,7 +203,6 @@ function defaultModelCandidates(service) {
 async function pickInstalledDefaultModel(service, { listing = null } = {}) {
   const candidates = defaultModelCandidates(service);
   if (!candidates.length) return { model: '', missing: '', unconfirmed: false };
-  if (service.featureFlags?.no_silent_model_pull === false) return { model: candidates[0], missing: '', unconfirmed: false };
   let unconfirmed = true;
   for (const model of candidates) {
     const state = await modelInstallState(service, model, { listing });
@@ -179,25 +224,45 @@ function defaultModelMissingError(service, model, reason, unconfirmed) {
 
 async function loadInstalledDefaultModel(service, reason, options = {}) {
   const { model, missing, unconfirmed } = await pickInstalledDefaultModel(service, { listing: options.listing });
-  if (model) return await loadManagedDefaultModel(service, model, reason, { ownStreamId: options.ownStreamId });
+  if (model) {
+    return await loadManagedDefaultModel(service, model, reason, {
+      ownStreamId: options.ownStreamId,
+      signal: options.signal || null,
+    });
+  }
   if (missing) throw defaultModelMissingError(service, missing, reason, unconfirmed);
   return '';
 }
 
-async function resolveModel(service, preferredModel = '', preferredEngineType = '', ownStreamId = '') {
+async function resolveModel(service, preferredModel = '', preferredEngineType = '', ownStreamId = '', options = {}) {
+  const signal = options?.signal || null;
   const requestedModel = String(preferredModel || '').trim();
+  const isModelCurrentlyLoaded = (targetModel, targetEngine) => {
+    const settled = service._settledModelRequest;
+    if (service.currentModel === targetModel) return true;
+    if (Boolean(service.currentModel) && settled?.requested === targetModel && settled.settled === service.currentModel) {
+      return true;
+    }
+    if (!service.currentModel) return false;
+    const activeKey = canonicalModelTransitionKey(service.currentEngineType, service.currentModel);
+    const wantedEngine = targetEngine || service.currentEngineType;
+    return Boolean(activeKey) && activeKey === canonicalModelTransitionKey(wantedEngine, targetModel);
+  };
   if (requestedModel) {
     // A team model is re-checked on every send, and its selection must be live, not only its id current
     // (TEAM_NODE_PROTOCOL_SPEC "4b member wiring as built", items 1 and 4).
     const team = isReservedTeamModelId(service, requestedModel);
     if (team) assertTeamModelUsable(service, requestedModel);
-    const settled = service._settledModelRequest;
-    const loaded = service.currentModel === requestedModel
-      || (Boolean(service.currentModel) && settled?.requested === requestedModel && settled.settled === service.currentModel);
+    let loaded = isModelCurrentlyLoaded(requestedModel, preferredEngineType);
+    if (!loaded && !team && matchesActiveBootTarget(service, requestedModel, preferredEngineType)) {
+      await awaitWithTurnSignal(service._bootModelLoadPromise, signal);
+      loaded = isModelCurrentlyLoaded(requestedModel, preferredEngineType);
+      if (loaded) return service.currentModel || requestedModel;
+    }
     if (!loaded || (team && liveTeamSelection(service)?.id !== requestedModel)) {
       await assertModelInstalled(service, requestedModel, preferredEngineType);
       await loadManagedDefaultModel(service, requestedModel, 'preferred_model', {
-        engineType: preferredEngineType, ownStreamId,
+        engineType: preferredEngineType, ownStreamId, signal,
       });
     }
     return requestedModel;
@@ -205,7 +270,13 @@ async function resolveModel(service, preferredModel = '', preferredEngineType = 
   if (isReservedTeamModelId(service, service.currentModel)) {
     // A turn with no model of its own never runs on another chat's team model: it loads the default.
     if (!defaultModelCandidates(service).length) throw otherChatRefusal();
-    return await loadInstalledDefaultModel(service, 'team_model_not_chosen', { ownStreamId });
+    return await loadInstalledDefaultModel(service, 'team_model_not_chosen', { ownStreamId, signal });
+  }
+  if (!service.currentModel && service._bootModelLoadPending === true && service._bootModelLoadPromise) {
+    await awaitWithTurnSignal(service._bootModelLoadPromise, signal);
+    if (service.currentModel && !isReservedTeamModelId(service, service.currentModel)) {
+      return service.currentModel;
+    }
   }
   if (service.currentModel) return service.currentModel;
   const idleByChoice = service._startupIdleByChoice === true;
@@ -219,7 +290,7 @@ async function resolveModel(service, preferredModel = '', preferredEngineType = 
     const retried = await loadInstalledDefaultModel(
       service,
       idleByChoice ? startupIdleLabel(service.configService?.getLocalEngines?.()) : 'model_unavailable_retry',
-      { ownStreamId }
+      { ownStreamId, signal }
     );
     if (retried) return retried;
     throw Object.assign(
@@ -234,7 +305,7 @@ async function resolveModel(service, preferredModel = '', preferredEngineType = 
   } catch (error) {
     if (service._modelLifecycle?.state === 'unavailable') throw error;
     const loaded = await loadInstalledDefaultModel(
-      service, 'shell_default_model_after_model_probe_failure', { ownStreamId }
+      service, 'shell_default_model_after_model_probe_failure', { ownStreamId, signal }
     );
     if (loaded) return loaded;
   }
@@ -243,7 +314,7 @@ async function resolveModel(service, preferredModel = '', preferredEngineType = 
     return service.currentModel;
   }
   if (models) {
-    const loaded = await loadInstalledDefaultModel(service, 'shell_default_model', { ownStreamId, listing: models });
+    const loaded = await loadInstalledDefaultModel(service, 'shell_default_model', { ownStreamId, listing: models, signal });
     if (loaded) return loaded;
     if (Array.isArray(models.data) && models.data[0]?.id) {
       service.currentModel = String(models.data[0].id);

@@ -45,6 +45,82 @@ APPROVAL_WINDOW_BATCH_SUMMARY_TEMPLATE = (
 _APP_REFUSAL_REPEAT_LIMIT = 3
 
 
+def apply_pending_worktree_transition(
+    runtime: Any,
+    request_context: Any,
+    read_snapshot_cache: dict[str, Any] | None,
+) -> tuple[Any, bool]:
+    """Lazily consume and apply any pending per-chat worktree root transition."""
+    from sidecar.ai.routing import worktree_transition as _worktree_transition
+
+    return _worktree_transition.consume_and_apply_transition(
+        runtime, request_context, read_snapshot_cache
+    )
+
+
+def settle_after_worktree_switch(  # noqa: PLR0913 - mirrors settle_after_turn_boundary.
+    *,
+    kernel: Any,
+    runtime: Any,
+    result: Any,
+    request_id: str,
+    session_id: str | None,
+    unstarted_calls: Sequence[tuple[Any, int]],
+    outcomes: list[Any],
+    working_messages: list[dict[str, Any]],
+    iteration_calls: list[Any],
+    streamed_event_types: set[str],
+) -> int:
+    """Settle trailing calls in a batch after a mid-batch worktree root switch.
+
+    Trailing calls were pre-filtered, checkpointed, and policy-evaluated under
+    the previous checkout; settling them forces a fresh iteration under the new
+    worktree's policy snapshot, approval gates, and auto-checkpoint.
+    """
+    settled = 0
+    for call, outcome_index in unstarted_calls:
+        outcome = _blocked_outcome(
+            call,
+            output=(
+                f"Tool '{call.tool_id}' was not executed because this chat switched "
+                "worktrees earlier in the batch. Re-issue it now that the new worktree is active."
+            ),
+            error_code=CMP_TOOL_APPROVAL_WINDOW_DROPPED,
+            metadata={
+                "worktree_switch_reissue_required": True,
+                "failure_class": "stale_state",
+                "effects": "none",
+            },
+        )
+        _record_filtered_outcome(
+            kernel=kernel,
+            runtime=runtime,
+            result=result,
+            request_id=request_id,
+            call=call,
+            outcome_index=outcome_index,
+            tool_result=outcome,
+            outcomes=outcomes,
+            working_messages=working_messages,
+            iteration_calls=iteration_calls,
+            streamed_event_types=streamed_event_types,
+        )
+        settled += 1
+    if settled:
+        log_event(
+            logger,
+            logging.INFO,
+            component="ai.router",
+            event="ai.router.worktree_switch_trailing_calls_settled",
+            message="Settled trailing batch calls after mid-batch worktree switch.",
+            status="recovered",
+            data={"settled_count": settled},
+            request_id=request_id,
+            session_id=session_id,
+        )
+    return settled
+
+
 def settle_dropped_tool_calls(  # noqa: PLR0913 -- mirrors the filtered-outcome recorder.
     *,
     kernel: Any,

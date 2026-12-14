@@ -11,7 +11,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from sidecar.ai.tools.builtins import cancellation, shell, shell_settings, temp_script
+from sidecar.ai.tools.builtins import cancellation, shell, temp_script
+from sidecar.ai.tools.builtins import settings as shell_settings
 from sidecar.ai.tools.builtins import temp_script_interpreter as interpreters
 from sidecar.ai.tools.builtins.owned_process_observation import (
     create_process_cleanup_observer,
@@ -24,21 +25,13 @@ from sidecar.ai.tools.workspace import WorkspaceGuard
 from tests.sidecar._platform_skips import requires_file_symlinks, windows_only
 
 
-@pytest.mark.parametrize("enabled", [True, False])
-def test_harness_temp_script_inherits_noninteractive_environment(tmp_path, monkeypatch, enabled):
-    saved = dict(shell_settings._FEATURE_FLAGS)
+def test_harness_temp_script_inherits_noninteractive_environment(tmp_path, monkeypatch):
     monkeypatch.setenv("GIT_EDITOR", "code --wait")
-    try:
-        shell_settings.configure_shell_security({"shell_noninteractive_env": enabled})
-        result = run_temp_script_tool({
-            "script": "import os; print(os.environ['GIT_EDITOR'])", "language": "python",
-        }, WorkspaceGuard(str(tmp_path)))
-        assert result.success, result.output
-        assert json.loads(result.output)["stdout"].strip() == (
-            "false" if enabled else "code --wait"
-        )
-    finally:
-        shell_settings.configure_shell_security(saved)
+    result = run_temp_script_tool({
+        "script": "import os; print(os.environ['GIT_EDITOR'])", "language": "python",
+    }, WorkspaceGuard(str(tmp_path)))
+    assert result.success, result.output
+    assert json.loads(result.output)["stdout"].strip() == "false"
 
 
 @pytest.fixture(autouse=True)

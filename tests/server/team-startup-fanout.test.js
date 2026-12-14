@@ -18,9 +18,17 @@ const { startSweeps } = require('../../server/team/sweep-timer');
 const { waitFor } = require('./helpers/fake-team-transport');
 const { startMountedHost } = require('./helpers/team-engine-mount-fixture');
 const { createTeamHostFixture } = require('./helpers/team-host-fixture');
+require('./helpers/no-disk-flush').stubForFile();
 
 // A missing fan-out guard or a hang fails its own test instead of the whole file.
 const BOUNDED = Object.freeze({ timeout: 15_000 });
+
+// `promise`'s answer, or false after `ms`; the guard timer is cleared once the promise answers, so it never holds the process open.
+function withinMs(promise, ms) {
+  let timer;
+  const late = new Promise((resolve) => { timer = setTimeout(() => resolve(false), ms); });
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+}
 
 async function startWithMember(t, extraOptions = {}) {
   const fx = createTeamHostFixture(t);
@@ -33,16 +41,16 @@ async function startWithMember(t, extraOptions = {}) {
   await waitFor(() => fx.logs.some((entry) => entry.event === 'team.bridge.connection_admitted'));
   const context = fx.context();
   const deviceId = seeded.member.device_id;
-  const clientAuth = context.clients.register(deviceId);
-  const lease = context.leases.acquire('session_one', clientAuth.client_id, deviceId);
+  context.clients.register(deviceId);
   const revoked = [];
   const originalRevoke = context.events.revokeDevice.bind(context.events);
   context.events.revokeDevice = (id) => { revoked.push(id); originalRevoke(id); };
-  return { fx, host, parent, context, seeded, deviceId, closed, lease, revoked };
+  return { fx, host, parent, context, seeded, deviceId, closed, revoked };
 }
 
-test('revoking a device closes its connection, clients, leases and streams and tells the parent', BOUNDED, async (t) => {
+test('revoking a device closes its connection, clients and streams and tells the parent', BOUNDED, async (t) => {
   const { fx, context, parent, seeded, deviceId, closed, revoked } = await startWithMember(t);
+  assert.equal(context.leases, undefined, 'team host holds no control leases');
   assert.equal(context.clients.clients.size, 1);
   const result = await context.store.revokeDevice({ actorMemberId: seeded.owner.member_id, deviceId });
   assert.equal(result.ok, true);
@@ -50,7 +58,6 @@ test('revoking a device closes its connection, clients, leases and streams and t
   const dropped = fx.logs.filter((entry) => entry.event === 'team.bridge.dropped');
   assert.deepEqual(dropped.map((entry) => entry.fields), [{ connections: 1 }], 'the fan-out dropped the device key');
   assert.equal(context.clients.clients.size, 0);
-  assert.equal(context.leases.get('session_one'), null);
   assert.deepEqual(revoked, [deviceId]);
   assert.deepEqual(parent.sent.at(-1), { type: 'membership_changed', kind: 'device_revoked', member_id: seeded.member.member_id });
   assert.equal(context.directory.isDegraded(), false);
@@ -62,19 +69,17 @@ test('a subscriber that throws marks the store degraded and the later subscriber
   const result = await context.store.revokeDevice({ actorMemberId: seeded.owner.member_id, deviceId });
   assert.equal(result.ok, true);
   assert.deepEqual(await closed, { refused: true }, 'the bridge subscriber ran before the failing one');
-  assert.equal(context.leases.get('session_one'), null);
   assert.deepEqual(revoked, [deviceId]);
   assert.equal(parent.sent.at(-1).kind, 'device_revoked');
   assert.equal(context.directory.isDegraded(), true);
   assert.equal(fx.logs.filter((entry) => entry.event === 'team_membership.subscriber_failed').length, 1);
 });
 
-test('a role change revokes leases only; revoking a member covers every device', BOUNDED, async (t) => {
+test('a role change keeps the client; revoking a member covers every device', BOUNDED, async (t) => {
   const { context, parent, seeded, deviceId, closed } = await startWithMember(t);
   const changed = await context.store.setRole({ actorMemberId: seeded.owner.member_id,
     memberId: seeded.member.member_id, role: 'read_only' });
   assert.equal(changed.ok, true);
-  assert.equal(context.leases.get('session_one'), null);
   assert.equal(context.clients.clients.size, 1, 'a role change keeps the client');
   assert.equal(parent.sent.at(-1).kind, 'role_changed');
   const removed = await context.store.revokeMember({ actorMemberId: seeded.owner.member_id, memberId: seeded.member.member_id });
@@ -85,16 +90,12 @@ test('a role change revokes leases only; revoking a member covers every device',
   assert.deepEqual(parent.sent.at(-1), { type: 'membership_changed', kind: 'member_revoked', member_id: seeded.member.member_id });
 });
 
-test('an owner transfer drops the previous owner\'s control leases and keeps the new owner\'s', async (t) => {
-  const { context, seeded } = await startWithMember(t);
-  const ownerDevice = seeded.owner.device_id;
-  const ownerClient = context.clients.register(ownerDevice);
-  context.leases.acquire('session_owner', ownerClient.client_id, ownerDevice);
-  assert.notEqual(context.leases.get('session_owner'), null);
+test('an owner transfer notifies the parent without control leases', async (t) => {
+  const { context, parent, seeded } = await startWithMember(t);
+  assert.equal(context.leases, undefined);
   const moved = await context.store.transferOwner({ actorMemberId: seeded.owner.member_id, memberId: seeded.member.member_id });
   assert.equal(moved.ok, true);
-  assert.equal(context.leases.get('session_owner'), null);
-  assert.notEqual(context.leases.get('session_one'), null, 'the new owner keeps theirs');
+  assert.equal(parent.sent.at(-1).kind, 'owner_transferred');
 });
 
 // Review sweeps, second run (X3b-F01): the scratch test turned around. A member mints an add-device invite for a key
@@ -120,8 +121,7 @@ test('X3b-F01: 32 mint, dial twice, revoke rounds leave the bridge room for a me
   for (let round = 0; round < 32; round += 1) {
     const { created, closed } = await mintAndDial();
     assert.equal((await store.revokeInvite({ actorMemberId: memberId, inviteId: created.invite_id })).ok, true);
-    const ended = await Promise.race([Promise.all(closed).then(() => true),
-      new Promise((resolve) => setTimeout(() => resolve(false), 2000))]);
+    const ended = await withinMs(Promise.all(closed).then(() => true), 2000);
     assert.equal(ended, true, `round ${round}: the revoked invite's connections are closed`);
   }
   const back = await fx.connect(device);
@@ -131,8 +131,8 @@ test('X3b-F01: 32 mint, dial twice, revoke rounds leave the bridge room for a me
   // Two live invites with both their connections; the owner revokes the member: the cascade closes all four.
   const left = [await mintAndDial(), await mintAndDial()];
   assert.equal((await store.revokeMember({ actorMemberId: seeded.owner.member_id, memberId })).ok, true);
-  assert.equal(await Promise.race([Promise.all(left.flatMap((entry) => entry.closed)).then(() => true),
-    new Promise((resolve) => setTimeout(() => resolve(false), 2000))]), true, 'the member revoke freed what was left');
+  assert.equal(await withinMs(Promise.all(left.flatMap((entry) => entry.closed)).then(() => true), 2000), true,
+    'the member revoke freed what was left');
 });
 
 // ------------------------------------------------------------ the pool
@@ -257,11 +257,9 @@ test('a pool subscriber that throws marks the store degraded and the other subsc
   const m = await startMountedHost(t, { withParent: true, extra: { createPool: broken } });
   const seats = await m.seed();
   const deviceId = seats.member.device_id;
-  const clientAuth = m.context.clients.register(deviceId);
-  m.context.leases.acquire('session_one', clientAuth.client_id, deviceId);
+  m.context.clients.register(deviceId);
   const removed = await m.store.revokeMember({ actorMemberId: seats.owner.member_id, memberId: seats.member.member_id });
   assert.equal(removed.ok, true);
-  assert.equal(m.context.leases.get('session_one'), null);
   assert.equal(m.context.clients.clients.size, 0);
   assert.equal(m.parent.sent.at(-1).kind, 'member_revoked');
   assert.equal(m.context.directory.isDegraded(), true);
@@ -358,7 +356,7 @@ test('the seam carries exactly the agreed names and the team limits', async (t) 
   // `approvals` (slice 3-6b) and `models` (slice 6-3): read by the start-up tests only; the listener ignores them.
   assert.deepEqual(Object.keys(context).sort(), [
     'addresses', 'approvals', 'assetRoutes', 'authorize', 'bootEpoch', 'bootSecret', 'bulkStreams', 'clients', 'config', 'directory', 'dropKey',
-    'events', 'invites', 'isReady', 'leases', 'logger', 'models', 'notifyMembership', 'onMemberStream', 'resourceLimits', 'router',
+    'events', 'invites', 'isReady', 'logger', 'models', 'notifyMembership', 'onMemberStream', 'resourceLimits', 'router',
     'sessionScope', 'store',
   ]);
   assert.equal(typeof context.sessionScope.identity, 'function', 'the event stream identity re-checks sessions (slice 3-3)');

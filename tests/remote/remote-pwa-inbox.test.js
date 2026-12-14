@@ -381,5 +381,28 @@ test('the diff view renders every line as text and keeps spaces and long lines u
   assert.equal(node.querySelector('.rp-del').textContent, `-${hostile}`);
   assert.equal(node.querySelector('.rp-add').textContent.length, 401);
   assert.match(node.textContent, /The rest of the change is not shown/);
+  // Row 214 Q7: a change to a credentials file says so instead.
+  const hidden = renderDiff(doc, { path_label: '.env', unified: '', added: 2, removed: 0, truncated: true, sensitive: true }, jt);
+  assert.match(hidden.textContent, /^Contents hidden \(sensitive file\)\.$/);
   assert.ok(node.classList.contains('rp-code'));
+});
+
+test('v1.1: the plan screen renders Markdown safely and the approval diff offers a Wrap lines toggle', () => {
+  const mdPlan = {
+    ...PLAN,
+    summary: '## Steps\n\n- **Split** the totals\n\n```js\nrun()\n```\n\n<script>alert(1)</script><img src=x onerror=alert(2)>',
+  };
+  const planScreen = mountScreen(createPlanView, mdPlan);
+  assert.equal(planScreen.q('[data-role="plan-body"] h2').textContent, 'Steps');
+  assert.equal(planScreen.q('[data-role="plan-body"] strong').textContent, 'Split');
+  assert.ok(planScreen.q('[data-action="copy-code"]'));
+  assert.equal(planScreen.q('script'), null);
+  assert.equal(planScreen.q('img'), null);
+
+  const editScreen = mountScreen(createApprovalView, EDIT);
+  const toggle = editScreen.q('[data-action="toggle-wrap"]');
+  assert.ok(toggle);
+  assert.equal(editScreen.q('.rp-code').getAttribute('data-wrap'), null);
+  toggle.click();
+  assert.equal(editScreen.q('.rp-code').getAttribute('data-wrap'), 'true');
 });

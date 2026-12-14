@@ -40,11 +40,11 @@
 // Slice E59: read marks (channel and thread), follows and thread reads live in chat-read-marks.js.
 
 const { LIMITS } = require('../host/team-chat-schema');
-const { fieldsAnswer, historyAnswer, searchAnswer } = require('./chat-answers');
 const { CHANNELS_MAX, createChatCache } = require('./chat-cache');
 const { checkedMembers, checkedPresence, checkedTyping, createPresenceHold, createTypingGate } = require('./chat-live');
 const { createChatChannels } = require('./chat-channels');
 const { checkedCatchUp, createChatCollab } = require('./chat-collab');
+const { createChatDirectOps } = require('./chat-direct-ops');
 const { createChatDm } = require('./chat-dm');
 const { createChatMarks } = require('./chat-marks');
 const { createChatOutbox } = require('./chat-outbox');
@@ -66,8 +66,6 @@ const CHAT_EVENTS = new Set(['team_chat_message', 'team_chat_channel', 'resync_r
 const LIVE_ONLY = new Set(['team_chat_typing', 'team_chat_jenny_stream']);
 // Slice 2b-3: a project change that can move a project channel's audience asks for one overview resync.
 const AUDIENCE_REASONS = new Set(['members', 'deleting', 'deleted']);
-// A search page when the renderer names no limit.
-const SEARCH_PAGE = 20;
 
 function createChatClient({
   teamId, manager, store, push = () => {}, log = () => {}, timers = { setTimeout, clearTimeout }, defer = setImmediate,
@@ -119,6 +117,8 @@ function createChatClient({
   const channelOps = createChatChannels({ cache, ready, direct, resync: resyncHook });
   const dms = createChatDm({ memberId, cache, ready, direct, resync: resyncHook });
   const collab = createChatCollab({ cache, ready, direct, resync: resyncHook });
+  const directOps = createChatDirectOps({ cache, ready, direct, activate, online, notConnected, notFound, snapshotReady, pump, pushTouched, reloads, opening,
+    reloading: () => reloading, typingGate, presence, historyPage: HISTORY_PAGE });
 
   const outbox = createChatOutbox({
     store, timers, now, ...(randomId ? { randomId } : {}), recordOf: cache.record, reconcile: marks.reconcile,
@@ -414,32 +414,6 @@ function createChatClient({
     return check(await command(operation, params));
   }
 
-  async function history({ channel_id: channelId, before_seq: beforeSeq, limit = HISTORY_PAGE }) {
-    activate();
-    if (beforeSeq !== undefined) {
-      return direct('team.chat.history', { channel_id: channelId, before_seq: beforeSeq, limit },
-        (page) => historyAnswer(page, channelId, limit));
-    }
-    await snapshotReady();
-    if (!cache.loaded) return notConnected();
-    // Only a channel the overview listed is opened, so waiting opens stay within CHANNELS_MAX.
-    if (!cache.channel(channelId)) return notFound();
-    if (!cache.isOpen(channelId) || reloads.has(channelId) || reloading === channelId) {
-      if (!online()) return notConnected();
-      const answer = await new Promise((resolve) => {
-        const waiters = opening.get(channelId);
-        if (waiters) waiters.push(resolve);
-        else opening.set(channelId, [resolve]);
-        pump();
-      });
-      if (!answer.ok) return chatFailure(answer);
-    }
-    cache.touch(channelId);
-    const held = cache.cached(channelId);
-    if (!held) return notConnected();
-    return { ok: true, messages: held.messages, has_more: held.has_more };
-  }
-
   // Activates and waits for the cache; then the member must be online and the channel listed (else nothing is sent).
   async function ready(channelId) {
     activate();
@@ -448,48 +422,6 @@ function createChatClient({
     if (!online() || !cache.loaded) return notConnected();
     if (channelId !== undefined && !cache.channel(channelId)) return notFound();
     return null;
-  }
-
-  async function search(value) {
-    const refused = await ready(value.channel_id);
-    if (refused) return refused;
-    const limit = value.limit || SEARCH_PAGE;
-    const scope = value.channel_id;
-    const isListed = (channelId) => Boolean(cache.channel(channelId)) && (scope === undefined || channelId === scope);
-    return direct('team.chat.search', { ...value, limit }, (page) => searchAnswer(page, isListed, limit));
-  }
-
-  async function typing(value) {
-    const refused = await ready(value.channel_id);
-    if (refused) return refused;
-    const rootId = value.thread_root_id || null;
-    if (!typingGate.allow(value.channel_id, rootId)) return { ok: true };
-    // Only a send the host never answered (not connected, stopped, lost) releases the window; a refusal keeps it.
-    let fromHost = false;
-    const answer = await direct('team.chat.typing', value, (reply) => {
-      fromHost = typeof reply?.error?.code === 'string' && reply.error.code.startsWith('CMP-HOST-');
-      return fieldsAnswer(reply, []);
-    });
-    if (!answer.ok && !fromHost) typingGate.forget(value.channel_id, rootId);
-    return answer;
-  }
-
-  // Offline the state is held (the reconnect sends it) and nothing is sent.
-  async function presenceSet({ state }) {
-    activate();
-    const isOnline = online();
-    const due = presence.want(state, isOnline);
-    if (!isOnline) return notConnected();
-    if (!due) return { ok: true };
-    const answer = await direct('team.presence.set', { state }, (reply) => fieldsAnswer(reply, []));
-    if (!answer.ok) presence.failed(state);
-    return answer;
-  }
-
-  async function setNotify(value) {
-    const answer = await direct('team.chat.set_notify', value, (reply) => fieldsAnswer(reply, ['level']));
-    if (answer.ok) { cache.setNotify(value.channel_id, answer.level); pushTouched(new Set([value.channel_id])); }
-    return answer;
   }
 
   function queued(operation, params) {
@@ -502,21 +434,16 @@ function createChatClient({
   // Each takes the checked payload without its team id (team-chat.js strips it).
   const METHODS = {
     chatOverview: () => overview(),
-    chatHistory: (value) => history(value),
     chatPost: (value) => queued('team.chat.post', value),
     chatEdit: (value) => queued('team.chat.edit', value),
     chatDelete: (value) => queued('team.chat.delete', value),
-    chatSetNotify: (value) => setNotify(value),
     chatDraftGet: (value) => ({ ok: true, text: store.getDraft(value.channel_id, value.thread_root_id || null) }),
     chatDraftSet: (value) => {
       const set = store.setDraft(value.channel_id, value.thread_root_id || null, value.text);
       return set.ok ? { ok: true } : invalidRequest(set.reason);
     },
     chatOutboxDiscard: (value) => outbox.discard(value.entry_id),
-    chatSearch: (value) => search(value),
-    chatTyping: (value) => typing(value),
-    presenceSet: (value) => presenceSet(value),
-    ...marks.methods, ...dms.methods, ...channelOps.methods, ...readMarks.methods, ...collab.methods,
+    ...marks.methods, ...dms.methods, ...channelOps.methods, ...readMarks.methods, ...collab.methods, ...directOps.methods,
   };
 
   return {

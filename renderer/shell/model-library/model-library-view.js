@@ -60,7 +60,7 @@
   var RECOVERY_ACTIONS = { retry: true, loadSmaller: true, showFits: true, diagnostics: true, copyDetails: true };
 
   const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
-    || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
+    || (typeof require === 'function' ? require('../../../shared/string-utils') : null)).escapeHtml;
   var loadFailureUtils = (typeof globalThis !== 'undefined' && globalThis.jennyModelLoadFailure)
     || (typeof require === 'function' ? require('../../shared/model-load-failure') : null);
 

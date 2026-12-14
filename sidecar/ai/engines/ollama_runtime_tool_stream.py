@@ -25,6 +25,7 @@ from typing import Any
 
 from sidecar.ai.engines.ollama_stream_thinking import _thinking_suppressed
 from sidecar.ai.engines.ollama_tool_call_announce import build_tool_call_announcement
+from sidecar.ai.engines.tool_markup_holdback import ToolMarkupHoldback, tool_names
 from sidecar.ai.routing.provider_stream_normalizer import native_tool_call_is_truncated
 
 # Returned by ``_decode_stream_line`` for a line that is not JSON (the decoded
@@ -66,6 +67,7 @@ class _ToolStreamState:
     bare_mode: bool = False  # True while collecting a bare thought prefix
     bare_done: bool = False  # True after the \n\n separator was found
     bare_buf: str = ""  # accumulated content in bare thought mode
+    holdback: ToolMarkupHoldback = field(default_factory=ToolMarkupHoldback)
 
 
 def _new_stream_state(
@@ -208,9 +210,7 @@ def _buffer_bare_thought(
         if remaining:
             vis = _or_hub.sanitize_output(remaining)
             if vis:
-                state.engine._record_visible_output(vis)
-                state.content_parts.append(vis)
-                yield _or_hub.StreamingEvent(kind="content", text=vis)
+                yield from _emit_visible(state, vis)
         state.bare_mode = False
         state.bare_done = True
         state.bare_buf = ""
@@ -224,6 +224,28 @@ def _buffer_bare_thought(
     # bare `continue` here turned complete turns into finish_reason="incomplete"
     # and dropped the buffer.
     return _Flow.PROCEED, ""
+
+
+def _emit_visible(state: _ToolStreamState, text: str) -> Generator[Any, None, None]:
+    """Record visible text; show what the tool-markup hold-back lets through."""
+    import sidecar.ai.engines.ollama_runtime as _or_hub
+
+    state.engine._record_visible_output(text)
+    state.content_parts.append(text)
+    shown = state.holdback.feed(text)
+    if shown:
+        yield _or_hub.StreamingEvent(kind="content", text=shown)
+
+
+def _flush_held_content(
+    state: _ToolStreamState, tools: list[dict[str, Any]]
+) -> Generator[Any, None, None]:
+    """At the stream's end, emit held tool-call markup that is not a known call."""
+    import sidecar.ai.engines.ollama_runtime as _or_hub
+
+    shown = state.holdback.flush(tool_names(tools))
+    if shown:
+        yield _or_hub.StreamingEvent(kind="content", text=shown)
 
 
 def _emit_parsed_content(state: _ToolStreamState, content: str) -> Generator[Any, None, None]:
@@ -252,9 +274,7 @@ def _emit_parsed_content(state: _ToolStreamState, content: str) -> Generator[Any
             thinking_parts=state.thinking_parts,
         )
     if visible_text:
-        engine._record_visible_output(visible_text)
-        state.content_parts.append(visible_text)
-        yield _or_hub.StreamingEvent(kind="content", text=visible_text)
+        yield from _emit_visible(state, visible_text)
 
 
 def _collect_tool_calls(
@@ -318,9 +338,7 @@ def _finish_done_chunk(state: _ToolStreamState, chunk: Any) -> Generator[Any, No
                 thinking_parts=state.thinking_parts,
             )
         if sanitized_visible:
-            engine._record_visible_output(sanitized_visible)
-            state.content_parts.append(sanitized_visible)
-            yield _or_hub.StreamingEvent(kind="content", text=sanitized_visible)
+            yield from _emit_visible(state, sanitized_visible)
     engine._record_provider_usage(chunk)
     chunk["_jenny_ttft_ms"] = _or_hub.current_time_to_first_token_ms(engine)
     state.done_usage = _or_hub.build_usage_from_done_chunk(chunk, model_name=engine.model_name)

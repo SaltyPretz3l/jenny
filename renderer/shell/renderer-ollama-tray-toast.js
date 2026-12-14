@@ -11,7 +11,7 @@
  */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(root, require('../shared/log-contract-utils'));
+    module.exports = factory(root, require('../../shared/log-contract-utils'));
     return;
   }
   root.rendererOllamaTrayToast = factory(root, root.rendererLogContractUtils);

@@ -2,6 +2,13 @@
 
 const { isNonEmptyPlainObject } = require('../tools/tool-policy-actions');
 
+const WORKTREE_SCOPED_TOOLS = new Set([
+  'worktree_list',
+  'worktree_create',
+  'worktree_select',
+  'worktree_delete',
+]);
+
 // A mixed tool (manifest `actions`) keeps its declared read actions in a
 // read-only request, like the executor gate (dogfood HB-002 follow-up).
 function hasReadAction(descriptor) {
@@ -12,12 +19,14 @@ function hasReadAction(descriptor) {
 // Diagnostic projection only. Execution remains with the authority/policy owners.
 function scopedToolAvailability(status, state, descriptorFor) {
   const tools = {};
+  const hasScopedWorktree = Boolean(state.trustedContext?.services?.worktreeService);
   for (const [name, entry] of Object.entries(status || {})) {
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
     const descriptor = descriptorFor(name);
     let reason = entry.reason || null;
     if (descriptor) {
       if (descriptor.workspace_required && !state.authority.root_path) reason = 'workspace requirement missing';
+      else if (WORKTREE_SCOPED_TOOLS.has(name) && !hasScopedWorktree) reason = 'unavailable';
       else if (descriptor.plan_mode_only) {
         if (state.mode !== 'plan') reason = 'tool is available only in plan mode';
         else if (reason === 'tool is available only in plan mode') reason = null;

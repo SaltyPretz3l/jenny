@@ -100,3 +100,38 @@ def run_probe(probe_id: str, context: ProbeContext) -> bool:
         return bool(probe(context)) if probe is not None else False
     except Exception:  # noqa: BLE001  # fail-soft
         return False
+
+
+def turn_probe_results(
+    memo: dict[str, dict[str, bool]] | None, context: ProbeContext,
+) -> dict[str, bool]:
+    """This turn's probe results for the probed root; each probe runs once per turn.
+
+    ``memo`` is the request's ``ChatRequestContext.precondition_probes``. Every
+    contract assembly of one turn then renders the same preconditions, the
+    approval resume's prompt rebuild included, so a turn that satisfies a probe
+    itself cannot preempt its own approval (session review 2026-12-14, F1).
+    ``None`` probes afresh.
+    """
+    if memo is None:
+        return {}
+    return memo.setdefault(str(context.workspace_root or ""), {})
+
+
+def evaluate_applicability(
+    preconditions: tuple[PreconditionSpec, ...],
+    *,
+    available: bool,
+    probe_context: ProbeContext,
+    probe_results: dict[str, bool],
+) -> tuple[bool, tuple[str, ...]]:
+    """Return ``(applicable, unmet ids)``, probing each probe at most once into *probe_results*."""
+    if not available or not preconditions:
+        return True, ()
+    unmet: list[str] = []
+    for precondition in preconditions:
+        if precondition.probe not in probe_results:
+            probe_results[precondition.probe] = run_probe(precondition.probe, probe_context)
+        if not probe_results[precondition.probe]:
+            unmet.append(precondition.id)
+    return not unmet, tuple(unmet)

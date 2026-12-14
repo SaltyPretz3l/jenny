@@ -55,11 +55,7 @@ function buildFeature(over = {}) {
   return { feature, store, editorHost, ide, spies };
 }
 
-function deferred() {
-  let resolve;
-  const promise = new Promise((done) => { resolve = done; });
-  return { promise, resolve };
-}
+const { deferred } = require('./helpers/deferred');
 
 // ── review fixes: root fence, renames, git-meta echo, unsaved count ───────────
 

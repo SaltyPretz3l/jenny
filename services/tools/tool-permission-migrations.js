@@ -3,22 +3,27 @@
 const { createHash } = require('node:crypto');
 const { isDeepStrictEqual } = require('node:util');
 const { normalizeProjectId } = require('../projects/project-schema');
-const { normalizePolicySnapshot } = require('./tool-policy-evaluator');
+const { isPlainObject } = require('../value-utils');
+const {
+  MAX_LEGACY_POLICY_COUNT: MAX_POLICY_COUNT,
+  MAX_POLICY_ID_CHARS: MAX_RULE_ID_CHARS,
+  MAX_POLICY_MATCH_TEXT_CHARS: MAX_MATCH_TEXT_CHARS,
+  MAX_POLICY_REASON_CHARS: MAX_REASON_CHARS,
+  MAX_POLICY_RULE_COUNT: MAX_RULE_COUNT,
+  MAX_POLICY_TOOL_NAME_CHARS: MAX_TOOL_NAME_CHARS,
+  MAX_POLICY_VERSION,
+  normalizePolicySnapshot,
+  VALID_DECISIONS,
+} = require('./tool-policy-evaluator');
+const { MANIFEST_TOOLS } = require('./tool-manifest-index');
 const { normalizeCommandMatchKeys } = require('./command-prefix');
 
-const TOOL_PERMISSION_SCHEMA_VERSION = 2;
-const MAX_POLICY_VERSION = 1_000_000;
-const MAX_POLICY_COUNT = 1_000;
-const MAX_RULE_COUNT = 1_000;
+const TOOL_PERMISSION_SCHEMA_VERSION = 3;
+const { GRANT_PROTECTIONS, grantCoversCommands, stampLegacyGrants } = require('./tool-permission-protection');
 const MAX_SCOPED_GRANT_COUNT = 1_000;
 const MAX_PENDING_REVIEW_COUNT = 2_000;
 const MAX_REVIEW_HISTORY_COUNT = 2_000;
-const MAX_TOOL_NAME_CHARS = 160;
-const MAX_RULE_ID_CHARS = 80;
-const MAX_REASON_CHARS = 240;
-const MAX_MATCH_TEXT_CHARS = 1_024;
 const MAX_ORIGINAL_RECORD_BYTES = 8 * 1_024;
-const VALID_DECISIONS = new Set(['auto', 'ask', 'deny']);
 const GLOBAL_DECISIONS = new Set(['ask', 'deny']);
 const REVIEW_DECISIONS = new Set(['auto', 'ask', 'deny', 'dismiss']);
 const TOOL_NAME_ALIASES = Object.freeze({
@@ -50,18 +55,17 @@ const MATCH_KEYS = Object.freeze([
   'action', 'command_exact', 'command_prefix', 'mcp_server', 'mode', 'path_prefix',
   'source_kind', 'tool_family', 'tool_id',
 ]);
-// Tools whose consent is a one-off by contract: a persisted always-allow
-// grant for them is refused by the store and rejected on read.
-const NEVER_PERSIST_ALWAYS_ALLOW = Object.freeze(new Set(['exit_plan_mode', 'propose_change', 'settings_change', 'chat_configure', 'schedule_change', 'project_create', 'session_export', 'terminal_run']));
+// Tools whose consent is a one-off by contract: derived from `one_off_only` in
+// services/tools/tool-manifest.json so a persisted always-allow grant is refused
+// by the store and rejected on read.
+const NEVER_PERSIST_ALWAYS_ALLOW = Object.freeze(new Set(
+  MANIFEST_TOOLS.filter((entry) => entry.one_off_only === true).map((entry) => entry.name)
+));
 const AUTHORITY_KEYS = Object.freeze([
   'device_id', 'inode', 'project_id', 'root_id', 'root_path', 'root_revision',
 ]);
 
-function isPlainRecord(value) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
-}
+const isPlainRecord = isPlainObject;
 
 function hasOnlyKeys(value, allowed) {
   const allowedSet = new Set(allowed);
@@ -270,8 +274,11 @@ function validTimestamp(value) {
 
 function validateScopedGrant(value) {
   if (!isPlainRecord(value) || !hasOnlyKeys(value, [
-    'authority', 'created_at', 'id', 'match', 'path_prefix', 'source', 'tool_name',
+    'authority', 'created_at', 'id', 'match', 'path_prefix', 'protection', 'source', 'tool_name',
   ])) return false;
+  // A command grant names its protection; no other grant carries one.
+  if (grantCoversCommands(value.tool_name) ? !GRANT_PROTECTIONS.includes(value.protection)
+    : Object.hasOwn(value, 'protection')) return false;
   const pathPrefix = canonicalPathText(value.path_prefix, { optional: true });
   const canonical = canonicalRule({
     id: value.id,
@@ -454,7 +461,19 @@ function parseLegacyPermissionDocument(raw) {
   return { ok: true, sourceFormat: 'inline_v1', version: raw.version, policies, rules };
 }
 
-function migratePermissionDocument(raw, { now = new Date().toISOString() } = {}) {
+// v2 -> v3 (row 214 S6): command grants gain the protection the profile has now (tool-permission-protection.js).
+function stampGrantProtection(raw, protection) {
+  if (!Array.isArray(raw.scoped_grants)) return { ok: false, reason: 'invalid_scoped_grants' };
+  const document = safeClone(raw);
+  document.schema_version = TOOL_PERMISSION_SCHEMA_VERSION;
+  stampLegacyGrants(document, protection, stableId);
+  const validation = validatePermissionDocument(document);
+  return validation.ok ? { ok: true, changed: true, document: validation.document, notices: {} } : validation;
+}
+
+function migratePermissionDocument(raw, { now = new Date().toISOString(), protection = 'host' } = {}) {
+  if (!GRANT_PROTECTIONS.includes(protection)) return { ok: false, reason: 'invalid_protection' };
+  if (isPlainRecord(raw) && raw.schema_version === 2) return stampGrantProtection(raw, protection);
   if (isPlainRecord(raw) && Object.hasOwn(raw, 'schema_version')) {
     if (raw.schema_version === TOOL_PERMISSION_SCHEMA_VERSION
       || (Number.isSafeInteger(raw.schema_version)
@@ -545,6 +564,8 @@ module.exports = {
   BLANKET_AUTO_APPROVE_RULE_ID,
   createEmptyPermissionDocument,
   GLOBAL_DECISIONS,
+  GRANT_PROTECTIONS,
+  grantCoversCommands,
   MAX_MATCH_TEXT_CHARS,
   MAX_PENDING_REVIEW_COUNT,
   MAX_REVIEW_HISTORY_COUNT,

@@ -18,6 +18,7 @@ const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 
 const { WorkspaceGitService, parseBlamePorcelain } = require('../services/workspace-git-service');
+const { runWorkspaceGit } = require('../services/workspace-git-executor');
 const { plainGitReads } = require('./helpers/workspace-git-plain-exec');
 const { buildCommittedRepo, createGitTemplates } = require('./helpers/git-template-repo');
 const {
@@ -549,5 +550,49 @@ describe('WorkspaceGitService — a known non-repository root skips the lease', 
     await svc.getStatus();
     await svc.getStatus();
     assert.deepEqual({ ...calls }, { exec: 2, leases: 2 });
+  });
+});
+
+// Row 236 W3.1: a positive repo-scope answer is remembered for a few seconds, so
+// consecutive reads spawn `rev-parse --is-inside-work-tree --show-toplevel` once.
+describe('WorkspaceGitService — repo-scope memo across reads (real repo)', () => {
+  function probeCountingService(root) {
+    const counts = { scope: 0 };
+    const exec = (cwd, args, options) => {
+      if (args.includes('--is-inside-work-tree')) counts.scope += 1;
+      return runWorkspaceGit(cwd, args, options);
+    };
+    return { svc: createService(root, { exec }), counts };
+  }
+
+  test('status, diff and log on one repository spawn the scope probe once', async () => {
+    const repo = await createGitRepo();
+    const { svc, counts } = probeCountingService(repo);
+    assert.equal((await svc.getStatus()).ok, true);
+    assert.equal((await svc.getDiff({ path: 'README.md' })).ok, true);
+    assert.equal((await svc.getLog()).ok, true);
+    assert.equal(counts.scope, 1);
+  });
+
+  test('a git write through the service makes the next read probe again', async () => {
+    const repo = await createGitRepo();
+    const { svc, counts } = probeCountingService(repo);
+    await svc.getStatus();
+    await fs.writeFile(path.join(repo, 'new.txt'), 'x\n');
+    assert.equal((await svc.stage({ paths: ['new.txt'] })).ok, true);
+    const afterWrite = counts.scope;
+    await svc.getStatus();
+    assert.equal(counts.scope, afterWrite + 1);
+  });
+
+  test('a root that stopped being a repository is not served from the memo', async () => {
+    const repo = await createGitRepo();
+    const { svc, counts } = probeCountingService(repo);
+    assert.equal((await svc.getStatus()).ok, true);
+    await fs.rm(path.join(repo, '.git'), { recursive: true, force: true });
+    const res = await svc.getStatus();
+    assert.equal(res.ok, false);
+    assert.equal(res.isRepo, false);
+    assert.equal(counts.scope, 2);
   });
 });

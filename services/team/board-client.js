@@ -45,7 +45,7 @@ const NO_ANSWER = new Set(['team_not_connected', 'team_connection_stopped', 'tea
   'team_connection_reset', 'team_request_timeout', 'team_response_invalid', 'team_response_too_large']);
 const LATER = new Set(['team_board_rate_limit', 'team_rate_limit', 'team_board_unavailable', 'disk_pressure']);
 
-const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+const { isRecord: isObject } = require('../value-utils');
 const isRev = (value) => Number.isSafeInteger(value) && value >= 0;
 const WORD = /^[a-z][a-z0-9_]{0,79}$/u;
 const word = (value) => (typeof value === 'string' && WORD.test(value) ? value : null);

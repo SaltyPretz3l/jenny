@@ -3,7 +3,7 @@
 // Sidebar row polish (owner-approved 2026-10-20): every Chats row has one fixed trailing layout. The
 // time sits in a slot at the row end and swaps with the chevron and menu on hover; one 6 px status or
 // unread dot sits in a fixed column 64 px from the end. These are cascade contracts, so the test
-// reads the real stylesheets.
+// reads the parsed stylesheets of the real cascade.
 
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -11,71 +11,35 @@ const path = require('node:path');
 const test = require('node:test');
 const { JSDOM } = require('jsdom');
 
-const root = path.join(__dirname, '..');
-const read = file => fs.readFileSync(path.join(root, 'styles', file), 'utf8');
+const manifest = require('../renderer/shared/stylesheet-manifest');
+const { assertDeclares, loadCascade } = require('./helpers/css-cascade');
 
-const panelCss = read('chats-panel.css');
-const treeCss = read('chats-panel-tree.css');
-const trailCss = read('chats-panel-row-trail.css');
-const selectionCss = read('chats-panel-selection.css');
-const messagesCss = read('chat-messages.css');
-const foundationCss = read('foundation.css');
+const css = loadCascade();
+const foundation = loadCascade({ sheets: ['styles/foundation.css'] }); // linked from index.html, outside the manifest cascade
+const NARROW = '@container viewpanel (max-width: 279px)';
 
-// Flat rule list (selector, body) for plain rules and rules nested inside @media / @container.
-function parseRules(css, context = '') {
-  const rules = [];
-  const text = css.replace(/\/\*[\s\S]*?\*\//g, '');
-  let i = 0;
-  while (i < text.length) {
-    const open = text.indexOf('{', i);
-    if (open < 0) break;
-    const head = text.slice(i, open).trim();
-    let depth = 1;
-    let j = open + 1;
-    while (j < text.length && depth > 0) {
-      if (text[j] === '{') depth += 1;
-      else if (text[j] === '}') depth -= 1;
-      j += 1;
-    }
-    const body = text.slice(open + 1, j - 1);
-    if (head.startsWith('@')) {
-      if (/^@(media|container|supports)/.test(head)) rules.push(...parseRules(body, head));
-    } else {
-      rules.push({ selector: head.replace(/\s+/g, ' '), body, context });
-    }
-    i = j;
-  }
-  return rules;
-}
-
-const trailRules = parseRules(trailCss);
-const allCss = [panelCss, treeCss, trailCss, selectionCss, messagesCss].join('\n');
-const allRules = parseRules(allCss);
-
-function decls(rules, selector, context = '') {
-  return rules
-    .filter(rule => rule.context === context && rule.selector.split(/\s*,\s*/).includes(selector))
-    .map(rule => rule.body)
-    .join('\n');
-}
-
-function declared(rules, selector, property, context = '') {
-  const match = decls(rules, selector, context).match(new RegExp(`(?:^|[;\\s])${property}\\s*:\\s*([^;]+)`));
-  return match ? match[1].trim() : null;
-}
+// The value the cascade ends on for a selector's property, in source order, or null.
+const declared = (selector, property, options = { at: null }) => css.values(selector, property, options).at(-1) ?? null;
+// A rule's declarations as text, for the checks on what a rule must not carry.
+const bodyOf = (rule) => rule.declarations.map(([prop, value]) => `${prop}: ${value}`).join('; ');
+const hasDecl = (rule, prop, pattern) => rule.declarations.some(([name, value]) => name === prop && pattern.test(value));
+const sessionRules = css.rulesMatching(/session-row|project-header/);
 
 test('the row-trail stylesheet is imported after the tree and before the selection styles', () => {
-  const imports = fs.readFileSync(path.join(root, 'styles.css'), 'utf8');
-  assert.ok(imports.includes('@import url("./styles/chats-panel-row-trail.css");'));
-  assert.ok(imports.indexOf('chats-panel-row-trail.css') > imports.indexOf('chats-panel-tree.css'));
-  assert.ok(imports.indexOf('chats-panel-row-trail.css') < imports.indexOf('chats-panel-selection.css'));
+  const trail = 'styles/chats-panel-row-trail.css';
+  assert.equal(manifest.entryFor(trail)?.via, 'styles.css', 'the trail sheet is one of styles.css imports');
+  assert.ok(manifest.rankOf(trail) > manifest.rankOf('styles/chats-panel-tree.css'));
+  assert.ok(manifest.rankOf(trail) < manifest.rankOf('styles/chats-panel-selection.css'));
 });
 
 test('every row is one grid column: the parent override is gone', () => {
-  assert.equal(declared(parseRules(panelCss), '.session-row', 'grid-template-columns'), 'minmax(0, 1fr)');
-  assert.doesNotMatch(treeCss, /data-tree-has-children="true"\]\s*\{[^}]*grid-template-columns/);
-  assert.doesNotMatch(allCss, /grid-template-columns:\s*minmax\(0, 1fr\) (?:auto )?32px/);
-  assert.doesNotMatch(allCss, /grid-template-columns:\s*minmax\(0, 1fr\) auto/);
+  assert.equal(declared('.session-row', 'grid-template-columns'), 'minmax(0, 1fr)');
+  assert.equal(css.rulesMatching((rule) => rule.selectors.some((selector) => /data-tree-has-children="true"\]$/.test(selector))
+    && rule.declarations.some(([prop]) => prop === 'grid-template-columns')).length, 0);
+  const columns = sessionRules.flatMap((rule) => rule.declarations.filter(([prop]) => prop === 'grid-template-columns').map(([, value]) => value));
+  assert.ok(columns.length > 0);
+  assert.equal(columns.some((value) => /^minmax\(0, 1fr\) (?:auto )?32px/.test(value)), false);
+  assert.equal(columns.some((value) => /^minmax\(0, 1fr\) auto/.test(value)), false);
 });
 
 test('time, dot, unread dot, chevron, count chip and menu are absolutely placed from the row end', () => {
@@ -89,51 +53,59 @@ test('time, dot, unread dot, chevron, count chip and menu are absolutely placed 
     '.session-row__children-chip': 'calc(var(--session-row-dot-col-end) + var(--session-row-dot-size) + var(--space-4))',
   };
   for (const selector of placed) {
-    assert.equal(declared(trailRules, selector, 'position'), 'absolute', `${selector} is absolute`);
-    assert.equal(declared(trailRules, selector, 'inset-block-start'), '50%', `${selector} centres vertically`);
-    assert.match(declared(trailRules, selector, 'transform') || '', /translateY\(-50%\)/, selector);
-    assert.equal(declared(trailRules, selector, 'inset-inline-end'), insets[selector], `${selector} inset`);
+    assert.equal(declared(selector, 'position'), 'absolute', `${selector} is absolute`);
+    assert.equal(declared(selector, 'inset-block-start'), '50%', `${selector} centres vertically`);
+    assert.match(declared(selector, 'transform') || '', /translateY\(-50%\)/, selector);
+    assert.equal(declared(selector, 'inset-inline-end'), insets[selector], `${selector} inset`);
   }
-  assert.equal(declared(trailRules, '.session-row__branch', 'display'), 'contents');
+  assert.equal(declared('.session-row__branch', 'display'), 'contents');
   // The dot column sits just past a time slot sized in caption widths, so it scales with the text size,
   // and the time is clipped to that slot: a long localized date never runs under the dot.
-  assert.equal(declared(trailRules, '.session-row', '--session-row-time-slot'), 'calc(var(--font-size-caption) * 4.6)');
-  assert.equal(declared(trailRules, '.session-row', '--session-row-dot-col-end'), 'calc(var(--space-5) + var(--session-row-time-slot) + var(--space-3))');
-  assert.equal(declared(trailRules, '.session-row__time', 'max-inline-size'), 'var(--session-row-time-slot)');
-  assert.equal(declared(trailRules, '.session-row__time', 'text-overflow'), 'ellipsis');
+  assert.equal(declared('.session-row', '--session-row-time-slot'), 'calc(var(--font-size-caption) * 4.6)');
+  assert.equal(declared('.session-row', '--session-row-dot-col-end'), 'calc(var(--space-5) + var(--session-row-time-slot) + var(--space-3))');
+  assert.equal(declared('.session-row__time', 'max-inline-size'), 'var(--session-row-time-slot)');
+  assert.equal(declared('.session-row__time', 'text-overflow'), 'ellipsis');
 });
 
 test('the dot column is the same on parent, collapsed parent, child, unread and active rows', () => {
   // The dot's inset is declared once, with no per-row-type override anywhere.
   const rowType = /data-tree-(?:has-children|expanded|depth|last)|\.active|--unread|--primary/;
-  for (const rule of allRules) {
-    if (/session-row__(?:dot|unread-dot)/.test(rule.selector) && rowType.test(rule.selector)) {
-      assert.doesNotMatch(rule.body, /inset|transform|position/, `no positional override for ${rule.selector}`);
+  const dotRules = css.rulesMatching(/session-row__(?:dot|unread-dot)/);
+  assert.ok(dotRules.length > 0);
+  for (const rule of dotRules) {
+    if (rowType.test(rule.selector)) {
+      assert.doesNotMatch(bodyOf(rule), /inset|transform|position/, `no positional override for ${rule.selector}`);
     }
   }
-  assert.equal(declared(trailRules, '.session-row__dot', 'inset-inline-end'), declared(trailRules, '.session-row__unread-dot', 'inset-inline-end'));
+  assert.equal(declared('.session-row__dot', 'inset-inline-end'), declared('.session-row__unread-dot', 'inset-inline-end'));
 });
 
 test('the open and completed dot looks are gone; needs-you, working and failed remain', () => {
-  assert.doesNotMatch(allCss, /data-session-dominant-state="open"\]\s*\.session-row__dot\s*\{[^}]*box-shadow/);
-  assert.doesNotMatch(allCss, /\[data-session-last-outcome="completed"\]/);
-  assert.doesNotMatch(allCss, /\.session-row\.active \.session-row__menu\s*\{[^}]*opacity:\s*0\.62/);
-  assert.match(panelCss, /\[data-session-dominant-state="streaming"\] \.session-row__dot\s*\{[\s\S]*?var\(--sidebar-state-streaming-color\)/);
-  assert.match(panelCss, /data-session-dominant-state="input_needed"\]\) \.session-row__dot\s*\{[\s\S]*?var\(--sidebar-state-approval-color\)/);
-  assert.match(panelCss, /\[data-session-last-outcome="failed"\] \.session-row__dot\s*\{\s*background:\s*var\(--text-danger-emphasis\)/);
-  assert.match(panelCss, /@keyframes sidebar-state-pulse\s*\{\s*from\s*\{\s*opacity:\s*0\.3;\s*\}/);
-  assert.match(panelCss, /\.session-row \.session-row__title\s*\{[^}]*font-weight:\s*400/);
-  assert.match(messagesCss, /\.session-row__title--unread\s*\{[^}]*font-weight:\s*600/);
+  assert.equal(css.rulesMatching((rule) => rule.selectors.some((selector) => /data-session-dominant-state="open"\](?:\)?\[[^\]]+\])? \.session-row__dot$/.test(selector))
+    && rule.declarations.some(([prop]) => prop === 'box-shadow')).length, 0);
+  assert.equal(css.rulesMatching(/\[data-session-last-outcome="completed"\]/).length, 0);
+  assert.equal(css.rulesMatching((rule) => rule.selectors.some((selector) => /\.session-row\.active \.session-row__menu$/.test(selector))
+    && hasDecl(rule, 'opacity', /^0\.62$/)).length, 0);
+  assertDeclares(css, '.session-row[data-session-dominant-state="streaming"] .session-row__dot', { background: /var\(--sidebar-state-streaming-color\)/ }, { at: null });
+  assertDeclares(css, '.session-row:is([data-session-dominant-state="approval"], [data-session-dominant-state="plan_review"], [data-session-dominant-state="input_needed"]) .session-row__dot', { background: /var\(--sidebar-state-approval-color\)/ }, { at: null });
+  assertDeclares(css, '.session-row:is([data-session-dominant-state="idle"], [data-session-dominant-state="open"])[data-session-last-outcome="failed"] .session-row__dot', { background: 'var(--text-danger-emphasis)' }, { at: null });
+  assert.ok(css.atBlocks('@keyframes').some((block) => block.prelude === '@keyframes sidebar-state-pulse' && /^from\s*\{\s*opacity:\s*0\.3;\s*\}/.test(block.body)), 'the working dot pulses from 0.3');
+  assertDeclares(css, '.session-row .session-row__title', { 'font-weight': '400' }, { at: null });
+  assertDeclares(css, '.session-row .session-row__title.session-row__title--unread', { 'font-weight': '600' }, { at: null });
 });
 
 test('the working dot is the muted text colour', () => {
-  assert.match(foundationCss, /--sidebar-state-streaming-color:\s*var\(--text-muted\);/);
-  const palettes = fs.readdirSync(path.join(root, 'styles')).filter(name => /^palette-.*\.css$/.test(name));
-  for (const name of palettes) assert.doesNotMatch(read(name), /--sidebar-state-streaming-color/, name);
+  assertDeclares(foundation, ':root', { '--sidebar-state-streaming-color': 'var(--text-muted)' });
+  const palettes = manifest.PALETTE_IDS.map((id) => manifest.paletteHref(id));
+  assert.ok(palettes.length > 0);
+  for (const href of palettes) {
+    const text = css.rulesMatching(() => true, { sheet: href }).map((rule) => `${rule.selector} ${bodyOf(rule)}`).join('\n');
+    assert.doesNotMatch(text, /--sidebar-state-streaming-color/, href);
+  }
 });
 
 test('the unread dot yields whenever a status dot shows', () => {
-  const rule = allRules.find(entry => /session-row__unread-dot$/.test(entry.selector) && /display:\s*none/.test(entry.body));
+  const rule = css.rules.find((entry) => /session-row__unread-dot$/.test(entry.selectors[entry.selectors.length - 1]) && hasDecl(entry, 'display', /^none$/));
   assert.ok(rule, 'a hiding rule exists');
   for (const state of ['streaming', 'approval', 'plan_review', 'input_needed']) {
     assert.ok(rule.selector.includes(`[data-session-dominant-state="${state}"]`), state);
@@ -143,46 +115,49 @@ test('the unread dot yields whenever a status dot shows', () => {
 
 test('the open button reserves the dot column, and collapsed parents reserve the chip as well', () => {
   assert.equal(
-    declared(trailRules, '.project-header', '--session-row-end-reserve'),
+    declared('.project-header', '--session-row-end-reserve'),
     'calc(var(--session-row-dot-col-end) + var(--session-row-dot-size) + var(--space-5))'
   );
-  assert.equal(declared(trailRules, '.session-row__open', 'padding-inline-end'), 'var(--session-row-end-reserve)');
+  assert.equal(declared('.session-row__open', 'padding-inline-end'), 'var(--session-row-end-reserve)');
   assert.equal(
-    declared(trailRules, '.session-row[data-tree-expanded="false"] .session-row__open', 'padding-inline-end'),
+    declared('.session-row[data-tree-expanded="false"] .session-row__open', 'padding-inline-end'),
     'calc(var(--session-row-end-reserve) + 44px)'
   );
 });
 
 test('narrow panels move the dot column to the row end margin', () => {
-  const narrow = '@container viewpanel (max-width: 279px)';
-  assert.equal(declared(trailRules, '.session-row', '--session-row-dot-col-end', narrow), 'var(--space-5)');
+  const narrow = { at: NARROW };
+  assert.equal(declared('.session-row', '--session-row-dot-col-end', narrow), 'var(--space-5)');
   // The end padding still clears the hover controls there: menu (32 px), plus the chevron (20 px) on parents.
-  assert.equal(declared(trailRules, '.session-row__open', 'padding-inline-end', narrow), 'calc(var(--space-2) + 32px + var(--space-2))');
-  assert.equal(declared(trailRules, '.session-row[data-tree-has-children="true"] .session-row__open', 'padding-inline-end', narrow), 'calc(var(--space-2) + 52px + var(--space-2))');
-  assert.match(declared(trailRules, '.session-row[data-tree-expanded="false"] .session-row__open', 'padding-inline-end', narrow), /52px[\s\S]*var\(--space-4\)/);
-  assert.match(panelCss, /@container viewpanel \(max-width: 279px\)[\s\S]*?\.session-row__time,/);
+  assert.equal(declared('.session-row__open', 'padding-inline-end', narrow), 'calc(var(--space-2) + 32px + var(--space-2))');
+  assert.equal(declared('.session-row[data-tree-has-children="true"] .session-row__open', 'padding-inline-end', narrow), 'calc(var(--space-2) + 52px + var(--space-2))');
+  assert.match(declared('.session-row[data-tree-expanded="false"] .session-row__open', 'padding-inline-end', narrow), /52px[\s\S]*var\(--space-4\)/);
+  assert.ok(css.rulesFor('.session-row__time', narrow).some((rule) => rule.selectors.length > 1), 'the narrow panel rule hides the time with its neighbours');
   // On hover the chevron and menu take that margin: the dots and chip step aside with visibility,
   // because the working dot's pulse animates opacity and an opacity rule would lose to it.
-  const narrowHover = trailRules.find(rule => rule.context === '@container viewpanel (max-width: 279px)'
-    && /:hover/.test(rule.selector) && /session-row__dot/.test(rule.selector));
+  const narrowHover = css.rulesMatching((rule) => /:hover/.test(rule.selector) && /session-row__dot/.test(rule.selector), narrow)[0];
   assert.ok(narrowHover, 'a narrow hover rule hides the dot column');
   for (const part of ['.session-row__dot', '.session-row__unread-dot', '.session-row__children-chip']) assert.ok(narrowHover.selector.includes(part), part);
-  assert.match(narrowHover.body, /visibility:\s*hidden/);
-  assert.doesNotMatch(narrowHover.body, /opacity/);
+  assert.ok(hasDecl(narrowHover, 'visibility', /^hidden$/));
+  assert.doesNotMatch(bodyOf(narrowHover), /opacity/);
 });
 
 test('hover and focus swap the time for the controls with opacity only, on every row including selected ones', t => {
-  assert.equal(declared(trailRules, '.session-row__chevron', 'opacity'), '0');
-  assert.equal(declared(trailRules, '.session-row__menu', 'opacity'), '0');
-  assert.doesNotMatch(treeCss, /aria-expanded="false"\]\s*\{\s*opacity:\s*1/);
-  assert.match(trailCss, /transition:\s*opacity var\(--motion-duration-fast\) var\(--motion-ease-standard\)/);
-  assert.match(trailCss, /@media \(prefers-reduced-motion: reduce\)[\s\S]*?transition:\s*none/);
+  assert.equal(declared('.session-row__chevron', 'opacity'), '0');
+  assert.equal(declared('.session-row__menu', 'opacity'), '0');
+  assert.equal(css.rulesMatching((rule) => rule.selectors.some((selector) => /session-row.*\[aria-expanded="false"\]$/.test(selector))
+    && rule.declarations[0]?.[0] === 'opacity' && rule.declarations[0][1] === '1').length, 0);
+  assert.ok(sessionRules.some((rule) => hasDecl(rule, 'transition', /opacity var\(--motion-duration-fast\) var\(--motion-ease-standard\)/)));
+  assert.ok(css.rulesMatching(/session-row/, { at: 'prefers-reduced-motion: reduce' }).some((rule) => hasDecl(rule, 'transition', /^none$/)));
 
   const dom = new JSDOM('<!doctype html><head></head><body></body>');
   t.after(() => dom.window.close());
   const style = dom.window.document.createElement('style');
-  style.textContent = [panelCss, treeCss, trailCss, selectionCss]
-    .map(css => css.replace(/@container[\s\S]*?\n\}\n/, ''))
+  // The top-level rules of the four chats-panel sheets, in cascade order, as the stylesheet jsdom computes against.
+  const panelSheets = ['chats-panel.css', 'chats-panel-tree.css', 'chats-panel-row-trail.css', 'chats-panel-selection.css'];
+  style.textContent = css.rules
+    .filter((rule) => rule.at.length === 0 && panelSheets.includes(path.posix.basename(rule.sheet)))
+    .map((rule) => `${rule.selector} { ${rule.declarations.map(([prop, value]) => `${prop}: ${value};`).join(' ')} }`)
     .join('\n');
   dom.window.document.head.append(style);
   const rowHtml = (cls, attrs) => `<li class="session-row ${cls}" ${attrs}><button class="session-row__open"><span class="session-row__dot"></span><time class="session-row__time">3m</time></button><span class="session-row__branch"><button class="session-row__chevron"></button></span><button class="session-row__menu"></button></li>`;
@@ -201,36 +176,36 @@ test('hover and focus swap the time for the controls with opacity only, on every
     assert.equal(computed(row.querySelector('.session-row__chevron')).opacity, '0');
   }
 
-  // The swap rules, checked as text because jsdom does not evaluate :hover.
-  const swap = allRules.filter(rule => /:is\(:hover, :focus-within\)/.test(rule.selector) && /session-row__(?:time|menu|chevron)/.test(rule.selector));
+  // The swap rules, checked as declarations because jsdom does not evaluate :hover.
+  const swap = css.rulesMatching((rule) => /:is\(:hover, :focus-within\)/.test(rule.selector) && /session-row__(?:time|menu|chevron)/.test(rule.selector));
   const timeHide = swap.find(rule => /session-row__time/.test(rule.selector));
   const controlsShow = swap.find(rule => /session-row__menu/.test(rule.selector));
-  assert.ok(timeHide && /opacity:\s*0/.test(timeHide.body), 'hover hides the time');
+  assert.ok(timeHide && hasDecl(timeHide, 'opacity', /^0$/), 'hover hides the time');
   assert.equal(timeHide.selector, '.session-row:is(:hover, :focus-within) .session-row__time', 'selection never changes the swap');
-  assert.ok(controlsShow && /opacity:\s*1/.test(controlsShow.body) && /session-row__chevron/.test(controlsShow.selector), 'hover shows the chevron and menu');
+  assert.ok(controlsShow && hasDecl(controlsShow, 'opacity', /^1$/) && /session-row__chevron/.test(controlsShow.selector), 'hover shows the chevron and menu');
 });
 
 test('forced colours: status dots use CanvasText and the unread dot uses Highlight', () => {
-  const forced = trailRules.filter(rule => rule.context === '@media (forced-colors: active)');
-  assert.ok(forced.some(rule => /session-row__dot/.test(rule.selector) && /background:\s*CanvasText/.test(rule.body)));
-  assert.ok(forced.some(rule => /session-row__unread-dot/.test(rule.selector) && /background:\s*Highlight/.test(rule.body)));
+  const forced = css.rulesMatching(() => true, { at: '(forced-colors: active)' });
+  assert.ok(forced.some(rule => /session-row__dot/.test(rule.selector) && hasDecl(rule, 'background', /^CanvasText/)));
+  assert.ok(forced.some(rule => /session-row__unread-dot/.test(rule.selector) && hasDecl(rule, 'background', /^Highlight/)));
 });
 
 test('tree guide line: 24 px indent, 4 px inside the title start, one straight segment, no tee', () => {
-  const rule = declared(parseRules(treeCss), '.session-row', '--cw-indent');
-  assert.equal(rule, '24px');
-  assert.equal(declared(parseRules(treeCss), '.session-row', '--cw-thread-x'), 'calc(var(--cw-base, 0px) + var(--space-4) + 4px)');
-  assert.equal(declared(parseRules(treeCss), '.session-row', '--cw-thread'), 'color-mix(in srgb, var(--text-muted) 55%, transparent)');
-  assert.doesNotMatch(treeCss, /\[data-tree-last="false"\]::after/);
-  assert.doesNotMatch(treeCss, /border-end-start-radius/);
-  const last = parseRules(treeCss).find(entry => entry.selector.includes('[data-tree-last="true"]') && entry.selector.endsWith('::after'));
+  assert.equal(declared('.session-row', '--cw-indent'), '24px');
+  assert.equal(declared('.session-row', '--cw-thread-x'), 'calc(var(--cw-base, 0px) + var(--space-4) + 4px)');
+  assert.equal(declared('.session-row', '--cw-thread'), 'color-mix(in srgb, var(--text-muted) 55%, transparent)');
+  assert.equal(css.rulesMatching(/\[data-tree-last="false"\]::after/).length, 0);
+  assert.equal(sessionRules.some((rule) => rule.declarations.some(([prop]) => prop === 'border-end-start-radius')), false);
+  const last = css.rules.find(entry => entry.selector.includes('[data-tree-last="true"]') && entry.selector.endsWith('::after'));
   assert.ok(last, 'the last-child segment exists');
-  assert.match(last.body, /block-size:\s*calc\(var\(--session-row-height\) \+ var\(--space-1\) - var\(--space-4\)\)/);
-  assert.doesNotMatch(last.body, /border-block-end|border-radius/);
-  const origin = decls(parseRules(treeCss), '.session-row__origin');
-  assert.doesNotMatch(origin, /padding-inline-start/);
+  assert.ok(hasDecl(last, 'block-size', /^calc\(var\(--session-row-height\) \+ var\(--space-1\) - var\(--space-4\)\)/));
+  assert.doesNotMatch(bodyOf(last), /border-block-end|border-radius/);
+  assert.equal(css.values('.session-row__origin', 'padding-inline-start', { at: null }).length, 0);
 });
 
 test('chats-panel.css stays under the 600-line ratchet', () => {
+  // The size of the file is the point, so it is read as text.
+  const panelCss = fs.readFileSync(path.join(__dirname, '..', 'styles', 'chats-panel.css'), 'utf8');
   assert.ok(panelCss.trimEnd().split('\n').length <= 599);
 });

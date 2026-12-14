@@ -8,6 +8,7 @@ imported from its owner.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
@@ -109,16 +110,17 @@ def _finish_at_session_boundary(  # noqa: PLR0913 - the closure's request inputs
     # run_tool_loop settles the change set on every other path; this one skips it.
     from sidecar.ai.routing import mutation_run_settlement as _settlement
 
+    effective_request_context = runtime.request_context or state.request_context
     _settlement.settle_run_change_set(SimpleNamespace(
         _jenny_change_set_id=state.change_set_id, runtime=runtime,
-        kernel=kernel, request_context=state.request_context, outcomes=state.outcomes,
+        kernel=kernel, request_context=effective_request_context, outcomes=state.outcomes,
         session_id=plan.session_id, request_id=plan.request_id), reason="turn_boundary")
     return _resume_hub._resume_decision_response(
         boundary_loop_result(
             boundary=boundary, outcomes=state.outcomes, usage_totals=plan.usage_totals,
             streamed_event_types=state.streamed_event_types),
         plan=plan, router=stack.router, working_messages=state.working_messages,
-        tool_schema_count=0, request_context=state.request_context,
+        tool_schema_count=0, request_context=effective_request_context,
         canonical_session_messages=canonical_session_messages,
         session_title=session_title, brain_container=brain_container,
         stream_notifications=stream_notifications,
@@ -142,7 +144,9 @@ def _transition_after_approved_calls(  # noqa: PLR0913 - the closure's request i
     """
     from . import chat as _chat_hub
 
-    resumed_request_context = state.request_context
+    # Row 237: preserve any mid-turn worktree root transition applied during
+    # ``_execute_remaining_calls`` on ``runtime.request_context``.
+    resumed_request_context = runtime.request_context or state.request_context
     working_messages = state.working_messages
     was_plan_mode = resumed_request_context.plan_mode
     resumed_request_context = transition_after_exit_outcome(
@@ -159,7 +163,7 @@ def _transition_after_approved_calls(  # noqa: PLR0913 - the closure's request i
     if was_plan_mode and not resumed_request_context.plan_mode:
         widen_turn_tool_budget(runtime, stack.config, refreshed_tool_contract)
         resumed_system_prompt = _chat_hub._build_live_approval_system_prompt(
-            plan,
+            replace(plan, request_context=resumed_request_context),
             brain_container=brain_container,
             live_params=live_params,
             tool_statuses=refreshed_tool_contract.status_entries,
@@ -168,6 +172,9 @@ def _transition_after_approved_calls(  # noqa: PLR0913 - the closure's request i
         apply_restored_tool_contract(
             working_messages=working_messages,
             tool_statuses=refreshed_tool_contract.status_entries,
+        )
+        runtime.prompt_execution_context = getattr(
+            resumed_request_context, "execution_context", None
         )
     return (
         state._replace(

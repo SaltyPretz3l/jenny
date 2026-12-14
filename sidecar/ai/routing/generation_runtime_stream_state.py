@@ -345,10 +345,6 @@ def _begin_stream_turn(
         if iteration > 0
         else f"think_{runtime.request_id}_model"
     )
-    phase_events_enabled = _grs_hub.is_feature_flag_enabled(
-        getattr(kernel._config, "feature_flags", {}) or {},
-        _grs_hub.FEATURE_PHASE_EVENTS,
-    )
     # One-shot like the phase summary below: a checkpoint leg's reduced budget.
     set_thinking_budget_scale(kernel._engine, getattr(runtime, "next_thinking_budget_scale", None))
     runtime.next_thinking_budget_scale = None
@@ -368,7 +364,7 @@ def _begin_stream_turn(
         emitted_event_types=emitted_event_types,
         iteration=iteration,
         thinking_id=thinking_id,
-        phase_events_enabled=phase_events_enabled,
+        phase_events_enabled=True,
         thinking_guard=thinking_guard,
         thinking_budget_chars=thinking_budget_chars,
         pending_phase_summary=pending_phase_summary,

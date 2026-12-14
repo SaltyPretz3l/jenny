@@ -9,6 +9,7 @@ const test = require('node:test');
 
 const { createTeamChatCommandsFixture } = require('./helpers/team-chat-commands-fixture');
 const { fakeTimers, turn } = require('./helpers/team-chat-timers');
+require('./helpers/no-disk-flush').stubForFile();
 
 test('dispose waits for a post already queued and then refuses every chat command', async (t) => {
   const f = await createTeamChatCommandsFixture(t);

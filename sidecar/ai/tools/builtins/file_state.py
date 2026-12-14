@@ -28,6 +28,9 @@ from sidecar.ai.tools.hosted_file_io import (
 )
 from sidecar.ai.tools.workspace_path_identity import NodeIdentity
 
+# Re-exported for move_file, edit_file and propose_change, which sit at the import fan-out cap.
+hides_file_text = edit_hints.hides_file_text
+
 MAX_BINARY_SCAN_BYTES = 8_192
 UTF8_ENCODE_CHUNK_CHARS = 64 * 1024
 _CONTROL_BINARY_RATIO = 0.10
@@ -373,18 +376,35 @@ def _encoding_failure(relative_path: str) -> ToolExecutionFailure:
     )
 
 
+# `.jenny/scratch/<entry>`: the fewest path parts open to file tools.
+_SCRATCH_ENTRY_MIN_PARTS = 3
+
+
 def is_reserved_internal_path(path: str) -> bool:
-    """True when a workspace-relative path is ``.jenny`` or lies under it."""
+    """True when a workspace-relative path is ``.jenny`` or lies under it,
+    except for paths strictly inside ``.jenny/scratch/``.
+    """
     normalized = path.strip().replace("\\", "/")
     while normalized.startswith("./"):
         normalized = normalized[2:]
     # Case-insensitive: Windows/macOS filesystems fold case, so ".JENNY/x" would
     # otherwise land inside the reserved store.
     normalized = normalized.casefold()
+    parts = normalized.split("/")
     # Fold the Win32 rewrites the kernel applies (trailing dot/space dropped,
     # ':' opens a stream) so ".jenny./x" and ".jenny:x" stay reserved (C7 #2).
-    first_segment = normalized.partition("/")[0].partition(":")[0].rstrip(" .")
-    return first_segment == ".jenny"
+    first_segment = parts[0].partition(":")[0].rstrip(" .")
+    if first_segment != ".jenny":
+        return False
+    # Only paths strictly inside `.jenny/scratch/` are open to file tools.
+    # Exact folded names on `.jenny` and `scratch` keep malformed spellings refused.
+    return not (
+        len(parts) >= _SCRATCH_ENTRY_MIN_PARTS
+        and parts[0] == ".jenny"
+        and parts[1] == "scratch"
+        and bool(parts[2])
+        and not any(part in {".", ".."} for part in parts)
+    )
 
 
 def refuse_reserved_internal_path(path: str, *, action: str) -> None:
@@ -404,7 +424,9 @@ def build_no_match_message(
 
     ``content`` and ``old_string`` are newline-normalized (LF). ``suggestion``
     words it for propose_change, whose earlier suggestions never changed the
-    file (a model copying its own withdrawn suggestion is the common miss)."""
+    file (a model copying its own withdrawn suggestion is the common miss).
+    A credential file (row 214 Q7) keeps only the guidance: no whitespace
+    diagnosis, closest region or first-difference excerpt."""
     parts = [
         f"Target string not found in file: {relative_path}. "
         + (
@@ -414,6 +436,8 @@ def build_no_match_message(
             else "Check whitespace, line endings, or whether the file was already edited."
         )
     ]
+    if edit_hints.hides_file_text(relative_path):
+        return parts[0]
     if edit_hints.collapse_horizontal_whitespace(content).count(
         edit_hints.collapse_horizontal_whitespace(old_string)
     ):
@@ -776,6 +800,12 @@ def attach_structured_diff_metadata(  # noqa: PLR0913 - metadata context seam.
     logger: Any,
     pre_change_snapshot_root: str | None = None,
 ) -> None:
+    if edit_hints.hides_file_text(path):
+        # No snapshot (it would copy the old secret) and no hunks or hashes.
+        metadata["diff"] = edit_hints.summary_only_diff(
+            path, old_text, new_text, status=status, logger=logger
+        )
+        return
     # Normalize and hash the old text once for both the snapshot and the diff.
     normalized_old = (
         structured_diff.normalized_text(old_text)

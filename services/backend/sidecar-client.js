@@ -46,10 +46,6 @@ const MAX_HEADER_BYTES = 16 * 1024;
 const MAX_FRAME_BYTES = 10 * 1024 * 1024;
 const CANCELLED_REQUEST_TTL_MS = 5 * 60 * 1000;
 const UNMATCHED_NOTIFICATION_MAX_ENTRIES = 1000;
-const DEFAULT_SIDECAR_FEATURE_FLAGS = Object.freeze({
-  multiplexer: true,
-  chat_cancel: true,
-});
 class SidecarClient extends EventEmitter {
   constructor({ logger } = {}) {
     super({ captureRejections: true });
@@ -65,7 +61,6 @@ class SidecarClient extends EventEmitter {
     this.cancelledRequestKeys = new Map();
     // Counts unmatched notifications by request_id so each request warns once.
     this.unmatchedNotificationCounts = new Map();
-    this.sidecarFeatureFlags = { ...DEFAULT_SIDECAR_FEATURE_FLAGS };
     this.connected = false;
     this._handleStdoutData = this._handleStdoutData.bind(this);
     this._handleProcessExit = this._handleProcessExit.bind(this);
@@ -82,7 +77,6 @@ class SidecarClient extends EventEmitter {
     this.detachProcess();
     this.process = childProcess;
     this._resetStdoutBuffer();
-    this.sidecarFeatureFlags = { ...DEFAULT_SIDECAR_FEATURE_FLAGS };
     this.connected = true;
     if (this.process.stdout) {
       this.process.stdout.on('data', this._handleStdoutData);
@@ -507,7 +501,6 @@ class SidecarClient extends EventEmitter {
     this.process = null;
     this.connected = false;
     this._resetStdoutBuffer();
-    this.sidecarFeatureFlags = { ...DEFAULT_SIDECAR_FEATURE_FLAGS };
   }
 
   dispose() {
@@ -519,7 +512,6 @@ class SidecarClient extends EventEmitter {
     this.runtimeOperationHandlers.clear();
     this.cancelledRequestKeys.clear();
     this.unmatchedNotificationCounts.clear();
-    this.sidecarFeatureFlags = { ...DEFAULT_SIDECAR_FEATURE_FLAGS };
   }
 
   _rejectAllPending(error) {
@@ -725,14 +717,6 @@ class SidecarClient extends EventEmitter {
         });
         return;
       }
-      if (
-        pending
-        && pending.method === 'initialize'
-        && message.result
-        && typeof message.result === 'object'
-      ) {
-        this._setSidecarFeatureFlags(message.result.feature_flags);
-      }
       this._finalizePendingRequest(message.id, {
         type: 'resolve',
         value: message.result || {},
@@ -768,7 +752,6 @@ class SidecarClient extends EventEmitter {
       }
     } else if (
       requestId
-      && this._batch4TransportEnabled()
       && this._isCancelledRequestKey(requestId)
     ) {
       if (this.logger) {
@@ -839,7 +822,6 @@ class SidecarClient extends EventEmitter {
     const handler = requestId ? this.approvalHandlers.get(requestId) : null;
     const isLateCancelledApproval =
       requestId
-      && this._batch4TransportEnabled()
       && this._isCancelledRequestKey(requestId);
     let approvalResult = false;
     let handlerError = null;
@@ -921,24 +903,6 @@ class SidecarClient extends EventEmitter {
         this.cancelledRequestKeys.delete(requestKey);
       }
     }
-  }
-
-  _setSidecarFeatureFlags(value) {
-    const nextFlags = { ...DEFAULT_SIDECAR_FEATURE_FLAGS };
-    if (value && typeof value === 'object' && !Array.isArray(value)) {
-      for (const [key, rawValue] of Object.entries(value)) {
-        if (typeof rawValue !== 'boolean') {
-          continue;
-        }
-        nextFlags[String(key || '').trim().toLowerCase()] = rawValue;
-      }
-    }
-    this.sidecarFeatureFlags = nextFlags;
-  }
-
-  _batch4TransportEnabled() {
-    return this.sidecarFeatureFlags.multiplexer === true
-      && this.sidecarFeatureFlags.chat_cancel === true;
   }
 
   // Fire-and-forget notification (no id, no response): the managed local

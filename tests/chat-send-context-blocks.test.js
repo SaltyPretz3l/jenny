@@ -20,10 +20,11 @@ const {
   normalizeContextBlocksForSend,
 } = require('../services/backend/chat-send-context-blocks');
 
-test('the kind allowlist matches the nine assembled overlays', () => {
+test('the kind allowlist matches the ten assembled overlays', () => {
   assert.deepEqual([...CONTEXT_BLOCK_KINDS].sort(), [
     'active_file',
     'board',
+    'chat_tool_notes',
     'codebase',
     'git',
     'linked_session',
@@ -33,7 +34,7 @@ test('the kind allowlist matches the nine assembled overlays', () => {
     'workspace_presentation',
   ]);
   assert.equal(MAX_CONTEXT_BLOCKS, CONTEXT_BLOCK_KINDS.length);
-  assert.equal(MAX_CONTEXT_BLOCKS, 9);
+  assert.equal(MAX_CONTEXT_BLOCKS, 10);
 });
 
 test('keeps every allowlisted kind, in order, with content trimmed', () => {

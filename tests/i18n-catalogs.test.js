@@ -13,7 +13,7 @@ const BUILD_CLI = path.join(REPO_ROOT, 'scripts', 'i18n', 'build-catalogs.js');
 const VALIDATE_CLI = path.join(REPO_ROOT, 'scripts', 'i18n', 'validate-catalogs.js');
 const PASS_CLI = path.join(REPO_ROOT, 'scripts', 'i18n', 'translation-pass.js');
 const { applyTranslations, computeWorklist, englishDigest } = require('../scripts/i18n/translation-pass');
-const I18N_SOURCE = fs.readFileSync(path.join(REPO_ROOT, 'renderer', 'shared', 'i18n-utils.js'), 'utf8');
+const I18N_SOURCE = fs.readFileSync(path.join(REPO_ROOT, 'shared', 'i18n-utils.js'), 'utf8');
 const createdFixtures = [];
 
 afterEach(() => {
@@ -123,6 +123,35 @@ test('catalog build removes scripts without a matching JSON catalog', () => {
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.equal(fs.existsSync(path.join(root, 'orphan.catalog.js')), false);
   assert.equal(fs.existsSync(path.join(root, 'en.catalog.js')), true);
+});
+
+test('catalog writes retry a transient lock and leave unchanged catalogs alone', () => {
+  // 2026-12-14 review F11: one UNKNOWN open of qps-ploc.catalog.js failed the build.
+  const { writeCatalogFile } = require('../scripts/i18n/build-catalogs');
+  const root = fixture();
+  const target = path.join(root, 'en.catalog.js');
+  let renameFailures = 1;
+  const pauses = [];
+  const flaky = {
+    ...fs,
+    renameSync(from, to) {
+      if (renameFailures > 0) {
+        renameFailures -= 1;
+        throw Object.assign(new Error('locked'), { code: 'UNKNOWN' });
+      }
+      return fs.renameSync(from, to);
+    },
+  };
+
+  assert.equal(writeCatalogFile(target, 'one\n', { fsImpl: flaky, pause: (ms) => pauses.push(ms) }), true);
+  assert.equal(fs.readFileSync(target, 'utf8'), 'one\n');
+  assert.deepEqual(pauses, [50]);
+  assert.equal(writeCatalogFile(target, 'one\n', { fsImpl: flaky }), false, 'unchanged: not rewritten');
+  assert.deepEqual(fs.readdirSync(root), ['en.catalog.js'], 'no temporary file left behind');
+
+  const stuck = { ...fs, renameSync() { throw Object.assign(new Error('denied'), { code: 'ENOSPC' }); } };
+  assert.throws(() => writeCatalogFile(target, 'two\n', { fsImpl: stuck, pause: () => {} }), /denied/);
+  assert.deepEqual(fs.readdirSync(root), ['en.catalog.js']);
 });
 
 test('validator warns about a missing key by default (runtime falls back to English)', () => {

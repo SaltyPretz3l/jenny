@@ -155,6 +155,16 @@ function createRemoteRuntime({
     teamProxy.closeDevice(deviceId);
   }
 
+  // JB-010/JB-014: only the connections on these origins end. A device left with
+  // no stream gives its Team viewer slots back through streamsChanged.
+  function dropOrigins(origins) {
+    server.severOrigins(origins);
+  }
+
+  function dropDeviceOrigin(deviceId, origin) {
+    server.severDeviceOrigin(deviceId, origin);
+  }
+
   function dropAllDevices() {
     eventBus.closeAll();
     server.dropConnections();
@@ -167,6 +177,8 @@ function createRemoteRuntime({
     sever,
     close,
     revokeDevice,
+    dropOrigins,
+    dropDeviceOrigin,
     dropAllDevices,
     connectedDeviceIds: () => eventBus.connectedDeviceIds(),
     operations: () => router.operations(),

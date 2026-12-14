@@ -7,8 +7,8 @@ const assert = require('node:assert/strict');
 const { JSDOM } = require('jsdom');
 
 const { normalizeChatMessages } = require('../renderer/chat/chat-message-utils');
-const { projectTurnTree } = require('../renderer/chat/renderer-turn-tree-projector');
-const { projectTurnRows } = require('../renderer/chat/renderer-turn-row-projector');
+const { projectTurnTree } = require('../shared/renderer-turn-tree-projector');
+const { projectTurnRows } = require('../renderer/chat/renderer-stream-rehydrate');
 const { createTurnRowListUtils } = require('../renderer/chat/renderer-turn-row-list-utils');
 const { createTurnRowRenderUtils } = require('../renderer/chat/renderer-turn-row-render-utils');
 const { createReasoningV2Renderer } = require('../renderer/chat/renderer-transcript-reasoning-v2');
@@ -194,30 +194,15 @@ function createMarkupHost(markup) {
 // asserts this list EXACTLY, not as a subset: when a fold change fixes one of
 // these, its entry must be deleted here in the same commit, the same way the
 // complexity ratchets must be lowered when they drop.
+// Row 235 W4.1a: hydrated rows now come from the canonical reducer fold
+// (renderer-stream-rehydrate.js), closing all 12 `data-chat-row-v2-*`
+// live-vs-hydrated chrome divergences on approval_gap rows. Only diagnostic
+// `data-source-event-id` and `data-source-message-ids` entries remain.
 const DIVERGENCE_LEDGER = [
-  'data-chat-row-v2-kind @ 22-approval-pending/approval_gap',
-  'data-chat-row-v2-state @ 22-approval-pending/approval_gap',
-  'data-chat-row-v2-summary-kind @ 22-approval-pending/approval_gap',
-  'data-chat-row-v2-summary-text @ 22-approval-pending/approval_gap',
-  'data-chat-row-v2-target-kind @ 22-approval-pending/approval_gap',
-  'data-chat-row-v2-tone @ 22-approval-pending/approval_gap',
   'data-source-message-ids @ 07-tool-use-error-invalid-args/tool_result',
   'data-source-message-ids @ 18-stream-events-tool-call-trace/tool_result',
-  // HB-038 H2: scenario 24's denied approval now keeps its receipt row, and
-  // the receipt carries the same live-only v2 chrome as scenario 22's card.
-  'data-chat-row-v2-kind @ 24-settled-tool-no-assistant-text/approval_gap',
-  'data-chat-row-v2-state @ 24-settled-tool-no-assistant-text/approval_gap',
-  'data-chat-row-v2-summary-kind @ 24-settled-tool-no-assistant-text/approval_gap',
-  'data-chat-row-v2-summary-text @ 24-settled-tool-no-assistant-text/approval_gap',
-  'data-chat-row-v2-target-kind @ 24-settled-tool-no-assistant-text/approval_gap',
-  'data-chat-row-v2-tone @ 24-settled-tool-no-assistant-text/approval_gap',
-  // Scenario 29 exhibits the same half-closed tool_result family as 07/18 —
-  // the plan_document row itself renders in lockstep.
   'data-source-message-ids @ 29-plan-approval-document/tool_result',
-  // 2026-10-25 row-order invariant: data-source-event-id names the event a row
-  // was sorted by. Diagnostic only, no chrome: these rows' first event is the
-  // reducer's live event until hydration swaps in its canonical twin, so the
-  // settle patches the attribute in place.
+  'data-source-event-id @ 22-approval-pending/approval_gap',
   'data-source-event-id @ 24-settled-tool-no-assistant-text/approval_gap',
   'data-source-event-id @ 28-reasoning-replay-after-text/assistant_text',
   'data-source-event-id @ 28-reasoning-replay-after-text/reasoning',

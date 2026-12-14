@@ -74,7 +74,7 @@ test('shell state runtime leaves surface gallery assets unloaded when the flag i
   assert.equal(dom.window.document.querySelector('[data-jenny-surface-gallery]'), null);
 });
 
-test('shell state runtime loads surface gallery assets and installs the gallery once when enabled', () => {
+test('shell state runtime loads surface gallery assets and installs the gallery once the effects load', async () => {
   const dom = new JSDOM('<!doctype html><html><head></head><body></body></html>');
   const reducedMotionQuery = { matches: false };
   const presets = [{ id: 'reactive-grid', label: 'Reactive Grid' }];
@@ -83,6 +83,13 @@ test('shell state runtime loads surface gallery assets and installs the gallery 
   dom.window.appearanceUtils = { getSurfaceEffectPresets: () => presets };
   dom.window.rendererSurfaceGalleryUtils = {
     installSurfaceEffectGallery: (deps) => installCalls.push(deps),
+  };
+  const groups = [];
+  let releaseEffects;
+  dom.window.rendererFeatureScriptManifest = {
+    sharedLoader: (windowRef) => ({
+      ensureGroup: (name) => { groups.push([windowRef, name]); return new Promise((resolve) => { releaseEffects = resolve; }); },
+    }),
   };
   const runtime = createShellStateRuntimeUtils({
     state: { features: { featureFlags: {} } },
@@ -99,6 +106,11 @@ test('shell state runtime loads surface gallery assets and installs the gallery 
   assert.equal(dom.window.document.querySelectorAll('[data-jenny-surface-gallery]').length, 2);
 
   script.dispatchEvent(new dom.window.Event('load'));
+  assert.deepEqual(groups, [[dom.window, 'surfaceEffects']]);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(installCalls.length, 0, 'the gallery waits for the effect scripts');
+  releaseEffects(true);
+  await new Promise((resolve) => setImmediate(resolve));
   assert.equal(installCalls.length, 1);
   assert.equal(installCalls[0].windowRef, dom.window);
   assert.equal(installCalls[0].documentRef, dom.window.document);

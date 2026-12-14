@@ -3,8 +3,9 @@
  * Two sections for every member of the project, after Always allowed. Review: who must agree before Jenny changes the project's files
  * (a segmented control, Standard or Second Eyes), the protected paths (at most 32: folders or files Jenny may never change without a
  * person deciding), and how long a waiting approval is kept. Jenny’s model: the model for new chats in the project (the Team default,
- * or one a PC offers). A project admin changes them; for everyone else every control is disabled and the section says why, in a visible
- * note and as each control's title (a control that does not apply is greyed with its reason, never hidden).
+ * or one a PC offers). A project admin changes them; for everyone else every control is disabled (greyed, never hidden) and says why as
+ * its title and as a screen-reader description (`sr-only`); the page says the role reason once for the whole group (row 231, D4 A). The
+ * policy, the wait, the model and the two Files switches are Settings rows (`inventory.settingsField`, variant row).
  *
  * The four settings are fields of the project's settings document, read with `projectSettingsGet` and written with `projectSettingsSet`
  * (the milestone pulse's document, renderer-team-project-pulse.js). Each change saves at once with `expected_rev` = the revision last
@@ -19,7 +20,8 @@
  * wait that is not one of the five offered shows as its own option in minutes; a saved model no PC offers stays selectable as it is.
  *
  * `createReview({ teamId, projectId, call, reader, isAdmin(), projectName(), errorText(error), onChange(), poolRead() })` -> { html() (Review),
- * modelHtml() (Jenny’s model), onClick(event), onInput(event), onKeydown(event), onChange(event), refresh(), count(), dispose() };
+ * modelHtml() (Jenny’s model), filesHtml(), onClick(event), onInput(event), onKeydown(event), onChange(event), refresh(), count(), mode()
+ * (the saved review mode; '' when the read failed; null until read), dispose() };
  * the handlers answer true when the event was this part's. `poolRead()` answers the team's GPU list as { nodes, team_model,
  * automatic_model } or null (default: the team store's, as the conversation's model picker reads it). `reader`: the page's one read of the
  * settings (renderer-team-project-data.js), shared with the pulse; the old per-call `sharing` wrapper is gone. */
@@ -34,18 +36,20 @@
 
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
-    || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+    || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
   const MODES = Object.freeze(['any_writer', 'second_eyes']);
   const WAITS = Object.freeze([600000, 3600000, 86400000, 259200000, 604800000]);
   const PATHS_MAX = 32;
   const PATH_MAX = 512;
   const MODEL_NAME = /^[!-~][ -~]{0,199}$/u;
-  const ID = Object.freeze({ path: 'teamReviewPath', wait: 'teamReviewTtl', model: 'teamReviewModel', whyReview: 'teamReviewWhy', whyModel: 'teamModelWhy' });
+  const ID = Object.freeze({ path: 'teamReviewPath', wait: 'teamReviewTtl', model: 'teamReviewModel', whyReview: 'teamReviewWhy', whyModel: 'teamModelWhy', whyCarry: 'teamCarryWhy' });
 
   function inv() { return globalThis.inventory || {}; }
   // An inventory primitive (a Node test that builds its own inventory reaches the module directly).
   function prim(name, file) { return inv()[name] || (typeof require === 'function' ? require('../inventory/' + file) : null); }
+  const settingsRow = (options) => prim('settingsField', 'settings-field')({ variant: 'row', ...options });
+  const toggle = (options) => (inv().toggleSwitch || prim('toggleSwitch', 'toggle-switch').toggleSwitch)(options);
   const textField = (options) => (globalThis.inventoryTextField || (typeof require === 'function' ? require('../inventory/text-field') : null))(options);
   const points = (value) => Array.from(value).length;
   const modeWord = (mode) => (mode === 'second_eyes' ? jt('team.review.mode.secondEyes', 'Second Eyes') : jt('team.review.mode.standard', 'Standard'));
@@ -146,15 +150,17 @@
 
     // ---------------------------------------------------------------- markup
 
-    // The admin-only sentence (named by the controls' aria-describedby), the read's refusal and the last save's.
-    const notesOf = (why, whyId) => [[why, whyId], [error, ''], [note, '']].filter(([text]) => text)
-      .map(([text, id]) => '<p class="team-set-note" role="status"' + (id ? ' id="' + id + '"' : '') + '>' + escapeHtml(text) + '</p>').join('');
+    // The read's refusal and the last save's, visible.
+    const notesOf = () => [error, note].filter(Boolean).map((text) => '<p class="team-set-note" role="status">' + escapeHtml(text) + '</p>').join('');
+    // The role's sentence, named by the controls' aria-describedby and out of sight: the page says it once for the group.
+    const whyOf = (why, id) => (why ? '<p class="sr-only" id="' + id + '">' + escapeHtml(why) + '</p>' : '');
+    // A row whose control the viewer's role or the host greys (not the moment a save is out) takes the unavailable look.
+    const unavailable = (grey) => (grey ? 'settings-field--unavailable' : '');
 
     function pathRow(path, i, why, off) {
       const label = column.clean(path, PATH_MAX);
       const title = why || jt('team.review.removeTitle', 'Stop protecting {path}', { path: label });
-      return '<li class="team-set-person"><div class="team-set-person__who"><span class="team-set-person__name" dir="auto">' + escapeHtml(label) + '</span>'
-        + '<span class="team-set-person__fact">' + escapeHtml(jt('team.review.inside', 'and everything inside it')) + '</span></div><div class="team-set-person__acts">'
+      return '<li class="team-set-person"><div class="team-set-person__who"><span class="team-set-person__name team-set-person__name--path" dir="auto">' + escapeHtml(label) + '</span></div><div class="team-set-person__acts">'
         + column.button('review-remove', jt('team.review.remove', 'Remove'), { title, disabled: off, ariaDescription: why, dataset: { 'review-index': String(i) } }) + '</div></li>';
     }
 
@@ -172,26 +178,28 @@
     }
 
     function html() {
-      if (!data) return error ? '<section data-team-project-section="review"><h3>' + escapeHtml(jt('team.review.heading', 'Review')) + '</h3>' + notesOf('', '') + '</section>' : '';
+      const heading = escapeHtml(jt('team.review.heading', 'Review'));
+      if (!data) return error ? '<section data-team-project-section="review"><h4>' + heading + '</h4>' + notesOf() + '</section>' : '';
       const project = column.clean(projectName());
       const why = isAdmin() ? '' : jt('team.review.onlyAdminsReview', 'Only {project}’s admins can change how changes are reviewed.', { project });
       const off = !mayChange();
+      const grey = unavailable(!isAdmin());
       const count = jt('team.review.count', '{mode} · {n} protected', { mode: modeWord(data.mode), n: data.paths.length });
       const segmented = prim('segmentedControl', 'segmented-control')({ ariaLabel: jt('team.review.policy', 'Review policy'), value: data.mode, disabled: off, dataset: { 'review-mode': 'true' },
         describedBy: why ? ID.whyReview : '', options: MODES.map((mode) => ({ value: mode, label: modeWord(mode), tooltip: why || modeTip(mode), disabled: off })) });
-      const modeFact = data.mode === 'second_eyes'
-        ? jt('team.review.factSecondEyes', 'Second Eyes: whoever asked Jenny can deny their own turn’s changes, but someone else must allow them. Always-allowed rules are paused.')
-        : jt('team.review.factStandard', 'Standard: any writer viewing the chat can allow a change, the person who asked Jenny too.');
+      const policy = settingsRow({ id: 'teamReviewPolicy', titleId: 'teamReviewPolicyTitle', label: jt('team.review.policy', 'Review policy'), className: grey, controlHtml: segmented,
+        help: jt('team.review.policyHelp', 'Standard: any writer viewing the chat can allow a change, the person who asked Jenny too. Second Eyes: someone else must allow it, and the Always allowed rules pause.') });
       const waits = WAITS.includes(data.wait) ? WAITS : WAITS.concat(data.wait);
-      const wait = prim('selectField', 'select-field')({ id: ID.wait, label: jt('team.review.waitLabel', 'How long a waiting approval is kept'), tooltip: why || undefined, value: String(data.wait), disabled: off,
-        hint: jt('team.review.waitHint', 'After this, the turn ends and nothing runs. No GPU is held while it waits.'), describedBy: why ? ID.whyReview : '', dataset: { 'review-select': 'wait' },
-        options: waits.map((ms) => ({ value: String(ms), label: waitWord(ms) })) });
-      return '<section data-team-project-section="review"><h3>' + escapeHtml(jt('team.review.heading', 'Review')) + ' <span class="team-set-count">' + escapeHtml(count) + '</span></h3>'
-        + '<p class="team-page__fact">' + escapeHtml(jt('team.review.copy', 'Who must agree before Jenny changes this project’s files.')) + '</p>' + segmented
-        + '<p class="team-page__fact">' + escapeHtml(modeFact) + '</p>'
-        + '<h4 class="team-review__sub">' + escapeHtml(jt('team.review.paths', 'Protected paths')) + ' <span class="team-set-count">' + escapeHtml(jt('team.review.pathsCount', '{n} of {max}', { n: data.paths.length, max: PATHS_MAX })) + '</span></h4>'
-        + '<p class="team-page__fact">' + escapeHtml(jt('team.review.pathsCopy', 'Folders or files Jenny may never change without a person deciding, whatever the rules say.')) + '</p>'
-        + (data.paths.length ? '<ul class="team-set-list">' + data.paths.map((path, i) => pathRow(path, i, why, off)).join('') + '</ul>' : '') + addArea(why, off) + wait + notesOf(why, ID.whyReview) + '</section>';
+      const waitLabel = jt('team.review.waitLabel', 'How long a waiting approval is kept');
+      const waitSelect = prim('selectField', 'select-field')({ id: ID.wait, ariaLabel: waitLabel, tooltip: why || undefined, value: String(data.wait), disabled: off,
+        describedBy: why ? ID.whyReview : '', dataset: { 'review-select': 'wait' }, options: waits.map((ms) => ({ value: String(ms), label: waitWord(ms) })) });
+      const wait = settingsRow({ id: 'teamReviewWait', titleId: 'teamReviewWaitTitle', label: waitLabel, className: grey, controlHtml: waitSelect,
+        help: jt('team.review.waitHint', 'After this, the turn ends and nothing runs. No GPU is held while it waits.') });
+      return '<section data-team-project-section="review"><h4>' + heading + ' <span class="team-set-count">' + escapeHtml(count) + '</span></h4>'
+        + '<p class="team-page__fact">' + escapeHtml(jt('team.review.copy', 'Who must agree before Jenny changes this project’s files.')) + '</p>' + policy
+        + '<h5 class="team-review__sub">' + escapeHtml(jt('team.review.paths', 'Protected paths')) + ' <span class="team-set-count">' + escapeHtml(jt('team.review.pathsCount', '{n} of {max}', { n: data.paths.length, max: PATHS_MAX })) + '</span></h5>'
+        + '<p class="team-page__fact">' + escapeHtml(jt('team.review.pathsCopyInside', 'Folders or files, with everything inside them, that Jenny may never change without a person deciding, whatever the rules say.')) + '</p>'
+        + (data.paths.length ? '<ul class="team-set-list">' + data.paths.map((path, i) => pathRow(path, i, why, off)).join('') + '</ul>' : '') + addArea(why, off) + wait + whyOf(why, ID.whyReview) + notesOf() + '</section>';
     }
 
     function modelHtml() {
@@ -203,11 +211,13 @@
       const names = offered(read);
       const options = [{ value: '', label: jt('team.review.teamDefault', 'Team default ({name})', { name: named || jt('team.review.automatic', 'Automatic') }) }]
         .concat((data.model && !names.includes(data.model) ? names.concat(data.model) : names).map((name) => ({ value: name, label: name })));
-      const select = prim('selectField', 'select-field')({ id: ID.model, label: jt('team.review.modelLabel', 'Model for new chats in {project}', { project }), tooltip: why || undefined, value: data.model || '',
-        disabled: !mayChange(), hint: jt('team.review.modelHint', 'A chat can still pick its own model. When this one is not offered by any PC, its chats wait and say so.'),
-        describedBy: why ? ID.whyModel : '', dataset: { 'review-select': 'model' }, options });
-      const text = (why ? '<p class="team-set-note" role="status" id="' + ID.whyModel + '">' + escapeHtml(why) + '</p>' : '');
-      return '<section data-team-project-section="model"><h3>' + escapeHtml(jt('team.review.modelHeading', 'Jenny’s model')) + '</h3>' + select + text + '</section>';
+      const label = jt('team.review.modelLabel', 'Model for new chats in {project}', { project });
+      const select = prim('selectField', 'select-field')({ id: ID.model, ariaLabel: label, tooltip: why || undefined, value: data.model || '',
+        disabled: !mayChange(), describedBy: why ? ID.whyModel : '', dataset: { 'review-select': 'model' }, options });
+      // Model names are long ("Team default (Automatic)"): the row's wide control.
+      const row = settingsRow({ id: 'teamModelRow', titleId: 'teamModelTitle', label, className: 'settings-field--wide-control ' + unavailable(!isAdmin()), controlHtml: select,
+        help: jt('team.review.modelHint', 'A chat can still pick its own model. When this one is not offered by any PC, its chats wait and say so.') });
+      return '<section data-team-project-section="model"><h4 class="team-sec-quiet">' + escapeHtml(jt('team.review.modelHeading', 'Jenny’s model')) + '</h4>' + row + whyOf(why, ID.whyModel) + '</section>';
     }
 
     // Row 225 wave 4 (owner decision D4): which of the two carriable dot folders this project's uploads, imports and
@@ -217,12 +227,15 @@
       const project = column.clean(projectName());
       const why = isAdmin() ? '' : jt('team.carry.onlyAdmins', 'Only {project}’s admins can change which folders are carried.', { project });
       const off = !mayChange();
-      const toggle = (name, label, description) => (inv().toggleSwitch || prim('toggleSwitch', 'toggle-switch').toggleSwitch)({ id: CARRY[name], domId: CARRY[name], label, description: why || description,
-        checked: data.carried.includes(name), disabled: off, tooltip: why || undefined });
-      return '<section data-team-project-section="files"><h3>' + escapeHtml(jt('team.carry.heading', 'Files')) + '</h3>'
+      const carryRow = (name, label, help) => {
+        const titleId = CARRY[name] + 'Title';
+        return settingsRow({ id: CARRY[name] + 'Row', titleId, label, help, className: unavailable(!isAdmin()),
+          controlHtml: toggle({ id: CARRY[name], domId: CARRY[name], bare: true, labelledBy: titleId, describedBy: why ? ID.whyCarry : '', checked: data.carried.includes(name), disabled: off, tooltip: why || undefined }) });
+      };
+      return '<section data-team-project-section="files"><h4>' + escapeHtml(jt('team.carry.heading', 'Files')) + '</h4>'
         + '<p class="team-page__fact">' + escapeHtml(jt('team.carry.copy', 'Uploads and imports leave these folders out unless an admin turns one on here. Jenny can read a folder that is carried. .git, .env and .jenny are never carried.')) + '</p>'
-        + toggle('.github', jt('team.carry.github', 'Carry .github'), jt('team.carry.githubHelp', 'Workflows and issue templates travel with uploads and downloads.'))
-        + toggle('.vscode', jt('team.carry.vscode', 'Carry .vscode'), jt('team.carry.vscodeHelp', 'Shared editor settings and tasks travel with uploads and downloads.')) + '</section>';
+        + carryRow('.github', jt('team.carry.github', 'Carry .github'), jt('team.carry.githubHelp', 'Workflows and issue templates travel with uploads and downloads.'))
+        + carryRow('.vscode', jt('team.carry.vscode', 'Carry .vscode'), jt('team.carry.vscodeHelp', 'Shared editor settings and tasks travel with uploads and downloads.')) + whyOf(why, ID.whyCarry) + '</section>';
     }
 
     // ---------------------------------------------------------------- events
@@ -325,7 +338,7 @@
     void read();
     const refresh = () => { if (own) rd.invalidate(ids, ['settings']); return read(); };
     return { html, modelHtml, filesHtml, onClick, onInput, onKeydown, onChange: onSelect, refresh, count: () => (data ? data.paths.length : null),
-      dispose() { disposed = true; data = null; adding = null; error = ''; note = ''; } };
+      mode: () => (data ? data.mode : error ? '' : null), dispose() { disposed = true; data = null; adding = null; error = ''; note = ''; } };
   }
 
   return { createReview, PATHS_MAX, PATH_MAX };

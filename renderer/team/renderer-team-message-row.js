@@ -27,11 +27,16 @@
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   const jtn = (globalThis.jennyI18n && globalThis.jennyI18n.tn) || function (k, count, params, one, other) { return jt.call(null, k, count === 1 ? one : other, Object.assign({ count }, params || {})); };
   const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
-    || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+    || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
   const RUN_MS = 5 * 60 * 1000;
   const MENTION = /<@(member_[A-Za-z0-9_-]{1,64}|jenny|channel)>/g;
-  const SKIP_MENTIONS = new Set(['CODE', 'PRE', 'A']);
-  const MARKDOWN_OPTIONS = Object.freeze({ mermaid: 'plain', images: 'omit', inlinePaths: false });
+  const SKIP_MENTIONS = new Set(['CODE', 'PRE', 'A', 'SCRIPT', 'STYLE']);
+  const SKIP_MENTION_CLASSES = ['markdown-sketch-block', 'markdown-mermaid-block', 'markdown-math', 'katex'];
+  const MARKDOWN_OPTIONS = Object.freeze({ mermaid: 'rich', rawHtml: 'escape', images: 'omit', inlinePaths: false });
+  const DIAGRAM_SELECTOR = '.markdown-mermaid-block[data-mermaid-source]:not([data-mermaid-rendered]), .markdown-code-block:not(.markdown-mermaid-source):not([data-sketch-rendered]) > pre > code.language-sketch';
+  const MATH_SELECTOR = '.markdown-math[data-math-tex]:not([data-math-rendered])';
+  const RICH_CANDIDATE_SELECTOR = DIAGRAM_SELECTOR + ', ' + MATH_SELECTOR;
+  const RICH_PRESENT_SELECTOR = '.markdown-mermaid-block[data-mermaid-source], .markdown-sketch-block, [data-mermaid-rendered], [data-sketch-rendered], [data-math-rendered], .markdown-math[data-math-tex]';
   const CLAIM_SKEW_MS = 60_000;
 
   function inv() { return globalThis.inventory || {}; }
@@ -41,6 +46,41 @@
   function markdown() {
     const win = globalThis.window;
     return (win && win.markdownUtils) || globalThis.markdownUtils || null;
+  }
+
+  function mathUtils() {
+    const win = globalThis.window;
+    return (win && win.markdownMathUtils) || globalThis.markdownMathUtils || null;
+  }
+
+  function hasRichBlocks(rootEl) {
+    return Boolean(rootEl && typeof rootEl.querySelector === 'function' && rootEl.querySelector(RICH_PRESENT_SELECTOR));
+  }
+
+  function hasHydratable(rootEl, selector) {
+    if (!rootEl.querySelector(selector)) return false;
+    return Array.from(rootEl.querySelectorAll(selector)).some((node) => !(typeof node.closest === 'function' && node.closest('.reasoning-row-panel')));
+  }
+
+  // Hydrates Mermaid, Sketch (source toggle only) and KaTeX math in Team DOM writes.
+  // Plain-text rows stop at one selector check and load no lazy diagram/math runtime.
+  function hydrateRichBlocks(rootEl, { isStreaming = false } = {}) {
+    if (!rootEl || typeof rootEl.querySelector !== 'function') return false;
+    if (!rootEl.querySelector(RICH_CANDIDATE_SELECTOR)) return false;
+    const hasDiagrams = hasHydratable(rootEl, DIAGRAM_SELECTOR);
+    const hasMath = hasHydratable(rootEl, MATH_SELECTOR);
+    if (!hasDiagrams && !hasMath) return false;
+    if (hasDiagrams) {
+      const md = markdown();
+      if (md && typeof md.renderInlineMermaidBlocks === 'function') {
+        md.renderInlineMermaidBlocks(rootEl, { isStreaming: Boolean(isStreaming), blocks: 'diagrams', sketchActions: 'source' });
+      }
+    }
+    if (hasMath) {
+      const math = mathUtils();
+      if (math && typeof math.renderMathInto === 'function') math.renderMathInto(rootEl);
+    }
+    return true;
   }
 
   function toMs(value) {
@@ -97,7 +137,12 @@
 
   // ------------------------------------------------------------------ body
 
-  // Replaces each listed mention token in the text nodes of `box` (not inside code or links).
+  function isSkippedMentionNode(node) {
+    return SKIP_MENTIONS.has(node.nodeName)
+      || Boolean(node.classList && SKIP_MENTION_CLASSES.some((c) => node.classList.contains(c)));
+  }
+
+  // Replaces each listed mention token in the text nodes of `box` (not inside code, links, diagrams or math).
   function markMentions(box, mentions, ctx) {
     const doc = box.ownerDocument;
     const listed = new Set(mentions);
@@ -106,7 +151,7 @@
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       let parent = node.parentNode;
       let skip = false;
-      while (parent && parent !== box) { if (SKIP_MENTIONS.has(parent.nodeName)) { skip = true; break; } parent = parent.parentNode; }
+      while (parent && parent !== box) { if (isSkippedMentionNode(parent)) { skip = true; break; } parent = parent.parentNode; }
       if (!skip && node.nodeValue.includes('<@')) nodes.push(node);
     }
     for (const node of nodes) {
@@ -173,8 +218,9 @@
   function metaHtml(author, message, tags) {
     const plain = tags && !author.former && !author.jenny ? tags : null;
     const who = '<span class="team-msg__author" dir="auto"' + (author.former ? ' data-former="true" title="' + escapeHtml(jt('team.chat.formerTitle', 'This person is no longer on the team')) + '"' : '')
-      + (plain && plain.title ? ' title="' + escapeHtml(plain.title) + '"' : '') + '>' + escapeHtml(author.name) + '</span>' + (plain && plain.tag ? '<span class="team-msg__role">' + escapeHtml(plain.tag) + '</span>' : '');
-    return '<div class="team-msg__meta">' + who + (author.jenny ? '<span class="team-msg__role">' + escapeHtml(jt('team.chat.model', 'model')) + '</span>' : '')
+      + (plain && plain.title ? ' title="' + escapeHtml(plain.title) + '"' : '') + '>' + escapeHtml(author.name) + '</span>'
+      + (plain && plain.tag ? '<span class="team-msg__role team-msg__asked-tag">' + escapeHtml(plain.tag) + '</span>' : '');
+    return '<div class="team-msg__meta">' + who
       + '<time class="team-msg__time" datetime="' + escapeHtml(String(message.created_at || '')) + '">' + escapeHtml(timeText(message.created_at)) + '</time></div>';
   }
 
@@ -222,7 +268,8 @@
         html = /<\/p>\s*$/.test(html) ? html.replace(/<\/p>\s*$/, edited + '</p>') : html + edited;
       }
       // `chat-bubble-markdown`: markdown.css scopes its code-block, list and table rules to it (as the project conversation does).
-      body = '<div class="team-msg__text chat-bubble-markdown" dir="auto">' + html + '</div>';
+      const keepAttr = row.bodyKeep ? ' data-keep="' + escapeHtml(row.bodyKeep) + '"' : '';
+      body = '<div class="team-msg__text chat-bubble-markdown" dir="auto"' + keepAttr + '>' + html + '</div>';
     }
     // The foot (slice 2b-2): the chips on a line of their own, then in words the replies link, the pin mark and "Seen by",
     // then the outbox words, the delete confirm and a refusal.
@@ -331,7 +378,7 @@
     return () => { const row = rowOf(id); return row ? row.querySelectorAll(selector) : null; };
   }
 
-  return { PIN_ICON, CLOSE_ICON, NO_ANSWER, openerOf, bodyHtml, bodyKey, listText, rowInnerHtml, threadLink, dayKey, dayLabel, timeText, lastSeenText, sameRun, toMs, isOwnMessage, pendingPosts, isOpenPost,
+  return { PIN_ICON, CLOSE_ICON, NO_ANSWER, openerOf, bodyHtml, bodyKey, hydrateRichBlocks, hasRichBlocks, listText, rowInnerHtml, threadLink, dayKey, dayLabel, timeText, lastSeenText, sameRun, toMs, isOwnMessage, pendingPosts, isOpenPost,
     relatedEntries, mentionKey, rowOf, patchRows, moveRowFocus, words,
     // The delegated click and Enter or Space on a sent chip, and the tab's redraw when its late names arrive (the tab's hooks).
     sentClick: (event, teamId) => { const api = refsApi(); return Boolean(api && api.sentClick(event, teamId)); },

@@ -1,4 +1,4 @@
-"""Workspace file loaders for the context builder (BOOTSTRAP/* and agentj.md).
+"""Workspace file loaders for the context builder (BOOTSTRAP/*, agentj.md or AGENTS.md).
 
 Split out of ``builder.py`` so the hub stays under the size ratchet. The
 methods keep the hub's cache fields and lock; ``_log_partial_context`` stays on
@@ -7,6 +7,7 @@ the hub because tests patch ``sidecar.ai.context.builder.log_event``.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any
 
@@ -17,10 +18,28 @@ from sidecar.ai.context.builder_shared import (
     MAX_BOOTSTRAP_FILE_BYTES,
     MAX_BOOTSTRAP_PROMPT_BYTES,
     MAX_WORKSPACE_INSTRUCTION_BYTES,
+    WORKSPACE_INSTRUCTION_FALLBACK_FILENAME,
     WORKSPACE_INSTRUCTION_FILENAME,
     _sanitize_bootstrap_content,
 )
 from sidecar.ai.context.context_io import read_bounded_context_text, truncate_utf8
+
+
+def _truncation_notice(path: Path, source_name: str) -> str:
+    """Say in the prompt that the instruction file was cut (2026-12-14 review, F5).
+
+    The cut used to be silent: a model that saw only the first 8 KB of a 28 KB
+    AGENTS.md ran `git add -A` and `git stash`, both forbidden further down.
+    """
+    try:
+        total = f" of {os.lstat(path).st_size:,}"
+    except OSError:
+        total = ""
+    return (
+        f"\n\n[Jenny loaded only the first {MAX_WORKSPACE_INSTRUCTION_BYTES:,}{total} bytes"
+        f" of {source_name}. Read the rest with read_file before you stage, commit,"
+        " stash or otherwise change git state, and whenever its rules may apply.]"
+    )
 
 
 class _BuilderWorkspaceFilesMixin:
@@ -114,13 +133,20 @@ class _BuilderWorkspaceFilesMixin:
     def _load_workspace_instruction_block_locked(self, root: Path | None) -> str:
         if root is None:
             return ""
-        path = root / WORKSPACE_INSTRUCTION_FILENAME
-        mtime_key = f"{root}|{self._workspace_instruction_mtime_key(path)}"
+        primary = root / WORKSPACE_INSTRUCTION_FILENAME
+        fallback = root / WORKSPACE_INSTRUCTION_FALLBACK_FILENAME
+        mtime_key = (
+            f"{root}|{self._workspace_instruction_mtime_key(primary)}"
+            f"|{self._workspace_instruction_mtime_key(fallback)}"
+        )
         if (
             mtime_key == self._cached_workspace_instruction_mtime
             and self._cached_workspace_instruction_block is not None
         ):
             return self._cached_workspace_instruction_block
+        # A link counts as present (the reader then refuses it), as in the Node reader.
+        path = primary if os.path.lexists(primary) or not fallback.exists() else fallback
+        source_name = path.name
         block = ""
         read_result = read_bounded_context_text(
             path,
@@ -132,7 +158,7 @@ class _BuilderWorkspaceFilesMixin:
         if path.exists() and (read_result.text is None or read_result.truncated):
             self._log_partial_context(
                 source_kind="workspace_instruction",
-                source_name=WORKSPACE_INSTRUCTION_FILENAME,
+                source_name=source_name,
                 reason=(
                     read_result.reason
                     or ("file_budget" if read_result.truncated else "read_failed")
@@ -140,11 +166,11 @@ class _BuilderWorkspaceFilesMixin:
             )
         # Lazy import (builder_shared): a module-level personality import closes
         # a circular chain when the grep worker imports the tools package first.
-        normalized = _sanitize_bootstrap_content(
-            normalized, source_name=WORKSPACE_INSTRUCTION_FILENAME
-        )
+        normalized = _sanitize_bootstrap_content(normalized, source_name=source_name)
         if normalized:
-            block = f"## Workspace Instructions ({WORKSPACE_INSTRUCTION_FILENAME})\n{normalized}"
+            block = f"## Workspace Instructions ({source_name})\n{normalized}"
+            if read_result.truncated:
+                block += _truncation_notice(path, source_name)
         self._cached_workspace_instruction_block = block
         self._cached_workspace_instruction_mtime = mtime_key
         return block

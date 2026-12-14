@@ -25,6 +25,7 @@ module.exports = Object.freeze({
   'setup.getOllamaInstallPlan': invokeMethod('setup:get-ollama-install-plan'),
   'setup.installOllama': invokeMethod('setup:install-ollama'),
   'setup.cancelOllamaInstall': invokeMethod('setup:cancel-ollama-install'),
+  'setup.getBuiltinOffer': invokeMethod('setup:get-builtin-offer'),
   'setup.onOllamaInstallProgress': subscribeMethod('setup:ollama-install-progress'),
   'mcpDiscovery.getState': invokeMethod('mcp-discovery:get-state'),
   'mcpDiscovery.refresh': invokeMethod('mcp-discovery:refresh'),

@@ -43,7 +43,7 @@
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   const jtn = (globalThis.jennyI18n && globalThis.jennyI18n.tn) || function (k, count, params, one, other) { return jt.call(null, k, count === 1 ? one : other, Object.assign({ count }, params || {})); };
   const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
-    || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+    || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
   const PROJECT = 'proj:';
   const CONVERSATION = 'conv:';
@@ -254,10 +254,12 @@
 
   // A project channel the chat rows do not hold yet: drawn (the project exists) but not a link, since opening it would
   // fall back to #team. It becomes the normal channel row once the chat rows list it.
-  function loadingChannelRow(channelId, name) {
+  function loadingChannelRow(channelId, projectName) {
+    const label = jt('team.projects.defaultChannel', 'general');
+    const title = jt('team.projects.defaultChannelTitle', '#general in {project}', { project: projectName });
     const tip = jt('team.projects.channelLoading', 'This channel is still loading.');
-    return inv().actionButton({ plain: true, className: 'team-row', ariaLabel: withFacts('#' + name, tip), title: tip, dataset: { 'team-channel-loading': channelId },
-      trustedHtml: '<span class="team-row__glyph" aria-hidden="true">#</span><span class="team-row__name" dir="auto">' + escapeHtml(name) + '</span>' }).replace(/^(<[a-z]+)/, '$1 aria-disabled="true"');
+    return inv().actionButton({ plain: true, className: 'team-row', ariaLabel: withFacts(title, tip), title: tip, dataset: { 'team-channel-loading': channelId },
+      trustedHtml: '<span class="team-row__glyph" aria-hidden="true">#</span><span class="team-row__name" dir="auto">' + escapeHtml(label) + '</span>' }).replace(/^(<[a-z]+)/, '$1 aria-disabled="true"');
   }
 
   // A conversation row's link: the title, then (running dot, approvals count) at the end; its name says what the dot shows.
@@ -339,18 +341,18 @@
     return live.map((sub) => draw(sub, indent, '#' + clean(sub.name))).join('')
       + archived.map((sub) => draw(sub, indent + muted, jt('team.channels.row.archived', '{channel}, archived', { channel: '#' + clean(sub.name) }))).join('');
   }
-  // "New channel" in the project's "+" area, greyed with its reason at the host's cap.
-  // A reader sees the row greyed with the reason (a disabled button the sentence names the project in).
-  function newChannelRow(pv, row, name, writes) {
-    const label = jt('team.psub.new', 'New channel');
+  // Compact "+" in the project header to add a sub-channel; disabled with plain reason for readers or at the 16-channel cap.
+  function newChannelButton(pv, row, name, writes) {
+    const dataset = { 'team-tab-action': 'psub-new', 'project-id': row.id };
     if (!writes) {
       const reason = jt('team.psub.readerReason', 'Only {project}’s writers and admins can add channels.', { project: name });
-      return rowButton('psub-new', { name: label, disabled: true, extraClass: ' team-proj__new', glyph: '+', dataset: { 'project-id': row.id },
-        title: withFacts(label, reason), tip: reason }).replace(/^(<[a-z]+)/, '$1 aria-disabled="true"');
+      const label = withFacts(jt('team.psub.new', 'New channel'), reason);
+      return inv().actionButton({ plain: true, className: 'team-icon-btn team-proj__add', ariaLabel: label, title: label, disabled: true, dataset, trustedHtml: PLUS })
+        .replace(/^(<[a-z]+)/, '$1 aria-disabled="true"');
     }
     const full = pv.subsOf(row.id).live.length >= PSUB_MAX;
-    return rowButton('psub-new', { name: label, disabled: full, extraClass: ' team-proj__new', glyph: '+', dataset: { 'project-id': row.id },
-      title: full ? jt('settings.team.reason.psubCap', 'This project has 16 channels, the most it can have.') : jt('team.psub.newIn', 'New channel in {project}', { project: name }) });
+    const label = full ? jt('settings.team.reason.psubCap', 'This project has 16 channels, the most it can have.') : jt('team.psub.newIn', 'New channel in {project}', { project: name });
+    return inv().actionButton({ plain: true, className: 'team-icon-btn team-proj__add', ariaLabel: label, title: label, disabled: full, dataset, trustedHtml: PLUS });
   }
 
   // A project's chats: the open ones (pinned first), the Resolved row and, opened, the resolved ones; the chat that is open stays drawn.
@@ -400,15 +402,17 @@
     const fold = open ? jt('team.projects.fold', 'Fold {project}', { project: name }) : jt('team.projects.unfold', 'Unfold {project}', { project: name });
     const chevron = inv().actionButton({ plain: true, className: 'team-proj__chev', ariaLabel: fold, title: fold, ariaExpanded: open,
       dataset: { 'team-tab-action': 'project-fold', 'project-id': row.id, 'project-index': String(index) }, trustedHtml: CHEVRON });
-    const channel = listed ? helpers.channelRow(listed, { name, title: '#' + name }) : loadingChannelRow(channelId, name);
+    const defaultLabel = jt('team.projects.defaultChannel', 'general');
+    const defaultTitle = jt('team.projects.defaultChannelTitle', '#general in {project}', { project: name });
+    const channel = listed ? helpers.channelRow(listed, { name: defaultLabel, title: defaultTitle }) : loadingChannelRow(channelId, name);
     const writes = row.role === 'admin' || row.role === 'writer' || row.role === 'owner';
+    const addChannel = !deleting ? newChannelButton(pv, row, name, writes) : '';
     const kids = channel + subRows(pv, row, helpers) + chatRows(pv, row)
       + (writes && !deleting ? rowButton('conv-new', { name: jt('team.projects.newConversation', 'New conversation'), disabled: pv.making === true,
         title: pv.making ? jt('team.projects.creatingConversation', 'A conversation is being created.') : jt('team.projects.newConversationIn', 'New conversation in {project}', { project: name }),
-        extraClass: ' team-proj__new', glyph: '+', dataset: { 'project-id': row.id } }) : '')
-      + (!deleting ? newChannelRow(pv, row, name, writes) : '');
+        extraClass: ' team-proj__new', glyph: '+', dataset: { 'project-id': row.id } }) : '');
     return '<div class="team-proj" data-open="' + open + '" data-team-project="' + escapeHtml(row.id) + '"><div class="team-proj__head">' + chevron
-      + rowButton('project-open', { name, title: label, current: pv.current === projectPage(row.id), trailing, dataset: { 'project-id': row.id } })
+      + rowButton('project-open', { name, title: label, current: pv.current === projectPage(row.id), trailing, dataset: { 'project-id': row.id } }) + addChannel
       + '</div><div class="team-proj__kids">' + kids + '</div></div>';
   }
 

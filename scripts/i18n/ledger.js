@@ -117,10 +117,11 @@ function walkJavaScript(root, directory) {
 
 function scanFiles(root) {
   const rendererFiles = walkJavaScript(root, 'renderer');
+  const sharedFiles = walkJavaScript(root, 'shared');
   const serviceFiles = walkJavaScript(root, 'services')
     .filter((file) => !GENERATED_SERVICE_RE.test(repoPath(root, file)));
   const mainFile = path.join(root, 'main.js');
-  const javaScript = [...rendererFiles, ...serviceFiles];
+  const javaScript = [...rendererFiles, ...sharedFiles, ...serviceFiles];
   if (fs.existsSync(mainFile)) javaScript.push(mainFile);
   const html = HTML_FILES.map((file) => path.join(root, file)).filter((file) => fs.existsSync(file));
   return {

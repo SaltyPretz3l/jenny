@@ -19,7 +19,7 @@
 // the move and the commit leaves files no message names (removed by that reconcile), never a message naming a
 // missing file.
 //
-// Store methods (`blobMethods`) are installed on TeamChatStore.prototype. Logs carry ids, counts, sizes and
+// Store collaborator (`createTeamChatBlobOps`) takes TeamChatStore's narrow storeContext. Logs carry ids, counts, sizes and
 // reason words; never a file name or a byte.
 
 const fs = require('node:fs');
@@ -445,110 +445,114 @@ function createTeamChatBlobs({ dir, guard, clock, randomBytes, log }) {
   return blobs;
 }
 
-// ------------------------------------------------------------ store methods
+// ------------------------------------------------------------ store collaborator
 
-const blobMethods = {
+function createTeamChatBlobOps(ctx) {
   // Reconciles the loaded channel's blobs before its first attachment use.
-  _blobsReady(state) {
-    if (!this._blobs.isReady(state.doc.channel_id)) {
-      this._blobs.reconcile(state.doc.channel_id, (messageId) => state.byId.has(messageId));
+  function blobsReady(state) {
+    if (!ctx.blobs.isReady(state.doc.channel_id)) {
+      ctx.blobs.reconcile(state.doc.channel_id, (messageId) => state.byId.has(messageId));
     }
-  },
+  }
 
-  // The refusals an upload gets before its body is read: the channel, archived, blocked uploads, the staged cap.
-  uploadPrecheck(channelId, memberId) {
-    return this._readOp(() => {
-      const state = this._channelDoc(channelId);
-      if (state.doc.archived) refuse('forbidden', 'team_chat_archived');
-      if (this._blobs.blocked()) refuse('limit', 'team_chat_storage_limit');
-      if (this._blobs.stagedCount(memberId) >= STAGED_PER_MEMBER) refuseWith('limit', 'team_upload_limit', true);
-      return { ok: true };
-    });
-  },
+  return {
+    blobsReady,
 
-  // Writes the staged file outside the write chain, then, after the channel's load, registers it in the chain once
-  // the limits pass: per member, the team's attachment bytes and files, and the tree (segments and blobs). Over a
-  // limit the make-room plan prunes what makes the upload fit; when none does, team_chat_storage_limit with nothing
-  // pruned. A refusal removes the written file.
-  async stageAttachment(input = {}) {
-    const { channelId, memberId, name, mime, bytes } = input;
-    if (!schema.isMemberId(memberId) || !isFileName(name) || !isMime(mime) || !Buffer.isBuffer(bytes)
-      || bytes.length < 1 || bytes.length > LIMITS.ATTACHMENT_MAX_BYTES) {
-      return hostFailure('invalid', 'team_chat_request_invalid');
-    }
-    const written = await this._blobs.writeStaged(bytes);
-    if (!written.ok) return written;
-    const registered = await this._afterLoad(channelId, () => this._mutate(() => {
-      const state = this._channelDoc(channelId);
-      if (state.doc.archived) refuse('forbidden', 'team_chat_archived');
-      if (this._blobs.blocked()) refuse('limit', 'team_chat_storage_limit');
-      if (this._blobs.stagedCount(memberId) >= STAGED_PER_MEMBER) refuseWith('limit', 'team_upload_limit', true);
-      // Over a limit: planned before any prune; no plan that fits, nothing removed (team-chat-room.js, round two).
-      const upload = { bytes: bytes.length };
-      if (!this._roomFits(upload.bytes, upload)) this._makeRoom(state, headOnly(state.doc.segments), 0, upload.bytes, upload);
-      const record = this._blobs.register({ id: written.id, channelId, memberId, name, mime, bytes });
-      return { ok: true, attachment: itemOf(record), pruned: this._pruned };
-    }));
-    if (!registered.ok) this._blobs.unwritten(written.id);
-    return registered;
-  },
+    // The refusals an upload gets before its body is read: the channel, archived, blocked uploads, the staged cap.
+    uploadPrecheck(channelId, memberId) {
+      return ctx.readOp(() => {
+        const state = ctx.channelDoc(channelId);
+        if (state.doc.archived) refuse('forbidden', 'team_chat_archived');
+        if (ctx.blobs.blocked()) refuse('limit', 'team_chat_storage_limit');
+        if (ctx.blobs.stagedCount(memberId) >= STAGED_PER_MEMBER) refuseWith('limit', 'team_upload_limit', true);
+        return { ok: true };
+      });
+    },
 
-  // Drops a staged upload (the route's guard refused after the write).
-  discardAttachment(id) { return this._blobs.discard(id); },
-
-  stagedAttachmentCount(memberId) { return this._blobs.stagedCount(memberId); },
-
-  sweepStagedAttachments() { return this._blobs.sweep(); },
-
-  // An attached blob of a visible message in this channel, with its item; anything else team_chat_not_found. The
-  // entry is resolved in a read, the file read with async calls after it.
-  async readAttachment(channelId, attachmentId) {
-    await this.ensureLoaded(channelId);
-    const resolved = this._readOp(() => {
-      const state = this._channel(channelId);
-      if (typeof attachmentId !== 'string' || !PATTERNS.attachment.test(attachmentId)
-        || this._blobs.isUnreadable(channelId)) refuse('forbidden', 'team_chat_not_found');
-      this._blobsReady(state);
-      const owner = this._blobs.messageOf(channelId, attachmentId);
-      const found = owner ? this._find(state, owner) : null;
-      const item = found?.message.deleted === null ? found.message.attachments.find((entry) => entry.id === attachmentId) : null;
-      if (!item) refuse('forbidden', 'team_chat_not_found');
-      return { ok: true, item, owner };
-    });
-    if (!resolved.ok) return resolved;
-    const bytes = await this._blobs.readFile(channelId, attachmentId, resolved.owner, resolved.item.size_bytes);
-    return bytes ? { ok: true, attachment: { ...resolved.item }, bytes } : hostFailure('forbidden', 'team_chat_not_found');
-  },
-
-  // The post's attachment ids checked and their staged records, before anything is written.
-  _postAttachments(state, actorId, ids) {
-    if (ids.length === 0) return [];
-    const records = this._blobs.take(ids, state.doc.channel_id, actorId);
-    if (!records) refuse('forbidden', 'team_chat_not_found');
-    this._blobsReady(state);
-    return records;
-  },
-
-  // Runs the append; when it fails after blobs moved (only an I/O failure can follow the move), the channel
-  // reloads and is reconciled again.
-  _withAttachments(state, records, append) {
-    try {
-      return append();
-    } catch (error) {
-      if (records.some((record) => !this._blobs.isStaged(record.id))) {
-        this._blobs.unready(state.doc.channel_id);
-        this._forgetWrite(this._file(state.doc.channel_id, 'channel.json'));
+    // Writes the staged file outside the write chain, then, after the channel's load, registers it in the chain once
+    // the limits pass: per member, the team's attachment bytes and files, and the tree (segments and blobs). Over a
+    // limit the make-room plan prunes what makes the upload fit; when none does, team_chat_storage_limit with nothing
+    // pruned. A refusal removes the written file.
+    async stageAttachment(input = {}) {
+      const { channelId, memberId, name, mime, bytes } = input;
+      if (!schema.isMemberId(memberId) || !isFileName(name) || !isMime(mime) || !Buffer.isBuffer(bytes)
+        || bytes.length < 1 || bytes.length > LIMITS.ATTACHMENT_MAX_BYTES) {
+        return hostFailure('invalid', 'team_chat_request_invalid');
       }
-      throw error;
-    }
-  },
+      const written = await ctx.blobs.writeStaged(bytes);
+      if (!written.ok) return written;
+      const registered = await ctx.afterLoad(channelId, () => ctx.mutate(() => {
+        const state = ctx.channelDoc(channelId);
+        if (state.doc.archived) refuse('forbidden', 'team_chat_archived');
+        if (ctx.blobs.blocked()) refuse('limit', 'team_chat_storage_limit');
+        if (ctx.blobs.stagedCount(memberId) >= STAGED_PER_MEMBER) refuseWith('limit', 'team_upload_limit', true);
+        // Over a limit: planned before any prune; no plan that fits, nothing removed (team-chat-room.js, round two).
+        const upload = { bytes: bytes.length };
+        if (!ctx.roomFits(upload.bytes, upload)) ctx.makeRoom(state, headOnly(state.doc.segments), 0, upload.bytes, upload);
+        const record = ctx.blobs.register({ id: written.id, channelId, memberId, name, mime, bytes });
+        return { ok: true, attachment: itemOf(record), pruned: ctx.pruned };
+      }));
+      if (!registered.ok) ctx.blobs.unwritten(written.id);
+      return registered;
+    },
 
-  // After a committed prune: the blobs of the messages `gone` names. A channel not reconciled yet is reconciled
-  // now, which removes them too (a pruned message is no longer in the index).
-  _dropBlobs(state, gone) {
-    if (!this._blobs.isReady(state.doc.channel_id)) this._blobsReady(state);
-    else this._blobs.removeMessages(state.doc.channel_id, gone);
-  },
-};
+    // Drops a staged upload (the route's guard refused after the write).
+    discardAttachment(id) { return ctx.blobs.discard(id); },
 
-module.exports = { STAGED_PER_MEMBER, blobMethods, createTeamChatBlobs, isFileName, isIdList, isMime, itemOf };
+    stagedAttachmentCount(memberId) { return ctx.blobs.stagedCount(memberId); },
+
+    sweepStagedAttachments() { return ctx.blobs.sweep(); },
+
+    // An attached blob of a visible message in this channel, with its item; anything else team_chat_not_found. The
+    // entry is resolved in a read, the file read with async calls after it.
+    async readAttachment(channelId, attachmentId) {
+      await ctx.ensureLoaded(channelId);
+      const resolved = ctx.readOp(() => {
+        const state = ctx.channel(channelId);
+        if (typeof attachmentId !== 'string' || !PATTERNS.attachment.test(attachmentId)
+          || ctx.blobs.isUnreadable(channelId)) refuse('forbidden', 'team_chat_not_found');
+        blobsReady(state);
+        const owner = ctx.blobs.messageOf(channelId, attachmentId);
+        const found = owner ? ctx.find(state, owner) : null;
+        const item = found?.message.deleted === null ? found.message.attachments.find((entry) => entry.id === attachmentId) : null;
+        if (!item) refuse('forbidden', 'team_chat_not_found');
+        return { ok: true, item, owner };
+      });
+      if (!resolved.ok) return resolved;
+      const bytes = await ctx.blobs.readFile(channelId, attachmentId, resolved.owner, resolved.item.size_bytes);
+      return bytes ? { ok: true, attachment: { ...resolved.item }, bytes } : hostFailure('forbidden', 'team_chat_not_found');
+    },
+
+    // The post's attachment ids checked and their staged records, before anything is written.
+    postAttachments(state, actorId, ids) {
+      if (ids.length === 0) return [];
+      const records = ctx.blobs.take(ids, state.doc.channel_id, actorId);
+      if (!records) refuse('forbidden', 'team_chat_not_found');
+      blobsReady(state);
+      return records;
+    },
+
+    // Runs the append; when it fails after blobs moved (only an I/O failure can follow the move), the channel
+    // reloads and is reconciled again.
+    withAttachments(state, records, append) {
+      try {
+        return append();
+      } catch (error) {
+        if (records.some((record) => !ctx.blobs.isStaged(record.id))) {
+          ctx.blobs.unready(state.doc.channel_id);
+          ctx.forgetWrite(ctx.file(state.doc.channel_id, 'channel.json'));
+        }
+        throw error;
+      }
+    },
+
+    // After a committed prune: the blobs of the messages `gone` names. A channel not reconciled yet is reconciled
+    // now, which removes them too (a pruned message is no longer in the index).
+    dropBlobs(state, gone) {
+      if (!ctx.blobs.isReady(state.doc.channel_id)) blobsReady(state);
+      else ctx.blobs.removeMessages(state.doc.channel_id, gone);
+    },
+  };
+}
+
+module.exports = { STAGED_PER_MEMBER, createTeamChatBlobOps, createTeamChatBlobs, isFileName, isIdList, isMime, itemOf };

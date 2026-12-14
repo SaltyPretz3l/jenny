@@ -55,8 +55,8 @@ const TEXT_BAD_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u2028\
 
 const fail = (reason, extra) => (extra ? { ok: false, reason, ...extra } : { ok: false, reason });
 const INVALID = () => fail('invalid');
-const isPlainObject = (v) => v !== null && typeof v === 'object' && Object.prototype.toString.call(v) === '[object Object]';
-const hasOnly = (value, keys) => isPlainObject(value) && Object.keys(value).every((key) => keys.includes(key));
+const { isRecord } = require('../value-utils');
+const hasOnly = (value, keys) => isRecord(value) && Object.keys(value).every((key) => keys.includes(key));
 const isString = (v, max) => typeof v === 'string' && v.length <= max;
 const isToken = (v) => typeof v === 'string' && TOKEN_RE.test(v);
 // The first `max` characters of a text, never ending in the middle of a surrogate pair (a lone half is not text).
@@ -96,7 +96,7 @@ function plainCard(item) {
 }
 
 function readItem(item) {
-  if (!isPlainObject(item) || typeof item.kind !== 'string' || !Object.prototype.hasOwnProperty.call(KEYS, item.kind)) return { failure: INVALID() };
+  if (!isRecord(item) || typeof item.kind !== 'string' || !Object.prototype.hasOwnProperty.call(KEYS, item.kind)) return { failure: INVALID() };
   const keys = KEYS[item.kind];
   if (!hasOnly(item, keys) || Object.keys(item).length !== keys.length) return { failure: INVALID() };
   if (item.kind === 'file') return isString(item.path, PATH_MAX) && item.path ? { kind: 'file' } : { failure: INVALID() };
@@ -165,7 +165,7 @@ function createBoardPins({ service, getFiles, getAssets, resolvePicture } = {}) 
       for (const entry of listed.boards.slice(0, BOARDS_SCANNED_MAX)) {
         let got = null;
         try { got = await service.get({ boardId: entry.id }); } catch (_error) { got = null; }
-        if (!got || got.ok !== true || got.readOnly || !got.board || !isPlainObject(got.board.cards)) continue;
+        if (!got || got.ok !== true || got.readOnly || !got.board || !isRecord(got.board.cards)) continue;
         for (const card of Object.values(got.board.cards)) {
           if (refs.length >= REFS_MAX) break;
           if (card && card.kind === 'chat' && card.data && card.data.session_id === raw.sessionId) {

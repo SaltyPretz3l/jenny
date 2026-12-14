@@ -30,17 +30,20 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
+const { JSDOM } = require('jsdom');
 
 const ROOT = path.resolve(__dirname, '..');
 
 const BOOT_BYTES_HEADROOM = 500_000;
 const BOOT_COUNT_HEADROOM = 25;
-// 2026-12-06: measured 12,237,067 canonical bytes at boot (717 index.html tags at 11,756,315 plus the
-// 28 Chat workbench scripts at 480,752), plus BOOT_BYTES_HEADROOM. The startup audit probe has two
-// tags (one per phase) and is counted twice, as it always was.
-const MAX_BOOT_SCRIPT_BYTES = 12_737_067;
-// 2026-12-06: measured 745 boot scripts (717 tags + 28 Chat workbench), plus BOOT_COUNT_HEADROOM.
-const MAX_BOOT_SCRIPT_COUNT = 770;
+// 2026-12-11 (row 236 W1.2, the Setup scenes and Home dashboard moved to first-use manifests): measured
+// 11,947,161 canonical bytes at boot (690 local index.html tags plus the 29 Chat workbench scripts), plus
+// about 2%. The startup audit probe has two tags (one per phase) and is counted twice, as it always was.
+const MAX_BOOT_SCRIPT_BYTES = 12_186_000;
+// 2026-12-11 (row 236 W1.2): measured 719 boot scripts (690 local tags + 29 Chat workbench), plus about 2%.
+// 2026-12-11 (row 236 closeout): the background effects and the Tune drawer moved to first-use manifests, which
+// absorbs the 18 part scripts the row 236 splits added: measured 716 (743 before row 236). Ceiling kept at 733.
+const MAX_BOOT_SCRIPT_COUNT = 733;
 // 2026-12-06: the largest renderer script measures 63,363 bytes (renderer-settings-team-strings.js).
 const MAX_SINGLE_SCRIPT_BYTES = 150_000;
 const MAX_EAGER_SCRIPT_COUNT = 16; // headroom above the measured 9 non-defer local scripts
@@ -71,22 +74,19 @@ function canonicalByteLength(absPath) {
 }
 
 function measureLocalScripts(html) {
-  const pattern = /<script\s+([^>]*)src="([^"]+)"([^>]*)><\/script>/gi;
-  let match;
   const scripts = [];
-  while ((match = pattern.exec(html)) !== null) {
-    const src = match[2];
+  for (const script of new JSDOM(html).window.document.querySelectorAll('script[src]')) {
+    const src = script.getAttribute('src');
     if (src.startsWith('node_modules/') || src.startsWith('vendor/')) {
       continue; // vendor bytes are a separate, already-tracked budget (mermaid/monaco/xterm loaders)
     }
-    const attrs = `${match[1]} ${match[3]}`;
     let bytes;
     try {
       bytes = canonicalByteLength(path.join(ROOT, src));
     } catch (_error) {
       bytes = 0; // a missing file is caught by renderer-shell-harness-parity.test.js, not this budget
     }
-    scripts.push({ src, deferred: /\bdefer\b/.test(attrs), bytes });
+    scripts.push({ src, deferred: script.hasAttribute('defer'), bytes });
   }
   return scripts;
 }
@@ -159,9 +159,11 @@ test('no single local renderer script is library-sized', () => {
 });
 
 test('xterm, KaTeX, Mermaid, and Monaco vendor runtimes are lazy-loaded, not eager <script> tags', () => {
-  const html = readIndexHtml();
-  const eagerVendorPattern = /<script\s+(?!.*\bdefer\b)[^>]*src="(node_modules\/(?:@xterm|katex|mermaid|monaco-editor)\/[^"]+)"[^>]*><\/script>/gi;
-  const matches = Array.from(html.matchAll(eagerVendorPattern), match => match[1]);
+  const scripts = [...new JSDOM(readIndexHtml()).window.document.querySelectorAll('script[src]')];
+  assert.ok(scripts.length > 0, 'index.html has script tags');
+  const matches = scripts
+    .filter((script) => !script.hasAttribute('defer') && /^node_modules\/(?:@xterm|katex|mermaid|monaco-editor)\//.test(script.getAttribute('src')))
+    .map((script) => script.getAttribute('src'));
   assert.deepEqual(
     matches,
     [],

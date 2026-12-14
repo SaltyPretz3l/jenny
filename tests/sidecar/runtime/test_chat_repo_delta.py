@@ -55,11 +55,12 @@ from sidecar.ai.repo_delta.service import (
     refresh_repo_anchor,
     repo_anchor_path,
 )
-from sidecar.ai.routing.router import ChatRouter
+from sidecar.ai.routing.router import AgentKernel
 from sidecar.ai.tools.models import GenerationResult
 from sidecar.runtime.chat import _build_live_dynamic_system_messages, _maybe_refresh_repo_anchor
 from sidecar.runtime.chat_models import ChatRequestContext
 from sidecar.runtime.chat_resume import _build_live_approval_working_messages
+from tests.sidecar.fakes import StubMCPClient as _StubMCPClient
 
 # ---------------------------------------------------------------------------
 # Real-git fixtures/helpers (small git fixtures are deliberately duplicated
@@ -311,7 +312,7 @@ def test_append_repository_delta_exception_is_fail_closed_and_logs_counts_only(
 #
 # A real harness for the FULL build_chat_decision entry point already exists
 # (tests/sidecar/ai/routing/test_router.py's `_build_router` + `_StubEngine`
-# pattern, exercised through `ChatRouter.build_chat_decision`) -- reused here
+# pattern, exercised through `AgentKernel.build_chat_decision`) -- reused here
 # rather than falling back to the lighter `_build_chat_decision` finalizer
 # harness in tests/sidecar/ai/routing/test_chat_decision.py, which only
 # covers the tail-end decision assembly and never reaches the overlay
@@ -337,30 +338,12 @@ class _StubEngine:
         return None
 
 
-class _StubMCPClient:
-    @property
-    def available_tools(self) -> list[Any]:
-        return []
-
-    def tool_descriptor(self, _tool_name: str) -> Any | None:
-        return None
-
-    def execute_tool(
-        self,
-        tool_name: str,
-        arguments: dict[str, Any],
-        *,
-        timeout_seconds: float | None = None,
-    ) -> Any:
-        raise AssertionError("no tool calls are expected in this test")
-
-
-def _build_router(*, config: RuntimeConfig, engine: _StubEngine) -> ChatRouter:
+def _build_router(*, config: RuntimeConfig, engine: _StubEngine) -> AgentKernel:
     if not config.tools_workspace_root and not config.agent_workspace_root:
         config = replace(config, tools_workspace_root="C:/workspace")
     if config.mode == "chat":
         config = replace(config, mode="assist")
-    return ChatRouter(
+    return AgentKernel(
         config=config,
         engine=engine,
         mcp_client=_StubMCPClient(),

@@ -9,7 +9,7 @@ import pytest
 from sidecar.ai.config import RuntimeConfig
 from sidecar.ai.context.builder import ContextBuilder
 from sidecar.ai.host_policy import HOST_EXECUTION_POLICY_VERSION
-from sidecar.ai.routing.router import ChatRouter
+from sidecar.ai.routing.router import AgentKernel
 from sidecar.protocol import API_VERSION
 from sidecar.runtime.request_dispatch_chat import process_chat_send_request
 from tests.sidecar.ai.engines import test_openai_compatible_ninfer as ninfer
@@ -35,7 +35,7 @@ def test_chat_send_replays_inference_performance(make_engine, options, live, hos
     )
     context_builder = ContextBuilder(None)
     mcp_client = _StubMCPClient()
-    router = ChatRouter(config=config, engine=engine, mcp_client=mcp_client,
+    router = AgentKernel(config=config, engine=engine, mcp_client=mcp_client,
                         context_builder=context_builder)
     container = SimpleNamespace(stack=SimpleNamespace(
         config=config, raw_config={}, engine=engine, router=router,

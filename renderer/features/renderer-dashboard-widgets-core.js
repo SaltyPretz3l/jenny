@@ -30,7 +30,7 @@
   }
 
   const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
-    || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+    || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
   function formatClockTime(now) {
     if (globalThis.jennyI18n?.timeOptions?.().hourCycle) return `${pad2(now.getHours())}:${pad2(now.getMinutes())}`;

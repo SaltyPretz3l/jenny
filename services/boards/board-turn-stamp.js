@@ -15,11 +15,7 @@
 
 const { GENERAL_PROJECT_ID, isBoardId } = require('./board-ids');
 
-function isPlainRecord(value) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
-}
+const { isPlainObject: isPlainRecord } = require('../value-utils');
 
 /** The stamp a stored row may keep: a board id on a user row, null on every other role or value. */
 function messageBoardStampFor(role, value) {

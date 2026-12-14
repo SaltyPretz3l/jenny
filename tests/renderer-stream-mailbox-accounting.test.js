@@ -3,11 +3,7 @@ const assert = require('node:assert/strict');
 
 const { createStreamMailbox } = require('../renderer/chat/renderer-stream-mailbox');
 
-function deferred() {
-  let resolve;
-  const promise = new Promise((done) => { resolve = done; });
-  return { promise, resolve };
-}
+const { deferred } = require('./helpers/deferred');
 
 function zeroStats() {
   return {

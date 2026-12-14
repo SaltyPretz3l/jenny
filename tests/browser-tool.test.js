@@ -135,7 +135,7 @@ test('a human wait is reported as trusted metadata and a screenshot is a preview
 });
 
 const RECOVERABLE = ['stale_ref', 'element_changed', 'element_obscured', 'not_visible', 'not_editable', 'no_such_option',
-  'not_selectable', 'no_history', 'paused_by_user', 'refused'];
+  'not_selectable', 'no_history', 'paused_by_user', 'refused', 'download_refused'];
 const FINAL = ['declined', 'cancelled', 'needs_user', 'page_crashed', 'timeout', 'failed', 'blocked'];
 
 test('the turn-clock hook reaches the service, so a wait on the user is not timed out', async () => {

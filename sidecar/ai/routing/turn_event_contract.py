@@ -334,6 +334,19 @@ def _cap_string_field(
     diagnostics.append(_diagnostic("payload_truncated", field=key, limit=limit))
 
 
+def saved_tool_output_summary(text: str) -> str:
+    """The ``tool_output_summary`` a canonical event keeps for ``text``: redacted, then capped.
+
+    Continuation refs hash this exact string, because Electron proves a checkpoint by
+    hashing the saved summary (``continuation-effect-refs.js``). Idempotent on its output.
+    """
+    payload = {"tool_output_summary": _sanitize_string(text)}
+    _cap_string_field(
+        payload, key="tool_output_summary", limit=EVENT_CAPS["tool_output_summary"], diagnostics=[]
+    )
+    return payload["tool_output_summary"]
+
+
 def _cap_payload_by_event_type(
     event_type: str,
     payload: dict[str, Any],
@@ -415,22 +428,42 @@ def _cap_payload(
     _cap_payload_by_event_type(event_type, sanitized, diagnostics)
     _cap_payload_named_fields(sanitized, diagnostics)
 
-    # The generated structural sanitizer guarantees finiteness; allow_nan=False
-    # confirms no non-finite float can reach byte measurement.
-    encoded = json.dumps(
-        sanitized, ensure_ascii=False, separators=(",", ":"), allow_nan=False
-    ).encode("utf-8")
-    if len(encoded) > EVENT_CAPS["event_payload_bytes"]:
-        diagnostics.append(
-            _diagnostic(
-                "event_payload_truncated",
-                limit=EVENT_CAPS["event_payload_bytes"],
+    # Fast-path tiny flat scalar delta payloads (text_delta / reasoning_delta):
+    # avoid per-token json.dumps().encode() when a conservative upper bound
+    # guarantees the encoded JSON cannot exceed EVENT_CAPS["event_payload_bytes"].
+    needs_size_check = True
+    if event_type in ("text_delta", "reasoning_delta"):
+        upper_bound = 64
+        all_scalar = True
+        for k, v in sanitized.items():
+            if isinstance(v, str):
+                # Control characters encode as 6-byte \u00XX escapes in JSON.
+                upper_bound += len(k) * 6 + len(v) * 6 + 8
+            elif v is None or isinstance(v, (bool, int, float)):
+                upper_bound += len(k) * 6 + 32
+            else:
+                all_scalar = False
+                break
+        if all_scalar and upper_bound <= EVENT_CAPS["event_payload_bytes"]:
+            needs_size_check = False
+
+    if needs_size_check:
+        # The generated structural sanitizer guarantees finiteness; allow_nan=False
+        # confirms no non-finite float can reach byte measurement.
+        encoded = json.dumps(
+            sanitized, ensure_ascii=False, separators=(",", ":"), allow_nan=False
+        ).encode("utf-8")
+        if len(encoded) > EVENT_CAPS["event_payload_bytes"]:
+            diagnostics.append(
+                _diagnostic(
+                    "event_payload_truncated",
+                    limit=EVENT_CAPS["event_payload_bytes"],
+                )
             )
-        )
-        sanitized = {
-            "truncated": True,
-            "summary": "[truncated:event-payload]",
-        }
+            sanitized = {
+                "truncated": True,
+                "summary": "[truncated:event-payload]",
+            }
     return sanitized, tuple(diagnostics)
 
 

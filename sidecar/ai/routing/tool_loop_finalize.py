@@ -33,51 +33,19 @@ from sidecar.ai.routing.thinking_checkpoint import (
 from sidecar.runtime.local_engine.request_context import set_next_provider_call_purpose
 from sidecar.runtime.turn_state import TERMINAL_SUBCODE_THINKING_BUDGET
 
+if TYPE_CHECKING:
+    from sidecar.ai.routing.tool_loop_run_lifecycle import _ToolLoopHost
+else:
+    _ToolLoopHost = object
+
 logger = logging.getLogger("sidecar.ai.routing.tool_loop")
 ACCEPTED_PLAN_FALLBACK_RESPONSE = (
     "Got it. I'll hold off on building this plan until you say so."
 )
 
 
-class _FinalResponseMixin:
+class _FinalResponseMixin(_ToolLoopHost):
     """P8: process the final response text when the model emits no tool call."""
-
-    # -- Host-state declarations (zero runtime effect) --------------------
-    # Mixed into ``_ToolLoopRun`` (tool_loop_run.py), which owns the real
-    # attributes/methods below. mypy checks this class independently and cannot
-    # see the hub, so these bare annotations and the ``TYPE_CHECKING`` stub tell
-    # it the host provides these at runtime. Bare ``name: Type`` lines only
-    # populate ``__annotations__`` -- they create no attribute and never shadow
-    # the hub's values. Types are sourced verbatim from ``_ToolLoopRun.__init__``.
-    runtime: Any
-    kernel: Any
-    request_id: str
-    session_id: str | None
-    latest_user_content: str
-    mode_policy: Any
-    tool_payload: list[dict[str, Any]]
-    tool_statuses: Any
-    working_messages: list[dict[str, object]]
-    outcomes: list[Any]
-    usage_totals: Any | None
-    streamed_event_types: set[str]
-    thinking_text: str | None
-    max_iterations: Any
-    iteration_total: int
-    tool_nudge_attempted: bool
-    empty_sanitized_generations: int
-    thinking_budget_checkpoints: int
-    last_checkpoint_carry: str | None
-    prompt_cache_enabled: bool
-    reflexive_retries_used: dict[str, int]
-    pending_retry_response_format: Any | None
-    post_tool_continuation_attempted: bool
-    sub_agent_report_finalization_requested: bool
-    sub_agent_budget_finalization_requested: bool
-    cycle_hint_attempted: bool
-    request_context: Any | None
-    gate_attempts: int
-    gate_iterations_granted: int
 
     if TYPE_CHECKING:
         # Hub-owned methods (defined on ``_ToolLoopRun`` in tool_loop_run.py).

@@ -28,7 +28,7 @@
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   const jtn = (globalThis.jennyI18n && globalThis.jennyI18n.tn) || function (k, count, params, one, other) { return jt.call(null, k, count === 1 ? one : other, Object.assign({ count }, params || {})); };
   const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
-    || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+    || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
   const { load, isolate, poolFailText } = common;
   const TIME = /^([01]\d|2[0-3]):([0-5]\d)$/;
@@ -183,6 +183,7 @@
     const project = isProject(o.kind);
     const channel = o.channelName;
     const doc = o.root.ownerDocument;
+    const now = typeof o.now === 'function' ? o.now : () => new Date();
     let disposed = false;
     let seq = 0;
     // phase: loading | failed | ready. `saved`: the brief the host holds (null: none); `savedKey`: what it reads as a draft.
@@ -204,6 +205,12 @@
       if (!d.runs_on) return jt('team.brief.hintAny', 'Any PC whose member can read #{channel} writes it. With the switch below on, only a PC that is running nothing.', { channel });
       if (d.first_idle) return jt('team.brief.hintIdle', 'Tried first. Any idle PC whose member can read #{channel} takes the brief when this one is off or busy.', { channel });
       return jt('team.brief.hintSkip', 'If it is off at {time}, today’s brief is skipped and the channel says so.', { time: timeLabel(d.time) });
+    }
+    function daysHintText(d) {
+      if (d.days === 'every') return jt('team.brief.daysEveryNote', 'Runs every day, including weekends.');
+      const dow = now().getDay();
+      if (dow === 0 || dow === 6) return jt('team.brief.daysWeekdaysWeekend', 'Runs Monday–Friday (skips weekends, so it won’t run today). Pick Every day to include weekends.');
+      return jt('team.brief.daysWeekdaysNote', 'Runs Monday–Friday (skips Saturday and Sunday).');
     }
 
     // ---- the fields
@@ -250,7 +257,10 @@
             const mine = d.projects.includes(p.project_id);
             const text = p.coverable ? jt('team.brief.projectOk', 'Everyone in #{channel} is in {project}.', { channel, project: p.name })
               : jt('team.brief.projectNo', '{missing} of the {total} people in #{channel} are not in {project}. Set its brief up in #{projectChannel}.', { missing: p.missing, total: p.total, channel, project: p.name, projectChannel: p.name });
-            return cover(jt('team.brief.coverProjectRow', 'The {project} project', { project: p.name }), 'project', p.coverable && mine, { id: p.project_id, disabled: !p.coverable }) + why_(text, ' data-brief-project="' + escapeHtml(p.project_id) + '"');
+            const rowLabel = /\bproject$/i.test(String(p.name || '').trim())
+              ? jt('team.brief.coverProjectRowNamed', 'The {project}', { project: p.name })
+              : jt('team.brief.coverProjectRow', 'The {project} project', { project: p.name });
+            return cover(rowLabel, 'project', p.coverable && mine, { id: p.project_id, disabled: !p.coverable }) + why_(text, ' data-brief-project="' + escapeHtml(p.project_id) + '"');
           }).join('');
       }
       return '<fieldset class="team-brief__group"><legend class="team-newchan__who">' + escapeHtml(jt('team.brief.covers', 'Covers, since the last brief')) + '</legend>' + html + '</fieldset>';
@@ -265,6 +275,7 @@
         + '<div class="team-brief__pair">' + timeField({ id: ID.time, label: jt('team.brief.time', 'Time (the host’s clock)'), value: d.time, dataset: { 'brief-field': 'time' } })
         + segmented({ id: ID.days, ariaLabel: jt('team.brief.days', 'Days'), value: d.days, className: 'team-brief__days',
           options: [{ value: 'weekdays', label: jt('team.brief.weekdays', 'Weekdays') }, { value: 'every', label: jt('team.brief.everyDay', 'Every day') }] }) + '</div>'
+        + '<p class="team-newchan__who" data-brief-days-note dir="auto"></p>'
         + coversHtml(d)
         + '<div class="team-brief__pair">' + selectField({ id: ID.model, label: jt('team.brief.model', 'Model'), value: d.model || '', options: modelOptions(d.model), dataset: { 'brief-field': 'model' } })
         + selectField({ id: ID.pc, label: jt('team.brief.runsOn', 'Runs on'), value: d.runs_on || '', options: pcOptions(d.runs_on), describedBy: ID.runsNote, dataset: { 'brief-field': 'runs_on' } }) + '</div>'
@@ -304,6 +315,8 @@
       run.disabled = st.busy || Boolean(runWhy());
       setReason(run, runWhy());
       q('#' + ID.runsNote).textContent = hintText(d);
+      const daysNote = q('[data-brief-days-note]');
+      if (daysNote) daysNote.textContent = daysHintText(d);
       if (!project) return;
       const chats = chatList();
       const sub = q('[data-brief-chats-sub]');

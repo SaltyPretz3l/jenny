@@ -1,11 +1,9 @@
 from __future__ import annotations
 
-import copy
 from typing import Any
 
 import pytest
 
-from sidecar.ai.engines.chatgpt_provider_descriptor import CORE_CHATGPT_PROVIDER_DESCRIPTOR
 from sidecar.ai.engines.provider_descriptor_v6 import (
     ProviderDescriptorError,
     resolved_auth_headers,
@@ -13,7 +11,6 @@ from sidecar.ai.engines.provider_descriptor_v6 import (
     validate_provider_descriptor,
     validate_provider_endpoint,
 )
-from sidecar.ai.engines.responses_descriptor import validate_responses_descriptor
 
 
 def _never_local(_host: str, _port: int | None) -> bool:
@@ -234,10 +231,3 @@ def test_model_limits_are_admitted_with_sources() -> None:
 def test_model_limits_reject(raw: Any) -> None:
     with pytest.raises(ProviderDescriptorError):
         validate_model_limits(raw)
-
-
-def test_chatgpt_descriptor_admission_is_unchanged() -> None:
-    pinned = copy.deepcopy(CORE_CHATGPT_PROVIDER_DESCRIPTOR)
-    assert validate_responses_descriptor(pinned)["provider_id"] == "chatgpt"
-    with pytest.raises(ProviderDescriptorError):
-        validate_provider_descriptor(pinned, resolve_local=_never_local)

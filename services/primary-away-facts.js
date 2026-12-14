@@ -17,7 +17,7 @@
 // Archived chats are left out, and the Jenny chat itself never reports its own
 // work or updates (a digest turn would otherwise report the previous digest).
 
-const awayModel = require('../renderer/shell/renderer-away-digest-model');
+const awayModel = require('../shared/renderer-away-digest-model');
 const { plainLabel } = require('./backend/profile-overview-block');
 
 const DEFAULT_LIMITS = Object.freeze({ maxItems: 40, maxChars: 6000 });

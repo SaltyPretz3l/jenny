@@ -18,8 +18,6 @@ import sqlite3
 import stat as stat_module
 import tempfile
 import threading
-import time
-import uuid
 from dataclasses import dataclass
 from enum import Enum
 from itertools import islice
@@ -27,7 +25,8 @@ from pathlib import Path
 from typing import Callable, Iterator, Sequence
 from weakref import WeakValueDictionary
 
-from sidecar.ai.error_codes import CMP_TOOL_CAP_EXCEEDED, CMP_TOOL_INVALID_PATH, CMP_TOOL_IO_FAILED
+from sidecar.ai.error_codes import CMP_TOOL_INVALID_PATH
+from sidecar.ai.tools import workspace_store_file_ops as _ops
 from sidecar.ai.tools.contracts import ToolExecutionFailure
 from sidecar.ai.tools.jenny_state_dir import ensure_jenny_dir_gitignore
 from sidecar.ai.tools.workspace import ensure_safe_internal_destination
@@ -41,15 +40,22 @@ from sidecar.ai.tools.workspace_path_identity import (
     resolve_workspace_leaf,
     revalidate_workspace_leaf,
 )
-from sidecar.ai.tools.workspace_store_file_ops import (
-    create_empty_regular_leaf,
-    fsync_directory,
-    link_exclusive,
-    read_fd_bounded,
-    unlink_link_object,
-)
 from sidecar.runtime.diagnostics import log_event
 from sidecar.runtime.file_locking import acquire_file_lock
+
+create_empty_regular_leaf = _ops.create_empty_regular_leaf
+fsync_directory = _ops.fsync_directory
+link_exclusive = _ops.link_exclusive
+read_fd_bounded = _ops.read_fd_bounded
+unlink_link_object = _ops.unlink_link_object
+_cap_failure = _ops.cap_failure
+_lstat_optional = _ops.lstat_optional
+_node_identity = _ops.node_identity
+_quarantine_layout = _ops.quarantine_layout
+_quarantine_name = _ops.quarantine_name
+_recover_pending = _ops.recover_pending
+_store_failure = _ops.store_failure
+_unlink_if_identity = _ops.unlink_if_identity
 
 logger = logging.getLogger(__name__)
 
@@ -57,9 +63,7 @@ MAX_STORE_READ_BYTES = 64 * 1024 * 1024
 MAX_STORE_WRITE_BYTES = 64 * 1024 * 1024
 MAX_STORE_LIST_ENTRIES = 10_000
 MAX_STORE_DELETE_ENTRIES = 10_000
-_MAX_QUARANTINE_SOURCE_CHARS = 160
 _JENNY_DIR = ".jenny"
-_SAFE_QUARANTINE_NAME = re.compile(r"[^A-Za-z0-9._-]+")
 # Trailing-dot/space Windows I/O quirk; mirrors workspace-root-identity.js.
 _JENNY_DIR_TRAILING_RE = re.compile(r"[.\s]+$")
 # The pinned store class while hosted file IO is on, else None (R12-F01). Installed
@@ -67,11 +71,18 @@ _JENNY_DIR_TRAILING_RE = re.compile(r"[.\s]+$")
 _hosted_store_class: Callable[[], type[GuardedWorkspaceStore] | None] | None = None
 
 
+def encode_json_payload(payload: object) -> bytes:
+    """The bytes ``GuardedWorkspaceStore.write_json_atomic`` stores for *payload*."""
+    text = json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+    return text.encode("utf-8")
+
+
 class WorkspaceStoreKind(str, Enum):
     ARTIFACTS = "artifacts"
     BACKUPS = "backups"
     OMISSIONS = "omissions"
     QUARANTINE = "quarantine"
+    SCRATCH = "scratch"
     TOOL_RESULTS = "tool-results"
     TRASH = "trash"
 
@@ -285,10 +296,7 @@ class GuardedWorkspaceStore:
         *,
         max_bytes: int = MAX_STORE_WRITE_BYTES,
     ) -> StoredObject:
-        encoded = (
-            json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
-        ).encode("utf-8")
-        return self.write_bytes_atomic(ref, encoded, max_bytes=max_bytes)
+        return self.write_bytes_atomic(ref, encode_json_payload(payload), max_bytes=max_bytes)
 
     def write_bytes_atomic(
         self,
@@ -839,28 +847,7 @@ class GuardedWorkspaceStore:
         )
 
     def _remove_no_follow(self, path: Path, *, counter: list[int], limit: int) -> None:
-        if counter[0] >= limit:
-            raise _cap_failure("workspace store delete exceeds entry limit")
-        identity = _node_identity(path)
-        if is_link_object(path):
-            unlink_link_object(path, identity)
-            counter[0] += 1
-            return
-        if stat_module.S_ISDIR(identity.mode):
-            with os.scandir(path) as iterator:
-                remaining = limit - counter[0]
-                children = list(islice(iterator, remaining + 1))
-            if len(children) > remaining:
-                raise _cap_failure("workspace store delete exceeds entry limit")
-            for child in children:
-                self._remove_no_follow(Path(child.path), counter=counter, limit=limit)
-            if counter[0] >= limit:
-                raise _cap_failure("workspace store delete exceeds entry limit")
-            path.rmdir()
-            counter[0] += 1
-            return
-        path.unlink()
-        counter[0] += 1
+        _ops.remove_no_follow(path, counter=counter, limit=limit)
 
     def _log_quarantine(
         self,
@@ -902,104 +889,6 @@ def _validate_store_ref(ref: StoreRef) -> None:
         raise _store_failure("workspace store reference is invalid", retryable=False)
     if normalize_workspace_store_parts(ref.parts) != ref.parts:
         raise _store_failure("workspace store reference is invalid", retryable=False)
-
-
-def _node_identity(path: Path) -> NodeIdentity:
-    try:
-        return NodeIdentity.from_stat(path.stat(follow_symlinks=False))
-    except OSError as error:
-        raise _store_failure("workspace store identity probe failed") from error
-
-
-def _lstat_optional(path: Path) -> NodeIdentity | None:
-    try:
-        return NodeIdentity.from_stat(path.lstat())
-    except FileNotFoundError:
-        return None
-    except OSError as error:
-        raise _store_failure("workspace store identity probe failed") from error
-
-
-def _recover_pending(target: Path, pattern: str) -> NodeIdentity | None:
-    if (identity := _lstat_optional(target)) is not None:
-        return identity
-    if (pending := next(target.parent.glob(pattern), None)) is None:
-        return None
-    try:
-        os.replace(pending, target)
-    except OSError as error:
-        raise _store_failure("workspace store pending layout recovery failed") from error
-    return _node_identity(target)
-
-
-def _quarantine_layout(
-    source: Path, identity: NodeIdentity, destination_parts: tuple[str, ...],
-) -> Path:
-    parent_identity = _node_identity(source.parent)
-    pending_prefix = ".jenny-quarantine-" if destination_parts else ".quarantine-"
-    source_name = "jenny" if destination_parts else "quarantine"
-    pending = source.parent / f"{pending_prefix}{uuid.uuid4().hex}.pending"
-    quarantine = pending.joinpath(*destination_parts)
-    staged_destination = quarantine / _quarantine_name("layout", source_name, "unsafe")
-    try:
-        if not _node_identity(source.parent).same_object(parent_identity):
-            raise OSError("layout parent changed")
-        if _node_identity(source) != identity:
-            raise OSError("layout source changed")
-        pending.mkdir(mode=0o700)
-        quarantine.mkdir(mode=0o700, exist_ok=True)
-        os.replace(source, staged_destination)
-        os.replace(pending, source)
-    except (OSError, ToolExecutionFailure) as error:
-        if (
-            _node_identity(source.parent).same_object(parent_identity)
-            and _lstat_optional(source) is None
-            and _lstat_optional(staged_destination) == identity
-        ):
-            with contextlib.suppress(OSError):
-                os.replace(staged_destination, source)
-        for directory in (quarantine, pending):
-            with contextlib.suppress(OSError):
-                directory.rmdir()
-        raise _store_failure("unsafe workspace store layout quarantine failed") from error
-    return source.joinpath(*destination_parts, staged_destination.name)
-
-
-def _unlink_if_identity(
-    path: Path,
-    expected: NodeIdentity | None,
-    expected_parent: NodeIdentity,
-) -> None:
-    if expected is None:
-        return
-    try:
-        parent_now = _node_identity(path.parent)
-        current = _lstat_optional(path)
-        if (
-            not parent_now.same_object(expected_parent)
-            or current is None
-            or not current.same_object(expected)
-        ):
-            return
-        path.unlink()
-    except (OSError, ToolExecutionFailure):
-        return
-
-
-def _quarantine_name(kind: str, name: str, reason: str) -> str:
-    safe_name = (_SAFE_QUARANTINE_NAME.sub("-", name).strip(".-") or "entry")[
-        :_MAX_QUARANTINE_SOURCE_CHARS
-    ]
-    stamp = time.strftime("%Y%m%dT%H%M%S", time.gmtime())
-    return f"{kind}-{safe_name}-{reason}-{stamp}-{uuid.uuid4().hex}"
-
-
-def _store_failure(message: str, *, retryable: bool = True) -> ToolExecutionFailure:
-    return ToolExecutionFailure(code=CMP_TOOL_IO_FAILED, message=message, retryable=retryable)
-
-
-def _cap_failure(message: str) -> ToolExecutionFailure:
-    return ToolExecutionFailure(code=CMP_TOOL_CAP_EXCEEDED, message=message, retryable=False)
 
 
 __all__ = [

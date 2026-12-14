@@ -12,7 +12,6 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const controlLeases = require('../../server/control-leases');
 const { createAuthorizer } = require('../../server/team/authorize');
 const { createTeamBoardHost } = require('../../server/team/boards/team-board-host');
 const { createProjectFolders } = require('../../server/team/project-folders');
@@ -28,7 +27,7 @@ const { fakeApplicationProjects, fakeChatStore, fakeRecordRemover } = require('.
 const clientHost = () => require('./team-client-host');
 
 // The 41 shared project methods (slice 3-9's 28, slice 3-10's four rule methods; row 223 drops the control lease and
-// adds the ten room methods).
+// adds the ten room methods; row 145 E1 adds two more).
 const PROJECT_METHODS = Object.freeze(['projectList', 'projectCreate', 'projectRename', 'projectDelete', 'projectMembers',
   'projectAddMember', 'projectSetMember', 'projectRemoveMember', 'projectLeave', 'projectUnjoined', 'projectJoin',
   'projectAudit', 'projectConversations', 'conversationCreate', 'conversationOpen', 'conversationClose', 'conversationCloseAll', 'conversationSend',
@@ -38,14 +37,15 @@ const PROJECT_METHODS = Object.freeze(['projectList', 'projectCreate', 'projectR
   'conversationMessagePost', 'conversationMessageEdit', 'conversationMessageDelete', 'conversationMessageReact',
   'conversationTyping', 'conversationQueueEdit', 'conversationQueueRemove', 'conversationQueueReorder',
   'conversationThreadRead', 'conversationThreadPost', 'conversationThreadEdit', 'conversationThreadDelete', 'conversationThreadReact',
-  'conversationAttach', 'conversationAttachCancel']);
+  'conversationAttach', 'conversationAttachCancel',
+  'projectExecutionSet', 'projectEnvPrepare']); // row 145 E1: a project's command mode and its dependency prepare
 
 /**
- * `core()` answers the live host core (a restart replaces it), `leases()` its control leases. Answers what
+ * `core()` answers the live host core (a restart replaces it). Answers what
  * team-client-host.js composes: the authorizer, the team command options, the backend factory, the route chain, an
  * `attach(core)` that wires a new core (returns its detach functions) and the parts a test reaches into.
  */
-async function createProjectParts(t, { fx, store, config, logger, core, leases, dmParticipants, files: fileOptions = {} }) {
+async function createProjectParts(t, { fx, store, config, logger, core, dmParticipants, files: fileOptions = {} }) {
   const projectsRoot = path.join(fs.realpathSync.native(fx.root), 'team-host', 'projects');
   const trashRoot = path.join(path.dirname(projectsRoot), 'trash');
   fs.mkdirSync(projectsRoot, { recursive: true });
@@ -81,10 +81,6 @@ async function createProjectParts(t, { fx, store, config, logger, core, leases, 
   const rules = startTeamProjectRules({ userDataPath: config.userDataPath, memberStore: store, approvals, logger,
     serialized: projects.serialized, publish, backend: () => core()?.composition?.backend ?? null });
   const unsubscribe = subscribeProjectChanges({ store, announce, logger,
-    revokeLeases: (projectId, memberIds) => {
-      const live = leases();
-      if (live) controlLeases.projectLeaseRevoker({ leases: live, sessionProject })(projectId, memberIds);
-    },
     dropViewers: (event) => { try { approvals.dropForProject(event); } finally { boards.dropForProject(event); } },
     dropFiles: files.dropForProject });
   const offs = [unsubscribe, ...files.attach()];

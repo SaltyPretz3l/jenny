@@ -22,6 +22,8 @@ const { PROJECT_STORE_SCHEMA_VERSION, createGeneralProject } = require('../../se
 const { exportHostedTeam } = require('../../server/team/team-export');
 const { restoreHostedTeam } = require('../../server/team/team-restore');
 const { PASSWORD, createMaintenanceFixture, snapshot } = require('./helpers/team-maintenance-fixture');
+require('./helpers/no-disk-flush').stubForFile();
+require('./helpers/memo-scrypt').stubForFile();
 
 const POSIX = process.platform !== 'win32';
 const NAME = /^jenny-team-\d{8}-\d{6}\.jennyteam$/u;

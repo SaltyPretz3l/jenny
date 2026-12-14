@@ -35,6 +35,7 @@ from sidecar.ai.semantic.vectors import (
     MAX_EMBEDDING_DIM as MAX_EMBEDDING_DIM,  # noqa: PLC0414 - historical public name
 )
 from sidecar.ai.semantic.vectors import pack_vector as _pack_vector
+from sidecar.ai.semantic.vectors import score_cosine_batch
 from sidecar.ai.semantic.vectors import unpack_vector as _unpack_vector
 from sidecar.ai.semantic.vectors import validate_vector as _validate_vector
 from sidecar.exceptions import MemoryStoreError
@@ -317,17 +318,12 @@ class EmbeddingStore:
             rows = rows[:cap]
             logger.warning("Similarity scan aborted at cap (%d rows)", cap)
 
-        scored: list[ScoredMemory] = []
-        for memory_id, blob, norm in rows:
-            stored = _unpack_vector(blob)
-            if stored is None or len(stored) != len(query) or not norm:
-                continue
-            dot = sum(a * b for a, b in zip(query, stored))
-            sim = dot / (query_norm * norm)
-            if not math.isfinite(float(norm)) or not math.isfinite(sim):
-                continue
-            if sim >= safe_similarity:
-                scored.append(ScoredMemory(memory_id=memory_id, similarity=sim))
+        pairs, _cut = score_cosine_batch(query, rows, expired=None)
+        scored = [
+            ScoredMemory(memory_id=memory_id, similarity=sim)
+            for sim, memory_id in pairs
+            if sim >= safe_similarity
+        ]
 
         scored.sort(key=lambda s: s.similarity, reverse=True)
         return SimilarityScan(

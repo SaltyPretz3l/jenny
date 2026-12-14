@@ -13,6 +13,7 @@
 
 const { PUBLIC_KEY_BYTES, decodeBase64url } = require('../ids');
 const { MAX_KNOWN_KEYS } = require('./host-bridge');
+const { startSweeps } = require('../sweep-timer');
 
 // How often the store's revision is looked at between events.
 const REFRESH_MS = 2000;
@@ -59,8 +60,8 @@ function createKnownKeysFeed({ store, bridge, intervalMs = REFRESH_MS, timers = 
   function start() {
     if (timer !== null) return;
     unsubscribes.push(store.onMembershipChange(safeRefresh), store.onInviteKeysEnded(safeRefresh));
-    timer = timers.setInterval(() => { if (store.rev() !== seenRev) safeRefresh(); }, intervalMs);
-    timer?.unref?.();
+    timer = startSweeps({ tasks: [['team.known_keys.poll_failed', () => { if (store.rev() !== seenRev) safeRefresh(); }]],
+      intervalMs, timers, immediate: false, warn: () => {} }); // no log here: the next event or poll tries again
     safeRefresh();
   }
 

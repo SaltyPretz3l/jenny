@@ -4,6 +4,7 @@ const { summarizeCompactionSnapshot } = require('./session-compaction-snapshot')
 const { normalizeSpawnedFrom, isCoordinationContainerFrozen } = require('./session-coordination-records');
 const { countFailedOutbox, countUnreadInbox } = require('./session-mail-records');
 const { normalizeSessionRole } = require('./primary-session');
+const { normalizeSessionWorktreePath } = require('./session-normalizers');
 const { applyTeamSessionFields } = require('./team-message-fields');
 
 // Renderer-facing projection of a normalized session record (the "summary"
@@ -87,6 +88,9 @@ function buildSessionSummary(session) {
     session_role: normalizeSessionRole(session.session_role),
     // The nodes a team host may lease this conversation's turns to; present only when there is a list.
     ...(Array.isArray(session.allowed_nodes) ? { allowed_nodes: [...session.allowed_nodes] } : {}),
+    // Row 237: per-chat linked Git worktree path; omitted when unset (stripped on public IPC summaries).
+    ...(normalizeSessionWorktreePath(session.worktree_path)
+      ? { worktree_path: normalizeSessionWorktreePath(session.worktree_path) } : {}),
     // Row 223: a team conversation's status and pin; present only when valid.
     ...applyTeamSessionFields(session),
   };

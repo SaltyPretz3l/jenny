@@ -33,7 +33,7 @@
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   const jtn = (globalThis.jennyI18n && globalThis.jennyI18n.tn) || function (k, count, params, one, other) { return jt.call(null, k, count === 1 ? one : other, params); };
   const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
-    || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+    || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
   const ALWAYS_TOOLS = new Set(['write_file', 'edit_file']);
   const BOX_ID = 'teamConversationInput';
@@ -160,7 +160,7 @@
       : icon('at-file', jt('team.conv.mention', 'Mention or insert a file'), jt('team.conv.mentionTitle', 'Mention a teammate, Jenny or a project file (or type @)'), AT_ICON, false);
     const link = jt('team.refs.button', 'Link a chat, a board or a decision (or type #)');
     const hash = s.board ? '' : icon('ref-open', link, link, HASH_ICON, false); // row 223 Phase 7 (C12): the `#` list, beside @ (not on the Board's column)
-    const left = icon('code', jt('team.composer.code', 'Code block'), jt('team.composer.code', 'Code block'), CODE_ICON, false) + at + hash + attachIcon(s) + micHtml()
+    const left = at + hash + icon('code', jt('team.composer.code', 'Code block'), jt('team.composer.code', 'Code block'), CODE_ICON, false) + attachIcon(s) + micHtml()
       + (s.prefs ? s.prefs.tools : '') + hintHtml(s) + (s.prefs ? s.prefs.model : '');
     const stop = s.running && s.canStop && s.board
       ? icon('stop', jt('team.conv.stopTitle', 'Stop this turn'), jt('team.conv.stopTitle', 'Stop this turn'), STOP_ICON, s.busy) : '';

@@ -8,8 +8,36 @@ const {
 } = require('../projects/session-attachment-authority');
 
 const { MAX_AUDIO_WAV_BYTES: MAX_SEND_AUDIO_BYTES } = require('../main/media-worker-page');
-// Must equal sidecar/ai/engines/media_input.py MAX_AUDIO_CLIPS.
+const { MAX_VIDEO_STILLS: MAX_SEND_VIDEO_STILLS } = require('../attachment-video-group');
+// Must equal sidecar/ai/engines/media_input.py MAX_AUDIO_CLIPS, MAX_VIDEOS and
+// MAX_VIDEO_STILL_TOTAL_BYTES.
 const MAX_SEND_AUDIO_CLIPS = 2;
+const MAX_SEND_VIDEOS = 1;
+const MAX_SEND_VIDEO_STILL_BYTES = 20_000_000;
+
+// Row 143 S3: a video is named by its first still. The stills sent are the ones the store lists
+// from disk for that group (links refused), never a list the renderer supplied.
+function validateVideoAssetEntry(service, entry) {
+  const store = service.attachmentAssetStore;
+  const refuse = () => new Error('Video attachments must come from the app-managed local asset store.');
+  const assetPath = String(entry?.assetPath || '').trim();
+  const managedAssetPath = assetPath && store && typeof store.resolveManagedAssetRealPath === 'function'
+    ? store.resolveManagedAssetRealPath(assetPath, { kind: 'video' }) : '';
+  if (!managedAssetPath || (typeof store.isManagedAssetPath === 'function' && !store.isManagedAssetPath(assetPath))) throw refuse();
+  const group = typeof store.resolveVideoGroup === 'function' ? store.resolveVideoGroup(managedAssetPath) : null;
+  if (!group || !group.stills.length || group.stills.length > MAX_SEND_VIDEO_STILLS) throw refuse();
+  let total = 0;
+  for (const still of group.stills) {
+    try {
+      total += fs.statSync(still).size;
+    } catch (error) {
+      throw new Error('Video attachment is unavailable.', { cause: error });
+    }
+  }
+  if (total > MAX_SEND_VIDEO_STILL_BYTES) throw new Error('Video attachment exceeds the send limit.');
+  entry.assetPath = managedAssetPath;
+  entry.stillPaths = group.stills;
+}
 
 function resolveManagedAudioAssetPath(service, assetPath) {
   const store = service.attachmentAssetStore;
@@ -96,12 +124,16 @@ function validateAssetAttachmentsForManagedSend(service, attachments, sessionCon
   if (useDesktopAuthority && !authority) {
     throw new Error('Image attachment authority is unavailable.');
   }
-  const isAudio = (entry) => String(entry?.kind || '').trim().toLowerCase() === 'audio';
-  if (attachments.filter(isAudio).length > MAX_SEND_AUDIO_CLIPS) {
+  const kindOf = (entry) => String(entry?.kind || '').trim().toLowerCase();
+  if (attachments.filter((entry) => kindOf(entry) === 'audio').length > MAX_SEND_AUDIO_CLIPS) {
     throw new Error(`Up to ${MAX_SEND_AUDIO_CLIPS} audio clips per message.`);
   }
+  if (attachments.filter((entry) => kindOf(entry) === 'video').length > MAX_SEND_VIDEOS) {
+    throw new Error('One video per message.');
+  }
   for (const entry of attachments) {
-    if (isAudio(entry)) validateAudioAssetEntry(service, entry);
+    if (kindOf(entry) === 'audio') validateAudioAssetEntry(service, entry);
+    else if (kindOf(entry) === 'video') validateVideoAssetEntry(service, entry);
     else validateImageAssetEntry(service, entry);
   }
   return authority?.authorizeManagedSend(attachments, sessionContext) || null;
@@ -128,6 +160,9 @@ function createSessionWithImageAdmission(admission, createSession, rollbackCreat
 module.exports = {
   MAX_SEND_AUDIO_BYTES,
   MAX_SEND_AUDIO_CLIPS,
+  MAX_SEND_VIDEOS,
+  MAX_SEND_VIDEO_STILLS,
+  MAX_SEND_VIDEO_STILL_BYTES,
   createSessionWithImageAdmission,
   validateAssetAttachmentsForManagedSend,
   validateImageAttachmentsForManagedSend,

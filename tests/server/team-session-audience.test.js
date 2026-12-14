@@ -26,6 +26,7 @@ const { Response, dataFrames } = require('./helpers/session-scope-fixture');
 const { TEAM_NAME, createTeamHostFixture, randomKey } = require('./helpers/team-host-fixture');
 const { createTeamHttpFixture, waitUntil } = require('./helpers/team-http-fixture');
 const { LOCAL_COMMAND } = require('../../server/team/member-schema');
+require('./helpers/no-disk-flush').stubForFile();
 
 const PROJECT = 'project_shared_p';
 const SESSION_TYPES = ['session_changed', 'chat_stream', 'decision_changed'];
@@ -95,12 +96,9 @@ async function teamHost(t) {
   const stored = () => context.events.events.events;
   const memberIds = (...who) => new Set(who.map((name) => seats[name].member_id));
   const storeMust = async (promise) => { const value = await promise; assert.equal(value.ok, true, JSON.stringify(value)); };
-  // Takes the control lease and deletes the conversation through the router, as `who`.
+  // Deletes the conversation through the router, as `who`.
   const remove = async (who, sessionId) => {
-    const lease = await send(who, 'control.acquire', { takeover: false }, { session_id: sessionId });
-    assert.equal(lease.ok, true, JSON.stringify(lease));
-    const answer = await send(who, 'sessions.delete', {}, { session_id: sessionId,
-      control_generation: lease.lease.generation, expected_revision: context.router.snapshot(sessionId).session.revision });
+    const answer = await send(who, 'sessions.delete', {}, { session_id: sessionId });
     assert.equal(answer.ok, true, JSON.stringify(answer));
   };
   return { fx, context, backend, seats, attach, send, remove, publishAll, stored, memberIds, storeMust, inProject, inGeneral };
@@ -177,9 +175,9 @@ test('every publish site stores the session bucket and the project audience', as
   };
   const inP = h.memberIds('alice', 'rae', 'carl');
   // A router command.
-  const acquired = await h.send('alice', 'control.acquire', { takeover: false }, { session_id: h.inProject });
-  assert.equal(acquired.ok, true, JSON.stringify(acquired));
-  check('control_changed', h.inProject, inP, 'router command');
+  const renamed = await h.send('alice', 'sessions.rename', { title: 'Renamed' }, { session_id: h.inProject });
+  assert.equal(renamed.ok, true, JSON.stringify(renamed));
+  check('session_changed', h.inProject, inP, 'router command');
   // A services/host dispatcher's publish (the wrapper every dispatcher is handed).
   assert.equal(typeof dispatcherPublish, 'function');
   dispatcherPublish('session_changed', { session_id: h.inGeneral, revision: 'r2', reason: 'suggested_changes' });

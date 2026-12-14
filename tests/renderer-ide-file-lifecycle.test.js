@@ -416,6 +416,13 @@ test('confirmed git discard reloads an open dirty document through the versioned
   assert.equal(await ctx.lifecycle.saveFile('a.js'), true, 'save is available again after terminal release');
 });
 
+test('git discard prepares several open editors at once (Discard All)', async () => {
+  const ctx = makeLifecycle({ files: new Set(['a.js', 'b.js', 'c.js']) });
+  for (const path of ['a.js', 'b.js', 'c.js']) assert.equal(await ctx.lifecycle.openFile(path), true);
+  const snaps = ['a.js', 'b.js', 'c.js'].map((path) => ctx.lifecycle.captureGitDiscard(path));
+  assert.ok(snaps.every(Boolean), 'no open editor is refused because another is prepared');
+});
+
 test('delete/rename close skips the reopen stack while a user close records it', async () => {
   const ctx = makeLifecycle({ files: new Set(['a.js', 'b.js']) });
   assert.equal(await ctx.lifecycle.openFile('a.js'), true);

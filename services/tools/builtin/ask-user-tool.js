@@ -10,11 +10,20 @@ const LIMITS = Object.freeze({
   questions: 4,
   prompt: 500,
   options: 8,
-  option: 120,
+  option: 240,
+  header: 24,
+  description: 300,
+  tag: 32,
   id: 64,
   answer: 500,
   reply: 2000,
+  note: 2000,
 });
+
+// Characters as the sidecar's schema check and the card count them (code points, not UTF-16 units).
+function charCount(text) {
+  return Array.from(text).length;
+}
 
 function uniqueQuestionId(value, index, seen) {
   const fallback = `q${index + 1}`;
@@ -35,13 +44,45 @@ function uniqueQuestionId(value, index, seen) {
   }
 }
 
-// An option is text, or an object carrying its text as `label`, `text` or `value`.
-// Returns undefined for a blank option (dropped) and null for one that cannot be read.
+// An option is text, or an object carrying its text as `label`, `text` or `value` and,
+// optionally, a `description`, a `tag` and `recommended: true`. Returns undefined for a blank
+// option (dropped), null for one that cannot be read, `{ tooLong: length, field }` for a label or
+// description over its limit and otherwise `{ text, details }`. Clipping is refused, not done:
+// it cut "verified green" to "ver" on the button and in the answer the model read back (owner
+// session 2026-12-13). A tag over its limit is dropped: it is decoration, not content.
+function readOptionDetails(option) {
+  const details = {};
+  if (typeof option.description === 'string' && option.description.trim()) {
+    const description = option.description.trim();
+    if (charCount(description) > LIMITS.description) {
+      return { tooLong: charCount(description), field: 'description', limit: LIMITS.description };
+    }
+    details.description = description;
+  }
+  if (typeof option.tag === 'string') {
+    const tag = option.tag.trim();
+    if (tag && charCount(tag) <= LIMITS.tag) details.tag = tag;
+  }
+  if (option.recommended === true) details.recommended = true;
+  return { details };
+}
+
 function readOption(option) {
-  if (typeof option === 'string') return boundedString(option, LIMITS.option, { required: true }) || undefined;
+  if (typeof option === 'string') {
+    const text = option.trim();
+    if (!text) return undefined;
+    return charCount(text) > LIMITS.option
+      ? { tooLong: charCount(text), field: 'option', limit: LIMITS.option }
+      : { text, details: null };
+  }
   if (option && typeof option === 'object' && !Array.isArray(option)) {
     const text = [option.label, option.text, option.value].find((entry) => typeof entry === 'string');
-    return text === undefined ? null : readOption(text);
+    if (text === undefined) return null;
+    const read = readOption(text);
+    if (!read || read.tooLong) return read;
+    const { details, tooLong, field, limit } = readOptionDetails(option);
+    if (tooLong) return { tooLong, field, limit };
+    return { text: read.text, details: Object.keys(details).length ? details : null };
   }
   return null;
 }
@@ -54,15 +95,42 @@ function unreadableOption(questionId, position, option) {
     + 'or an object with a text label such as {"label": "Yes"}. Correct it and call ask_user again.';
 }
 
+function longOption(questionId, position, { tooLong, field, limit }) {
+  const where = `option ${position} of question "${questionId}"`;
+  if (field === 'description') {
+    return `ask_user did not ask: ${where} has a description of ${tooLong} characters; `
+      + `descriptions are at most ${limit}. Shorten it and call ask_user again.`;
+  }
+  return `ask_user did not ask: ${where} is ${tooLong} characters; `
+    + `options are at most ${limit}. Shorten it, putting detail in the option's description `
+    + 'or the question\'s prompt, and call ask_user again.';
+}
+
 function readOptions(candidate, questionId) {
   if (!Array.isArray(candidate.options)) return { options: [] };
   const options = [];
+  const details = [];
+  const failed = (error) => ({ options, error });
   for (const [index, raw] of candidate.options.slice(0, LIMITS.options).entries()) {
     const option = readOption(raw);
-    if (option === null) return { options, error: unreadableOption(questionId, index + 1, raw) };
-    if (option) options.push(option);
+    if (option === null) return failed(unreadableOption(questionId, index + 1, raw));
+    if (option?.tooLong) return failed(longOption(questionId, index + 1, option));
+    if (!option) continue;
+    options.push(option.text);
+    details.push(option.details);
   }
-  return { options };
+  return { options, details: details.some(Boolean) ? details : undefined };
+}
+
+function readHeader(value) {
+  if (typeof value !== 'string') return '';
+  const header = value.trim();
+  return charCount(header) <= LIMITS.header ? header : '';
+}
+
+function readAllowOther(candidate, hasOptions, multiSelect) {
+  if (!hasOptions) return false;
+  return multiSelect ? candidate.allow_other === true : candidate.allow_other !== false;
 }
 
 // `error` names the first option that could not be read; the questions before it are still returned.
@@ -79,14 +147,19 @@ function parseQuestions(input) {
     const prompt = boundedString(candidate.prompt, LIMITS.prompt, { required: true });
     if (!prompt) continue;
     const id = uniqueQuestionId(candidate.id, questions.length, seen);
-    const { options, error: optionError } = readOptions(candidate, id);
+    const { options, details, error: optionError } = readOptions(candidate, id);
     error = error || optionError || '';
+    const multiSelect = candidate.multi_select === true;
+    const header = readHeader(candidate.header);
     questions.push({
       id,
       prompt,
       options,
-      allow_other: candidate.allow_other === true,
-      multi_select: candidate.multi_select === true,
+      allow_other: readAllowOther(candidate, options.length > 0, multiSelect),
+      multi_select: multiSelect,
+      ...(header ? { header } : {}),
+      ...(candidate.optional === true ? { optional: true } : {}),
+      ...(details ? { option_details: details } : {}),
     });
   }
   return { questions, error };
@@ -153,7 +226,7 @@ function normalizeAnswers(questions, payload) {
   return answers;
 }
 
-function buildTranscript(questions, answers) {
+function buildTranscript(questions, answers, note = '') {
   const answerById = new Map(answers.map((answer) => [answer.id, answer]));
   const lines = [];
   for (const question of questions) {
@@ -164,7 +237,8 @@ function buildTranscript(questions, answers) {
     const parts = [renderedValue, answer?.other ? `(Other: ${answer.other})` : ''].filter(Boolean);
     lines.push(`Q: ${question.prompt}\nA: ${parts.length ? parts.join(' ') : '(skipped)'}`);
   }
-  return lines.length ? lines.join('\n\n') : 'The user submitted no answers.';
+  const body = lines.length ? lines.join('\n\n') : 'The user submitted no answers.';
+  return note ? `${body}\n\nAdditional note from user:\n${note}` : body;
 }
 
 module.exports = {
@@ -304,14 +378,17 @@ module.exports = {
         metadata: { result_kind: 'user_questions_answered', answers: [], reply },
       };
     }
+    // Picks made on the card plus text typed in the composer arrive as `{ answers, note }`.
     const answers = normalizeAnswers(questions, resolution);
+    const note = boundedString(resolution.note, LIMITS.note);
     return {
-      content: buildTranscript(questions, answers),
+      content: buildTranscript(questions, answers, note),
       summary: 'User answered questions',
       isError: false,
       metadata: {
         result_kind: 'user_questions_answered',
         answers,
+        ...(note ? { note } : {}),
       },
     };
   },

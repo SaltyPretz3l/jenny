@@ -2,73 +2,64 @@
 
 from __future__ import annotations
 
-import codecs
 import io
-import logging
 import os
-import re
 from pathlib import Path
-from typing import Any, Callable
 
 from sidecar.ai.error_codes import (
-    CMP_TOOL_EXECUTION_FAILED,
     CMP_TOOL_INVALID_PATH,
     CMP_TOOL_IO_FAILED,
 )
 from sidecar.ai.tools.builtins.file_atomic_write import (
-    build_write_metadata,
-    mutation_failure_metadata,
     write_bytes_atomic,  # noqa: F401 - compatibility re-export for existing callers.
-    write_hosted_bytes_after_read,
 )
 from sidecar.ai.tools.builtins.file_history import (
-    CheckpointInfo,
     checkpoint_lock_for,
     checkpoint_store_lock_for,
-    create_checkpoint,
-    create_store_checkpoint,
-    materialize_checkpoint_plan,
-    plan_checkpoint,
 )
 from sidecar.ai.tools.builtins.file_state import (
     READ_SNAPSHOT_SCOPE_FULL,
     READ_SNAPSHOT_SCOPE_PARTIAL,
-    StrictUtf8StreamValidator,
-    attach_structured_diff_metadata,
     build_read_snapshot,
-    decode_text_state_strict,
     encode_text_for_existing_file,
-    is_binary_content,
-    is_binary_extension,
     is_binary_file,
-    load_existing_text_state_for_mutation,
-    open_regular_file,
-    read_capped_bytes,
     refuse_reserved_internal_path,
-    require_full_read_snapshot,
-    validate_current_snapshot,
+)
+from sidecar.ai.tools.builtins.filesystem_common import (
+    _as_path_argument,
+    current_max_edit_file_bytes,
+    failure_result,
+    refuse_sensitive_read,
+    workspace_relative_path,
 )
 from sidecar.ai.tools.builtins.filesystem_content import is_supported_media_path, read_media_file
+from sidecar.ai.tools.builtins.filesystem_read_text import (
+    _oversize_read_hint,
+    _read_decoded_file,
+    _read_file_window,
+)
 from sidecar.ai.tools.builtins.filesystem_read_window import (
-    MAX_PAGINATED_OUTPUT_BYTES,
     MAX_READ_BYTES,
-    READ_OUTPUT_CHAR_BUDGET,
-    StreamedLineBuilder,
     build_read_window_result,
+    read_output_char_budget_from_arguments,
 )
 from sidecar.ai.tools.builtins.filesystem_rich import (
     RICH_FILE_SUFFIXES,
     read_rich_file,
     rich_paging_hint,
 )
-from sidecar.ai.tools.builtins.filesystem_settings import (
-    _FILESYSTEM_SETTINGS,
-    DEFAULT_MAX_EDIT_FILE_BYTES,  # noqa: F401 - re-export
-    configure_filesystem_tools,  # noqa: F401 - re-export
+from sidecar.ai.tools.builtins.filesystem_write import (
+    _write_file_locked,
+    _write_store_artifact_locked,
 )
 from sidecar.ai.tools.builtins.markdown_sections import (
     extract_markdown_sections,
     parse_requested_headings,
+)
+from sidecar.ai.tools.builtins.settings import (
+    _FILESYSTEM_SETTINGS,
+    DEFAULT_MAX_EDIT_FILE_BYTES,  # noqa: F401 - re-export
+    configure_filesystem_tools,  # noqa: F401 - re-export
 )
 from sidecar.ai.tools.contracts import (
     ToolExecutionFailure,
@@ -77,67 +68,6 @@ from sidecar.ai.tools.contracts import (
 )
 from sidecar.ai.tools.hosted_file_io import hosted_file_io_enabled
 from sidecar.ai.tools.workspace import WorkspaceGuard
-
-logger = logging.getLogger(__name__)
-
-# The paginated "fast path" reads the whole file into memory to slice a window out
-# of it, so it stays bounded by the streaming path's *output* cap rather than a
-# separate, much larger ceiling that would buffer a big file before any truncation.
-READ_WINDOW_FAST_PATH_MAX_BYTES = MAX_PAGINATED_OUTPUT_BYTES
-READ_WINDOW_CHUNK_BYTES = 512 * 1024
-# The streaming window stops scanning here and reports totals_known=False.
-READ_WINDOW_MAX_SCAN_BYTES = 256 * 1024 * 1024
-# Line breaks are \r\n, \r or \n: the same rule as the fast path and grep_search.
-_LINE_BREAK = re.compile(rb"\r\n|\r|\n")
-SEARCH_IGNORE_DIRS = frozenset(
-    {
-        ".bzr",
-        ".git",
-        ".hg",
-        ".jj",
-        ".jenny",
-        ".sl",
-        ".svn",
-        "__pycache__",
-        "node_modules",
-        "venv",
-        ".venv",
-    }
-)
-
-
-def _as_path_argument(arguments: dict[str, object], *, allow_empty: bool = False) -> str:
-    value = arguments.get("path", ".")
-    if not isinstance(value, str):
-        raise ToolExecutionFailure(
-            code=CMP_TOOL_INVALID_PATH,
-            message="tool argument 'path' must be a string",
-            retryable=False,
-        )
-    if allow_empty:
-        return value
-    if value.strip():
-        return value
-    raise ToolExecutionFailure(
-        code=CMP_TOOL_INVALID_PATH,
-        message="tool argument 'path' cannot be empty",
-        retryable=False,
-    )
-
-
-def current_max_edit_file_bytes() -> int:
-    return int(_FILESYSTEM_SETTINGS["max_edit_file_bytes"])
-
-
-def encode_utf8_text(value: str) -> bytes:
-    try:
-        return value.encode("utf-8")
-    except UnicodeEncodeError as error:
-        raise ToolExecutionFailure(
-            code=CMP_TOOL_EXECUTION_FAILED,
-            message="content contains invalid Unicode text that cannot be encoded as UTF-8",
-            retryable=False,
-        ) from error
 
 
 def _extract_paginated_int(
@@ -185,6 +115,7 @@ def read_file_tool(arguments: dict[str, object], workspace: WorkspaceGuard) -> T
     path = _as_path_argument(arguments)
     resolved = workspace.resolve_read_path(path)
     relative_path = workspace_relative_path(resolved, workspace.root)
+    refuse_sensitive_read(resolved, workspace.root, path)
     if not resolved.is_file():
         # Split the failure modes: the generic "must point to a file" left
         # models unable to tell a missing file from a directory and they gave
@@ -245,6 +176,7 @@ def read_file_tool(arguments: dict[str, object], workspace: WorkspaceGuard) -> T
             message=f"binary files are not supported: {path}",
             retryable=False,
         )
+    output_char_budget = read_output_char_budget_from_arguments(arguments)
     pagination_requested = "offset" in arguments or "limit" in arguments
     if pagination_requested:
         offset = _extract_paginated_int(arguments, "offset", minimum=0) or 0
@@ -255,6 +187,7 @@ def read_file_tool(arguments: dict[str, object], workspace: WorkspaceGuard) -> T
             offset=offset,
             limit=limit,
             root=workspace.require_root(),
+            output_char_budget=output_char_budget,
         )
     workspace.check_file_size(resolved, MAX_READ_BYTES, hint=_oversize_read_hint(resolved))
     stat_result, raw_bytes, content, encoding = _read_decoded_file(
@@ -284,7 +217,7 @@ def read_file_tool(arguments: dict[str, object], workspace: WorkspaceGuard) -> T
                 "read_snapshot": snapshot.to_metadata(),
             },
         )
-    if len(content) > READ_OUTPUT_CHAR_BUDGET:
+    if len(content) > output_char_budget:
         # Too long for one result: show the head as a window that names the
         # next offset. Every byte was read and hashed, so the snapshot stays
         # full and the read-before-write gate is satisfied as before.
@@ -300,6 +233,7 @@ def read_file_tool(arguments: dict[str, object], workspace: WorkspaceGuard) -> T
             full_file_bytes=raw_bytes,
             encoding=encoding,
             whole_file_read=True,
+            output_char_budget=output_char_budget,
         )
     snapshot = build_read_snapshot(
         relative_path=relative_path,
@@ -319,244 +253,41 @@ def read_file_tool(arguments: dict[str, object], workspace: WorkspaceGuard) -> T
     )
 
 
-def _oversize_read_hint(resolved: Path) -> str:
-    """What to send instead when a whole-file read is over the limit (a windowed read works)."""
-    try:
-        size = f"The file is {resolved.stat().st_size} bytes. "
-    except OSError:
-        size = ""
-    return (
-        f"{size}Read it in parts, for example read_file with offset=0 and limit=400 and then "
-        "the next offset, or use grep_search to find the part you need."
-    )
-
-
-def _read_file_window(
+def _write_store_artifact(
+    workspace: WorkspaceGuard,
+    artifact_parts: tuple[str, ...],
     *,
-    resolved: Path,
-    relative_path: str,
-    offset: int,
-    limit: int | None,
-    root: Path,
+    content: str,
+    encoded: bytes,
+    expected_read_snapshot: object,
+    normalize_bom: bool,
 ) -> ToolHandlerResult:
-    stat_result = _stat_file(resolved)
-    file_size = stat_result.st_size
-    if file_size <= READ_WINDOW_FAST_PATH_MAX_BYTES:
-        return _read_file_window_fast(
-            resolved=resolved,
-            relative_path=relative_path,
-            offset=offset,
-            limit=limit,
-            root=root,
+    relative_path = f".jenny/artifacts/{'/'.join(artifact_parts)}"
+    store = workspace.internal_store()
+    try:
+        artifact_ref = store.resolve("artifacts", artifact_parts)
+        with checkpoint_store_lock_for(
+            relative_path,
+            store,
+            timeout_seconds=15.0,
+        ):
+            return _write_store_artifact_locked(
+                store=store,
+                artifact_ref=artifact_ref,
+                content=content,
+                encoded=encoded,
+                relative_path=relative_path,
+                expected_read_snapshot=expected_read_snapshot,
+                normalize_bom=normalize_bom,
+                pre_change_snapshot_root=workspace.pre_change_snapshot_root,
+                is_object_pinned=workspace.is_recovery_object_pinned,
+            )
+    except ToolExecutionFailure as error:
+        return failure_result(
+            message=f"Could not safely write {relative_path}: {error.message}",
+            error_code=error.code,
+            metadata={"path": relative_path},
         )
-    return _read_file_window_streaming(
-        resolved=resolved,
-        relative_path=relative_path,
-        stat_result=stat_result,
-        offset=offset,
-        limit=limit,
-        root=root,
-    )
-
-
-def _stat_file(path: Path) -> os.stat_result:
-    try:
-        return path.stat()
-    except OSError as error:
-        raise ToolExecutionFailure(
-            code=CMP_TOOL_IO_FAILED,
-            message=f"failed to stat file: {error}",
-            retryable=True,
-        ) from error
-
-
-def _read_decoded_file(
-    resolved: Path,
-    *,
-    relative_path: str,
-    max_bytes: int,
-    root: Path | None,
-) -> tuple[os.stat_result, bytes, str, str]:
-    """Read a file's raw bytes — re-stat'd from the open handle so size/mtime stay
-    coherent with the bytes that get hashed — plus its decoded text. Shared by the
-    unpaginated full read and the fast windowed read so both build byte-identical
-    full read snapshots. The read itself is capped and identity-checked (see
-    ``read_capped_bytes``) instead of an unbounded ``fh.read()``."""
-    stat_result, raw_bytes = read_capped_bytes(
-        resolved, max_bytes=max_bytes, relative_path=relative_path, authorized_root=root,
-    )
-    decoded = decode_text_state_strict(raw_bytes, relative_path=relative_path)
-    return stat_result, raw_bytes, decoded.text, decoded.encoding
-
-
-def _read_file_window_fast(
-    *,
-    resolved: Path,
-    relative_path: str,
-    offset: int,
-    limit: int | None,
-    root: Path,
-) -> ToolHandlerResult:
-    # Whole-file read (re-stat'd from the open handle) so a window that covers the file
-    # is promoted to a full read_snapshot matching the unpaginated path; the dispatcher
-    # only routes files <= READ_WINDOW_FAST_PATH_MAX_BYTES here, so the read is bounded.
-    stat_result, raw_bytes, content, encoding = _read_decoded_file(
-        resolved, relative_path=relative_path, max_bytes=MAX_PAGINATED_OUTPUT_BYTES, root=root,
-    )
-    # Not str.splitlines: it also breaks on \x0c, \x1c-\x1e, \x85 and U+2028/9.
-    lines = io.StringIO(content, newline="").readlines()
-    selected_lines: list[str] = []
-    selected_bytes = 0
-    end_line = None if limit is None else offset + limit
-    truncated_by_bytes = False
-
-    for line_index, line in enumerate(lines):
-        if line_index < offset:
-            continue
-        if end_line is not None and line_index >= end_line:
-            break
-        line_bytes = len(line.encode("utf-8"))
-        if selected_bytes + line_bytes > MAX_PAGINATED_OUTPUT_BYTES:
-            truncated_by_bytes = True
-            break
-        selected_lines.append(line)
-        selected_bytes += line_bytes
-
-    return build_read_window_result(
-        relative_path=relative_path,
-        stat_result=stat_result,
-        offset=offset,
-        limit=limit,
-        total_lines=len(lines),
-        selected_lines=selected_lines,
-        truncated_by_bytes=truncated_by_bytes,
-        full_file_bytes=raw_bytes,
-        encoding=encoding,
-    )
-
-
-def _find_line_break(data: bytes, start: int) -> tuple[int, int] | None:
-    match = _LINE_BREAK.search(data, start)
-    # A lone \r ending the chunk may be half of a CRLF: defer it to the next chunk.
-    if match is None or (match.start() == len(data) - 1 and data.endswith(b"\r")):
-        return None
-    return match.start(), match.end() - match.start()
-
-
-def _read_file_window_streaming(
-    *,
-    resolved: Path,
-    relative_path: str,
-    stat_result: os.stat_result,
-    offset: int,
-    limit: int | None,
-    root: Path,
-) -> ToolHandlerResult:
-    selected_lines: list[str] = []
-    line_builder = StreamedLineBuilder()
-    selected_bytes = 0
-    scanned_bytes = 0
-    total_lines = 0
-    truncated_by_bytes = False
-    end_line = None if limit is None else offset + limit
-    buffer = b""
-    has_open_line_fragment = False
-    has_unscanned_content = False
-    utf8_validator = StrictUtf8StreamValidator(relative_path=relative_path)
-    has_utf8_bom = False
-
-    def should_collect_line(line_index: int) -> bool:
-        if truncated_by_bytes or line_index < offset:
-            return False
-        return end_line is None or line_index < end_line
-
-    try:
-        with open_regular_file(resolved, "rb", authorized_root=root) as handle:
-            while True:
-                if scanned_bytes >= READ_WINDOW_MAX_SCAN_BYTES and handle.read(1):
-                    has_unscanned_content = True
-                    break
-                chunk = handle.read(READ_WINDOW_CHUNK_BYTES)
-                if not chunk:
-                    break
-                scanned_bytes += len(chunk)
-                if scanned_bytes == len(chunk) and chunk.startswith(codecs.BOM_UTF8):
-                    has_utf8_bom = True
-                    chunk = chunk[len(codecs.BOM_UTF8) :]
-                utf8_validator.feed(chunk)
-                data = buffer + chunk if buffer else chunk
-                cursor = 0
-                buffer = b""
-                while True:
-                    boundary = _find_line_break(data, cursor)
-                    if boundary is None:
-                        break
-                    line_end, separator_length = boundary
-                    if should_collect_line(total_lines):
-                        line_builder.feed(data[cursor:line_end])
-                        line = line_builder.finish(data[line_end : line_end + separator_length])
-                        line_size = len(line.encode("utf-8"))
-                        if selected_bytes + line_size > MAX_PAGINATED_OUTPUT_BYTES:
-                            truncated_by_bytes = True
-                        else:
-                            selected_lines.append(line)
-                            selected_bytes += line_size
-                    total_lines += 1
-                    cursor = line_end + separator_length
-                    if end_line is not None and total_lines >= end_line:
-                        has_unscanned_content = cursor < len(data) or bool(handle.read(1))
-                        buffer = b""
-                        has_open_line_fragment = False
-                        break
-
-                if has_unscanned_content:
-                    break
-
-                remainder = data[cursor:]
-                has_open_line_fragment = bool(remainder)
-                # Keep a trailing CR out of the line so a CRLF split across chunk
-                # boundaries still counts as one preserved line ending.
-                buffer = b"\r" if remainder.endswith(b"\r") else b""
-                if should_collect_line(total_lines):
-                    line_builder.feed(remainder[: len(remainder) - len(buffer)])
-    except OSError as error:
-        raise ToolExecutionFailure(
-            code=CMP_TOOL_IO_FAILED,
-            message=f"failed to read file: {error}",
-            retryable=True,
-        ) from error
-
-    if has_open_line_fragment and not has_unscanned_content:
-        if should_collect_line(total_lines):
-            line = line_builder.finish(buffer)
-            if selected_bytes + len(line.encode("utf-8")) > MAX_PAGINATED_OUTPUT_BYTES:
-                truncated_by_bytes = True
-            else:
-                selected_lines.append(line)
-        total_lines += 1
-
-    if not has_unscanned_content:
-        # Only finalize the incremental decoder when every fed byte really is the
-        # end of the file. When we stopped early (has_unscanned_content), the last
-        # fed chunk's tail can be a valid multibyte sequence split at our arbitrary
-        # chunk-read boundary, continued by bytes we deliberately never read; calling
-        # finish() there would wrongly report a truncation error for perfectly valid
-        # UTF-8 that just hasn't finished arriving yet. A genuine mid-content encoding
-        # error is still caught immediately by feed() above, regardless of this.
-        utf8_validator.finish()
-
-    return build_read_window_result(
-        relative_path=relative_path,
-        stat_result=stat_result,
-        offset=offset,
-        limit=limit,
-        total_lines=total_lines,
-        selected_lines=selected_lines,
-        truncated_by_bytes=truncated_by_bytes,
-        totals_known=not has_unscanned_content,
-        has_more=has_unscanned_content,
-        encoding="utf-8-sig" if has_utf8_bom else "utf-8",
-    )
 
 
 def write_file_tool(arguments: dict[str, object], workspace: WorkspaceGuard) -> ToolHandlerResult:
@@ -600,39 +331,31 @@ def write_file_tool(arguments: dict[str, object], workspace: WorkspaceGuard) -> 
             metadata={"path": path},
         )
     if artifact_parts is not None:
-        relative_path = f".jenny/artifacts/{'/'.join(artifact_parts)}"
-        store = workspace.internal_store()
-        try:
-            artifact_ref = store.resolve("artifacts", artifact_parts)
-            with checkpoint_store_lock_for(
-                relative_path,
-                store,
-                timeout_seconds=15.0,
-            ):
-                return _write_store_artifact_locked(
-                    store=store,
-                    artifact_ref=artifact_ref,
-                    content=content,
-                    encoded=encoded,
-                    relative_path=relative_path,
-                    expected_read_snapshot=expected_read_snapshot,
-                    normalize_bom=normalize_bom,
-                    pre_change_snapshot_root=workspace.pre_change_snapshot_root,
-                    is_object_pinned=workspace.is_recovery_object_pinned,
-                )
-        except ToolExecutionFailure as error:
-            return failure_result(
-                message=f"Could not safely write {relative_path}: {error.message}",
-                error_code=error.code,
-                metadata={"path": relative_path},
-            )
+        return _write_store_artifact(
+            workspace,
+            artifact_parts,
+            content=content,
+            encoded=encoded,
+            expected_read_snapshot=expected_read_snapshot,
+            normalize_bom=normalize_bom,
+        )
+    root = workspace.require_root()
+    try:
+        workspace.ensure_scratch_dir_safe(path)
+    except ToolExecutionFailure as error:
+        return failure_result(
+            message=error.message,
+            error_code=error.code,
+            metadata={"path": path.strip().replace("\\", "/")},
+        )
     resolved = workspace.resolve_write_path(path)
     relative_path = workspace_relative_path(resolved, workspace.root)
     try:
         refuse_reserved_internal_path(relative_path, action="write")
+        workspace.ensure_scratch_dir_safe(relative_path)
         with checkpoint_lock_for(
             resolved,
-            workspace.require_root(),
+            root,
             timeout_seconds=15.0,
         ):
             return _write_file_locked(
@@ -673,297 +396,3 @@ def _artifact_store_parts(path: str, workspace_root: Path) -> tuple[str, ...] | 
             return parts[index + 2 :]
         return None
     return None
-
-
-def _write_store_artifact_locked(
-    *,
-    store: Any,
-    artifact_ref: Any,
-    content: str,
-    encoded: bytes,
-    relative_path: str,
-    expected_read_snapshot: object,
-    normalize_bom: bool,
-    pre_change_snapshot_root: str | None,
-    is_object_pinned: Callable[[str], bool],
-) -> ToolHandlerResult:
-    checkpoint = CheckpointInfo(created=False)
-    old_text = ""
-    diff_status = "created"
-    existing = store.read(
-        artifact_ref,
-        max_bytes=current_max_edit_file_bytes(),
-        missing_ok=True,
-    )
-    if existing is not None:
-        if is_binary_extension(Path(relative_path)) or is_binary_content(existing.data):
-            return failure_result(
-                message=f"Could not write {relative_path}: binary files are not supported",
-                error_code=CMP_TOOL_IO_FAILED,
-                metadata={"path": relative_path},
-            )
-        decoded = decode_text_state_strict(existing.data, relative_path=relative_path)
-        old_text = decoded.text
-        encoded = encode_text_for_existing_file(
-            content,
-            max_bytes=current_max_edit_file_bytes(),
-            subject=f"write_file content for {relative_path}",
-            preserve_utf8_bom=decoded.has_utf8_bom and not normalize_bom,
-            normalize_bom=normalize_bom,
-        )
-        current_snapshot = build_read_snapshot(
-            relative_path=relative_path,
-            scope=READ_SNAPSHOT_SCOPE_FULL,
-            stat_result=existing.stat_result,
-            raw_bytes=existing.data,
-        )
-        expected_snapshot = require_full_read_snapshot(
-            expected_read_snapshot,
-            relative_path=relative_path,
-            action="writing",
-        )
-        validate_current_snapshot(
-            expected_snapshot=expected_snapshot,
-            current_snapshot=current_snapshot,
-            relative_path=relative_path,
-            action="writing",
-        )
-        if existing.data == encoded:
-            return ToolHandlerResult(
-                output=f"No changes written to {relative_path}.",
-                success=True,
-                metadata={
-                    **build_write_metadata(path=relative_path, bytes_written=0),
-                    "changed": False,
-                },
-            )
-        diff_status = "modified"
-        checkpoint = create_store_checkpoint(
-            artifact_ref, relative_path, store, is_object_pinned=is_object_pinned
-        )
-
-    store.write_bytes_atomic(
-        artifact_ref,
-        encoded,
-        max_bytes=current_max_edit_file_bytes(),
-    )
-    metadata = build_write_metadata(
-        path=relative_path,
-        bytes_written=len(encoded),
-        checkpoint=checkpoint,
-    )
-    metadata["changed"] = True
-    attach_structured_diff_metadata(
-        metadata,
-        path=relative_path,
-        old_text=old_text,
-        new_text=content,
-        status=diff_status,
-        logger=logger,
-        pre_change_snapshot_root=pre_change_snapshot_root,
-    )
-    return ToolHandlerResult(
-        output=f"Wrote {len(encoded)} bytes to {relative_path}",
-        success=True,
-        metadata=metadata,
-    )
-
-
-def _write_file_locked(
-    *,
-    resolved: Path,
-    content: str,
-    encoded: bytes,
-    relative_path: str,
-    workspace: WorkspaceGuard,
-    expected_read_snapshot: object,
-    normalize_bom: bool,
-    journal_arguments: dict[str, object],
-) -> ToolHandlerResult:
-    checkpoint = CheckpointInfo(created=False)
-    checkpoint_plan = CheckpointInfo(created=False)
-    old_text = ""
-    diff_status = "created"
-    expected_bytes = None
-    journal = workspace.mutation_journal
-    try:
-        workspace.ensure_safe_mutation_path(resolved)
-    except ToolExecutionFailure as error:
-        return failure_result(
-            message=f"Could not write {relative_path}: {error.message}",
-            error_code=error.code,
-            metadata={"path": relative_path},
-        )
-    if resolved.exists():
-        if resolved.is_dir():
-            raise ToolExecutionFailure(
-                code=CMP_TOOL_INVALID_PATH,
-                message="path must point to a file",
-                retryable=False,
-            )
-        try:
-            existing_state = load_existing_text_state_for_mutation(
-                path=resolved,
-                relative_path=relative_path,
-                max_bytes=current_max_edit_file_bytes(),
-                expected_snapshot_value=expected_read_snapshot,
-                action="writing",
-            )
-        except ToolExecutionFailure as error:
-            return failure_result(
-                message=f"Could not write {relative_path}: {error.message}",
-                error_code=error.code,
-                metadata={"path": relative_path},
-            )
-        encoded = encode_text_for_existing_file(
-            content,
-            max_bytes=current_max_edit_file_bytes(),
-            subject=f"write_file content for {relative_path}",
-            preserve_utf8_bom=existing_state.has_utf8_bom and not normalize_bom,
-            normalize_bom=normalize_bom,
-        )
-        if existing_state.raw_bytes == encoded:
-            return ToolHandlerResult(
-                output=f"No changes written to {relative_path}.",
-                success=True,
-                metadata={**build_write_metadata(
-                    path=relative_path, bytes_written=0, written=(resolved, encoded),
-                ), "changed": False},
-            )
-        old_text = existing_state.text
-        expected_bytes = existing_state.raw_bytes
-        diff_status = "modified"
-        if journal is not None:
-            checkpoint_plan = plan_checkpoint(
-                resolved, workspace.require_root(), data=existing_state.raw_bytes
-            )
-        else:
-            checkpoint = create_checkpoint(
-                resolved,
-                workspace.require_root(),
-                is_object_pinned=workspace.is_recovery_object_pinned,
-            )
-
-    prepared = (
-        journal.prepare_file_change(
-            journal_arguments,
-            tool_name="write_file",
-            target=resolved,
-            relative_path=relative_path,
-            new_bytes=encoded,
-            checkpoint=checkpoint_plan,
-        )
-        if journal is not None
-        else None
-    )
-
-    checkpoint_result = _materialize_write_checkpoint(
-        workspace=workspace,
-        target=resolved,
-        planned=checkpoint_plan,
-        journal=journal,
-        prepared=prepared,
-        fallback=checkpoint,
-        relative_path=relative_path,
-    )
-    if isinstance(checkpoint_result, ToolHandlerResult):
-        return checkpoint_result
-    checkpoint = checkpoint_result
-
-    try:
-        write_hosted_bytes_after_read(
-            resolved,
-            encoded,
-            expected=expected_bytes,
-            workspace=workspace,
-        )
-    except ToolExecutionFailure as error:
-        failure_metadata = mutation_failure_metadata(error, relative_path, journal, prepared)
-        return failure_result(
-            message=f"Failed to write file: {error.message}",
-            error_code=error.code,
-            metadata=failure_metadata,
-        )
-
-    metadata = build_write_metadata(
-        path=relative_path,
-        bytes_written=len(encoded),
-        checkpoint=checkpoint, written=(resolved, encoded),
-    )
-    metadata["changed"] = True
-    if prepared is not None and journal is not None:
-        metadata["workspace_change_set"] = journal.mark_applied(prepared)
-    attach_structured_diff_metadata(
-        metadata,
-        path=relative_path,
-        old_text=old_text,
-        new_text=content,
-        status=diff_status,
-        logger=logger,
-        pre_change_snapshot_root=workspace.pre_change_snapshot_root,
-    )
-    return ToolHandlerResult(
-        output=f"Wrote {len(encoded)} bytes to {relative_path}",
-        success=True,
-        metadata=metadata,
-    )
-
-
-def _checkpoint_failure_result(
-    journal: Any,
-    prepared: Any,
-    relative_path: str,
-    error: ToolExecutionFailure,
-) -> ToolHandlerResult:
-    summary = journal.mark_failed_sequence(prepared, prepared.sequences[0])
-    return failure_result(
-        message=f"Failed to create recovery checkpoint: {error.message}",
-        error_code=error.code,
-        metadata={"path": relative_path, "workspace_change_set": summary},
-    )
-
-
-def _materialize_write_checkpoint(  # explicit recovery context.
-    *,
-    workspace: WorkspaceGuard,
-    target: Path,
-    planned: CheckpointInfo,
-    journal: Any,
-    prepared: Any,
-    fallback: CheckpointInfo,
-    relative_path: str,
-) -> CheckpointInfo | ToolHandlerResult:
-    if prepared is None or journal is None or not target.exists():
-        return fallback
-    try:
-        return materialize_checkpoint_plan(
-            target,
-            workspace.require_root(),
-            planned,
-            is_object_pinned=workspace.is_recovery_object_pinned,
-        )
-    except ToolExecutionFailure as error:
-        return _checkpoint_failure_result(journal, prepared, relative_path, error)
-
-
-def workspace_relative_path(path: Path, root: Path | None) -> str:
-    if root is None:
-        return path.as_posix()
-    try:
-        return path.relative_to(root).as_posix()
-    except ValueError:
-        return path.as_posix()
-
-
-def failure_result(
-    *,
-    message: str,
-    error_code: str = CMP_TOOL_EXECUTION_FAILED,
-    metadata: dict[str, object] | None = None,
-) -> ToolHandlerResult:
-    return ToolHandlerResult(
-        output=message,
-        success=False,
-        error_code=error_code,
-        metadata=dict(metadata or {}),
-    )

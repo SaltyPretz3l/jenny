@@ -10,14 +10,13 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { JSDOM } = require('jsdom');
 
-const { harness, flush, hostState, memberTeam, NONE } = require('./helpers/team-settings-harness');
+const { harness, flush, settle, hostState, memberTeam, NONE } = require('./helpers/team-settings-harness');
 const toggleSwitchModule = require('../renderer/inventory/toggle-switch.js');
 const offlineUtils = require('../renderer/features/renderer-offline-utils');
 
 const LINE = 'Team is off while Force local is on. Nothing is sent to or from this PC.';
 const QUESTION = 'Turn on Force local? The team server on this PC stops and everyone is disconnected until you turn it off.';
 const NOTE = 'Also turns Team off on this PC: no hosting, no joined teams, no shared GPU.';
-const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 const heldTeam = () => memberTeam({ state: 'force_local', role: null, member_state: null, reason: 'team_force_local' });
 function heldPage(t, host) {
@@ -283,7 +282,7 @@ function quickSettings(state, win) {
     adapters: { appearance: { read: () => ({}), write: async () => ({}) }, zoom: { read: () => 100, write: async () => 100 }, offline },
     runtimePrefs: { getCurrent: () => ({}) }, inventory: { toggleSwitch, selectField: require('../renderer/inventory/select-field.js'),
       segmentedControl: require('../renderer/inventory/segmented-control.js'), actionButton: require('../renderer/inventory/action-button.js') },
-    appearanceUtils: require('../renderer/shared/appearance-utils.js'), chatZoomUtils: require('../renderer/chat/chat-zoom-utils.js'),
+    appearanceUtils: require('../shared/appearance-utils.js'), chatZoomUtils: require('../renderer/chat/chat-zoom-utils.js'),
     statusChipUtils: require('../renderer/shell/renderer-status-chip-utils.js'), offlineUtils });
   controller.open();
   const slot = documentRef.querySelector('[data-slot="model"]');

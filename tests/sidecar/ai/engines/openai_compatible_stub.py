@@ -20,7 +20,7 @@ from sidecar.ai.config import RuntimeConfig
 from sidecar.ai.context.builder import ContextBuilder
 from sidecar.ai.engines.openai_compatible import OpenAICompatibleEngine
 from sidecar.ai.mcp.models import MCPToolDescriptor
-from sidecar.ai.routing.router import ChatRouter
+from sidecar.ai.routing.router import AgentKernel
 from sidecar.protocol import API_VERSION, ROUTE_TOKEN_HEADER
 from sidecar.runtime.request_dispatch_chat import process_chat_send_request
 from tests.sidecar.ai.routing.test_tool_loop import _StubMCPClient
@@ -198,7 +198,7 @@ def chat_send(
     )
     context_builder = ContextBuilder(None)
     mcp_client = _StubMCPClient((descriptor(),) if tools else ())
-    router = ChatRouter(
+    router = AgentKernel(
         config=config, engine=engine, mcp_client=mcp_client, context_builder=context_builder
     )
     container = SimpleNamespace(

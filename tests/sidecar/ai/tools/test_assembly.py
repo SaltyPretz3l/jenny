@@ -36,13 +36,11 @@ from sidecar.ai.tools.catalog import (
 from sidecar.ai.tools.tool_search import ToolResolutionContext, build_search_index
 
 
-@pytest.mark.parametrize("config, available", [
-    (SimpleNamespace(), True),
-    ({}, True),
-    (SimpleNamespace(feature_flags={"compaction_recall_tool": False}), False),
-    ({"feature_flags": {"compaction_recall_tool": False}}, False),
+@pytest.mark.parametrize("config", [
+    SimpleNamespace(),
+    {},
 ])
-def test_recall_availability_is_default_on_and_never_deferred(config, available) -> None:
+def test_recall_availability_is_default_on_and_never_deferred(config) -> None:
     recall = next(item for item in manifest_descriptors() if item.name == "recall_tool_output")
     resolution = ToolResolutionContext(
         deferred_names=frozenset({recall.name}), budget_filtered_names=frozenset({recall.name}),
@@ -52,9 +50,9 @@ def test_recall_availability_is_default_on_and_never_deferred(config, available)
     ))
     entry = contract.entry(recall.name)
     assert entry is not None
-    assert entry.available is available
+    assert entry.available is True
     assert entry.deferred is False
-    assert bool(entry.prompt_schema) is available
+    assert bool(entry.prompt_schema) is True
 
 
 def test_runtime_status_preserves_connection_and_side_effect_metadata() -> None:

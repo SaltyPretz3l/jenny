@@ -18,7 +18,7 @@ const { createWorkspacePresentationController } = require('../renderer/features/
 const ideTabs = require('../renderer/features/renderer-ide-tabs');
 const monacoUtils = require('../renderer/features/renderer-monaco-editor-utils');
 const actionButton = require('../renderer/inventory/action-button');
-const { escapeHtml } = require('../renderer/shared/string-utils');
+const { escapeHtml } = require('../shared/string-utils');
 
 const DRAFT_ID = 'diff://live/call-1';
 

@@ -49,10 +49,10 @@ function harness(t, { initialState = discovery(), bridge = {}, authBridge = {}, 
     removeServer: async (payload) => { calls.push(['remove', payload]);
       state = discovery({ ...state, servers: state.servers.filter((server) => server.name !== payload.name) });
       return { ok: true }; },
-    testServer: async (payload) => { calls.push(['test', payload]); return payload.confirmed
-      ? { ok: true, tool_count: 1, tools_digest: 'b'.repeat(64), tools: [{ name: 'forecast',
-        description: 'Get a forecast', schema_digest: 'c'.repeat(64) }] }
-      : { ok: false, confirmation_required: true, command: 'weather-mcp', args: ['--stdio'] }; },
+    // Main confirms a stdio command in its own dialog (JB-001); the page just asks for a Test.
+    testServer: async (payload) => { calls.push(['test', payload]); return { ok: true, tool_count: 1,
+      tools_digest: 'b'.repeat(64), tools: [{ name: 'forecast', description: 'Get a forecast',
+        schema_digest: 'c'.repeat(64) }] }; },
     approveServer: async (payload) => { calls.push(['approve', payload]); return { ok: true }; },
     setServerEnabled: async (payload) => { calls.push(['toggle', payload]); return { ok: true }; },
     ...bridge,

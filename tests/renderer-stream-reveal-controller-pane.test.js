@@ -186,15 +186,14 @@ test('S4: dispose releases the reasoning handoff tracker', (t) => {
 
 test('source_citations: the live bubble renders markers stripped and a partial marker held back', () => {
   const rendered = [];
-  const build = (enabled) => createStreamRevealController({
-    state: { currentSessionId: 'A', features: { featureFlags: { source_citations: enabled } } },
+  const controller = createStreamRevealController({
+    state: { currentSessionId: 'A', features: { featureFlags: {} } },
     renderStreamingMarkdownUnits: (content) => {
       rendered.push(content);
       return { html: `<p>${content}</p>`, units: [], changedStartIndex: -1 };
     },
   });
   const message = { id: 'assistant_cite', content: 'Built in 1889 [web:1]. Tall【web:2', status: 'streaming', role: 'assistant' };
-  build(true).buildStreamingBubbleMarkup(message);
-  build(false).buildStreamingBubbleMarkup(message);
-  assert.deepEqual(rendered, ['Built in 1889. Tall', message.content]);
+  controller.buildStreamingBubbleMarkup(message);
+  assert.deepEqual(rendered, ['Built in 1889. Tall']);
 });

@@ -13,9 +13,11 @@ const ROOT = path.resolve(__dirname, '../..');
 const inject = (page, files) => files.reduce((chain, file) => chain.then(() => page.addScriptTag({ content: fs.readFileSync(path.join(ROOT, file), 'utf8') })), Promise.resolve());
 
 /* Mounts the injected rails the way renderer-chat-event-transcript-bindings does: one per pane, its
-   own session, hosted in one fixed element (the workbench's Session view). */
-async function installRails(page, { summaryDelayMs = 0 } = {}) {
+   own session, hosted in one fixed element (the workbench's Session view). `checklist` and `streaming`
+   wire the app-level getChecklist/isStreaming ports so a cell can drive the real checklist end-to-end. */
+async function installRails(page, { summaryDelayMs = 0, checklist = null, streaming = false } = {}) {
   await page.addStyleTag({ content: fs.readFileSync(path.join(ROOT, 'styles/chat-session-rail.css'), 'utf8') });
+  await page.addStyleTag({ content: fs.readFileSync(path.join(ROOT, 'styles/chat-session-rail-checklist.css'), 'utf8') });
   await inject(page, [
     'renderer/chat/renderer-context-usage-model.js',
     'renderer/chat/renderer-context-preview.js',
@@ -27,7 +29,7 @@ async function installRails(page, { summaryDelayMs = 0 } = {}) {
     'renderer/chat/renderer-session-rail.js',
     'renderer/chat/renderer-session-rail-sections.js', // row 206: the lazy builders (Environment, Outputs, Changes, Background tasks)
   ]);
-  await page.evaluate(({ delayMs }) => {
+  await page.evaluate(({ delayMs, checklist, streaming }) => {
     const wrap = (data, state = 'available') => ({ state, sampled_at: '2026-10-15T10:00:00.000Z', reason: null, data });
     const summaryFor = (sessionId) => ({
       session_id: sessionId, session_incarnation: `inc_${sessionId}`, revision: 1,
@@ -60,7 +62,9 @@ async function installRails(page, { summaryDelayMs = 0 } = {}) {
     host.id = 'railHost';
     host.style.cssText = 'position:fixed;inset-block:0;inset-inline-end:0;inline-size:320px;overflow:auto;z-index:1000;';
     document.body.appendChild(host);
-    window.rendererSessionRail.configure({ getHost: () => host });
+    const ports = { getHost: () => host };
+    if (checklist) { ports.getChecklist = () => checklist; ports.isStreaming = () => streaming; }
+    window.rendererSessionRail.configure(ports);
     window.__rails = [];
     document.querySelectorAll('#chatView .chat-pane').forEach((paneEl) => {
       const sessionId = paneEl.dataset.paneId === '1' ? 'sess_two' : 'sess_one';
@@ -68,7 +72,7 @@ async function installRails(page, { summaryDelayMs = 0 } = {}) {
         pane: paneEl, chatTimeline: paneEl.querySelector('.chat-timeline'), getSessionId: () => sessionId,
       }));
     });
-  }, { delayMs: summaryDelayMs });
+  }, { delayMs: summaryDelayMs, checklist, streaming });
   await frames(page, 6);
 }
 

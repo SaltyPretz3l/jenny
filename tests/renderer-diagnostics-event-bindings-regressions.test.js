@@ -6,11 +6,7 @@ const { JSDOM } = require('jsdom');
 
 const { createLogsEventBindings } = require('../renderer/shell/renderer-diagnostics-event-bindings');
 
-function deferred() {
-  let resolve;
-  const promise = new Promise((onResolve) => { resolve = onResolve; });
-  return { promise, resolve };
-}
+const { deferred } = require('./helpers/deferred');
 
 test('percentile reset cannot refresh, render, or re-enable its button after dispose', async (t) => {
   const dom = new JSDOM('<!doctype html><body><section id="logsView"><button id="phasePercentilesResetButton">Reset</button><div id="logList"></div></section></body>');

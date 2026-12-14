@@ -14,7 +14,7 @@ from sidecar.ai.context.builder import ContextBuilder
 from sidecar.ai.error_codes import CMP_LOOP_MAX_ITERATIONS
 from sidecar.ai.routing import tool_resolution
 from sidecar.ai.routing.loop_runtime import LoopRuntime
-from sidecar.ai.routing.router import ChatRouter, ToolExecutionOutcome
+from sidecar.ai.routing.router import AgentKernel, ToolExecutionOutcome
 from sidecar.ai.routing.tool_call_execution import pre_filter_tool_calls
 from sidecar.ai.tools import handoff_preparation as hp
 from sidecar.ai.tools.contracts import ToolExecutionFailure
@@ -363,7 +363,7 @@ class _Engine:
         return None
 
 
-def _router(tmp_path: Any, engine: _Engine) -> ChatRouter:
+def _router(tmp_path: Any, engine: _Engine) -> AgentKernel:
     config = replace(
         RuntimeConfig(
             engine_type="ollama",
@@ -373,14 +373,14 @@ def _router(tmp_path: Any, engine: _Engine) -> ChatRouter:
         ),
         mode="assist",
     )
-    router = ChatRouter(
+    router = AgentKernel(
         config=config, engine=engine, mcp_client=_MCP(), context_builder=ContextBuilder(None)
     )
     router.set_harness_snapshot_provider(lambda **_kwargs: {"tools": {"items": []}})
     return router
 
 
-def _decide(router: ChatRouter, context: ChatRequestContext) -> Any:
+def _decide(router: AgentKernel, context: ChatRequestContext) -> Any:
     return router.build_chat_decision(
         request_context=context,
         request_id="req_prep",

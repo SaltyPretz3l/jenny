@@ -5,6 +5,11 @@ Security review item 2, owner pick B (2026-11-02): a plain
 (any arguments); a command with no safe prefix is saved as its exact text; a
 chained, redirected or substituted command can only be allowed once.
 
+2026-12-11: a test runner an interpreter launches (``python -m pytest``,
+``node --test``) is saved as that runner, any arguments, and a trailing
+``2>&1`` and ``| tail -N`` / ``| head -N`` are ignored when deriving and
+matching. A leading ``cd`` is not: the rule would then also cover other folders.
+
 Mirrors ``services/tools/command-prefix.js`` exactly; both are driven by
 ``tests/fixtures/command-prefix-cases.json``. Dependency-free on purpose so
 the policy matcher can import it without widening its import graph.
@@ -34,6 +39,19 @@ WRAPPER_PROGRAMS = frozenset(
     }
 )
 RUNNER_SUBCOMMANDS = frozenset({"run", "exec", "x", "dlx", "tool"})
+# Test runners an interpreter launches: saved as this whole prefix.
+TEST_RUNNER_PREFIXES: tuple[tuple[str, ...], ...] = (
+    ("python", "-m", "pytest"), ("python", "-m", "unittest"),
+    ("python3", "-m", "pytest"), ("python3", "-m", "unittest"),
+    ("py", "-m", "pytest"), ("py", "-m", "unittest"),
+    ("node", "--test"),
+)
+# Node flags that run inline code instead of test files.
+_NODE_INLINE_CODE_FLAGS = frozenset({"-e", "--eval", "-p", "--print", "-i", "--interactive"})
+# Trailing output trimming: `2>&1`, `| tail -40`, `2>&1 | tail -n 40`, `| head -20`.
+_OUTPUT_TRIM_SUFFIX_RE = re.compile(
+    r"(?:[ \t]+2>&1)?(?:[ \t]*\|[ \t]*(?:tail|head)(?:[ \t]+-n)?[ \t]+-?[0-9]{1,6})?\Z"
+)
 _PROGRAM_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]*")
 _WORD_RE = re.compile(r"[A-Za-z][A-Za-z0-9:_-]*")
 _EXECUTABLE_SUFFIX_RE = re.compile(r"\.(?:exe|cmd|bat|com)\Z", re.IGNORECASE)
@@ -97,7 +115,8 @@ def _analyze(command: object) -> tuple[str, list[str]] | None:
     """The pre-checks every derivation and match runs; ``None`` = once only."""
     if not isinstance(command, str):
         return None
-    text = command.strip(_TRIM_CHARACTERS)
+    text = _OUTPUT_TRIM_SUFFIX_RE.sub("", command.strip(_TRIM_CHARACTERS), count=1)
+    text = text.strip(_TRIM_CHARACTERS)
     if not text or len(text) > MAX_COMMAND_CHARS:
         return None
     for character in text:
@@ -123,10 +142,23 @@ def _is_word(token: str | None) -> bool:
     return token is not None and _WORD_RE.fullmatch(token) is not None
 
 
+def _test_runner_prefix(program: str, tokens: list[str]) -> list[str] | None:
+    for runner in TEST_RUNNER_PREFIXES:
+        if runner[0] == program and list(runner[1:]) == tokens[1 : len(runner)]:
+            if program == "node" and any(
+                token.split("=")[0] in _NODE_INLINE_CODE_FLAGS for token in tokens
+            ):
+                return None
+            return list(runner)
+    return None
+
+
 def _prefix_tokens(tokens: list[str]) -> list[str] | None:
     program = _normalize_program(tokens[0])
-    if not program or _is_wrapper_program(program):
+    if not program:
         return None
+    if _is_wrapper_program(program):
+        return _test_runner_prefix(program, tokens)
     subcommand = tokens[1] if len(tokens) > 1 else None
     if subcommand is None or not _is_word(subcommand):
         return None
@@ -159,9 +191,12 @@ def is_canonical_command_prefix(value: object) -> bool:
 
 
 def is_canonical_command_exact(value: object) -> bool:
+    if not isinstance(value, str):
+        return False
+    derived = derive_command_scope(value)
     return (
-        isinstance(value, str)
-        and derive_command_scope(value).scope != "none"
+        derived.scope != "none"
+        and (derived.command if derived.command is not None else value) == value
         and value.strip(_TRIM_CHARACTERS) == value
     )
 
@@ -174,9 +209,13 @@ def command_matches_prefix(command: object, prefix: object) -> bool:
         return False
     _text, tokens = analyzed
     expected = prefix.split(" ")
-    if len(tokens) < len(expected) or _normalize_program(tokens[0]) != expected[0]:
+    program = _normalize_program(tokens[0])
+    if len(tokens) < len(expected) or program != expected[0]:
         return False
-    return tokens[1 : len(expected)] == expected[1:]
+    if tokens[1 : len(expected)] != expected[1:]:
+        return False
+    # A wrapper program matches only as the test runner it was saved as.
+    return not _is_wrapper_program(program) or _test_runner_prefix(program, tokens) is not None
 
 
 def command_matches_exact(command: object, exact: object) -> bool:

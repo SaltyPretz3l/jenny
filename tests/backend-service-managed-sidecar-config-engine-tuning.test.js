@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const { buildManagedSidecarConfig } = require('../services/backend/managed-sidecar-config');
 const { CONFIG_VERSION, normalizeState, serializeState } = require('../services/shell-config-state');
 const { engineTuningMethods } = require('../services/shell-config-engine-tuning');
-const { ENGINE_TUNING_FIELDS } = require('../renderer/shared/engine-tuning-schema');
+const { ENGINE_TUNING_FIELDS } = require('../shared/engine-tuning-schema');
 
 /* Fields that buildManagedSidecarConfig already emits into raw_config. Tier A
  * is the set whose readers existed all along but whose values never survived

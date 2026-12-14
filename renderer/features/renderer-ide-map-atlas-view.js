@@ -62,7 +62,7 @@
   // (padding + dot + gap + border) around a tile's name text.
   const { langClassFor, districtKeyOf, TILE_W, TILE_H, TILE_CHROME, estimateLabelWidth } = atlasLayoutModule;
 
-  const defaultEscapeHtml = (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+  const defaultEscapeHtml = (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
   const SVG_NS = 'http://www.w3.org/2000/svg';
   // Content-space padding around the bounds for the overlay svgs.

@@ -421,3 +421,10 @@ test('row 193 C6: the reply preview row names the two switches that gate it when
     assert.equal(container.querySelector('[data-settings-field="notificationsReplyPreviewToggle"] .settings-field-reason'), null);
   });
 });
+
+test('row 202: unavailableReason names why a team row cannot be used, and is empty for any other row', () => {
+  const descriptors = require('../renderer/shell/renderer-settings-field-descriptors.js');
+  const team = descriptors.getSettingDescriptor('notificationsCategoryTeamToggle');
+  assert.equal(section.unavailableReason(team, { features: { featureFlags: {} } }), 'Available once this Jenny has joined or hosts a team.');
+  assert.equal(section.unavailableReason(descriptors.getSettingDescriptor('notificationsSoundToggle'), {}), '');
+});

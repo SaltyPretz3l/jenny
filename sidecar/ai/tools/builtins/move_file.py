@@ -13,6 +13,7 @@ from sidecar.ai.error_codes import (
     CMP_TOOL_EXECUTION_FAILED,
     CMP_TOOL_INVALID_PATH,
     CMP_TOOL_IO_FAILED,
+    CMP_TOOL_POLICY_DENIED,
 )
 from sidecar.ai.tools.builtins.file_history import (
     apply_backup_retention_best_effort,
@@ -20,7 +21,11 @@ from sidecar.ai.tools.builtins.file_history import (
     materialize_checkpoint_plan,
     plan_checkpoint,
 )
-from sidecar.ai.tools.builtins.file_state import build_rename_diff, is_reserved_internal_path
+from sidecar.ai.tools.builtins.file_state import (
+    build_rename_diff,
+    hides_file_text,
+    is_reserved_internal_path,
+)
 from sidecar.ai.tools.contracts import ToolExecutionFailure, ToolHandlerResult
 from sidecar.ai.tools.workspace import WorkspaceGuard
 from sidecar.ai.tools.workspace_path_identity import (
@@ -31,6 +36,7 @@ from sidecar.ai.tools.workspace_path_identity import (
 )
 
 _MAX_MOVES = 100
+_SENSITIVE_REASON = "sensitive_path"
 
 
 # Keep this constructor local: importing filesystem.failure_result would add a
@@ -216,6 +222,7 @@ def _validate_entry(  # noqa: PLR0913 - explicit per-entry validation context.
         _refuse_jenny_path(destination_relative, "destination", reasons)
     if source is None or destination is None:
         return None, source_key, destination_key
+    _refuse_unprotecting_move(item.get("source"), source, destination_relative, reasons)
     if source_key == destination_key:
         reasons.append("source and destination resolve to the same path")
     else:
@@ -258,6 +265,7 @@ def _resolve_source(
         reasons.append("source must be a non-empty string")
         return None
     try:
+        workspace.ensure_scratch_dir_safe(raw_source)
         source = resolve_workspace_leaf(root, raw_source)
         if not source.is_link_object:
             workspace.ensure_safe_mutation_path(source.leaf_path)
@@ -277,6 +285,7 @@ def _resolve_destination(
         reasons.append("destination must be a non-empty string")
         return None, None, None
     try:
+        workspace.ensure_scratch_dir_safe(raw_destination)
         destination = workspace.resolve_write_path(raw_destination)
         workspace.ensure_safe_mutation_path(destination)
         return (
@@ -332,6 +341,31 @@ def _refuse_jenny_path(relative_path: str, side: str, reasons: list[str]) -> Non
         reasons.append(
             f"{side} is under .jenny; the .jenny directory holds Jenny's "
             "backups and trash"
+        )
+
+
+def _refuse_unprotecting_move(
+    raw_source: object,
+    source: WorkspaceLeafIdentity,
+    destination_relative: str,
+    reasons: list[str],
+) -> None:
+    """JB-002: a move must not take a credential file out of its protected name or folder.
+
+    Every part below the source moves with it unchanged, so only the source's own
+    parts can lose their protection: comparing the two locations covers a file and
+    a whole folder without walking it.
+    """
+    is_directory = source.is_directory
+    relative_request = isinstance(raw_source, str) and not Path(raw_source).is_absolute()
+    requested = raw_source if relative_request else ""
+    protected = hides_file_text(source.relative_path, is_directory=is_directory) or hides_file_text(
+        requested, is_directory=is_directory
+    )
+    if protected and not hides_file_text(destination_relative, is_directory=is_directory):
+        reasons.append(
+            "this would move a credentials or key file out of its protected name or folder, "
+            f"where its contents could be read ({_SENSITIVE_REASON}); ask the user to move it"
         )
 
 
@@ -422,9 +456,10 @@ def _validation_failure_result(
             f"Entry {index + 1}: {status['source']} -> "
             f"{status['destination']}: {detail}"
         )
+    sensitive = any(_SENSITIVE_REASON in reason for reasons in failures for reason in reasons)
     return _failure_result(
         message="\n".join(lines),
-        error_code=CMP_TOOL_INVALID_PATH,
+        error_code=CMP_TOOL_POLICY_DENIED if sensitive else CMP_TOOL_INVALID_PATH,
         metadata=_result_metadata(move_statuses, moved_count=0, overwrite=overwrite),
     )
 
@@ -626,6 +661,7 @@ def _prepare_destination(
             ),
             retryable=True,
         ) from error
+    workspace.ensure_scratch_gitignore(plan.destination.relative_to(root).as_posix())
     workspace.ensure_safe_mutation_path(plan.destination)
     current_identity = _destination_identity(plan.destination)
     if plan.destination_identity is not None and current_identity != plan.destination_identity:

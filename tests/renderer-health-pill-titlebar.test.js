@@ -8,8 +8,6 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const { JSDOM } = require('jsdom');
 
 const {
@@ -19,24 +17,7 @@ const {
 const { createHealthPillController, combineHealthSignal } = require('../renderer/shell/renderer-health-pill-utils');
 const { nameSignal } = require('../renderer/shell/renderer-health-pill-gpu');
 const { initToggleHandlers } = require('../renderer/inventory/toggle-switch');
-
-const ROOT = path.resolve(__dirname, '..');
-const readCss = (name) => fs.readFileSync(path.join(ROOT, 'styles', name), 'utf8');
-
-// The body of the first top-level rule whose selector list is exactly `selector`.
-function ruleBody(css, selector) {
-  let from = 0;
-  for (;;) {
-    const at = css.indexOf(selector, from);
-    if (at === -1) return '';
-    const before = at === 0 ? '\n' : css[at - 1];
-    const open = css.indexOf('{', at);
-    if ((before === '\n' || before === '}') && css.slice(at + selector.length, open).trim() === '') {
-      return css.slice(open + 1, css.indexOf('}', open));
-    }
-    from = at + selector.length;
-  }
-}
+const { assertDeclares, loadCascade } = require('./helpers/css-cascade');
 
 function fragment(html) {
   const doc = new JSDOM('<!doctype html><body></body>').window.document;
@@ -56,12 +37,11 @@ const STATS = {
 const SNAPSHOT = { runtime: { engine: 'llama-server', model: 'qwen3.8-27b', model_loaded: true, lifecycle: { available: true, state: 'ready' } } };
 
 test('error badge renders at the caption role exactly, 14px tall', () => {
-  const badge = ruleBody(readCss('workbench-health-pill.css'), '.workbench-health-pill-error-badge');
-  assert.ok(badge, 'badge rule exists');
-  assert.match(badge, /font-size:\s*var\(--font-size-caption\);/);
-  assert.doesNotMatch(badge, /calc\(/, 'no calc() scaling of the role token');
-  assert.match(badge, /height:\s*14px;/);
-  assert.match(badge, /line-height:\s*14px;/);
+  const css = loadCascade();
+  const badge = '.workbench-health-pill-error-badge';
+  assertDeclares(css, badge, { 'font-size': 'var(--font-size-caption)', height: '14px', 'line-height': '14px' }, { at: null });
+  const scaled = css.rulesFor(badge, { at: null }).flatMap((rule) => rule.declarations).filter(([, value]) => /calc\(/.test(value));
+  assert.deepEqual(scaled, [], 'no calc() scaling of the role token');
 });
 
 test('the accessible name carries every visible segment, the remote one included', () => {
@@ -320,9 +300,8 @@ test('warnings and errors keep priority over the model name', () => {
 });
 
 test('the named control and the engine popover lift the approved rules', () => {
-  const css = readCss('workbench-health-pill.css');
-  const card = readCss('workbench-health-popover-card.css');
-  assert.match(ruleBody(css, '.workbench-health-pill--named .workbench-health-pill-label'), /max-inline-size:\s*22ch;/);
-  assert.match(ruleBody(card, '.workbench-health-popover--engine'), /width:\s*360px;/);
-  assert.match(ruleBody(card, '.workbench-health-popover-tech > summary'), /cursor:\s*pointer;/);
+  const css = loadCascade();
+  assertDeclares(css, '.workbench-health-pill--named .workbench-health-pill-label', { 'max-inline-size': '22ch' }, { at: null });
+  assertDeclares(css, '.workbench-health-popover--engine', { width: '360px' }, { at: null });
+  assertDeclares(css, '.workbench-health-popover-tech > summary', { cursor: 'pointer' }, { at: null });
 });

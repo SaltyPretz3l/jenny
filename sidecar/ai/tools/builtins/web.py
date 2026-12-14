@@ -34,7 +34,6 @@ from sidecar.ai.tools.builtins.web_fetch_cache import (
     _FetchResponseCache,
     build_cached_fetch_entry,
     coerce_content_mode,
-    configure_main_content,
     mode_cache_key,
 )
 from sidecar.ai.tools.builtins.web_http import (
@@ -100,7 +99,6 @@ def configure_web_tools(config: Any) -> None:
         return
 
     previous_allow_private = _allow_private_addresses
-    main_content_changed = configure_main_content(config)
     if isinstance(config, dict):
         rate = config.get("tools_web_rate_limit_per_min", 30)
         _allow_private_addresses = bool(config.get("tools_web_allow_private_addresses", False))
@@ -127,8 +125,6 @@ def configure_web_tools(config: Any) -> None:
         # Entries are served before URL validation, so a flag flip must not let a
         # private-address entry outlive the setting that allowed it.
         _fetch_cache.clear()
-    if main_content_changed:
-        _fetch_cache.clear()  # the two settings convert a page differently
 
 
 def _check_rate_limit() -> None:

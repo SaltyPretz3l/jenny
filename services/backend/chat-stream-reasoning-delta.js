@@ -118,7 +118,7 @@ function appendProviderReasoningDelta(ctx, delta, timestamp = new Date().toISOSt
       tokens_per_second: meta.tokens_per_second ?? meta.tokensPerSecond,
     },
     {
-      requirePhaseBoundary: service?.featureFlags?.phase_events === true,
+      requirePhaseBoundary: true,
     }
   );
   if (collectorResult.protocolViolation) {

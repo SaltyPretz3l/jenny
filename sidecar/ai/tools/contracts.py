@@ -8,7 +8,10 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, Callable, Mapping
 
-from sidecar.ai.error_codes import CMP_TOOL_COERCED_ARGS_REJECTED
+from sidecar.ai.error_codes import (  # noqa: F401
+    CMP_TOOL_CAP_EXCEEDED,
+    CMP_TOOL_COERCED_ARGS_REJECTED,
+)
 from sidecar.ai.execution_policy import BUILTIN_MCP_SERVER_NAME
 from sidecar.ai.tools.argument_coercion import (
     ignored_argument_note,  # noqa: F401  (re-exported beside the validator)

@@ -31,7 +31,7 @@
 
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   const jtn = (globalThis.jennyI18n && globalThis.jennyI18n.tn) || function (k, count, params, one, other) { return jt.call(null, k, count === 1 ? one : other, params); };
-  const fallbackEscapeHtml = (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+  const fallbackEscapeHtml = (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
   const MAX_NOTE_CHARS = 20000;
   // A change older than this is no longer news: the strip stops offering it.
@@ -264,17 +264,8 @@
 
   // Same shared-chrome hand-over as the Tasks rail: hide the artifact detail, paint into the preview host.
   function prepareSurface(surface) {
-    if (!surface) return null;
-    surface.detailPanel?.classList?.remove('hidden');
-    for (const hidden of [surface.detailEmpty, surface.metaPane, surface.saveButton, surface.revertButton, surface.revealButton,
-      surface.openExternalButton, surface.deleteButton, surface.editorShell, surface.dirtyBadge]) hidden?.classList?.add('hidden');
-    for (const field of [surface.detailKicker, surface.detailTitle, surface.detailPath,
-      surface.detailStatus, surface.detailNote]) if (field) field.textContent = '';
-    if (surface.detailMeta) surface.detailMeta.innerHTML = '';
-    if (surface.provenanceTimeline) surface.provenanceTimeline.innerHTML = '';
-    const host = surface.previewContent || surface;
-    host?.classList?.remove?.('hidden');
-    return host;
+    const helper = (globalThis.rendererChatRightStack || (typeof require === 'function' ? require('../chat/renderer-chat-right-stack') : null))?.prepareRailPreviewSurface;
+    return helper ? helper(surface) : (surface?.previewContent || surface || null);
   }
 
   // Replaces the host's markup. A textarea that is still there keeps its caret,

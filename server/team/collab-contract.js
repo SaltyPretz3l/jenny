@@ -301,6 +301,12 @@ const REASONS = freeze([
   // or uncoverable setting, a PC whose member cannot read the channel, the team's 32 briefs, a run already in flight.
   'team_brief_unavailable', 'team_brief_forbidden', 'team_brief_stale', 'team_brief_invalid', 'team_brief_source_forbidden',
   'team_brief_pc_forbidden', 'team_brief_limit', 'team_brief_busy',
+  // Added by row 145 E1: the owner's switch while a job, a prepare or a transition runs, a switch change that is not
+  // valid, no projects root, a switch document that cannot be written; the dependency prepare's words (dep-prepare.js).
+  'team_execution_busy', 'team_execution_invalid', 'team_execution_no_projects_root', 'team_execution_write_failed',
+  'team_dep_busy', 'team_dep_no_manifests', 'team_dep_manifest_ambiguous', 'team_dep_manifest_invalid', 'team_dep_manifests_too_large',
+  'team_dep_timeout', 'team_dep_cancelled', 'team_dep_npm_failed', 'team_dep_pip_failed', 'team_dep_setup_failed', 'team_dep_failed',
+  'team_dep_too_large', 'team_dep_interrupted', 'team_dep_stage_invalid',
 ]);
 
 module.exports = {

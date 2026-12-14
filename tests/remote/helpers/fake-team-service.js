@@ -194,11 +194,14 @@ function defaults() {
 function createFakeTeamService(answers = {}) {
   const table = { ...defaults(), ...answers };
   const calls = [];
+  const holders = []; // the holder each call named (JB-004: Remote Control holds conversations apart from Desktop)
   const service = {
     calls,
+    holders,
     set(method, answer) { table[method] = answer; },
-    async handle(method, payload) {
+    async handle(method, payload, options) {
       calls.push({ method, payload: JSON.parse(JSON.stringify(payload ?? null)) });
+      holders.push(options?.holder);
       const answer = table[method];
       if (answer === undefined) return { ok: false, error: { code: 'invalid_request', reason: 'team_request_invalid' } };
       const value = typeof answer === 'function' ? answer(payload) : answer;

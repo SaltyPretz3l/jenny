@@ -289,3 +289,69 @@ def test_a_reservation_for_the_next_request_keeps_a_smaller_tail() -> None:
         return estimate_messages_tokens(result.messages[1:])
 
     assert kept(8_000) < kept(0)
+
+
+def test_read_only_files_ledger_survives_compaction_and_excludes_touched_files() -> None:
+    from sidecar.ai.context.compaction_micro import (
+        READ_FILES_HEADING,
+        TOUCHED_FILES_HEADING,
+        CompactionPolicy,
+        collect_read_files,
+        session_files_block,
+    )
+
+    def _tc(cid: str, name: str, path: str) -> list[dict[str, Any]]:
+        return [
+            {
+                "role": "assistant",
+                "content": "",
+                "tool_calls": [{"id": cid, "name": name, "arguments": {"path": path}}],
+            },
+            {"role": "tool", "tool_call_id": cid, "content": f"body for {path} " + "x" * 2_000},
+        ]
+
+    messages: list[dict[str, Any]] = [
+        {"role": "user", "content": "Audit the routing layer without changing code."},
+        *_tc("r1", "read_file", "sidecar/ai/routing/a.py"),
+        *_tc("r2", "read_file", "sidecar/ai/routing/b.py"),
+        *_tc("e1", "edit_file", "sidecar/ai/routing/b.py"),
+        *_tc("r3", "read_file", "sidecar/ai/routing/c.py"),
+        {"role": "assistant", "content": "Working..."},
+        {"role": "user", "content": "Continue."},
+    ]
+    assert collect_read_files(messages, exclude_paths=frozenset({"sidecar/ai/routing/b.py"})) == [
+        "sidecar/ai/routing/a.py",
+        "sidecar/ai/routing/c.py",
+    ]
+    block = session_files_block(messages)
+    assert READ_FILES_HEADING in block and TOUCHED_FILES_HEADING in block
+    assert block.index(READ_FILES_HEADING) < block.index(TOUCHED_FILES_HEADING)
+
+    # Carry forward across a second compaction without duplicating headings or leaking across sections.
+    carried = [{"role": "system", "content": f"## Compacted Conversation Summary\nBody{block}"}]
+    carried.extend(_tc("r4", "read_file", "sidecar/ai/routing/d.py"))
+    second_block = session_files_block(carried)
+    assert second_block.count(READ_FILES_HEADING) == 1
+    assert second_block.count(TOUCHED_FILES_HEADING) == 1
+    assert "- sidecar/ai/routing/a.py" in second_block
+    assert "- sidecar/ai/routing/d.py" in second_block
+    assert "- sidecar/ai/routing/b.py" in second_block.rsplit(TOUCHED_FILES_HEADING, 1)[1]
+    assert "- sidecar/ai/routing/b.py" not in second_block.split(TOUCHED_FILES_HEADING, 1)[0]
+
+    # Full compaction with CompactionPolicy(touched_files=True) embeds the read-only ledger.
+    read_only_msgs = [row for row in messages if row.get("tool_call_id") != "e1" and not (
+        row.get("tool_calls") and row["tool_calls"][0]["id"] == "e1"
+    )]
+    result = compact_context(
+        read_only_msgs,
+        _budget(32_768),
+        CharEstimationBackend(),
+        generate_fn=lambda _messages: _VALID_REPLY,
+        policy=CompactionPolicy(touched_files=True),
+        mode="manual",
+        force=True,
+    )
+    summary_text = str(result.summary_message["content"])
+    assert READ_FILES_HEADING in summary_text
+    assert "- sidecar/ai/routing/a.py" in summary_text
+    assert TOUCHED_FILES_HEADING not in summary_text

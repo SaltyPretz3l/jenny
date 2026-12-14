@@ -7,7 +7,7 @@ const reader = require('../renderer/shared/model-load-failure');
 const { createPullController } = require('../renderer/shell/model-library/model-library-sources');
 const { loadRendererApp, waitForUi } = require('./helpers/renderer-shell-harness');
 
-test('in the app: hero Download reaches the section bridge, shared progress repaints, and Cancel restores the hero', async (t) => {
+test('in the app: Set up a model reopens setup, a running Ollama download repaints the hero, the cloud link and the failed load work', async (t) => {
   const calls = [];
   const app = await loadRendererApp({ shell: { models: {
     async list() { return { available: true, data: [] }; },
@@ -16,31 +16,28 @@ test('in the app: hero Download reaches the section bridge, shared progress repa
   t.after(() => app.dispose());
   const { window, shell } = app;
   const doc = window.document;
-  let progress;
-  shell.setup = { ...shell.setup,
-    onModelPullProgress(listener) { progress = listener; return () => { progress = null; }; },
-    async startOllamaPull(payload) { calls.push(['start', payload]); return { status: 'running' }; },
-    async cancelOllamaPull(payload) { calls.push(['cancel', payload]); return { cancelled: true }; },
-  };
   window.__rendererState.modelRecommendation = { tag: 'fit:3b', downloadSizeMb: 2000 };
   window.dispatchEvent(new window.CustomEvent('jenny:model-state-changed'));
   await waitForUi(window);
-  doc.querySelector('[data-hero-action="download"]').click();
+  const resumed = [];
+  window.jennySetupResume = () => { resumed.push('setup'); };
+  doc.querySelector('[data-hero-action="setup"]').click();
   await waitForUi(window);
-  assert.equal(calls[0][1].model, 'fit:3b');
+  assert.deepEqual(resumed, ['setup'], 'Set up a model opens the first-run sheet');
+  // A download the first-run sheet's Ollama row started keeps feeding state.modelPulls after the sheet closes.
+  window.__rendererState.modelPulls = { r1: { status: 'running', tag: 'fit:3b', percent: 50, completedBytes: 1024,
+    totalBytes: 2048, startedAt: new Date().toISOString() } };
+  window.dispatchEvent(new window.CustomEvent('jenny:model-state-changed'));
+  await waitForUi(window);
   assert.equal(doc.getElementById('heroTitle').closest('.hero-stage').dataset.modelState, 'downloading');
   assert.equal(doc.getElementById('composerLoadingLine').textContent, 'Jenny is downloading fit:3b. Send turns on when it is ready.');
   assert.equal(doc.getElementById('sendButton').title, doc.getElementById('composerLoadingLine').textContent);
   assert.equal(doc.getElementById('chatInput').disabled, false);
-  progress({ requestId: calls[0][1].requestId, percent: 50, bytes: 1024, totalBytes: 2048 });
-  await waitForUi(window);
-  assert.equal(Object.values(window.__rendererState.modelPulls)[0].completedBytes, 1024);
   assert.match(doc.getElementById('heroSubtitle').textContent, /1 KB of 2 KB/);
-  doc.querySelector('[data-hero-action="cancel-download"]').click();
+  window.__rendererState.modelPulls = {};
+  await shell.__emitBackendStatus({ phase: 'model_unavailable' });
   await waitForUi(window);
-  assert.equal(calls[1][1].requestId, calls[0][1].requestId);
   assert.equal(doc.getElementById('heroTitle').textContent, 'Pick a model to start');
-  assert.equal(Object.keys(window.__rendererState.modelPulls).length, 0);
   doc.querySelector('#heroRuntimeHint [data-hero-action="cloud"]').click();
   await waitForUi(window);
   assert.equal(window.__rendererState.ui.activeView, 'settings', 'the ChatGPT link opens Settings');
@@ -71,6 +68,7 @@ test('hero delegation dispatches download, browse, cancel and every recovery; cl
   let applied = true;
   const dep = (name) => (...args) => { calls.push([name, ...args]); };
   Object.defineProperty(page.window.navigator, 'clipboard', { value: { writeText: dep('copy') }, configurable: true });
+  page.window.jennySetupResume = dep('setup');
   bindHeroActions({ documentRef: page.window.document, windowRef: page.window, state, reader,
     registerCleanup: (fn) => { cleanup = fn; }, startPull: dep('start'), cancelPull: dep('cancel'),
     openSettingsSection: dep('settings'), openLogs: dep('logs'), loadModel: dep('load'),
@@ -83,8 +81,8 @@ test('hero delegation dispatches download, browse, cancel and every recovery; cl
   }
   // `api-key` and `cloud` are the no-model hint's "add an API key" and "sign in with ChatGPT":
   // the Add provider and ChatGPT rows live in Settings › Models (Engines and providers), registry id `models`.
-  for (const action of ['download', 'browse', 'cancel-download', 'api-key', 'cloud', 'retry', 'loadSmaller', 'showFits', 'diagnostics', 'copyDetails']) await click(action);
-  assert.deepEqual(calls, [['start', 'fit'], ['settings', 'models'], ['cancel', 'fit'], ['settings', 'models'], ['settings', 'models'], ['load', load],
+  for (const action of ['setup', 'browse', 'cancel-download', 'api-key', 'cloud', 'retry', 'loadSmaller', 'showFits', 'diagnostics', 'copyDetails']) await click(action);
+  assert.deepEqual(calls, [['setup'], ['settings', 'models'], ['cancel', 'fit'], ['settings', 'models'], ['settings', 'models'], ['load', load],
     ['persist', { modelId: 'large', contextLength: 32768 }], ['load', load], ['settings', 'models'], ['logs'],
     ['copy', reader.failureDetails(reader.readModelLoadFailure(state.backend))]]);
   applied = false;

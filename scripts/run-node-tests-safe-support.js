@@ -40,10 +40,6 @@ const SEQUENTIAL_BASENAME_PATTERNS = [
   /^main-window-startup-lifecycle\.test\.js$/,
   /^main-packaged-smoke\.test\.js$/,
   /^packaging-/,
-  // Real-store crash injection is disk-intensive: 37.5s on a quiet machine
-  // versus 302s in the parallel pool. Keep it in the one-at-a-time tail so
-  // its 300s watchdog remains a hang detector.
-  /^real-store-e2e\.test\.js$/,
   // These renderer shell suites stay sequential for SPEED, not correctness:
   // every renderer-*shell* suite is a self-contained VM/jsdom harness in its
   // own child process -- no fs writes, no servers, no subprocesses, no shared
@@ -87,7 +83,6 @@ SEQUENTIAL_BASENAME_PATTERNS.push(...JSDOM_CHAIN_BASENAME_PATTERNS);
 // hosted-lane failure, not by suspicion.
 const STABLE_LANE_EXCLUDED_BASENAME_PATTERNS = [
   /^renderer-.*shell.*\.test\.js$/,
-  /^real-store-e2e\.test\.js$/,
   /^attachment-asset-store\.test\.js$/,
   /^background-job-tracker\.test\.js$/,
   /^chatgpt-auth-service\.test\.js$/,
@@ -369,7 +364,13 @@ function applyChildArgFilters(childArgs, options = {}) {
 function collectRerunTargets(state) {
   const targets = [];
   for (const record of state.results) {
-    if (record.code !== 0 || record.timedOut) targets.push(record.file);
+    if (record.code !== 0 || record.timedOut) {
+      if (Array.isArray(record.batchFiles) && record.batchFiles.length > 0) {
+        targets.push(...record.batchFiles);
+      } else {
+        targets.push(record.file);
+      }
+    }
   }
   for (const file of state.notRun) targets.push(file);
   return [...new Set(targets)];

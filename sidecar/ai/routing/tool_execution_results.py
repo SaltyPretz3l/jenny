@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import date
 from functools import lru_cache, partial
-from typing import TYPE_CHECKING, Any, Callable
+from typing import TYPE_CHECKING, Any, Callable, Literal, overload
 
-from sidecar.ai.error_codes import CMP_TOOL_EXECUTION_FAILED
+from sidecar.ai.routing import harness_helpers as _harness_helpers
 from sidecar.ai.routing.harness_helpers import MAX_RESPONSE_CHARS
 from sidecar.ai.tools.failure_taxonomy import FAILURE_CLASSES, classify
 from sidecar.ai.tools.registry import build_default_registry
@@ -18,6 +19,7 @@ from sidecar.ai.tools.result_envelope import (
 )
 from sidecar.ai.tools.sanitization import sanitize_tool_output_no_truncate, truncate_text
 from sidecar.runtime.tool_execution_support import (
+    CMP_TOOL_EXECUTION_FAILED,
     GenerationResult,
     ToolCallRequest,
     ignored_argument_note,
@@ -29,9 +31,16 @@ if TYPE_CHECKING:
     from sidecar.runtime.tool_execution_support import ToolExecutionOutcome
 
 _TRUNCATED_TEXT_SUFFIX = "\n...[truncated]"
+SPILL_NOTE_KEY = "full_result_note"
+_SPILL_NOTE_RE = re.compile(
+    r"\[full result saved to \.jenny/tool-results/[a-z0-9_-]{1,40}-[0-9a-f]{16}\.txt "
+    r"\(read it with read_file\)\]"
+)
 # Room kept for the omitted-field summary when a nested value becomes a text prefix.
 _JSON_TEXT_RESERVE_CHARS = 512
 _MIN_JSON_TEXT_PREFIX_CHARS = 512
+_MIN_STRING_CHARS = 256
+_JSON_STRING_OVERHEAD_CHARS = 5  # quotes around the value, ':' and ','
 _JSON_PRIORITY_KEYS = (
     "success",
     "ok",
@@ -56,15 +65,49 @@ _TOOL_RESULT_PREAMBLE_TEMPLATE = (
 )
 
 
+@overload
+def bounded_tool_output(
+    output: object,
+    *,
+    tool_name: str,
+    max_chars: int = ...,
+    keep_edges: bool = ...,
+    keep_full: Literal[False] = ...,
+) -> tuple[str, bool]: ...
+
+
+@overload
+def bounded_tool_output(
+    output: object,
+    *,
+    tool_name: str,
+    max_chars: int = ...,
+    keep_edges: bool = ...,
+    keep_full: Literal[True],
+) -> tuple[str, bool, str]: ...
+
+
 def bounded_tool_output(
     output: object,
     *,
     tool_name: str,
     max_chars: int = MAX_RESPONSE_CHARS,
     keep_edges: bool = False,
-) -> tuple[str, bool]:
-    """Sanitize output and compact oversized JSON without breaking its syntax."""
+    keep_full: bool = False,
+) -> tuple[str, bool] | tuple[str, bool, str]:
+    """Sanitize output and compact oversized JSON without breaking its syntax.
+
+    ``keep_full`` also returns the whole sanitized text, so a spill of what was cut
+    reuses this redaction instead of running it again.
+    """
     sanitized = sanitize_tool_output_no_truncate(output, tool_name=tool_name)
+    bounded, truncated = _bound_sanitized(output, sanitized, tool_name, max_chars, keep_edges)
+    return (bounded, truncated, sanitized) if keep_full else (bounded, truncated)
+
+
+def _bound_sanitized(
+    output: object, sanitized: str, tool_name: str, max_chars: int, keep_edges: bool
+) -> tuple[str, bool]:
     if len(sanitized) <= max_chars:
         return sanitized, False
     try:
@@ -91,7 +134,8 @@ def _middle_marker(omitted: int) -> str:
     )
 
 
-def _edge_text(text: str, *, max_chars: int) -> str:
+def _edge_text(text: str, *, max_chars: int, tail_weighted: bool = False) -> str:
+    """Keep both edges: 70% head / 30% tail, or the reverse for a failure's tail summary."""
     if len(text) <= max_chars:
         return text
     # The count's digits change the marker's length, so settle the two together.
@@ -103,7 +147,7 @@ def _edge_text(text: str, *, max_chars: int) -> str:
             break
         marker = settled
     budget = max(0, max_chars - len(marker))
-    head = int(budget * 0.7)
+    head = int(budget * (0.3 if tail_weighted else 0.7))
     tail = budget - head
     return text[:head] + marker[:max_chars] + (text[-tail:] if tail else "")
 
@@ -123,6 +167,38 @@ def _len_with(payload: dict[str, object], payload_len: int, key: str, value: obj
     return payload_len + 2 + len(_dump_json(key)) + len(_dump_json(value))
 
 
+def _is_failure(value: dict[str, object]) -> bool:
+    exit_code = value.get("exit_code")
+    nonzero = isinstance(exit_code, int) and not isinstance(exit_code, bool) and exit_code != 0
+    return nonzero or value.get("state") == "failed"
+
+
+def _string_allowances(
+    items: dict[str, object], *, payload_len: int, max_chars: int,
+) -> dict[str, int]:
+    """Characters each non-empty string may keep, from the budget the other fields leave.
+
+    Fields the budget already covers keep all of it, and what they leave unused goes to the
+    longer ones, so a lone large stdout may use nearly the whole response.
+    """
+    spent = payload_len
+    strings: list[tuple[int, str]] = []
+    for key, item in items.items():
+        overhead = len(_dump_json(key)) + _JSON_STRING_OVERHEAD_CHARS
+        if isinstance(item, str) and item:
+            strings.append((len(item), key))
+            spent += overhead
+        else:
+            spent += overhead + min(len(_dump_json(item)), max_chars // 3)
+    allowances: dict[str, int] = {}
+    left = max_chars - spent
+    for count, (length, key) in enumerate(sorted(strings), start=1):
+        share = max(_MIN_STRING_CHARS, left // (len(strings) - count + 1))
+        allowances[key] = share
+        left -= min(length, share)
+    return allowances
+
+
 def _bounded_json_object(
     value: dict[str, object],
     *,
@@ -138,14 +214,22 @@ def _bounded_json_object(
     omitted: list[str] = []
     ordered_keys = [key for key in _JSON_PRIORITY_KEYS if key in value]
     ordered_keys.extend(key for key in value if key not in ordered_keys)
-    string_limit = max(256, max_chars // 3)
+    failing = _is_failure(value)
+    sanitized = {
+        key: _sanitize_json_value(value[key], tool_name=tool_name) for key in ordered_keys
+    }
+    allowances = _string_allowances(
+        sanitized, payload_len=payload_len, max_chars=max_chars,
+    )
 
     for key in ordered_keys:
-        item = _sanitize_json_value(value[key], tool_name=tool_name)
-        if isinstance(item, str) and len(item) > string_limit:
-            item = (
-                _edge_text(item, max_chars=string_limit) if keep_edges else
-                f"{item[: string_limit - len(_TRUNCATED_TEXT_SUFFIX)]}{_TRUNCATED_TEXT_SUFFIX}"
+        item = sanitized[key]
+        # Raw length can sit under its allowance while the escaped JSON overflows.
+        if isinstance(item, str) and (len(item) > allowances.get(key, len(item))
+                                      or _len_with(payload, payload_len, key, item) > max_chars):
+            item = _fit_string(
+                item, allowances.get(key, len(item)), max_chars=max_chars, keep_edges=keep_edges,
+                failing=failing, length_with=partial(_len_with, payload, payload_len, key),
             )
         candidate_len = _len_with(payload, payload_len, key, item)
         if candidate_len <= max_chars:
@@ -190,6 +274,32 @@ def _bounded_json_object(
     return _dump_json(
         {"truncated": True, "truncation_reason": "router_output_chars"}
     )
+
+
+def _fit_string(  # noqa: PLR0913 - one call site, all keyword options of the bound.
+    item: str,
+    allowance: int,
+    *,
+    max_chars: int,
+    keep_edges: bool,
+    failing: bool,
+    length_with: Callable[[object], int],
+) -> str:
+    """Cut *item* to about *allowance* characters, then shrink it until the JSON fits."""
+    text = item
+    for _ in range(8):
+        if allowance < len(item):
+            text = (
+                _edge_text(item, max_chars=allowance, tail_weighted=failing) if keep_edges else
+                f"{item[: allowance - len(_TRUNCATED_TEXT_SUFFIX)]}{_TRUNCATED_TEXT_SUFFIX}"
+            )
+        overflow = length_with(text) - max_chars
+        if overflow <= 0 or allowance <= _MIN_STRING_CHARS:
+            break
+        # Quotes, backslashes and newlines grow when encoded: shrink by the encoded ratio.
+        ratio = len(_dump_json(text)) / max(1, len(text))
+        allowance = max(_MIN_STRING_CHARS, min(allowance, len(text)) - int(overflow / ratio) - 1)
+    return text
 
 
 def _json_text_prefix(
@@ -329,6 +439,43 @@ def annotate_derived_envelope_fields(outcome: ToolExecutionOutcome) -> None:
         metadata.setdefault("failure_class", failure_class)
 
 
+def attach_spill_note(  # noqa: PLR0913 - keyword-only
+    metadata: dict[str, Any],
+    *,
+    root: Any,
+    result: Any,
+    tool_name: str,
+    sanitized_output: str,
+    truncated: bool,
+) -> None:
+    """Note a cut result saved in full; any note a tool's own metadata carried is dropped."""
+    metadata.pop(SPILL_NOTE_KEY, None)
+    if not truncated or not root:
+        return
+    # Only a cut result pays for the spill path, so it stays off the sidecar's start.
+    from sidecar.ai.routing.tool_result_spill import save_cut_result
+
+    path = save_cut_result(root, result, tool_name, sanitized_output)
+    if path is not None:
+        metadata[SPILL_NOTE_KEY] = f"[full result saved to {path} (read it with read_file)]"
+
+
+def note_from_metadata(metadata: object) -> str | None:
+    """The saved-result note a result carries, only if it has exactly our shape."""
+    note = metadata.get(SPILL_NOTE_KEY) if isinstance(metadata, dict) else None
+    return note if isinstance(note, str) and _SPILL_NOTE_RE.fullmatch(note) else None
+
+
+def _envelope_note(call: ToolCallRequest, outcome: ToolExecutionOutcome) -> str | None:
+    if not outcome.success:
+        return None
+    parts = (
+        ignored_argument_note(call.tool_id, call.arguments),
+        note_from_metadata(outcome.metadata),
+    )
+    return " ".join(part for part in parts if part) or None
+
+
 def tool_result_message(
     call: ToolCallRequest,
     outcome: ToolExecutionOutcome,
@@ -358,9 +505,7 @@ def tool_result_message(
                 value if isinstance((value := metadata.get("remediation")), str) else None
             ),
             # Only a call that ran: a rejected call still holds its raw argument names.
-            note=(
-                ignored_argument_note(call.tool_id, call.arguments) if outcome.success else None
-            ),
+            note=_envelope_note(call, outcome),
             approval=envelope_approval(metadata),
             refused_reason=envelope_refused_reason(metadata) if outcome.success else None,
             # The same local date Electron stamps on this row in history (prompt_cache's
@@ -373,6 +518,9 @@ def tool_result_message(
             _TOOL_RESULT_PREAMBLE_TEMPLATE.format(tool_id=call.tool_id)
             + wrap_untrusted_tool_output(outcome.output)
         )
+        if outcome.success and (saved_note := note_from_metadata(outcome.metadata)):
+            # Jenny's own line, after the untrusted block: the tool cannot write it.
+            framed_content += "\n" + saved_note
     message: dict[str, object] = {
         "role": "tool",
         "tool_call_id": tool_call_id,
@@ -420,3 +568,22 @@ def coerce_tool_failure_code(code: Any) -> str:
     if text == text.upper() and text.startswith(_TOOL_RECOVERABLE_CODE_PREFIXES):
         return text
     return CMP_TOOL_EXECUTION_FAILED
+
+
+def prepare_read_file_budget(
+    kernel: Any,
+    call: ToolCallRequest,
+    descriptor: Any,
+    tool_arguments: dict[str, Any],
+    *,
+    builtin_server_name: str,
+) -> int:
+    response_max_chars = MAX_RESPONSE_CHARS
+    if (
+        call.tool_id == "read_file"
+        and getattr(descriptor, "server_name", "") == builtin_server_name
+    ):
+        read_budget, response_max_chars = _harness_helpers.read_file_budget_for_kernel(kernel)
+        if read_budget > _harness_helpers.READ_OUTPUT_CHAR_BUDGET:
+            tool_arguments[_harness_helpers.READ_OUTPUT_CHAR_BUDGET_ARG] = read_budget
+    return response_max_chars

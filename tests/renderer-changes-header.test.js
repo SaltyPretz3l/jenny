@@ -153,7 +153,7 @@ test('checking, empty, unavailable, not a repository and This chat keep the scop
   const thisChat = pageHarness();
   await flush();
   thisChat.page.setScope('this_chat');
-  states.push(['This chat', thisChat, 'Not used in This chat.', 'Not used in This chat.']);
+  states.push(['This chat (empty)', thisChat, 'Nothing to filter yet.', 'Nothing to expand yet.']);
   for (const [name, h, filterWhy, expandWhy] of states) {
     const filter = tool(h, 'data-changes-wt-filter-toggle');
     const expand = tool(h, 'data-changes-wt-expand-all');

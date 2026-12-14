@@ -43,7 +43,7 @@
     }
 
     const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
-      || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+      || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
     function button(id, label, variant, extra) {
       return actionButton(Object.assign({ id: id, label: label, variant: variant || 'secondary' }, extra || {}));
@@ -258,6 +258,16 @@
         if (isCurrentModal(context)) modalBusy = false;
       }
       if (!isCurrentModal(context)) return;
+      // The owner said no to main's plain-archive warning: back to ready, nothing to report.
+      if (result && result.ok && result.status === 'canceled') {
+        setModalStatus('');
+        return;
+      }
+      // Main writes only to a folder picked in its own dialog, and a pick lapses after a while.
+      if (result && !result.ok && result.error && result.error.reason === 'destination_not_chosen') {
+        setModalStatus(jt('dataLifecycle.archive.destinationNotChosen', 'Choose the archive folder again with Change, then create the archive.'), 'warning');
+        return;
+      }
       if (result && !result.ok && result.retainedPartial && result.retainedPartial.path) {
         setModalStatus(jt('dataLifecycle.archive.failedPartialRetained', 'Archive failed: {reason}. An unfinished copy could not be removed and is still at {path}. Delete that folder to remove the data.', { reason: String(result.error && result.error.reason || 'operation_failed'), path: String(result.retainedPartial.path) }), 'danger');
         return;

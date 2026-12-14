@@ -11,9 +11,116 @@ from __future__ import annotations
 
 import logging
 import time
-from typing import Any, NoReturn
+from typing import TYPE_CHECKING, Any, NoReturn
 
 from sidecar.runtime.turn_state import current_pending_mail
+
+if TYPE_CHECKING:
+    from sidecar.ai.routing.loop_runtime import LoopRuntime
+    from sidecar.ai.routing.tool_loop_compaction import RequestMeasurement
+
+    class _ToolLoopHost:
+        """Canonical typing contract for the state ``_ToolLoopRun.__init__`` owns.
+
+        Inherited by the tool-loop mixins only under ``TYPE_CHECKING`` so
+        ``mypy`` checks every split module against one source of truth with zero
+        runtime MRO, attribute-shadowing, or import-fanout cost.
+        """
+
+        runtime: LoopRuntime
+        kernel: Any
+        request_context: Any | None
+        is_sub_agent_request: bool
+        working_messages: list[dict[str, object]]
+        turn_context_row: dict[str, Any] | None
+        tool_contract: Any
+        tool_payload: list[dict[str, Any]]
+        tool_resolution_context: Any | None
+        tool_preferences: dict[str, tuple[str, ...]] | None
+        mode_policy: Any
+        plan_mode: bool
+        read_only: bool
+        approvals_pre_granted: bool
+        request_id: str
+        session_id: str | None
+        _jenny_change_set_id: str
+        latest_user_content: str
+        reasoning_effort: str | None
+        prompt_cache_enabled: bool
+        cache_source_key: str
+        system_prompt: Any
+        cache_break_detector: Any | None
+        budget_tracker: Any | None
+        read_snapshot_cache: dict[str, Any]
+        tool_statuses: Any
+        request_messages_hash: str
+        thinking_text: str | None
+        outcomes: list[Any]
+        usage_totals: Any | None
+        request_disabled_tools: frozenset[str]
+        streamed_event_types: set[str]
+        loop_start: float
+        stop_controller: Any
+        last_tool_calls: tuple[Any, ...]
+        previous_tool_calls: tuple[Any, ...]
+        previous_error_output: str | None
+        tool_call_history: tuple[tuple[str, ...], ...]
+        error_output_history: tuple[str, ...]
+        outcome_index: int
+        completed_generations: int
+        tool_nudge_attempted: bool
+        empty_sanitized_generations: int
+        checkpoint_created: bool
+        thinking_budget_checkpoints: int
+        reflexive_retries_used: dict[str, int]
+        pending_retry_response_format: Any | None
+        post_tool_continuations: int
+        post_tool_continuation_mark: int
+        sub_agent_report_finalization_requested: bool
+        sub_agent_budget_finalization_requested: bool
+        cycle_hint_attempted: bool
+        cycle_recovery_phase: str
+        cycle_recovery_baseline_undeferred: frozenset[str]
+        degraded_transport_notified: bool
+        tool_budget_exhausted_notified: bool
+        tool_cap_tools_stripped: bool
+        compaction_stalled: bool
+        overflow_recoveries: int
+        request_measurement: RequestMeasurement | None
+        compaction_last_ditch_used: bool
+        current_info_context_injected: bool
+        failure_context_outcome_count: int
+        failure_context_nudged: bool
+        last_checkpoint_carry: str | None
+        current_tool_signatures: tuple[str, ...] | None
+        seen_tool_signatures: dict[str, None]
+        repeated_seen_streak: int
+        repeated_seen_window: tuple[bool, ...]
+        exploration_checkpoint_enabled: bool
+        exploration_streak: int
+        meter_estimate_tokens: int
+        missing_status_counter: Any
+        max_iterations: int
+        iteration_base: int
+        iteration_total: int
+        loop_cap: Any
+        gate_iterations_granted: int
+        gate_attempts: int
+        wind_down_injected: bool
+        feature_flags: dict[str, Any]
+        quota_registry: Any
+        restore_point: dict[str, str] | None
+        _plan_prose_nudged: bool
+        _plan_deadline_nudged: bool
+        _plan_gate_next_step: bool
+        _promise_nudged: bool
+        _propose_nudged: bool
+        _write_progress: Any | None
+        _jenny_mutation_kernel: Any | None
+        _jenny_mutation_attribution: Any | None
+        _jenny_mutation_context_token: Any | None
+else:
+    _ToolLoopHost = object
 
 logger = logging.getLogger("sidecar.ai.routing.tool_loop")
 _CLOUD_PROVIDER_ENGINE_TYPES = frozenset({"chatgpt", "codex-cli", "api-provider"})
@@ -68,37 +175,8 @@ def _engine_stall_message(
     )
 
 
-class _RunLifecycleMixin:
+class _RunLifecycleMixin(_ToolLoopHost):
     """Bound helpers of ``_ToolLoopRun`` that are not an iteration phase."""
-
-    # -- Host-state declarations (zero runtime effect) --------------------
-    # ``_ToolLoopRun.__init__`` (tool_loop_run.py) owns these attributes; the
-    # bare annotations let mypy check this split module without shadowing them.
-    runtime: Any
-    kernel: Any
-    is_sub_agent_request: bool
-    working_messages: list[dict[str, object]]
-    turn_context_row: dict[str, Any] | None
-    failure_context_nudged: bool
-    request_id: str
-    session_id: str | None
-    thinking_text: str | None
-    outcomes: list[Any]
-    usage_totals: Any | None
-    streamed_event_types: set[str]
-    loop_start: float
-    last_tool_calls: tuple[Any, ...]
-    previous_tool_calls: tuple[Any, ...]
-    previous_error_output: str | None
-    tool_call_history: tuple[tuple[str, ...], ...]
-    error_output_history: tuple[str, ...]
-    completed_generations: int
-    cycle_hint_attempted: bool
-    current_tool_signatures: tuple[str, ...] | None
-    max_iterations: Any
-    iteration_total: int
-    loop_cap: Any
-    gate_iterations_granted: int
 
     def _interrupted_tool_outcome(self, record: dict[str, Any], output: str) -> Any:
         # Delegates to the shared builder so the approval-resume dispatch path
@@ -223,7 +301,7 @@ class _RunLifecycleMixin:
             # instead of settling as a canned success.
             and finish_reason not in ("incomplete", "error", "thinking_budget", "length")
         ):
-            if str(getattr(result, "thinking_text", "") or "").strip():
+            if _tl_hub.thinking_checkpoint.stopped_inside_reasoning(result):
                 # Stopped inside its reasoning: answer from it, not canned text.
                 return _tl_hub.thinking_checkpoint.reasoning_only_stop_wind_down(
                     self, result
@@ -261,8 +339,11 @@ class _RunLifecycleMixin:
             phase=phase,
             tool_call_history=self.tool_call_history,
             current_tool_signatures=self.current_tool_signatures,
+            repeated_seen_streak=self.repeated_seen_streak,
+            repeated_seen_window=self.repeated_seen_window,
             error_output_history=self.error_output_history,
             cycle_hint_attempted=self.cycle_hint_attempted,
+            exploration_streak=self.exploration_streak,
         )
 
     def grant_gate_iteration(self) -> bool:

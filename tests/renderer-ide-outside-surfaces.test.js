@@ -7,7 +7,7 @@ const { JSDOM } = require('jsdom');
 
 const outside = require('../renderer/features/renderer-ide-outside-files');
 const ideState = require('../renderer/features/renderer-ide-state');
-const { escapeHtml } = require('../renderer/shared/string-utils');
+const { escapeHtml } = require('../shared/string-utils');
 
 const KEY = 'outside://o0123456789abcdef01234567/notes.md';
 const KEY_B = 'outside://o89abcdef0123456789abcdef/notes.md';

@@ -38,7 +38,7 @@
   const jtn = (globalThis.jennyI18n && globalThis.jennyI18n.tn) || function (k, count, params, one, other) { return jt.call(null, k, count === 1 ? one : other, params); };
 
   const { isPrimarySession = () => false } = (root && root.stringUtils)
-    || (typeof require === 'function' ? require('../shared/string-utils') : null) || {};
+    || (typeof require === 'function' ? require('../../shared/string-utils') : null) || {};
 
   const PROJECTS_TTL_MS = 15000;
   const CHANGED_EVENT = 'jenny:projects-changed';

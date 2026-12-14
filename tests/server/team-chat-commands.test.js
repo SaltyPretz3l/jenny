@@ -13,6 +13,7 @@ const { LIMITS } = require('../../services/host/team-chat-schema');
 const { createTeamChatCommandsFixture } = require('./helpers/team-chat-commands-fixture');
 const { createTeamChatCommands, extractMentions } = require('../../services/host/team-chat-commands');
 const { createTeamChatHost } = require('../../services/host/team-chat-host');
+require('./helpers/no-disk-flush').stubForFile();
 
 const PRIVATE_WORDS = 'zebra-orchid-private-words';
 const KIB = 1024;

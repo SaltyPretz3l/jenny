@@ -3,12 +3,8 @@
 
 // Pure logic, tested on every platform; only the Windows build calls it.
 #[cfg_attr(not(windows), allow(dead_code))]
-mod cmdline;
-#[cfg_attr(not(windows), allow(dead_code))]
 mod window_events;
 
-#[cfg(windows)]
-mod handle;
 #[cfg(windows)]
 mod hook;
 #[cfg(windows)]

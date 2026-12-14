@@ -12,7 +12,6 @@ use windows_sys::Win32::UI::HiDpi::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_CLOSE};
 
-use super::cmdline::{command_line, env_block};
 use super::jobobject::Job;
 use super::monitor::{monitor, read_pipe};
 use super::run::RunShared;
@@ -20,6 +19,7 @@ use super::spawn::spawn;
 use crate::events::Emitter;
 use crate::geometry::win::hwnd_of;
 use crate::protocol::{reply_ok, ErrorCode, ProtoError, Request};
+use jenny_win_proc::cmdline::{command_line_msvc as command_line, env_block_sorted as env_block};
 
 /// Default and largest `close_timeout_ms` of `run.stop`.
 const DEFAULT_CLOSE_MS: u64 = 2000;

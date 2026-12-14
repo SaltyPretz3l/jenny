@@ -8,6 +8,7 @@ import pytest
 import sidecar.ai.semantic.catalog as catalog_module
 import sidecar.ai.semantic.extract as extract_module
 import sidecar.ai.semantic.store as store_module
+import sidecar.ai.semantic.vectors as vectors_module
 from sidecar.ai.error_codes import (
     CMP_CATALOG_CAPACITY_REACHED,
     CMP_CATALOG_EMBEDDER_UNAVAILABLE,
@@ -122,7 +123,7 @@ def test_numpy_and_python_scoring_rank_identically(
     _until_caught_up(catalog, [notes])
     fast = catalog.search("warm soup with onions", root_paths=[str(notes)], limit=5)
 
-    monkeypatch.setattr(catalog_module, "_load_numpy", lambda: None)
+    monkeypatch.setattr(vectors_module, "load_numpy", lambda: None)
     slow = catalog.search("warm soup with onions", root_paths=[str(notes)], limit=5)
 
     assert [(hit.rel_path, hit.score) for hit in slow.hits] == [

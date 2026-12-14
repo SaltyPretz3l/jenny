@@ -369,6 +369,19 @@ test('a pushed state that changes nothing on screen keeps the row and its alert 
   dom.window.close();
 });
 
+// Row 145 C9: a PC whose Docker uses a processor the sandbox is not built for gets its own sentence, not the Install-Docker one.
+test('platform_unsupported says the PC cannot run the sandbox, never "Install Docker"', async () => {
+  const bridge = { async getState() { return { enabled: false, state: 'unavailable', reason: 'platform_unsupported', platform: 'windows', qualified: true }; }, onChanged() { return () => {}; } };
+  const { dom, host, controller } = harness(bridge);
+  controller.bind();
+  await settle();
+  const alert = host.querySelector('[data-settings-field="commandSandboxEnabled"] .settings-field-error[role="alert"]');
+  assert.equal(alert.textContent.trim(), 'This PC cannot run the command sandbox: its Docker uses a kind of processor the sandbox is not built for.');
+  assert.doesNotMatch(host.textContent, /Install/);
+  controller.dispose();
+  dom.window.close();
+});
+
 // Row 106: "Where commands run" (Isolated copy | Synced workspace) under the sandbox switch.
 const GIB = 1024 ** 3;
 const COPY_LIMITS = { bytes: 64 * 1024 * 1024, entries: 2048, depth: 32 };

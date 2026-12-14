@@ -12,7 +12,7 @@ const path = require('path');
 const { normalizeWorkspaceState } = require('../services/shell-config-normalizers');
 const { CONFIG_VERSION, normalizeState, serializeState } = require('../services/shell-config-state');
 const { ShellConfigService } = require('../services/shell-config-service');
-const paneModel = require('../renderer/shell/renderer-pane-model');
+const paneModel = require('../shared/renderer-pane-model');
 const { PANE_LAYOUT_PERSIST_DELAY_MS, createWorkspaceStateController } = require('../renderer/shell/renderer-workspace-state-utils');
 
 const layoutOf = ({ panes, focusedPaneId, splitRatio }) => ({ panes, focusedPaneId, splitRatio });
@@ -181,14 +181,14 @@ function withoutVersionAndWorkspace(document) {
 }
 
 test('migration: CONFIG_VERSION is 60', () => {
-  assert.equal(CONFIG_VERSION, 62);
+  assert.equal(CONFIG_VERSION, 63);
 });
 
 test('migration: a v55 document gains one pane seeded from activeSessionId and nothing else moves', () => {
   const v55 = buildV55Document();
   const migrated = serializeState(normalizeState(clone(v55)));
 
-  assert.equal(migrated.version, 62);
+  assert.equal(migrated.version, 63);
   assert.deepEqual(migrated.workspace, full('sess_b', ['sess_a', 'sess_b', 'sess_c'], [{ paneId: 0, sessionId: 'sess_b' }]));
   assert.deepEqual(clone(withoutVersionAndWorkspace(migrated)), withoutVersionAndWorkspace(v55));
 });

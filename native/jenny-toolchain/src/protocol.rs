@@ -126,55 +126,22 @@ pub fn event(name: &str, params: Value) -> String {
     json!({ "v": PROTOCOL, "event": name, "params": params }).to_string()
 }
 
+pub use jenny_ndjson::Frame;
+
 /// Splits a byte stream into frames, refusing any line longer than [`MAX_FRAME_BYTES`].
 ///
 /// An oversized line yields one [`Frame::TooLarge`] and the rest of that line is dropped.
-#[derive(Default)]
-pub struct LineSplitter {
-    buffer: Vec<u8>,
-    discarding: bool,
-}
+pub struct LineSplitter(jenny_ndjson::LineSplitter);
 
-#[derive(Debug, PartialEq, Eq)]
-pub enum Frame {
-    Line(String),
-    NotUtf8,
-    TooLarge,
+impl Default for LineSplitter {
+    fn default() -> Self {
+        Self(jenny_ndjson::LineSplitter::new(MAX_FRAME_BYTES))
+    }
 }
 
 impl LineSplitter {
     pub fn push(&mut self, chunk: &[u8]) -> Vec<Frame> {
-        let mut frames = Vec::new();
-        for &byte in chunk {
-            if byte == b'\n' {
-                if self.discarding {
-                    self.discarding = false;
-                } else {
-                    let mut line = std::mem::take(&mut self.buffer);
-                    if line.last() == Some(&b'\r') {
-                        line.pop();
-                    }
-                    if !line.is_empty() {
-                        frames.push(match String::from_utf8(line) {
-                            Ok(text) => Frame::Line(text),
-                            Err(_) => Frame::NotUtf8,
-                        });
-                    }
-                }
-                continue;
-            }
-            if self.discarding {
-                continue;
-            }
-            if self.buffer.len() >= MAX_FRAME_BYTES {
-                self.buffer.clear();
-                self.discarding = true;
-                frames.push(Frame::TooLarge);
-                continue;
-            }
-            self.buffer.push(byte);
-        }
-        frames
+        self.0.push(chunk)
     }
 }
 

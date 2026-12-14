@@ -16,9 +16,10 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-const { logCode, readBytes, writeText } = require('../../services/host/durable-json');
+const { logCode, writeText } = require('../../services/host/durable-json');
 const { SCHEMA_VERSIONS, STORE_FILES } = require('./collab-contract');
 const { validateParkedApprovalMeta } = require('./collab-schemas-work');
+const { readDocument } = require('./project-doc-store');
 const { safeLogger } = require('./safe-logger');
 
 const MAX_ENTRIES = 32;
@@ -49,21 +50,20 @@ function createTeamParkedStore({ userDataPath, logger = null, now = Date.now } =
 
   /** Reads the file once at host start. Answers whether the store is usable. */
   function open() {
-    let doc;
-    try {
-      const bytes = readBytes(filePath, { maxBytes: FILE_MAX_BYTES });
-      doc = bytes === null ? { schema_version: VERSION, entries: [] } : JSON.parse(bytes.toString('utf8'));
-    } catch (error) {
-      if (typeof error?.code === 'string' && error.code !== 'ELOOP') {
-        say('WARN', 'team_parked.read_failed', { reason: logCode(error) });
-        entries = null;
-        return false;
-      }
-      doc = setAside('unreadable') ? { schema_version: VERSION, entries: [] } : null;
+    const got = readDocument({
+      file: filePath,
+      maxBytes: FILE_MAX_BYTES,
+      validate: (doc) => (validDocument(doc) ? { ok: true } : { ok: false, reason: 'shape_invalid' }),
+      setAside,
+      log: (event, fields) => say('WARN', `team_parked.${event}`, fields),
+    });
+    if (!got.ok) {
+      entries = null;
+      return false;
     }
-    if (doc && !validDocument(doc)) doc = setAside('shape_invalid') ? { schema_version: VERSION, entries: [] } : null;
-    entries = doc ? new Map(doc.entries.map((entry) => [entry.approval_id, entry])) : null;
-    return entries !== null;
+    const list = got.doc ? got.doc.entries : [];
+    entries = new Map(list.map((entry) => [entry.approval_id, entry]));
+    return true;
   }
 
   function persist(next) {

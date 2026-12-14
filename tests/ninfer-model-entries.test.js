@@ -29,7 +29,13 @@ function makeService({
 test('a downloaded model with an installed, eligible runtime is listed as a managed NInfer row', async () => {
   assert.deepEqual(await ninferModelEntries(makeService()), [{
     id: PIN.model_id, engine_type: 'openai-compatible', available: true, managed: 'ninfer',
-    capabilities: { vision: true },
+    capabilities: {
+      vision: true,
+      thinking: true,
+      reasoning_effort: true,
+      reasoning_efforts: ['none', 'low', 'medium', 'xhigh'],
+      default_reasoning_effort: 'medium',
+    },
   }]);
 });
 

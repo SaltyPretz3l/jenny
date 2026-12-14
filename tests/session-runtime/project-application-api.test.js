@@ -6,7 +6,6 @@ const path = require('node:path');
 const test = require('node:test');
 
 const { ElectronSessionStore } = require('../../services/backend/electron-session-store');
-const { SessionShadowStore } = require('../../services/backend/session-shadow-store');
 const {
   ApplicationProjectAuthority,
   createProjectRootCanonicalizer,
@@ -23,7 +22,7 @@ const {
   sanitizePermissionDocumentForImport,
 } = require('../../services/tools/tool-permission-migrations');
 const { ToolPermissionStore } = require('../../services/tools/tool-permission-store');
-const { cleanupTrackedResources, createTrackedTempDir } = require('../helpers/resource-cleanup');
+const { cleanupTrackedResources, createTrackedTempDir, trackCloseable } = require('../helpers/resource-cleanup');
 
 test.afterEach(async () => cleanupTrackedResources());
 
@@ -41,11 +40,7 @@ function createFixture({ canonicalizeRoot, writeDebounceMs = 0 } = {}) {
     canonicalizeRoot,
     now: () => '2026-09-09T12:01:00.000Z',
   });
-  const sessionStore = new ElectronSessionStore(path.join(profile, 'sessions.json'), { writeDebounceMs });
-  const shadowStore = new SessionShadowStore(
-    path.join(profile, 'session-shadow.json'),
-    { writeDebounceMs }
-  );
+  const sessionStore = trackCloseable(new ElectronSessionStore(path.join(profile, 'sessions.json'), { writeDebounceMs }));
   const workspacePool = new ProjectWorkspacePool({ projectService });
   let physicalInode = '101';
   const projectAuthority = {
@@ -78,7 +73,6 @@ function createFixture({ canonicalizeRoot, writeDebounceMs = 0 } = {}) {
     projectStore,
     projectAuthority,
     sessionStore,
-    shadowStore,
     permissionStore,
     isSessionBusy: (sessionId) => busySessions.has(sessionId),
     ...overrides,
@@ -89,7 +83,6 @@ function createFixture({ canonicalizeRoot, writeDebounceMs = 0 } = {}) {
     projectStore,
     projectService,
     sessionStore,
-    shadowStore,
     projectAuthority,
     busySessions,
     createApplication,
@@ -174,7 +167,7 @@ test('host root containment remains enforced through the shared application serv
   assert.equal(fixture.projectService.get(project.id).root_path, null);
 });
 
-test('session assignment rejects actor-busy work and persists canonical plus shadow state', () => {
+test('session assignment rejects actor-busy work and persists canonical state', () => {
   const fixture = createFixture();
   const application = fixture.createApplication();
   const project = application.createProject({ name: 'Session project' }).project;
@@ -200,12 +193,11 @@ test('session assignment rejects actor-busy work and persists canonical plus sha
   assert.equal(assigned.ok, true);
   assert.equal(assigned.session.project_id, project.id);
   assert.equal(fixture.sessionStore.getSessionSummary(session.id).project_id, project.id);
-  assert.equal(fixture.shadowStore.getSession(session.id).project_id, project.id);
 });
 
 // Owner, 2026-12-07 (Open WebUI 0.13.4 review): a move is not activity. The chat keeps its
-// place in time in both stores, as pin and archive do, instead of jumping to Today.
-test('moving a chat between projects keeps its updated_at in the canonical and shadow stores', async () => {
+// place in time, as pin and archive do, instead of jumping to Today.
+test('moving a chat between projects keeps its updated_at in the canonical store', async () => {
   const fixture = createFixture();
   const application = fixture.createApplication();
   const project = application.createProject({ name: 'Keep my place' }).project;
@@ -216,15 +208,11 @@ test('moving a chat between projects keeps its updated_at in the canonical and s
   await pause();
   assert.equal(application.assignSessionProject({ session_id: session.id, project_id: project.id }).ok, true);
   assert.equal(fixture.sessionStore.getSessionSummary(session.id).updated_at, original);
-  // The first move creates the shadow mirror, stamped when it is made; the list reads the canonical store.
-  const shadowAfterFirstMove = fixture.shadowStore.getSession(session.id).updated_at;
 
   await pause();
   assert.equal(application.assignSessionProject({ session_id: session.id, project_id: GENERAL_PROJECT_ID }).ok, true);
   assert.equal(fixture.sessionStore.getSessionSummary(session.id).project_id, GENERAL_PROJECT_ID);
   assert.equal(fixture.sessionStore.getSessionSummary(session.id).updated_at, original);
-  assert.equal(fixture.shadowStore.getSession(session.id).project_id, GENERAL_PROJECT_ID);
-  assert.equal(fixture.shadowStore.getSession(session.id).updated_at, shadowAfterFirstMove);
 });
 
 test('an idle chat adopts the Workspace folder project; busy or folderless chats are refused legibly', () => {
@@ -264,11 +252,10 @@ test('an idle chat adopts the Workspace folder project; busy or folderless chats
   assert.equal(adopted.project.id, project.id);
   assert.match(adopted.project.authority_key, /^authority_[a-f0-9]{64}$/u);
   assert.equal(fixture.sessionStore.getSessionSummary(session.id).project_id, project.id);
-  assert.equal(fixture.shadowStore.getSession(session.id).project_id, project.id);
   assert.equal(application.adoptWorkspaceSession({ session_id: session.id }).unchanged, true);
 });
 
-test('session assignment preflights both stores and reports durable rollback outcomes', async (t) => {
+test('session assignment preflights the canonical store and reports durable rollback outcomes', async (t) => {
   function assignmentFixture(options) {
     const fixture = createFixture(options);
     const application = fixture.createApplication();
@@ -277,41 +264,20 @@ test('session assignment preflights both stores and reports durable rollback out
     return { fixture, application, project, session };
   }
 
-  await t.test('a future canonical schema prevents either mutation', () => {
+  await t.test('a future canonical schema prevents mutation', () => {
     const { fixture, application, project, session } = assignmentFixture();
-    let shadowMutations = 0;
     fixture.sessionStore.hasNewerSchema = () => true;
-    fixture.shadowStore.upsertSession = () => { shadowMutations += 1; return null; };
     const result = application.assignSessionProject({ session_id: session.id, project_id: project.id });
     assert.equal(result.error.reason, 'session_store_future_schema');
-    assert.equal(shadowMutations, 0);
     assert.equal(fixture.sessionStore.getSession(session.id).project_id, GENERAL_PROJECT_ID);
   });
 
-  await t.test('a future shadow schema prevents the canonical mutation', () => {
+  await t.test('a refused canonical mutation reports failure without repair needed', () => {
     const { fixture, application, project, session } = assignmentFixture();
-    let canonicalMutations = 0;
-    const originalUpdate = fixture.sessionStore.updateSession.bind(fixture.sessionStore);
-    fixture.sessionStore.updateSession = (...args) => {
-      canonicalMutations += 1;
-      return originalUpdate(...args);
-    };
-    fixture.shadowStore.hasNewerSchema = () => true;
-    const result = application.assignSessionProject({ session_id: session.id, project_id: project.id });
-    assert.equal(result.error.repair.failure_store, 'shadow');
-    assert.equal(canonicalMutations, 0);
-    assert.equal(fixture.sessionStore.getSession(session.id).project_id, GENERAL_PROJECT_ID);
-  });
-
-  await t.test('a refused canonical mutation never reaches the shadow', () => {
-    const { fixture, application, project, session } = assignmentFixture();
-    let shadowMutations = 0;
     fixture.sessionStore.updateSession = () => null;
-    fixture.shadowStore.upsertSession = () => { shadowMutations += 1; return null; };
     const result = application.assignSessionProject({ session_id: session.id, project_id: project.id });
     assert.equal(result.error.repair.failure_store, 'canonical');
     assert.equal(result.error.repair.repair_required, false);
-    assert.equal(shadowMutations, 0);
   });
 
   await t.test('a canonical throw after mutation restores the exact snapshot', () => {
@@ -326,7 +292,6 @@ test('session assignment preflights both stores and reports durable rollback out
     assert.equal(result.error.repair.failure_store, 'canonical');
     assert.equal(result.error.repair.canonical_restored, true);
     assert.deepEqual(fixture.sessionStore.getSession(session.id), before);
-    assert.equal(fixture.shadowStore.getSession(session.id), null);
   });
 
   await t.test('canonical durability failure restores its exact snapshot', () => {
@@ -337,41 +302,14 @@ test('session assignment preflights both stores and reports durable rollback out
     assert.equal(result.error.repair.failure_store, 'canonical');
     assert.equal(result.error.repair.canonical_restored, true);
     assert.deepEqual(fixture.sessionStore.getSession(session.id), before);
-    assert.equal(fixture.shadowStore.getSession(session.id), null);
-  });
-
-  await t.test('shadow refusal restores the canonical snapshot', () => {
-    const { fixture, application, project, session } = assignmentFixture();
-    const before = fixture.sessionStore.getSession(session.id);
-    fixture.shadowStore.upsertSession = () => null;
-    const result = application.assignSessionProject({ session_id: session.id, project_id: project.id });
-    assert.equal(result.error.repair.failure_store, 'shadow');
-    assert.equal(result.error.repair.repair_required, false);
-    assert.deepEqual(fixture.sessionStore.getSession(session.id), before);
-  });
-
-  await t.test('a shadow throw after mutation restores both stores', () => {
-    const { fixture, application, project, session } = assignmentFixture();
-    const canonicalBefore = fixture.sessionStore.getSession(session.id);
-    const originalUpsert = fixture.shadowStore.upsertSession.bind(fixture.shadowStore);
-    fixture.shadowStore.upsertSession = (...args) => {
-      originalUpsert(...args);
-      throw new Error('throw after shadow mutation');
-    };
-    const result = application.assignSessionProject({ session_id: session.id, project_id: project.id });
-    assert.equal(result.error.repair.failure_store, 'shadow');
-    assert.equal(result.error.repair.canonical_restored, true);
-    assert.equal(result.error.repair.shadow_restored, true);
-    assert.deepEqual(fixture.sessionStore.getSession(session.id), canonicalBefore);
-    assert.equal(fixture.shadowStore.getSession(session.id), null);
   });
 
   await t.test('failed canonical rollback is exposed as required repair', () => {
-    const { fixture, application, project, session } = assignmentFixture();
-    fixture.shadowStore.upsertSession = () => null;
+    const { fixture, application, project, session } = assignmentFixture({ writeDebounceMs: 60_000 });
+    fixture.sessionStore.flushSession = () => false;
     fixture.sessionStore._backend.restoreSessionSnapshot = () => false;
     const result = application.assignSessionProject({ session_id: session.id, project_id: project.id });
-    assert.equal(result.error.repair.failure_store, 'shadow');
+    assert.equal(result.error.repair.failure_store, 'canonical');
     assert.equal(result.error.repair.canonical_restored, false);
     assert.equal(result.error.repair.repair_required, true);
     assert.equal(fixture.sessionStore.getSession(session.id).project_id, project.id);

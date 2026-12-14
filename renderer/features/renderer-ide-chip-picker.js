@@ -44,7 +44,7 @@
     return null;
   }
 
-  const defaultEscape = (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+  const defaultEscape = (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
   function createIdeChipPicker(deps) {
     const options = deps || {};

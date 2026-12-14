@@ -23,16 +23,7 @@ from sidecar.protocol import (
 )
 from sidecar.runtime import server_auxiliary_workers
 from sidecar.runtime.outcomes import ProcessOutcome
-
-
-class _FakeTransport:
-    def __init__(self) -> None:
-        self.controls: list[dict[str, Any]] = []
-        self.response_sent = threading.Event()
-
-    def send_control(self, message: dict[str, Any]) -> None:
-        self.controls.append(message)
-        self.response_sent.set()
+from tests.sidecar.fakes import FakeTransport as _FakeTransport
 
 
 def test_blocking_and_existing_methods_are_auxiliary_worker_methods() -> None:
@@ -78,14 +69,12 @@ def test_blocked_models_list_does_not_block_hardware_profile() -> None:
     assert server_auxiliary_workers.route_auxiliary_request(
         method=MODELS_LIST_METHOD,
         message={"jsonrpc": "2.0", "id": 101, "method": MODELS_LIST_METHOD},
-        multiplexer=None,
-        direct_transport=transport,
+        multiplexer=transport,
         hardware_worker_threads=hardware_workers,
         compact_worker_threads=set(),
         family_worker_threads=family_workers,
         request_runner=request_runner,
         send_outcome=lambda outcome, **_kwargs: transport.send_control(outcome.response),
-        write_outcome_direct=lambda outcome: transport.send_control(outcome.response),
         logger=server.logger,
     )
     assert models_started.wait(1.0)
@@ -94,14 +83,12 @@ def test_blocked_models_list_does_not_block_hardware_profile() -> None:
     assert server_auxiliary_workers.route_auxiliary_request(
         method=HARDWARE_PROFILE_METHOD,
         message={"jsonrpc": "2.0", "id": 102, "method": HARDWARE_PROFILE_METHOD},
-        multiplexer=None,
-        direct_transport=transport,
+        multiplexer=transport,
         hardware_worker_threads=hardware_workers,
         compact_worker_threads=set(),
         family_worker_threads=family_workers,
         request_runner=request_runner,
         send_outcome=lambda outcome, **_kwargs: transport.send_control(outcome.response),
-        write_outcome_direct=lambda outcome: transport.send_control(outcome.response),
         logger=server.logger,
     )
     assert hardware_completed.wait(1.0)
@@ -134,14 +121,12 @@ def test_probe_family_cap_rejects_second_request() -> None:
         )
 
     route_kwargs = {
-        "multiplexer": None,
-        "direct_transport": transport,
+        "multiplexer": transport,
         "hardware_worker_threads": set(),
         "compact_worker_threads": set(),
         "family_worker_threads": family_workers,
         "request_runner": request_runner,
         "send_outcome": lambda outcome, **_kwargs: transport.send_control(outcome.response),
-        "write_outcome_direct": lambda outcome: transport.send_control(outcome.response),
         "logger": server.logger,
     }
     assert server_auxiliary_workers.route_auxiliary_request(
@@ -197,14 +182,12 @@ def test_family_method_fails_closed_when_registry_is_not_wired() -> None:
         server_auxiliary_workers.route_auxiliary_request(
             method=MODELS_LIST_METHOD,
             message={"jsonrpc": "2.0", "id": 105, "method": MODELS_LIST_METHOD},
-            multiplexer=None,
-            direct_transport=transport,
+            multiplexer=transport,
             hardware_worker_threads=set(),
             compact_worker_threads=set(),
             family_worker_threads=None,
             request_runner=request_runner,
             send_outcome=lambda outcome, **_kwargs: transport.send_control(outcome.response),
-            write_outcome_direct=lambda outcome: transport.send_control(outcome.response),
             logger=server.logger,
         )
         is False

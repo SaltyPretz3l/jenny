@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from sidecar.ai.mcp.builtin_server import BuiltinTool, _prepare_call_arguments
+from sidecar.ai.mcp.builtin_server import BuiltinTool
+from sidecar.ai.mcp.builtin_server_arguments import _prepare_call_arguments
 from sidecar.ai.tools.builtins.connections import (
     connections_list_tool,
 )

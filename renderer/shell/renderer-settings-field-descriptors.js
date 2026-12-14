@@ -266,7 +266,7 @@
   const SOURCE_SEGMENTED = 'source-backed:2-4-presets';
   const bool = (id, sectionId, adapterId, key, dflt, extra) => def(Object.assign({ id, sectionId, kind: 'boolean', adapterId, key, default: dflt }, extra || {}));
   // Units show in number boxes, Revert buttons and quick picks, so translators see them too.
-  const UNIT = Object.freeze({ sec: jt('settings.unit.sec', 'sec'), min: jt('settings.unit.min', 'min'), kb: jt('settings.unit.kb', 'KB'), mb: jt('settings.unit.mb', 'MB') });
+  const UNIT = Object.freeze({ sec: jt('settings.unit.sec', 'sec'), min: jt('settings.unit.min', 'min'), kb: jt('settings.unit.kb', 'KB'), mb: jt('settings.unit.mb', 'MB'), gb: jt('settings.unit.gb', 'GB') });
   // A saved pause length that is not on the list is worded like the listed ones.
   const guardMinutesLabel = (n) => jt('settings.unattendedGuard.choice.minutes', '{n} min', { n });
 
@@ -286,6 +286,7 @@
     imageRead: [jt('settings.tools.imageRead.label', 'Image and PDF page reads'), jt('settings.tools.imageRead.description', 'Let the model look at images and PDF pages.')],
     fileTools: [jt('settings.tools.fileTools.label', 'File tools'), jt('settings.tools.fileTools.description', 'Read, write, edit and search files in the workspace.')],
     richFiles: [jt('settings.tools.richFiles.label', 'Rich file reading'), jt('settings.tools.richFiles.description', 'Open PDFs, spreadsheets, documents, slides and notebooks as structured content.')],
+    dataset: [jt('settings.tools.dataset.label', 'Data file queries'), jt('settings.tools.dataset.description', 'Let the model inspect and query large CSV, Parquet and JSON files in the project with read-only SQL.'), jt('settings.tools.dataset.detail', 'Windows only. The first query sets up Jenny\'s Python runtime: about 94 MB, up to ten minutes. Python execution does not need to be on.')],
     web: [jt('settings.tools.web.label', 'Web tools'), jt('settings.tools.web.description', 'Search the web and fetch pages.')],
     pythonRuntime: [jt('settings.tools.pythonRuntime.label', 'Python execution'), jt('settings.tools.pythonRuntime.description', 'Run Python with Jenny\'s file access. Asks first, except in Auto in a project.'), jt('settings.tools.pythonRuntime.detail', 'Resource-bounded, but not a filesystem or network sandbox.')],
     worktree: [jt('settings.tools.worktree.label', 'Worktree tools'), jt('settings.tools.worktree.description', 'Create and switch isolated Git worktrees.')],
@@ -294,7 +295,7 @@
     computer: [jt('settings.tools.computer.label', 'Let chats use the computer'), jt('settings.tools.computer.description', 'Each chat still turns Computer on itself, and you answer every program it asks for.')],
     lsp: [jt('settings.tools.lsp.label', 'Code intelligence'), jt('settings.tools.lsp.description', 'Read-only diagnostics, symbols and definitions from language servers.')],
   };
-  [['imageRead', true], ['fileTools', true], ['richFiles', true], ['web', false], ['pythonRuntime', false], ['worktree', false], ['subagents', true], ['bash', true], ['computer', true], ['lsp', true]].forEach(([key, dflt]) => {
+  [['imageRead', true], ['fileTools', true], ['richFiles', true], ['dataset', true], ['web', false], ['pythonRuntime', false], ['worktree', false], ['subagents', true], ['bash', true], ['computer', true], ['lsp', true]].forEach(([key, dflt]) => {
     bool('settings-tool-config-' + key, 'tools', 'features', 'toolConfig.' + key, dflt, { lockWhileSaving: false, copy: { label: TOOL_COPY[key][0], description: TOOL_COPY[key][1], detail: TOOL_COPY[key][2] } });
   });
   def({ id: 'webSearchProviderSelect', sectionId: 'tools', kind: 'enum', default: 'duckduckgo', adapterId: 'features', key: 'webSearch.provider', options: 'source:webSearchProviders',
@@ -328,7 +329,7 @@
     copy: { label: jt('skills.settings.autoChoose', 'Let Jenny choose skills automatically'), description: jt('skills.autoIndex.description', 'Adds a short skill index to every turn (~900 tokens). Auto: on for cloud models, off for local models.') } });
 
   // Appearance (renderer-local appearance store, chatUi scalars, windowUi zoom, managed spellcheck flag)
-  def({ id: 'appearanceThemeBundleSelect', sectionId: 'appearance', kind: 'enum', default: null, noMeta: true, adapterId: 'appearance', key: 'themeBundleId', options: 'source:themeBundles' });
+  def({ id: 'appearanceThemeBundleSelect', sectionId: 'appearance', kind: 'enum', default: 'jenny-default', noMeta: true, adapterId: 'appearance', key: 'themeBundleId', options: 'source:themeBundles' });
   def({ id: 'appearancePaletteSelect', sectionId: 'appearance', kind: 'enum', default: 'slate', adapterId: 'appearance', key: 'paletteId', options: 'source:palettes' });
   def({ id: 'appearanceTypographySelect', sectionId: 'appearance', kind: 'enum', default: 'technical', adapterId: 'appearance', key: 'typographyId', options: 'source:typography' });
   def({ id: 'appearanceFontScaleSelect', sectionId: 'appearance', kind: 'enum', default: 'default', adapterId: 'appearance', key: 'fontScaleId', options: 'source:fontScales', control: 'segmented', controlReason: SOURCE_SEGMENTED });
@@ -459,6 +460,7 @@
       { id: 'modelLoading', label: jt('settings.limits.modelLoading.label', 'Model loading'), help: jt('settings.limits.modelLoading.help', 'How long to wait for the first words while a local model loads.'), lines: [{ side: 'local', tuning: 'modelLoadGraceSeconds' }] },
       { id: 'ollamaRequest', label: jt('settings.limits.ollamaRequest.label', 'One Ollama request'), help: jt('settings.limits.ollamaRequest.help', 'How long a single request to Ollama may take.'), lines: [{ side: 'local', tuning: 'ollamaRequestTimeoutSeconds' }] },
       { id: 'pythonRun', label: jt('settings.limits.pythonRun.label', 'One Python run'), help: jt('settings.limits.pythonRun.help', 'How long a Python snippet may run.'), lines: [{ side: 'both', tuning: 'toolsPythonRuntimeTimeoutSeconds' }] },
+      { id: 'datasetRun', label: jt('settings.limits.datasetRun.label', 'One data query'), help: jt('settings.limits.datasetRun.help', 'How long a data file query may run.'), lines: [{ side: 'both', tuning: 'toolsDatasetTimeoutSeconds' }] },
       { id: 'gitCommand', label: jt('settings.limits.gitCommand.label', 'One git command'), help: jt('settings.limits.gitCommand.help', 'How long a git command may run.'), lines: [{ side: 'both', tuning: 'toolsGitTimeoutSeconds' }] },
     ] },
     { id: 'helpers', label: jt('settings.limits.group.helpers', 'Helpers'), rows: [
@@ -477,6 +479,8 @@
       { id: 'warnBeforeSummarizing', label: jt('settings.limits.warnBeforeSummarizing.label', 'Warn before summarizing'), help: jt('settings.limits.warnBeforeSummarizing.help', "When a chat fills this share of the model's context window, Jenny warns that a summary is coming."), lines: [{ side: 'both', tuning: 'tokenBudgetWarningRatio' }] },
       { id: 'inlinePayload', label: jt('settings.limits.inlinePayload.label', 'Largest tool output kept in chat'), help: jt('settings.limits.inlinePayload.help', 'Tool output bigger than this is saved to a file and linked instead of pasted into the chat.'), lines: [{ side: 'both', tuning: 'maxInlinePayloadBytes' }] },
       { id: 'pythonMemory', label: jt('settings.limits.pythonMemory.label', 'Python memory cap'), help: jt('settings.limits.pythonMemory.help', 'Memory one Python run may use.'), lines: [{ side: 'both', tuning: 'toolsPythonRuntimeMaxMemoryMb' }] },
+      { id: 'datasetMemory', label: jt('settings.limits.datasetMemory.label', 'Data query memory cap'), help: jt('settings.limits.datasetMemory.help', 'Memory one data file query may use.'), lines: [{ side: 'both', tuning: 'toolsDatasetMaxMemoryMb' }] },
+      { id: 'datasetSpill', label: jt('settings.limits.datasetSpill.label', 'Data query disk spill'), help: jt('settings.limits.datasetSpill.help', 'Temporary disk space one data file query may use.'), lines: [{ side: 'both', tuning: 'toolsDatasetMaxSpillGb' }] },
       { id: 'testRuns', label: jt('settings.limits.testRuns.label', 'Tests'), help: jt('settings.limits.testRuns.help', 'Test commands running together.'), lines: [{ side: 'both', limit: 'limit_resources_tests' }] },
     ] },
   ].map((group) => {
@@ -517,6 +521,7 @@
     ollamaRequestTimeoutSeconds: jt('engineTuning.ollamaRequestTimeoutSeconds.label', 'Ollama request timeout'),
     toolsPythonRuntimeTimeoutSeconds: jt('engineTuning.toolsPythonRuntimeTimeoutSeconds.label', 'Python tool timeout'),
     toolsPythonRuntimeMaxMemoryMb: jt('engineTuning.toolsPythonRuntimeMaxMemoryMb.label', 'Python tool memory cap'),
+    toolsDatasetTimeoutSeconds: jt('engineTuning.toolsDatasetTimeoutSeconds.label', 'Data query timeout'), toolsDatasetMaxMemoryMb: jt('engineTuning.toolsDatasetMaxMemoryMb.label', 'Data query memory cap'), toolsDatasetMaxSpillGb: jt('engineTuning.toolsDatasetMaxSpillGb.label', 'Data query disk spill cap'),
     toolsGitTimeoutSeconds: jt('engineTuning.toolsGitTimeoutSeconds.label', 'Git tool timeout'),
     tokenBudgetWarningRatio: jt('engineTuning.tokenBudgetWarningRatio.label', 'Warn at'),
   };
@@ -544,6 +549,9 @@
     ['ollamaRequestTimeoutSeconds', 'local', 300, UNIT.sec, 30, 3600, 30, 'integer', [[120, '120'], [300, '300'], [900, '900']], 'ollamaRequest'],
     ['toolsPythonRuntimeTimeoutSeconds', 'shared', 30, UNIT.sec, 1, 600, 5, 'integer', [[15, '15'], [30, '30'], [120, '120']], 'pythonRun'],
     ['toolsPythonRuntimeMaxMemoryMb', 'shared', 512, UNIT.mb, 64, 4096, 64, 'integer', [[256, '256'], [512, '512'], [1024, '1024']], 'pythonMemory'],
+    ['toolsDatasetTimeoutSeconds', 'shared', 120, UNIT.sec, 5, 600, 5, 'integer', [[60, '60'], [120, '120'], [300, '300']], 'datasetRun'],
+    ['toolsDatasetMaxMemoryMb', 'shared', 2048, UNIT.mb, 512, 16384, 256, 'integer', [[1024, '1024'], [2048, '2048'], [4096, '4096']], 'datasetMemory'],
+    ['toolsDatasetMaxSpillGb', 'shared', 8, UNIT.gb, 1, 64, 1, 'integer', [[4, '4'], [8, '8'], [16, '16']], 'datasetSpill'],
     ['toolsGitTimeoutSeconds', 'shared', 20, UNIT.sec, 1, 120, 1, 'number', [[10, '10'], [20, '20'], [60, '60']], 'gitCommand'],
     ['tokenBudgetWarningRatio', 'shared', null, '%', 0.1, 0.99, 0.01, 'number', [[0.6, '60%'], [0.75, '75%'], [0.85, '85%']], 'warnBeforeSummarizing'],
   ];
@@ -560,17 +568,11 @@
 
   // Runtime limits: search-only mirrors of renderer/shell/renderer-runtime-limits-view.js (defaults come from the runtime).
   const RUNTIME_LIMIT_STUBS = [
-    ['local', 'runnable_turns', 'chatsAtOnce'],
-    ['cloud', 'runnable_turns', 'chatsAtOnce'],
-    ['local', 'inference_requests', 'modelRequests'],
-    ['cloud', 'inference_requests', 'modelRequests'],
-    ['local', 'descendants', 'helpersPerRun'],
-    ['cloud', 'descendants', 'helpersPerRun'],
-    ['local', 'descendant_depth', 'helperDepth'],
-    ['cloud', 'descendant_depth', 'helperDepth'],
-    ['resources', 'tool_operations', 'toolOperations'],
-    ['resources', 'native_processes', 'programs'],
-    ['resources', 'tests', 'testRuns'],
+    ['local', 'runnable_turns', 'chatsAtOnce'], ['cloud', 'runnable_turns', 'chatsAtOnce'],
+    ['local', 'inference_requests', 'modelRequests'], ['cloud', 'inference_requests', 'modelRequests'],
+    ['local', 'descendants', 'helpersPerRun'], ['cloud', 'descendants', 'helpersPerRun'],
+    ['local', 'descendant_depth', 'helperDepth'], ['cloud', 'descendant_depth', 'helperDepth'],
+    ['resources', 'tool_operations', 'toolOperations'], ['resources', 'native_processes', 'programs'], ['resources', 'tests', 'testRuns'],
   ];
   RUNTIME_LIMIT_STUBS.forEach(([group, key, rowId]) => {
     const { label, help } = LIMIT_ROWS.get(rowId);

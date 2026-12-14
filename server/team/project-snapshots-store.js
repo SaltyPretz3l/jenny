@@ -11,8 +11,8 @@
 //   a copy is read without following a link, at exactly its recorded size, and must hash to its recorded digest.
 // - A manifest refused for its content (broken JSON, a link, a shape that does not validate) is set aside once and the
 //   project starts empty; a newer schema is never touched and reads as unavailable; a passing fs error answers
-//   unavailable and the next read retries. Copies the manifest does not name are removed the first time a project is
-//   read in this process (`tidy`).
+//   unavailable and the next read retries. Copies the manifest does not name are removed once per project in this
+//   process, on the event loop's next turn after its manifest is first read (`tidy`), never inside that read.
 // - Deleted with its project (`remove`); `prune` drops the folders of projects that no longer exist, once at start.
 // - Synchronous: a change runs with no await between its read and its write. Not in team backups or exports
 //   (team-export.js leaves this folder out).
@@ -49,6 +49,7 @@ function createProjectSnapshotsStore({ userDataPath, logger = null, now = Date.n
   const keepBytes = Math.min(LIMITS.SNAPSHOTS_PER_PROJECT_MAX_BYTES, Number.isSafeInteger(maxBytes) && maxBytes > 0 ? maxBytes : Infinity);
   const cache = new Map(); // projectId -> validated manifest, most recent last
   const tidied = new Set();
+  const tidying = new Map(); // projectId -> the immediate that will tidy it
   const unavailable = () => hostFailure('unavailable', 'team_changes_unavailable');
   const writeFailed = () => hostFailure('persistence', 'team_file_write_failed', '', true);
 
@@ -81,9 +82,26 @@ function createProjectSnapshotsStore({ userDataPath, logger = null, now = Date.n
     return true;
   }
 
+  // Tidy runs on the next turn, not in the read that found the manifest. It is one synchronous run, so it never falls
+  // between an `add`'s copy and its manifest; `remove` and `prune` call it off. It names the manifest as it is then.
+  function scheduleTidy(projectId) {
+    if (tidied.has(projectId) || tidying.has(projectId)) return;
+    const handle = setImmediate(() => { tidying.delete(projectId); tidy(projectId); });
+    handle.unref?.();
+    tidying.set(projectId, handle);
+  }
+
+  function cancelTidy(projectId) {
+    const handle = tidying.get(projectId);
+    if (handle === undefined) return;
+    clearImmediate(handle);
+    tidying.delete(projectId);
+  }
+
   // Copies of this project the manifest does not name (a write the manifest never took, a dropped change).
-  function tidy(projectId, doc) {
-    if (tidied.has(projectId)) return;
+  function tidy(projectId) {
+    const doc = cache.get(projectId);
+    if (tidied.has(projectId) || !doc) return; // a manifest no longer held is named again by the next read
     tidied.add(projectId);
     const named = new Set(doc.entries.map((entry) => path.join(sessionDir(entry), `${entry.snapshot_id}.bin`)));
     let folders;
@@ -111,7 +129,7 @@ function createProjectSnapshotsStore({ userDataPath, logger = null, now = Date.n
     if (!got.ok) return unavailable();
     const doc = got.doc ?? emptySnapshotManifest(projectId);
     remember(projectId, doc);
-    if (got.doc) tidy(projectId, doc);
+    if (got.doc) scheduleTidy(projectId);
     return { ok: true, manifest: structuredClone(doc) };
   }
 
@@ -229,6 +247,7 @@ function createProjectSnapshotsStore({ userDataPath, logger = null, now = Date.n
   function remove(projectId) {
     cache.delete(projectId);
     tidied.delete(projectId);
+    cancelTidy(projectId);
     if (!isProjectId(projectId)) return false;
     const done = removeFolder(projectDir(projectId));
     if (!done) log('WARN', 'team_snapshots.remove_failed', { project_id: projectId });
@@ -246,6 +265,7 @@ function createProjectSnapshotsStore({ userDataPath, logger = null, now = Date.n
       try { live = isLive(entry.name) !== false; } catch { live = true; }
       if (live) continue;
       cache.delete(entry.name);
+      cancelTidy(entry.name);
       if (removeFolder(path.join(root, entry.name))) removed += 1;
     }
     if (removed) log('INFO', 'team_snapshots.pruned', { count: removed });

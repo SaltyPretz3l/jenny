@@ -133,6 +133,63 @@ test('row 69: the primary chat preview mirrors session_role and the profile over
   assert.equal(previews().at(-1).params.context_blocks.some((block) => block.kind === 'profile_overview'), false);
 });
 
+test('row 242: the preview ships the send\'s canonical tool rows, so a tool_search load reaches the sidecar', async () => {
+  const { service, calls, session } = fixture();
+  const metadata = { kind: 'tool_search_result', discovered_tools: ['image_generate'] };
+  session.messages = [
+    { id: 'u1', role: 'user', content: 'Make an image.' },
+    { id: 't1', role: 'tool', kind: 'tool_result', content: 'long prose the sidecar never reads',
+      tool_result: { call_id: 'call_ts', tool_name: 'tool_search', output: 'Loaded.', metadata } },
+    { id: 'a1', role: 'assistant', content: 'Done.' },
+  ];
+  await previewContext(service, 's1');
+  const { params } = calls.find((call) => call.method === 'context.preview');
+  assert.deepEqual(params.canonical_session_messages, [
+    { id: 't1', kind: 'tool_result', role: 'tool', tool_result: { tool_name: 'tool_search', metadata } },
+  ]);
+  assert.equal(params.messages.some((message) => message.role === 'tool' && message.name === 'tool_search'), true,
+    'the provider rows are unchanged beside it');
+});
+
+test('row 242: a compaction snapshot hides rows from the provider history, never from the canonical rows', async () => {
+  const { buildAutomaticCompactionSnapshot } = require('../services/backend/session-compaction-snapshot');
+  const { service, calls, session } = fixture();
+  const metadata = { kind: 'tool_search_result', discovered_tools: ['image_generate'] };
+  session.messages = [
+    { id: 'u1', role: 'user', content: 'Make an image.' },
+    { id: 't1', role: 'tool', kind: 'tool_result', content: 'x',
+      tool_result: { call_id: 'call_ts', tool_name: 'tool_search', output: 'Loaded.', metadata } },
+    { id: 'u2', role: 'user', content: 'Thanks.' },
+  ];
+  service.featureFlags = { context_compaction: true };
+  session.compaction_snapshot = buildAutomaticCompactionSnapshot({
+    summaryMessage: { role: 'system', content: '## Compacted Conversation Summary\nThe user asked for an image.' },
+    tokensBefore: 900, tokensAfter: 100, boundaryMessageId: 't1', boundaryMessageCount: 2,
+  });
+  assert.ok(session.compaction_snapshot, 'the fixture snapshot is valid');
+  await previewContext(service, 's1');
+  const { params } = calls.find((call) => call.method === 'context.preview');
+  assert.equal(params.messages.some((message) => message.name === 'tool_search'), false, 'the provider history no longer holds the load');
+  assert.deepEqual(params.canonical_session_messages.map((message) => message.id), ['t1']);
+});
+
+test('row 242: only tool_search rows ride the preview, so a long tool history never makes it large', async () => {
+  const { service, calls, session } = fixture();
+  const metadata = { kind: 'tool_search_result', discovered_tools: ['image_generate'] };
+  session.messages = [
+    ...Array.from({ length: 24 }, (_unused, index) => ({
+      id: `t${index}`, role: 'tool', kind: 'tool_result', content: 'x',
+      tool_result: { call_id: `call_${index}`, tool_name: 'read_file', output: 'x', metadata: { snapshot: 'y'.repeat(512 * 1024) } },
+    })),
+    { id: 'ts', role: 'tool', kind: 'tool_result', content: 'x', tool_result: { call_id: 'call_ts', tool_name: 'tool_search', output: 'Loaded.', metadata } },
+  ];
+  const result = await previewContext(service, 's1');
+  assert.equal(result.status, 'estimated');
+  const { params } = calls.find((call) => call.method === 'context.preview');
+  assert.deepEqual(params.canonical_session_messages.map((row) => row.id), ['ts']);
+  assert.ok(Buffer.byteLength(JSON.stringify(params.canonical_session_messages), 'utf8') < 1024);
+});
+
 test('row 230 R4: the IPC reply is the shared preview alone; the retired History-scope summary fields and module are gone', async () => {
   const { service } = fixture();
   service.sessionStore.getSession = () => assert.fail('the summary must not settle or write session state');

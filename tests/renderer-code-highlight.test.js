@@ -2,10 +2,9 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const { JSDOM } = require('jsdom');
 const highlight = require('../renderer/chat/renderer-code-highlight');
+const { loadCascade } = require('./helpers/css-cascade');
 
 function fakeMonaco() {
   return {
@@ -173,27 +172,28 @@ test('a cold default fallback is re-decorated once Monaco warms, and registered 
 });
 
 test('code syntax token sheet defines every expanded variable and class', () => {
-  const css = fs.readFileSync(path.join(__dirname, '..', 'styles', 'code-syntax-tokens.css'), 'utf8');
+  const css = loadCascade();
+  const declared = (prop) => css.rules.flatMap((rule) => rule.declarations.filter(([name]) => name === prop).map(([, value]) => value));
   const names = [
     'default', 'comment', 'string', 'number', 'keyword', 'type', 'function', 'delimiter', 'invalid',
     'variable', 'property', 'tag', 'operator', 'regexp', 'constant', 'annotation',
   ];
   for (const name of names) {
-    assert.match(css, new RegExp(`--tok-${name}\\s*:`), `missing --tok-${name}`);
-    assert.match(css, new RegExp(`\\.tok-${name}\\s*\\{`), `missing .tok-${name}`);
+    assert.ok(declared(`--tok-${name}`).length > 0, `missing --tok-${name}`);
+    assert.ok(css.rulesFor(`.tok-${name}`).length > 0, `missing .tok-${name}`);
   }
-  for (const declaration of [
-    '--tok-variable: color-mix(in srgb, var(--accent-cyan) 45%, var(--text-primary))',
-    '--tok-property: var(--tok-variable)',
-    '--tok-tag: var(--accent-primary)',
-    '--tok-operator: var(--text-secondary)',
-    '--tok-regexp: color-mix(in srgb, var(--tl-status-error) 70%, var(--text-primary))',
-    '--tok-constant: var(--accent-strong)',
-    '--tok-annotation: color-mix(in srgb, var(--accent-amber) 60%, var(--text-primary))',
-    '--tok-function: color-mix(in srgb, var(--accent-amber) 55%, var(--text-primary))',
-    '--tok-number: color-mix(in srgb, var(--tl-status-ok) 65%, var(--text-primary))',
+  for (const [prop, value] of [
+    ['--tok-variable', 'color-mix(in srgb, var(--accent-cyan) 45%, var(--text-primary))'],
+    ['--tok-property', 'var(--tok-variable)'],
+    ['--tok-tag', 'var(--accent-primary)'],
+    ['--tok-operator', 'var(--text-secondary)'],
+    ['--tok-regexp', 'color-mix(in srgb, var(--tl-status-error) 70%, var(--text-primary))'],
+    ['--tok-constant', 'var(--accent-strong)'],
+    ['--tok-annotation', 'color-mix(in srgb, var(--accent-amber) 60%, var(--text-primary))'],
+    ['--tok-function', 'color-mix(in srgb, var(--accent-amber) 55%, var(--text-primary))'],
+    ['--tok-number', 'color-mix(in srgb, var(--tl-status-ok) 65%, var(--text-primary))'],
   ]) {
-    assert.ok(css.includes(declaration), `missing exact declaration: ${declaration}`);
+    assert.ok(declared(prop).includes(value), `missing exact declaration: ${prop}: ${value}`);
   }
 });
 

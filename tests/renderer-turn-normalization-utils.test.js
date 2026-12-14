@@ -11,7 +11,7 @@ const {
   normalizeToolLifecycleStatus,
   pushDistinct,
   sortKeyCompare,
-} = require('../renderer/chat/renderer-turn-normalization-utils');
+} = require('../shared/renderer-turn-normalization-utils');
 
 describe('renderer-turn-normalization-utils', () => {
   test('normalizes generated artifact payloads consistently', () => {

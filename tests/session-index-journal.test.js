@@ -8,7 +8,6 @@ const test = require('node:test');
 const { ElectronSessionStore, STORE_SCHEMA_VERSION } = require('../services/backend/electron-session-store');
 const { FileJsonStore } = require('../services/backend/file-json-store');
 const { JournaledJsonStore } = require('../services/backend/journaled-json-store');
-const { SessionShadowStore } = require('../services/backend/session-shadow-store');
 const { pruneLegacySessionFiles } = require('../services/backend/session-legacy-file-prune');
 const {
   cleanupTrackedResources,
@@ -84,17 +83,13 @@ function seedChat(store, id, { title = id, count = 0 } = {}) {
   return id;
 }
 
-test('the index store class follows the journal option, and the shadow store stays plain', () => {
+test('the index store class follows the journal option', () => {
   const on = open(makeProfile());
   assert.ok(on._backend._indexStore instanceof JournaledJsonStore);
 
   const off = open(makeProfile(), { sessionJournal: false });
   assert.ok(off._backend._indexStore instanceof FileJsonStore);
   assert.equal(off._backend._indexStore instanceof JournaledJsonStore, false);
-
-  const dir = createTrackedTempDir('jenny-session-index-shadow-');
-  const shadow = trackCloseable(new SessionShadowStore(path.join(dir, 'session-shadow.json'), { writeDebounceMs: 60_000 }));
-  assert.equal(shadow._backend._indexStore instanceof JournaledJsonStore, false);
 });
 
 test('index-shaped values round trip through the journal, including chats named like its array keys', () => {
@@ -400,25 +395,6 @@ test('a torn index journal tail drops only the last record', () => {
   const second = open(profile);
   assert.deepEqual(listedIds(second), ['chat_base', 'chat_late_0', 'chat_late_1', 'chat_late_2']);
   assert.equal(second.logs.some((entry) => entry.event === 'store.journal_corrupt'), false);
-});
-
-test('the shadow store has no index journal and keeps a whole index file', () => {
-  const dir = createTrackedTempDir('jenny-session-index-shadow-');
-  const shadow = trackCloseable(new SessionShadowStore(path.join(dir, 'session-shadow.json'), { writeDebounceMs: 60_000 }));
-  for (let index = 0; index < 4; index += 1) {
-    shadow.upsertSession(`shadow_${index}`, { title: `Shadow ${index}`, messages: [userMessage(`s${index}`)] });
-    assert.equal(shadow.flushSession(`shadow_${index}`), true);
-  }
-  shadow.upsertSession('shadow_0', { title: 'Shadow renamed', messages: [userMessage('s0'), userMessage('s0b')] });
-  assert.equal(shadow.flushSession('shadow_0'), true);
-  shadow.flush();
-  shadow.dispose();
-
-  const sessionsDir = path.join(dir, 'session-shadow');
-  assert.deepEqual(names(sessionsDir).filter((name) => name.endsWith('.journal')), []);
-  const index = JSON.parse(fs.readFileSync(path.join(sessionsDir, '_index.json'), 'utf8'));
-  assert.equal(Object.hasOwn(index, 'journal_epoch'), false);
-  assert.deepEqual(Object.keys(index.sessions).sort(), ['shadow_0', 'shadow_1', 'shadow_2', 'shadow_3']);
 });
 
 test('after flushSession returns true a crash reopen lists the chat with the right message count', () => {

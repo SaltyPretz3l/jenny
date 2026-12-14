@@ -22,6 +22,7 @@ from sidecar.ai.context.builder_shared import (
 )
 from sidecar.ai.context.builder_shared import (
     MAX_WORKSPACE_CONTEXT_PROMPT_BYTES,
+    workspace_instruction_source,
 )
 from sidecar.ai.context.builder_shared import (
     MAX_WORKSPACE_INSTRUCTION_BYTES as MAX_WORKSPACE_INSTRUCTION_BYTES,
@@ -175,7 +176,11 @@ class ContextBuilder(_BuilderSkillsMixin, _BuilderWorkspaceFilesMixin, _BuilderR
             exists=root.exists(),
             skills_loaded=skills_loaded,
             bootstrap_loaded=bootstrap_loaded,
-            instruction_file_name=WORKSPACE_INSTRUCTION_FILENAME,
+            instruction_file_name=(
+                workspace_instruction_source(workspace_instruction_block)
+                if workspace_instruction_block
+                else WORKSPACE_INSTRUCTION_FILENAME
+            ),
             instruction_file_present=bool(workspace_instruction_block),
         )
 
@@ -194,7 +199,11 @@ class ContextBuilder(_BuilderSkillsMixin, _BuilderWorkspaceFilesMixin, _BuilderR
         native_tool_schemas: bool = False,
         include_skills: bool = True,
         include_bootstrap: bool = True,
+        include_diagrams: bool = True,
+        include_mockups: bool = True,
+        sub_agent: bool = False,
         workspace_manifest_enabled: bool = False,
+        workspace_manifest_include_git: bool = True,
         request_workspace_root: Any = _UNSET_ROOT,
         defer_turn_context: bool = False,
         skill_authority: SkillAuthority | None = None,
@@ -250,8 +259,10 @@ class ContextBuilder(_BuilderSkillsMixin, _BuilderWorkspaceFilesMixin, _BuilderR
         prompt_blocks.extend(bootstrap_blocks)
         if current_date_block:
             prompt_blocks.append(current_date_block)
-        prompt_blocks.append(_diagram_guidance_block(diagram_guidance))
-        prompt_blocks.append(_mockup_guidance_block())
+        if include_diagrams:
+            prompt_blocks.append(_diagram_guidance_block(diagram_guidance))
+        if include_mockups:
+            prompt_blocks.append(_mockup_guidance_block())
         executable_tools_block = self._render_executable_tools(
             tool_statuses, native_tool_schemas=native_tool_schemas
         )
@@ -265,15 +276,16 @@ class ContextBuilder(_BuilderSkillsMixin, _BuilderWorkspaceFilesMixin, _BuilderR
                 latest_user_content=latest_user_content,
                 workspace_root=workspace_root,
                 workspace_manifest_enabled=workspace_manifest_enabled,
+                workspace_manifest_include_git=workspace_manifest_include_git,
             )
         )
         requested_tool_block = turn_sections.get("requested_tool_availability", "")
-        if requested_tool_block:
-            prompt_blocks.append(requested_tool_block)
         tool_format_hint = self._render_tool_calling_format_hint(engine_type, tool_statuses)
         if tool_format_hint:
             prompt_blocks.append(tool_format_hint)
-        tool_loop_guidance_block = self._render_tool_loop_guidance(tool_statuses)
+        tool_loop_guidance_block = self._render_tool_loop_guidance(
+            tool_statuses, sub_agent=sub_agent
+        )
         if tool_loop_guidance_block:
             prompt_blocks.append(tool_loop_guidance_block)
         subagent_guidance_block = self._render_subagent_selection_guidance(
@@ -285,6 +297,8 @@ class ContextBuilder(_BuilderSkillsMixin, _BuilderWorkspaceFilesMixin, _BuilderR
             prompt_blocks.append(skills_block)
         if workspace_instruction_block:
             prompt_blocks.append(workspace_instruction_block)
+        if requested_tool_block:
+            prompt_blocks.append(requested_tool_block)
         workspace_manifest_block = turn_sections.get("workspace_manifest", "")
         if workspace_manifest_block:
             prompt_blocks.append(workspace_manifest_block)
@@ -313,8 +327,10 @@ class ContextBuilder(_BuilderSkillsMixin, _BuilderWorkspaceFilesMixin, _BuilderR
         ]
         if current_date_block:
             static_blocks.append(current_date_block)
-        static_blocks.append(_diagram_guidance_block(diagram_guidance))
-        static_blocks.append(_mockup_guidance_block())
+        if include_diagrams:
+            static_blocks.append(_diagram_guidance_block(diagram_guidance))
+        if include_mockups:
+            static_blocks.append(_mockup_guidance_block())
         for block in static_blocks:
             if block:
                 sections.append(CacheSection(name="static", content=block, cacheable=True))
@@ -323,15 +339,7 @@ class ContextBuilder(_BuilderSkillsMixin, _BuilderWorkspaceFilesMixin, _BuilderR
                 CacheSection(
                     name="executable_tools",
                     content=executable_tools_block,
-                    cacheable=False,
-                )
-            )
-        if requested_tool_block:
-            sections.append(
-                CacheSection(
-                    name="requested_tool_availability",
-                    content=requested_tool_block,
-                    cacheable=False,
+                    cacheable=True,
                 )
             )
         if tool_format_hint:
@@ -339,7 +347,7 @@ class ContextBuilder(_BuilderSkillsMixin, _BuilderWorkspaceFilesMixin, _BuilderR
                 CacheSection(
                     name="tool_calling_format_hint",
                     content=tool_format_hint,
-                    cacheable=False,
+                    cacheable=True,
                 )
             )
         if tool_loop_guidance_block:
@@ -347,7 +355,7 @@ class ContextBuilder(_BuilderSkillsMixin, _BuilderWorkspaceFilesMixin, _BuilderR
                 CacheSection(
                     name="tool_loop_guidance",
                     content=tool_loop_guidance_block,
-                    cacheable=False,
+                    cacheable=True,
                 )
             )
         if subagent_guidance_block:
@@ -355,7 +363,7 @@ class ContextBuilder(_BuilderSkillsMixin, _BuilderWorkspaceFilesMixin, _BuilderR
                 CacheSection(
                     name="subagent_selection_guidance",
                     content=subagent_guidance_block,
-                    cacheable=False,
+                    cacheable=True,
                 )
             )
         if skills_block:
@@ -371,6 +379,14 @@ class ContextBuilder(_BuilderSkillsMixin, _BuilderWorkspaceFilesMixin, _BuilderR
                 CacheSection(
                     name="workspace_instructions",
                     content=workspace_instruction_block,
+                    cacheable=True,
+                )
+            )
+        if requested_tool_block:
+            sections.append(
+                CacheSection(
+                    name="requested_tool_availability",
+                    content=requested_tool_block,
                     cacheable=False,
                 )
             )
@@ -419,6 +435,7 @@ class ContextBuilder(_BuilderSkillsMixin, _BuilderWorkspaceFilesMixin, _BuilderR
         latest_user_content: str,
         workspace_root: Path | None,
         workspace_manifest_enabled: bool,
+        workspace_manifest_include_git: bool = True,
     ) -> dict[str, str]:
         """Render the per-turn sections, keyed by ``TURN_SECTION_NAMES``."""
         return {
@@ -429,6 +446,8 @@ class ContextBuilder(_BuilderSkillsMixin, _BuilderWorkspaceFilesMixin, _BuilderR
             "workspace_manifest": self._render_workspace_manifest_block(
                 enabled=workspace_manifest_enabled,
                 workspace_root=workspace_root,
+                tool_statuses=tool_statuses,
+                include_git=workspace_manifest_include_git,
             ),
             "current_info_guidance": self._render_current_info_guidance(
                 tool_statuses=tool_statuses,
@@ -447,6 +466,7 @@ class ContextBuilder(_BuilderSkillsMixin, _BuilderWorkspaceFilesMixin, _BuilderR
         tool_statuses: list[RuntimeToolStatus] | tuple[RuntimeToolStatus, ...] | None = None,
         latest_user_content: str = "",
         workspace_manifest_enabled: bool = False,
+        workspace_manifest_include_git: bool = True,
         request_workspace_root: Any = _UNSET_ROOT,
     ) -> tuple[str, ...]:
         """The sections ``build_system_prompt(defer_turn_context=True)`` leaves out."""
@@ -455,6 +475,7 @@ class ContextBuilder(_BuilderSkillsMixin, _BuilderWorkspaceFilesMixin, _BuilderR
             latest_user_content=latest_user_content,
             workspace_root=self._effective_workspace_root(request_workspace_root),
             workspace_manifest_enabled=workspace_manifest_enabled,
+            workspace_manifest_include_git=workspace_manifest_include_git,
         )
         return tuple(blocks[name] for name in TURN_SECTION_NAMES if blocks.get(name))
 

@@ -29,18 +29,29 @@
 //   answers team_board_unavailable (retryable) and latches nothing. Logs carry a project id, counts, a reason word
 //   or an error code: never a hash, a path or a byte.
 
-const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
 const ids = require('../../../services/boards/board-ids');
 const { imageInfo } = require('../../../services/boards/board-image-info');
 const { LIMITS } = require('../../../services/boards/board-model');
+const {
+  CLOCKS_MAX,
+  parseAssetClocks,
+  serializeAssetClocks,
+} = require('../../../services/boards/board-asset-clocks');
+const {
+  assetFileName: pictureName,
+  sha256Hex: sha256,
+  validateImageBytes,
+} = require('../../../services/boards/board-asset-io');
+const { isPlainObject } = require('../../../services/value-utils');
 const durable = require('../../../services/host/durable-json');
 const { assertSafeFile } = require('../../../services/host/path-guard');
 const { hostFailure } = require('../../api-contract');
 const { safeLogger } = require('../safe-logger');
 const { BOARDS_ROOT, createBoardFiles, isTeamProjectId } = require('./board-host-files');
+const { createKeyedQueue } = require('../../../services/keyed-queue');
 const { TEAM_BOARD_LIMITS } = require('./team-boards');
 
 const GRACE_MS = 7 * 24 * 60 * 60 * 1000;
@@ -49,11 +60,7 @@ const ROOM_AGE_MS = 10 * 60 * 1000;
 const ROOM_RETRY_MS = 60 * 1000;
 const ROOM_TRIED_MAX = 1024;
 const FULL = Symbol('full');
-const CLOCKS_SCHEMA_VERSION = 1;
-const CLOCKS_MAX = 20000;
 const CLOCKS_READ_BYTES = 4 * 1024 * 1024;
-const HASH_RE = /^[0-9a-f]{64}$/u;
-const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u;
 // Options may only lower these.
 const ASSET_LIMITS = Object.freeze({ assetBytes: TEAM_BOARD_LIMITS.assetBytes, pictureBytes: LIMITS.image_asset_bytes,
   pictures: 8192, pixels: 64_000_000 });
@@ -71,9 +78,7 @@ const answers = Object.freeze({
 });
 const { NOT_FOUND, ASSET_NOT_FOUND, UNAVAILABLE } = answers;
 
-const isHash = (value) => typeof value === 'string' && value.length === 64 && HASH_RE.test(value);
-const isPlainObject = (v) => v !== null && typeof v === 'object' && Object.getPrototypeOf(v) === Object.prototype;
-const sha256 = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex');
+const isHash = ids.isAssetId;
 const codeOf = (error) => durable.logCode(error?.code ?? null) ?? 'failed';
 
 function resolveLimits(limits = {}) {
@@ -112,17 +117,10 @@ function createTeamBoardAssets({
     ...(fileOps.writeBytes ? { writeBytes: fileOps.writeBytes } : {}),
   };
   const files = createBoardFiles({ root: path.join(userDataPath, BOARDS_ROOT), guard: assertSafePath, ops, log });
-  const queues = new Map();
+  const queue = createKeyedQueue();
   const roomTried = new Map(); // project id -> when room was last looked for
-  const pictureName = (hash, ext) => `${hash}.${ext}`;
 
-  function run(projectId, body) {
-    const result = (queues.get(projectId) || Promise.resolve()).then(body);
-    const settled = result.then(() => {}, () => {});
-    queues.set(projectId, settled);
-    settled.then(() => { if (queues.get(projectId) === settled) queues.delete(projectId); });
-    return result;
-  }
+  const run = (projectId, body) => queue.run(projectId, body);
 
   async function call(body) {
     try {
@@ -148,27 +146,17 @@ function createTeamBoardAssets({
     if (read.status === 'missing') return { status: 'ok', since: new Map(), rebuilt: false };
     if (read.status === 'link') return { status: 'unsafe' };
     if (read.status === 'transient') return { status: 'transient' };
-    const value = read.status === 'ok' ? read.value : null;
-    const version = isPlainObject(value) ? value.schema_version : undefined;
-    if (Number.isSafeInteger(version) && version > CLOCKS_SCHEMA_VERSION) return { status: 'newer' };
-    const since = new Map();
-    if (version !== CLOCKS_SCHEMA_VERSION || !isPlainObject(value.since) || Object.keys(value).length !== 2) {
-      return { status: 'ok', since, rebuilt: true };
-    }
-    let rebuilt = false;
-    for (const [hash, at] of Object.entries(value.since)) {
-      const ms = typeof at === 'string' && ISO_RE.test(at) ? Date.parse(at) : Number.NaN;
-      if (since.size >= CLOCKS_MAX || !isHash(hash) || !Number.isFinite(ms)) rebuilt = true;
-      else since.set(hash, ms);
-    }
-    return { status: 'ok', since, rebuilt };
+    return parseAssetClocks(read.status === 'ok' ? read.value : null, {
+      format: 'iso',
+      strictKeys: true,
+      rejectNewer: true,
+    });
   }
 
   function writeClocks(projectId, since) {
-    const out = {};
-    for (const [hash, ms] of [...since].sort(([a], [b]) => (a < b ? -1 : 1)).slice(0, CLOCKS_MAX)) out[hash] = new Date(ms).toISOString();
+    const payload = serializeAssetClocks(since, { format: 'iso', sort: true });
     try {
-      files.writeAsset(projectId, ids.ASSET_INDEX_FILE, Buffer.from(JSON.stringify({ schema_version: CLOCKS_SCHEMA_VERSION, since: out }), 'utf8'));
+      files.writeAsset(projectId, ids.ASSET_INDEX_FILE, Buffer.from(JSON.stringify(payload), 'utf8'));
       return true;
     } catch (error) {
       log('WARN', 'team_board_asset.clocks_write_failed', { project_id: projectId, code: codeOf(error) });
@@ -251,11 +239,18 @@ function createTeamBoardAssets({
     if (!isHash(hash)) return answers.INVALID();
     if (!(bytes instanceof Uint8Array) || bytes.byteLength === 0) return answers.INVALID();
     if (recheck !== undefined && recheck !== null && typeof recheck !== 'function') return answers.INVALID();
-    if (bytes.byteLength > caps.pictureBytes) return answers.SIZE();
-    if (sha256(bytes) !== hash) return answers.MISMATCH();
-    const info = imageInfo(bytes);
-    if (!info.ok) return info.reason === 'dimensions' ? answers.DIMENSIONS() : answers.UNSUPPORTED();
-    if (info.width * info.height > caps.pixels) return answers.DIMENSIONS();
+    const checked = validateImageBytes(bytes, {
+      maxBytes: caps.pictureBytes,
+      maxPixels: caps.pixels,
+      expectedHash: hash,
+    });
+    if (!checked.ok) {
+      if (checked.reason === 'too_large') return answers.SIZE();
+      if (checked.reason === 'mismatch') return answers.MISMATCH();
+      if (checked.reason === 'dimensions') return answers.DIMENSIONS();
+      return answers.UNSUPPORTED();
+    }
+    const { info } = checked;
     const done = (stored) => ({ ok: true, asset: hash, type: info.mime, width: info.width, height: info.height,
       bytes: bytes.byteLength, stored });
     // One synchronous stretch, from the folder check to the write: the answer, or FULL.

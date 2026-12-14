@@ -1,31 +1,14 @@
 /* services/backend/backend-service-session-methods.js - BackendService methods for sessions (list/create/rename/delete, messages, preferences and the primary chat).
  *
- * Extracted from backend-service.js as a behavior-preserving move and installed
- * on BackendService.prototype by the install loop after the class. Each method is
- * the same thin `this` delegate it was in the class body, so tests that stub a
- * method on the prototype or an instance still intercept every internal call.
+ * Installed on BackendService.prototype via installPrototypeMethods so the class
+ * surface (and test stubs on prototypes or instances) stays unchanged.
  */
 const path = require('path');
 
-const {
-  listSessions: _listSessions,
-  createSession: _createSession,
-  createLinkedChildSession: _createLinkedChildSession,
-  renameSession: _renameSession,
-  getSessionMessages: _getSessionMessages,
-  setSessionPreferences: _setSessionPreferences,
-  pauseSessionAutoRun: _pauseSessionAutoRun,
-  setSessionMeta: _setSessionMeta,
-  sweepEmptySessions: _sweepEmptySessions,
-  updateSessionMessage: _updateSessionMessage,
-  editUserMessageAndTruncate: _editUserMessageAndTruncate,
-} = require('./backend-sessions');
-const {
-  deleteSessionWithQuiescence: _deleteSessionWithQuiescence,
-} = require('./backend-session-delete-lifecycle');
-const {
-  PRIMARY_PROTECTED, ensurePrimarySession: _ensurePrimarySession, isPrimarySession,
-} = require('./primary-session');
+const { bindServiceDelegates } = require('../shared/install-prototype-methods');
+const sessions = require('./backend-sessions');
+const { deleteSessionWithQuiescence: _deleteSessionWithQuiescence } = require('./backend-session-delete-lifecycle');
+const { PRIMARY_PROTECTED, ensurePrimarySession: _ensurePrimarySession, isPrimarySession } = require('./primary-session');
 const { trackMemoryOptOutChange: _trackMemoryOptOutChange } = require('./backend-memory');
 const { isReadOnlyPrimaryChat } = require('../shell-config-primary-chat');
 
@@ -50,9 +33,19 @@ async function reconcilePrimaryModelPin(service, sessionId) {
 }
 
 const sessionMethods = {
-  async listSessions() {
-    return _listSessions(this);
-  },
+  ...bindServiceDelegates({
+    listSessions: sessions.listSessions,
+    renameSession: sessions.renameSession,
+    getSessionMessages: sessions.getSessionMessages,
+    setSessionMeta: sessions.setSessionMeta,
+    sweepEmptySessions: sessions.sweepEmptySessions,
+    updateSessionMessage: sessions.updateSessionMessage,
+  }, { async: true }),
+
+  ...bindServiceDelegates({
+    pauseSessionAutoRun: sessions.pauseSessionAutoRun,
+    createLinkedChildSession: sessions.createLinkedChildSession,
+  }),
 
   getSessionSummariesForScheduler() {
     return this.sessionStore.listSessions();
@@ -63,17 +56,13 @@ const sessionMethods = {
   },
 
   async createSession({
-    title, preferences, sessionType, providerAuthority, initialPrompt, linkedTaskId, projectId, draftImageAttachments,
+    title, preferences, sessionType, initialPrompt, linkedTaskId, projectId, draftImageAttachments,
     handoffFromSessionId,
   } = {}) {
-    return _createSession(this, {
-      title, preferences, sessionType, providerAuthority, initialPrompt, linkedTaskId, projectId, draftImageAttachments,
+    return sessions.createSession(this, {
+      title, preferences, sessionType, initialPrompt, linkedTaskId, projectId, draftImageAttachments,
       handoffFromSessionId,
     });
-  },
-
-  async renameSession(sessionId, title) {
-    return _renameSession(this, sessionId, title);
   },
 
   async deleteSession(sessionId, options) {
@@ -89,7 +78,7 @@ const sessionMethods = {
   async ensurePrimarySession() {
     const result = await _ensurePrimarySession({
       sessionStore: this.sessionStore,
-      createSession: (options) => _createSession(this, options),
+      createSession: (options) => sessions.createSession(this, options),
       featureFlags: this.featureFlags,
       log: (level, event, details) => this._emitServiceLog(level, event, details),
     });
@@ -97,39 +86,12 @@ const sessionMethods = {
     return result;
   },
 
-  // The session directory behind sessions_list (row 69), or null before the runtime composition
-  // wires a tool executor; profile-overview-block.js reads it for the primary chat's overview.
   getSessionDirectory() {
     return this.toolExecutor?.getSessionDirectoryService?.() || null;
   },
 
-  async getSessionMessages(sessionId) {
-    return _getSessionMessages(this, sessionId);
-  },
-
   async setSessionPreferences(sessionId, preferences = {}) {
-    return _trackMemoryOptOutChange(this, sessionId, () => _setSessionPreferences(this, sessionId, preferences));
-  },
-
-  pauseSessionAutoRun(sessionId, options = {}) {
-    return _pauseSessionAutoRun(this, sessionId, options);
-  },
-
-  async setSessionMeta(sessionId, meta = {}) {
-    return _setSessionMeta(this, sessionId, meta);
-  },
-
-  // Row 59 cp5a: the linked child of an accepted New session proposal (never reachable from sessions.create IPC).
-  createLinkedChildSession(spec = {}) {
-    return _createLinkedChildSession(this, spec);
-  },
-
-  async sweepEmptySessions(options = {}) {
-    return _sweepEmptySessions(this, options);
-  },
-
-  async updateSessionMessage(sessionId, messageId, patch = {}) {
-    return _updateSessionMessage(this, sessionId, messageId, patch);
+    return _trackMemoryOptOutChange(this, sessionId, () => sessions.setSessionPreferences(this, sessionId, preferences));
   },
 
   async editUserMessageAndTruncate(sessionId, messageId, payload = {}) {
@@ -140,7 +102,7 @@ const sessionMethods = {
       normalizedSessionId,
       'sessions.edit_and_truncate',
       () => null,
-      () => _editUserMessageAndTruncate(this, normalizedSessionId, normalizedMessageId, payload),
+      () => sessions.editUserMessageAndTruncate(this, normalizedSessionId, normalizedMessageId, payload),
       { requireIdle: true }
     );
   },

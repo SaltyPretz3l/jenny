@@ -26,6 +26,8 @@ const MAX_INDEX_MESSAGES = 500;
 const MAX_TITLE_CHARS = 200;
 const PURGE_BATCH = 500;
 const EMBED_STEP = Object.freeze({ budget_seconds: 1.5, batch: 16 });
+const EMBED_UNAVAILABLE_BACKOFF_MS = 5 * 60_000;
+const MEMORY_RECHECK_MS = 10 * 60_000;
 
 class PumpStop extends Error {
   constructor(reason) {
@@ -42,12 +44,17 @@ function pumpEnabled(service) {
   return service?.featureFlags?.memory_v2_enabled === true && service.hostMode !== 'server';
 }
 
-function catalogEnabled(service) {
+function catalogConfigKey(service) {
   try {
-    return service?.semanticCatalogService?.getSidecarConfig?.()?.semantic_catalog?.enabled === true;
+    const cfg = service?.semanticCatalogService?.getSidecarConfig?.()?.semantic_catalog;
+    return cfg?.enabled === true ? JSON.stringify(cfg) : '';
   } catch (_error) {
-    return false;
+    return '';
   }
+}
+
+function catalogEnabled(service) {
+  return catalogConfigKey(service).length > 0;
 }
 
 function request(service, method, params) {
@@ -75,6 +82,17 @@ class ConversationIndexPump {
     this.client = null;
     this.failures = 0;
     this.backoffUntil = 0;
+    this.convEmbedCaughtUp = false;
+    this.convEmbedBackoffUntil = 0;
+    this.memEmbedNextAt = 0;
+    this.lastEmbedActivityAt = 0;
+    this.lastCatalogKey = '';
+  }
+
+  _resetEmbedIdle() {
+    this.convEmbedCaughtUp = false;
+    this.convEmbedBackoffUntil = 0;
+    this.memEmbedNextAt = 0;
   }
 
   start() {
@@ -154,6 +172,7 @@ class ConversationIndexPump {
       if (service.sidecarClient !== this.client) {
         this.client = service.sidecarClient;
         this.indexed = null;
+        this._resetEmbedIdle();
       }
       await this._run();
       this.failures = 0;
@@ -167,6 +186,7 @@ class ConversationIndexPump {
   _fail(error) {
     this.failures += 1;
     this.indexed = null;
+    this._resetEmbedIdle();
     const backoff = this.failures >= BREAKER_FAILURES;
     if (backoff) {
       this.failures = 0;
@@ -199,12 +219,38 @@ class ConversationIndexPump {
       // A full index stops new chats only; existing rows keep embedding.
       if (!(await this._indexSession(summary))) break;
     }
-    if (!catalogEnabled(service)) return;
-    this._checkpoint();
-    await request(service, 'conversations.embed_step', EMBED_STEP);
+    const catalogKey = catalogConfigKey(service);
+    const activityAt = Math.max(this.lastBusyAt, this._lastChatActivityAt());
+    if (stale.length > 0 || changed.length > 0
+      || activityAt > this.lastEmbedActivityAt || catalogKey !== this.lastCatalogKey) {
+      this._resetEmbedIdle();
+    }
+    this.lastEmbedActivityAt = activityAt;
+    this.lastCatalogKey = catalogKey;
+    if (!catalogKey) return;
+    await this._runEmbedSteps(service);
+  }
+
+  async _runEmbedSteps(service) {
+    const now = this.now();
+    if (!this.convEmbedCaughtUp && now >= this.convEmbedBackoffUntil) {
+      this._checkpoint();
+      const convRes = await request(service, 'conversations.embed_step', EMBED_STEP);
+      if (convRes?.ok === true && convRes.remaining === 0) {
+        this.convEmbedCaughtUp = true;
+      } else if (convRes?.reason) {
+        this.convEmbedBackoffUntil = this.now() + EMBED_UNAVAILABLE_BACKOFF_MS;
+      }
+    }
     if (service.featureFlags?.memory_hybrid_recall !== true) return;
+    if (this.now() < this.memEmbedNextAt) return;
     this._checkpoint();
-    await request(service, 'memory.embed_step', EMBED_STEP);
+    const memRes = await request(service, 'memory.embed_step', EMBED_STEP);
+    if (memRes?.ok === true && (memRes.remaining === 0 || memRes.reason === 'embedder_off' || memRes.reason === 'capacity')) {
+      this.memEmbedNextAt = this.now() + MEMORY_RECHECK_MS;
+    } else if (memRes?.reason) {
+      this.memEmbedNextAt = this.now() + EMBED_UNAVAILABLE_BACKOFF_MS;
+    }
   }
 
   async _loadState() {

@@ -13,8 +13,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { JSDOM } = require('jsdom');
 
-const profilesSource = fs.readFileSync(path.join(__dirname, '..', 'reasoning-effort-profiles.js'), 'utf8');
-const controlsSource = fs.readFileSync(path.join(__dirname, '..', 'reasoning-effort-controls.js'), 'utf8');
+const profilesSource = fs.readFileSync(path.join(__dirname, '..', 'shared/reasoning-effort-profiles.js'), 'utf8');
+const controlsSource = fs.readFileSync(path.join(__dirname, '..', 'renderer/chat/reasoning-effort-controls.js'), 'utf8');
 
 function createDocument() {
   return new JSDOM(`<!doctype html><html><body>

@@ -10,6 +10,7 @@ const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const { JSDOM } = require('jsdom');
 
+const { settle, trackFrames } = require('./helpers/team-settings-harness');
 const edit = require('../renderer/team/renderer-team-project-file-edit');
 const panes = require('../renderer/team/renderer-team-project-file-pane');
 
@@ -25,11 +26,12 @@ const textRead = (path, text, over = {}) => ({ ok: true, path, size: Buffer.byte
 const refused = (reason) => ({ ok: false, error: { code: '', reason } });
 const WRITE_OK = { ok: true, sha256: 'f'.repeat(64), size: 3, snapshot_id: 'snap_1' };
 
-async function flush(rounds = 4) { for (let i = 0; i < rounds; i += 1) await new Promise((resolve) => setTimeout(resolve, 0)); }
+async function flush(rounds = 4) { for (let i = 0; i < rounds; i += 1) await settle(); }
 
 // One pane over a stub call. `answers[method]` is a value or a function of the payload.
 function mount(t, { answers = {}, writes = { mayWrite: () => true, online: () => true }, mode = 'column' } = {}) {
   const dom = new JSDOM('<!doctype html><body><div id="root"></div></body>', { pretendToBeVisual: true });
+  const untrackFrames = trackFrames(dom.window); // the pane draws on an animation frame, which `flush` waits for
   const saved = ['window', 'document', 'inventory', 'inventoryTextField'].map((k) => [k, globalThis[k]]);
   globalThis.window = dom.window;
   globalThis.document = dom.window.document;
@@ -51,6 +53,7 @@ function mount(t, { answers = {}, writes = { mayWrite: () => true, online: () =>
   const pane = panes.createPane({ el, teamId: TEAM, projectId: PROJECT, projectName: 'jenny-site', call, mode, writes: writes || undefined });
   t.after(() => {
     pane.dispose();
+    untrackFrames();
     panes.closeWorkspace();
     proto.click = realClick;
     for (const [k, v] of saved) { if (v === undefined) delete globalThis[k]; else globalThis[k] = v; }

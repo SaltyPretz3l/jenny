@@ -20,7 +20,7 @@ const DISABLED = Object.freeze({ ok: true, enabled: false, project: NO_PROJECT, 
 const UNAVAILABLE = Object.freeze({ ok: false, code: 'unavailable' });
 const RECENT_MS = 5000;
 
-const isPlainObject = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+const { isRecord: isPlainObject } = require('../../value-utils');
 
 function toolView(tool) {
   return {
@@ -89,9 +89,10 @@ function createWorkspaceSetupHandlers({
     };
   }
 
-  async function run(root) {
+  // `refresh`: "Check again" searches for every tool again instead of reusing the checker's 60 s answers.
+  async function run(root, refresh) {
     try {
-      return viewOf(await check({ root, platform, ...contextOf(root) }));
+      return viewOf(await check({ root, platform, refresh, ...contextOf(root) }));
     } catch (_error) {
       logger('WARN', 'workspace_setup.describe_failed', {});
       return UNAVAILABLE;
@@ -104,15 +105,17 @@ function createWorkspaceSetupHandlers({
     const key = rootKey(root, platform);
     const kept = recent.get(key);
     if (kept && payload?.fresh !== true && now() - kept.at < RECENT_MS) return kept.answer;
-    if (!inFlight.has(key)) {
-      const pending = run(root).then((answer) => {
+    const fresh = payload?.fresh === true;
+    // A "Check again" never joins a run that may still be answered from the checker's memo.
+    if (!inFlight.has(key) || (fresh && !inFlight.get(key).fresh)) {
+      const pending = run(root, fresh).then((answer) => {
         recent.clear();
         if (answer.ok) recent.set(key, { answer, at: now() });
         return answer;
-      }).finally(() => { inFlight.delete(key); });
-      inFlight.set(key, pending);
+      }).finally(() => { if (inFlight.get(key)?.pending === pending) inFlight.delete(key); });
+      inFlight.set(key, { pending, fresh });
     }
-    return inFlight.get(key);
+    return inFlight.get(key).pending;
   }
 
   return Object.freeze({ describe });

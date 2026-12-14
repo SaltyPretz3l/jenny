@@ -93,7 +93,7 @@
     let ops = scope.jennyWorkbenchLayoutOps;
     try {
       if ((!model || !legacy || !ops) && typeof require === 'function') {
-        model = model || require('../shared/workbench-layout-model');
+        model = model || require('../../shared/workbench-layout-model');
         legacy = legacy || require('../shared/workbench-layout-legacy');
         ops = ops || require('../shared/workbench-layout-ops');
       }

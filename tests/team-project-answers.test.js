@@ -277,6 +277,14 @@ test('a pending approval keeps a valid exact presentation and drops a malformed 
     assert.equal(entry.exact_approval, null, 'kept as null, so the card fails closed: ' + JSON.stringify(bad).slice(0, 60));
   }
   assert.equal(Object.hasOwn(read({}).snapshot.pending_approvals[0], 'exact_approval'), false, 'an older host sends none');
+  // Row 214 Q7: a hidden change keeps its mark and counts, so a member's card says "contents hidden".
+  const hidden = { ...exact, fields: [{ name: 'file_path', text: '.env' }], sensitive: true, hidden: { kind: 'write', lines: 4 } };
+  assert.deepEqual(read({ exact_approval: { ...hidden, hidden: { ...hidden.hidden, text: 'KEY=1' } } })
+    .snapshot.pending_approvals[0].exact_approval, hidden);
+  assert.deepEqual(read({ exact_approval: { ...hidden, hidden: 'KEY=1' } }).snapshot.pending_approvals[0].exact_approval,
+    { ...hidden, hidden: null });
+  assert.equal(Object.hasOwn(read({ exact_approval: { ...exact, sensitive: 'yes', hidden: { kind: 'write' } } })
+    .snapshot.pending_approvals[0].exact_approval, 'sensitive'), false);
 });
 
 test('row 175 wave 5: the reader view answers keep their fields within bounds; anything else refuses them', () => {

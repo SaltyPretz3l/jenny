@@ -25,7 +25,7 @@ from collections import OrderedDict
 from collections.abc import Iterable, Iterator, Sequence
 from pathlib import Path
 
-from sidecar.ai.tools.builtins import filesystem_settings
+from sidecar.ai.tools.builtins import settings
 
 MAX_SCAN_CHARS = 64 * 1024
 MAX_CANDIDATES = 50
@@ -61,7 +61,7 @@ _job_starts: OrderedDict[tuple[str, str], tuple[float, str, str | None]] = Order
 
 def image_reads() -> bool:
     """This process's Image reads setting."""
-    return bool(filesystem_settings._FILESYSTEM_SETTINGS["image_read_enabled"])
+    return bool(settings._FILESYSTEM_SETTINGS["image_read_enabled"])
 
 
 def new_image_note(

@@ -10,6 +10,7 @@ const { validateWorkRecord } = require('../../services/session-runtime/contracts
 const { CheckpointStore } = require('../../services/session-runtime/checkpoint-store');
 const { encodeContinuation } = require('../../services/session-runtime/continuation-contracts');
 const { RETENTION_MS } = require('../../services/session-runtime/terminal-retention-contract');
+const { PRUNE_RETENTION_MS, PRUNE_JOURNAL_FILE } = require('../../services/session-runtime/terminal-prune');
 const { collectRuntimeLedgerPayload, projectRuntimeLedgerPayload } = require('../../services/data-lifecycle/runtime-ledger-archive');
 const { createAdapterHarness, AUTHORITY, continuationFixture } = require('../helpers/session-runtime-chat-adapter-harness');
 const { initializeSessionRuntimeComposition } = require('../../services/session-runtime/composition');
@@ -283,4 +284,149 @@ test('an orphan checkpoint does not strand retention of later independent termin
   assert.equal(runtime.store.get(h.work.work_id).input.kind, 'immediate_chat');
   assert.equal(runtime.store.get(later.work_id).input.kind, 'terminal_tombstone');
   assert.equal(runtime.checkpointStore.snapshot().preparing_count, 1);
+});
+
+test('prunes aged or over-cap terminal tombstones while keeping recent, active, and uncompacted work', t => {
+  const h = fixture(t);
+  h.terminal('1');
+  h.terminal('2');
+  h.terminal('3');
+  h.store.submit(h.submission('pending'));
+  h.age(RETENTION_MS);
+  // Compact only works 1 and 2; leave work 3 uncompacted.
+  h.store.compactTerminalDetail({ limit: 2, canCompact: () => true });
+  assert.equal(h.store.get('work_3').input.kind, 'immediate_chat');
+  // At 30 days under cap, nothing is pruned by age.
+  assert.equal(h.store.pruneTerminalTombstones({ canPrune: () => true }).pruned, 0);
+  // With maxRetained: 2 (3 terminal records > 2), only the oldest compacted tombstone (work_1) is pruned.
+  const capRes = h.store.pruneTerminalTombstones({ maxRetained: 2, canPrune: () => true });
+  assert.deepEqual(capRes.work_ids, ['work_1']);
+  assert.equal(h.store.get('work_1'), null);
+  assert.equal(fs.existsSync(path.join(h.store.workDirectory, 'work_1.json')), false);
+  // At 60 days after compaction (90 days total), remaining compacted tombstone (work_2) is pruned; uncompacted work_3 and pending remain.
+  h.age(RETENTION_MS + PRUNE_RETENTION_MS);
+  const ageRes = h.store.pruneTerminalTombstones({ canPrune: () => true });
+  assert.deepEqual(ageRes.work_ids, ['work_2']);
+  assert.equal(h.store.get('work_2'), null);
+  assert.ok(h.store.get('work_3'));
+  assert.ok(h.store.get('work_pending'));
+  // Restart and portable archive stay clean, preserving monotonic submission_sequence.
+  const reopened = new RuntimeStore(h.store.root);
+  assert.equal(reopened.getStatus().read_only, false);
+  const next = reopened.submit(h.submission('after')).record;
+  assert.equal(next.submission_sequence, 5);
+  const payload = collectRuntimeLedgerPayload(h.root);
+  assert.equal(payload.index.summaries.length, 3);
+});
+
+for (const boundary of ['prune_journal', 'index', 'work_remove', 'prune_remove']) {
+  test(`tombstone pruning recovers cleanly after crash at ${boundary}`, t => {
+    const h = fixture(t);
+    const original = h.terminal('1');
+    h.age(RETENTION_MS);
+    h.store.compactTerminalDetail({ canCompact: () => true });
+    h.age(RETENTION_MS + PRUNE_RETENTION_MS);
+    const write = h.io.writeJsonAtomic;
+    const remove = h.io.remove;
+    let failed = false;
+    h.store.io = {
+      ...h.io,
+      writeJsonAtomic(file, value) {
+        write(file, value);
+        const hit = (boundary === 'prune_journal' && file.endsWith(PRUNE_JOURNAL_FILE))
+          || (boundary === 'index' && file === h.store.indexPath);
+        if (hit && !failed) { failed = true; throw new Error('injected prune interruption'); }
+      },
+      remove(file) {
+        const hit = (boundary === 'work_remove' && file.endsWith(`${original.work_id}.json`))
+          || (boundary === 'prune_remove' && file.endsWith(PRUNE_JOURNAL_FILE));
+        if (hit && !failed) { failed = true; throw new Error('injected prune remove failure'); }
+        remove(file);
+      },
+    };
+    if (boundary === 'prune_remove') {
+      assert.equal(h.store.pruneTerminalTombstones({ canPrune: () => true }).pruned, 1);
+      assert.equal(h.store.getStatus().read_only, false);
+    } else {
+      assert.throws(() => h.store.pruneTerminalTombstones({ canPrune: () => true }), { code: 'prune_failed' });
+      assert.equal(h.store.getStatus().read_only, false);
+      assert.equal(h.store.get(original.work_id), null);
+    }
+    const restarted = new RuntimeStore(h.store.root);
+    assert.equal(restarted.getStatus().read_only, false);
+    assert.equal(restarted.get(original.work_id), null);
+    assert.equal(fs.existsSync(path.join(h.store.root, PRUNE_JOURNAL_FILE)), false);
+    assert.equal(fs.existsSync(path.join(h.store.workDirectory, `${original.work_id}.json`)), false);
+  });
+}
+
+test('production retention prunes an aged tombstoned root tree and retires its lineage and budget records', t => {
+  const h = fixture(t);
+  const adapter = createAdapterHarness(t);
+  const rootRunId = 'root_run_aged';
+  const fingerprint = 'a'.repeat(64);
+  const rootInput = {
+    schema_version: 1,
+    kind: 'root_chat',
+    route: { configuration_revision: 'config:1', provider_id: 'ollama' },
+    root_run: {
+      schema_version: 1,
+      root_run_id: rootRunId,
+      authority_fingerprint: fingerprint,
+      allowed_provider_ids: ['ollama'],
+      limits: { inference_requests: 4, input_tokens: 400, output_tokens: 200 },
+    },
+    request: { sessionId: adapter.sessionId, prompt: 'root prompt' },
+  };
+  let rootWork = h.store.submit({
+    idempotencyKey: 'send_root', workId: 'work_root', turnId: 'turn_root',
+    projectId: AUTHORITY.project_id, sessionId: adapter.sessionId, purpose: 'chat',
+    authority: AUTHORITY, input: rootInput,
+  }).record;
+  rootWork = h.store.transition(rootWork.work_id, { expectedRevision: rootWork.revision, to: 'running', reason: 'admitted', attempt }).record;
+  rootWork = h.store.transition(rootWork.work_id, { expectedRevision: rootWork.revision, to: 'completed', expectedAttempt: attempt, reason: 'producer_settled' }).record;
+  // Compact the root at 30 days after START (2026-08-31), so by wall-clock time it is >60 days past compacted_at!
+  h.age(RETENTION_MS);
+  assert.equal(h.store.compactTerminalDetail({ canCompact: () => true }).compacted, 1);
+  adapter.service.sessionStore.appendMessage(adapter.sessionId, { id: 'ans_r', role: 'assistant', content: 'done', turn_id: rootWork.turn_id });
+  adapter.service.sessionStore.flushSession(adapter.sessionId);
+  adapter.service.options = { userDataPath: h.root };
+  adapter.service.featureFlags.session_runtime = true;
+  adapter.service.turnEventJournal = { list: () => [] };
+  ensureSessionTurnActorRegistry(adapter.service);
+  const { RootRunBudgetStore } = require('../../services/session-runtime/budgets');
+  const { RuntimeLineageStore } = require('../../services/session-runtime/lineage-store');
+  const budgets = new RootRunBudgetStore(path.join(h.root, 'session-runtime-budgets'));
+  budgets.create({ rootRunId, authorityFingerprint: fingerprint, allowedProviderIds: ['ollama'],
+    limits: { inference_requests: 4, input_tokens: 400, output_tokens: 200 } });
+  const lineage = new RuntimeLineageStore(path.join(h.root, 'session-runtime-lineage'));
+  lineage.create({ rootRunId, rootWorkId: rootWork.work_id, rootSessionId: adapter.sessionId,
+    rootTurnId: rootWork.turn_id, projectId: AUTHORITY.project_id, providerId: 'ollama',
+    authorityFingerprint: fingerprint, limits: { descendants: 4, descendant_depth: 2 } });
+  const runtime = initializeSessionRuntimeComposition(adapter.service);
+  // First sweep compacts at current wall-clock time (>90d after 2026-08-01 START!), then prunes tombstones + retires budget & lineage!
+  assert.equal(runtime.store.get(rootWork.work_id), null);
+  assert.equal(runtime.budgetStore.snapshot().root_record_count, 0);
+  assert.equal(runtime.lineageStore.snapshot().root_record_count, 0);
+});
+
+test('production retention does not prune a compacted work that still has a retired checkpoint tombstone', t => {
+  const h = productionFixture(t);
+  const checkpoints = new CheckpointStore(path.join(h.root, 'session-runtime-checkpoints'), {
+    validateCanonical: () => ({ valid: true, bytes: 128 }),
+  });
+  const proposal = continuationFixture(h.work, 'checkpoint_retired_keep', 'user_1');
+  delete proposal._userMessageId;
+  const ref = checkpoints.begin(encodeContinuation(proposal).body, h.work, { canonicalBytes: 128 });
+  checkpoints.commit(ref, h.work);
+  checkpoints.beginRetirement(ref, h.work, new Date(START + RETENTION_MS).toISOString());
+  checkpoints.completeRetirement(ref, h.work, () => true);
+  h.age(RETENTION_MS);
+  assert.equal(h.store.compactTerminalDetail({ canCompact: () => true }).compacted, 1);
+  const runtime = initializeSessionRuntimeComposition(h.service);
+  assert.equal(runtime.checkpointStore.retirementRecords(h.work.work_id).length, 1);
+  assert.equal(runtime.checkpointStore.canDiscardWorkContext(h.work.work_id), true);
+  assert.equal(runtime.checkpointStore.canPruneWorkRecord(h.work.work_id), false);
+  assert.ok(runtime.store.get(h.work.work_id), 'work record with retired checkpoint tombstone is kept');
+  assert.equal(runtime.store.get(h.work.work_id).input.kind, 'terminal_tombstone');
 });

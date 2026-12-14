@@ -14,9 +14,9 @@
 // nodes, which is the failure mode this whole slice exists to prevent.
 //
 // Scope, decided 2026-09-16: W0-4 ships the seam, the attributes and the
-// ledger. It migrates NO call site. The remaining 40 lookups (plus one that
-// reaches its id through a constant) are constructed from at-cap files and
-// from modules that install themselves against the document before any
+// ledger. It migrates NO call site. The remaining lookups (counted per id below)
+// are constructed from at-cap files and from modules that install themselves
+// against the document before any
 // composition can hand them nodes; migrating them is per-feature work that
 // Wave 2 owns, feature by feature. Test 4 is that burn-down ledger: it is an
 // EQUALITY, so a new lookup fails and a migrated one fails until the list
@@ -54,94 +54,43 @@ const LEDGER_SCAN_EXCLUDED = Object.freeze(['renderer/shell/renderer-bootstrap-d
 // ledger tracks it alongside the pane names.
 const LEDGER_EXTRA_NAMES = Object.freeze(['chatView']);
 
-// Wave 2 burn-down ledger: every `getElementById('<pane node>')` still standing
-// in production, in BOTH call forms (`x.getElementById('id')` and the optional
-// call `x?.getElementById?.('id')`), as `relative/path.js|id`, with the Wave 2
-// owner that retires it. EQUALITY, not a subset: adding a lookup fails here,
-// and so does removing one without shrinking this list. Pinned 2026-09-16 at
-// 40 pairs / 23 files (26 plain-form, 14 optional-call-form; the first cut of
-// the pattern knew only the plain form and pinned 26, which review caught).
-// Grouped by owning feature rather than sorted, because the grouping is the
-// point of the ledger; it is sorted at the comparison and pinned unique.
-// 2026-09-26, W3-2: `subagentInspector` became a pane node name (the template
-// carries pane 1's inspector), which surfaced ONE pre-existing lookup the
-// ledger could not see before: the chat path-open roots in
-// renderer-shell-runtime-utils.js (41 pairs, still 23 files). W3-2 migrated the
-// other two (the render pipeline and the monitor controller's fallback).
-// 2026-09-28, Subagent Monitor v2: the monitor moved into the artifact panel's
-// `subagents` rail and stopped measuring its pane, so the controller's
-// `chatView` lookup was deleted, not migrated (40 pairs, 22 files).
-// 2026-10-15, rea row 53 MCP prompts: the prompt chip's document-level
-// `attachmentTray` fallback in renderer-mcp-prompt-slash-commands.js (it tries
-// the pane's `.attachment-tray` first); 44 pairs.
-const REMAINING_LOOKUP_SITES = Object.freeze([
-  // Wave 2 -- composer
-  'renderer/app/renderer-app-shell-bindings.js|stopStreamButton',
-  'renderer/chat/renderer-skill-slash-commands.js|chatInput',
-  'renderer/chat/renderer-mcp-prompt-slash-commands.js|attachmentTray',
-  'renderer/chat/renderer-slash-autocomplete.js|chatInput',
-  'renderer/chat/renderer-stream-handler-terminal.js|composerWrap',
-  // Wave 2 -- chat chrome (timeline utility cluster, transcript bindings,
-  // shell runtime helpers)
-  'renderer/app/renderer-app-navigation-composition.js|artifactSplitViewToggle',
-  // Row 59 checkpoint 1 (2026-10-15): pane 0's utility cluster, handed to the pane surface controllers
-  // for the utility reserve and the session rail (pane 1 passes its own from the pane template).
-  'renderer/app/renderer-app-lifecycle-composition.js|chatTimelineUtilityCluster',
-  'renderer/chat/renderer-approval-focus-restore.js|chatInput',
-  'renderer/chat/renderer-chat-accessibility-wiring.js|chatSelectionOverlayHost',
-  'renderer/shell/renderer-shell-runtime-utils.js|chatTimeline',
-  // W3-2 -- chat path open over the subagent inspector (pane 0's; pane 1's
-  // timeline and inspector are found per event under the document since the
-  // inspector-scope fixes, tests/renderer-pane-inspector-scope.test.js)
-  'renderer/shell/renderer-shell-runtime-utils.js|subagentInspector',
-  // Wave 2 -- chat search (its HOST_ID constant lookup is in INDIRECT_LOOKUP_SITES)
-  'renderer/chat/renderer-chat-search-overlay.js|chatTimeline',
-  // Wave 2 -- codebase citations
-  'renderer/chat/renderer-chat-codebase-cite-utils.js|chatTimeline',
-  // Wave 2 -- plan document
-  'renderer/chat/renderer-plan-document-controller.js|chatTimeline',
-  // Wave 2 -- artifact review panel belongs to a pane
-  'renderer/features/renderer-artifact-file-preview.js|artifactReviewPanel',
-  'renderer/shell/renderer-shell-artifact-bridge.js|artifactReviewPanel',
-  'renderer/shell/renderer-shell-artifact-bridge.js|artifactSplitViewToggle',
-  'renderer/shell/renderer-shell-artifact-rails.js|chatInput',
-  'renderer/shell/renderer-shell-artifact-rails.js|chatTimelineUtilityCluster',
-  // Wave 2 -- IDE dock
-  'renderer/features/renderer-ide-active-file-context.js|composerWrap',
-  'renderer/features/renderer-ide-chat-dock.js|artifactReviewPanel',
-  'renderer/features/renderer-ide-chat-dock.js|chatInput',
-  'renderer/features/renderer-ide-chat-dock.js|chatThreadScroll',
-  'renderer/features/renderer-ide-chat-dock.js|chatThreadStage',
-  'renderer/features/renderer-ide-chat-dock.js|chatTimeline',
-  'renderer/features/renderer-ide-chat-dock.js|chatView',
-  'renderer/features/renderer-ide-chat-dock.js|composerWrap',
-  'renderer/features/renderer-ide-mention-autocomplete.js|chatInput',
-  // Wave 2 -- project notes entry + rail (FG-002 C3; the task rail's shared chrome)
-  'renderer/features/renderer-project-notes-entry.js|artifactReviewPanel',
-  'renderer/features/renderer-project-notes-entry.js|chatTimelineUtilityCluster',
-  'renderer/features/renderer-project-notes-rail.js|artifactReviewPanel',
-  // Wave 2 -- task rail + dashboard (focused-pane consumers)
-  'renderer/features/renderer-dashboard-manager.js|chatInput',
-  'renderer/features/renderer-task-rail.js|artifactReviewPanel',
-  'renderer/features/renderer-task-rail.js|chatInput',
-  'renderer/features/renderer-task-rail.js|chatTimelineUtilityCluster',
-  // Row 190 -- the Chat room and room stacks: the one side panel, Activity and the chat view are app
-  // singletons the right stack moves between rooms, not pane-owned nodes
-  'renderer/chat/renderer-chat-right-stack.js|artifactReviewPanel',
-  'renderer/chat/renderer-chat-right-stack.js|chatContextPanel',
-  'renderer/chat/renderer-chat-right-stack.js|chatView',
-  // Wave 2 -- agent hooks
-  'renderer/shell/renderer-agent-hooks.js|chatInput',
-  'renderer/shell/renderer-agent-hooks.js|chatTimeline',
-  'renderer/shell/renderer-agent-hooks.js|sendButton',
-]);
+// Wave 2 burn-down ledger: how many `getElementById('<pane node>')` lookups are
+// still standing in production per pane node id, in BOTH call forms
+// (`x.getElementById('id')` and the optional call `x?.getElementById?.('id')`).
+// EQUALITY, not a subset: adding a lookup fails here, and so does removing one
+// without shrinking the count. The count is keyed on the id alone, not on the
+// file, so moving a lookup between files (a split or a merge of modules) is not
+// a change this ledger should notice; the Wave 2 owner of each remaining lookup
+// is the feature the id belongs to (composer, chat chrome, chat search, codebase
+// citations, plan document, artifact review panel, IDE dock, project notes, task
+// rail, Chat room right stack, agent hooks).
+// History: pinned 2026-09-16 at 40 per-file pairs; the per-file keying became a
+// per-id occurrence count on 2026-12-11 (row 241 W3: 41 pairs in 25 files were
+// 44 occurrences, because five files hold two lookups of one id).
+const REMAINING_LOOKUP_COUNTS = Object.freeze({
+  artifactReviewPanel: 7,
+  artifactSplitViewToggle: 2,
+  attachmentTray: 1,
+  chatContextPanel: 1,
+  chatInput: 11,
+  chatSelectionOverlayHost: 1,
+  chatThreadScroll: 1,
+  chatThreadStage: 1,
+  chatTimeline: 6,
+  chatTimelineUtilityCluster: 5,
+  chatView: 2,
+  composerWrap: 3,
+  sendButton: 1,
+  stopStreamButton: 1,
+  subagentInspector: 1,
+});
 
 // The lookups the pattern above cannot see: the id is reached through a
 // CONSTANT (`var HOST_ID = 'chatSelectionOverlayHost'; ... getElementById(HOST_ID)`).
 // A second scan resolves the identifier through its string assignment in the
-// same file, and this list is pinned by the same equality. None today (row 156
+// same file, and these counts are pinned by the same equality. None today (row 156
 // moved the chat search host into the pane's session bar, found from its timeline).
-const INDIRECT_LOOKUP_SITES = Object.freeze([]);
+const INDIRECT_LOOKUP_COUNTS = Object.freeze({});
 
 // Built from strings rather than written as /regex/ literals: the vacuous-oracle
 // gate (scripts/checks/check_vacuous_oracle.py) lexes a skeleton that does not
@@ -159,45 +108,50 @@ function indirectLookupPattern() {
   return new RegExp('getElementById(\\?\\.)?\\(\\s*([A-Za-z_$][A-Za-z0-9_$]*)\\s*\\)', 'g');
 }
 
+function sortedCounts(counts) {
+  return Object.fromEntries(Object.entries(counts).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+}
+
 /**
  * The ledger scan, over a { relativePath: source } map so the same code can be
  * pointed at the real tree and at a synthetic one (see the self-proof below).
- * Line numbers are deliberately absent: a lookup moving inside its file is not
- * a change this ledger should notice.
+ * Returns { id: occurrences } with sorted keys. Neither line numbers nor file
+ * paths are part of the answer: a lookup moving inside its file or into another
+ * file is not a change this ledger should notice.
  */
-function collectLookupSites(sourcesByPath) {
+function collectLookupCounts(sourcesByPath) {
   const pattern = lookupPattern();
-  const sites = new Set();
-  for (const [relativePath, source] of Object.entries(sourcesByPath)) {
+  const counts = {};
+  for (const source of Object.values(sourcesByPath)) {
     pattern.lastIndex = 0;
     let match = pattern.exec(String(source));
     while (match !== null) {
-      sites.add(`${relativePath}|${match[2]}`);
+      counts[match[2]] = (counts[match[2]] || 0) + 1;
       match = pattern.exec(String(source));
     }
   }
-  return [...sites].sort();
+  return sortedCounts(counts);
 }
 
 /**
  * The constant-argument scan: `getElementById(IDENT)` where IDENT is assigned
  * a pane node id as a string somewhere in the same file. Same output shape.
  */
-function collectIndirectLookupSites(sourcesByPath) {
+function collectIndirectLookupCounts(sourcesByPath) {
   const names = [...CHAT_PANE_NODE_NAMES, ...LEDGER_EXTRA_NAMES];
-  const sites = new Set();
-  for (const [relativePath, source] of Object.entries(sourcesByPath)) {
+  const counts = {};
+  for (const source of Object.values(sourcesByPath)) {
     const text = String(source);
     const pattern = indirectLookupPattern();
     let match = pattern.exec(text);
     while (match !== null) {
       const identifier = match[2].split('$').join('\\$');
       const assignment = new RegExp(`\\b${identifier}\\s*=\\s*['"]([A-Za-z0-9_]+)['"]`).exec(text);
-      if (assignment && names.includes(assignment[1])) sites.add(`${relativePath}|${assignment[1]}`);
+      if (assignment && names.includes(assignment[1])) counts[assignment[1]] = (counts[assignment[1]] || 0) + 1;
       match = pattern.exec(text);
     }
   }
-  return [...sites].sort();
+  return sortedCounts(counts);
 }
 
 function readProductionSources() {
@@ -205,6 +159,7 @@ function readProductionSources() {
   function walk(absolutePath, relativePath) {
     if (LEDGER_SCAN_EXCLUDED.includes(relativePath)) return;
     if (fs.statSync(absolutePath).isFile()) {
+      // source-text: a getElementById call site is only visible in the source; no runtime registry lists the lookups a module performs.
       if (relativePath.endsWith('.js')) sources[relativePath] = fs.readFileSync(absolutePath, 'utf8');
       return;
     }
@@ -323,38 +278,22 @@ test('a root that was given but cannot be queried resolves nothing, never the do
 });
 
 test('the Wave 2 burn-down ledger of un-migrated getElementById lookups is exact', () => {
-  const actual = collectLookupSites(readProductionSources());
+  const sources = readProductionSources();
+  const actual = collectLookupCounts(sources);
 
   assert.deepEqual(
     actual,
-    [...REMAINING_LOOKUP_SITES].sort(),
-    'this list is an EQUALITY ledger: a NEW pane-node getElementById in production must be added '
-    + 'with its Wave 2 owner, and a lookup Wave 2 migrates to an injected pane root must be REMOVED '
-    + 'from it. It may only shrink.'
-  );
-  assert.equal(
-    new Set(REMAINING_LOOKUP_SITES).size,
-    REMAINING_LOOKUP_SITES.length,
-    'no ledger entry may be listed twice'
-  );
-  assert.equal(
-    REMAINING_LOOKUP_SITES.length,
-    41,
-    'the ledger was pinned at 40 pairs on 2026-09-16 (26 plain-form, 14 optional-call-form); '
-    + 'W3-2 (2026-09-26) added the subagentInspector name and its one un-migrated path-open lookup: 41; '
-    + 'Subagent Monitor v2 (2026-09-28) deleted the monitor controller chatView lookup: 40; transcript views (2026-09-29) retired the bulk toggle lookup in the transcript bindings: 39; FG-002 C3 project notes (2026-10-06) added the entry\'s utility-cluster and review-panel lookups and the rail\'s review-panel lookup, the same shared chrome the task rail resolves: 42; row 59 checkpoint 1 (2026-10-15) added the artifact bridge\'s utility-cluster lookup: 43; rea row 53 MCP prompts (2026-10-15) added the prompt chip\'s attachmentTray fallback: 44; row 63 (2026-10-19) retired the slash menu\'s Commands-button lookup: 43; the merged jump control (2026-11-09) retired the three composerWayfinderHost lookups: 40; row 156 (2026-11-14) retired the two chatView lookups of the search overlay and its wiring: 38; row 190 (2026-11-23) added the Chat room singleton lookups (chatView in the composition; the side panel, Activity and chatView in the right stack): 42; row 204 (2026-12-02) retired the composition\'s chatView lookup (its Session owner line is the side panel\'s one builder now): 41'
-  );
-  assert.equal(
-    new Set(REMAINING_LOOKUP_SITES.map((pair) => pair.split('|')[0])).size,
-    25,
-    'across 24 files (22 + the two project notes modules, 2026-10-06, + the MCP prompt slash commands, 2026-10-15, + the navigation composition split out of the lifecycle composition, 2026-11-03, + the artifact rails split out of the artifact bridge, 2026-11-03, - the three modules that only looked up the retired wayfinder host, 2026-11-09, + the Chat room composition and right stack, row 190, 2026-11-23, - the Chat room composition, row 204, 2026-12-02), each named with the Wave 2 feature that owns its migration'
+    sortedCounts({ ...REMAINING_LOOKUP_COUNTS }),
+    'this ledger is an EQUALITY of counts per pane node id: a NEW pane-node getElementById in production '
+    + 'must be added here with its Wave 2 owner, and a lookup Wave 2 migrates to an injected pane root must be '
+    + 'REMOVED from it. It may only shrink.'
   );
 
   // The constant-argument lookups the pattern cannot see: same equality, same
   // shrink-only rule.
   assert.deepEqual(
-    collectIndirectLookupSites(readProductionSources()),
-    [...INDIRECT_LOOKUP_SITES].sort(),
+    collectIndirectLookupCounts(sources),
+    sortedCounts({ ...INDIRECT_LOOKUP_COUNTS }),
     'a getElementById(CONSTANT) site naming a pane node must be added here with its owner, and removed when migrated'
   );
 });
@@ -362,48 +301,61 @@ test('the Wave 2 burn-down ledger of un-migrated getElementById lookups is exact
 test('the ledger scan itself detects both an added and a removed lookup', () => {
   // Without this, the equality above could be comparing two empty lists.
   const baseline = { 'renderer/chat/fake-a.js': "doc.getElementById('chatTimeline');" };
-  assert.deepEqual(collectLookupSites(baseline), ['renderer/chat/fake-a.js|chatTimeline']);
+  assert.deepEqual(collectLookupCounts(baseline), { chatTimeline: 1 });
 
   const withExtra = {
     ...baseline,
     'renderer/chat/fake-b.js': "document.getElementById( 'chatInput' )",
   };
   assert.deepEqual(
-    collectLookupSites(withExtra),
-    ['renderer/chat/fake-a.js|chatTimeline', 'renderer/chat/fake-b.js|chatInput'],
+    collectLookupCounts(withExtra),
+    { chatInput: 1, chatTimeline: 1 },
     'one site more must change the scan result'
   );
+  assert.deepEqual(
+    collectLookupCounts({ ...baseline, 'renderer/chat/fake-b.js': "doc.getElementById('chatTimeline')" }),
+    { chatTimeline: 2 },
+    'a second lookup of an id, in another file, counts'
+  );
 
-  assert.deepEqual(collectLookupSites({}), [], 'one site fewer must change it too');
+  assert.deepEqual(collectLookupCounts({}), {}, 'one site fewer must change it too');
+
+  // Moving a lookup from one file to another (a module split or merge) is not
+  // a change in what is left to migrate.
+  assert.deepEqual(
+    collectLookupCounts({ 'renderer/chat/fake-m.js': "doc.getElementById('chatTimeline');" }),
+    collectLookupCounts(baseline),
+    'the same lookup in another file yields the same counts'
+  );
 
   // A non-pane id is not a pane lookup, so the ledger cannot be padded by
   // unrelated getElementById calls.
   assert.deepEqual(
-    collectLookupSites({ 'renderer/chat/fake-c.js': "doc.getElementById('settingsView')" }),
-    [],
+    collectLookupCounts({ 'renderer/chat/fake-c.js': "doc.getElementById('settingsView')" }),
+    {},
     'only CHAT_PANE_NODE_NAMES (plus chatView) count as pane lookups'
   );
 
   // The optional-call form counts: it is the dominant idiom in this tree, and
   // a pattern that missed it once pinned 26 sites of 40 and called it exact.
   assert.deepEqual(
-    collectLookupSites({ 'renderer/chat/fake-d.js': "windowRef?.document?.getElementById?.('chatTimeline')" }),
-    ['renderer/chat/fake-d.js|chatTimeline'],
+    collectLookupCounts({ 'renderer/chat/fake-d.js': "windowRef?.document?.getElementById?.('chatTimeline')" }),
+    { chatTimeline: 1 },
     'x?.getElementById?.(\'id\') is a lookup'
   );
 
   // And the constant-argument scan resolves an identifier through its
   // assignment, in either call form, and ignores constants naming non-pane ids.
   assert.deepEqual(
-    collectIndirectLookupSites({
+    collectIndirectLookupCounts({
       'renderer/chat/fake-e.js': "var HOST_ID = 'chatSelectionOverlayHost';\nfunction f(doc) { return doc.getElementById(HOST_ID); }",
       'renderer/chat/fake-f.js': "const TIMELINE_ID = 'chatTimeline';\ndoc?.getElementById?.(TIMELINE_ID);",
       'renderer/chat/fake-g.js': "var HOST_ID = 'settingsView';\ndoc.getElementById(HOST_ID);",
     }),
-    ['renderer/chat/fake-e.js|chatSelectionOverlayHost', 'renderer/chat/fake-f.js|chatTimeline'],
+    { chatSelectionOverlayHost: 1, chatTimeline: 1 },
     'a constant resolving to a pane node id is a lookup; one resolving elsewhere is not'
   );
-  assert.deepEqual(collectIndirectLookupSites({}), [], 'and an empty tree yields an empty ledger');
+  assert.deepEqual(collectIndirectLookupCounts({}), {}, 'and an empty tree yields an empty ledger');
 });
 
 test('createRendererSurfaceDom exposes resolvePane bound to the document it was given', () => {

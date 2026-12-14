@@ -10,7 +10,7 @@ const {
   normalizeLogStatus,
   redactLogReportValue,
   redactLogText,
-} = require('../renderer/shared/log-contract-utils');
+} = require('../shared/log-contract-utils');
 const { redactExactSecrets, redactExactSecretsInValue } = require('./backend/exact-secret-redaction');
 
 function normalizeLevel(value) {

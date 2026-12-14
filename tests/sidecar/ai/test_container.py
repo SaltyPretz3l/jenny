@@ -200,13 +200,8 @@ def test_default_mcp_servers_forward_shell_security_and_git_tracking_flags(
 @pytest.mark.parametrize(
     "flag",
     [
-        "shell_noninteractive_env",
-        "shell_head_tail_output",
-        "edit_match_fallbacks",
         "test_progress",
         "background_live_output",
-        "fetch_main_content",
-        "grep_grouped_output",
     ],
 )
 def test_default_mcp_servers_forward_row60_default_on_flags(tmp_path: Path, flag: str) -> None:
@@ -379,7 +374,7 @@ def test_brain_container_passes_turn_diagnostics_to_harness_builder(
     monkeypatch.setattr(container_mod, "MemoryStore", lambda _path: memory_store)
     monkeypatch.setattr(container_mod, "ContextBuilder", lambda *args, **kwargs: MagicMock())
     monkeypatch.setattr(container_mod, "MCPClient", lambda **kwargs: MagicMock())
-    monkeypatch.setattr(container_mod, "ChatRouter", lambda **kwargs: router)
+    monkeypatch.setattr(container_mod, "AgentKernel", lambda **kwargs: router)
 
     def _build_harness(**kwargs):
         harness_kwargs.update(kwargs)
@@ -445,7 +440,7 @@ def test_brain_container_applies_final_context_length_to_ollama_engine(
     monkeypatch.setattr(container_mod, "MemoryStore", lambda _path: MagicMock())
     monkeypatch.setattr(container_mod, "ContextBuilder", lambda *args, **kwargs: MagicMock())
     monkeypatch.setattr(container_mod, "MCPClient", lambda **kwargs: MagicMock())
-    monkeypatch.setattr(container_mod, "ChatRouter", lambda **kwargs: MagicMock())
+    monkeypatch.setattr(container_mod, "AgentKernel", lambda **kwargs: MagicMock())
     monkeypatch.setattr(
         container_mod,
         "HarnessSnapshotBuilder",
@@ -524,7 +519,7 @@ def test_brain_container_closes_remaining_resources_when_a_resource_close_fails(
     monkeypatch.setattr(container_mod, "MemoryStore", _memory_store)
     monkeypatch.setattr(container_mod, "ContextBuilder", lambda *args, **kwargs: MagicMock())
     monkeypatch.setattr(container_mod, "MCPClient", _mcp_client)
-    monkeypatch.setattr(container_mod, "ChatRouter", lambda **kwargs: MagicMock())
+    monkeypatch.setattr(container_mod, "AgentKernel", lambda **kwargs: MagicMock())
     monkeypatch.setattr(
         container_mod,
         "HarnessSnapshotBuilder",
@@ -615,7 +610,7 @@ def test_failed_reconfigure_closes_candidate_resources_and_preserves_old_stack(
     monkeypatch.setattr(container_mod, "MonitorManager", _monitor_manager)
     monkeypatch.setattr(container_mod, "ContextBuilder", lambda *args, **kwargs: MagicMock())
     monkeypatch.setattr(container_mod, "MCPClient", _mcp_client)
-    monkeypatch.setattr(container_mod, "ChatRouter", lambda **kwargs: MagicMock())
+    monkeypatch.setattr(container_mod, "AgentKernel", lambda **kwargs: MagicMock())
     monkeypatch.setattr(container_mod, "HarnessSnapshotBuilder", _harness_builder)
 
     from sidecar.ai.container import BrainContainer
@@ -688,7 +683,7 @@ def _install_light_container_stubs(monkeypatch, container_mod, tmp_path: Path) -
     monkeypatch.setattr(container_mod, "MemoryStore", lambda _path: MagicMock())
     monkeypatch.setattr(container_mod, "ContextBuilder", lambda *args, **kwargs: MagicMock())
     monkeypatch.setattr(container_mod, "MCPClient", lambda **kwargs: MagicMock())
-    monkeypatch.setattr(container_mod, "ChatRouter", lambda **kwargs: MagicMock())
+    monkeypatch.setattr(container_mod, "AgentKernel", lambda **kwargs: MagicMock())
     monkeypatch.setattr(
         container_mod,
         "HarnessSnapshotBuilder",
@@ -926,3 +921,38 @@ def test_default_mcp_servers_never_let_a_row_replace_the_builtin_server(tmp_path
     assert [server.name for server in servers] == ["jenny_local_tools", "docs"]
     assert servers[0] is not impostor
     assert servers[0].cooperative_cancel is True
+
+
+def test_hosted_policy_forces_defer_engine_probe_false(monkeypatch, tmp_path: Path) -> None:
+    import sidecar.ai.container as container_mod
+    from sidecar.ai.container import BrainContainer
+    from sidecar.ai.engines.factory import EngineSelection
+
+    seen: list[bool] = []
+
+    def _capture_create_engine(cfg, **_kwargs):
+        seen.append(cfg.defer_engine_probe)
+        engine = MagicMock()
+        engine.close = MagicMock()
+        engine.list_models = MagicMock(return_value=[])
+        return EngineSelection(engine=engine, engine_type=cfg.engine_type, model=cfg.model)
+
+    _install_light_container_stubs(monkeypatch, container_mod, tmp_path)
+    monkeypatch.setattr(container_mod, "create_engine", _capture_create_engine)
+    monkeypatch.setattr(container_mod, "_default_mcp_servers", lambda _c, _r: ())
+
+    container = BrainContainer()
+    try:
+        container.configure({"engine_type": "openai-compatible", "model": "", "defer_engine_probe": True})
+        container.configure({
+            "engine_type": "openai-compatible",
+            "model": "",
+            "defer_engine_probe": True,
+            "host_mode": "server",
+            "host_execution_policy_version": 1,
+        })
+    finally:
+        container.close()
+
+    assert seen == [True, False]
+

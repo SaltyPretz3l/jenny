@@ -116,6 +116,8 @@ function createRemoteControlService({
 
   const dropDeviceListener = deviceStore.onChange((event) => {
     if (event?.type === 'revoked') runtime?.revokeDevice(event.device_id);
+    // One origin's session ended (signed out, or paired again there): only that origin's connections are cut.
+    else if (event?.type === 'signed_out' || event?.type === 'replaced') runtime?.dropDeviceOrigin(event.device_id, event.origin);
     else if (event?.type === 'forgot_all') runtime?.dropAllDevices();
     announce();
   });
@@ -161,6 +163,15 @@ function createRemoteControlService({
     } catch {
       return { active: false, reason: '' };
     }
+  }
+
+  // JB-010: an origin that leaves the table has its open connections (streams
+  // included) cut now, not at their next request.
+  function setOrigins(next) {
+    const kept = new Set(next.map((entry) => entry.origin));
+    const gone = origins.filter((entry) => !kept.has(entry.origin)).map((entry) => entry.origin);
+    origins = next;
+    if (gone.length > 0) runtime?.dropOrigins(gone);
   }
 
   function announce() {
@@ -213,7 +224,7 @@ function createRemoteControlService({
     if (!active || !bound) return;
     await probeTailscale(bound.port);
     if (runtime !== active) return;
-    origins = buildOrigins({ config: readConfig(), port: bound.port, lanAddress: bound.lanAddress, tailscale });
+    setOrigins(buildOrigins({ config: readConfig(), port: bound.port, lanAddress: bound.lanAddress, tailscale }));
     announce();
   }
 
@@ -330,7 +341,7 @@ function createRemoteControlService({
     const key = JSON.stringify([config.port, config.allowLan, config.lanInterface]);
     if (runtime && key === runningKey && reason !== 'resume') {
       // Only the origin table can have changed (a custom origin was edited).
-      origins = buildOrigins({ config, port: bound.port, lanAddress: bound.lanAddress, tailscale });
+      setOrigins(buildOrigins({ config, port: bound.port, lanAddress: bound.lanAddress, tailscale }));
       announce();
       return;
     }
@@ -339,7 +350,7 @@ function createRemoteControlService({
       const lanNow = config.allowLan ? pickLanAddress(await listLan(), config.lanInterface) : null;
       if (lanNow === bound.lanAddress) {
         await probeTailscale(bound.port);
-        origins = buildOrigins({ config, port: bound.port, lanAddress: bound.lanAddress, tailscale });
+        setOrigins(buildOrigins({ config, port: bound.port, lanAddress: bound.lanAddress, tailscale }));
         announce();
         return;
       }

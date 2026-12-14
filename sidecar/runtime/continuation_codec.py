@@ -7,12 +7,16 @@ Those proofs remain with the application owners.
 from __future__ import annotations
 
 import hashlib
-import json
 import re
 from dataclasses import dataclass
 from typing import Any, Mapping
 
 from sidecar.ai.routing.tool_quota_state import normalize_quota_state
+from sidecar.ai.utils.canonical_json import (
+    CanonicalJsonError,
+    decode_canonical_json,
+    encode_canonical_json,
+)
 from sidecar.runtime.continuation_codec_fields import (
     _ELIGIBILITY_KEYS,
     _TOOL_ID,
@@ -436,51 +440,36 @@ def _normalize_base(value: Any) -> dict[str, Any]:
 
 def encode_continuation_checkpoint(value: Mapping[str, Any]) -> EncodedContinuation:
     """Validate and encode one canonical continuation body."""
-
     normalized = _normalize(value)
     try:
-        body = json.dumps(
-            normalized,
-            ensure_ascii=False,
-            allow_nan=False,
-            separators=(",", ":"),
-            sort_keys=True,
-        ).encode("utf-8")
-    except (TypeError, ValueError, UnicodeEncodeError) as error:
+        body = encode_canonical_json(normalized, ensure_ascii=False)
+    except CanonicalJsonError as error:
         raise ContinuationCodecError("invalid_continuation_encoding") from error
     if len(body) < MIN_CONTINUATION_BODY_BYTES or len(body) > MAX_CONTINUATION_BODY_BYTES:
         _fail("continuation_body_capacity")
     return EncodedContinuation(body=body, sha256=hashlib.sha256(body).hexdigest())
 
 
-def _reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-    result: dict[str, Any] = {}
-    for key, value in pairs:
-        if key in result:
-            _fail("duplicate_continuation_key")
-        result[key] = value
-    return result
-
-
 def decode_continuation_checkpoint(body: bytes) -> dict[str, Any]:
     """Decode canonical UTF-8 bytes and return a normalized plain mapping."""
-
-    if (
-        not isinstance(body, bytes)
-        or not MIN_CONTINUATION_BODY_BYTES <= len(body) <= MAX_CONTINUATION_BODY_BYTES
-    ):
-        _fail("continuation_body_capacity")
     try:
-        text = body.decode("utf-8", errors="strict")
-        value = json.loads(
-            text,
-            object_pairs_hook=_reject_duplicate_keys,
-            parse_constant=lambda _value: _fail("invalid_continuation_number"),
+        # The normalized re-encode below is the canonical check (same failure code).
+        value = decode_canonical_json(
+            body,
+            min_bytes=MIN_CONTINUATION_BODY_BYTES,
+            max_bytes=MAX_CONTINUATION_BODY_BYTES,
+            ensure_ascii=False,
+            require_canonical=False,
         )
-    except ContinuationCodecError:
-        raise
-    except (UnicodeDecodeError, json.JSONDecodeError) as error:
-        raise ContinuationCodecError("invalid_continuation_json") from error
+    except CanonicalJsonError as error:
+        error_map = {
+            "invalid_bytes": "continuation_body_capacity",
+            "duplicate_key": "duplicate_continuation_key",
+            "invalid_number": "invalid_continuation_number",
+            "noncanonical": "noncanonical_continuation_body",
+        }
+        code = error_map.get(error.code, "invalid_continuation_json")
+        raise ContinuationCodecError(code) from error
     normalized = _normalize(value)
     canonical = encode_continuation_checkpoint(normalized).body
     if canonical != body:

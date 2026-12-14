@@ -1,10 +1,13 @@
 'use strict';
 
 // "Add GGUF model…" ▸ Move and add (row 107): moves a picked model, with the
-// shards, projector and drafters that belong to it, into <root>/<family>/ so
-// it stops living in Downloads. Main owns every path: the source must be a
-// file main's own picker returned, and the destination a GGUF folder, Jenny's
-// models folder or a folder main's picker returned. Nothing is overwritten.
+// shards, projector and drafters that belong to it, into <models folder>/<family>/
+// so it stops living in Downloads. Main owns every path: the source must be a
+// file main's own picker returned, and the destination Jenny's models folder
+// (the one downloads use: `userDataPath` is the storage root main passes, row 216)
+// or a folder main's picker returned. GGUF library folders are scanned, never
+// imported into (owner, 2026-12-12), and an unusable models folder refuses the
+// import rather than falling back to one. Nothing is overwritten.
 // On one volume the files are linked into place and unlinked from the source;
 // across volumes each is copied to "<name>.jenny-partial", fsynced and size-checked,
 // and the originals are removed only after every copy is in place.
@@ -106,7 +109,6 @@ function createGgufImportService({
       .map((root) => String(root || '').trim())
       .filter((root) => isLocalAbsolutePath(root, { platform }));
   };
-  const homeRoot = () => libraryRoots()[0] || homeModels();
   const scannedRoots = () => [homeModels(), path.join(repoRoot, '.jenny', 'models'), ...libraryRoots()]
     .filter(Boolean);
   const real = (value) => {
@@ -215,7 +217,7 @@ function createGgufImportService({
     if (scannedRoots().some((root) => isWithinOrSame(sourceDir, real(root), platform))) {
       return { ...base, inside: true, sizeBytes, fit };
     }
-    const destRoot = homeRoot();
+    const destRoot = homeModels();
     return {
       ...base,
       inside: false,
@@ -226,16 +228,18 @@ function createGgufImportService({
       sourceDirName: path.basename(sourceDir),
       destRoot,
       destDir: destRoot ? path.join(destRoot, safeFolderName(file)) : '',
-      ...spaceFor(sourceDir, destRoot),
+      ...spaceFor(sourceDir, isLocalAbsolutePath(destRoot, { platform }) ? destRoot : ''),
     };
   }
 
   const allowedDestRoot = (root) => {
     if (!isLocalAbsolutePath(root, { platform })) return false;
     const key = pathKey(root, platform);
-    return [homeModels(), ...libraryRoots()].some((known) => known && pathKey(known, platform) === key)
-      || folderPicks.has(root);
+    const home = homeModels();
+    return Boolean(home && pathKey(home, platform) === key) || folderPicks.has(root);
   };
+  // The models folder is not usable as a destination: the refusal names it.
+  const modelsFolderUnavailable = () => ({ ok: false, reason: 'destination_missing', folder: homeModels() });
 
   // Links into place without ever replacing a file (services/gguf-place.js).
   const placeFile = createPlaceFile({
@@ -339,6 +343,8 @@ function createGgufImportService({
     if (!planned.ok) return planned;
     if (planned.inside) return { ok: false, reason: 'inside' };
     const destRoot = String(payload?.destRoot || planned.destRoot || '').trim();
+    const toModelsFolder = !destRoot || pathKey(destRoot, platform) === pathKey(homeModels(), platform);
+    if (toModelsFolder && !isLocalAbsolutePath(homeModels(), { platform })) return modelsFolderUnavailable();
     if (!destRoot || !allowedDestRoot(destRoot)) return { ok: false, reason: 'destination_not_allowed' };
     const sourceDir = real(path.dirname(String(payload.path)));
     const files = [planned.file, ...planned.companions];
@@ -350,10 +356,16 @@ function createGgufImportService({
     active = state;
     let createdDir = '';
     try {
-      // Only Jenny's own models folder is created; a GGUF folder must exist.
-      if (pathKey(destRoot, platform) === pathKey(homeModels(), platform)) fsImpl.mkdirSync(destRoot, { recursive: true });
+      // Only Jenny's own models folder is created; a picked folder must exist.
+      if (toModelsFolder) {
+        try {
+          fsImpl.mkdirSync(destRoot, { recursive: true });
+        } catch (_error) {
+          return modelsFolderUnavailable();
+        }
+      }
       const realRoot = real(destRoot);
-      if (!fsImpl.statSync(realRoot).isDirectory()) return { ok: false, reason: 'destination_missing' };
+      if (!fsImpl.statSync(realRoot).isDirectory()) return toModelsFolder ? modelsFolderUnavailable() : { ok: false, reason: 'destination_missing' };
       const destDir = path.join(realRoot, safeFolderName(planned.file));
       if (path.dirname(destDir) !== realRoot) return { ok: false, reason: 'destination_not_allowed' };
       try {

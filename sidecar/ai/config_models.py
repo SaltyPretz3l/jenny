@@ -7,8 +7,13 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from sidecar.ai.config_models_tool_policy import (  # noqa: F401 - re-exported: callers import them from here
+    ToolPolicyRule,
+    ToolPolicyRuleMatch,
+    ToolPolicySnapshot,
+)
 from sidecar.ai.engines.provider_descriptor_v6 import ProviderDescriptorError, validate_model_id
-from sidecar.ai.local_subagent_endpoint import LocalSubagentEngine
+from sidecar.ai.local_subagent_endpoint import LOCAL_SUBAGENT_ALIAS, LocalSubagentEngine
 from sidecar.ai.personality import DEFAULT_ASSISTANT_NAME, DEFAULT_PERSONALITY_BASE_PROMPT
 from sidecar.ai.tools.tool_search import DEFAULT_AUTO_TOOL_SEARCH_PERCENTAGE
 
@@ -65,6 +70,9 @@ def normalize_subagent_routing(value: Any) -> dict[str, dict[str, Any]]:
         prefix = r"(?:codex-cli/)?" if provider == "codex-cli" else ""
         pattern = re.compile(prefix + r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z")
         valid_id = _valid_api_provider_model if provider == "api-provider" else pattern.fullmatch
+        # Row 179 P5: the local helper's alias may be the default or an allowed entry.
+        def valid_target(item: Any, valid_id: Any = valid_id) -> bool:
+            return item == LOCAL_SUBAGENT_ALIAS or bool(valid_id(item))
         row = value.get(provider)
         if not isinstance(row, dict):
             continue
@@ -77,11 +85,11 @@ def normalize_subagent_routing(value: Any) -> dict[str, dict[str, Any]]:
             set(row) - {
                 "defaultModel", "defaultEffort", "preferredModels", "allowedModels", "maxEffort"
             }
-            or not isinstance(model, str) or (model and not valid_id(model))
+            or not isinstance(model, str) or (model and not valid_target(model))
             or not isinstance(effort, str) or effort not in efforts
             or not isinstance(maximum, str) or maximum not in efforts - {"default"}
             or not isinstance(allowed, list) or len(allowed) > MAX_SUBAGENT_PREFERRED_MODELS
-            or any(not isinstance(item, str) or not valid_id(item) for item in allowed)
+            or any(not isinstance(item, str) or not valid_target(item) for item in allowed)
             or not isinstance(preferred, list) or len(preferred) > MAX_SUBAGENT_PREFERRED_MODELS
             or any(not isinstance(item, str) or not valid_id(item) for item in preferred)
         ):
@@ -195,64 +203,6 @@ class FallbackModelConfig:
 
 
 @dataclass(frozen=True)
-class ToolPolicyRuleMatch:
-    """Match conditions for a tool-policy rule.
-
-    Mirrors the Electron-side ``services/tools/tool-policy-evaluator.js``
-    rule shape. Fields are ``None`` when the matcher is not constrained on
-    that dimension.
-    """
-
-    tool_id: str | None = None
-    action: str | None = None
-    tool_family: str | None = None
-    source_kind: str | None = None
-    mode: tuple[str, ...] = ()
-    path_prefix: str | None = None
-    mcp_server: str | None = None
-    # Row 103: a run_command rule for one program + subcommand (any arguments)
-    # or one exact command; see sidecar/ai/tools/command_prefix.py.
-    command_prefix: str | None = None
-    command_exact: str | None = None
-
-
-@dataclass(frozen=True)
-class ToolPolicyRule:
-    """One ordered entry in the policy rule list."""
-
-    id: str
-    decision: str  # 'auto' | 'ask' | 'deny'
-    reason: str
-    match: ToolPolicyRuleMatch
-
-
-@dataclass(frozen=True)
-class ToolPolicySnapshot:
-    """Immutable per-run snapshot of the Electron-owned tool policy.
-
-    Threaded through ``buildManagedSidecarConfig`` on init/refresh so retries,
-    subagents, and automations all see the same policy that was in force when
-    the parent ``chat.send`` started. The Electron-side
-    ``ToolPermissionStore.getSnapshot()`` produces the JSON payload that
-    ``RuntimeConfig.tool_policy_snapshot`` is built from.
-    """
-
-    version: int = 1
-    legacy_policies: tuple[tuple[str, str], ...] = ()
-    rules: tuple[ToolPolicyRule, ...] = ()
-
-    @classmethod
-    def empty(cls) -> "ToolPolicySnapshot":
-        return cls()
-
-    def legacy_decision_for(self, tool_name: str) -> str | None:
-        for name, decision in self.legacy_policies:
-            if name == tool_name:
-                return decision
-        return None
-
-
-@dataclass(frozen=True)
 class SemanticCatalogConfig:
     """Validated ``semantic_catalog`` block (row 41); ``None`` on RuntimeConfig when off."""
 
@@ -297,6 +247,9 @@ class RuntimeConfig:
     ollama_request_timeout_seconds: int = 300
     # Owner opt-out of the no-silent-pull rule: load_model may download a missing model.
     ollama_allow_auto_pull: bool = False
+    # Row 233 (desktop-only): construct an unloaded local engine without probing its port yet
+    # while Electron starts the managed server in parallel. Hosted policy always forces False.
+    defer_engine_probe: bool = False
     # Replay engine (deterministic scripted streams for agentic GUI testing).
     replay_script_path: str | None = None
     replay_delay_ms: float | None = None
@@ -451,6 +404,10 @@ class RuntimeConfig:
     tools_python_runtime_root: str | None = None
     tools_python_runtime_bundled_python: str | None = None
     tools_python_runtime_wheelhouse_dir: str | None = None
+    tools_dataset_enabled: bool = True
+    tools_dataset_timeout_seconds: int = 120
+    tools_dataset_max_memory_mb: int = 2048
+    tools_dataset_max_spill_gb: int = 8
     tools_git_timeout_seconds: float = 20.0
     tool_search_mode: str = "standard"
     tool_search_auto_threshold_pct: int = DEFAULT_AUTO_TOOL_SEARCH_PERCENTAGE
@@ -583,14 +540,15 @@ def resolve_auto_compact_ratio(config: Any, *, model_id: str | None) -> float:
 def resolve_auto_compact_tokens(config: Any, *, model_id: str | None) -> int | None:
     """The compaction point in whole-prompt tokens, or None for the ratio alone.
 
-    Precedence: a per-model entry in ``token_budget_auto_compact_tokens_by_model`` (range-
-    checked by the config parser) > 200,000 on the ``api-provider`` engine (row 166 D3) > None.
+    Precedence: per-model entry in ``token_budget_auto_compact_tokens_by_model`` > None for a
+    user-pinned window on ``api-provider`` (ratio applies) > 200,000 there (row 166 D3) > None.
     """
-    model = str(model_id or "").strip()
     by_model = getattr(config, "token_budget_auto_compact_tokens_by_model", None)
-    entry = by_model.get(model) if model and isinstance(by_model, dict) else None
+    entry = by_model.get(str(model_id or "").strip()) if isinstance(by_model, dict) else None
     if isinstance(entry, int) and not isinstance(entry, bool) and entry > 0:
         return entry
     if str(getattr(config, "engine_type", "") or "").strip() == "api-provider":
-        return API_PROVIDER_DEFAULT_COMPACT_TOKENS
+        limits = getattr(config, "api_provider_model_limits", None) or {}
+        pinned = (limits.get("sources") or {}).get("context_length") == "pin"
+        return None if pinned else API_PROVIDER_DEFAULT_COMPACT_TOKENS
     return None

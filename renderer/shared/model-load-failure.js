@@ -146,14 +146,61 @@
     return stop({ projectId: failure.liveRun.projectId, mode: 'ask' });
   }
 
+  const CLOUD_ENGINES = new Set(['chatgpt', 'codex-cli', 'api-provider']);
+
+  // Canonical renderer mirror of services/backend/backend-observed-status.js (row 233).
+  function resolveBackendRuntimePhase(status) {
+    const explicit = String(status?.runtime_phase || '').trim().toLowerCase();
+    if (explicit) return explicit;
+    const legacy = String(status?.phase || '').trim().toLowerCase();
+    if (legacy === 'ready' || legacy === 'model_unavailable') return 'ready';
+    if (legacy === 'sidecar_spawned' || legacy === 'model_loading' || legacy === 'model_acquiring') {
+      return 'starting';
+    }
+    return legacy || 'stopped';
+  }
+
+  function isBackendRuntimeReady(status) {
+    return resolveBackendRuntimePhase(status) === 'ready';
+  }
+
+  // Q1 & Q4 (row 233): while runtime is ready and a local model is loading,
+  // only Cloud or Team model picks dispatch immediately; local sends keep the
+  // Row 62 editable outbox until the load settles.
+  function isCloudOrTeamModelId(modelId, modelList) {
+    const id = String(modelId || '').trim();
+    if (!id) return false;
+    if (/^team\//i.test(id) || /^api-provider\/[a-z][a-z0-9-]{1,31}\//i.test(id)
+      || /^codex-cli\//i.test(id) || id.toLowerCase() === 'gpt-6-astra'
+      || /^gpt-5([.:-]|$)/i.test(id)) return true;
+    const entries = Array.isArray(modelList?.data) ? modelList.data : [];
+    const entry = entries.find((row) => row && String(row.id || '').trim() === id);
+    if (!entry) return false;
+    const engine = String(entry.engine_type || '').trim().toLowerCase();
+    return CLOUD_ENGINES.has(engine) || entry.team_model === true;
+  }
+
+  function isImmediateSendAllowedWhileModelLoads(state, sessionId) {
+    if (!isBackendRuntimeReady(state?.backend)) return false;
+    const phase = String(state?.backend?.phase || '').trim().toLowerCase();
+    if (phase !== 'model_loading' && phase !== 'model_acquiring') return false;
+    const sid = String(sessionId || state?.currentSessionId || '').trim();
+    const session = (Array.isArray(state?.sessions) ? state.sessions : []).find((s) => s && s.id === sid);
+    return isCloudOrTeamModelId(session?.preferred_model, state?.modelList);
+  }
+
   return {
     CAUSES,
     causePhrase,
     causeSentence,
     engineLabel,
     failureDetails,
+    isBackendRuntimeReady,
+    isCloudOrTeamModelId,
+    isImmediateSendAllowedWhileModelLoads,
     readModelLoadFailure,
     recoveryActions,
+    resolveBackendRuntimePhase,
     retryContext,
     stopLiveRun,
   };

@@ -61,7 +61,7 @@ test('addFolder persists a root and a new instance reflects it', () => {
   assert.equal(snapshot.enabled, true);
 });
 
-test('getAllRootPaths lists every registered root and is empty when the layer is off', () => {
+test('getAllRootPaths lists every registered root', () => {
   const { userDataPath, rootsHome } = makeTempDirs('jenny-knowledge-allroots');
   const first = path.join(rootsHome, 'notes');
   const second = path.join(rootsHome, 'papers');
@@ -75,7 +75,6 @@ test('getAllRootPaths lists every registered root and is empty when the layer is
     service.getAllRootPaths().map((root) => fs.realpathSync(root)).sort(),
     [fs.realpathSync(first), fs.realpathSync(second)].sort()
   );
-  assert.deepEqual(makeService(userDataPath, { enabled: false }).getAllRootPaths(), []);
 });
 
 test('addFolder rejects a sensitive path with a structured reason', () => {
@@ -291,28 +290,6 @@ test('getSidecarConfig: flag on with no roots is false and empty', () => {
   const config = service.getSidecarConfig();
   assert.equal(config.tools_knowledge_enabled, false);
   assert.deepEqual(config.knowledge_roots, []);
-});
-
-test('flag off: the service is inert and never writes knowledge.json', () => {
-  const { userDataPath, rootsHome } = makeTempDirs('jenny-knowledge-off');
-  const folder = path.join(rootsHome, 'docs');
-  fs.mkdirSync(folder, { recursive: true });
-  const service = makeService(userDataPath, { enabled: false });
-
-  const add = service.addFolder({ path: folder });
-  assert.equal(add.ok, false);
-  assert.equal(add.reason, 'feature_disabled');
-  assert.equal(service.removeFolder({ id: 'kbroot_x' }).reason, 'feature_disabled');
-
-  const snapshot = service.getStateSnapshot();
-  assert.deepEqual(snapshot.roots, []);
-  assert.equal(snapshot.enabled, false);
-
-  const config = service.getSidecarConfig();
-  assert.equal(config.tools_knowledge_enabled, false);
-  assert.deepEqual(config.knowledge_roots, []);
-
-  assert.equal(fs.existsSync(knowledgePath(userDataPath)), false, 'flag-off must never create knowledge.json');
 });
 
 test("emits 'changed' with a snapshot and reason after add/remove", () => {

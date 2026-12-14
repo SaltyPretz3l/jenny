@@ -87,3 +87,54 @@ def test_refuse_reserved_internal_path_normalizes_leading_dot_prefixes(path: str
 @pytest.mark.parametrize("path", [".jennyfoo/x", "src/.jenny-ish"])
 def test_refuse_reserved_internal_path_allows_similar_paths(path: str) -> None:
     refuse_reserved_internal_path(path, action="write")
+
+
+# Invariants for the planned `.jenny/scratch/` exception
+# (docs/plans/DOT_JENNY_SCRATCH_2026-12-10.md): these stay reserved before and
+# after it lands. Only paths strictly inside `.jenny/scratch/` may open up.
+@pytest.mark.parametrize(
+    "path",
+    [
+        ".jenny/scratch",  # the folder itself, never only its children
+        ".jenny/scratch/",
+        ".jenny/scratchy/x",  # a sibling that merely starts with the name
+        ".jenny/scratch-old/x",
+        ".jenny/scratch/../backups/x",  # climbing out of scratch
+        ".jenny/scratch/./../trash/x",
+        ".jenny/scratch:stream",  # a Win32 stream on the folder name
+        ".jenny/backups/x",
+        ".jenny/trash/x",
+        ".jenny/tool-results/x",
+        ".jenny/.gitignore",
+        ".JENNY/BACKUPS/x",
+    ],
+)
+def test_reserved_stores_stay_reserved_around_the_scratch_exception(path: str) -> None:
+    with pytest.raises(ToolExecutionFailure):
+        refuse_reserved_internal_path(path, action="write")
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        ".jenny/scratch/a.txt",
+        ".JENNY/Scratch/a.txt",
+        ".jenny/scratch/sub/b.txt",
+        "./.jenny/scratch/a",
+    ],
+)
+def test_refuse_reserved_internal_path_allows_scratch_children(path: str) -> None:
+    refuse_reserved_internal_path(path, action="write")
+
+
+def test_write_file_in_scratch_creates_jenny_gitignore(tmp_path: Path) -> None:
+    result = write_file_tool(
+        {"path": ".jenny/scratch/note.txt", "content": "temp\n"},
+        _guard(tmp_path),
+    )
+
+    assert result.success is True
+    assert (tmp_path / ".jenny" / "scratch" / "note.txt").read_text(encoding="utf-8") == "temp\n"
+    gitignore = tmp_path / ".jenny" / ".gitignore"
+    assert gitignore.is_file()
+    assert "*" in gitignore.read_text(encoding="utf-8")

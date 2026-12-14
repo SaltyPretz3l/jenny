@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import base64
+import binascii
 import hashlib
 import json
 import re
@@ -22,6 +24,9 @@ DEFAULT_WHEELHOUSE_MANIFEST = (
     ROOT / "vendor" / "python-runtime-wheels" / "wheelhouse-manifest.json"
 )
 DEFAULT_OUTPUT_PATH = ROOT / "dist" / "sidecar-sbom.json"
+HOSTED_PYTHON_LOCK = ROOT / "server" / "requirements-lock.txt"
+HOSTED_NODE_LOCK = ROOT / "package-lock.json"
+DEFAULT_HOSTED_OUTPUT_PATH = ROOT / "dist" / "hosted-sbom.json"
 _PINNED_REQUIREMENT_RE = re.compile(
     r"^(?P<name>[A-Za-z0-9_.-]+)==(?P<version>[A-Za-z0-9_.!+*-]+)"
     r"(?:\s*;\s*(?P<marker>[^\\]+?))?\s*(?:\\)?$"
@@ -226,6 +231,93 @@ def build_sbom(
     }
 
 
+def _npm_integrity_hashes(integrity: object) -> list[dict[str, str]]:
+    algorithm, _, encoded = str(integrity or "").partition("-")
+    if algorithm not in {"sha256", "sha384", "sha512"}:
+        return []
+    try:
+        content = base64.b64decode(encoded, validate=True).hex()
+    except (binascii.Error, ValueError):
+        return []
+    return [{"alg": f"SHA-{algorithm[3:]}", "content": content}]
+
+
+def parse_npm_lock_components(lock_path: Path) -> list[dict[str, object]]:
+    """Runtime packages of an npm lockfile (v2/v3): the hosted image prunes dev dependencies."""
+    payload = _read_json_object(lock_path)
+    packages = payload.get("packages")
+    components: list[dict[str, object]] = []
+    if not isinstance(packages, dict):
+        return components
+    for key, entry in packages.items():
+        if not key or not isinstance(entry, dict) or entry.get("link") or entry.get("dev"):
+            continue
+        name = str(entry.get("name") or key.rsplit("node_modules/", 1)[-1])
+        version = str(entry.get("version", "")).strip()
+        if not name or not version:
+            continue
+        component: dict[str, object] = {
+            "type": "library",
+            "name": name,
+            "version": version,
+            "purl": f"pkg:npm/{name.replace('@', '%40', 1)}@{version}",
+            "properties": _dependency_scope_property("hosted-node-runtime"),
+        }
+        hashes = _npm_integrity_hashes(entry.get("integrity"))
+        if hashes:
+            component["hashes"] = hashes
+        components.append(component)
+    return sorted(components, key=lambda item: (str(item["name"]).lower(), str(item["version"])))
+
+
+def build_hosted_sbom(
+    *,
+    python_lock: Path = HOSTED_PYTHON_LOCK,
+    node_lock: Path = HOSTED_NODE_LOCK,
+    package_version: str | None = None,
+) -> dict[str, object]:
+    """CycloneDX document for the inputs of the hosted image: its two lock files, nothing else."""
+    components = [
+        *parse_locked_components(python_lock, scope="hosted-python-runtime"),
+        *parse_npm_lock_components(node_lock),
+    ]
+    version_source = package_version if package_version is not None else read_package_version()
+    return {
+        "bomFormat": "CycloneDX",
+        "specVersion": "1.5",
+        "serialNumber": f"urn:uuid:{uuid.uuid4()}",
+        "version": 1,
+        "metadata": {
+            "timestamp": datetime.now(UTC).isoformat(),
+            "component": {
+                "type": "application",
+                "name": "jenny-hosted-image-inputs",
+                "version": str(version_source).strip(),
+            },
+            "properties": _provenance_properties(
+                [(python_lock, "hosted-python-runtime"), (node_lock, "hosted-node-runtime")],
+                runtime_bundle_contract=None,
+            ),
+        },
+        "components": components,
+    }
+
+
+def emit_hosted_sbom(
+    *,
+    output_path: Path = DEFAULT_HOSTED_OUTPUT_PATH,
+    python_lock: Path = HOSTED_PYTHON_LOCK,
+    node_lock: Path = HOSTED_NODE_LOCK,
+    package_version: str | None = None,
+) -> Path:
+    sbom = build_hosted_sbom(
+        python_lock=python_lock, node_lock=node_lock, package_version=package_version
+    )
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.write_text(json.dumps(sbom, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    return output_path
+
+
 def emit_sbom(
     *,
     lock_path: Path = DEFAULT_REQUIREMENTS_LOCK,
@@ -241,14 +333,28 @@ def emit_sbom(
 def build_argument_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--lock", default=str(DEFAULT_REQUIREMENTS_LOCK))
-    parser.add_argument("--output", default=str(DEFAULT_OUTPUT_PATH))
+    parser.add_argument("--output", default=None)
+    parser.add_argument(
+        "--hosted-inputs",
+        action="store_true",
+        help="emit the SBOM of the hosted image inputs (its Python and Node lock files)",
+    )
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_argument_parser().parse_args(argv)
+    if args.hosted_inputs:
+        hosted_path = emit_hosted_sbom(
+            output_path=Path(args.output) if args.output else DEFAULT_HOSTED_OUTPUT_PATH
+        )
+        print(f"PASS: hosted image inputs SBOM emitted: {hosted_path}")
+        return 0
     lock_path = Path(args.lock)
-    output_path = emit_sbom(lock_path=lock_path, output_path=Path(args.output))
+    output_path = emit_sbom(
+        lock_path=lock_path,
+        output_path=Path(args.output) if args.output else DEFAULT_OUTPUT_PATH,
+    )
     if not lock_path.is_file():
         print(
             f"NOTE: requirements lock not found ({lock_path}); "

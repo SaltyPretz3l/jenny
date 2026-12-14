@@ -26,7 +26,7 @@ function loadRecipes({ recipesPath = path.join(__dirname, '..', 'config', 'comfy
   return { version, recipes };
 }
 
-const isObject = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+const { isRecord: isObject } = require('./value-utils');
 const nonEmptyStrings = (value) => Array.isArray(value) && value.length > 0 && value.every((entry) => typeof entry === 'string' && entry !== '');
 const positiveInteger = (value) => Number.isSafeInteger(value) && value > 0;
 

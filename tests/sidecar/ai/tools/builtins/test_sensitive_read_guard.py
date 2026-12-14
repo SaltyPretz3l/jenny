@@ -1,0 +1,435 @@
+"""Row 214 S3: read_file, grep_search, glob_files and the other content readers keep a
+project's credential files away from the model, with a reason, behind a default-on switch.
+
+# new-test-file: one guard that spans seven tools; no existing test file owns that surface.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from sidecar.ai.error_codes import CMP_TOOL_POLICY_DENIED
+from sidecar.ai.tools.builtins import settings as tool_settings
+from sidecar.ai.tools.builtins.dataset import tool as dataset_tool
+from sidecar.ai.tools.builtins.filesystem import read_file_tool
+from sidecar.ai.tools.builtins.glob_files import glob_files_tool
+from sidecar.ai.tools.builtins.grep_search import grep_search_tool
+from sidecar.ai.tools.builtins.rich_files.base import RichSourceValidator
+from sidecar.ai.tools.builtins.skills import (
+    _reset_skill_tool_state,
+    configure_skill_tool,
+    load_skill_tool,
+)
+from sidecar.ai.tools.contracts import ToolExecutionFailure
+from sidecar.ai.tools.workspace import WorkspaceGuard
+from tests.sidecar._platform_skips import make_dir_link, requires_file_symlinks
+
+SECRET = "hunter2-marker"
+ORDINARY = "ordinary-marker"
+# Matches SECRET without containing it, so a result that echoes the pattern is not a leak.
+SECRET_PATTERN = "hunter2-mar[k]er"
+SENSITIVE_FILES = (
+    ".env",
+    "config/.env.local",
+    "keys/id_rsa",
+    "certs/server.pem",
+    ".aws/credentials",
+    ".ssh/config",
+)
+
+
+@pytest.fixture
+def flags():  # type: ignore[no-untyped-def]
+    saved = dict(tool_settings._FEATURE_FLAGS)
+
+    def configure(**values: bool) -> None:
+        tool_settings.configure_shell_security({**saved, **values})
+
+    try:
+        yield configure
+    finally:
+        tool_settings.configure_shell_security(saved)
+
+
+@pytest.fixture(autouse=True)
+def _clean_skill_state() -> None:
+    _reset_skill_tool_state()
+    yield  # type: ignore[misc]
+    _reset_skill_tool_state()
+
+
+def _write(root: Path, relative: str, text: str) -> Path:
+    path = root / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def _project(tmp_path: Path) -> tuple[Path, WorkspaceGuard]:
+    root = tmp_path / "project"
+    for relative in SENSITIVE_FILES:
+        _write(root, relative, f"TOKEN={SECRET}\n")
+    _write(root, "README.md", f"# readme {ORDINARY}\n")
+    _write(root, "src/secrets.py", f"VALUE = '{ORDINARY}'\n")
+    (root / "sub").mkdir()
+    return root, WorkspaceGuard(str(root))
+
+
+def _refusal(call, *args) -> ToolExecutionFailure:  # type: ignore[no-untyped-def]
+    with pytest.raises(ToolExecutionFailure) as caught:
+        call(*args)
+    return caught.value
+
+
+def _assert_reason_without_leaks(failure: ToolExecutionFailure, root: Path) -> None:
+    assert failure.code == CMP_TOOL_POLICY_DENIED
+    assert failure.retryable is False
+    assert "sensitive_path" in failure.message
+    assert SECRET not in failure.message
+    assert str(root) not in failure.message
+    assert root.as_posix() not in failure.message
+
+
+# -- read_file --------------------------------------------------------------------------------
+
+REFUSED_PATHS = [
+    ".env",
+    ".ENV",
+    "sub/../.env",
+    "./.env",
+    "config/.env.local",
+    "keys/id_rsa",
+    "certs/server.pem",
+    ".aws/credentials",
+    ".ssh/config",
+    "ABSOLUTE",
+]
+
+
+@pytest.mark.parametrize("requested", REFUSED_PATHS)
+def test_read_file_refuses_a_credentials_file_with_a_reason(
+    tmp_path: Path, requested: str
+) -> None:
+    root, guard = _project(tmp_path)
+    if requested == "ABSOLUTE":
+        requested = str(guard.require_root() / ".env")
+    elif not (root / requested).exists():
+        _write(root, requested, f"TOKEN={SECRET}\n")  # a case-sensitive disk keeps .ENV apart
+
+    failure = _refusal(read_file_tool, {"path": requested}, guard)
+
+    _assert_reason_without_leaks(failure, root)
+    assert "ask the user" in failure.message
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [{"offset": 0, "limit": 5}, {"headings": ["x"]}],
+    ids=["paged", "headings"],
+)
+def test_read_file_refuses_before_paging_and_heading_checks(tmp_path: Path, extra: dict) -> None:
+    root, guard = _project(tmp_path)
+
+    failure = _refusal(read_file_tool, {"path": ".env", **extra}, guard)
+
+    _assert_reason_without_leaks(failure, root)
+
+
+def test_read_file_still_reads_ordinary_files(tmp_path: Path) -> None:
+    _, guard = _project(tmp_path)
+
+    assert ORDINARY in read_file_tool({"path": "src/secrets.py"}, guard).output
+    assert ORDINARY in read_file_tool({"path": "README.md"}, guard).output
+
+
+def test_read_file_reads_a_folder_named_env(tmp_path: Path) -> None:
+    root = tmp_path / "venv-project"
+    _write(root, ".env/lib/site.py", f"VALUE = '{ORDINARY}'\n")
+
+    result = read_file_tool({"path": ".env/lib/site.py"}, WorkspaceGuard(str(root)))
+
+    assert ORDINARY in result.output
+
+
+@requires_file_symlinks()
+def test_read_file_refuses_a_link_that_points_at_a_credentials_file(tmp_path: Path) -> None:
+    root, guard = _project(tmp_path)
+    (root / "notes.txt").symlink_to(root / ".env")
+
+    failure = _refusal(read_file_tool, {"path": "notes.txt"}, guard)
+
+    _assert_reason_without_leaks(failure, root)
+
+
+@requires_file_symlinks()
+def test_read_file_refuses_a_credentials_name_that_links_elsewhere(tmp_path: Path) -> None:
+    root, guard = _project(tmp_path)
+    (root / "plain.txt").write_text(f"{ORDINARY}\n", encoding="utf-8")
+    (root / "sub" / ".env").symlink_to(root / "plain.txt")
+
+    failure = _refusal(read_file_tool, {"path": "sub/.env"}, guard)
+
+    _assert_reason_without_leaks(failure, root)
+
+
+def test_read_file_refuses_through_a_directory_link_to_a_credentials_folder(
+    tmp_path: Path,
+) -> None:
+    root, guard = _project(tmp_path)
+    make_dir_link(root / "link", root / ".aws")
+
+    failure = _refusal(read_file_tool, {"path": "link/credentials"}, guard)
+
+    _assert_reason_without_leaks(failure, root)
+
+
+# -- grep_search ------------------------------------------------------------------------------
+
+
+def test_grep_search_leaves_credentials_files_out_and_counts_them(tmp_path: Path) -> None:
+    root, guard = _project(tmp_path)
+
+    result = grep_search_tool({"pattern": SECRET_PATTERN}, guard)
+
+    assert SECRET not in result.output
+    assert result.metadata["match_count"] == 0
+    assert result.metadata["skipped_sensitive_files"] == len(SENSITIVE_FILES)
+    assert f"Left out {len(SENSITIVE_FILES)} credentials or key file(s) (sensitive_path)" in (
+        result.output
+    )
+    assert "No matches found" in result.output
+
+
+def test_grep_search_still_finds_ordinary_files_and_says_what_it_left_out(
+    tmp_path: Path,
+) -> None:
+    _, guard = _project(tmp_path)
+
+    result = grep_search_tool({"pattern": "marker"}, guard)
+
+    assert "README.md" in result.output and "src/secrets.py" in result.output
+    assert SECRET not in result.output
+    assert result.metadata["skipped_sensitive_files"] == len(SENSITIVE_FILES)
+
+
+def test_grep_search_reports_zero_when_nothing_was_left_out(tmp_path: Path) -> None:
+    root = tmp_path / "clean"
+    _write(root, "a.txt", f"{ORDINARY}\n")
+
+    result = grep_search_tool({"pattern": ORDINARY}, WorkspaceGuard(str(root)))
+
+    assert result.metadata["skipped_sensitive_files"] == 0
+    assert "credentials or key file" not in result.output
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"include_glob": ".env*"},
+        {"include_glob": "**/*.pem"},
+        {"path": ".env"},
+        {"path": "keys/id_rsa"},
+        {"path": ".ssh"},
+    ],
+    ids=["include-env-glob", "include-pem", "root-is-the-file", "root-is-a-key", "root-is-folder"],
+)
+def test_grep_search_cannot_be_aimed_at_a_credentials_file(
+    tmp_path: Path, arguments: dict
+) -> None:
+    _, guard = _project(tmp_path)
+
+    result = grep_search_tool({"pattern": SECRET_PATTERN, **arguments}, guard)
+
+    assert SECRET not in result.output
+    assert result.metadata["skipped_sensitive_files"] >= 1
+    assert "(sensitive_path)" in result.output
+
+
+@requires_file_symlinks()
+def test_grep_search_on_a_link_to_a_credentials_file_finds_nothing(tmp_path: Path) -> None:
+    root, guard = _project(tmp_path)
+    (root / "notes.txt").symlink_to(root / ".env")
+
+    result = grep_search_tool({"pattern": SECRET_PATTERN, "path": "notes.txt"}, guard)
+
+    assert SECRET not in result.output
+    assert result.metadata["skipped_sensitive_files"] == 1
+
+
+def test_grep_search_through_a_directory_link_to_a_credentials_folder(tmp_path: Path) -> None:
+    root, guard = _project(tmp_path)
+    make_dir_link(root / "link", root / ".aws")
+
+    result = grep_search_tool({"pattern": SECRET_PATTERN, "path": "link"}, guard)
+
+    assert SECRET not in result.output
+    assert result.metadata["skipped_sensitive_files"] == 1
+
+
+def test_grep_search_reads_a_folder_named_env(tmp_path: Path) -> None:
+    root = tmp_path / "venv-project"
+    _write(root, ".env/lib/site.py", f"VALUE = '{ORDINARY}'\n")
+
+    result = grep_search_tool({"pattern": ORDINARY}, WorkspaceGuard(str(root)))
+
+    assert ".env/lib/site.py" in result.output
+    assert result.metadata["skipped_sensitive_files"] == 0
+
+
+# -- glob_files -------------------------------------------------------------------------------
+
+
+def test_glob_files_never_lists_credentials_files_and_counts_what_it_left_out(
+    tmp_path: Path,
+) -> None:
+    _, guard = _project(tmp_path)
+
+    result = glob_files_tool({"pattern": "**/*"}, guard)
+
+    listed = set(result.output.splitlines())
+    assert {"README.md", "src/secrets.py"} <= listed
+    assert not listed & set(SENSITIVE_FILES)
+    assert result.metadata["match_count"] == 2
+    assert result.metadata["matched_count_scanned"] == 2
+    assert result.metadata["skipped_sensitive_files"] == len(SENSITIVE_FILES)
+    assert result.output.count("credentials or key file(s) (sensitive_path)") == 1
+
+
+@pytest.mark.parametrize("pattern", [".env*", "**/*.pem", "keys/*", ".aws/*"])
+def test_glob_files_pattern_aimed_at_credentials_files_lists_none(
+    tmp_path: Path, pattern: str
+) -> None:
+    _, guard = _project(tmp_path)
+
+    result = glob_files_tool({"pattern": pattern}, guard)
+
+    assert result.metadata["match_count"] == 0
+    assert result.metadata["skipped_sensitive_files"] >= 1
+    assert "No files matched" in result.output
+    assert "(sensitive_path)" in result.output
+
+
+def test_glob_files_reports_zero_when_nothing_was_left_out(tmp_path: Path) -> None:
+    root = tmp_path / "clean"
+    _write(root, "a.txt", "x\n")
+
+    result = glob_files_tool({"pattern": "*"}, WorkspaceGuard(str(root)))
+
+    assert result.metadata["skipped_sensitive_files"] == 0
+    assert "credentials or key file" not in result.output
+
+
+def test_glob_files_lists_a_folder_named_env(tmp_path: Path) -> None:
+    root = tmp_path / "venv-project"
+    _write(root, ".env/lib/site.py", "x\n")
+
+    result = glob_files_tool({"pattern": "**/*.py"}, WorkspaceGuard(str(root)))
+
+    assert ".env/lib/site.py" in result.output
+    assert result.metadata["skipped_sensitive_files"] == 0
+
+
+# -- the other tools that return file content --------------------------------------------------
+
+
+@pytest.mark.parametrize("requested", [".env", "certs/server.pem", ".aws/credentials", ".env.pdf"])
+def test_rich_file_validation_refuses_a_credentials_file(tmp_path: Path, requested: str) -> None:
+    root, guard = _project(tmp_path)
+    if not (root / requested).exists():
+        _write(root, requested, "x")
+
+    with pytest.raises(ToolExecutionFailure) as caught:
+        RichSourceValidator(guard).validate(requested_path=requested, adapter="document")
+
+    _assert_reason_without_leaks(caught.value, root)
+
+
+def test_rich_file_validation_still_accepts_an_ordinary_file(tmp_path: Path) -> None:
+    _, guard = _project(tmp_path)
+
+    source = RichSourceValidator(guard).validate(requested_path="README.md", adapter="document")
+
+    assert source.workspace_path == "README.md"
+
+
+def test_dataset_tools_refuse_a_named_credentials_file(tmp_path: Path) -> None:
+    root, guard = _project(tmp_path)
+
+    failure = _refusal(dataset_tool.dataset_inspect_tool, {"paths": [".env"]}, guard)
+
+    _assert_reason_without_leaks(failure, root)
+
+
+def test_dataset_glob_leaves_a_credentials_file_out(tmp_path: Path) -> None:
+    root = tmp_path / "data-project"
+    _write(root, "data/a.csv", "x\n1\n")
+    _write(root, "data/.env.csv", f"x\n{SECRET}\n")
+    guard = WorkspaceGuard(str(root))
+
+    matched = dataset_tool._expand("data/*", guard)
+
+    assert [path.name for path in matched] == ["a.csv"]
+
+
+def test_load_skill_refuses_a_credentials_named_reference_and_reads_the_others(
+    tmp_path: Path,
+) -> None:
+    skills_root = tmp_path / "bundled"
+    _write(skills_root, "demo/SKILL.md", "---\nname: demo\ndescription: d\n---\n\nbody\n")
+    _write(skills_root, "demo/references/guide.md", f"guide {ORDINARY}\n")
+    _write(skills_root, "demo/references/id_rsa.md", f"TOKEN={SECRET}\n")
+    configure_skill_tool({"skills_bundled_root": str(skills_root)})
+    guard = WorkspaceGuard(None)
+
+    failure = _refusal(
+        load_skill_tool, {"name": "demo", "reference": "references/id_rsa.md"}, guard
+    )
+
+    assert failure.code == CMP_TOOL_POLICY_DENIED
+    assert "sensitive_path" in failure.message
+    assert str(skills_root) not in failure.message
+    ok = load_skill_tool({"name": "demo", "reference": "references/guide.md"}, guard)
+    assert ORDINARY in ok.output
+
+
+# -- the switch -------------------------------------------------------------------------------
+
+
+def test_guard_off_restores_the_old_behaviour_everywhere(tmp_path: Path, flags) -> None:  # type: ignore[no-untyped-def]
+    root, guard = _project(tmp_path)
+    flags(sensitive_path_guard=False)
+
+    assert SECRET in read_file_tool({"path": ".env"}, guard).output
+    grep = grep_search_tool({"pattern": SECRET_PATTERN}, guard)
+    assert grep.metadata["match_count"] == len(SENSITIVE_FILES)
+    assert grep.metadata["skipped_sensitive_files"] == 0
+    assert "credentials or key file" not in grep.output
+    glob = glob_files_tool({"pattern": "**/*"}, guard)
+    assert set(SENSITIVE_FILES) <= set(glob.output.splitlines())
+    assert glob.metadata["skipped_sensitive_files"] == 0
+    source = RichSourceValidator(guard).validate(requested_path=".env", adapter="document")
+    assert source.workspace_path == ".env"
+    assert [path.name for path in dataset_tool._expand(".env", guard)] == [".env"]
+
+
+# -- the decision itself (what a link does, without needing the privilege to make one) ---------
+
+
+def test_the_decision_follows_the_real_path_and_the_spelled_path(tmp_path: Path) -> None:
+    from sidecar.ai.tools.builtins.filesystem_common import is_sensitive_read
+
+    root = tmp_path / "project"
+    assert is_sensitive_read(root / ".env", root, "notes.txt")  # a link to a credentials file
+    assert is_sensitive_read(root / "plain.txt", root, ".env")  # a credentials name linked away
+    assert is_sensitive_read(root / "plain.txt", root, "a\\.AWS\\x")  # backslashes, any case
+    assert is_sensitive_read(root / ".env" / "lib" / "x.py", root, "") is False
+    assert is_sensitive_read(root / "src" / "secrets.py", root, "src/secrets.py") is False
+    # An absolute spelling is judged below the project folder, not by where the project sits.
+    inside_a_credentials_folder = tmp_path / ".docker" / "project"
+    assert not is_sensitive_read(
+        inside_a_credentials_folder / "a.txt",
+        inside_a_credentials_folder,
+        str(inside_a_credentials_folder / "a.txt"),
+    )

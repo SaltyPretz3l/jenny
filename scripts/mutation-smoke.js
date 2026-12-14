@@ -55,7 +55,7 @@ const MUTATION_CATALOG = [
   { name: 'false->true', find: 'false', to: 'true', word: true },
 ];
 
-const PRODUCTION_PREFIXES = ['services/', 'renderer/'];
+const PRODUCTION_PREFIXES = ['services/', 'shared/', 'renderer/'];
 const PRODUCTION_TOPLEVEL = new Set(['main.js', 'preload.js']);
 const NON_SOURCE_PREFIXES = ['tests/', 'scripts/', 'node_modules/', 'vendor/', 'dist/', 'build/', 'out/'];
 

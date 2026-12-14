@@ -6,10 +6,10 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const appearance = require('../renderer/shared/appearance-utils.js');
+const appearance = require('../shared/appearance-utils.js');
 const {
   buildFeatureFlags,
-  INTERNAL_FEATURE_FLAG_KEYS,
+  FEATURE_OVERRIDE_KEYS,
 } = require('../services/feature-flags.js');
 const { loadRendererApp, waitForUi, openSettingsView } = require('./helpers/renderer-shell-harness');
 
@@ -82,7 +82,7 @@ test('theme bundles never touch the startup animation choice', () => {
 test('startup_animation flag defaults on and rolls back with JENNY_ENABLE_STARTUP_ANIMATION=0', () => {
   assert.equal(buildFeatureFlags({}).startup_animation, true);
   assert.equal(buildFeatureFlags({ JENNY_ENABLE_STARTUP_ANIMATION: '0' }).startup_animation, false);
-  assert.ok(INTERNAL_FEATURE_FLAG_KEYS.includes('startup_animation'));
+  assert.equal(FEATURE_OVERRIDE_KEYS.includes('startup_animation'), false);
 });
 
 test('Settings > Appearance offers the Startup animation toggle and persists it', async (t) => {

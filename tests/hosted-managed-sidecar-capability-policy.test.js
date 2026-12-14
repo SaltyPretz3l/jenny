@@ -34,6 +34,7 @@ test('hosted managed config applies an explicit closed tool capability policy', 
       tools_verify_enabled: true,
       tools_image_generate_enabled: true,
       tools_workspace_present_enabled: true,
+      tools_dataset_enabled: true,
       workspace_manifest: true,
     },
     toolExecutor: {},
@@ -46,6 +47,7 @@ test('hosted managed config applies an explicit closed tool capability policy', 
           richFiles: true,
           subagents: true,
           todo: true,
+          dataset: true,
           web: true,
           worktree: true,
         },
@@ -77,6 +79,7 @@ test('hosted managed config applies an explicit closed tool capability policy', 
   assert.equal(config.tools_load_skill_enabled, false);
   assert.equal(config.tools_future_enabled, false);
   assert.equal(config.tools_verify_enabled, false);
+  assert.equal(config.tools_dataset_enabled, false, 'hosted forces the data file tools off whatever the flag and the Settings switch say (row 238)');
   assert.equal(config.tools_image_generate_enabled, false);
   assert.equal(config.tools_project_notes_enabled, false, 'hosted forces project notes off whatever the desktop flag says');
   assert.equal(config.tools_memory_enabled, false, 'hosted forces the memory tool off whatever the desktop flag says');

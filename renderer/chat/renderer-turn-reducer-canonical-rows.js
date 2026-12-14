@@ -224,22 +224,25 @@
     // this runs only from terminal reconcile, after the sidecar can no longer be
     // waiting for an answer. The Wave 3a approval-precedence hazard (c80555b3) only
     // applies while a live turn could still be stranded by retracting its prompt.
-    function sealTurnRows(turn) {
+    function sealTurnRows(turn, options = {}) {
+      const sealPendingApprovals = options.sealPendingApprovals !== false;
       const rows = turn && Array.isArray(turn.rows) ? turn.rows : [];
       for (let index = 0; index < rows.length; index += 1) {
         const row = rows[index];
         if (row && row.kind === 'plan_document' && row.payload && row.payload.state === 'pending') {
-          row.payload.state = 'abandoned';
-          row.payload.transition = 'abandoned';
-          row.payload.transitions = [
-            ...(Array.isArray(row.payload.transitions) ? row.payload.transitions : []),
-            'abandoned',
-          ];
+          if (sealPendingApprovals) {
+            row.payload.state = 'abandoned';
+            row.payload.transition = 'abandoned';
+            row.payload.transitions = [
+              ...(Array.isArray(row.payload.transitions) ? row.payload.transitions : []),
+              'abandoned',
+            ];
+          }
           continue;
         }
         if (row && row.kind === 'approval_gap' && row.payload) {
           const status = normalizeToolStatus(row.payload.state);
-          if (status === 'awaiting_approval' || status === 'pending_approval') {
+          if (sealPendingApprovals && (status === 'awaiting_approval' || status === 'pending_approval')) {
             row.payload.state = 'interrupted';
           }
           continue;
@@ -250,8 +253,7 @@
         const status = normalizeToolStatus(row.payload.state);
         if (
           status === 'running'
-          || status === 'awaiting_approval'
-          || status === 'pending_approval'
+          || (sealPendingApprovals && (status === 'awaiting_approval' || status === 'pending_approval'))
         ) {
           row.payload.state = 'interrupted';
         }

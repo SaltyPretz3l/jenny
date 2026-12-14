@@ -23,7 +23,6 @@ from typing import Any
 
 from sidecar.ai import engine_liveness as _engine_liveness
 from sidecar.ai import error_codes as _error_codes
-from sidecar.ai import feature_flags as _feature_flags
 from sidecar.ai import thinking_guard as _thinking_guard
 from sidecar.ai.engines import engine_events as _engine_events
 from sidecar.ai.engines.admitted import mark_provider_cleanup_uncertain
@@ -42,8 +41,6 @@ CMP_LOOP_GENERATION_FAILED = _error_codes.CMP_LOOP_GENERATION_FAILED
 CMP_LOOP_INVALID_TOOL_CALL = _error_codes.CMP_LOOP_INVALID_TOOL_CALL
 CMP_RESOURCE_EXCEEDED = _error_codes.CMP_RESOURCE_EXCEEDED
 CMP_STREAM_REASONING_ONLY = _error_codes.CMP_STREAM_REASONING_ONLY
-FEATURE_PHASE_EVENTS = _feature_flags.FEATURE_PHASE_EVENTS
-is_feature_flag_enabled = _feature_flags.is_feature_flag_enabled
 EngineEvent = _engine_events.EngineEvent
 ENGINE_EVENT_DONE = _engine_events.ENGINE_EVENT_DONE
 ENGINE_EVENT_FAILED = _engine_events.ENGINE_EVENT_FAILED

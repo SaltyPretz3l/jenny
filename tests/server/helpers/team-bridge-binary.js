@@ -14,6 +14,8 @@ const NAME = process.platform === 'win32' ? 'jenny-team-bridge.exe' : 'jenny-tea
 function findTeamBridgeBinary() {
   const candidates = [
     path.join(ROOT, 'build', 'sidecar', NAME),
+    path.join(ROOT, 'native', 'target', 'release', NAME),
+    path.join(ROOT, 'native', 'target', 'debug', NAME),
     path.join(ROOT, 'native', 'jenny-team-bridge', 'target', 'release', NAME),
     path.join(ROOT, 'native', 'jenny-team-bridge', 'target', 'debug', NAME),
   ];

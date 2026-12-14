@@ -14,6 +14,11 @@ const { downloadPinnedFile } = require('./pinned-download');
 const { extractWheel } = require('./pdf-addon-wheel');
 const { resolveReleaseAssetUrl } = require('./image-engine-service');
 const { loadNinferRuntimeManifest, NINFER_RUNTIME_DOWNLOAD_HOSTS } = require('./ninfer-manifests');
+const {
+  PUBLISH_RENAME_DELAYS_MS,
+  SHARING_LOCK_ERROR_CODES,
+  renameWithRetryAsync,
+} = require('./shared/durable-fs');
 
 const STATE_FILE = 'runtime-state.json';
 const STATE_MAX_BYTES = 64 * 1024;
@@ -348,13 +353,11 @@ class NinferRuntimeInstallService extends EventEmitter {
   }
 
   async _renameWithRetry(from, to) {
-    for (let attempt = 1; ; attempt += 1) {
-      try { await this.fsImpl.promises.rename(from, to); return; }
-      catch (error) {
-        if (attempt >= 4 || !['EPERM', 'EBUSY', 'EACCES'].includes(error.code)) throw error;
-        await new Promise((resolve) => setTimeout(resolve, 500));
-      }
-    }
+    await renameWithRetryAsync(from, to, {
+      fsImpl: this.fsImpl,
+      delaysMs: PUBLISH_RENAME_DELAYS_MS,
+      retryCodes: SHARING_LOCK_ERROR_CODES,
+    });
   }
 
   async _writeState() {

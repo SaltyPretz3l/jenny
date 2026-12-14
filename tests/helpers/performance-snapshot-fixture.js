@@ -42,10 +42,10 @@ function warning(overrides = {}) {
 
 function gpu(overrides = {}) {
   return {
-    schema_version: 1, sequence: 4, sampled_at: 1000, cadence_ms: 2000, state: 'fresh', reason: null,
+    schema_version: 2, sequence: 4, sampled_at: 1000, cadence_ms: 2000, state: 'fresh', reason: null,
     adapter: { gpu_uuid: 'GPU-aaaa', pci_bus_id: '00000000:01:00.0', luid: 'luid_1', physical_index: 0,
       dedicated_total_bytes: 32 * GiB, dedicated_used_bytes: 24.8 * GiB, dedicated_free_bytes: 7.2 * GiB, shared_used_bytes: 0.4 * GiB },
-    managed_process: { pid: 4242, created_at: '1', basename: 'ninfer.exe', dedicated_bytes: 24.1 * GiB, shared_bytes: 0.2 * GiB },
+    managed_process: { pid: 4242, created_at: '1', basename: 'ninfer.exe', dedicated_bytes: 24.1 * GiB, shared_bytes: 0.2 * GiB, engine_percent: null, engine_type: null },
     external_processes: [], other_process_count: 0, truncated: false,
     warning: warning(),
     ...overrides,

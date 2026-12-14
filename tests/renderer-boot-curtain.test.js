@@ -10,6 +10,15 @@ const actionButton = require('../renderer/inventory/action-button.js');
 const lifecycleUtils = require('../renderer/shell/renderer-lifecycle-progress-utils.js');
 const { createShellStatusController } = require('../renderer/shell/renderer-shell-status-controller.js');
 const { loadRendererApp, waitForUi } = require('./helpers/renderer-shell-harness');
+const { assertDeclares, loadCascade } = require('./helpers/css-cascade');
+
+// The two sheets index.html loads in its head, ahead of the app cascade (the next test pins that list).
+const HEAD_SHEETS = ['styles/foundation.css', 'styles/startup-overlay.css'];
+// Every selector, declaration and keyframes block of a cascade as text, for "this is gone" checks on parsed rules.
+const textsOf = (css) => [
+  ...css.rules.flatMap((rule) => [rule.selector, ...rule.declarations.map(([prop, value]) => `${prop}: ${value}`)]),
+  ...['@keyframes', '@font-face', '@property'].flatMap((name) => css.atBlocks(name).map((block) => `${block.prelude} { ${block.body} }`)),
+];
 
 function lifecycleState(activeView = 'chat') {
   return {
@@ -92,7 +101,9 @@ test('only the curtain\'s own needs block first paint, and its sky starts from i
   const curtain = documentRef.getElementById('startupOverlay');
   assert.ok(curtain.compareDocumentPosition(appSheet) & dom.window.Node.DOCUMENT_POSITION_FOLLOWING, 'app styles come after the curtain');
   assert.ok(appSheet.compareDocumentPosition(documentRef.getElementById('appShell')) & dom.window.Node.DOCUMENT_POSITION_FOLLOWING, 'and before the shell they style');
-  assert.ok(documentRef.body.querySelector('link[href="styles/settings-data-storage.css"]'));
+  // Row 236 W1.6b: the Your data sheet loads with Settings, which stays hidden until its sheets have loaded.
+  const sheets = require('../renderer/shared/stylesheet-manifest');
+  assert.equal(sheets.entryFor('styles/settings-data-storage.css').group, sheets.VIEW_GROUPS.settings.group);
 
   const starter = curtain.querySelector('script[src="renderer/shell/renderer-startup-starfield.js"]');
   assert.ok(starter, 'the sky starts inside the curtain');
@@ -100,17 +111,30 @@ test('only the curtain\'s own needs block first paint, and its sky starts from i
   dom.window.close();
 });
 
-test('curtain styling never drives a frame from the page thread', () => {
-  const curtain = fs.readFileSync(path.join(__dirname, '..', 'styles', 'startup-overlay.css'), 'utf8');
-  const foundation = fs.readFileSync(path.join(__dirname, '..', 'styles', 'foundation.css'), 'utf8');
-  const sky = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'shell', 'renderer-startup-starfield.js'), 'utf8');
-  const worker = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'shell', 'renderer-startup-starfield-worker.js'), 'utf8');
-  assert.match(curtain, /will-change:\s*opacity/);
-  assert.match(curtain, /@keyframes startup-arrive\s*\{\s*from\s*\{\s*opacity:\s*0;\s*\}\s*\}/, 'the name arrives on opacity alone');
-  assert.doesNotMatch(curtain, /animation:[^;]*\bboth\b/, 'a held fill would block the exit transition');
-  assert.doesNotMatch(sky, /wordmark\.style\.opacity|textShadow|requestAnimationFrame/, 'the page side never animates the name');
-  assert.doesNotMatch(worker, /wordmark\.style|textShadow/, 'the flare is drawn on the canvas');
-  assert.match(foundation, /anastasia\.woff2[\s\S]{0,120}font-display:\s*block/, 'the name does not swap fonts mid-entrance');
+test('curtain styling never drives a frame from the page thread', (t) => {
+  const css = loadCascade({ sheets: HEAD_SHEETS });
+  assertDeclares(css, '.startup-overlay', { 'will-change': 'opacity' });
+  assert.ok(css.atBlocks('@keyframes').some((block) => block.prelude === '@keyframes startup-arrive' && /^from\s*\{\s*opacity:\s*0;\s*\}$/.test(block.body)), 'the name arrives on opacity alone');
+  const held = css.rules.flatMap((rule) => rule.declarations).filter(([prop, value]) => prop === 'animation' && /\bboth\b/.test(value));
+  assert.deepEqual(held, [], 'a held fill would block the exit transition');
+  // The page side of the sky, driven through its life, never restyles the name or asks for a frame; the flare is drawn
+  // on the worker's canvas (renderer-startup-starfield.test.js, 'the flare is drawn on the canvas during a collapse...').
+  const { window: win } = createCurtainDom('', { sky: true });
+  t.after(() => win.close());
+  const wordmark = win.document.querySelector('.startup-overlay-wordmark');
+  const canvas = Object.assign(win.document.getElementById('startupOverlaySky'), { transferControlToOffscreen: () => ({}) });
+  let frameRequests = 0;
+  win.requestAnimationFrame = () => { frameRequests += 1; return 0; };
+  const posts = [], worker = { postMessage: (message) => posts.push(message.type), terminate() {} };
+  const sky = require('../renderer/shell/renderer-startup-starfield.js').createStartupStarfield({ canvas, wordmark, window: win, createWorker: () => worker });
+  sky.collapse({ durationMs: 750 });
+  win.dispatchEvent(new win.Event('resize'));
+  [sky.pause, sky.resume, sky.reportFrames, sky.dispose].forEach((step) => step());
+  worker.onmessage({ data: { type: 'first-frame' } });
+  assert.deepEqual(posts, ['init', 'collapse', 'resize', 'pause', 'resume', 'report'], 'the sky was driven through its messages');
+  assert.equal(wordmark.getAttribute('style'), null, 'the page side never animates the name');
+  assert.equal(frameRequests, 0, 'the page side never requests a frame');
+  assert.ok(css.atBlocks('@font-face').some((block) => /anastasia\.woff2[\s\S]{0,120}font-display:\s*block/.test(block.body)), 'the name does not swap fonts mid-entrance');
 });
 
 test('curtain line is renderer-owned: detail never reaches it', (t) => {
@@ -239,8 +263,6 @@ test('fatal inerting recurses around the exempt window-control branch and restor
 
 test('the first-run dialog cannot take focus or a keypress behind the curtain; it focuses once the curtain lifts', async (t) => {
   const { createSetupController } = require('../renderer/features/renderer-setup-controller');
-  const { createSetupHub } = require('../renderer/features/renderer-setup-hub');
-  const { createScene: createAcknowledgementScene } = require('../renderer/features/setup-scenes/scene-acknowledgement');
   const { normalizeSetupPayload } = require('../renderer/services/renderer-setup-service');
   const dom = createCurtainDom('<main id="appShell"><button id="shellButton">Shell</button></main><script id="lateScript"></script>');
   const documentRef = dom.window.document;
@@ -252,8 +274,9 @@ test('the first-run dialog cannot take focus or a keypress behind the curtain; i
     documentRef,
     setupService: { async getState() { return normalizeSetupPayload(payload); }, async updateState() { return null; } },
     modules: {
-      setupHub: { createSetupHub },
-      scenes: { acknowledgement: createAcknowledgementScene, setupHub: () => ({ mount() {}, dispose() {} }) },
+      // A stand-in sheet with one open row: focus lands on it once the curtain lifts.
+      scenes: { firstRunSheet: () => ({ mount(root) { root.innerHTML = '<div role="dialog"><ul class="first-run-routes">'
+        + '<li role="radio" tabindex="0" id="openRow">Row</li></ul><button data-step-modal-action="acceptLater">Later</button></div>'; }, dispose() {} }) },
       stepModal: require('../renderer/inventory/step-modal'),
     },
   });
@@ -264,8 +287,8 @@ test('the first-run dialog cannot take focus or a keypress behind the curtain; i
   await setup.init();
   await settle();
   const modalRoot = documentRef.getElementById('homeSetupModalRoot');
-  const continueButton = modalRoot.querySelector('[data-step-modal-action="continue"]');
-  assert.ok(continueButton, 'the acknowledgement mounted behind the curtain');
+  const continueButton = modalRoot.querySelector('#openRow');
+  assert.ok(continueButton, 'the first-run sheet mounted behind the curtain');
   assert.equal(modalRoot.inert, true, 'the late modal root joins the curtain isolation');
   assert.notEqual(documentRef.activeElement, continueButton, 'the hidden dialog does not hold focus');
 
@@ -503,26 +526,29 @@ test('curtain handoff forwards once and backend Retry stays coalesced', async (t
 });
 
 test('boot styling owns cluster scale, window-control stacking, reduced motion, and Paper-readable text', () => {
-  const foundation = fs.readFileSync(path.join(__dirname, '..', 'styles', 'foundation.css'), 'utf8');
-  const shellChrome = fs.readFileSync(path.join(__dirname, '..', 'styles', 'shell-chrome.css'), 'utf8');
-  const curtain = fs.readFileSync(path.join(__dirname, '..', 'styles', 'startup-overlay.css'), 'utf8');
-  const paper = fs.readFileSync(path.join(__dirname, '..', 'styles', 'palette-paper.css'), 'utf8');
+  const app = loadCascade();
+  const head = loadCascade({ sheets: HEAD_SHEETS });
+  // The curtain sheet is the point of the token checks below, so they keep its file scope.
+  const curtain = loadCascade({ sheets: ['styles/startup-overlay.css'] });
 
-  assert.match(foundation, /--z-boot-curtain:\s*90/);
-  assert.match(foundation, /--z-window-controls:\s*95/);
-  assert.match(shellChrome, /\.window-controls\s*\{[\s\S]*z-index:\s*var\(--z-window-controls\)/);
-  assert.doesNotMatch(curtain, /scale\(1\.5\)/, 'the 1.5x transform is retired');
-  assert.doesNotMatch(curtain, /--font-size-(?:sm|4xl)\b/, 'role type tokens only');
-  assert.doesNotMatch(curtain, /font-size:\s*\d/, 'no literal font sizes');
-  assert.doesNotMatch(curtain, /startup-progress|startup-mark|startup-circuit/, 'bar, mark and circuit trace are gone');
-  assert.match(curtain, /\.startup-overlay-sky\s*\{[\s\S]*position:\s*absolute/);
-  assert.match(curtain, /\.startup-overlay-wordmark\s*\{[\s\S]*font-family:\s*var\(--font-family-brand\)/);
-  const reducedMotion = curtain.match(/@media \(prefers-reduced-motion: reduce\)\s*\{([\s\S]*?)\n\}/)?.[1] || '';
-  assert.match(reducedMotion, /transition:\s*opacity\b/, 'reduced motion keeps a plain opacity fade');
-  assert.doesNotMatch(reducedMotion, /transform/, 'nothing moves under reduced motion');
-  assert.match(curtain, /\.startup-overlay\.hidden\s*\{[\s\S]*display:\s*flex\s*!important;[\s\S]*opacity:\s*0/);
-  assert.match(paper, /--text-primary:/);
-  assert.doesNotMatch(paper, /\.auth-overlay/);
+  assertDeclares(head, ':root', { '--z-boot-curtain': '90', '--z-window-controls': '95' });
+  assertDeclares(app, '.window-controls', { 'z-index': 'var(--z-window-controls)' });
+  const curtainTexts = textsOf(curtain);
+  assert.ok(curtainTexts.length > 10, 'the curtain sheet parsed');
+  assert.deepEqual(curtainTexts.filter((text) => /scale\(1\.5\)/.test(text)), [], 'the 1.5x transform is retired');
+  assert.deepEqual(curtainTexts.filter((text) => /--font-size-(?:sm|4xl)\b/.test(text)), [], 'role type tokens only');
+  assert.deepEqual(curtainTexts.filter((text) => /^font-size:\s*\d/.test(text)), [], 'no literal font sizes');
+  const retired = /startup-progress|startup-mark|startup-circuit/;
+  assert.deepEqual([...textsOf(head), ...textsOf(app)].filter((text) => retired.test(text)), [], 'bar, mark and circuit trace are gone');
+  assertDeclares(curtain, '.startup-overlay-sky', { position: 'absolute' });
+  assertDeclares(curtain, '.startup-overlay-wordmark', { 'font-family': 'var(--font-family-brand)' });
+  const reducedMotion = curtain.rulesMatching(() => true, { at: 'prefers-reduced-motion: reduce' });
+  assert.ok(reducedMotion.length > 0, 'the curtain has a reduced-motion rule');
+  assert.ok(reducedMotion.some((rule) => rule.declarations.some(([prop, value]) => prop === 'transition' && /^opacity\b/.test(value))), 'reduced motion keeps a plain opacity fade');
+  assert.deepEqual(reducedMotion.filter((rule) => rule.declarations.some(([prop, value]) => /transform/.test(`${prop}: ${value}`))), [], 'nothing moves under reduced motion');
+  assertDeclares(curtain, '.startup-overlay.hidden', { display: 'flex', opacity: '0' });
+  assert.ok(app.rulesMatching((rule) => rule.declarations.some(([prop]) => prop === '--text-primary'), { sheet: 'palette-paper.css' }).length > 0, 'Paper sets its text colour');
+  assert.equal(app.rulesMatching(/\.auth-overlay/).length, 0, 'the retired auth overlay has no rules');
 });
 
 for (const restoredView of ['chat', 'logs', 'settings']) {

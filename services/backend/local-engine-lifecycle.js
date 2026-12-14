@@ -8,9 +8,16 @@ const { flushSessionStoresAsync } = require('./session-store-drain');
 const {
   abortManagedSidecarInitialization,
   buildObservedBackendStatus,
+  isBackendRuntimeReady,
   setModelLifecycle,
 } = require('./local-engine-status');
-const { ollamaBootDecision } = require('./ollama-lazy-start');
+const { isPendingManagedLoad } = require('./managed-engine-load');
+const {
+  createDecoupledBootController,
+  hasStartingManagedServer,
+  refreshSetupReadinessAfterModelLoad,
+  startLocalEngineBoot,
+} = require('./boot-model-loader');
 const { AI_ERROR_CODES, SIDECAR_ERROR_CODES, RUNTIME_ERROR_CODES } = require('./error-codes');
 const { t } = require('../i18n-main');
 const { SHUTDOWN_TIMEOUT_MS } = require('./sidecar-request-timeouts');
@@ -83,15 +90,18 @@ function handleSidecarStatus(service, status) {
 async function attemptAutoReconnect(service, failedStatus) {
   service._autoReconnectPending = true;
   service._autoReconnectAttempted = true;
-  setModelLifecycle(service, {
-    state: 'unloaded',
-    status: 'Sidecar reconnecting',
-    percent: 0,
-    completed_bytes: 0,
-    total_bytes: 0,
-    error_code: '',
-    ready_at: null,
-  }, { emit: false });
+  const keepBootLoad = hasStartingManagedServer(service) || service._bootModelLoadPending === true;
+  if (!keepBootLoad) {
+    setModelLifecycle(service, {
+      state: 'unloaded',
+      status: 'Sidecar reconnecting',
+      percent: 0,
+      completed_bytes: 0,
+      total_bytes: 0,
+      error_code: '',
+      ready_at: null,
+    }, { emit: false });
+  }
   service._emitServiceLog('INFO', 'backend.auto_reconnect_start', {
     detail: String(failedStatus?.detail || ''),
   });
@@ -102,7 +112,7 @@ async function attemptAutoReconnect(service, failedStatus) {
   }));
   try {
     const status = await retryStartBackendService(service);
-    if (status.phase === 'ready') {
+    if (status.phase === 'ready' || isBackendRuntimeReady(status)) {
       service._autoReconnectAttempted = false;
       service._emitServiceLog('INFO', 'backend.auto_reconnect_success', {});
     }
@@ -177,6 +187,14 @@ function beginLifecycleGeneration(service) {
   return generation;
 }
 
+function beginBootRunGeneration(service) {
+  const current = Number.isSafeInteger(service._bootRunGeneration)
+    ? service._bootRunGeneration : 0;
+  const generation = current === Number.MAX_SAFE_INTEGER ? 1 : current + 1;
+  service._bootRunGeneration = generation;
+  return generation;
+}
+
 function isCurrentStart(service, generation) {
   return service._backendLifecycleGeneration === generation
     && !service._disposed && !service._stopping;
@@ -194,6 +212,7 @@ function reopenRuntimeAfterStart(service, generation) {
 async function startBackendService(service, options) {
   assertNoBackendStop(service);
   const lifecycleGeneration = beginLifecycleGeneration(service);
+  const bootRunGeneration = beginBootRunGeneration(service);
   service._autoReconnectAttempted = false;
   service._autoReconnectPending = false;
   service._managedReadyOnce = false;
@@ -201,18 +220,20 @@ async function startBackendService(service, options) {
   service._stopping = false;
   service._modelLifecycleCoordinator?.reopen();
   service.currentStatus = null;
-  setModelLifecycle(service, {
-    state: 'unloaded',
-    requested_model: service.defaultModel || service.currentModel || '',
-    engine: service.currentEngineType,
-    status: 'Sidecar starting',
-    percent: 0,
-    completed_bytes: 0,
-    total_bytes: 0,
-    error_code: '',
-    started_at: null,
-    ready_at: null,
-  }, { emit: false });
+  if (!isPendingManagedLoad(service, service._modelLifecycle)) {
+    setModelLifecycle(service, {
+      state: 'unloaded',
+      requested_model: service.defaultModel || service.currentModel || '',
+      engine: service.currentEngineType,
+      status: 'Sidecar starting',
+      percent: 0,
+      completed_bytes: 0,
+      total_bytes: 0,
+      error_code: '',
+      started_at: null,
+      ready_at: null,
+    }, { emit: false });
+  }
   const reportProgress = typeof (options || {}).onProgress === 'function' ? options.onProgress : () => {};
   const startedAt = Date.now();
   // Phase keys and facts only: the renderer owns every word the user reads.
@@ -223,105 +244,40 @@ async function startBackendService(service, options) {
     mode: service.hostMode === 'server' ? 'server' : 'managed-dev',
     defaultModelConfigured: Boolean(service.defaultModel),
   });
-  // Kick off the selected local engine while the sidecar process spawns. The
-  // initialization coordinator joins it before acquiring/loading the model.
-  // vLLM and replay do not use the Ollama daemon.
   const managesLocalEngine = ownsLocalEngineLifecycle(service);
-  let localEngineReadyPromise = null;
-  let localServerReadyPromise = managesLocalEngine
-    ? (options || {}).localServerReadyPromise || null
-    : null;
-  if (localServerReadyPromise) {
-    // Fail-soft is deliberate: a launch-plan failure here (autostart
-    // settings, feature flags, acceleration/GGUF/VRAM resolution) must not
-    // fail app startup. It leaves a dead openai-compatible engine that only
-    // surfaces at first chat, so this is logged at ERROR (not WARN) to stay
-    // visible. Nothing reads the resolved value below (see joinLocalEngineReady).
-    localServerReadyPromise = Promise.resolve(localServerReadyPromise).catch((error) => {
-      service._emitServiceLog('ERROR', 'llama.server.auto_start_failed', {
-        message: String(error.message || error),
-      });
-      return null;
-    });
-  }
-  const engineUsesOllamaDaemon = managesLocalEngine
-    && service.options?.skipOllamaAutoStart !== true
-    && service.currentEngineType !== 'vllm'
-    && service.currentEngineType !== 'replay';
-  if (service.options?.skipOllamaAutoStart === true) {
-    service._emitServiceLog('INFO', 'ollama.auto_start_skipped', {
-      reason: 'existing_server_setup',
-    });
-  }
-  // D2: `ollama serve` starts at boot only when Ollama is the boot load target. Everything else that
-  // needs it starts it on demand (ollama-lazy-start.js).
-  const ollamaBoot = engineUsesOllamaDaemon ? ollamaBootDecision(service) : { start: false };
-  if (engineUsesOllamaDaemon && !ollamaBoot.start) {
-    service._emitServiceLog('INFO', 'ollama.auto_start_deferred', { reason: ollamaBoot.reason });
-    localEngineReadyPromise = Promise.resolve({ started: false, external: false, skipped: true });
-  } else if (engineUsesOllamaDaemon) {
-    onProgress('ollama_start');
-    localEngineReadyPromise = service.ollamaManager.start({ optional: false }).catch((error) => {
-      service._emitServiceLog('WARN', 'ollama.auto_start_failed', {
-        message: String(error.message || error),
-      });
-      return { started: false, external: false, failed: true };
-    });
-  } else if (managesLocalEngine && service.currentEngineType === 'vllm') {
-    // Read live vLLM configuration because manager construction precedes
-    // these settings.
-    const vllm = service.configService?.getLocalEngines?.()?.vllm || null;
-    service.vllmManager.configure?.({
-      model: service.currentModel || service.defaultModel,
-      port: vllm?.port,
-      launchArgs: vllm,
-    });
-    localEngineReadyPromise = service.vllmManager.start().catch((error) => {
-      service._emitServiceLog('WARN', 'vllm.auto_start_failed', {
-        message: String(error.message || error),
-      });
-    });
-  }
-
-  // Join the overlapped local-server starts just before the sidecar handshake
-  // needs it. ollama_ready is emitted here, after sidecar_spawned.
-  const joinLocalEngineReady = async () => {
-    const ollamaReadyPromise = localEngineReadyPromise;
-    const reportOllamaReady = engineUsesOllamaDaemon && Boolean(ollamaReadyPromise);
-    localEngineReadyPromise = null;
-    await localServerReadyPromise;
-    localServerReadyPromise = null;
-    const result = await ollamaReadyPromise;
-    if (reportOllamaReady) {
-      // Report Ollama ready only after a successful, already-running, or
-      // intentionally skipped (deferred) result.
-      const ready = result?.failed !== true
-        && (result?.started === true || result?.external === true
-          || result?.ready === true || result?.skipped === true);
-      onProgress('ollama_ready', { available: ready });
-    }
-  };
+  const decoupled = service.featureFlags?.decoupled_startup_load !== false && managesLocalEngine;
+  const bootHandle = startLocalEngineBoot(service, options, { managesLocalEngine, onProgress });
+  const bootController = createDecoupledBootController(service, {
+    decoupled, bootHandle, bootRunGeneration, onProgress, setModelLifecycle,
+  });
 
   // Share post-spawn finalization across initial and retry attempts.
   const finalizeStart = async (status, { retried = false } = {}) => {
     let modelUnavailable = false;
     if (status.phase === 'ready') {
-      await joinLocalEngineReady();
-      // The join is bounded by max(ollama, llama-server) readiness (up to
-      // DEFAULT_READINESS_TIMEOUT_MS for llama-server). A stop() landing in
-      // that window must not resume into _initializeManagedSidecar against a
-      // torn-down client, nor let a late-resolving join fire a sidecar
-      // respawn after shutdown.
+      if (!decoupled || !bootController.plan.enroll) await bootHandle.joinLocalEngineReady();
       if (!isCurrentStart(service, lifecycleGeneration)) {
+        bootController.settleSidecarBoot({ ok: false });
         return buildObservedBackendStatus(service, status);
       }
       onProgress('sidecar_spawned');
+      if (decoupled) void bootHandle.joinOllamaReady();
+      const { deferEngineBind, fastPathReady, enrolled } = bootController.resolveInitMode();
       try {
         await service._awaitChatgptStartupCatalog?.(); // bounded B13 catalog prime
-        await service._initializeManagedSidecar({ reason: 'startup' });
+        await bootController.trackFastPathInit(service._initializeManagedSidecar({
+          reason: 'startup', ...(deferEngineBind ? { deferEngineBind: true } : {}),
+        }));
         markManagedSidecarInitialized(service);
-        onProgress('model_ready');
-        service._autoLoadDefaultModel();
+        if (!deferEngineBind) {
+          onProgress('model_ready');
+          if (fastPathReady) {
+            service.options?.emitStartupAuditMark?.('model-ready', { source: 'main' });
+            refreshSetupReadinessAfterModelLoad(service);
+          } else if (!enrolled) {
+            service._autoLoadDefaultModel();
+          }
+        }
       } catch (error) {
         const modelInitializationFailed = (
           service._modelLifecycle?.state === 'unavailable'
@@ -330,9 +286,7 @@ async function startBackendService(service, options) {
             || error?.error_code === SIDECAR_ERROR_CODES.TIMEOUT
           )
         );
-        if (!modelInitializationFailed) {
-          throw error;
-        }
+        if (!modelInitializationFailed) throw error;
         modelUnavailable = true;
         markManagedSidecarInitialized(service);
         onProgress('model_unavailable');
@@ -345,34 +299,33 @@ async function startBackendService(service, options) {
       }
     }
     if (status.phase === 'ready') {
-      // Auth restoration and status refresh are independent, concurrent, and fail-soft.
       await Promise.all([
         service.restoreAuthState().catch(() => null),
         service.refreshStatusSnapshot().catch(() => null),
       ]);
       await reconcileManagedSidecarActiveTurns(service);
       if (!isCurrentStart(service, lifecycleGeneration)) {
+        bootController.settleSidecarBoot({ ok: false });
         return buildObservedBackendStatus(service, status);
       }
       const reopening = reopenRuntimeAfterStart(service, lifecycleGeneration);
       if (reopening) {
         await reopening;
         if (!isCurrentStart(service, lifecycleGeneration)) {
+          bootController.settleSidecarBoot({ ok: false });
           return buildObservedBackendStatus(service, status);
         }
       }
+      bootController.settleSidecarBoot({ ok: true }); await bootController.awaitFastPath();
+    } else {
+      bootController.settleSidecarBoot({ ok: false });
     }
-    if (!modelUnavailable) {
-      onProgress('ready');
-    }
+    if (!modelUnavailable) onProgress('ready');
     const observedStatus = buildObservedBackendStatus(service, status);
-    // Push the settled observed status: during the init flight every emission
-    // reads 'sidecar_spawned', and a lazy boot (no startup model — chatgpt,
-    // lazy ollama) has no later lifecycle transition to correct it, leaving
-    // the renderer's composer locked on a backend that is actually ready.
     service.emit('backend-status', observedStatus);
     service._emitServiceLog('INFO', 'backend.start_completed', {
       phase: observedStatus.phase,
+      runtime_phase: observedStatus.runtime_phase,
       elapsedMs: Math.max(Date.now() - startedAt, 0),
       startupStage: status.startupStage || '',
       startupMs: Number(status.startupMs || 0),
@@ -396,6 +349,7 @@ async function startBackendService(service, options) {
     return await finalizeStart(status);
   } catch (error) {
     if (!isCurrentStart(service, lifecycleGeneration) || service.sidecarManager.isStopping) {
+      bootController.settleSidecarBoot({ ok: false });
       throw error;
     }
     service._emitServiceLog('WARN', 'backend.start_retrying', {
@@ -407,11 +361,17 @@ async function startBackendService(service, options) {
     service.emit('backend-status', {
       ...service.sidecarManager.getStatus(),
       phase: 'retrying',
+      runtime_phase: 'retrying',
       detail: 'Backend failed to start, retrying once.',
     });
     onProgress('sidecar_spawn', { retrying: true });
-    const status = await service.sidecarManager.retryStart();
-    return await finalizeStart(status, { retried: true });
+    try {
+      const status = await service.sidecarManager.retryStart();
+      return await finalizeStart(status, { retried: true });
+    } catch (retryError) {
+      bootController.settleSidecarBoot({ ok: false });
+      throw retryError;
+    }
   }
 }
 
@@ -433,6 +393,7 @@ function stopBackendService(service, options) {
 
 async function stopBackendServiceOnce(service, options) {
   beginLifecycleGeneration(service);
+  beginBootRunGeneration(service);
   const runtimeShutdown = beginBackendRuntimeShutdown(service);
   service._stopping = true;
   // Aborts a load in flight (and the startup default load) and refuses what is queued.
@@ -560,54 +521,72 @@ async function stopBackendServiceOnce(service, options) {
 async function retryStartBackendService(service) {
   assertNoBackendStop(service);
   const lifecycleGeneration = beginLifecycleGeneration(service);
-  service._autoReconnectAttempted = false;
-  service._stopping = false;
-  service._modelLifecycleCoordinator?.reopen();
-  service.currentStatus = null;
-  service._managedInitializedProcess = null; // sticky _managedReadyOnce kept
-  setModelLifecycle(service, {
-    state: 'unloaded',
-    requested_model: service.defaultModel || service.currentModel || '',
-    status: 'Sidecar restarting',
-    percent: 0,
-    completed_bytes: 0,
-    total_bytes: 0,
-    error_code: '',
-    ready_at: null,
-  }, { emit: false });
-  const status = await service.sidecarManager.retryStart();
-  if (status.phase === 'ready') {
-    try {
-      await service._initializeManagedSidecar({ reason: 'retry_start' });
-      markManagedSidecarInitialized(service);
-    } catch (error) {
-      if (error?.error_code !== AI_ERROR_CODES.ENGINE_CONNECTION) {
-        throw error;
+  let resolveRespawn = () => {};
+  const respawnPromise = new Promise((resolve) => { resolveRespawn = resolve; });
+  service._sidecarRespawnPromise = respawnPromise;
+  try {
+    service._autoReconnectAttempted = false;
+    service._stopping = false;
+    service._modelLifecycleCoordinator?.reopen();
+    service.currentStatus = null;
+    service._managedInitializedProcess = null; // sticky _managedReadyOnce kept
+    const deferEngineBind = service.featureFlags?.decoupled_startup_load !== false
+      && ownsLocalEngineLifecycle(service)
+      && (hasStartingManagedServer(service) || service._bootModelLoadPending === true);
+    if (!deferEngineBind) {
+      setModelLifecycle(service, {
+        state: 'unloaded',
+        requested_model: service.defaultModel || service.currentModel || '',
+        status: 'Sidecar restarting',
+        percent: 0,
+        completed_bytes: 0,
+        total_bytes: 0,
+        error_code: '',
+        ready_at: null,
+      }, { emit: false });
+    }
+    const status = await service.sidecarManager.retryStart();
+    if (status.phase === 'ready') {
+      try {
+        await service._initializeManagedSidecar({
+          reason: 'retry_start',
+          ...(deferEngineBind ? { deferEngineBind: true } : {}),
+        });
+        markManagedSidecarInitialized(service);
+      } catch (error) {
+        if (error?.error_code !== AI_ERROR_CODES.ENGINE_CONNECTION) {
+          throw error;
+        }
+        markManagedSidecarInitialized(service);
       }
-      markManagedSidecarInitialized(service);
     }
-  }
-  if (status.phase === 'ready') {
-    await service.restoreAuthState();
-    await service.refreshStatusSnapshot().catch(() => null);
-    await reconcileManagedSidecarActiveTurns(service, { emitChatStream: true });
-    if (!isCurrentStart(service, lifecycleGeneration)) {
-      return buildObservedBackendStatus(service, status);
-    }
-    const reopening = reopenRuntimeAfterStart(service, lifecycleGeneration);
-    if (reopening) {
-      await reopening;
+    if (status.phase === 'ready') {
+      await service.restoreAuthState();
+      await service.refreshStatusSnapshot().catch(() => null);
+      await reconcileManagedSidecarActiveTurns(service, { emitChatStream: true });
       if (!isCurrentStart(service, lifecycleGeneration)) {
         return buildObservedBackendStatus(service, status);
       }
+      const reopening = reopenRuntimeAfterStart(service, lifecycleGeneration);
+      if (reopening) {
+        await reopening;
+        if (!isCurrentStart(service, lifecycleGeneration)) {
+          return buildObservedBackendStatus(service, status);
+        }
+      }
+      // Settled push after init, like finalizeStart (a retry after a failed
+      // start has no later lifecycle transition to leave 'sidecar_spawned').
+      const observedStatus = buildObservedBackendStatus(service, status);
+      service.emit('backend-status', observedStatus);
+      return observedStatus;
     }
-    // Settled push after init, like finalizeStart (a retry after a failed
-    // start has no later lifecycle transition to leave 'sidecar_spawned').
-    const observedStatus = buildObservedBackendStatus(service, status);
-    service.emit('backend-status', observedStatus);
-    return observedStatus;
+    return status;
+  } finally {
+    if (service._sidecarRespawnPromise === respawnPromise) {
+      service._sidecarRespawnPromise = null;
+    }
+    resolveRespawn();
   }
-  return status;
 }
 
 module.exports = {

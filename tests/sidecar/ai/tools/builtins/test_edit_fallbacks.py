@@ -8,7 +8,8 @@ from pathlib import Path
 import pytest
 
 from sidecar.ai.error_codes import CMP_TOOL_CAP_EXCEEDED
-from sidecar.ai.tools.builtins import edit_file, filesystem, shell_settings
+from sidecar.ai.tools.builtins import edit_file, filesystem
+from sidecar.ai.tools.builtins import settings as shell_settings
 from sidecar.ai.tools.builtins.edit_file import edit_file_tool
 from sidecar.ai.tools.builtins.file_state import build_no_match_message
 from sidecar.ai.tools.builtins.propose_change import propose_change_tool
@@ -73,18 +74,6 @@ _CASES = [
     ('“old”—don’t\n', '"old"-don\'t', '"new"-don\'t', "typography"),
     ("    a\n        b\n", "a\n    b", "a\n    c", "indentation"),
 ]
-
-
-@pytest.mark.parametrize(("content", "old", "new", "step"), _CASES)
-def test_flag_off_preserves_failure(
-    tmp_path: Path, content: str, old: str, new: str, step: str
-) -> None:
-    shell_settings.configure_shell_security({"edit_match_fallbacks": False})
-    result = _edit(tmp_path, content, old, new)
-    assert not result.success
-    assert result.output == build_no_match_message(content, old, "sample.txt")
-    assert "match_fallback" not in result.metadata
-    assert (tmp_path / "sample.txt").read_bytes() == content.encode()
 
 
 @pytest.mark.parametrize(("content", "old", "new", "step"), _CASES)

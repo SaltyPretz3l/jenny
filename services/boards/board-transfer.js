@@ -46,8 +46,8 @@ const CANVAS_EXT_RE = /\.canvas$/i;
 const EXT_BY_MIME = Object.freeze(Object.fromEntries(Object.entries(MIME_BY_EXT).map(([ext, mime]) => [mime, ext])));
 
 const fail = (reason, extra) => (extra ? { ok: false, reason, ...extra } : { ok: false, reason });
-const isPlainObject = (v) => v !== null && typeof v === 'object' && Object.prototype.toString.call(v) === '[object Object]';
-const readArgs = (raw, keys) => (isPlainObject(raw) && Object.keys(raw).every((key) => keys.includes(key)) ? raw : null);
+const { isRecord } = require('../value-utils');
+const readArgs = (raw, keys) => (isRecord(raw) && Object.keys(raw).every((key) => keys.includes(key)) ? raw : null);
 const codeOf = (error) => String(error?.code || error?.name || 'failed').slice(0, 40);
 
 /** The board's name as a file name: no reserved characters, no trailing dot or space, never a device name. */

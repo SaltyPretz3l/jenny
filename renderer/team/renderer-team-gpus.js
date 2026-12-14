@@ -22,7 +22,7 @@
 
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
-    || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+    || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
   const POP_ID = 'teamGpuPop';
   const ROW_PREFIX = 'teamGpu-';
@@ -71,18 +71,23 @@
     return { team_id: team.team_id, rows, live, all: rows.length };
   }
 
-  // The column's section; `label(text, count)` is the tab view's heading builder.
-  function sectionHtml(view, label) {
+  // The column's section; `heading` is `{ sectionHead, folded }` (foldable rail heading) or legacy `label(text, count)`.
+  function sectionHtml(view, heading) {
     if (!view) return '';
-    return '<div class="team-gpus" data-team-gpus>' + label(jt('team.gpus.heading', 'GPUs'), jt('team.gpus.count', '{live} of {all}', { live: view.live, all: view.all }))
-      + '<ul class="team-list">' + view.rows.map((row) => '<li>' + inv().actionButton({
+    const fact = jt('team.gpus.count', '{live} of {all}', { live: view.live, all: view.all });
+    const folded = Boolean(heading && typeof heading === 'object' && heading.folded === true);
+    const head = heading && typeof heading.sectionHead === 'function'
+      ? heading.sectionHead({ key: 'gpus', text: jt('team.gpus.heading', 'GPUs'), folded, fact })
+      : heading(jt('team.gpus.heading', 'GPUs'), fact);
+    return '<div class="team-gpus" data-team-gpus' + (folded ? ' data-folded="true"' : '') + '>' + head
+      + (folded ? '' : '<ul class="team-list">' + view.rows.map((row) => '<li>' + inv().actionButton({
         plain: true, className: 'team-row team-row--member team-row--link team-gpu-row', domId: ROW_PREFIX + row.node_id,
         dataset: { 'team-tab-action': 'gpu', 'team-gpu': row.node_id }, ariaHaspopup: 'dialog', ariaExpanded: false,
         title: row.models.join(', '),
         trustedHtml: '<span class="team-dot" data-p="' + DOTS[row.state] + '" aria-hidden="true"></span>'
           + '<span class="team-row__name" dir="auto">' + escapeHtml(row.name) + '</span>'
           + '<span class="team-row__meta">' + escapeHtml(row.word) + '</span>',
-      }) + '</li>').join('') + '</ul></div>';
+      }) + '</li>').join('') + '</ul>') + '</div>';
   }
 
   function sentenceOf(row) {

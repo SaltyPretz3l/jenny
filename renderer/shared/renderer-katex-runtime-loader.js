@@ -62,37 +62,30 @@
       return Promise.resolve(false);
     }
     const src = getKatexScriptUrl();
-    let loadPromise;
-    if (typeof window.define === 'function' && window.define.amd && typeof window.require === 'function') {
-      loadPromise = new Promise((resolve) => {
-        try {
-          window.require([src], function onAmdLoad(mod) {
-            if (!isKatexRuntimeReady() && mod && typeof mod.renderToString === 'function') {
-              window.katex = mod;
-            }
-            resolve(isKatexRuntimeReady());
-          }, function onAmdLoadError() {
-            resolve(false);
-          });
-        } catch (_error) {
-          resolve(false);
-        }
-      });
-    } else {
-      const loader = resolveScriptLoader();
-      if (!loader || typeof loader.ensureScript !== 'function') {
-        return Promise.resolve(false);
-      }
-      try {
-        loadPromise = loader.ensureScript({
-          src,
-          isReady: isKatexRuntimeReady,
-        });
-      } catch (error) {
-        loadPromise = Promise.reject(error);
-      }
+    const amd = typeof window.define === 'function' && window.define.amd && typeof window.require === 'function';
+    const loader = amd ? null : resolveScriptLoader();
+    if (!amd && (!loader || typeof loader.ensureScript !== 'function')) {
+      return Promise.resolve(false);
     }
-    katexRuntimePromise = Promise.resolve(loadPromise).catch(function onLoadError(error) {
+    const start = () => (amd ? new Promise((resolve) => {
+      try {
+        window.require([src], function onAmdLoad(mod) {
+          if (!isKatexRuntimeReady() && mod && typeof mod.renderToString === 'function') {
+            window.katex = mod;
+          }
+          resolve(isKatexRuntimeReady());
+        }, function onAmdLoadError() {
+          resolve(false);
+        });
+      } catch (_error) {
+        resolve(false);
+      }
+    }) : loader.ensureScript({ src, isReady: isKatexRuntimeReady }));
+    // Row 236 W1.1: the KaTeX sheet loads (or fails) before the engine, so no formula is typeset unstyled.
+    const sheets = globalThis.stylesheetLoaderUtils;
+    const styled = sheets && !sheets.isGroupReady('katex') ? sheets.ensureGroup('katex') : null;
+    const loadPromise = styled ? styled.then(start) : new Promise((resolve) => resolve(start()));
+    katexRuntimePromise = loadPromise.catch(function onLoadError(error) {
       // A rejected script load must resolve false (never propagate as an
       // unhandled rejection) and enter the same bounded retry path.
       if (typeof console !== 'undefined' && typeof console.warn === 'function') {

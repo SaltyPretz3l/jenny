@@ -10,6 +10,9 @@
   const MARK = '\u0001';
   const HELP = 'Help'; // id suffix, not copy
   const PROVIDERS = ['chatgpt', 'codex-cli', 'api-provider'];
+  const ENGINES = [['ninfer', 'NInfer'], ['llama-server', 'llama-server']]; // product names, not translated
+  const engineName = (id) => (ENGINES.find((entry) => entry[0] === id) || [])[1] || '';
+  const statusDot = (tone) => `<span class="settings-page-status-dot mp-dot" data-tone="${tone}" aria-hidden="true"></span>`;
   const providerLabel = (id) => (id === 'chatgpt' ? jt('settings.subagents.chatgpt', 'ChatGPT')
     : id === 'codex-cli' ? jt('settings.subagents.codexCli', 'Codex CLI') : jt('settings.subagents.apiProvider', 'API providers'));
 
@@ -22,7 +25,7 @@
     const settingsField = inv.settingsField || tryRequire('../inventory/settings-field');
     const selectField = inv.selectField || tryRequire('../inventory/select-field');
     const actionButton = inv.actionButton || tryRequire('../inventory/action-button');
-    const escapeHtml = (win.stringUtils || tryRequire('../shared/string-utils') || {}).escapeHtml || String;
+    const escapeHtml = (win.stringUtils || tryRequire('../../shared/string-utils') || {}).escapeHtml || String;
     const canon = (win.rendererModelLibraryFormatUtils || tryRequire('./renderer-model-library-format-utils') || {}).canonicalOllamaTag
       || ((value) => String(value || '').trim().toLowerCase());
     if (!doc || !utils || typeof settingsField !== 'function' || typeof selectField !== 'function' || typeof actionButton !== 'function') return null;
@@ -35,11 +38,58 @@
     const name = (id) => utils.displayModelId(id);
     const features = () => state.features || {};
     const toolsOff = () => features().tools?.subagents === false || features().availability?.tools?.subagents?.enabled === false;
-    const strong = (html, value) => html.replace(MARK, `<strong>${escapeHtml(value)}</strong>`);
+    const strong = (html, value) => html.replace(MARK, () => `<strong>${escapeHtml(value)}</strong>`);
     const line = (text, value) => ({ html: strong(escapeHtml(text), value) });
     const link = (section, label) => actionButton({ plain: true, className: 'settings-row-link', label, dataset: { 'open-settings-section': section } });
 
     function group(label, items) { return items.length ? [{ label, options: items }] : []; }
+
+    // Row 179 P5: the Local helper's saved pick, its choices, why it cannot change, and its one status line.
+    function localHelper() {
+      const f = features();
+      const status = f.localSubagentEngineStatus || {};
+      const lists = f.localSubagentEngineModels || {};
+      const engine = engineName(f.localSubagentEngine?.engine) ? f.localSubagentEngine.engine : '';
+      const model = engine ? String(f.localSubagentEngine.model || '') : '';
+      const value = engine && model ? `${engine}|${model}` : '';
+      const entries = ENGINES.map(([id, label]) => ({ id, label, items: (Array.isArray(lists[id]) ? lists[id] : []).filter((item) => typeof item?.model === 'string' && item.model).slice(0, 64) }));
+      const known = entries.flatMap((entry) => entry.items.map((item) => ({ ...item, value: `${entry.id}|${item.model}` })));
+      const itemLabel = (item) => String(item.label || item.model);
+      const groups = entries.flatMap((entry) => group(entry.label, entry.items.map((item) => (item.eligible === false
+        ? { value: `${entry.id}|${item.model}`, label: jt('settings.roles.localHelper.cannotRun', '{label} · {engine} can’t run this model', { label: itemLabel(item), engine: entry.label }), disabled: true }
+        : { value: `${entry.id}|${item.model}`, label: itemLabel(item) }))));
+      const missing = value && !known.some((item) => item.value === value);
+      const options = [{ value: '', label: jt('settings.roles.localHelper.none', 'None') }, ...groups,
+        ...(missing ? [{ value, label: jt('settings.roles.localHelper.notOnPc', '{model} · not on this PC', { model }), disabled: true }] : [])];
+      const flagOff = status.reason === 'flag_off';
+      const why = flagOff ? jt('settings.roles.localHelper.flagOff', 'Switched off for this PC by a start-up setting.')
+        : status.reason === 'hosted' ? jt('settings.roles.localHelper.hosted', 'Not available on a PC that hosts a team.')
+          : status.reason === 'forced_local' ? jt('settings.roles.localHelper.forcedLocal', 'Force local inference is on, so no cloud model runs the chat. Turn it off to use this.')
+            : toolsOff() ? jt('settings.roles.localHelper.toolsOff', 'Turn on "Delegated research" in Tools to use this.')
+              : !value && !known.some((item) => item.eligible !== false) ? jt('settings.roles.localHelper.nothingToPick', 'No model on this PC runs on NInfer or llama-server. Add one in Models to use this.') : '';
+      const found = known.find((item) => item.value === value);
+      return { value, options, reason: why, disabled: Boolean(why), picked: Boolean(value), gone: status.reason === 'model_unavailable',
+        tag: flagOff ? { text: jt('settings.roles.localHelper.managed', 'Managed'), tone: 'managed' } : null,
+        name: found ? itemLabel(found) : model, line: why ? { html: '' } : localHelperLine(status, engine, model) };
+    }
+
+    function localHelperLine(status, savedEngine, savedModel) {
+      const engine = engineName(status.engine) || engineName(savedEngine);
+      const provider = String(status.provider || '');
+      const say = (tone, text) => ({ html: statusDot(tone) + escapeHtml(text) });
+      switch (status.reason) {
+        case '': return !status.ready ? { html: '' } : say('ready', provider
+          ? jt('settings.roles.localHelper.ready', 'Ready on {engine}. Its results are sent to {provider}, the chat’s provider.', { engine, provider })
+          : jt('settings.roles.localHelper.readyNoProvider', 'Ready on {engine}.', { engine }));
+        case 'starting': return say('busy', jt('settings.roles.localHelper.starting', 'Starting on {engine}. It stays in graphics memory while a cloud model runs the chat.', { engine }));
+        case 'primary_local': return say('off', jt('settings.roles.localHelper.primaryLocal', 'Starts on {engine} when a cloud model runs the chat. Now the chat runs on this PC.', { engine }));
+        case 'team': return say('off', jt('settings.roles.localHelper.team', 'Not used while a team model runs the chat.'));
+        case 'stopped': case 'other_model': return say('off', jt('settings.roles.localHelper.stopped', 'Stopped. It starts again with the next cloud model load.'));
+        case 'crashed': return say('failed', jt('settings.roles.localHelper.crashed', 'Stopped unexpectedly. It starts again with the next cloud model load.'));
+        case 'model_unavailable': return { ...say('failed', jt('settings.roles.localHelper.gone', '{model} is no longer on this PC. Work for the local helper fails until you pick another model or None.', { model: String(status.model || savedModel) })), tone: 'failed' };
+        default: return { html: '' };
+      }
+    }
 
     function compute() {
       const data = Array.isArray(state.modelList?.data) ? state.modelList.data : [];
@@ -100,24 +150,40 @@
             ? line(jt('settings.chat.models.check.runsOn', 'Checks run on {model}.', { model: MARK }), name(checkId))
             : { ...line(jt('settings.chat.models.check.willWait', 'Checks will wait: {model}. Pick a bigger model here or above.', { model: MARK }), jt('settings.chat.models.check.underFloor', '{model} is under 7B', { model: name(checkId) })), warn: true },
       }];
+      const lh = localHelper();
       const helpers = PROVIDERS.filter((id) => features().subagentModelCatalogs?.[id]?.models?.length || features().subagentRouting?.[id]?.defaultModel);
       helpers.forEach((id) => {
         const models = (features().subagentModelCatalogs?.[id]?.models || []).slice(0, 128);
         const current = String(features().subagentRouting?.[id]?.defaultModel || '');
         const items = models.map((model) => ({ value: model.id, label: model.label || model.id, disabled: model.available === false }));
+        const isLocal = current === 'local';
+        const localOption = { value: 'local', disabled: !lh.picked || lh.disabled || lh.gone,
+          label: lh.picked ? jt('settings.roles.helper.localPicked', 'Local helper · {model}', { model: lh.name }) : jt('settings.roles.helper.localNone', 'Local helper · none picked') };
+        const what = isLocal ? jt('settings.roles.helper.whatLocal', '{model} on this PC', { model: lh.name })
+          : current ? String(models.find((model) => model.id === current)?.label || current) : jt('settings.roles.helper.whatChat', 'the chat’s own model');
         rows.push({
           id: `modelRoleHelper-${id}`, key: `helper:${id}`, label: jt('settings.roles.helper.label', 'Helpers under {provider} chats', { provider: providerLabel(id) }),
           help: jt('settings.roles.helper.help', 'The model a {provider} chat hands side work to.', { provider: providerLabel(id) }),
-          options: [{ value: '', label: jt('settings.roles.helper.first', 'Same model as the chat') }, ...(current && !models.some((model) => model.id === current) ? [{ value: current, label: current }] : []), ...items],
+          options: [{ value: '', label: jt('settings.roles.helper.first', 'Same model as the chat') }, ...(current && !isLocal && !models.some((model) => model.id === current) ? [{ value: current, label: current }] : []),
+            ...group(jt('settings.roles.group.cloud', 'Cloud · leaves this PC'), items), { label: jt('settings.roles.group.local', 'On this PC'), options: [localOption] }],
           value: current, unavailable: toolsOff(),
           line: toolsOff() ? { html: escapeHtml(jt('settings.roles.helper.off', 'Subagents are off in Tools, so helpers do not run.')) }
-            : { html: `${escapeHtml(jt('settings.roles.helper.limits', 'Effort limits and allowed models stay in'))} ${link('tools', jt('settings.roles.helper.limitsLink', 'Tools › Subagents'))}.` },
+            : isLocal && (lh.gone || !lh.picked || lh.disabled) ? { html: `<strong>${escapeHtml(lh.gone ? jt('settings.roles.helper.localGone', 'Side work fails: the local helper’s model is gone.')
+              : !lh.picked ? jt('settings.roles.helper.localUnpicked', 'Side work fails: no local helper is picked.')
+                : jt('settings.roles.helper.localUnavailable', 'Side work fails: the local helper is unavailable here.'))}</strong> ${escapeHtml(jt('settings.roles.helper.localGonePick', 'Pick another helper here or in Local helper below.'))}`, warn: true }
+              : { html: `${strong(escapeHtml(jt('settings.roles.helper.runsOn', 'Side work runs on {what}.', { what: MARK })), what)} ${escapeHtml(jt('settings.roles.helper.limitsIn', 'Limits are in'))} ${link('tools', jt('settings.roles.helper.limitsLink', 'Tools › Subagents'))}.` },
+          local: isLocal,
         });
+      });
+      rows.push({
+        id: 'modelRoleLocalHelper', key: 'localHelper', label: jt('settings.roles.localHelper.label', 'Local helper'),
+        help: jt('settings.roles.localHelper.help', 'A model on this PC that cloud chats can hand read-only side work to. It reads on this PC; its results go back to the cloud chat.'),
+        options: lh.options, value: lh.value, unavailable: lh.disabled, reason: lh.reason, tag: lh.tag, line: lh.line,
       });
       const cloudRoles = [];
       if (isCloud(snap.model)) cloudRoles.push(rows[1].label);
       if (isCloud(checkId)) cloudRoles.push(rows[2].label);
-      helpers.forEach((id, index) => cloudRoles.push(rows[3 + index].label));
+      helpers.forEach((id, index) => { if (!rows[3 + index].local) cloudRoles.push(rows[3 + index].label); });
       const summary = !cloudRoles.length ? jt('settings.roles.summary.none', 'Every model Jenny may load or call on her own. None of these uses a cloud model.')
         : cloudRoles.length === 1 ? jt('settings.roles.summary.one', 'Every model Jenny may load or call on her own. {n} of these uses a cloud model: {roles}.', { n: 1, roles: cloudRoles[0] })
           : jt('settings.roles.summary.many', 'Every model Jenny may load or call on her own. {n} of these use a cloud model: {roles}.', { n: cloudRoles.length, roles: cloudRoles.join(', ') });
@@ -158,10 +224,10 @@
       if (nextStore !== store) { off?.(); store = nextStore; off = store?.subscribe?.(render) || null; }
       const { rows, summary } = compute();
       doc.getElementById('modelRolesSummary').textContent = summary;
-      const signature = JSON.stringify(rows.map((row) => [row.id, row.label, row.help]));
+      const signature = JSON.stringify(rows.map((row) => [row.id, row.label, row.help, row.reason || '', row.tag?.text || '']));
       if (signature !== structure) {
         structure = signature;
-        list.innerHTML = rows.map((row) => settingsField({ id: `${row.id}Row`, variant: 'row', label: row.label, help: row.help, helpId: row.id + HELP,
+        list.innerHTML = rows.map((row) => settingsField({ id: `${row.id}Row`, variant: 'row', label: row.label, help: row.help, reason: row.reason, tag: row.tag, helpId: row.id + HELP,
           controlHtml: selectField({ id: `${row.id}Select`, ariaLabel: row.label, describedBy: row.id + HELP, dataset: { 'model-role': row.key }, options: [] }) })).join('');
         rows.forEach((row) => {
           const effective = doc.createElement('p');
@@ -186,6 +252,7 @@
         field.classList.toggle('settings-field--unavailable', row.unavailable === true);
         if (effective.dataset.html !== row.line.html) { effective.innerHTML = row.line.html; effective.dataset.html = row.line.html; }
         effective.classList.toggle('settings-field-effective--warn', row.line.warn === true);
+        if (row.line.tone) effective.setAttribute('data-tone', row.line.tone); else effective.removeAttribute('data-tone');
       });
     }
 
@@ -199,6 +266,16 @@
           return true;
         }
         if (key === 'jenny' || key === 'check') return (await store?.setModels?.({ [key === 'jenny' ? 'model' : 'check_model']: value }))?.ok === true;
+        if (key === 'localHelper') {
+          const bar = value.indexOf('|');
+          const sent = bar < 0 ? { engine: '' } : { engine: value.slice(0, bar), model: value.slice(bar + 1) };
+          const payload = await win.jennyShell?.features?.updateSettings?.({ localSubagentEngine: sent });
+          if (payload?.localSubagentEngine?.engine !== sent.engine || String(payload.localSubagentEngine.model || '') !== String(sent.model || '')) return false;
+          const f = features();
+          // Status and model lists arrive only through features.onChanged: this reply can be older than a push already applied.
+          state.features = { ...f, localSubagentEngine: payload.localSubagentEngine, ...(payload.subagentRouting ? { subagentRouting: payload.subagentRouting } : {}) };
+          return true;
+        }
         const provider = key.slice('helper:'.length);
         const payload = await win.jennyShell?.features?.updateSettings?.({ subagentRouting: { [provider]: { defaultModel: value } } });
         if (payload?.subagentRouting?.[provider]?.defaultModel !== value) return false;

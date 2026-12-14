@@ -18,7 +18,7 @@ const browserPath = [
 const SKIP = !browserPath && 'No local Chromium available; set JENNY_TEST_CHROMIUM';
 
 const MODULES = [
-  'renderer/shared/string-utils.js',
+  'shared/string-utils.js',
   // renderer-settings-support.js reads its tool rows' copy from the descriptors at load (index.html order).
   'renderer/shell/renderer-settings-field-descriptors.js',
   'renderer/shell/renderer-settings-field-copy.js',
@@ -84,6 +84,18 @@ function startStreaming() {
 
 const isCompact = () => document.querySelector('#composerWrap .composer').hasAttribute('data-toolbar-compact');
 
+/* Row 236 W1.1: index.html links only the boot sheets and the app's JS (blocked here) loads the rest. A layout
+   gate adds every lazy sheet but Team's, and the one palette it measures with, at its manifest slot, so it lays
+   out against the full cascade as before. */
+async function loadLazyStylesheets(page, { palette = '' } = {}) {
+  const { CASCADE, paletteHref } = require('../../renderer/shared/stylesheet-manifest');
+  const sheets = CASCADE.filter((entry) => entry.slot && entry.group !== 'team' && (entry.group !== 'palettes' || entry.href === paletteHref(palette)));
+  await page.evaluate((list) => Promise.all(list.reverse().map(({ href, slot }) => new Promise((resolve) => {
+    const link = Object.assign(document.createElement('link'), { rel: 'stylesheet', href, onload: resolve, onerror: resolve });
+    document.querySelector(`[data-jenny-css-slot="${slot}"]`).after(link);
+  }))), sheets.map(({ href, slot }) => ({ href, slot })));
+}
+
 /* One composer in pane 0 of a two-pane view, pane 0 `paneWidth` px wide. */
 async function mountComposer(browser, { paneWidth, lang = 'en', palette = 'darkroom', streaming = false, mode = 'auto', waitCompact = true, hostSelector = '#chatPane0', viewport = { width: 1584, height: 914 } }) {
   // The app's CSP forbids inline script; the modules are injected as text.
@@ -100,6 +112,7 @@ async function mountComposer(browser, { paneWidth, lang = 'en', palette = 'darkr
     document.documentElement.dataset.chatWidth = 'standard';
     document.getElementById('startupOverlay').remove();
   }, { strings: catalog(lang), palette });
+  await loadLazyStylesheets(page, { palette });
   for (const file of MODULES) await page.addScriptTag({ content: fs.readFileSync(path.join(ROOT, file), 'utf8') });
   await page.evaluate(`window.__startStreaming = ${startStreaming}; window.__populateSettingsGroup = ${populateSettingsGroup}`);
   await page.evaluate(() => window.rendererDictationController.insertMicBefore(document.getElementById('stopStreamButton'), window.inventoryActionButton));
@@ -216,4 +229,4 @@ function assertOneCleanLine({ pane, composer, buttons }, label, expectedControls
   assert.ok(Math.max(...middles) - Math.min(...middles) <= 2, `${label}: one line (${middles.join(', ')})`);
 }
 
-module.exports = { SKIP, browserPath, withBrowser, mountComposer, startStreaming, measureButtons, measureControlSizes, assertControlSizes, assertOneCleanLine, isCompact };
+module.exports = { SKIP, browserPath, withBrowser, loadLazyStylesheets, mountComposer, startStreaming, measureButtons, measureControlSizes, assertControlSizes, assertOneCleanLine, isCompact };

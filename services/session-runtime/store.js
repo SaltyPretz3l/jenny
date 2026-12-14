@@ -1,6 +1,13 @@
 'use strict';
 const { createRuntimeStoreIO } = require('./store-io');
 const { compactTerminalDetail } = require('./terminal-retention');
+const {
+  pruneTerminalTombstones,
+  pruneWorkIds,
+  readPruneJournal,
+  removePruneJournalBestEffort,
+  removeWorkFilesBestEffort,
+} = require('./terminal-prune');
 const { isPendingInputRevision, updatePendingInput } = require('./pending-input');
 const { TERMINAL, isTerminalTombstone } = require('./terminal-retention-contract');
 const path = require('node:path');
@@ -301,6 +308,8 @@ class RuntimeStore {
   }
 
   compactTerminalDetail(options) { return compactTerminalDetail(this, options); }
+  pruneTerminalTombstones(options) { return pruneTerminalTombstones(this, options); }
+  pruneWorkIds(workIds) { return pruneWorkIds(this, workIds); }
 
   listReadyCandidates({ limit = 256 } = {}) {
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 256) {
@@ -384,6 +393,10 @@ class RuntimeStore {
     }
   }
   _load(pauseUnfinished = true) {
+    const pruneRead = readPruneJournal(this);
+    if (!pruneRead.ok) return this._setReadOnly(pruneRead.reason, pruneRead.error);
+    const pruneJournal = pruneRead.journal;
+    const prunedSet = pruneJournal ? new Set(pruneJournal.work_ids) : null;
     const journalRead = this._readDocument(this.journalPath, MAX_WORK_RECORD_BYTES + 64 * 1024);
     let journal = null;
     if (journalRead.status === 'corrupt') return this._setReadOnly('journal_unreadable', journalRead.error);
@@ -418,15 +431,17 @@ class RuntimeStore {
       const indexedIds = new Set(baseSummaries.map((entry) => entry.work_id));
       const allIds = new Set([...indexedIds, ...this.recordFiles]);
       for (const workId of allIds) {
-        if (workId !== journal?.work_id
+        if (workId !== journal?.work_id && !prunedSet?.has(workId)
           && (indexedIds.has(workId) !== this.recordFiles.has(workId))) {
           return this._setReadOnly('index_record_mismatch');
         }
       }
       // Validate every body before any repair write, but retain only a bounded
       // cache. Terminal future/corrupt records must not become hidden by index IO.
-      const mustLoad = baseSummaries.map((entry) => entry.work_id);
-      if (journal && this.recordFiles.has(journal.work_id)) mustLoad.push(journal.work_id);
+      const mustLoad = baseSummaries.map((entry) => entry.work_id).filter((id) => !prunedSet?.has(id));
+      if (journal && this.recordFiles.has(journal.work_id) && !prunedSet?.has(journal.work_id)) {
+        mustLoad.push(journal.work_id);
+      }
       for (const workId of new Set(mustLoad)) {
         const checked = this._readRecordFile(workId);
         if (!checked.ok) return this._setReadOnly(checked.reason, checked.error);
@@ -440,6 +455,7 @@ class RuntimeStore {
       }
     } else {
       for (const workId of this.recordFiles) {
+        if (prunedSet?.has(workId)) continue;
         const checked = this._readRecordFile(workId);
         if (!checked.ok) return this._setReadOnly(checked.reason, checked.error);
         reconstructedSummaries.push(workSummary(checked.record));
@@ -503,13 +519,14 @@ class RuntimeStore {
     }
     let summaries = loadedIndex?.ok
       ? [...loadedIndex.document.summaries] : reconstructedSummaries;
+    if (prunedSet) summaries = summaries.filter((entry) => !prunedSet.has(entry.work_id));
     if (journal) {
       const journalIndex = summaries.findIndex((entry) => entry.work_id === journal.work_id);
       if (journalIndex >= 0) summaries[journalIndex] = journal.summary;
       else summaries.push(journal.summary);
     }
     const expected = createIndexDocument(summaries,
-      Math.max(loadedIndex?.document.revision || 0, journal?.index_revision || 0),
+      Math.max(loadedIndex?.document.revision || 0, journal?.index_revision || 0, pruneJournal?.index_revision || 0),
       loadedIndex?.document.next_submission_sequence || null);
     const checkedExpected = validateIndexDocument(expected);
     if (!checkedExpected.ok) return this._setReadOnly(checkedExpected.reason);
@@ -523,10 +540,14 @@ class RuntimeStore {
       });
     if (capacityReason && !recoverablePendingCapacity) return this._setReadOnly(capacityReason);
     try {
-      if (indexRead.status === 'missing' || journal) this.io.writeJsonAtomic(this.indexPath, reconstructedIndex);
+      if (indexRead.status === 'missing' || journal || pruneJournal) {
+        this.io.writeJsonAtomic(this.indexPath, reconstructedIndex);
+      }
+      if (pruneJournal) removeWorkFilesBestEffort(this, pruneJournal.work_ids);
     } catch (error) { return this._setReadOnly('index_repair_failed', error); }
     this.index = reconstructedIndex;
     if (journal) this._removeJournalBestEffort(); // Committed state is published; a stuck journal is cleanup only.
+    if (pruneJournal) removePruneJournalBestEffort(this);
     for (const [workId, record] of this.records) {
       if (TERMINAL.has(record.status)) this.records.delete(workId);
     }

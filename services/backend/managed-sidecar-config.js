@@ -21,6 +21,9 @@ const {
   getConfiguredMaxCodeIntelligenceToolCallsPerTurn,
   getConfiguredToolsPythonRuntimeTimeoutSeconds,
   getConfiguredToolsPythonRuntimeMaxMemoryMb,
+  getConfiguredToolsDatasetTimeoutSeconds,
+  getConfiguredToolsDatasetMaxMemoryMb,
+  getConfiguredToolsDatasetMaxSpillGb,
   getConfiguredTokenBudgetTuning,
   getConfiguredCloudLoopProfile,
 } = require('./managed-sidecar-engine-tuning');
@@ -52,6 +55,7 @@ const {
   getConfiguredTelemetrySettings,
   getConfiguredToolPolicySnapshot,
   getConfiguredToolsComputerUseEnabled,
+  getConfiguredToolsDatasetEnabled,
   getConfiguredToolsImageReadEnabled,
   getConfiguredToolsLspEnabled,
   getConfiguredToolsPythonRuntimeEnabled,
@@ -114,6 +118,7 @@ const HOSTED_TOOL_CAPABILITY_POLICY = Object.freeze({
   tools_browser_use_enabled: false,
   tools_run_view_enabled: false,
   tools_computer_use_enabled: false,
+  tools_dataset_enabled: false,
   tools_verify_enabled: false,
   tools_image_generate_enabled: false,
   tools_home_enabled: false, tools_next_step_enabled: false,
@@ -168,7 +173,10 @@ function buildManagedSidecarConfig(service, { telemetrySettings = null } = {}) {
   const assistantIdentity = getConfiguredAssistantIdentity(service);
   const compactionTuning = getConfiguredCompactionTuning(service);
   const generationProfiles = getConfiguredGenerationProfiles(service);
-  const configuredModel = resolveManagedConfiguredModel(service);
+  const deferEngineBind = service._deferEngineBindForInit === true && service.hostMode !== 'server';
+  const configuredModel = deferEngineBind ? '' : resolveManagedConfiguredModel(service);
+  const deferEngineProbe = service.hostMode !== 'server'
+    && (deferEngineBind || (!configuredModel && service._deferEngineProbeForInit === true));
   const configuredContextLengthOverride = getConfiguredContextLengthOverride(
     compactionTuning, configuredModel, engineType
   );
@@ -198,7 +206,6 @@ function buildManagedSidecarConfig(service, { telemetrySettings = null } = {}) {
     // Only the owning manager can promise prefill progress: today llama-server.
     // Strata never sends prompt_progress for Inkling (row 200 F10).
     managed_prefill_progress: endpointOwner?.kind === 'llama-server'
-      && service.featureFlags?.prefill_progress === true
       && endpointOwner.manager.supportsPrefillProgress?.() === true,
     model: configuredModel,
     ...buildApiProviderSidecarConfig(service, engineType, configuredModel), // row 78: descriptor + limits
@@ -210,8 +217,8 @@ function buildManagedSidecarConfig(service, { telemetrySettings = null } = {}) {
       : openAiCompatibleContextLength,
     context_length_override: configuredContextLengthOverride,
     ollama_request_timeout_seconds: getConfiguredOllamaRequestTimeoutSeconds(service),
-    // The no-silent-pull rule's opt-out: load_model may download a missing model only when it is off.
-    ollama_allow_auto_pull: service.featureFlags?.no_silent_model_pull === false,
+    ollama_allow_auto_pull: false,
+    defer_engine_probe: deferEngineProbe,
     ollama_models_dir: ollamaModelsDirState.modelsDir,
     tools_workspace_root: hasWorkspaceRoot ? workspaceRoot : null,
     desktop_execution_policy_version: service.configService?.getState?.()?.commandSandbox?.enabled === true ? 1 : null,
@@ -226,14 +233,18 @@ function buildManagedSidecarConfig(service, { telemetrySettings = null } = {}) {
     tools_lsp_enabled: getConfiguredToolsLspEnabled(service),
     tools_worktree_enabled: getConfiguredToolsWorktreeEnabled(service),
     electron_tool_bridge_enabled: Boolean(service.toolExecutor),
-    tools_workspace_manifest_enabled: service.featureFlags?.workspace_manifest === true,
-    repo_delta_resume_enabled: service.featureFlags?.repo_delta_resume === true,
+    tools_workspace_manifest_enabled: true,
+    repo_delta_resume_enabled: true,
     tools_automations_enabled: service.featureFlags?.tools_automations_enabled === true,
     tools_workspace_present_enabled: service.featureFlags?.tools_workspace_present_enabled === true,
     tools_preview_test_enabled: service.featureFlags?.tools_preview_test_enabled === true,
     tools_browser_use_enabled: service.featureFlags?.tools_browser_use_enabled === true,
     tools_run_view_enabled: service.featureFlags?.tools_run_view_enabled === true && service.featureFlags?.live_run_view !== false, // row 197
     tools_computer_use_enabled: service.featureFlags?.tools_computer_use_enabled === true && process.platform === 'win32' && getConfiguredToolsComputerUseEnabled(service), // row 196
+    tools_dataset_enabled: service.featureFlags?.tools_dataset_enabled === true && getConfiguredToolsDatasetEnabled(service), // row 238
+    tools_dataset_timeout_seconds: getConfiguredToolsDatasetTimeoutSeconds(service),
+    tools_dataset_max_memory_mb: getConfiguredToolsDatasetMaxMemoryMb(service),
+    tools_dataset_max_spill_gb: getConfiguredToolsDatasetMaxSpillGb(service),
     tools_verify_enabled: service.featureFlags?.tools_verify_enabled === true,
     tools_image_generate_enabled: service.featureFlags?.tools_image_generate_enabled === true,
     tools_home_enabled: service.featureFlags?.tools_home_enabled === true, tools_next_step_enabled: service.featureFlags?.tools_next_step_enabled === true,
@@ -384,11 +395,6 @@ function buildManagedSidecarConfig(service, { telemetrySettings = null } = {}) {
     }
     config[key] = value;
   }
-  // Runtime checkpoints require additive canonical events even when legacy UI
-  // rollout flags are off. This does not change the application's flag settings.
-  if (service.featureFlags?.session_runtime === true) {
-    config.feature_flags = { ...config.feature_flags, canonical_turn_events: true };
-  }
   if (engineType === 'vllm') {
     const vllmState = getConfiguredLocalVllmState(service);
     const port = Number(vllmState?.port);
@@ -457,6 +463,7 @@ function buildManagedSidecarConfig(service, { telemetrySettings = null } = {}) {
       tools_shell_enabled: hostExecutionWorkerEnabled,
       electron_tool_bridge_enabled: true,
       repo_delta_resume_enabled: false,
+      defer_engine_probe: false,
       ...hostedRootBoundaryConfig(service, hasWorkspaceRoot),
     });
     if (hostedEndpoint?.apiUrl && ['ollama', 'openai-compatible'].includes(engineType)) {

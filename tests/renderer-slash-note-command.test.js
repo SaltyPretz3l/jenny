@@ -68,7 +68,7 @@ test('the stable note-full failure stays actionable', async () => {
 });
 
 test('the stable note_full code survives translated action copy', async () => {
-  const i18n = require('../renderer/shared/i18n-utils').createI18n();
+  const i18n = require('../shared/i18n-utils').createI18n();
   i18n.load({ tag: 'qps-ploc', strings: {
     'dashboard.scratchpad.actions.noteFull': '[Nøţę fűļļ]',
     'composer.slash.scratchpadTitle': '[Scråtchpad]',

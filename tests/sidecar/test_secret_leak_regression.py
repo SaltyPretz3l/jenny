@@ -23,12 +23,12 @@ import logging
 
 from sidecar.ai.tools.sanitization import redact_obvious_secrets, sanitize_tool_output
 from sidecar.runtime.diagnostics import (
-    StructuredLogFormatter,
     apply_logging_preferences,
     build_redacted_snippet_data,
     sanitize_diagnostic_text,
     sanitize_diagnostic_value,
 )
+from sidecar.runtime.diagnostics_handlers import StructuredLogFormatter
 from sidecar.runtime.rpc import error_response
 
 # Representative secret-shaped strings. All are fabricated and match the

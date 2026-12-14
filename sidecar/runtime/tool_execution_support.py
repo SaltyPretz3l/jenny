@@ -10,6 +10,8 @@ from sidecar.ai.error_codes import (
     CMP_MODE_TOOL_BLOCKED,
     CMP_TOOL_COMMAND_BLOCKED,
     CMP_TOOL_DISABLED,
+    CMP_TOOL_EXECUTION_FAILED,  # noqa: F401 -- facade for tool_execution_results
+    CMP_TOOL_POLICY_DENIED,
 )
 from sidecar.ai.feature_flags import FEATURE_SHELL_SECURITY, is_feature_flag_enabled
 from sidecar.ai.mcp.exceptions import MCPError
@@ -60,6 +62,7 @@ __all__ = [
     "CMP_MODE_TOOL_BLOCKED",
     "CMP_TOOL_COMMAND_BLOCKED",
     "CMP_TOOL_DISABLED",
+    "CMP_TOOL_POLICY_DENIED",
     "CommandVerdict",
     "FEATURE_SHELL_SECURITY",
     "GenerationResult",

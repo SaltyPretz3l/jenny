@@ -10,6 +10,7 @@
 // The type is decided by the bytes, never by the client's MIME or file name:
 // a phone is untrusted, and an SVG or HTML page dressed as a photo is refused.
 const crypto = require('node:crypto');
+const fs = require('node:fs');
 const path = require('node:path');
 const { REMOTE_LIMITS } = require('./remote-limits');
 const { remoteError, isRemoteError } = require('./remote-errors');
@@ -27,6 +28,7 @@ const CAPS = Object.freeze({
 const FILE_EXTENSIONS = new Set(['.txt', '.md', '.json', '.csv', '.log', '.yaml', '.yml', '.xml', '.html', '.css',
   '.js', '.ts', '.py', '.rs', '.go', '.java', '.c', '.h', '.cpp', '.sh', '.ps1', '.toml', '.ini', '.sql']);
 const INLINE_MIMES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp']);
+const UPLOADS_IN_FLIGHT_PER_DEVICE = 2;
 // ISO base-media brands that carry audio; AVIF/HEIF images share the ftyp box and stay out.
 const MP4_AUDIO_BRANDS = new Set(['M4A ', 'M4B ', 'M4P ', 'mp41', 'mp42', 'isom', 'iso2', 'iso5', 'iso6', 'dash',
   'qt  ', '3gp4', 'F4A ', 'F4B ']);
@@ -124,15 +126,46 @@ function createRemoteAssets({
   getAttachmentAuthority = ensureSessionAttachmentAuthority,
   // Waiting uploads of all devices together; injectable so a test needs no 64 MiB.
   maxPendingBytes = REMOTE_LIMITS.UPLOAD_PENDING_MAX_BYTES,
+  setTimer = setTimeout,
+  clearTimer = clearTimeout,
 } = {}) {
   if (!backendService) throw new TypeError('remote assets need the backend service');
   const assets = new Map();
+  // JB-012: bodies still being read: the bytes they hold in all, and how many each device has open.
+  let reservedTotal = 0;
+  let disposals = 0; // a release from before a dispose gives nothing back
+  const inFlight = new Map();
+  let sweepTimer = null;
+
+  function clearSweepTimer() {
+    if (sweepTimer !== null) {
+      clearTimer(sweepTimer);
+      sweepTimer = null;
+    }
+  }
+
+  function scheduleSweep() {
+    clearSweepTimer();
+    if (assets.size === 0) return;
+    let earliest = Infinity;
+    for (const entry of assets.values()) {
+      if (entry.expiresAt < earliest) earliest = entry.expiresAt;
+    }
+    const delay = Math.max(1, earliest - now());
+    sweepTimer = setTimer(() => {
+      sweepTimer = null;
+      sweep();
+      scheduleSweep();
+    }, delay);
+    sweepTimer?.unref?.();
+  }
 
   function sweep() {
     const at = now();
     for (const [id, entry] of assets) {
       if (entry.expiresAt <= at) assets.delete(id);
     }
+    if (assets.size === 0) clearSweepTimer();
   }
 
   function countFor(deviceId) {
@@ -182,6 +215,29 @@ function createRemoteAssets({
     }
   }
 
+  // Holds a body's declared length (or the kind's whole cap when none is declared)
+  // against the waiting-uploads cap while it is read, two bodies per device at
+  // most. Returns the release, which gives the bytes back once.
+  function reserve(deviceId, kind, declaredBytes) {
+    if (typeof deviceId !== 'string' || !deviceId) throw remoteError('unauthorized');
+    if (!KINDS.has(kind)) throw remoteError('invalid_request', 'bad_params');
+    const bytes = Number.isSafeInteger(declaredBytes) && declaredBytes >= 0 ? declaredBytes : CAPS[kind];
+    const open = inFlight.get(deviceId) || 0;
+    if (open >= UPLOADS_IN_FLIGHT_PER_DEVICE) throw remoteError('rate_limited', 'too_many_uploads');
+    if (pendingBytes() + reservedTotal + bytes > maxPendingBytes) throw remoteError('payload_too_large');
+    inFlight.set(deviceId, open + 1);
+    reservedTotal += bytes;
+    const generation = disposals;
+    let released = false;
+    return () => {
+      if (released || generation !== disposals) return;
+      released = true;
+      reservedTotal -= bytes;
+      const left = (inFlight.get(deviceId) || 1) - 1;
+      if (left > 0) inFlight.set(deviceId, left); else inFlight.delete(deviceId);
+    };
+  }
+
   function upload(actor, meta, bytes) {
     precheck(actor, meta);
     const deviceId = actor.device_id;
@@ -205,6 +261,7 @@ function createRemoteAssets({
       bytes: Buffer.from(bytes),
       expiresAt: now() + REMOTE_LIMITS.ASSET_TTL_MS,
     }));
+    scheduleSweep();
     return { asset_id: assetId, kind, name: cleaned, size: bytes.length };
   }
 
@@ -270,6 +327,7 @@ function createRemoteAssets({
     }
     // Single use: from here the uploads are gone whether or not the send succeeds.
     for (const entry of entries) assets.delete(entry.id);
+    scheduleSweep();
     const media = entries.filter((entry) => entry.kind !== 'file')
       .map((entry) => ({ kind: entry.kind, name: entry.name, bytes: entry.bytes, durationMs: durations.get(entry.id) }));
     const attachments = storeMedia(media, sessionId);
@@ -296,15 +354,63 @@ function createRemoteAssets({
     return { bytes: Buffer.from(entry.bytes), mime: entry.mime, inline: INLINE_MIMES.has(entry.mime) };
   }
 
+  // Reads a persisted image attachment that belongs to a visible personal session.
+  // Enforces session visibility, transcript membership, managed-root realpath containment, and magic bytes.
+  async function readSessionImage(_actor, sessionId, attachmentId) {
+    if (typeof sessionId !== 'string' || !sessionId || typeof attachmentId !== 'string' || !attachmentId) {
+      throw remoteError('not_found');
+    }
+    if (isVisibleSession(sessionId) !== true) throw remoteError('not_found');
+    const store = backendService.attachmentAssetStore;
+    if (!store || typeof store.resolveManagedAssetRealPath !== 'function'
+      || typeof backendService.getSessionMessages !== 'function') {
+      throw remoteError('not_found');
+    }
+    let stored;
+    try { stored = await backendService.getSessionMessages(sessionId); } catch { throw remoteError('not_found'); }
+    if (isVisibleSession(sessionId) !== true) throw remoteError('not_found');
+    const rows = Array.isArray(stored?.data) ? stored.data : [];
+    let assetPath = '';
+    for (let index = rows.length - 1; index >= 0 && !assetPath; index -= 1) {
+      const list = Array.isArray(rows[index]?.attachments) ? rows[index].attachments : [];
+      for (const item of list) {
+        if (item && item.kind === 'image' && item.id === attachmentId && typeof item.assetPath === 'string' && item.assetPath) {
+          assetPath = item.assetPath;
+          break;
+        }
+      }
+    }
+    if (!assetPath) throw remoteError('not_found');
+    const realPath = store.resolveManagedAssetRealPath(assetPath, { kind: 'image' });
+    if (!realPath) throw remoteError('not_found');
+    let bytes;
+    try {
+      const stat = fs.lstatSync(realPath);
+      if (!stat.isFile() || stat.isSymbolicLink() || stat.size <= 0 || stat.size > CAPS.image) throw remoteError('not_found');
+      bytes = fs.readFileSync(realPath);
+    } catch (err) {
+      if (isRemoteError(err)) throw err;
+      throw remoteError('not_found');
+    }
+    if (!Buffer.isBuffer(bytes) || bytes.length === 0 || bytes.length > CAPS.image) throw remoteError('not_found');
+    const mime = imageMime(bytes);
+    if (!mime || !INLINE_MIMES.has(mime)) throw remoteError('not_found');
+    return { bytes, mime, inline: true };
+  }
+
   function dispose() {
+    clearSweepTimer();
     assets.clear();
+    inFlight.clear();
+    reservedTotal = 0;
+    disposals += 1;
   }
 
   function size() {
     return assets.size;
   }
 
-  return Object.freeze({ precheck, upload, take, release, read, sweep, dispose, size });
+  return Object.freeze({ precheck, reserve, upload, take, release, read, readSessionImage, sweep, dispose, size });
 }
 
 module.exports = { createRemoteAssets };

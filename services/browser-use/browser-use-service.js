@@ -37,7 +37,7 @@ const ACTIVITY_TOUCH_MS = 1000; // mouse moves arrive far faster than an idle ti
 const USER_BROWSING_MS = 15000; // long enough for a clicked link to finish redirecting, short enough that a page cannot use a stale click
 
 function createBrowserUseService({
-  createView, sessionFromPartition, getMainWindow, getReservedPorts, getRunningTurnId, sendBridgeEvent, logger,
+  createView, sessionFromPartition, getMainWindow, getReservedPorts, getRunningTurnId, isOwnedServer = null, sendBridgeEvent, logger,
   canOpenByHand, showMenu, writeClipboard, revealFile, adBlocker = null, isAppMuted = () => false, onChatSound = noop, getActionCues = null, persistActionCues = null,
   now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout, randomToken,
   inactivityMs = 600000, maxPages = 2, maxStepsPerTurn = 30, holdIdleMs = 1800000,
@@ -208,7 +208,8 @@ function createBrowserUseService({
     };
     entry.hold = createUserHold({ getLastActiveAt: () => entry.lastActiveAt, idleLimitMs: holdIdleMs, now, setTimer, clearTimer });
     entry.urlGuard = createUrlGuard({ resolveHost: (host) => entry.host.resolveHost(host), reservedPorts, now });
-    entry.consent = createConsentGate({ urlGuard: entry.urlGuard, getCurrentUrl: () => entry.host?.currentUrl() || '', now });
+    const ownedServer = typeof isOwnedServer === 'function' ? (verdict, options) => isOwnedServer(sessionId, verdict, options) : null;
+    entry.consent = createConsentGate({ urlGuard: entry.urlGuard, getCurrentUrl: () => entry.host?.currentUrl() || '', isOwnedServer: ownedServer, now });
     void adBlocker?.ready?.();
     entry.host = buildHost(entry);
     entries.set(sessionId, entry);

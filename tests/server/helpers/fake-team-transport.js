@@ -9,6 +9,8 @@ const crypto = require('node:crypto');
 const net = require('node:net');
 const { Duplex } = require('node:stream');
 
+const { pollUntil } = require('./poll-wait');
+
 const HOST_PREAMBLE_BYTES = 72;
 
 function publicKeyOf(secretKey) {
@@ -211,12 +213,7 @@ async function createLoopbackProbe({ pauseReads = false } = {}) {
 }
 
 async function waitFor(predicate, { timeoutMs = 3000, stepMs = 5 } = {}) {
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    if (await predicate()) return;
-    if (Date.now() > deadline) throw new Error('waitFor timed out');
-    await new Promise((resolve) => setTimeout(resolve, stepMs));
-  }
+  if (!(await pollUntil(predicate, { timeoutMs, stepMs }))) throw new Error('waitFor timed out');
 }
 
 module.exports = {

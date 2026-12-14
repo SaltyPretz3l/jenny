@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 from pathlib import Path
@@ -14,6 +15,20 @@ from sidecar.ai.error_codes import (
     CMP_TOOL_OUTSIDE_WORKSPACE,
 )
 from sidecar.ai.tools.contracts import ToolExecutionFailure
+from sidecar.ai.tools.hosted_file_io import (
+    hosted_file_io_enabled,
+    hosted_file_io_root,
+    write_hosted_bytes_atomic,
+)
+from sidecar.ai.tools.jenny_state_dir import (
+    JENNY_GITIGNORE_CONTENT,
+    JENNY_GITIGNORE_NAME,
+    JENNY_STATE_DIR_NAME,
+    ensure_jenny_dir_gitignore,
+    ensure_scratch_dir_safe_for_root,
+    is_scratch_relative_path,
+    reject_link_jenny_prefix,
+)
 from sidecar.ai.tools.workspace_path_identity import (
     NodeIdentity,
     canonical_workspace_path_identity,
@@ -43,6 +58,7 @@ def _win32_rewrites_segment(path: Path) -> bool:
     return False
 
 _WINDOWS_REPARSE_POINT_ATTRIBUTE = 0x400
+_NO_EXPECTATION = object()
 _PATH_REDACTION_PLACEHOLDERS = ("[redacted:path]", "[redacted]", "<path>")
 
 
@@ -97,6 +113,29 @@ def _is_relative_to(path: Path, parent: Path) -> bool:
         return True
     except ValueError:
         return False
+
+
+def _lexically_outside(target: Path, root: Path) -> bool:
+    """True when the absolute *target*, normalized as written, is not under *root*."""
+    normalized = os.path.normcase(os.path.normpath(str(target)))
+    root_text = os.path.normcase(os.path.normpath(str(root)))
+    return not (normalized == root_text or normalized.startswith(root_text.rstrip(os.sep) + os.sep))
+
+
+def _outside_workspace_failure(*, home_expanded: bool) -> ToolExecutionFailure:
+    return ToolExecutionFailure(
+        code=CMP_TOOL_OUTSIDE_WORKSPACE,
+        message=(
+            "path is outside the workspace. Use a path relative to "
+            'the workspace root, such as src/app.py, or "." for the root.'
+            + (
+                ' "~" is your home folder, which is outside this project folder.'
+                if home_expanded
+                else ""
+            )
+        ),
+        retryable=False,
+    )
 
 
 class WorkspaceGuard:
@@ -237,6 +276,29 @@ class WorkspaceGuard:
                 )
         return candidate
 
+    def ensure_scratch_dir_safe(self, path: str) -> None:
+        """Refuse access under ``.jenny/scratch/`` if ``.jenny`` or ``scratch`` is a link."""
+        ensure_scratch_dir_safe_for_root(self.require_root(), path)
+
+    def ensure_scratch_gitignore(self, relative_path: str) -> None:
+        """Keep ``.jenny/.gitignore`` present when a file tool writes under ``.jenny/scratch/``."""
+        if not is_scratch_relative_path(relative_path):
+            return
+        if hosted_file_io_enabled():
+            base = hosted_file_io_root()
+            if base is None:
+                return
+            with contextlib.suppress(ToolExecutionFailure, OSError):
+                write_hosted_bytes_atomic(
+                    Path(base) / JENNY_STATE_DIR_NAME / JENNY_GITIGNORE_NAME,
+                    JENNY_GITIGNORE_CONTENT.encode("utf-8"),
+                    expected=None,
+                    no_expectation=_NO_EXPECTATION,
+                    mode=0o644,
+                )
+            return
+        ensure_jenny_dir_gitignore(self.require_root() / JENNY_STATE_DIR_NAME)
+
     def check_file_size(self, path: Path, max_bytes: int, *, hint: str | None = None) -> int:
         try:
             size = path.stat().st_size
@@ -349,10 +411,19 @@ class WorkspaceGuard:
                 retryable=False,
             )
         target = requested if requested.is_absolute() else root / requested
+        reject_link_jenny_prefix(target, root)
 
         try:
             resolved = target.resolve(strict=strict)
         except FileNotFoundError as error:
+            # Containment before existence: a missing path outside the root gets
+            # the same answer as an existing one, so the reply never says whether
+            # an outside path exists, and it does not send the model to list_dir
+            # or glob_files, which cannot reach it either (session review
+            # 2026-12-14, F4). An existing path still resolves first, so a root
+            # reached through a link or junction keeps working.
+            if requested.is_absolute() and _lexically_outside(target, root):
+                raise _outside_workspace_failure(home_expanded=home_expanded) from error
             # Name the path and a recovery route: models that get the bare
             # "path does not exist" treat it as a capability failure instead
             # of correcting the path.
@@ -389,19 +460,7 @@ class WorkspaceGuard:
             ) from error
 
         if not _is_relative_to(resolved, root):
-            raise ToolExecutionFailure(
-                code=CMP_TOOL_OUTSIDE_WORKSPACE,
-                message=(
-                    "path is outside the workspace. Use a path relative to "
-                    'the workspace root, such as src/app.py, or "." for the root.'
-                    + (
-                        ' "~" is your home folder, which is outside this project folder.'
-                        if home_expanded
-                        else ""
-                    )
-                ),
-                retryable=False,
-            )
+            raise _outside_workspace_failure(home_expanded=home_expanded)
 
         return resolved
 

@@ -21,6 +21,7 @@ const { IMPORT_LIMITS, createBoardImportRoute } = require('../../server/team/boa
 const { createTeamBoardHost } = require('../../server/team/boards/team-board-host');
 const { must, tree } = require('./helpers/team-board-kit');
 const { createTeamProjectFixture } = require('./helpers/team-project-fixture');
+require('./helpers/no-disk-flush').stubForFile();
 
 const START = Date.UTC(2026, 10, 15, 9, 0, 0);
 const ISO = '2026-11-01T08:00:00.000Z';

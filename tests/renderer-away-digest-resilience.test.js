@@ -2,14 +2,12 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const { JSDOM } = require('jsdom');
 
 const { createAwayDigestReader, createAwayDigestWidget } = require('../renderer/features/renderer-dashboard-widget-away-digest');
 const actionButton = require('../renderer/inventory/action-button');
+const { assertDeclares, loadCascade } = require('./helpers/css-cascade');
 
-const ROOT = path.resolve(__dirname, '..');
 const MARKUP = '<section class="dashboard-card" data-widget-id="away-digest">'
   + '<div class="dashboard-card__body"></div></section>'
   + '<div id="workspace"><div id="conversationGroups"></div></div>';
@@ -314,7 +312,12 @@ test('a hover timer firing on a detached card fetches nothing', async () => {
 });
 
 test('Home digest CSS uses danger emphasis without sidebar or animation rules', () => {
-  const css = fs.readFileSync(path.join(ROOT, 'styles', 'away-digest.css'), 'utf8');
-  assert.match(css, /\.away-digest__outcome--failed\s*\{[^}]*color:\s*var\(--text-danger-emphasis\)/s);
-  assert.doesNotMatch(css, /border-left|border-inline-start|@keyframes/);
+  const css = loadCascade();
+  assertDeclares(css, '.away-digest__outcome--failed', { color: /var\(--text-danger-emphasis\)/ });
+  const digestRules = css.rulesMatching(/\.away-digest/);
+  const sidebarBorders = digestRules.filter((rule) => rule.declarations.some(([prop]) => /^border-(left|inline-start)/.test(prop)));
+  assert.deepEqual(sidebarBorders.map((rule) => rule.selector), []);
+  assert.deepEqual(css.atBlocks('@keyframes').filter((block) => /away-digest/.test(block.prelude)).map((block) => block.prelude), []);
+  const animated = digestRules.filter((rule) => rule.declarations.some(([prop, value]) => /^animation/.test(prop) && value !== 'none'));
+  assert.deepEqual(animated.map((rule) => rule.selector), []);
 });

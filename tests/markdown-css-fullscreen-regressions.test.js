@@ -1,11 +1,13 @@
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const test = require('node:test');
 
-const css = fs.readFileSync(path.join(__dirname, '..', 'styles', 'markdown.css'), 'utf8');
+const { loadCascade } = require('./helpers/css-cascade');
 
 test('fullscreen Mermaid viewport and toolbar retain their base styling', () => {
+  const css = loadCascade();
+  const firstRule = (selector) => css.rulesFor(selector)[0];
+  const overlay = firstRule('.mermaid-fullscreen-overlay');
+  assert.ok(overlay, 'missing the fullscreen overlay rule');
   for (const fullscreenSelector of [
     '.mermaid-fullscreen-stage .mermaid-viewport',
     '.mermaid-fullscreen-stage .mermaid-viewport:active',
@@ -15,9 +17,9 @@ test('fullscreen Mermaid viewport and toolbar retain their base styling', () => 
     '.mermaid-fullscreen-shell .mermaid-control-btn:hover',
     '.mermaid-fullscreen-shell .mermaid-zoom-label',
   ]) {
-    const selectorIndex = css.indexOf(fullscreenSelector);
-    assert.notEqual(selectorIndex, -1, `missing fullscreen base selector: ${fullscreenSelector}`);
-    assert.ok(selectorIndex < css.indexOf('.mermaid-fullscreen-overlay {'),
+    const rule = firstRule(fullscreenSelector);
+    assert.ok(rule, `missing fullscreen base selector: ${fullscreenSelector}`);
+    assert.ok(rule.order < overlay.order,
       `${fullscreenSelector} must share the base rule before fullscreen overrides`);
   }
 });

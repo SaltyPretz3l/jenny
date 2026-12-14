@@ -9,7 +9,7 @@ const {
   createOfflineAdapter,
 } = require('../renderer/shell/renderer-settings-persistence-adapters.js');
 
-const appearanceUtils = require('../renderer/shared/appearance-utils.js');
+const appearanceUtils = require('../shared/appearance-utils.js');
 
 function createFakeStorage(initial) {
   const map = new Map(Object.entries(initial || {}));
@@ -228,15 +228,7 @@ test('write() does not re-apply when the reconciled value matches what was alrea
 // has already applied successfully rolls the UI back past the newer,
 // already-persisted value -- silently reverting a successful change.
 
-function createDeferred() {
-  let resolve;
-  let reject;
-  const promise = new Promise((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
-}
+const { createDeferred } = require('./helpers/deferred');
 
 async function flushMicrotasks() {
   await Promise.resolve();

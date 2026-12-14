@@ -418,3 +418,51 @@ def test_apply_patch_is_no_longer_a_model_facing_binding() -> None:
     registry = build_default_registry(config={"tools_apply_patch_enabled": True})
     assert "apply_patch" not in registry
     assert "edit_file" in registry
+
+
+# --- JB-003: a failed edit of a credential file says nothing about its text ---
+
+
+def _edit_env(tmp_path: Path, arguments: dict[str, object]) -> tuple[bool, str, str, dict]:
+    result = edit_module.edit_file_tool({"file_path": ".env", **arguments}, _guard(tmp_path))
+    return result.success, result.output, result.error_code, result.metadata
+
+
+def test_a_restatement_on_a_credential_file_answers_alike_whether_or_not_the_text_is_there(
+    tmp_path: Path,
+) -> None:
+    _write(tmp_path, ".env", "API_KEY=abc\n")
+    there = _edit_env(tmp_path, {"edits": [{"old_string": "API_KEY=abc", "new_string": "API_KEY=abc"}]})
+    absent = _edit_env(tmp_path, {"edits": [{"old_string": "API_KEY=zzz", "new_string": "API_KEY=zzz"}]})
+    assert there == absent
+    assert there[0] is False
+    assert "sensitive_path" in there[1]
+    assert (tmp_path / ".env").read_text(encoding="utf-8") == "API_KEY=abc\n"
+
+
+@pytest.mark.parametrize("batch", [False, True])
+def test_not_found_and_several_matches_read_the_same_on_a_credential_file(
+    tmp_path: Path, batch: bool
+) -> None:
+    _write(tmp_path, ".env", "A=1\nA=1\n")
+
+    def edit(old: str) -> dict[str, object]:
+        pair = {"old_string": old, "new_string": "B=2"}
+        return {"edits": [pair]} if batch else pair
+
+    several = _edit_env(tmp_path, edit("A=1"))
+    missing = _edit_env(tmp_path, edit("Q=9"))
+    assert several == missing
+    assert several[0] is False
+    assert several[3] == {"path": ".env"}
+    assert "Found" not in several[1] and "not found" not in several[1].lower()
+    assert (tmp_path / ".env").read_text(encoding="utf-8") == "A=1\nA=1\n"
+
+
+def test_an_ordinary_file_keeps_the_detailed_match_failure(tmp_path: Path) -> None:
+    _write(tmp_path, "notes.txt", "A=1\nA=1\n")
+    result = edit_module.edit_file_tool(
+        {"file_path": "notes.txt", "old_string": "A=1", "new_string": "B=2"}, _guard(tmp_path)
+    )
+    assert result.success is False
+    assert "Found 2 matches" in result.output

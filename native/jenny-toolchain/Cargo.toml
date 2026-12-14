@@ -38,11 +38,13 @@ test = false
 doc = false
 
 [dependencies]
+jenny-ndjson = { path = "../jenny-ndjson" }
 tokio = { version = "~1.54", features = ["rt", "io-util", "io-std", "sync", "time"] }
 serde_json = "~1.0"
 toml = { version = "~1.2", default-features = false, features = ["parse", "serde", "std"] }
 
 [target.'cfg(windows)'.dependencies]
+jenny-win-proc = { path = "../jenny-win-proc" }
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Security",
@@ -51,10 +53,3 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_ProcessStatus",
     "Win32_System_Threading",
 ] }
-
-[profile.release]
-lto = true
-codegen-units = 1
-panic = "abort"
-strip = true
-opt-level = 3

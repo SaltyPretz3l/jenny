@@ -20,7 +20,8 @@
  * typed fields are kept across redraws by the page (column.writeKeeping).
  *
  * `createRules({ teamId, projectId, call, isAdmin(), nameOf(id), conversationTitle(id), timeText(ms), errorText(error),
- * onChange() })` -> { html(), onClick(target), onInput(target), onSelect(target), refresh(), dispose() }.
+ * onChange() })` -> { html(), count(), waiting() (the open requests an admin must answer, else 0), onClick(target), onInput(target),
+ * onSelect(target), refresh(), dispose() }.
  *
  * `createPausedWatch({ read(), clock(), live(), redraw() })` -> { paused(), check() }: the conversation's own read of the same
  * state, for its approval cards (OD-2: while paused a card offers no "Always allow" and no "Allow once, ask for always", since
@@ -38,7 +39,7 @@
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   const jtn = (globalThis.jennyI18n && globalThis.jennyI18n.tn) || function (k, count, params, one, other) { return jt.call(null, k, count === 1 ? one : other, Object.assign({ count }, params || {})); };
   const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
-    || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+    || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
   const TOOLS = Object.freeze(['edit_file', 'write_file']);
   const FOLDER_MAX = 255;
@@ -177,7 +178,7 @@
       const add = admin ? (form && form.kind === 'add' ? formHtml(jt('team.rules.addHeading', 'Always allow in this project:'), 'rule-add-go', jt('team.rules.addGo', 'Add rule'))
         : '<div class="team-page__acts">' + pausable('rule-add', jt('team.rules.add', 'Add a rule'), { title: jt('team.rules.addTitle', 'Always allow a file tool in this project, for everyone’s turns'), disabled: rules.length >= 32 }) + '</div>') : '';
       const notes = [error, note].filter(Boolean).map((text) => '<p class="team-set-note" role="status">' + escapeHtml(text) + '</p>').join('');
-      return '<section data-team-project-section="rules"><h3>' + escapeHtml(jt('team.rules.heading', 'Always allowed')) + ' <span class="team-set-count">' + escapeHtml(data ? count : '') + '</span></h3>'
+      return '<section data-team-project-section="rules"><h4>' + escapeHtml(jt('team.rules.heading', 'Always allowed')) + ' <span class="team-set-count">' + escapeHtml(data ? count : '') + '</span></h4>'
         + '<p class="team-page__fact">' + escapeHtml(copy) + '</p>'
         + (paused() ? '<p class="team-page__fact">' + escapeHtml(secondEyes() ? jt('team.rules.pausedSecondEyes', 'Paused while Second Eyes is on: every change Jenny makes needs a second person, whatever these rules say.')
           : jt('team.rules.paused', 'Paused while project files are on: every change Jenny makes asks a person, whatever these rules say. The host’s owner turns project files on and off in Settings, Team.')) + '</p>' : '')
@@ -249,8 +250,11 @@
       return true;
     }
 
+    // The open requests an admin must answer (the page's pending mark); 0 for anyone else, or before the read.
+    const waiting = () => (data && isAdmin() ? data.requests.filter((request) => request.state === 'open').length : 0);
+
     void read();
-    return { html, count: () => (data ? data.rules.length : null), onClick, onInput, onSelect, refresh: read, dispose() { disposed = true; form = null; undo = null; busy.clear(); } };
+    return { html, count: () => (data ? data.rules.length : null), waiting, onClick, onInput, onSelect, refresh: read, dispose() { disposed = true; form = null; undo = null; busy.clear(); } };
   }
 
   function createPausedWatch({ read, clock, live, redraw }) {

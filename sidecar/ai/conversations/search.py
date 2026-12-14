@@ -9,15 +9,19 @@ so in ``reason``. Nothing here logs a query, a snippet or a message.
 
 from __future__ import annotations
 
-import math
 import re
 import time
-from array import array
 from collections.abc import Callable, Iterable, Sequence
 from typing import Any, Protocol
 
-from sidecar.ai.conversations.store import ConversationStore, MessageRow
-from sidecar.ai.semantic.vectors import render_template, unpack_vector
+from sidecar.ai.conversations.store import MAX_MESSAGES_PER_SESSION, ConversationStore, MessageRow
+from sidecar.ai.semantic.vectors import (
+    VECTOR_MATRIX_CACHE,
+    group_mask,
+    pack_matrix,
+    render_template,
+    score_cosine_batch,
+)
 
 MAX_QUERY_TOKENS = 16
 MAX_HITS_PER_SESSION = 2
@@ -95,44 +99,36 @@ def _hit(row: MessageRow, snippet: str, score: float) -> dict[str, Any]:
     }
 
 
-def _load_numpy() -> Any | None:
-    try:
-        import numpy
-    except Exception:  # noqa: BLE001 - numpy is an optional fast path only.
+def _cached_scores(
+    store: ConversationStore, query_vector: list[float], model_key: str,
+    project_id: str | None, exclude: Sequence[str],
+) -> list[tuple[float, int]] | None:
+    """Scores from the cached scope matrix, ``exclude`` masked per request; None: read SQLite.
+
+    The matrix keeps one session more than the scan cap, so the first capped rows left after
+    the mask are the SQL read's rows; excluded sessions past that margin fall back to SQLite.
+    """
+    if not VECTOR_MATRIX_CACHE.active:
         return None
-    return numpy
-
-
-def _cosine(
-    query: list[float], rows: Sequence[tuple[int, bytes, float]]
-) -> list[tuple[float, int]]:
-    """``[(cosine, rowid)]`` for the usable rows (numpy fast path when available)."""
-    packed = array("f", query)
-    query_norm = math.sqrt(sum(value * value for value in packed))
-    usable = [row for row in rows if len(row[1]) == len(packed) * 4
-              and row[2] and math.isfinite(row[2])]
-    if query_norm == 0.0 or not usable:
-        return []
-    numpy = _load_numpy()
-    if numpy is not None:
-        # The stored float32 matrix is multiplied as is: widening it to float64 first doubled
-        # the peak memory of a 20k-row (all-projects) scan. Only the dot products widen.
-        matrix = numpy.frombuffer(b"".join(row[1] for row in usable), dtype=numpy.float32)
-        matrix = matrix.reshape(len(usable), len(packed))
-        dots = (matrix @ numpy.asarray(packed, dtype=numpy.float32)).astype(numpy.float64)
-        norms = numpy.asarray([row[2] for row in usable], dtype=numpy.float64)
-        scores = dots / (norms * query_norm)
-        pairs = zip(scores.tolist(), (row[0] for row in usable), strict=True)
-        return [(float(score), rowid) for score, rowid in pairs if math.isfinite(score)]
-    results: list[tuple[float, int]] = []
-    for rowid, blob, norm in usable:
-        stored = unpack_vector(blob)
-        if stored is None:
-            continue
-        score = math.fsum(a * b for a, b in zip(packed, stored, strict=True)) / (query_norm * norm)
-        if math.isfinite(score):
-            results.append((score, rowid))
-    return results
+    dim = len(query_vector)
+    key = (store.cache_token, model_key, dim, project_id, store.revision_key())
+    matrix = VECTOR_MATRIX_CACHE.get(key)
+    if matrix is None:
+        window = MAX_SIMILARITY_SCAN_ROWS + MAX_MESSAGES_PER_SESSION
+        rows = store.vector_rows(model_key, dim, project_id, (), cap=window + 1)
+        matrix = pack_matrix(rows[:window], dim, groups=[row[3] for row in rows[:window]],
+                             complete=len(rows) <= window)
+        VECTOR_MATRIX_CACHE.put(key, matrix)
+    excluded = set(exclude)
+    keep = group_mask(matrix.groups, lambda session_id: session_id not in excluded)
+    kept = 0
+    for index, allowed in enumerate(keep):
+        if allowed:
+            kept += 1
+            keep[index] = kept <= MAX_SIMILARITY_SCAN_ROWS
+    if kept < MAX_SIMILARITY_SCAN_ROWS and not matrix.complete:
+        return None
+    return score_cosine_batch(query_vector, matrix, expired=None, mask=keep)[0]
 
 
 def _lexical(store: ConversationStore, query: str, project_id: str | None,
@@ -155,10 +151,13 @@ def _lexical_hits(lexical: list[tuple[MessageRow, str, float]], limit: int) -> l
 
 def _vector(store: ConversationStore, query_vector: list[float], model_key: str,
             project_id: str | None, exclude: Sequence[str]) -> list[int]:
-    rows = store.vector_rows(model_key, len(query_vector), project_id, exclude,
-                             cap=MAX_SIMILARITY_SCAN_ROWS)
+    scores = _cached_scores(store, query_vector, model_key, project_id, exclude)
+    if scores is None:
+        rows = store.vector_rows(model_key, len(query_vector), project_id, exclude,
+                                 cap=MAX_SIMILARITY_SCAN_ROWS)
+        scores = score_cosine_batch(query_vector, rows, expired=None)[0]
     ranked = sorted(
-        ((score, rowid) for score, rowid in _cosine(query_vector, rows) if score >= COSINE_FLOOR),
+        ((score, rowid) for score, rowid in scores if score >= COSINE_FLOOR),
         key=lambda pair: (-pair[0], -pair[1]),
     )
     return [rowid for _score, rowid in ranked[: FUSION_CANDIDATES * MAX_HITS_PER_SESSION]]

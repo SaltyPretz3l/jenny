@@ -10,7 +10,7 @@
 const { JSDOM } = require('jsdom');
 
 const { createChatPaneResizer } = require('../../renderer/chat/renderer-chat-pane-resizer');
-const paneModel = require('../../renderer/shell/renderer-pane-model');
+const paneModel = require('../../shared/renderer-pane-model');
 
 const FRAGMENT = [
   '<!doctype html><html><body>',

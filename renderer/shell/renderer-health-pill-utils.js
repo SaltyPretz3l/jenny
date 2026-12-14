@@ -1,6 +1,6 @@
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('../shared/string-utils'));
+    module.exports = factory(require('../../shared/string-utils'));
     return;
   }
   root.rendererHealthPillUtils = factory(root.stringUtils);
@@ -90,11 +90,13 @@
     // (statusLabel) stays still so it never re-announces every second.
     const loading = tone === 'pending' && (lifecycleState === 'model_loading' || lifecycleState === 'loading');
     let statusLabel = '';
+    let clock = '';
     if (loading) {
       const now = Number.isFinite(deps.now) ? deps.now : Date.now();
       const model = normString((acquisition && acquisition.requested_model) || (lifecycle && lifecycle.requested_model));
       statusLabel = model ? jt('shell.progress.loadingNamedModel', 'Loading {model}', { model }) : label;
-      label = statusLabel + ' · ' + formatElapsed(now - resolveLoadStart(acquisition, now, deps.loadingSinceMs));
+      clock = ' · ' + formatElapsed(now - resolveLoadStart(acquisition, now, deps.loadingSinceMs));
+      label = statusLabel + clock;
     }
     const acquisitionPercent = Number(acquisition && acquisition.percent);
     if (
@@ -107,7 +109,7 @@
       label += ' · ' + Math.round(Math.max(0, Math.min(100, acquisitionPercent))) + '%';
     }
 
-    return { tone, label, summary, lifecycle, segments: [], loading, statusLabel, lifecycleState, plain: label === lifecycleTone.label || loading };
+    return { tone, label, clock, summary, lifecycle, segments: [], loading, statusLabel, lifecycleState, plain: label === lifecycleTone.label || loading };
   }
 
   function resolveMarkupHelpers(deps) {
@@ -267,7 +269,15 @@
         if (state.disposed || !state.toneLabel.loading) return;
         state.toneLabel = computeSignal();
         const labelNode = pillButton && pillButton.querySelector('.workbench-health-pill-label');
-        if (labelNode) {
+        const clockNode = labelNode && labelNode.querySelector('.workbench-health-pill-clock');
+        const nameNode = labelNode && labelNode.querySelector('.workbench-health-pill-name');
+        const shown = String(state.toneLabel.words || state.toneLabel.label || '');
+        if (clockNode && nameNode && state.toneLabel.clock && shown.endsWith(state.toneLabel.clock)) {
+          // The name ellipsizes and the clock stays whole: each keeps its own box (gate 2026-12-12).
+          nameNode.textContent = shown.slice(0, shown.length - state.toneLabel.clock.length);
+          clockNode.textContent = state.toneLabel.clock;
+          state.lastPillSig = buildPillSignature();
+        } else if (labelNode) {
           labelNode.textContent = state.toneLabel.words || state.toneLabel.label;
           state.lastPillSig = buildPillSignature();
         } else renderPill();

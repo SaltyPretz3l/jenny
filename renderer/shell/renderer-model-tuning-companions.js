@@ -25,7 +25,7 @@
   };
 
   var escapeHtml = function (value) {
-    return (globalThis.stringUtils || require('../shared/string-utils')).escapeHtml(value);
+    return (globalThis.stringUtils || require('../../shared/string-utils')).escapeHtml(value);
   };
 
   function kindOf(kind) {

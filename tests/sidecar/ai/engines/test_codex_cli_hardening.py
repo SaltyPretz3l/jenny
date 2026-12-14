@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from sidecar.ai.engines import codex_cli
+from sidecar.ai.engines import codex_cli, codex_cli_process
 from sidecar.ai.engines.codex_cli import CodexCliEngine, CodexCliProcessResult
 from tests.sidecar._platform_skips import posix_only
 
@@ -29,8 +29,8 @@ def test_tripwire_trips_on_an_oversized_tool_record_split_into_reader_chunks() -
         "item": {"type": "command_execution", "command": "x" * (1_150 * 1024)},
     }).encode("utf-8") + b"\n"
     assert len(record) > 1024 * 1024
-    tripwire = codex_cli._ToolEventTripwire.create()
-    pieces = _chunks(record, codex_cli._PIPE_READ_CHUNK_BYTES)
+    tripwire = codex_cli_process._ToolEventTripwire.create()
+    pieces = _chunks(record, codex_cli_process._PIPE_READ_CHUNK_BYTES)
     for piece in pieces[:-1]:
         tripwire.feed(piece)
         assert tripwire.tripped is False, "nothing trips before the record completes"
@@ -40,12 +40,12 @@ def test_tripwire_trips_on_an_oversized_tool_record_split_into_reader_chunks() -
 
 
 def test_unterminated_record_past_the_stdout_limit_fails_closed_through_the_capture() -> None:
-    limit = codex_cli._MAX_CODEX_OUTPUT_BYTES // 2
-    capture = codex_cli._BoundedPipeCapture.create(limit)
-    tripwire = codex_cli._ToolEventTripwire.create()
+    limit = codex_cli_process._MAX_CODEX_OUTPUT_BYTES // 2
+    capture = codex_cli_process._BoundedPipeCapture.create(limit)
+    tripwire = codex_cli_process._ToolEventTripwire.create()
     payload = b'{"type":"item.started","item":{"type":"command_execution","command":"'
     payload += b"y" * (limit + 1)
-    reader = codex_cli._start_pipe_reader(io.BytesIO(payload), capture, "stdout", tripwire=tripwire)
+    reader = codex_cli_process._start_pipe_reader(io.BytesIO(payload), capture, "stdout", tripwire=tripwire)
     reader.join(timeout=10)
     assert not reader.is_alive()
     # The session aborts on an exceeded capture, so the tripwire never has to
@@ -201,16 +201,16 @@ def test_posix_teardown_kills_a_sigterm_resistant_member_after_the_root_exits(
         monkeypatch.setattr(signal, "SIGKILL", 9, raising=False)
     double = _GroupDouble()
     fake_os = SimpleNamespace(**{**vars(os), "name": "posix", "killpg": double.killpg})
-    monkeypatch.setattr(codex_cli, "os", fake_os)
-    monkeypatch.setattr(codex_cli, "posix_process_group_exists", double.group_exists, raising=False)
+    monkeypatch.setattr(codex_cli_process, "os", fake_os)
+    monkeypatch.setattr(codex_cli_process, "posix_process_group_exists", double.group_exists, raising=False)
 
     started = time.monotonic()
-    thread = codex_cli._terminate_codex_tree(double, None, wait=False)  # type: ignore[arg-type]
+    thread = codex_cli_process._terminate_codex_tree(double, None, wait=False)  # type: ignore[arg-type]
     returned_after = time.monotonic() - started
 
     # The cancel callback runs under the dispatch lock: the grace wait is off-thread (Astra w2b R3).
     assert thread is not None, "wait=False hands the group escalation to a thread"
-    assert returned_after < codex_cli._POSIX_GROUP_GRACE_SECONDS, "cancel must not wait out the grace"
+    assert returned_after < codex_cli_process._POSIX_GROUP_GRACE_SECONDS, "cancel must not wait out the grace"
     thread.join(timeout=3.0)
     assert not thread.is_alive(), "the escalation is bounded"
     assert double.signals[0] == signal.SIGTERM

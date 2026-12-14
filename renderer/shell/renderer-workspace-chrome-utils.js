@@ -19,9 +19,9 @@
     || null;
 
   const { resolveDefaultTitle, selectLinkedRecallSessions } = (typeof globalThis !== 'undefined' && globalThis.stringUtils)
-    || (typeof require === 'function' ? require('../shared/string-utils') : null);
+    || (typeof require === 'function' ? require('../../shared/string-utils') : null);
 
-  const normalizeId = (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).normalizeId;
+  const normalizeId = (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).normalizeId;
 
   // The linked sessions recall reads (buildLinkedSessionContext's own rule).
   function resolveRecallSessionIds(activeSummary, linkedIds, sessionsById) {
@@ -180,13 +180,16 @@
       contextMenuEl.className = 'workspace-tab-context-menu';
       contextMenuEl.setAttribute('role', 'menu');
 
+      const actionBtn = (typeof globalThis !== 'undefined' && globalThis.inventoryActionButton)
+        || (typeof require === 'function' ? require('../inventory/action-button') : null);
       function addItem(label, action, disabled) {
-        const btn = doc.createElement('button');
-        btn.type = 'button';
-        btn.className = 'workspace-tab-context-menu-item';
-        btn.setAttribute('role', 'menuitem');
-        btn.textContent = label;
-        btn.disabled = !!disabled;
+        const btn = actionBtn.createElement(doc, {
+          plain: true,
+          className: 'workspace-tab-context-menu-item',
+          role: 'menuitem',
+          textContent: label,
+          disabled: Boolean(disabled),
+        });
         if (!disabled) btn.addEventListener('click', () => { clearContextMenu(); Promise.resolve(action()).catch(() => {}); });
         contextMenuEl.appendChild(btn);
         return btn;
@@ -369,18 +372,20 @@
     }
 
     function createTab(doc, id, isActive) {
+      const actionBtn = (typeof globalThis !== 'undefined' && globalThis.inventoryActionButton)
+        || (typeof require === 'function' ? require('../inventory/action-button') : null);
       const tab = doc.createElement('div');
-      const titleBtn = doc.createElement('button');
+      const titleBtn = actionBtn.createElement(doc, {
+        plain: true,
+        className: 'workspace-rail-tab-button',
+        dataset: { 'workspace-activate': id },
+        role: 'tab',
+      });
       const dot = doc.createElement('span');
       const titleSpan = doc.createElement('span');
 
       tab.className = `workspace-rail-tab${isActive ? ' active' : ''}`;
       tab.dataset.sessionId = id;
-
-      titleBtn.type = 'button';
-      titleBtn.className = 'workspace-rail-tab-button';
-      titleBtn.dataset.workspaceActivate = id;
-      titleBtn.setAttribute('role', 'tab');
 
       // Tab anatomy: [state dot][title][×]. The state word lives in the
       // tooltip and the accessible name, never in the tab's width.
@@ -401,13 +406,16 @@
         return;
       }
       if (refs.closeBtn) return;
-      const closeBtn = refs.el.ownerDocument.createElement('button');
-      closeBtn.type = 'button';
-      closeBtn.className = 'workspace-rail-close-button';
-      closeBtn.dataset.workspaceClose = id;
-      closeBtn.innerHTML = ICON_CLOSE;
-      closeBtn.title = jt('shell.workspaceChrome.closeSession', 'Close session');
-      closeBtn.setAttribute('aria-label', jt('shell.workspaceChrome.closeSession', 'Close session'));
+      const actionBtn = (typeof globalThis !== 'undefined' && globalThis.inventoryActionButton)
+        || (typeof require === 'function' ? require('../inventory/action-button') : null);
+      const closeBtn = actionBtn.createElement(refs.el.ownerDocument, {
+        plain: true,
+        className: 'workspace-rail-close-button',
+        dataset: { 'workspace-close': id },
+        trustedHtml: ICON_CLOSE,
+        title: jt('shell.workspaceChrome.closeSession', 'Close session'),
+        ariaLabel: jt('shell.workspaceChrome.closeSession', 'Close session'),
+      });
       refs.el.appendChild(closeBtn);
       refs.closeBtn = closeBtn;
     }
@@ -473,13 +481,16 @@
         const sig = railAbortController?.signal;
         const listenerOpts = sig ? { signal: sig } : undefined;
 
-        scrollLeftArrow = doc.createElement('button');
-        scrollLeftArrow.type = 'button';
-        scrollLeftArrow.className = 'workspace-rail-scroll-arrow';
-        scrollLeftArrow.innerHTML = ICON_CHEVRON_LEFT;
-        scrollLeftArrow.title = jt('shell.workspaceChrome.scrollTabsLeft', 'Scroll tabs left');
-        scrollLeftArrow.setAttribute('aria-label', jt('shell.workspaceChrome.scrollTabsLeft', 'Scroll tabs left'));
-        scrollLeftArrow.hidden = true;
+        const actionBtn = (typeof globalThis !== 'undefined' && globalThis.inventoryActionButton)
+          || (typeof require === 'function' ? require('../inventory/action-button') : null);
+        scrollLeftArrow = actionBtn.createElement(doc, {
+          plain: true,
+          className: 'workspace-rail-scroll-arrow',
+          trustedHtml: ICON_CHEVRON_LEFT,
+          title: jt('shell.workspaceChrome.scrollTabsLeft', 'Scroll tabs left'),
+          ariaLabel: jt('shell.workspaceChrome.scrollTabsLeft', 'Scroll tabs left'),
+          hidden: true,
+        });
         scrollLeftArrow.addEventListener('click', () => railEl.scrollBy({ left: -200, behavior: resolveScrollBehavior(null, win) }), listenerOpts);
         containerEl.appendChild(scrollLeftArrow);
 
@@ -518,24 +529,26 @@
           resizeObserver.observe(railEl);
         }
 
-        scrollRightArrow = doc.createElement('button');
-        scrollRightArrow.type = 'button';
-        scrollRightArrow.className = 'workspace-rail-scroll-arrow';
-        scrollRightArrow.innerHTML = ICON_CHEVRON_RIGHT;
-        scrollRightArrow.title = jt('shell.workspaceChrome.scrollTabsRight', 'Scroll tabs right');
-        scrollRightArrow.setAttribute('aria-label', jt('shell.workspaceChrome.scrollTabsRight', 'Scroll tabs right'));
-        scrollRightArrow.hidden = true;
+        scrollRightArrow = actionBtn.createElement(doc, {
+          plain: true,
+          className: 'workspace-rail-scroll-arrow',
+          trustedHtml: ICON_CHEVRON_RIGHT,
+          title: jt('shell.workspaceChrome.scrollTabsRight', 'Scroll tabs right'),
+          ariaLabel: jt('shell.workspaceChrome.scrollTabsRight', 'Scroll tabs right'),
+          hidden: true,
+        });
         scrollRightArrow.addEventListener('click', () => railEl.scrollBy({ left: 200, behavior: resolveScrollBehavior(null, win) }), listenerOpts);
         containerEl.appendChild(scrollRightArrow);
 
         if (typeof deps?.onNewSessionRequested === 'function') {
-          newTabBtn = doc.createElement('button');
-          newTabBtn.type = 'button';
-          newTabBtn.className = 'workspace-rail-new-button';
-          newTabBtn.dataset.workspaceNew = '';
-          newTabBtn.innerHTML = ICON_PLUS;
-          newTabBtn.title = jt('shell.workspaceChrome.newChatShortcut', 'New chat (Ctrl+N)');
-          newTabBtn.setAttribute('aria-label', jt('shell.workspaceChrome.newChat', 'New chat'));
+          newTabBtn = actionBtn.createElement(doc, {
+            plain: true,
+            className: 'workspace-rail-new-button',
+            dataset: { 'workspace-new': '' },
+            trustedHtml: ICON_PLUS,
+            title: jt('shell.workspaceChrome.newChatShortcut', 'New chat (Ctrl+N)'),
+            ariaLabel: jt('shell.workspaceChrome.newChat', 'New chat'),
+          });
           containerEl.appendChild(newTabBtn);
           newTabBtn.addEventListener('click', () => deps.onNewSessionRequested(), listenerOpts);
         }

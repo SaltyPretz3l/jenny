@@ -49,7 +49,8 @@ No database, no daemon, no sync service.
   "license": "MIT",
   "bin": { "ledger": "src/index.js" },
   "scripts": {
-    "test": "node --test"
+    "test": "node --test",
+    "summary": "node src/index.js total --tag food"
   }
 }
 `,
@@ -310,6 +311,72 @@ test('formatCents keeps two decimals and the sign', () => {
   assert.strictEqual(formatCents(450), '4.50');
   assert.strictEqual(formatCents(-5), '-0.05');
 });
+`,
+
+  '.vscode/launch.json': `{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Debug ledger summary",
+      "type": "node",
+      "request": "launch",
+      "program": "\${workspaceFolder}/src/index.js",
+      "args": ["total", "--tag", "food"]
+    }
+  ]
+}
+`,
+
+  'web/index.html': `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Ledger Live</title>
+  <style>
+    :root { color-scheme: dark; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; padding: 28px; background: #0d1117; color: #e6edf3; }
+    .card { max-width: 520px; margin: 0 auto; padding: 24px; border-radius: 14px; background: #161b22; border: 1px solid #30363d; }
+    .head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
+    .badge { padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; background: #3b2e1a; color: #f2cc60; }
+    .badge.ready { background: #163322; color: #56d364; }
+    .total { font-size: 36px; font-weight: 700; margin: 12px 0; letter-spacing: -0.02em; }
+    ul { list-style: none; padding: 0; margin: 16px 0; }
+    li { display: flex; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid #21262d; font-size: 14px; }
+    button { width: 100%; padding: 10px 14px; border-radius: 8px; border: 1px solid #388bfd; background: #1f6feb; color: #fff; font-weight: 600; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <main class="card">
+    <div class="head">
+      <strong>Ledger Live</strong>
+      <span id="statusBadge" class="badge">Draft</span>
+    </div>
+    <div id="totalAmount" class="total">$97.70</div>
+    <ul id="entries">
+      <li><span>Coffee · food</span><span>$4.50</span></li>
+      <li><span>Bus pass · transit</span><span>$32.00</span></li>
+      <li><span>Groceries · food</span><span>$61.20</span></li>
+    </ul>
+    <button id="addSampleBtn" type="button">Add lunch ($14.30)</button>
+  </main>
+  <script>
+    const totalEl = document.getElementById('totalAmount');
+    const listEl = document.getElementById('entries');
+    const btn = document.getElementById('addSampleBtn');
+    let cents = 9770;
+    btn.addEventListener('click', () => {
+      cents += 1430;
+      totalEl.textContent = '$' + (cents / 100).toFixed(2);
+      const li = document.createElement('li');
+      li.innerHTML = '<span>Lunch · food</span><span>$14.30</span>';
+      listEl.appendChild(li);
+      btn.disabled = true;
+      btn.textContent = 'Added';
+    });
+  </script>
+</body>
+</html>
 `,
 });
 

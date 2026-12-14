@@ -510,3 +510,60 @@ test('unconsumed steered messages are released before the terminal on every sett
   await settleManagedAssistantCompletion(quiet.ctx);
   assert.deepEqual(quietEvents, []);
 });
+
+// F5: a turn that ends with no chat.done usage still stores the latest mid-turn context reading.
+function midTurnReadingContext({ stored = null, throwOnWrite = false } = {}) {
+  const made = context();
+  const { buildContextUsageStreamEvent } = require('../services/backend/chat-stream-usage');
+  const { noteLiveContextUsage } = require('../services/backend/live-context-usage');
+  made.writes = [];
+  made.logs = [];
+  made.ctx.service.sessionStore = {
+    getSessionSummary: () => (stored ? { context_usage: stored } : null),
+    setSessionContextUsage(sessionId, record) {
+      if (throwOnWrite) throw new Error('disk full');
+      made.writes.push({ sessionId, record });
+      return true;
+    },
+  };
+  made.ctx.service._emitServiceLog = (level, name, fields) => made.logs.push({ level, name, fields });
+  noteLiveContextUsage(made.ctx.service, 'session_1', buildContextUsageStreamEvent({
+    phase: 'iteration', iteration: 3, context_used_tokens: 90000, context_used_source: 'provider',
+    last_request_input_tokens: 90000, context_window: 256000, compact_threshold_tokens: 120668, model: 'local',
+  }).usage);
+  return made;
+}
+const FAILED = { status: 'error', terminalSubcode: '', persistAssistantFailure: false };
+
+test('a failed turn with no chat.done usage stores its latest mid-turn context reading', async () => {
+  const { ctx, writes } = midTurnReadingContext();
+  await settleManagedFailureTerminal(ctx, { message: 'preempted' }, FAILED);
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].sessionId, 'session_1');
+  assert.equal(writes[0].record.used_tokens, 90000);
+  assert.equal(writes[0].record.reading_source, 'mid_turn');
+});
+
+test('the mid-turn fallback also covers a completion and writes nothing once chat.done usage arrived', async () => {
+  const completed = midTurnReadingContext();
+  await settleManagedAssistantCompletion(completed.ctx);
+  assert.equal(completed.writes.length, 1);
+  assert.equal(completed.writes[0].record.reading_source, 'mid_turn');
+
+  const withUsage = midTurnReadingContext();
+  withUsage.ctx.turnUsage = { input_tokens: 1, output_tokens: 1, total_tokens: 2 };
+  await settleManagedFailureTerminal(withUsage.ctx, { message: 'late' }, FAILED);
+  assert.deepEqual(withUsage.writes, [], 'the chat.done record is never overwritten');
+
+  const none = context();
+  none.ctx.service.sessionStore = { setSessionContextUsage() { throw new Error('must not be called'); } };
+  await settleManagedFailureTerminal(none.ctx, { message: 'no reading' }, FAILED);
+});
+
+test('a throwing context store is logged and the settlement still completes', async () => {
+  const { ctx, logs, captured } = midTurnReadingContext({ throwOnWrite: true });
+  const settled = await settleManagedFailureTerminal(ctx, { message: 'preempted' }, FAILED);
+  assert.equal(settled.handled, true);
+  assert.equal(captured.length, 1);
+  assert.equal(logs.find((entry) => entry.name === 'chat.context_usage_not_persisted').fields.reason, 'persistence_exception');
+});

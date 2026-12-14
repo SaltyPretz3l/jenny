@@ -277,6 +277,7 @@ def _context_from_request(
         enforce_request_preferences=enforce_request_preferences,
         include_deferred_tools=include_deferred_tools,
         safety_mode=resolve_safety_mode(current_request_safety(), kernel._config),
+        probe_memo=getattr(request_context, "precondition_probes", None),
     )
 
 

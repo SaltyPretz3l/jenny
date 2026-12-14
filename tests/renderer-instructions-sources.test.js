@@ -11,12 +11,12 @@ const assert = require('node:assert/strict');
 const sources = require('../renderer/features/renderer-instructions-sources.js');
 
 const CHAT = { sessionId: 's1', projectId: 'p1', displayPath: 'D:\\Work\\jenny' };
-const NAMES = { agentj: 'agentj.md', bootstrap_identity: 'BOOTSTRAP/IDENTITY.md', bootstrap_soul: 'BOOTSTRAP/SOUL.md', bootstrap_user: 'BOOTSTRAP/USER.md' };
+const NAMES = { agentj: 'agentj.md', agents_md: 'AGENTS.md', bootstrap_identity: 'BOOTSTRAP/IDENTITY.md', bootstrap_soul: 'BOOTSTRAP/SOUL.md', bootstrap_user: 'BOOTSTRAP/USER.md' };
 const FINGERPRINT = 'a'.repeat(64);
 
 const okRead = (file, text, extra = {}) => ({
   schema_version: 1, ok: true, session_id: 's1', file, name: NAMES[file], text, truncated: false,
-  size_bytes: Buffer.byteLength(text), max_bytes: file === 'agentj' ? 8192 : 24576, modified_at: '2026-12-01T10:00:00.000Z', fingerprint: FINGERPRINT, ...extra,
+  size_bytes: Buffer.byteLength(text), max_bytes: file === 'agentj' || file === 'agents_md' ? 8192 : 24576, modified_at: '2026-12-01T10:00:00.000Z', fingerprint: FINGERPRINT, ...extra,
 });
 const failRead = (reason) => ({ schema_version: 1, ok: false, reason });
 
@@ -65,8 +65,8 @@ test('lists agentj.md, the BOOTSTRAP files that exist, the personality, the mani
   assert.equal(result.count, 5);
   assert.equal(result.note, '', 'a chat with a folder has no list note');
   assert.deepEqual(result.rows.map((row) => row.group), ['folder', 'folder', 'jenny', 'context', 'context']);
-  assert.equal(calls.length, 4, 'one read per instruction file');
-  assert.deepEqual(calls.map((call) => call.file).sort(), ['agentj', 'bootstrap_identity', 'bootstrap_soul', 'bootstrap_user']);
+  assert.equal(calls.length, 5, 'one read per instruction file');
+  assert.deepEqual(calls.map((call) => call.file).sort(), ['agentj', 'agents_md', 'bootstrap_identity', 'bootstrap_soul', 'bootstrap_user']);
   assert.ok(calls.every((call) => call.schema_version === 1 && call.session_id === 's1'));
   const agentj = result.rows[0];
   assert.equal(agentj.file, 'agentj');
@@ -192,4 +192,36 @@ test('reloadFileRow re-reads one file, and withSavedText turns a write into the 
   assert.equal(saved.group, 'folder', 'a first save keeps the row in the Folder group');
   assert.equal(row.group, 'folder');
   assert.equal(missing.group, 'folder');
+});
+
+test('with no agentj.md and an AGENTS.md, the missing agentj row is followed by a read-only AGENTS.md row sized from the fallback preview item', async () => {
+  const d = deps({
+    chatWorkspaceApi: fakeApi({ agents_md: okRead('agents_md', 'Run the tests.') }),
+    contextPreview: fakePreview([instructionsCategory([{ id: 'workspace_instructions_fallback', name: 'AGENTS.md', tokens: 777 }])]),
+  });
+  const result = await sources.loadInstructionSources(d, CHAT);
+  const files = result.rows.filter((row) => row.kind === 'file');
+  assert.deepEqual(files.map((row) => row.id), ['file:agentj', 'file:agents_md']);
+  assert.equal(files[0].missing, true, 'agentj.md stays a missing row with its Create action');
+  const agents = files[1];
+  assert.deepEqual([agents.file, agents.name, agents.label, agents.group, agents.disabled], ['agents_md', 'AGENTS.md', 'AGENTS.md', 'folder', false]);
+  assert.equal(agents.tokens, 777);
+  assert.equal(agents.data.text, 'Run the tests.');
+  assert.equal(agents.data.max_bytes, 8192);
+  assert.equal(result.count, result.rows.length);
+  // Without the preview item the row is sized from its text like any other file.
+  const plain = await sources.loadInstructionSources(deps({ chatWorkspaceApi: fakeApi({ agents_md: okRead('agents_md', 'Run the tests.') }), contextPreview: fakePreview(null) }), CHAT);
+  assert.equal(plain.rows.find((row) => row.file === 'agents_md').tokens, Math.ceil('Run the tests.'.length / 4));
+});
+
+test('an AGENTS.md row appears only when agentj.md is missing and AGENTS.md reads ok', async () => {
+  const both = await sources.loadInstructionSources(deps({ chatWorkspaceApi: fakeApi({ agentj: okRead('agentj', 'mine'), agents_md: okRead('agents_md', 'theirs') }) }), CHAT);
+  assert.equal(both.rows.some((row) => row.file === 'agents_md'), false, 'Jenny does not read AGENTS.md when agentj.md exists');
+  assert.equal(both.rows.find((row) => row.file === 'agentj').missing, undefined);
+  const neither = await sources.loadInstructionSources(deps({ chatWorkspaceApi: fakeApi({}) }), CHAT);
+  assert.equal(neither.rows.some((row) => row.file === 'agents_md'), false);
+  const refused = await sources.loadInstructionSources(deps({ chatWorkspaceApi: fakeApi({ agents_md: failRead('file_refused') }) }), CHAT);
+  assert.equal(refused.rows.some((row) => row.file === 'agents_md'), false, 'a refused AGENTS.md is not listed');
+  const noFolder = await sources.loadInstructionSources(deps({ chatWorkspaceApi: fakeApi({ agentj: failRead('no_workspace'), agents_md: okRead('agents_md', 'x') }) }), CHAT);
+  assert.equal(noFolder.rows.some((row) => row.file === 'agents_md'), false);
 });

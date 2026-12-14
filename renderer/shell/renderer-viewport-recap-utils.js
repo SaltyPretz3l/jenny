@@ -332,6 +332,8 @@
         expandedIds.delete(resolvedMessageId);
       }
       syncContextCompactionRows(resolvedMessageId, expanded);
+      // The height change is the reader's own: no anchor restore may undo it.
+      if (typeof deps.onLayoutToggle === 'function') deps.onLayoutToggle();
     }
 
     return {

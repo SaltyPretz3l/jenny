@@ -256,7 +256,7 @@
     const settings = deps || {};
     const escapeHtml = typeof settings.escapeHtml === 'function'
       ? settings.escapeHtml
-      : (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+      : (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
     function buildSyntheticRowId(messageId) {
       return `shell:${String(messageId || '').trim()}`;

@@ -87,7 +87,7 @@ function parseAnswer(line, question) {
     if (number >= 1 && number <= options.length) { values.push(options[number - 1]); continue; }
     const label = options.find((option) => option.toLowerCase() === part.toLowerCase());
     if (label) { values.push(label); continue; }
-    if (question.allow_other) { values.push(part); continue; }
+    if (question.allow_other && Number.isNaN(number)) { values.push(part); continue; }
     return null;
   }
   if (!values.length) return null;

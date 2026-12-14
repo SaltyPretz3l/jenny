@@ -27,6 +27,13 @@ const {
   managedLoadPatch,
 } = require('./managed-engine-load');
 const {
+  buildObservedBackendStatus,
+  isBackendRuntimeReady,
+  isModelLoadingOrPending,
+  resolveBackendRuntimePhase,
+  whenModelSettled,
+} = require('./backend-observed-status');
+const {
   DEFAULT_ABSOLUTE_TIMEOUT_MS,
   DEFAULT_INACTIVITY_TIMEOUT_MS,
   MAX_SAFE_BYTES,
@@ -161,124 +168,12 @@ function recordModelLoadDuration(service, previous, next) {
   store.record({ engine: next.engine, modelId: next.requested_model, durationMs });
 }
 
-// Read only while a model loads: the popover shows the figure at no other
-// stage, and a status is built on every download tick.
-function readLastLoadMs(service, lifecycle) {
-  const store = service.modelLoadDurationStore;
-  if (lifecycle.state !== 'loading') return null;
-  if (!store || typeof store.get !== 'function' || !lifecycle.requested_model) return null;
-  const entry = store.get({ engine: lifecycle.engine, modelId: lifecycle.requested_model });
-  return entry && Number(entry.lastMs) > 0 ? Number(entry.lastMs) : null;
-}
-
 // A managed engine (llama-server, ninfer, strata) state change drives the model lifecycle.
 function observeManagedEngineState(service, kind, managerStatus) {
   const patch = managedLoadPatch(service, managerStatus, kind);
   if (!patch) return;
   if (!service._managedInitializeFlight) service._transitionKind = 'model_change'; // a flight stamps its own kind
   setModelLifecycle(service, patch);
-}
-
-// When no initialize flight is live, reconcile unloaded/acquiring/loading state
-// against runtime truth so an abandoned flight cannot leave a persistent
-// mid-load status. A managed-server load still in flight is live, not stale.
-function presentModelLifecycle(service, storedLifecycle, runtimeStatus) {
-  if (service._managedInitializeFlight || isPendingManagedLoad(service, storedLifecycle)) {
-    return storedLifecycle;
-  }
-  const state = String(storedLifecycle.state || '').trim().toLowerCase();
-  const modelLoaded = runtimeStatus.model_loaded === true;
-  const staleMidLoad = state === 'acquiring' || state === 'loading';
-  if ((state === 'unloaded' || staleMidLoad) && modelLoaded) {
-    // For a stale mid-load latch the runtime is the authority: an aborted
-    // A->B switch leaves B in the stored request fields while A is what is
-    // actually loaded. The unloaded->ready promotion keeps its stored-first
-    // precedence unchanged.
-    return {
-      ...storedLifecycle,
-      state: 'ready',
-      requested_model: staleMidLoad
-        ? (String(runtimeStatus.model || '') || storedLifecycle.requested_model)
-        : (storedLifecycle.requested_model || String(runtimeStatus.model || '')),
-      engine: staleMidLoad
-        ? (String(runtimeStatus.engine || '') || storedLifecycle.engine)
-        : (storedLifecycle.engine || String(runtimeStatus.engine || '')),
-      status: staleMidLoad ? 'Model ready' : (storedLifecycle.status || 'Model ready'),
-      percent: 100,
-    };
-  }
-  if (staleMidLoad) {
-    return { ...storedLifecycle, state: 'unloaded', status: '', percent: 0 };
-  }
-  return storedLifecycle;
-}
-
-// _managedReadyOnce is sticky ("initialized at least once since start()") for
-// crash detection, auto-reconnect and plugin startup waits. Reading 'ready' on
-// a spawned-but-unloaded sidecar additionally needs THIS process initialized:
-// a respawn (retryStart, restartManagedSidecar) otherwise published 'ready' at
-// spawn time, before the client was re-attached, and the renderer's one-shot
-// catalog read got "Managed sidecar is not ready yet." (split view gate §D).
-function managedInitializedForCurrentProcess(service) {
-  return (service._managedInitializedProcess ?? null)
-    === (service.sidecarManager?.process ?? null);
-}
-
-function buildObservedBackendStatus(service, rawStatus = null) {
-  const resolvedStatus = rawStatus ?? service.sidecarManager?.getStatus?.() ?? {};
-  const status = resolvedStatus && typeof resolvedStatus === 'object' ? resolvedStatus : {};
-  const storedLifecycle = service._modelLifecycle || { state: 'unloaded' };
-  const runtimeStatus = service.currentStatus && typeof service.currentStatus === 'object'
-    ? service.currentStatus
-    : {};
-  const lifecycle = presentModelLifecycle(service, storedLifecycle, runtimeStatus);
-  const sidecarSpawned = status.phase === 'ready';
-  const initializedWithoutModel = sidecarSpawned
-    && lifecycle.state === 'unloaded'
-    && service._managedReadyOnce === true
-    && managedInitializedForCurrentProcess(service)
-    && !service._managedInitializeFlight;
-  let phase = status.phase;
-  if (sidecarSpawned) {
-    phase = lifecycle.state === 'ready'
-      ? 'ready'
-      : lifecycle.state === 'unavailable'
-        ? 'model_unavailable'
-        : lifecycle.state === 'acquiring'
-          ? 'model_acquiring'
-          : lifecycle.state === 'loading'
-            ? 'model_loading'
-            : initializedWithoutModel
-              ? 'ready'
-              : 'sidecar_spawned';
-  }
-  // Lifecycle-driven phases must not leak the sidecar's spawn detail
-  // ("Managed sidecar process is ready.") into the renderer banner: loading
-  // phases surface the model lifecycle status (real progress), and
-  // model_unavailable blanks the detail so the renderer's phase copy wins.
-  const detail = sidecarSpawned && phase !== 'ready'
-    ? (phase === 'model_unavailable' ? '' : String(lifecycle.status || '').trim())
-    : status.detail;
-  return {
-    ...status,
-    phase,
-    detail,
-    sidecar_state: sidecarSpawned ? 'sidecar_spawned' : String(status.phase || 'stopped'),
-    model_state: lifecycle.state || 'unloaded',
-    ...(service._transitionKind ? { transition_kind: service._transitionKind } : {}),
-    model_lifecycle: { ...lifecycle },
-    model_acquisition: {
-      requested_model: lifecycle.requested_model || '',
-      stage: lifecycle.state || 'unloaded',
-      status: lifecycle.status || '',
-      percent: Number(lifecycle.percent || 0),
-      completed_bytes: Number(lifecycle.completed_bytes || 0),
-      total_bytes: Number(lifecycle.total_bytes || 0),
-      started_at: lifecycle.started_at || null,
-      updated_at: lifecycle.updated_at || null,
-      last_load_ms: readLastLoadMs(service, lifecycle),
-    },
-  };
 }
 
 function abortManagedSidecarInitialization(service, reason) {
@@ -300,14 +195,39 @@ async function initializeManagedSidecarWithTimeout(service, options = {}) {
     DEFAULT_ABSOLUTE_TIMEOUT_MS
   );
   const processGeneration = service.sidecarManager.process;
+  const deferEngineBind = options.deferEngineBind === true && service.hostMode !== 'server';
   const requestedEngineType = String(
     options.requestedEngineType || service.currentEngineType || ''
   ).trim().toLowerCase();
-  const requestedModel = String(
-    options.requestedModel
-    || resolveManagedConfiguredModel(service)
-    || ''
-  ).trim();
+  const requestedModel = deferEngineBind
+    ? ''
+    : String(
+      options.requestedModel
+      || resolveManagedConfiguredModel(service)
+      || ''
+    ).trim();
+  const startupIdleCheckReason = !requestedModel && requestedEngineType === MANAGED_ENGINE_TYPE && service.hostMode !== 'server'
+    ? startupIdleReason(service, {
+      reason: options.reason,
+      requestedModel: '',
+      requestedEngineType,
+      error: { error_code: AI_ERROR_CODES.ENGINE_CONNECTION },
+    })
+    : '';
+  const unloadedConfigRefresh = !options.requestedModel
+    && !options.requestedEngineType
+    && service.hostMode !== 'server'
+    && transitionKindForReason(options.reason) === 'config_refresh'
+    && !String(service.currentModel || '').trim()
+    && (service._modelLifecycle?.state === 'unloaded' || service._modelLifecycle?.state === 'unavailable');
+  const preserveUnavailable = unloadedConfigRefresh && service._modelLifecycle?.state === 'unavailable';
+  const deferEngineProbe = deferEngineBind
+    || unloadedConfigRefresh
+    || (Boolean(startupIdleCheckReason) && service.featureFlags?.decoupled_startup_load !== false);
+  const bootLoadPending = deferEngineBind
+    && (isPendingManagedLoad(service, service._modelLifecycle) || service._bootModelLoadPending === true);
+  const preserveBootLoad = bootLoadPending
+    && (service._modelLifecycle?.state === 'loading' || service._modelLifecycle?.state === 'acquiring');
   const existing = service._managedInitializeFlight;
   if (existing && existing.process === processGeneration) {
     if (
@@ -329,25 +249,31 @@ async function initializeManagedSidecarWithTimeout(service, options = {}) {
   const generation = (Number(service._managedInitializeGeneration) || 0) + 1;
   service._managedInitializeGeneration = generation;
   service.currentEngineType = requestedEngineType;
-  service._managedPendingModel = requestedModel;
+  if (!preserveBootLoad) service._managedPendingModel = requestedModel;
   service._transitionKind = transitionKindForReason(options.reason);
   // A managed-server load of this model is still this load: keep its clock.
-  const managedLoad = claimManagedEngineLoad(service, requestedModel, requestedEngineType);
+  const managedLoad = deferEngineBind
+    ? null
+    : claimManagedEngineLoad(service, requestedModel, requestedEngineType);
   const lifecycleModel = managedLoad ? managedLoad.model : requestedModel;
   // Ollama boots unloaded by design; vLLM's no-model fallback is its
   // deliberate hand-off to Ollama (applyManagedInitializePayload).
-  const probesEngine = Boolean(requestedModel) || requestedEngineType === MANAGED_ENGINE_TYPE;
-  setModelLifecycle(service, {
-    state: managedLoad ? 'loading' : 'unloaded',
-    requested_model: lifecycleModel,
-    engine: service.currentEngineType,
-    status: managedLoad ? 'Loading model' : requestedModel ? 'Preparing model' : 'Preparing runtime',
-    percent: 0,
-    completed_bytes: 0,
-    total_bytes: 0,
-    error_code: '',
-    started_at: managedLoad ? managedLoad.started_at : new Date().toISOString(),
-  }, { emit: false });
+  const probesEngine = !deferEngineBind
+    && !deferEngineProbe
+    && (Boolean(requestedModel) || requestedEngineType === MANAGED_ENGINE_TYPE);
+  if (!preserveBootLoad && !preserveUnavailable) {
+    setModelLifecycle(service, {
+      state: managedLoad ? 'loading' : 'unloaded',
+      requested_model: lifecycleModel,
+      engine: service.currentEngineType,
+      status: managedLoad ? 'Loading model' : requestedModel ? 'Preparing model' : 'Preparing runtime',
+      percent: 0,
+      completed_bytes: 0,
+      total_bytes: 0,
+      error_code: '',
+      started_at: managedLoad ? managedLoad.started_at : new Date().toISOString(),
+    }, { emit: false });
+  }
 
   let idleTimer = null;
   let absoluteTimer = null;
@@ -482,20 +408,28 @@ async function initializeManagedSidecarWithTimeout(service, options = {}) {
       // initializeManagedSidecar builds its config synchronously on this call,
       // so this is the feature-settings revision the payload carries.
       const featureSettingsRevision = Number(service._featureSettingsRevision) || 0;
-      initializePromise = initializeManagedSidecar(service, {
-        signal: controller.signal,
-        timeoutMs: null,
-        onProgress: handleProgress,
-        applyResult: false,
-      });
+      service._deferEngineBindForInit = deferEngineBind;
+      service._deferEngineProbeForInit = deferEngineProbe;
+      try {
+        initializePromise = initializeManagedSidecar(service, {
+          signal: controller.signal,
+          timeoutMs: null,
+          onProgress: handleProgress,
+          applyResult: false,
+        });
+      } finally {
+        service._deferEngineBindForInit = false;
+        service._deferEngineProbeForInit = false;
+      }
       const payload = await Promise.race([initializePromise, abortPromise]);
       if (!isCurrentProcess() || controller.signal.aborted) {
         throw createManagedInitializeCancellationError(controller.signal.reason);
       }
       applyManagedInitializePayload(service, payload);
       // Attached and initialized for this process: buildObservedBackendStatus
-      // may now read a spawned, unloaded sidecar as 'ready'.
+      // may now read a spawned, unloaded sidecar as runtime_phase 'ready'.
       service._managedInitializedProcess = processGeneration;
+      if (deferEngineBind) service._managedReadyOnce = true;
       clearManagedInitializeStall(service, processGeneration);
       // The running sidecar now holds the credential generation captured above.
       service._chatgptRuntimeCredentialEpoch = authEpochAtSend;
@@ -503,8 +437,12 @@ async function initializeManagedSidecarWithTimeout(service, options = {}) {
       // fallback there is a dead port, not a ready runtime — unless the boot
       // started no server on purpose (startupIdleReason): the runtime is up
       // with no model, and the first send loads the default.
+      const stillBootPending = deferEngineBind
+        && (isPendingManagedLoad(service, service._modelLifecycle) || service._bootModelLoadPending === true);
+      const keepBootLifecycle = stillBootPending
+        && (service._modelLifecycle?.state === 'loading' || service._modelLifecycle?.state === 'acquiring');
       let idleByChoice = false;
-      if (probesEngine && service._lastEngineFallback) {
+      if (!deferEngineBind && probesEngine && service._lastEngineFallback) {
         const unavailable = createModelUnavailableError(requestedModel, service._lastEngineFallback, requestedEngineType);
         const idleReason = startupIdleReason(service, {
           reason: options.reason, requestedModel, requestedEngineType, error: unavailable,
@@ -515,14 +453,20 @@ async function initializeManagedSidecarWithTimeout(service, options = {}) {
           engine: requestedEngineType,
           reason: idleReason,
         });
+      } else if (!stillBootPending && deferEngineProbe && startupIdleCheckReason) {
+        idleByChoice = true;
+        service._emitServiceLog('INFO', 'backend.startup_idle_by_choice', {
+          engine: requestedEngineType,
+          reason: startupIdleCheckReason,
+        });
       }
-      service._startupIdleByChoice = idleByChoice;
+      service._startupIdleByChoice = stillBootPending ? false : idleByChoice;
       if (requestedModel && !String(service.currentModel || '').trim()) {
         throw createModelUnavailableError(requestedModel, {
           reason: 'The sidecar did not confirm an active model.',
         });
       }
-      service._managedPendingModel = '';
+      if (!stillBootPending) service._managedPendingModel = '';
       // feature-settings-service drains a save until this reaches its revision.
       service._publishedFeatureSettingsRevision = Math.max(
         Number(service._publishedFeatureSettingsRevision) || 0,
@@ -542,6 +486,10 @@ async function initializeManagedSidecarWithTimeout(service, options = {}) {
         throw Object.assign(createModelUnavailableError(requestedModel, {
           reason: warmupFailure.message || 'The model failed to load.',
         }, service.currentEngineType), { lifecycleSettled: true, failure: warmupFailure });
+      }
+      if (keepBootLifecycle || preserveUnavailable) {
+        if (typeof service.emit === 'function') emitBackendStatus(service);
+        return payload;
       }
       setModelLifecycle(service, {
         state: requestedModel ? 'ready' : 'unloaded',
@@ -607,6 +555,11 @@ async function initializeManagedSidecarWithTimeout(service, options = {}) {
           service.emit('backend-status', buildObservedBackendStatus(service));
         }
         spendTransitionKind(service);
+        if (service._deferredConfigRefreshWhileLoading) {
+          Promise.resolve().then(() => (
+            require('./managed-sidecar-lifecycle').flushDeferredConfigRefreshWhileLoading(service)
+          )).catch(() => null);
+        }
       }
     }
   });
@@ -629,7 +582,11 @@ module.exports = {
   initializeLoadFailure,
   buildObservedBackendStatus,
   initializeManagedSidecarWithTimeout,
+  isBackendRuntimeReady,
+  isModelLoadingOrPending,
   normalizeProgress,
   observeManagedEngineState,
+  resolveBackendRuntimePhase,
   setModelLifecycle,
+  whenModelSettled,
 };

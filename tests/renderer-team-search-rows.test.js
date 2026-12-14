@@ -8,7 +8,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { JSDOM } = require('jsdom');
-const { OTHER, CHAN, DOT, MAYA, ME, CHAT_MEMBERS, micro, flush, msgId, chatMember, openChat, heldAnswers, liveTimers, type, key, harness, layout,
+const { OTHER, CHAN, DOT, MAYA, ME, CHAT_MEMBERS, micro, flush, elapse, SEARCH_WAIT_MS, msgId, chatMember, openChat, heldAnswers, liveTimers, type, key, harness, layout,
   chatChannel, overview, memberTeam, searchField: field } = require('./helpers/team-settings-harness');
 const { dmChannelId } = require('../services/host/team-chat-schema');
 const searchRows = require('../renderer/team/renderer-team-search-rows');
@@ -237,21 +237,15 @@ test('a direct conversation keeps today\'s flow: `chatSearch` with its channel, 
   h.cleanups.push(h.chat.use());
   h.showTab();
   await flush();
-  const wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }); // real timers: the harness's own settling needs them
   h.view.q(`[data-team-channel="${dm}"]`).click();
   await flush();
-  type(h, 'message', searchField(h));
-  await wait(350);
-  await flush();
+  await elapse(SEARCH_WAIT_MS, () => type(h, 'message', searchField(h)));
   assert.equal(searchCalls(h).length, 0);
   assert.deepEqual(legacyCalls(h), [{ team_id: OTHER, query: 'message', limit: 20, channel_id: dm }]);
   assert.equal(kinds(h), null);
   assert.equal(h.view.q('.team-results__scope').textContent, 'In this conversation');
   assert.equal(rowsOf(h).length, 1);
-  h.view.q(`[data-team-channel="${CHAN}"]`).click();
-  await flush();
-  await wait(350);
-  await flush();
+  await elapse(SEARCH_WAIT_MS, async () => { h.view.q(`[data-team-channel="${CHAN}"]`).click(); await flush(); });
   assert.equal(searchCalls(h).length, 1, 'back in #team the box asks `search` again');
   assert.ok(kinds(h));
 });

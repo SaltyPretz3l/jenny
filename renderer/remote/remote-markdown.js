@@ -1,57 +1,26 @@
 'use strict';
 
-// The phone's Markdown renderer (row 229, phone C6). Model text is untrusted: it goes through marked (GitHub
-// flavour, raw HTML shown as text and never passed through) and then DOMPurify with the desktop's shared policy
-// (renderer/shared/markdown-sanitize-policy.js). On top of that policy the phone keeps only http and https links
-// (opened in a new tab with rel=noopener noreferrer) and shows no images at all: the page's Content Security
-// Policy allows no remote image, so an image becomes its alt text.
-const { Marked } = require('marked');
+// The phone's Markdown renderer (row 229, phone C6 + v1.1 polish). Model text is untrusted: it goes through the
+// shared safe-markdown renderer (shared/safe-markdown.js) with raw HTML shown as text, only http/https links
+// surviving, and remote images rendered as alt text. Completed blocks wrap tables in a scrollable container and
+// fenced code blocks in a header with a 1-tap Copy button.
+const markedModule = require('marked');
 const createDOMPurify = require('dompurify');
-const policy = require('../shared/markdown-sanitize-policy');
+const { createSafeMarkdownRenderer, splitSettledMarkdownBlocks } = require('../../shared/safe-markdown');
+const { el, button } = require('./remote-dom');
+const { icon } = require('./remote-icons');
 
-const ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
-const escapeHtml = (value) => String(value == null ? '' : value).replace(/[&<>"']/g, (char) => ESCAPES[char]);
+const LANG_RE = /^language-([a-z0-9_+-]{1,24})$/i;
 
-const parser = new Marked({
-  gfm: true,
-  breaks: false,
-  renderer: {
-    html: (token) => escapeHtml(token.text),
-    image: (token) => escapeHtml(token.text),
-  },
+const safeRenderer = createSafeMarkdownRenderer({
+  marked: markedModule,
+  domPurify: createDOMPurify,
+  rawHtmlMode: 'escape',
+  escapeImages: true,
+  forbidTags: ['img', 'picture', 'source', 'video', 'audio'],
+  webLinksOnly: true,
+  returnDomFragment: true,
 });
-
-const SANITIZE = { ...policy.config, FORBID_TAGS: ['img', 'picture', 'source', 'video', 'audio'], RETURN_DOM_FRAGMENT: true };
-
-function protocolOf(href) {
-  try { return new URL(href).protocol; } catch { return ''; }
-}
-
-function webLinksOnly(node) {
-  if (!node || String(node.tagName || '').toLowerCase() !== 'a' || !node.hasAttribute('href')) return;
-  const protocol = protocolOf(node.getAttribute('href'));
-  if (protocol === 'http:' || protocol === 'https:') {
-    node.setAttribute('target', '_blank');
-    node.setAttribute('rel', 'noopener noreferrer');
-  } else {
-    node.removeAttribute('href');
-    node.removeAttribute('target');
-    node.removeAttribute('rel');
-  }
-}
-
-// One sanitiser per window, with the shared policy's hook and the phone's link rule installed once.
-const purifiers = new WeakMap();
-function purifierFor(win) {
-  let purify = purifiers.get(win);
-  if (!purify) {
-    purify = createDOMPurify(win);
-    purify.addHook('afterSanitizeAttributes', policy.hardenAttributes);
-    purify.addHook('afterSanitizeAttributes', webLinksOnly);
-    purifiers.set(win, purify);
-  }
-  return purify;
-}
 
 function textFragment(doc, text) {
   const fragment = doc.createDocumentFragment();
@@ -61,16 +30,85 @@ function textFragment(doc, text) {
   return fragment;
 }
 
-// Returns a fragment of sanitised nodes for `text`. Anything that cannot be rendered is shown as plain text.
-function renderMarkdown(doc, text) {
-  const source = typeof text === 'string' ? text : '';
-  const win = doc.defaultView;
-  const purify = win ? purifierFor(win) : null;
-  if (!purify || purify.isSupported === false) return textFragment(doc, source);
-  let html;
-  try { html = parser.parse(source, { async: false }).trim(); } catch { return textFragment(doc, source); }
-  const fragment = purify.sanitize(html, SANITIZE);
-  return fragment.ownerDocument === doc ? fragment : doc.adoptNode(fragment);
+async function copyText(doc, value) {
+  const str = String(value == null ? '' : value);
+  const win = doc && doc.defaultView;
+  const clip = win && win.navigator && win.navigator.clipboard;
+  if (clip && typeof clip.writeText === 'function') {
+    try { await clip.writeText(str); return true; } catch { /* fallback below */ }
+  }
+  try {
+    if (typeof doc.execCommand === 'function') {
+      const box = doc.createElement('textarea');
+      box.value = str;
+      box.setAttribute('readonly', '');
+      box.style.position = 'fixed';
+      box.style.opacity = '0';
+      doc.body.appendChild(box);
+      box.select();
+      const ok = doc.execCommand('copy');
+      box.remove();
+      return Boolean(ok);
+    }
+  } catch { /* clipboard unavailable */ }
+  return false;
 }
 
-module.exports = { renderMarkdown };
+function languageOf(codeNode) {
+  const cls = String((codeNode && codeNode.getAttribute && codeNode.getAttribute('class')) || '');
+  for (const token of cls.split(/\s+/)) {
+    const match = LANG_RE.exec(token);
+    if (match) return match[1].toLowerCase();
+  }
+  return 'code';
+}
+
+function enhanceFragment(doc, fragment, { jt: translate } = {}) {
+  const jt = typeof translate === 'function' ? translate : (_k, fallback) => fallback;
+  for (const table of [...fragment.querySelectorAll('table')]) {
+    const wrap = el(doc, 'div', { className: 'rp-tablewrap' });
+    table.parentNode.insertBefore(wrap, table);
+    wrap.appendChild(table);
+  }
+  for (const pre of [...fragment.querySelectorAll('pre')]) {
+    const code = pre.querySelector('code');
+    const lang = languageOf(code);
+    const label = el(doc, 'span', { text: jt('remote.pwa.md.copy', 'Copy') });
+    const copy = button(doc, {
+      id: 'copy-code',
+      plain: true,
+      className: 'rp-copybtn',
+      ariaLabel: jt('remote.pwa.md.copyCode', 'Copy code'),
+      children: [icon(doc, 'copy'), label],
+    });
+    copy.addEventListener('click', () => {
+      void copyText(doc, (code || pre).textContent || '').then((ok) => {
+        if (!ok) return;
+        copy.setAttribute('data-copied', 'true');
+        label.textContent = jt('remote.pwa.md.copied', 'Copied');
+        const resetTimer = setTimeout(() => {
+          copy.removeAttribute('data-copied');
+          label.textContent = jt('remote.pwa.md.copy', 'Copy');
+        }, 1200);
+        if (resetTimer && typeof resetTimer.unref === 'function') resetTimer.unref();
+      });
+    });
+    const wrap = el(doc, 'div', { className: 'rp-codewrap' }, [
+      el(doc, 'div', { className: 'rp-codehead' }, [el(doc, 'span', { text: lang }), copy]),
+    ]);
+    pre.parentNode.insertBefore(wrap, pre);
+    wrap.appendChild(pre);
+  }
+}
+
+// Returns a fragment of sanitised nodes for `text`. Anything that cannot be rendered is shown as plain text.
+function renderMarkdown(doc, text, options = {}) {
+  const source = typeof text === 'string' ? text : '';
+  const fragment = safeRenderer.render(source, { document: doc });
+  if (!fragment) return textFragment(doc, source);
+  const adopted = fragment.ownerDocument === doc ? fragment : doc.adoptNode(fragment);
+  if (options.enhance !== false) enhanceFragment(doc, adopted, options);
+  return adopted;
+}
+
+module.exports = { renderMarkdown, splitSettledMarkdownBlocks, copyText };

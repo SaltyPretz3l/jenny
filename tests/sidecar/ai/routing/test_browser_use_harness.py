@@ -21,7 +21,6 @@ from sidecar.ai.context.compaction_micro import (
     trim_browser_outlines,
 )
 from sidecar.ai.error_codes import CMP_LOOP_CYCLE_DETECTED
-from sidecar.ai.feature_flags import FEATURE_COMPACTION_RECALL_TOOL
 from sidecar.ai.mcp.models import MCPToolDescriptor, MCPToolResult
 from sidecar.ai.mode_policy import MODE_ASSIST
 from sidecar.ai.routing import tool_execution, tool_quotas
@@ -458,15 +457,14 @@ def test_trim_budget_follows_the_compaction_threshold(threshold: int, expected: 
     assert browser_outline_budget_chars(SimpleNamespace(), 3) == 40_000
 
 
-@pytest.mark.parametrize("enabled", [True, False])
-def test_trim_hints_recall_only_when_the_recall_feature_is_on(enabled: bool) -> None:
+def test_trim_hints_recall() -> None:
     messages = _window(5, 20_000)
 
     loop_compaction.compact_tool_loop_context(
-        _compaction_loop(messages, {FEATURE_COMPACTION_RECALL_TOOL: enabled}), num_tools=0
+        _compaction_loop(messages), num_tools=0
     )
 
-    assert ("recall_tool_output" in _contents(messages)[0]) is enabled
+    assert "recall_tool_output" in _contents(messages)[0]
 
 
 def test_a_trim_failure_never_breaks_the_loop(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -480,6 +478,154 @@ def test_a_trim_failure_never_breaks_the_loop(monkeypatch: pytest.MonkeyPatch) -
 
     assert isinstance(tokens, int)
     assert not any(is_tool_placeholder(c) for c in _contents(messages))
+
+
+def _screenshot_rows(keys: list[str]) -> list[dict[str, Any]]:
+    messages: list[dict[str, Any]] = [{"role": "user", "content": "browse with screenshots"}]
+    for key in keys:
+        messages += [
+            {"role": "assistant", "content": "", "tool_calls": [
+                {"id": key, "name": "browser", "arguments": {"action": "screenshot"}}]},
+            {"role": "tool", "name": "browser", "tool_call_id": key, "content": f"shot {key}"},
+        ]
+    return messages
+
+
+def _seed_supplied_shots(
+    runtime: LoopRuntime,
+    keys: list[str],
+    *,
+    width: int = 1280,
+    height: int = 720,
+    supplied: bool = True,
+) -> None:
+    from sidecar.ai.engines.vision_input import VisionImage
+    from sidecar.ai.routing.preview_vision import PreviewObservation
+
+    for key in keys:
+        runtime.preview_images[key] = PreviewObservation(
+            image=VisionImage("image/png", width, height, 1, PNG),
+            supplied=supplied,
+            tool_id="browser",
+        )
+
+
+def test_compact_tool_loop_context_batch_trims_supplied_screenshots_over_budget_share() -> None:
+    keys = [f"s{i}" for i in range(6)]
+    messages = _screenshot_rows(keys)
+    runtime = LoopRuntime(request_id="req-shot-trim", session_id="sess-shot-trim")
+    # 5 supplied + 1 unseen @ 1280x720 = 6 * 1,105 = 6,630 tokens.
+    _seed_supplied_shots(runtime, keys[:5], supplied=True)
+    _seed_supplied_shots(runtime, keys[5:], supplied=False)
+
+    # Small window: auto_compact_threshold = 20,000 -> 25% share = 5,000 tokens (< 6,630).
+    small_budget = SimpleNamespace(
+        auto_compact_threshold=lambda _n: 20_000,
+        with_reserved_tokens=lambda _t: SimpleNamespace(auto_compact_threshold=lambda _n: 20_000),
+    )
+    loop = SimpleNamespace(
+        budget_tracker=SimpleNamespace(budget=small_budget, backend=None),
+        runtime=runtime,
+        working_messages=messages,
+        feature_flags={},
+        request_measurement=object(),
+        kernel=SimpleNamespace(_config=SimpleNamespace(feature_flags=None)),
+        request_id="req-shot-trim",
+        session_id="sess-shot-trim",
+    )
+
+    loop_compaction.compact_tool_loop_context(loop, num_tools=0)
+
+    # Batch-drops s0..s3, retains newest supplied s4 alongside unseen s5 (2,210 <= 5,000).
+    assert list(runtime.preview_images) == ["s4", "s5"]
+    assert loop.request_measurement is None
+
+    # Under budget share: leaves remaining previews and request_measurement intact.
+    marker = object()
+    loop.request_measurement = marker
+    loop_compaction.compact_tool_loop_context(loop, num_tools=0)
+    assert list(runtime.preview_images) == ["s4", "s5"]
+    assert loop.request_measurement is marker
+
+
+def test_compact_tool_loop_context_releases_supplied_screenshots_before_full_compaction(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from sidecar.ai.context.token_budget import TokenBudget, estimate_messages_tokens
+
+    keys = ["s0", "s1", "s2", "s3"]
+    messages = _screenshot_rows(keys)
+    # Pad text history so text alone fits base threshold, but text + 4 screenshots (4,420) trips it.
+    messages.append({"role": "tool", "name": "read_file", "tool_call_id": "r1", "content": "x" * 24_000})
+    text_tokens = estimate_messages_tokens(messages, None)
+    # Construct a TokenBudget whose auto_compact_threshold sits between text_tokens and text_tokens + 4420,
+    # while 25% share (> 4,420) keeps all 4 screenshots resident during the initial share check.
+    # For TokenBudget(context_window=W, max_output_tokens=2000), trigger ~= W - 2000; pick W so
+    # threshold ~ text_tokens + 2,500 (so 25% share <= 4,420? Use a 25k threshold -> 25% = 6,250 > 4,420!).
+    messages[-1]["content"] = "x" * 80_000  # ~20,000 tokens
+    text_tokens = estimate_messages_tokens(messages, None)
+    budget = TokenBudget(context_window=text_tokens + 6_000, max_output_tokens=2_000)
+    threshold = budget.auto_compact_threshold(0)
+    assert text_tokens <= threshold < text_tokens + 4_420
+
+    runtime = LoopRuntime(request_id="req-headroom", session_id="sess-headroom")
+    _seed_supplied_shots(runtime, keys, supplied=True)
+
+    compacted_called = []
+
+    def _boom_compact(*_args: Any, **_kwargs: Any) -> Any:
+        compacted_called.append(True)
+        raise AssertionError("full compaction should not run when releasing screenshots suffices")
+
+    monkeypatch.setattr(loop_compaction, "compact_context", _boom_compact)
+    loop = SimpleNamespace(
+        budget_tracker=SimpleNamespace(budget=budget, backend=None, raw_context_window=0),
+        runtime=runtime,
+        working_messages=messages,
+        feature_flags={"context_compaction": True},
+        compaction_stalled=False,
+        request_measurement=object(),
+        kernel=SimpleNamespace(_config=SimpleNamespace(feature_flags=None)),
+        request_id="req-headroom",
+        session_id="sess-headroom",
+        system_prompt="",
+        latest_user_content="browse with screenshots",
+        prompt_cache_enabled=False,
+        request_context=None,
+    )
+
+    tokens = loop_compaction.compact_tool_loop_context(loop, num_tools=0)
+
+    assert compacted_called == []
+    assert runtime.preview_images == {}
+    assert loop.request_measurement is None
+    assert tokens == text_tokens
+
+
+def test_preview_trim_failure_never_breaks_the_loop(monkeypatch: pytest.MonkeyPatch) -> None:
+    from sidecar.ai.routing import preview_vision
+
+    def boom(*_args: object, **_kwargs: object) -> int:
+        raise RuntimeError("preview trim exploded")
+
+    monkeypatch.setattr(preview_vision, "trim_preview_images", boom)
+    messages = _screenshot_rows(["s0"])
+    runtime = LoopRuntime(request_id="req-err", session_id="sess-err")
+    _seed_supplied_shots(runtime, ["s0"], supplied=True)
+    loop = SimpleNamespace(
+        budget_tracker=None,
+        runtime=runtime,
+        working_messages=messages,
+        feature_flags={},
+        request_measurement=object(),
+        kernel=SimpleNamespace(_config=SimpleNamespace(feature_flags=None)),
+        request_id="req-err",
+        session_id="sess-err",
+    )
+
+    tokens = loop_compaction.compact_tool_loop_context(loop, num_tools=0)
+    assert isinstance(tokens, int)
+    assert list(runtime.preview_images) == ["s0"]
 
 
 def _cycle_reason(outputs: list[str]) -> Any:

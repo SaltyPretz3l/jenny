@@ -18,16 +18,25 @@
     return String(value?.phase || '').trim();
   }
 
+  function immediateSendAllowed(state, sessionId) {
+    const mod = globalThis.jennyModelLoadFailure
+      || (typeof require === 'function' ? require('../shared/model-load-failure') : null);
+    return Boolean(mod?.isImmediateSendAllowedWhileModelLoads?.(state, sessionId));
+  }
+
   // Row 62: a Send while the engine starts waits here and drains on a usable backend; one queue per pane.
   function createBackendStartQueue({ state, shell, isDisposed = () => false, getDispatch, setTimeoutImpl = setTimeout }) {
     const parkedSessionIds = new Set();
-    const isBackendUsable = () => BACKEND_USABLE_PHASES.includes(phaseOf(state.backend));
-    const isBackendStarting = () => BACKEND_STARTING_PHASES.includes(phaseOf(state.backend));
+    const isBackendUsable = (sessionId) => BACKEND_USABLE_PHASES.includes(phaseOf(state.backend))
+      || immediateSendAllowed(state, sessionId);
+    const isBackendStarting = (sessionId) => BACKEND_STARTING_PHASES.includes(phaseOf(state.backend))
+      && !immediateSendAllowed(state, sessionId);
 
     function drain() {
-      if (isDisposed() || !isBackendUsable()) return;
+      if (isDisposed()) return;
       const dispatch = getDispatch();
       for (const sessionId of [...parkedSessionIds]) {
+        if (!isBackendUsable(sessionId)) continue;
         parkedSessionIds.delete(sessionId);
         Promise.resolve(dispatch(sessionId)).catch(() => {
           /* dispatch failures are recorded on the entry itself */
@@ -36,7 +45,8 @@
     }
 
     const unsubscribe = shell?.backend?.onStatus?.((payload) => {
-      if (!parkedSessionIds.size || !BACKEND_USABLE_PHASES.includes(phaseOf(payload))) return;
+      if (!parkedSessionIds.size) return;
+      if (!BACKEND_USABLE_PHASES.includes(phaseOf(payload)) && String(payload?.runtime_phase || '') !== 'ready') return;
       // The shell's own status listener stores the phase first; drain after it.
       setTimeoutImpl(drain, 0);
     });
@@ -47,7 +57,7 @@
       // True when this Send waits for the engine (edits, answers and replays never do).
       claim(sessionId, excluded) {
         const normalized = String(sessionId || '').trim();
-        if (!normalized || excluded || isBackendUsable() || !isBackendStarting()) return false;
+        if (!normalized || excluded || isBackendUsable(normalized) || !isBackendStarting(normalized)) return false;
         parkedSessionIds.add(normalized);
         return true;
       },
@@ -136,7 +146,7 @@
       if (!['ready', 'waiting_for_turn'].includes(queuedSend.status)) return null;
       // The engine is still starting: the entry waits (no failure, no
       // auto-retry) and the send controller drains it on the ready transition.
-      if (isBackendStarting()) {
+      if (isBackendStarting(normalizedSessionId)) {
         sendOutbox.replace(queuedSend, { status: 'waiting_for_turn' });
         return null;
       }

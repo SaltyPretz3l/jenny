@@ -16,10 +16,15 @@ from typing import TYPE_CHECKING, Any
 
 from sidecar.ai.config import read_environment_value
 from sidecar.ai.engines.http_utils import (
+    force_close_socket,
+    register_cancel_callback,
+)
+from sidecar.ai.engines.http_utils import (
     raise_if_cancelled as _raise_if_cancelled_shared,
 )
-from sidecar.ai.engines.http_utils import register_cancel_callback
-from sidecar.ai.engines.ollama_stream_transport import force_close_socket
+from sidecar.ai.engines.http_utils import (
+    register_response_cancel_callback as _register_response_cancel_callback,
+)
 from sidecar.ai.error_codes import (
     CMP_CLOUD_CREDIT_LOW,
     CMP_CLOUD_HTTP_ERROR,
@@ -29,9 +34,7 @@ from sidecar.ai.error_codes import (
 )
 from sidecar.runtime import diagnostics
 from sidecar.runtime.bounded_io import BoundedIOError
-from sidecar.runtime.chat_models import TerminalChatStateError
 from sidecar.runtime.exact_secret_redaction import redact_exact_secrets
-from sidecar.runtime.turn_state import TURN_STATE_CANCELLED
 
 # httpx (~70 ms with the click/pygments its CLI module imports) loads on first
 # client use, so the functions below import it locally, off sidecar startup.
@@ -462,21 +465,8 @@ class _SocketSeverer:
             force_close_socket(sock)
 
 
-def _register_response_cancel_callback(cancel_handle: Any, response: Any) -> Any:
-    def _close() -> None:
-        response.close()
-
-    return register_cancel_callback(cancel_handle, _close)
-
-
 def _raise_if_cancelled(cancel_handle: Any, provider: str) -> None:
-    _raise_if_cancelled_shared(
-        cancel_handle,
-        make_error=lambda: TerminalChatStateError(
-            status=TURN_STATE_CANCELLED,
-            message=f"{provider} request cancelled",
-        ),
-    )
+    _raise_if_cancelled_shared(cancel_handle, message=f"{provider} request cancelled")
 
 
 def _cancel_requested(cancel_handle: Any) -> bool:

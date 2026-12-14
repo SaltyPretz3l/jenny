@@ -28,15 +28,8 @@ function createDom() {
   </header>`);
 }
 
-function deferred() {
-  let resolve;
-  let reject;
-  const promise = new Promise((promiseResolve, promiseReject) => {
-    resolve = promiseResolve;
-    reject = promiseReject;
-  });
-  return { promise, resolve, reject };
-}
+const { deferred } = require('./helpers/deferred');
+const { assertDeclares, loadCascade } = require('./helpers/css-cascade');
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
@@ -90,8 +83,7 @@ test('maximized shows the two-square restore SVG and the "Restore" label', () =>
   assert.ok(restore, 'restore glyph present');
   assert.equal(restore.querySelectorAll('rect, path').length, 2, 'two overlapping squares');
   assert.ok(button.querySelector('svg.window-glyph--maximize'), 'the SVG glyphs survive (no textContent write)');
-  const css = fs.readFileSync(path.join(ROOT, 'styles', 'shell-chrome.css'), 'utf8');
-  assert.match(css, /\[data-maximized="true"\]\s*\.window-glyph--maximize\s*\{[^}]*display:\s*none;/);
+  assertDeclares(loadCascade(), '.window-button[data-maximized="true"] .window-glyph--maximize', { display: 'none' });
 });
 
 test('restored shows the single-square maximize SVG and the "Maximize" label', () => {

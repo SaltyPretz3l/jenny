@@ -21,7 +21,7 @@ from sidecar.ai.error_codes import (
     CMP_TOOL_STALE_READ_SNAPSHOT,
 )
 from sidecar.ai.tools.builtins import edit_file as edit_module
-from sidecar.ai.tools.builtins import edit_matching
+from sidecar.ai.tools.builtins import edit_matching, filesystem_write
 from sidecar.ai.tools.builtins import file_history as file_history_module
 from sidecar.ai.tools.builtins import filesystem as filesystem_module
 from sidecar.ai.tools.contracts import ToolExecutionFailure
@@ -998,7 +998,7 @@ def test_write_file_refuses_target_created_during_recovery(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     target = tmp_path / "created-during-recovery.txt"
-    original_materialize = filesystem_module._materialize_write_checkpoint
+    original_materialize = filesystem_write._materialize_write_checkpoint
 
     def materialize_with_external_create(**kwargs: object) -> object:
         result = original_materialize(**kwargs)
@@ -1006,7 +1006,7 @@ def test_write_file_refuses_target_created_during_recovery(
         return result
 
     monkeypatch.setattr(
-        filesystem_module,
+        filesystem_write,
         "_materialize_write_checkpoint",
         materialize_with_external_create,
     )

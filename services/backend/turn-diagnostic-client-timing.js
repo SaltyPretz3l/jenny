@@ -89,6 +89,11 @@ const _CLIENT_TIMING_NUMERIC_FIELDS = Object.freeze([
   // Upward snaps of a followed reader, counted per reply (row 131).
   'scroll_snaps',
   'scroll_snap_max_px',
+  // Wall time of the renders that wrote the timeline (row 239 F4).
+  'render_ms_total',
+  'render_ms_max',
+  'renders_over_16ms',
+  'renders_over_50ms',
 ]);
 
 // The three send-phase markers reach this serializer in camelCase when they come

@@ -33,10 +33,18 @@ const { spawnOffMainThread } = require('./ninfer-spawn-worker');
 const { sanitizeSpawnEnv } = require('./backend/sanitize-spawn-env');
 const { forceKillProcessTreeSync, verifyProcessExitedSync } = require('./backend/sidecar-shutdown');
 const {
-  getProcessCommandLineSync, isPortOpen, isProcessAlive, processCommandMatchesStored, wait, waitForPortToClose,
+  getProcessCommandLineSync, isProcessAlive, processCommandMatchesStored, wait,
 } = require('./backend/process-utils');
 const { writeJsonAtomicAsync } = require('./backend/session-storage-fs-utils');
 const { awaitForcedExit, createExitSignal, waitForChildExit } = require('./managed-server-process');
+const {
+  argsWithoutApiKey,
+  attachChildExitHandlers,
+  createLineRedactor,
+  lifecycleError,
+  reapOrphanPidFile,
+  refuseBusyLoopbackPort,
+} = require('./managed-server-lifecycle-utils');
 const { ENGINE_ACTIVITY_THROTTLE_MS } = require('./backend/engine-activity-lines');
 const { requestWithTimeout } = require('./http-fetch-util');
 const {
@@ -62,10 +70,6 @@ const FORBIDDEN_ARGS = Object.freeze(['--lazy', '--idle-unload', '--access', '--
 // The server's own progress lines (S0b recordings): loading, prefill, decode.
 const ACTIVITY_LINE = /^\[strata\] (reading the prompt|thinking|answering|starting the engine|loading the model|the engine is running)/;
 const WINDOWS_BLOCKED = /Windows blocked the Strata engine/i;
-
-function lifecycleError(reason, extra = {}) {
-  return Object.assign(new Error(reason), { reason, ...extra });
-}
 
 function runDir(userDataPath) {
   return path.join(userDataPath, 'strata', 'run');
@@ -94,33 +98,11 @@ function buildStrataLaunchArgs({ configPath, readyPath, port = DEFAULT_STRATA_PO
   return args;
 }
 
-function argsWithoutApiKey(args) {
-  const index = args.indexOf('--api-key');
-  return index === -1 ? args.slice() : args.slice(0, index);
-}
-
 function buildChildEnv(sourceEnv = process.env) {
   const env = sanitizeSpawnEnv(sourceEnv, { extraDeny: [/^STRATA_/i, /^PYTHON/i] });
   env.PYTHONUTF8 = '1';
   env.PYTHONNOUSERSITE = '1';
   return env;
-}
-
-function escapeRegExp(text) {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
-// Logged lines carry tokens instead of the key and the owner's folders (both
-// often sit under the user's name). Case-insensitive on win32, either separator.
-function lineRedactor({ apiKey, folders, platform }) {
-  const patterns = [];
-  for (const [folder, token] of folders) {
-    const parts = String(folder || '').replace(/[\\/]+$/, '').split(/[\\/]+/).filter(Boolean);
-    if (!parts.some((part) => !/^[A-Za-z]:$/.test(part))) continue;
-    patterns.push([new RegExp(parts.map(escapeRegExp).join('[\\\\/]+'), platform === 'win32' ? 'gi' : 'g'), token]);
-  }
-  if (apiKey) patterns.unshift([new RegExp(escapeRegExp(apiKey), 'g'), '[key]']);
-  return (line) => patterns.reduce((text, [pattern, token]) => text.replace(pattern, token), line);
 }
 
 function resolveOutputLevel({ line }) {
@@ -271,7 +253,7 @@ function spawnChild({ install, args, deps }) {
 }
 
 function watchOutput(child, { apiKey, install, userDataPath, deps, outputState }) {
-  const redact = lineRedactor({
+  const redact = createLineRedactor({
     apiKey,
     folders: [[install.terminalDir, '[strata terminal]'], [install.root, '[strata folder]'], [userDataPath, '[jenny data]']],
     platform: deps.platform,
@@ -316,21 +298,18 @@ async function launch(spec, deps) {
   const forcedExitConfirmed = () => awaitForcedExit({
     exitSignal, isGone: () => !deps.isProcessAliveImpl(child.pid), log, kind: 'strata', pid: child.pid,
   });
-  child.on('exit', (code, signal) => {
-    exitSignal.mark();
-    outputState.exitCode = Number.isInteger(code) ? code : null;
-    clearOwnedPidFile(pidPath, child.pid);
-    removeReadyFileSync(readyPath, deps.fsImpl);
-    log(code === 0 || stopState.stopped ? 'INFO' : 'WARN', 'strata.server.exited', {
-      pid: child.pid || 0, code, signal: String(signal || ''), requested: stopState.stopped,
-    });
-    if (typeof onExit === 'function') {
-      try { onExit({ pid: child.pid || 0, code, signal: String(signal || '') }); } catch (_error) { /* observer */ }
-    }
-  });
-  child.on('error', (error) => {
-    exitSignal.mark();
-    log('ERROR', 'strata.server.spawn_error', { code: String(error && error.code || 'spawn_failed') });
+  attachChildExitHandlers({
+    child,
+    pidPath,
+    exitSignal,
+    stopState,
+    eventPrefix: 'strata.server',
+    log,
+    onExit,
+    onExited: (code) => {
+      outputState.exitCode = Number.isInteger(code) ? code : null;
+      removeReadyFileSync(readyPath, deps.fsImpl);
+    },
   });
 
   const killAll = (reason, exitedRef = childExitedRef) => {
@@ -411,14 +390,6 @@ async function prepareLaunchFiles({ userDataPath, config, fsImpl }) {
   return { configPath, readyPath };
 }
 
-async function refuseBusyPort({ port, portReleaseTimeoutMs, log }) {
-  const releaseMs = Math.max(0, Number(portReleaseTimeoutMs) || 0);
-  if (await isPortOpen(port, STRATA_HOST) && !(releaseMs > 0 && await waitForPortToClose(port, STRATA_HOST, releaseMs))) {
-    log('WARN', 'strata.server.port_busy', { port });
-    throw lifecycleError('strata_port_busy');
-  }
-}
-
 function validateStartInput({ install, config, userDataPath, retainedApiKey, abortSignal, slots, port }) {
   if (retainedApiKey && !API_KEY_PATTERN.test(String(retainedApiKey))) throw lifecycleError('strata_retained_key_invalid');
   if (abortSignal && abortSignal.aborted) throw lifecycleError('readiness_aborted');
@@ -461,15 +432,24 @@ async function startStrataServer({
   // Our own recorded orphan (a Jenny that died while its server lived on) is
   // reaped first, identity-checked, so it cannot hold the port; anything still
   // listening after that is refused.
-  const reap = reapStalePidFile({
-    userDataPath, pidFileName: STRATA_PID_FILENAME, platform, spawnSyncImpl, isProcessAliveImpl,
-    logger: (level, event, details) => log(level, String(event).replace(/^llama\.server\./, 'strata.server.'), details),
+  reapOrphanPidFile({
+    userDataPath,
+    pidFileName: STRATA_PID_FILENAME,
+    eventPrefix: 'strata.server',
+    errorCode: 'strata_orphan_cleanup_unconfirmed',
+    log,
+    platform,
+    spawnSyncImpl,
+    isProcessAliveImpl,
   });
-  if (reap && reap.retained === true) {
-    log('WARN', 'strata.server.orphan_cleanup_unconfirmed', { pid: reap.pid });
-    throw lifecycleError('strata_orphan_cleanup_unconfirmed', { cleanupUnconfirmed: true });
-  }
-  await refuseBusyPort({ port, portReleaseTimeoutMs, log });
+  await refuseBusyLoopbackPort({
+    host: STRATA_HOST,
+    port,
+    portReleaseTimeoutMs,
+    eventPrefix: 'strata.server',
+    errorCode: 'strata_port_busy',
+    log,
+  });
   const { configPath, readyPath } = await prepareLaunchFiles({ userDataPath, config, fsImpl });
   const apiKey = retainedApiKey || crypto.randomBytes(16).toString('hex');
   const deps = {

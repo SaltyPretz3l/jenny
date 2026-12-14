@@ -1,7 +1,7 @@
 const crypto = require('node:crypto');
 
 const { normalizeLogEntry, toPersistedMainLog } = require('./log-entry-normalizer');
-const { normalizeLogIdentifier } = require('../renderer/shared/log-contract-utils');
+const { normalizeLogIdentifier } = require('../shared/log-contract-utils');
 const { ShellLogStore } = require('./shell-log-store');
 const { readProcessLogHistory } = require('./process-log-reader');
 

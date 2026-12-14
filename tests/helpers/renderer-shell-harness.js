@@ -552,14 +552,27 @@ function createShellStub(options = {}) {
   };
 }
 
-module.exports = {
-  loadRendererApp(options = {}) {
-    return loadRendererDomHarness({
-      options,
-      root: ROOT,
-      createShellStub,
+function loadRendererApp(options = {}) {
+  return loadRendererDomHarness({
+    options,
+    root: ROOT,
+    createShellStub,
+  });
+}
+
+async function loadRendererTestApp(t, options = {}) {
+  const app = await loadRendererApp(options);
+  if (t && typeof t.after === 'function') {
+    t.after(async () => {
+      await app.dispose();
     });
-  },
+  }
+  return app;
+}
+
+module.exports = {
+  loadRendererApp,
+  loadRendererTestApp,
   waitForStartupCurtainRemoval,
   waitForUi,
   // Opens Settings and waits for its lazy page group (row 32 W2); tests that read Settings DOM call this first.

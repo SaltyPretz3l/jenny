@@ -44,9 +44,13 @@ const CONTEXT_BLOCK_KINDS = Object.freeze([
   // Where the conversation runs, from a host composition's `hostTurnContext` port (a team host:
   // server/team/turn-context.js). Absent on desktop.
   'team',
+  // Session-stable tool-switch notes (Browser/Computer off hints from browser-off-note.js).
+  // Rides the leading system run (turn_context.py) so it never reappears mid-conversation
+  // inside trailing `## Turn Context` looking like a fresh mid-session state change.
+  'chat_tool_notes',
 ]);
 const CONTEXT_BLOCK_KIND_SET = new Set(CONTEXT_BLOCK_KINDS);
-const MAX_CONTEXT_BLOCKS = 9;
+const MAX_CONTEXT_BLOCKS = 10;
 // Generous by design: context-budget-trimmer.js already trims these blocks to
 // the model's MEASURED effective window, so these ceilings are a
 // transport-integrity backstop against a runaway block, not a context policy. A

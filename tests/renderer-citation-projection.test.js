@@ -10,8 +10,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const treeProjector = require('../renderer/chat/renderer-turn-tree-projector');
-const { projectTurnRows } = require('../renderer/chat/renderer-turn-row-projector');
+const treeProjector = require('../shared/renderer-turn-tree-projector');
+const { projectTurnRows } = require('../renderer/chat/renderer-stream-rehydrate');
 const { createTraceEvent } = require('./helpers/renderer-turn-row-projector-helpers');
 
 const REFS = [

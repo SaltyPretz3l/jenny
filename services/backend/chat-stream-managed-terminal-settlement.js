@@ -4,21 +4,37 @@ const {
   buildAssistantCompletionTerminalMutation,
   buildAssistantFailureTerminalMutation,
   buildQuestionBatchTerminalMutation,
+  clearActiveTurn,
+  createManagedSessionLifecycleAdapter,
+  settleQuestionBatch,
 } = require('./chat-stream-session-lifecycle');
 const { settleTerminalMutation } = require('./chat-terminal-settlement-service');
-const { rendererCompleteContent } = require('./chat-stream-managed-runtime-completion');
+const {
+  applyAuthoritativeTerminalText,
+  rendererCompleteContent,
+} = require('./chat-stream-managed-runtime-completion');
+const { settleDeniedTerminal } = require('./chat-stream-managed-runtime-denial');
+const { commitMidTurnCompactionSnapshot } = require('./compaction-midturn-snapshot');
+const { INTERACTIVE_ERROR_CODES, STREAM_ERROR_CODES } = require('./error-codes');
 const {
   buildTerminalMessageExtras, completionEventFields, patchLastSegmentDiscardedDrafts,
 } = require('./chat-stream-discarded-drafts');
 const {
   buildTerminalErrorPayload,
   enrichTerminalErrorPayloadForEmit,
+  isDeniedTerminalStatus,
+  resolveTerminalRouting,
 } = require('./chat-stream-terminal-utils');
-const { buildInteractiveQuestionBatchVisibleText } = require('./interactive-session-utils');
+const {
+  buildInteractiveQuestionBatchVisibleText,
+  hasValidInteractiveQuestionCount,
+} = require('./interactive-session-utils');
+const { normalizePendingQuestionBatch } = require('./message-normalization');
 const { finishTerminalReport, prepareTerminalReport } = require('./session-report-admission');
 const { finishMidTurnMail, releaseMidTurnMailForStream, settleMidTurnMail } = require('./session-mail-mid-turn');
 const { undrawnImagePromptFields } = require('./image-prompt-pin');
 const { releaseUserSteers } = require('./user-steer-mid-turn');
+const { persistMidTurnContextUsageFallback } = require('./live-context-usage');
 
 function supportsManagedTerminalCoordinator(ctx) {
   return Boolean(
@@ -143,6 +159,16 @@ function retargetSettledSliceReasoning(ctx, messageId) {
   return collector.retargetCapturedEvents(ctx.turnId || ctx.streamId, { phaseIds, messageId: targetId });
 }
 
+// F5: a turn that settles with no chat.done usage keeps its latest mid-turn context reading. A no-op
+// when chat.done usage arrived; it never breaks settlement.
+function storeMidTurnContextFallback(ctx) {
+  try {
+    persistMidTurnContextUsageFallback(ctx);
+  } catch (_error) {
+    // The stored reading is a best-effort seed; the ring keeps working from live state.
+  }
+}
+
 async function settleManagedAssistantCompletion(ctx) {
   ctx.settleUnfinishedToolRows?.('terminal_complete');
   const timestamp = new Date().toISOString();
@@ -207,6 +233,7 @@ async function settleManagedAssistantCompletion(ctx) {
       ...ctx.eventBase,
     },
   });
+  storeMidTurnContextFallback(ctx);
   if (settled.handled) {
     if (assistant) ctx.visibleAssistantMessageId = assistant.id;
     if (!finalHasText && !refusedCarrier && settled.result?.durableTerminal === true) {
@@ -294,13 +321,164 @@ async function settleManagedFailureTerminal(ctx, errorPayload, terminal) {
       ...ctx.eventBase,
     },
   });
+  storeMidTurnContextFallback(ctx);
   if (settled.handled) ctx.transcriptCollector.resetSlice();
   return settled;
 }
 
+function createTerminalResultError(ctx, status, terminalSubcode, message, errorCode = ctx.sidecarErrorCode) {
+  const normalizedStatus = String(status || '').trim().toLowerCase() || 'runtime_error';
+  const normalizedSubcode = String(terminalSubcode || '').trim().toLowerCase();
+  const defaultMessage = normalizedStatus === 'timeout' && normalizedSubcode === 'turn'
+    ? 'Jenny reached the local turn working-time limit before it finished.'
+    : `Turn settled with terminal status ${normalizedStatus}.`;
+  const error = new Error(String(message || '').trim() || defaultMessage);
+  error.category = ctx.sidecarErrorCategory || 'chat';
+  error.status = normalizedStatus;
+  if (errorCode) {
+    error.error_code = errorCode;
+    error.code = errorCode;
+  }
+  if (normalizedSubcode) error.terminal_subcode = normalizedSubcode;
+  error.retryable = ctx.sidecarErrorRetryable !== false;
+  return error;
+}
+
+function recordNoVisibleCompletionError(ctx) {
+  const message = 'Model returned no visible assistant text. The model may have only produced reasoning without a response.';
+  ctx.sidecarError = ctx.sidecarError || message;
+  if (ctx.reasoningEntries.length && !ctx.sidecarErrorCode) {
+    ctx.sidecarErrorCode = STREAM_ERROR_CODES.REASONING_ONLY;
+    ctx.sidecarErrorRetryable = false;
+    ctx.sidecarErrorCategory = 'managed_sidecar';
+    ctx.sidecarErrorType = 'reasoning_only_completion';
+    ctx.sidecarErrorMessage = message;
+  }
+  return message;
+}
+
+async function settleTerminalResult(ctx, result) {
+  const {
+    service, adapter, resolvedSessionId, streamId, turnId, turnLease,
+    normalizedPreferences, exchangeTitle,
+  } = ctx;
+  ctx.settleUnfinishedToolRows('terminal_result');
+  commitMidTurnCompactionSnapshot(ctx);
+  if (ctx.visibleCompletionPromise) await ctx.visibleCompletionPromise;
+  if (ctx.sidecarProtocolError) throw ctx.sidecarProtocolError;
+  if (ctx.sidecarDoneTerminalError) {
+    throw createTerminalResultError(
+      ctx,
+      ctx.sidecarDoneTerminalError.status,
+      ctx.sidecarDoneTerminalError.terminalSubcode,
+      ctx.sidecarDoneTerminalError.message
+    );
+  }
+  const terminal = resolveTerminalRouting({
+    status: result.status,
+    terminalSubcode: result.terminal_subcode,
+    visibleCompletionEmitted: ctx.visibleCompletionEmitted,
+  });
+  const toolObservations = Array.isArray(result.tool_observations) ? result.tool_observations : [];
+  const terminalCause = [...toolObservations].reverse().find(
+    (observation) => String(observation?.error_code || '').trim()
+  );
+  const terminalErrorCode = ctx.sidecarErrorCode
+    || String(result.error_code || terminalCause?.error_code || '').trim();
+  if (terminal.logOnlyLateFailure) {
+    return { status: terminal.status, terminalSubcode: terminal.terminalSubcode, lateFailure: true };
+  }
+  storeMidTurnContextFallback(ctx);
+  if (terminal.completed) {
+    applyAuthoritativeTerminalText(ctx, result.response_text, result.completion_source, 'rpc_result');
+    if (ctx.visibleCompletionEmitted) {
+      return { status: terminal.status, coordinated: ctx.terminalCoordinatorHandled };
+    }
+    const finalized = await ctx.beginVisibleCompletionFinalization();
+    if (ctx.sidecarProtocolError) throw ctx.sidecarProtocolError;
+    if (!finalized) throw new Error(recordNoVisibleCompletionError(ctx));
+    return { status: terminal.status, coordinated: ctx.terminalCoordinatorHandled };
+  }
+  if (terminal.denialSilent || isDeniedTerminalStatus(result.status)) {
+    ctx.emitThinkingStatus('');
+    if (!ctx.deniedTerminalHandled) {
+      ctx.deniedTerminalHandled = true;
+      if (supportsManagedTerminalCoordinator(ctx)) {
+        await settleManagedFailureTerminal(ctx, {
+          message: ctx.sidecarError || 'The request was denied.',
+          ...(terminalErrorCode ? { error_code: terminalErrorCode } : {}),
+          category: 'denied',
+          status: 'denied',
+          retryable: false,
+        }, terminal);
+        return { status: terminal.status, coordinated: ctx.terminalCoordinatorHandled };
+      }
+      settleDeniedTerminal({
+        turnId,
+        clearActiveTurn,
+        adapter,
+        streamId,
+        sidecarError: ctx.sidecarError,
+        sidecarErrorCode: terminalErrorCode,
+        emitChatStream: ctx.emitChatStream,
+        eventBase: ctx.eventBase,
+      });
+    }
+    return { status: terminal.status, coordinated: ctx.terminalCoordinatorHandled };
+  }
+  if (terminal.settleQuestionBatch) {
+    const normalizedBatch = normalizePendingQuestionBatch(ctx.questionBatch);
+    if (!normalizedBatch || !hasValidInteractiveQuestionCount(normalizedBatch)) {
+      throw createTerminalResultError(
+        ctx,
+        terminal.status,
+        terminal.terminalSubcode,
+        ctx.sidecarError || `${INTERACTIVE_ERROR_CODES.INVALID_BATCH_PAYLOAD} Interactive protocol error: invalid question batch payload.`
+      );
+    }
+    if (supportsManagedTerminalCoordinator(ctx) && !ctx.visibleCompletionEmitted) {
+      const settled = await settleManagedQuestionBatch(ctx, normalizedBatch);
+      ctx.questionBatch = settled.questionBatch;
+      return { status: terminal.status, questionBatch: ctx.questionBatch, coordinated: settled.handled === true };
+    }
+    ctx.questionBatch = !ctx.visibleCompletionEmitted && turnLease
+      && typeof service.sessionTurnActors?.attachContinuationToken === 'function'
+      ? service.sessionTurnActors.attachContinuationToken(turnLease, normalizedBatch)
+      : normalizedBatch;
+    const questionBatchAdapter = ctx.visibleCompletionEmitted
+      ? createManagedSessionLifecycleAdapter(service, resolvedSessionId)
+      : adapter;
+    await settleQuestionBatch(questionBatchAdapter, {
+      messageId: `question_batch_${streamId}`,
+      content: buildInteractiveQuestionBatchVisibleText(ctx.questionBatch),
+      questionBatch: ctx.questionBatch,
+      model: ctx.model,
+      requestId: turnId,
+      streamId,
+      normalizedPreferences,
+      exchangeTitle,
+    });
+    return { status: terminal.status, questionBatch: ctx.questionBatch };
+  }
+  throw createTerminalResultError(
+    ctx,
+    terminal.status,
+    terminal.terminalSubcode,
+    ctx.sidecarError || (
+      String(result.status || '').trim().toLowerCase() === 'awaiting_approval'
+        ? 'The turn stopped while another tool approval was pending.'
+        : ''
+    ),
+    terminalErrorCode
+  );
+}
+
 module.exports = {
+  createTerminalResultError,
+  recordNoVisibleCompletionError,
   settleManagedAssistantCompletion,
   settleManagedFailureTerminal,
   settleManagedQuestionBatch,
+  settleTerminalResult,
   supportsManagedTerminalCoordinator,
 };

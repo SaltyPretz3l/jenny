@@ -19,7 +19,7 @@
   if (!_terminalMergeModule || typeof _terminalMergeModule.createTerminalMergeUtils !== 'function') {
     throw new Error('renderer-stream-handler-terminal-merge must load before renderer/chat/renderer-stream-handler-terminal.js');
   }
-  const { buildAgentProgressSnapshot, createTerminalMergeUtils, normalizeUnsavedDurability } = _terminalMergeModule;
+  const { createTerminalMergeUtils, normalizeUnsavedDurability } = _terminalMergeModule;
 
   function resolveResumeTurnAffordanceModule() {
     if (typeof globalThis !== 'undefined' && globalThis.rendererResumeTurnAffordance) return globalThis.rendererResumeTurnAffordance;
@@ -693,14 +693,10 @@
       // Terminal content replaces the live aggregate, minus the earlier segments' own bubbles.
       const completeContent = terminalMergeUtils.resolveFinalSegmentContent(activeMessages, index, payload.streamId,
         String(payload.content || ''), String(activeMessages[index]?.content || ''));
-      const progressSnapshot = buildAgentProgressSnapshot(
-        activeMessages[index], activeMessages, state?.features?.featureFlags?.agent_progress_durable === true
-      );
       activeMessages[index] = {
         ...activeMessages[index],
         agent_status: null,
         agent_status_steps: [],
-        ...(progressSnapshot ? { agent_progress_snapshot: progressSnapshot } : {}),
         content: completeContent,
         status: MESSAGE_STATUS.COMPLETE,
         stream_error: '',
@@ -872,14 +868,10 @@
           setSessionMessages(payload.sessionId, activeMessages, `session_${payload.sessionId}`);
         }
       }
-      const progressSnapshot = buildAgentProgressSnapshot(
-        activeMessages[index], activeMessages, state?.features?.featureFlags?.agent_progress_durable === true
-      );
       activeMessages[index] = {
         ...activeMessages[index],
         agent_status: null,
         agent_status_steps: [],
-        ...(progressSnapshot ? { agent_progress_snapshot: progressSnapshot } : {}),
         status: MESSAGE_STATUS.ERROR,
         stream_error: streamErrorMessage,
         ...(payload.error_code ? { error_code: String(payload.error_code) } : {}),

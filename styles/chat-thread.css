@@ -242,12 +242,9 @@
 
 :root {
   /* Quiet-timeline overhaul: the rail is orientation furniture, not content —
-     smaller dots + lower opacity keep it present without competing with the
-     one-liner machinery. */
+     smaller dots keep it present without competing with the one-liner machinery. */
   --thread-dot-size: 5px;
   --thread-dot-hit-size: 24px;
-  --thread-rail-width: 1px;
-  --thread-rail-opacity: 0.35;
   --thread-node-gap: 14px;
   --thread-holo-scale: 1;
   --_dot-offset: 10px;
@@ -256,8 +253,6 @@
 :root[data-thread-style="subtle"] {
   --thread-dot-size: 5px;
   --thread-dot-hit-size: 24px;
-  --thread-rail-width: 1px;
-  --thread-rail-opacity: 0.35;
   --thread-node-gap: 14px;
 }
 

@@ -11,7 +11,11 @@ from typing import TYPE_CHECKING, Any
 
 from sidecar.ai.engines import admitted as _admitted
 from sidecar.ai.engines import vision_input as _vision_input
-from sidecar.ai.engines.base import EMPTY_ASSISTANT_CONTENT_PLACEHOLDER, EngineMessage
+from sidecar.ai.engines.base import (
+    EMPTY_ASSISTANT_CONTENT_PLACEHOLDER,
+    EngineMessage,
+    split_video_stills,
+)
 from sidecar.ai.engines.ollama_metadata import (
     build_tools_payload_cached as _build_tools_payload_cached_helper,
 )
@@ -57,41 +61,12 @@ from sidecar.runtime.local_engine.messages import (
     merge_consecutive_system_messages as _merge_consecutive_system_messages,
 )
 from sidecar.runtime.local_engine.reasoning import (
-    create_request_reasoning_parser as _create_shared_reasoning_parser,
-)
-from sidecar.runtime.local_engine.reasoning import (
-    extract_request_reasoning as _extract_shared_reasoning,
-)
-from sidecar.runtime.local_engine.reasoning import (
-    log_reasoning_parser_fallback as _log_shared_reasoning_parser_fallback,
-)
-from sidecar.runtime.local_engine.reasoning import (
     sanitize_thinking_text as _sanitize_shared_thinking_text,
 )
-from sidecar.runtime.local_engine.request_context import (
-    effective_min_p as _shared_effective_min_p,
-)
-from sidecar.runtime.local_engine.request_context import (
-    effective_repeat_penalty as _shared_effective_repeat_penalty,
-)
-from sidecar.runtime.local_engine.request_context import (
-    effective_sampler as _shared_effective_sampler,
-)
-from sidecar.runtime.local_engine.request_context import (
-    effective_temperature as _shared_effective_temperature,
-)
-from sidecar.runtime.local_engine.request_context import (
-    effective_top_k as _shared_effective_top_k,
-)
-from sidecar.runtime.local_engine.request_context import (
-    effective_top_p as _shared_effective_top_p,
-)
 from sidecar.runtime.ollama_support import (
-    DelimitedReasoningParser,
     EngineConnectionError,
     GenerationError,
     GenerationResult,
-    ReasoningExtraction,
     ResponseFormat,
     StreamChunk,
 )
@@ -110,6 +85,21 @@ def _outbound_content(raw: Any, *, has_tool_calls: bool) -> str:
     if has_tool_calls and content == EMPTY_ASSISTANT_CONTENT_PLACEHOLDER:
         return ""
     return content
+
+
+def _attach_row_images(entry: dict[str, Any], item: EngineMessage) -> None:
+    """Put the row's valid images on *entry*; a video's note ends its text."""
+    raw_images = item.get("images")
+    if not isinstance(raw_images, list):
+        return
+    images = [image for image in raw_images if isinstance(image, _vision_input.VisionImage)]
+    if not images:
+        return
+    entry["images"] = [image.as_base64() for image in images]
+    note = split_video_stills(item, images)[1]
+    if note:
+        text = entry["content"]
+        entry["content"] = f"{text}\n\n{note}" if text else note
 
 
 class _OllamaGenerationMixin:
@@ -363,70 +353,6 @@ class _OllamaGenerationMixin:
     ) -> list[dict[str, Any]]:
         return _build_tools_payload_cached_helper(self, tools)
 
-    def _effective_temperature(self, requested_temperature: float) -> float:
-        return _shared_effective_temperature(self, requested_temperature)
-
-    def _effective_top_k(self) -> int | None:
-        return _shared_effective_top_k(self)
-
-    def _effective_top_p(self) -> float | None:
-        return _shared_effective_top_p(self)
-
-    def _effective_min_p(self) -> float | None:
-        return _shared_effective_min_p(self)
-
-    def _effective_repeat_penalty(self) -> float | None:
-        return _shared_effective_repeat_penalty(self)
-
-    def _effective_sampler(
-        self,
-        requested_temperature: float,
-        *,
-        thinking: bool,
-    ) -> dict[str, float | int | None]:
-        return _shared_effective_sampler(
-            self,
-            requested_temperature,
-            thinking=thinking,
-        )
-
-    def _create_request_reasoning_parser(self) -> DelimitedReasoningParser | None:
-        return _create_shared_reasoning_parser(self._current_app_profile_behavior())
-
-    def _extract_request_reasoning(
-        self,
-        text: str,
-        *,
-        parser_mode: str,
-    ) -> ReasoningExtraction | None:
-        return _extract_shared_reasoning(
-            text,
-            app_profile_behavior=self._current_app_profile_behavior(),
-            parser_mode=parser_mode,
-            logger=logger,
-            context=self._current_request_context(),
-            engine_type="ollama",
-            model_name=self.model_name,
-        )
-
-    def _log_reasoning_parser_fallback(
-        self,
-        *,
-        parser_mode: str,
-        reasoning_chars: int,
-        visible_chars: int,
-    ) -> None:
-        _log_shared_reasoning_parser_fallback(
-            logger=logger,
-            context=self._current_request_context(),
-            engine_type="ollama",
-            model_name=self.model_name,
-            app_profile_behavior=self._current_app_profile_behavior(),
-            parser_mode=parser_mode,
-            reasoning_chars=reasoning_chars,
-            visible_chars=visible_chars,
-        )
-
     @staticmethod
     def _build_messages(
         prompt: str,
@@ -457,15 +383,7 @@ class _OllamaGenerationMixin:
                 else:
                     mapped_role = "user"
                 entry: dict[str, Any] = {"role": mapped_role, "content": content}
-                raw_images = item.get("images")
-                if isinstance(raw_images, list) and (
-                    images := [
-                        image.as_base64()
-                        for image in raw_images
-                        if isinstance(image, _vision_input.VisionImage)
-                    ]
-                ):
-                    entry["images"] = images
+                _attach_row_images(entry, item)
                 # Preserve tool_calls on assistant messages for multi-turn
                 if mapped_role == "assistant" and "tool_calls" in item:
                     raw_calls = item["tool_calls"]

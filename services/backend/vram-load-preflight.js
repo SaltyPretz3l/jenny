@@ -24,7 +24,6 @@
 const fs = require('fs');
 const path = require('path');
 const { t } = require('../i18n-main');
-const { buildFeatureFlags } = require('../feature-flags');
 const { largestGpuDevice, probeNvidiaSmiVram } = require('../gpu-vram-probe');
 const { MIN_HOLDER_MB, holderMbOnCard, listGpuMemoryHolders } = require('../gpu-memory-holders');
 const { getPidFilePath, readPidFile } = require('../llama-server-pidfile');
@@ -192,7 +191,7 @@ function liveRunOf(service, refusal) {
 function createVramLoadPreflight({
   probeVram = probeNvidiaSmiVram,
   listHolders = listGpuMemoryHolders,
-  isEnabled = () => buildFeatureFlags(process.env).vram_load_check === true,
+  isEnabled = () => true,
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   now = Date.now,
   settleTimeoutMs = SETTLE_TIMEOUT_MS,

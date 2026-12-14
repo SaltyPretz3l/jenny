@@ -42,11 +42,10 @@ function defaultLeaseIdFactory() {
   return `gpu_${Date.now()}_${crypto.randomBytes(6).toString('hex')}`;
 }
 
-// Owner kinds and the identity fields each must carry. `plugin` is the
-// session-provider broker; `builtin` is an Electron-owned chat tool call
-// (services/backend/chat-gpu-handoff.js), fenced by the calling stream.
+// Owner kinds and the identity fields each must carry. `builtin` is an
+// Electron-owned chat tool call (services/backend/chat-gpu-handoff.js),
+// fenced by the calling stream.
 const OWNER_IDENTITY_FIELDS = Object.freeze({
-  plugin: Object.freeze(['publisher_id', 'plugin_id', 'operation_id']),
   builtin: Object.freeze(['tool_name', 'call_id', 'stream_id']),
 });
 

@@ -272,3 +272,45 @@ test('announce: missing regions (not-yet-wired DOM) do not throw', () => {
   assert.equal(accepted, true, 'announce against unwired DOM must still accept the call (queued, dropped at flush)');
   assert.equal(timers.pendingCount(), 0, 'no timer may be left dangling after the dropped flush');
 });
+
+// Merged from tests/renderer-live-announcer-index-wiring.test.js (row 235 W4.6)
+(() => {
+  /* UIUX-029: confirms index.html actually declares the one shared live-announcer channel that
+     renderer/shared/renderer-live-announcer.js is wired against (renderer-app code resolves these
+     elements by id at boot -- see renderer-app-shell-bindings.js pattern for other #...Announcer
+     nodes). The markup is parsed rather than matched as text; the module unit tests
+     (tests/renderer-live-announcer.test.js) cover the announcer's behavior once wired to real nodes. */
+  const test = require('node:test');
+  const assert = require('node:assert/strict');
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const { JSDOM } = require('jsdom');
+
+  const indexDoc = new JSDOM(fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8')).window.document;
+
+  // One element, exactly these attributes (in any order), and nothing inside it.
+  function assertRegion(id, attrs) {
+    const region = indexDoc.getElementById(id);
+    assert.ok(region, `${id} is declared`);
+    assert.equal(region.tagName, 'DIV');
+    assert.deepEqual(Object.fromEntries([...region.attributes].map((attr) => [attr.name, attr.value])), { class: 'sr-only', id, ...attrs });
+    assert.equal(region.childNodes.length, 0);
+  }
+
+  test('index.html: declares the polite live-announcer region with correct roles', () => {
+    assertRegion('srAnnouncePolite', { role: 'status', 'aria-live': 'polite', 'aria-atomic': 'true' });
+  });
+
+  test('index.html: declares the assertive live-announcer region with correct roles', () => {
+    assertRegion('srAnnounceAssertive', { role: 'alert', 'aria-live': 'assertive', 'aria-atomic': 'true' });
+  });
+
+  test('index.html: loads renderer-live-announcer.js before any chat/ script that could consume it', () => {
+    const scripts = [...indexDoc.querySelectorAll('script[src]')].map((node) => node.getAttribute('src'));
+    const announcerIndex = scripts.indexOf('renderer/shared/renderer-live-announcer.js');
+    const toolPatchIndex = scripts.indexOf('renderer/chat/renderer-stream-tool-patch-utils.js');
+    assert.notEqual(announcerIndex, -1, 'announcer script tag missing from index.html');
+    assert.notEqual(toolPatchIndex, -1, 'renderer-stream-tool-patch-utils.js script tag missing from index.html');
+    assert.ok(announcerIndex < toolPatchIndex, 'announcer must load before its first consumer script');
+  });
+})();

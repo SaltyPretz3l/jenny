@@ -19,6 +19,7 @@ const CSS_INPUTS = Object.freeze([
   'styles/foundation.css',
   'styles/foundation-widget-tokens.css',
   'styles/palette-slate.css',
+  'styles/palette-chalk.css',
   'styles/components/buttons.css',
   'renderer/inventory/inventory.css',
 ]);
@@ -95,9 +96,15 @@ function buildRemotePwa({ root = path.resolve(__dirname, '..'), esbuildImpl = nu
       esbuild.buildSync(remoteBundleOptions({ entry: inputs[name], outfile: path.join(temporary, name) }));
     }
     for (const name of ICON_NAMES) fs.copyFileSync(icons[name], path.join(temporary, name));
+    const extraSheet = path.join(inputRoot, 'styles-chat.css');
+    const pageSheets = [fs.readFileSync(inputs['styles.css'], 'utf8')];
+    if (fs.existsSync(extraSheet)) {
+      assertRegularFile(extraSheet, 'renderer/remote/styles-chat.css');
+      pageSheets.push(fs.readFileSync(extraSheet, 'utf8'));
+    }
     const css = [
       ...sheets.map(({ relative, filePath }) => stripUnservedCss(fs.readFileSync(filePath, 'utf8'), relative)),
-      fs.readFileSync(inputs['styles.css'], 'utf8'),
+      ...pageSheets,
     ].join('\n');
     fs.writeFileSync(path.join(temporary, 'styles.css'), css);
     for (const name of [...REMOTE_INPUTS, ...ICON_NAMES]) assertRegularFile(path.join(temporary, name), name);

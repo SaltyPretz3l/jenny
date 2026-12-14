@@ -53,6 +53,9 @@
             if (typeof body.metadata.reply === 'string' && body.metadata.reply.trim()) {
               payload.user_questions_reply = body.metadata.reply.trim().slice(0, 2000);
             }
+            if (resultKind === 'user_questions_answered' && typeof body.metadata.note === 'string' && body.metadata.note.trim()) {
+              payload.user_questions_note = body.metadata.note.trim().slice(0, 2000);
+            }
           }
         }
         payload.result_is_error = body.is_error === true;
@@ -169,8 +172,8 @@
        a stable "time since requested" timer. The payload object persists per tool_call_id, so the guard
        keeps it from resetting as later events for the same call arrive. (In-memory only: a full replay
        restamps at replay time — the same accepted limitation as the turn's started_at_ms.) */
-    function stampApprovalRequestedAt(payload) {
-      if (payload && !payload.approval_requested_at_ms) {
+    function stampApprovalRequestedAt(payload, replaying) {
+      if (!replaying && payload && !payload.approval_requested_at_ms) {
         payload.approval_requested_at_ms = Date.now();
       }
     }
@@ -178,13 +181,14 @@
     /* Same contract for the moment a call first starts executing: the running
        row's per-tool elapsed timer ticks from this anchor (see the elapsed-node
        scan in renderer-turn-elapsed-clock). Once, in-memory only. */
-    function stampToolRunningStartedAt(payload) {
-      if (payload && !payload.running_started_at_ms) {
+    function stampToolRunningStartedAt(payload, replaying) {
+      if (!replaying && payload && !payload.running_started_at_ms) {
         payload.running_started_at_ms = Date.now();
       }
     }
 
-    function updateToolRowState(row, event) {
+    function updateToolRowState(row, event, options = null) {
+      const replaying = Boolean(options && options.replaying === true);
       const payload = row.payload;
       const status = normalizeToolStatus(event && event.status);
       const currentState = normalizeToolStatus(payload.state);
@@ -203,12 +207,12 @@
         }
         if (status === 'pending_approval') {
           payload.state = 'awaiting_approval';
-          stampApprovalRequestedAt(payload);
+          stampApprovalRequestedAt(payload, replaying);
         } else if (status === 'approved') {
           payload.state = 'approved';
         } else if (status === 'running') {
           payload.state = 'running';
-          stampToolRunningStartedAt(payload);
+          stampToolRunningStartedAt(payload, replaying);
         } else if (status === 'denied') {
           payload.state = 'denied';
         } else if (status === 'timed_out') {
@@ -218,7 +222,7 @@
         } else if (status) {
           payload.state = status;
           if (status === 'executing') {
-            stampToolRunningStartedAt(payload);
+            stampToolRunningStartedAt(payload, replaying);
           }
         }
         return;
@@ -229,6 +233,7 @@
         // from rewriting a settled state -- it was never meant to suppress the
         // history of how the call was approved, and suppressing it left a row that
         // had been denied unable to say what denied it.
+        const requestApprovalId = normalizeId(event && event.payload && (event.payload.approval_id || event.payload.approvalId));
         payload.approval_requests.push({
           status,
           approval_state: normalizeToolStatus(event && event.payload && event.payload.approval_state),
@@ -239,12 +244,13 @@
               || event.payload.summary
             ) || ''
           ),
+          ...(requestApprovalId ? { approval_id: requestApprovalId } : {}),
         });
         if (isTerminalState) {
           return;
         }
         payload.state = 'awaiting_approval';
-        stampApprovalRequestedAt(payload);
+        stampApprovalRequestedAt(payload, replaying);
         return;
       }
       if (event.kind === 'approval_resolved') {
@@ -254,6 +260,11 @@
         // row could not say HOW it resolved.
         const approvalScope = normalizeId(event && event.payload && event.payload.approval_scope);
         const alwaysAllowPrefix = normalizeId(event && event.payload && event.payload.always_allow_prefix);
+        const resolvedApprovalId = normalizeId(event && event.payload && (event.payload.approval_id || event.payload.approvalId));
+        const latestRequest = payload.approval_requests.length
+          ? payload.approval_requests[payload.approval_requests.length - 1]
+          : null;
+        const latestRequestApprovalId = normalizeId(latestRequest && latestRequest.approval_id);
         payload.approval_resolutions.push({
           status,
           approval_state: normalizeToolStatus(event && event.payload && event.payload.approval_state),
@@ -261,6 +272,14 @@
           ...(alwaysAllowPrefix ? { always_allow_prefix: alwaysAllowPrefix } : {}),
         });
         if (isTerminalState) {
+          return;
+        }
+        if (
+          currentState === 'awaiting_approval'
+          && latestRequestApprovalId
+          && resolvedApprovalId
+          && resolvedApprovalId !== latestRequestApprovalId
+        ) {
           return;
         }
         if (status === 'denied' || status === 'timed_out' || status === 'cancelled') {

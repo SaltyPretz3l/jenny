@@ -2,7 +2,7 @@
 
 The gate for the cloud helper waves (docs/plans/CLOUD_HARNESS_PARITY_2026-11-20.md, W1). Each case
 runs `execute_delegate_tool` with the real scheduler, `invoke_sub_agent` and the child's tool loop on
-a real `ChatRouter`; only the model (a scripted engine) and the read tool are stubbed. The parent's
+a real `AgentKernel`; only the model (a scripted engine) and the read tool are stubbed. The parent's
 side is read from the payload the parent model would see.
 
 - The recorded case is the 2026-11-20 session's helper (finding 2): seven reads, then an answer of
@@ -29,7 +29,7 @@ from sidecar.ai.routing.delegation_contract import (
     output_char_limit,
 )
 from sidecar.ai.routing.loop_runtime import LoopRuntime
-from sidecar.ai.routing.router import ChatRouter, ToolExecutionOutcome
+from sidecar.ai.routing.router import AgentKernel, ToolExecutionOutcome
 from sidecar.ai.tools.models import GenerationResult, ToolCallRequest
 from sidecar.runtime.chat_models import ChatRequestContext
 from sidecar.runtime.multiplexer import SubAgentSlotAllocator
@@ -140,7 +140,7 @@ class _ReadTool:
         )
 
 
-def _router(model: _ScriptedModel, tool: _ReadTool) -> ChatRouter:
+def _router(model: _ScriptedModel, tool: _ReadTool) -> AgentKernel:
     config = parse_runtime_config(
         {
             "engine_type": "api-provider",
@@ -150,7 +150,7 @@ def _router(model: _ScriptedModel, tool: _ReadTool) -> ChatRouter:
             "mode": "assist",
         }
     )
-    router = ChatRouter(
+    router = AgentKernel(
         config=config, engine=model, mcp_client=tool, context_builder=ContextBuilder(None)
     )
     router.set_harness_snapshot_provider(

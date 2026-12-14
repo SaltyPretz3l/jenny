@@ -18,10 +18,6 @@ from __future__ import annotations
 import time
 from typing import TYPE_CHECKING, Any, NamedTuple
 
-from sidecar.ai.feature_flags import (
-    FEATURE_CANONICAL_TURN_EVENTS,
-    is_feature_flag_enabled,
-)
 from sidecar.ai.tools.contracts import ToolExecutionFailure
 from sidecar.runtime.chat_helpers import notification_context
 from sidecar.runtime.chat_models import (
@@ -155,10 +151,6 @@ def _streaming_runtime(  # noqa: PLR0913 - the turn's fixed inputs plus its stre
     trace_id = request_context.trace_id
     session_id = request_context.session_id
     runtime: LoopRuntime | None = None
-    canonical_turn_events_enabled = is_feature_flag_enabled(
-        inputs.stack.config.feature_flags or {},
-        FEATURE_CANONICAL_TURN_EVENTS,
-    )
 
     def _serialize_and_write(event: LoopEvent) -> None:
         msg = _serialize_loop_event(
@@ -170,19 +162,18 @@ def _streaming_runtime(  # noqa: PLR0913 - the turn's fixed inputs plus its stre
         )
         if msg is not None:
             notification_writer(msg)
-        if canonical_turn_events_enabled:
-            next_seq = int(seq_state.get("seq", 0)) + 1
-            canonical_msg = _serialize_turn_event(
-                event,
-                request_id,
-                trace_id=trace_id,
-                session_id=session_id,
-                seq=next_seq,
-                turn_id=getattr(runtime, "logical_turn_id", None) or request_id,
-            )
-            if canonical_msg is not None:
-                seq_state["seq"] = next_seq
-                notification_writer(canonical_msg)
+        next_seq = int(seq_state.get("seq", 0)) + 1
+        canonical_msg = _serialize_turn_event(
+            event,
+            request_id,
+            trace_id=trace_id,
+            session_id=session_id,
+            seq=next_seq,
+            turn_id=getattr(runtime, "logical_turn_id", None) or request_id,
+        )
+        if canonical_msg is not None:
+            seq_state["seq"] = next_seq
+            notification_writer(canonical_msg)
 
     operation_admission, inference_admission = _admission_callbacks(inputs)
     runtime = LoopRuntime(

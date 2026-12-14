@@ -29,7 +29,9 @@ from sidecar.ai.routing.tool_call_prefilter import (
     preparation_refusal,
 )
 from sidecar.ai.routing.tool_call_settlement import (
+    apply_pending_worktree_transition,
     settle_after_turn_boundary,
+    settle_after_worktree_switch,
     settle_app_refused_call,
     settle_dropped_tool_calls,
 )
@@ -69,7 +71,11 @@ def _sentence(text: str) -> str:
     return text if not text or text.endswith((".", "!", "?")) else f"{text}."
 
 
-def _outside_root_hint(error_code: str, request_context: Any | None) -> str:
+def _outside_root_hint(
+    error_code: str,
+    request_context: Any | None,
+    tool_contract: Any | None = None,
+) -> str:
     if error_code != CMP_TOOL_OUTSIDE_WORKSPACE or request_context is None:
         return ""
     live_run_mode = current_live_run_mode_state()
@@ -78,7 +84,37 @@ def _outside_root_hint(error_code: str, request_context: Any | None) -> str:
         and getattr(request_context, "read_only", False) is True
         and (live_run_mode is None or live_run_mode.snapshot()[1])
     )
-    return f" {PLAN_MODE_OUTSIDE_ROOT_HINT if plan_read_only else OUTSIDE_ROOT_HINT}"
+    if plan_read_only:
+        return f" {PLAN_MODE_OUTSIDE_ROOT_HINT}"
+    effective_approval = (
+        live_run_mode.snapshot()[0]
+        if live_run_mode is not None
+        else str(getattr(request_context, "approval_mode", "prompt") or "prompt")
+    )
+    is_auto = effective_approval == "auto_run"
+    worktree_select_entry = (
+        tool_contract.entry("worktree_select")
+        if tool_contract is not None and callable(getattr(tool_contract, "entry", None))
+        else None
+    )
+    worktree_select_available = bool(
+        worktree_select_entry is not None and getattr(worktree_select_entry, "available", False)
+    )
+    if worktree_select_available:
+        cmd_note = "" if is_auto else ", which asks first"
+        return (
+            " File tools only reach this chat's current checkout. For another git worktree of "
+            "this repository, call worktree_list and worktree_select to switch this chat to it "
+            f"(or run_command with git -C <path>{cmd_note}); otherwise ask the user to open "
+            "that folder as its own project."
+        )
+    if is_auto:
+        return (
+            " File tools only reach this chat's project folder. For another git worktree of "
+            "this repository, run_command with git -C <path> can read it where commands are "
+            "allowed; otherwise ask the user to open that folder as its own project."
+        )
+    return f" {OUTSIDE_ROOT_HINT}"
 
 
 def should_pause_for_live_prompt(
@@ -158,6 +194,7 @@ def execute_tool_calls_sequentially(  # noqa: C901, PLR0912, PLR0913, PLR0915
             "restored_tool_input_has_no_dispatch_target"
         )
     outcomes_at_entry = len(outcomes)
+    active_request_context = getattr(runtime, "request_context", None) or request_context
     for call_position, (call, outcome_index) in enumerate(indexed_calls):
         runtime.raise_if_interrupted()
         call_id = str(call.call_id or "").strip()
@@ -205,7 +242,7 @@ def execute_tool_calls_sequentially(  # noqa: C901, PLR0912, PLR0913, PLR0915
                 )
             if call.tool_id == TOOL_SEARCH_TOOL_NAME:
                 kernel_config = getattr(kernel, "_config", None)
-                tool_result = _preparation_blocked(call, request_context)
+                tool_result = _preparation_blocked(call, active_request_context)
                 if tool_result is not None:
                     pass  # a preparation turn never searches (resume callers skip the pre-filter)
                 elif route_policy_runtime.hosted_tool_search_denied(kernel_config):
@@ -228,7 +265,7 @@ def execute_tool_calls_sequentially(  # noqa: C901, PLR0912, PLR0913, PLR0915
                     tool_payload_ref[:] = kernel._build_tool_payload(
                         tool_resolution_context,
                         tool_preferences=tool_preferences,
-                        request_context=request_context,
+                        request_context=active_request_context,
                     )
                     if runtime.remaining_tool_calls == 0:
                         tool_payload_ref.clear()
@@ -240,7 +277,9 @@ def execute_tool_calls_sequentially(  # noqa: C901, PLR0912, PLR0913, PLR0915
                         prepare_question_decision,
                     )
                     trusted_execution_kwargs["on_frozen_input"] = partial(
-                        prepare_question_decision, runtime=runtime, request_context=request_context,
+                        prepare_question_decision,
+                        runtime=runtime,
+                        request_context=active_request_context,
                         config=kernel._config,
                         tool_contract=tool_contract,
                         pending_calls=tuple(item for item, _ in indexed_calls[call_position:]),
@@ -315,7 +354,7 @@ def execute_tool_calls_sequentially(  # noqa: C901, PLR0912, PLR0913, PLR0915
             )
             failure_output = (
                 f"Tool '{call.tool_id}' failed: {_sentence(exc.message)}"
-                f"{_outside_root_hint(exc.code, request_context)}"
+                f"{_outside_root_hint(exc.code, active_request_context, tool_contract)}"
             )
             config = getattr(kernel, "_config", None)
             if getattr(config, "tool_result_envelope_enabled", False) is not True:
@@ -354,6 +393,18 @@ def execute_tool_calls_sequentially(  # noqa: C901, PLR0912, PLR0913, PLR0915
         working_messages.append(kernel._assistant_tool_call_message(result, call))
         working_messages.append(kernel._tool_result_message(call, tool_result))
         iteration_calls.append(call)
+        if getattr(runtime, "pending_worktree_transition", None) is not None:
+            active_request_context, root_changed = apply_pending_worktree_transition(
+                runtime, active_request_context, read_snapshot_cache
+            )
+            if root_changed and call_position + 1 < len(indexed_calls):
+                settle_after_worktree_switch(
+                    kernel=kernel, runtime=runtime, result=result, request_id=request_id,
+                    session_id=session_id, unstarted_calls=indexed_calls[call_position + 1:],
+                    outcomes=outcomes, working_messages=working_messages,
+                    iteration_calls=iteration_calls, streamed_event_types=streamed_event_types,
+                )
+                return None
         boundary = _router.detect_turn_boundary(tool_result)
         if boundary is not None:
             settle_after_turn_boundary(

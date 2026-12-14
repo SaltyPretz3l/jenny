@@ -280,3 +280,57 @@ test('endpoint validation carries the key of whichever managed server owns the o
   }
   assert.deepEqual(seen.map((entry) => entry.auth), ['Bearer strata', 'Bearer llama', '', '']);
 });
+
+test('a successful check returns the server model names, bounded and cleaned (row 191 C1)', async () => {
+  const ollama = new SetupEndpointService({
+    fetchImpl: async () => response({ models: [
+      { name: 'qwen3:8b', size: 5_200_000_000 },
+      { model: 'gemma3:4b', size: -1 },
+      { name: 'qwen3:8b', size: 1 },
+      { name: '   ' },
+      { name: 'odd:size', size: 'big' },
+    ] }),
+  });
+  const ollamaResult = await ollama.validate({ engineType: 'ollama' });
+  assert.equal(ollamaResult.ok, true);
+  assert.deepEqual(ollamaResult.models, [
+    { id: 'qwen3:8b', sizeBytes: 5_200_000_000 },
+    { id: 'gemma3:4b', sizeBytes: null },
+    { id: 'odd:size', sizeBytes: null },
+  ]);
+
+  const openai = new SetupEndpointService({
+    fetchImpl: async () => response({ data: [{ id: 'local-a', size: 7 }, { id: 'local-b' }, null, 'x'] }),
+  });
+  const openaiResult = await openai.validate({ engineType: 'openai-compatible' });
+  assert.deepEqual(openaiResult.models, [
+    { id: 'local-a', sizeBytes: null },
+    { id: 'local-b', sizeBytes: null },
+  ]);
+});
+
+test('the model list is cut to 50 and hostile ids are cleaned or dropped (row 191 C1)', async () => {
+  const many = Array.from({ length: 60 }, (_, index) => ({ id: `model-${index}` }));
+  const cut = await new SetupEndpointService({ fetchImpl: async () => response({ data: many }) })
+    .validate({ engineType: 'openai-compatible' });
+  assert.equal(cut.models.length, 50);
+  assert.equal(cut.models[49].id, 'model-49');
+
+  const hostile = await new SetupEndpointService({
+    fetchImpl: async () => response({ data: [
+      { id: 'a\u0000b\u001f\u007fc\u0085d' },
+      { id: 'z'.repeat(500) },
+      { id: '\u0001\u0002  ' },
+      { id: '  padded  ' },
+      { id: 'safe\u202egnp.\u200bmodel\u2066x\ufeff' },
+    ] }),
+  }).validate({ engineType: 'openai-compatible' });
+  assert.deepEqual(hostile.models.map((entry) => entry.id), ['abcd', 'z'.repeat(200), 'padded', 'safegnp.modelx']);
+});
+
+test('a failed check carries no model list (row 191 C1)', async () => {
+  const result = await new SetupEndpointService({ fetchImpl: async () => response({ data: [] }) })
+    .validate({ engineType: 'openai-compatible' });
+  assert.equal(result.ok, false);
+  assert.equal(result.models, undefined);
+});

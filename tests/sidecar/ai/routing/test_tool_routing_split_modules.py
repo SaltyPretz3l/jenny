@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import ast
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -12,7 +14,9 @@ from sidecar.ai.routing import (
     tool_call_execution,
     tool_call_prefilter,
     tool_call_settlement,
+    tool_loop_calls_phases,
     tool_loop_recovery,
+    tool_loop_result,
     tool_loop_wind_down,
 )
 from sidecar.ai.routing.loop_runtime import LoopRuntime
@@ -54,11 +58,90 @@ def test_original_modules_still_expose_the_carved_out_functions() -> None:
     assert _ToolLoopRun._record_blocked_tool_calls is _ToolCallStateMixin._record_blocked_tool_calls
 
 
+def _collect_self_targets(expr: ast.expr, out: set[str]) -> None:
+    if (
+        isinstance(expr, ast.Attribute)
+        and isinstance(expr.value, ast.Name)
+        and expr.value.id == "self"
+    ):
+        out.add(expr.attr)
+    elif isinstance(expr, (ast.Tuple, ast.List)):
+        for elt in expr.elts:
+            _collect_self_targets(elt, out)
+
+
+def _class_init_self_attrs(path: Path, class_name: str) -> set[str]:
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    attrs: set[str] = set()
+    cls = next(
+        (n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == class_name), None
+    )
+    if cls is None:
+        return attrs
+    init_fn = next(
+        (m for m in cls.body if isinstance(m, ast.FunctionDef) and m.name == "__init__"), None
+    )
+    if init_fn is None:
+        return attrs
+    for stmt in ast.walk(init_fn):
+        if isinstance(stmt, ast.Assign):
+            for target in stmt.targets:
+                _collect_self_targets(target, attrs)
+        elif isinstance(stmt, ast.AnnAssign):
+            _collect_self_targets(stmt.target, attrs)
+    return attrs
+
+
+def _class_annotated_attrs(path: Path, class_name: str) -> set[str]:
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    attrs: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ClassDef) and node.name == class_name:
+            for stmt in node.body:
+                if isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name):
+                    attrs.add(stmt.target.id)
+    return attrs
+
+
+def test_tool_loop_host_typing_contract_covers_every_run_attribute() -> None:
+    from sidecar.ai.routing.tool_loop_calls_phases import _ToolCallRoundMixin
+
+    # Linear mixin chain (no diamond through _ToolCallStateMixin).
+    assert _ToolCallPhasesMixin.__bases__ == (_ToolCallRoundMixin,)
+    assert _ToolCallRoundMixin.__bases__ == (_ToolCallStateMixin,)
+
+    routing_dir = Path(__file__).resolve().parents[4] / "sidecar" / "ai" / "routing"
+    init_attrs = _class_init_self_attrs(routing_dir / "tool_loop_run.py", "_ToolLoopRun")
+    host_attrs = _class_annotated_attrs(
+        routing_dir / "tool_loop_run_lifecycle.py", "_ToolLoopHost"
+    )
+
+    assert init_attrs, "expected _ToolLoopRun.__init__ to bind instance attributes"
+    assert init_attrs == host_attrs
+
+
+def test_chat_decision_run_tool_loop_delegates_lazily_to_tool_loop(monkeypatch: Any) -> None:
+    from sidecar.ai.routing import tool_loop
+
+    calls: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
+
+    def _stub(*args: Any, **kwargs: Any) -> str:
+        calls.append((args, kwargs))
+        return "stubbed-loop"
+
+    monkeypatch.setattr(tool_loop, "run_tool_loop", _stub)
+    assert chat_decision.run_tool_loop("pos", request_id="req-lazy") == "stubbed-loop"
+    assert calls == [(("pos",), {"request_id": "req-lazy"})]
+
+
 def test_split_modules_log_under_the_original_logger_names() -> None:
     assert tool_call_prefilter.logger.name == "sidecar.ai.routing.tool_call_execution"
     assert tool_call_settlement.logger.name == "sidecar.ai.routing.tool_call_execution"
     assert chat_decision_preflight.logger.name == "sidecar.ai.routing.chat_decision"
     assert tool_loop_wind_down.logger.name == "sidecar.ai.routing.tool_loop"
+    assert tool_loop_result.logger.name == "sidecar.ai.routing.tool_loop"
+    assert tool_loop_calls_phases.logger.name == "sidecar.ai.routing.tool_loop"
+    assert tool_loop_recovery.emit_degradation_status is tool_loop_result.emit_degradation_status
 
 
 def test_placeholder_reason_matches_markers_only_where_it_is_safe() -> None:
@@ -98,7 +181,9 @@ def test_turn_boundary_settles_every_unstarted_call_with_a_paired_row() -> None:
     assert outcomes[0].metadata["turn_boundary_not_executed"] is True
     assert outcomes[0].metadata["reason"] == "session_proposed"
     assert [message["role"] for message in working] == ["assistant", "tool", "assistant", "tool"]
-    assert len(events) == 4
+    from sidecar.ai.routing.loop_events import ToolExecutingEvent, ToolResultEvent
+    tool_events = [event for event in events if isinstance(event, (ToolExecutingEvent, ToolResultEvent))]
+    assert len(tool_events) == 4
 
 
 def _unknown_loop() -> SimpleNamespace:

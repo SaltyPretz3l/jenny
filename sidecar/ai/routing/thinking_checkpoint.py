@@ -39,6 +39,7 @@ __all__ = (
     "reasoning_only_stop_wind_down",
     "resolve_checkpoint_context_window",
     "resolve_checkpoint_limit",
+    "stopped_inside_reasoning",
     "thinking_budget_continuation_enabled",
     "thinking_budget_exhausted_wind_down",
 )
@@ -420,6 +421,21 @@ _REASONING_ONLY_WIND_DOWN = (
 _REASONING_ONLY_FRAME = "(my reasoning so far, before I stopped without an answer)"
 
 
+# Stream terminals that are not a clean stop: a reasoning-only shape with one of
+# these is retryable CMP-STREAM-INCOMPLETE at the tool-loop fence, not a wind-down.
+_UNCLEAN_STOP_REASONS = frozenset({"incomplete", "error", "thinking_budget", "length"})
+
+
+def stopped_inside_reasoning(result: Any) -> bool:
+    """No text and no tool call, but reasoning, on a clean provider stop."""
+    return (
+        not str(result.content or "").strip()
+        and not result.tool_calls
+        and bool(str(result.thinking_text or "").strip())
+        and str(result.finish_reason or "").strip().lower() not in _UNCLEAN_STOP_REASONS
+    )
+
+
 def reasoning_only_stop_wind_down(loop: Any, result: Any) -> Any:
     """Finish a turn whose model stopped cleanly inside its reasoning.
 
@@ -474,9 +490,12 @@ def thinking_budget_exhausted_wind_down(loop: Any, result: Any, *, reason: str) 
             message=(
                 "Thinking-budget continuation was exhausted; winding down with a summary."
             ),
-            fallback_response=lambda: _thinking_budget_fallback_response(
-                result, reason=reason
-            ),
+            # After tool work, an empty wind-down still lists what ran.
+            fallback_response=lambda: (
+                _tl_hub._empty_post_tool_context_response(loop.outcomes)
+                if loop.outcomes
+                else ""
+            ) or _thinking_budget_fallback_response(result, reason=reason),
             log_data={
                 "reason": reason,
                 "checkpoints": getattr(loop, "thinking_budget_checkpoints", 0),

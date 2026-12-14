@@ -143,3 +143,71 @@ def test_a_very_long_command_asks_instead_of_resolving_every_word(root: Path) ->
 def test_without_a_bound_root_every_path_argument_is_named() -> None:
     assert find_out_of_root_argument("cat ../x", root=None) == "../x"
     assert find_out_of_root_argument("git status", root=None) is None
+
+
+# ── cd segments (2026-12-11 session review: every card was a `cd /d <root> && ...` read) ──
+
+
+def test_a_cd_into_the_root_keeps_later_reads_inside(root: Path) -> None:
+    command = f"cd /d {root} && git show HEAD -- src/app.py"
+    assert find_out_of_root_argument(command, root=str(root), windows=True) is None
+    assert find_out_of_root_argument("cd src && type app.py", root=str(root), windows=True) is None
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("cd .. && type secret.txt", ".."),
+        ("cd /d C:\\Windows && type win.ini", "C:\\Windows"),
+        ("cd %USERPROFILE% && type .ssh\\id_rsa", "%USERPROFILE%"),
+        ("cd src && type ..\\..\\secret.txt", "..\\..\\secret.txt"),
+    ],
+)
+def test_a_cd_out_of_the_root_is_named(root: Path, command: str, expected: str) -> None:
+    assert find_out_of_root_argument(command, root=str(root), windows=True) == expected
+
+
+def test_a_relative_name_after_cd_is_resolved_in_the_new_directory(root: Path) -> None:
+    # `escape` exists only under src/, so resolving from the root alone would miss the link.
+    outside = root.parent / "outside"
+    outside.mkdir()
+    make_dir_link(root / "src" / "escape", outside)
+    assert find_out_of_root_argument("cd src && type escape", root=str(root), windows=True) == "escape"
+    assert find_out_of_root_argument("cd s^rc && type escape", root=str(root), windows=True) == "escape"
+    assert find_out_of_root_argument("cd src && cd escape && dir", root=str(root), windows=True) == "escape"
+
+
+def test_many_cd_segments_ask_instead_of_branching(root: Path) -> None:
+    command = "cd a && cd b && cd c && cd d && dir"
+    assert find_out_of_root_argument(command, root=str(root), windows=True) == "more than 8 directories to check"
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("findstr /c:foo C:\\Windows\\win.ini", "C:\\Windows\\win.ini"),
+        ("type README.md | findstr /v /c:x C:\\Windows\\win.ini", "C:\\Windows\\win.ini"),
+        ("findstr /c:foo \\\\server\\share\\x", "\\\\server\\share\\x"),
+        ("findstr /off foo C:\\x", "C:\\x"),
+        ("dir %=C:%\\", "%=C:%\\"),
+    ],
+)
+def test_findstr_pattern_options_and_drive_cwd_variables_are_checked(
+    root: Path, command: str, expected: str
+) -> None:
+    # 2026-12-11 security review: `/c:` holds the pattern, so the first operand is a file.
+    assert find_out_of_root_argument(command, root=str(root), windows=True) == expected
+
+
+@pytest.mark.parametrize(
+    ("command", "windows", "powershell"),
+    [("git log -3 2>nul", True, False), ("type nul", True, False),
+     ("git log -3 2>/dev/null", False, False), ("Get-Content x > $null", True, True)],
+)
+def test_the_null_device_is_not_a_path(root: Path, command: str, windows: bool, powershell: bool) -> None:
+    assert find_out_of_root_argument(
+        command, root=str(root), windows=windows, powershell=powershell) is None
+
+
+def test_another_shells_null_device_is_an_ordinary_path(root: Path) -> None:
+    assert find_out_of_root_argument("type /dev/null", root=str(root), windows=True) == "/dev/null"

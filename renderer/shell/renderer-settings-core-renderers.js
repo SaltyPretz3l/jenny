@@ -24,17 +24,15 @@
       if (!setupSnapshot.loaded) {
         setupSettingsSummary.textContent = jt('settings.shell.setupLoading', 'Loading setup status...');
       } else if (isComplete) {
-        setupSettingsSummary.textContent = jt('settings.shell.setupComplete', 'Setup complete. Run again to revisit any step - your progress is preserved.');
+        setupSettingsSummary.textContent = jt('settings.shell.setupModelReady', 'A model is set up. Open setup to change where replies come from.');
       } else {
-        const total = sceneUtils?.STEP_ORDER?.length || 5;
-        const done = sceneUtils?.countCompletedSteps?.(setupSnapshot.steps || {}) || 0;
-        setupSettingsSummary.textContent = jt('settings.shell.setupProgress', '{done} of {total} setup steps complete. Resume setup to finish.', { done, total });
+        setupSettingsSummary.textContent = jt('settings.shell.setupNoModel', 'No model is set up yet.');
       }
     }
     if (!setupSettingsActions) {
       return;
     }
-    const nextLabel = isComplete ? jt('settings.shell.runSetupAgain', 'Run setup again') : jt('settings.shell.resumeSetup', 'Resume setup');
+    const nextLabel = isComplete ? jt('settings.shell.openSetup', 'Open setup') : jt('settings.shell.resumeSetup', 'Resume setup');
     const nextSignature = [
       nextLabel,
       setupSnapshot.loaded ? 'loaded' : 'loading',
@@ -93,7 +91,7 @@
     projects: [], reviewExpanded: false, reviewPage: 0, confirming: '' };
   const pendingReviewContainers = new WeakSet();
 
-  const defaultEscapeHtml = (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+  const defaultEscapeHtml = (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
   // What a rule or grant matches, in words: a path, an action, or every call.
   function approvalMatchDetail(match) {

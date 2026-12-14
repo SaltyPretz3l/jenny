@@ -150,3 +150,71 @@ test('a missing, corrupt, foreign or invalidated index means a full sync', async
   const stage = await stageMirrorSync(setup);
   assert.equal((await readSync(stage)).full, true);
 });
+
+// Row 214 S4: credential files and folders never enter the mirror, and a mirror that holds one loses it.
+test('credential files and folders are not scanned into the mirror and are listed as sensitive', async (t) => {
+  const setup = await fixture(t);
+  for (const name of ['.env', '.ENV.local', 'certs/server.pem', 'Keys/ID_RSA', '.aws/credentials', 'src/secrets.py']) {
+    await write(path.join(setup.root, name), 'x');
+  }
+  await write(path.join(setup.root, 'venv-like', '.env', 'pyvenv.cfg'), 'a folder named .env is not a file');
+  const stage = await stageMirrorSync({ ...setup, omitSensitive: true });
+  const files = await staged(stage);
+  assert.deepEqual(Object.keys(files).filter((name) => /env|pem|ID_RSA|aws|secrets/u.test(name)).sort(),
+    ['src/secrets.py', 'venv-like/.env/pyvenv.cfg']);
+  assert.deepEqual(stage.omitted.map((item) => item.path), ['.ENV.local', '.aws', '.env', 'Keys/ID_RSA', 'certs/server.pem']);
+  assert.equal(stage.omittedCount, 5);
+  assert.equal(stage.index.has('.aws'), false);
+  assert.equal(stage.index.has('.aws/credentials'), false);
+  assert.ok(stage.skipped.every((item) => item.reason !== 'sensitive' || stage.omitted.some((listed) => listed.path === item.path)));
+});
+test('an index that already lists .env stages a delete for it and for a credential folder', async (t) => {
+  const setup = await fixture(t);
+  await write(path.join(setup.root, '.env'), 'A=1');
+  await write(path.join(setup.root, '.ssh', 'id_ed25519'), 'k');
+  const before = await stageMirrorSync({ ...setup, omitSensitive: false });
+  assert.equal(before.index.has('.env'), true);
+  await commitClean(setup, before);
+  await removeSnapshot({ directory: before.directory, stagingRoot: setup.stagingRoot });
+  const after = await stageMirrorSync({ ...setup, omitSensitive: true });
+  const sync = await readSync(after);
+  assert.deepEqual(sync.deletes.filter((name) => name === '.env' || name === '.ssh'), ['.env', '.ssh']);
+  assert.deepEqual(await staged(after), {});
+  assert.equal(after.omittedCount, 2);
+});
+test('admission passes right after staging, still refuses a changed ordinary file, and ignores .env edits', async (t) => {
+  const setup = await fixture(t);
+  await write(path.join(setup.root, '.env'), 'A=1');
+  const stage = await stageMirrorSync({ ...setup, omitSensitive: true });
+  await verifyMirrorSync(stage);
+  await write(path.join(setup.root, '.env'), 'A=2 and much longer');
+  await write(path.join(setup.root, 'key.pem'), 'late key');
+  await verifyMirrorSync(stage);
+  await write(path.join(setup.root, 'a.txt'), 'edited');
+  await assert.rejects(verifyMirrorSync(stage), /snapshot_changed/u);
+});
+test('the omitted list is bounded to 32 sorted paths with the true count', async (t) => {
+  const setup = await fixture(t);
+  for (let index = 0; index < 40; index += 1) await write(path.join(setup.root, 'keys', `k${String(index).padStart(2, '0')}.pem`), 'k');
+  const stage = await stageMirrorSync({ ...setup, omitSensitive: true });
+  assert.equal(stage.omittedCount, 40);
+  assert.equal(stage.omitted.length, 32);
+  assert.equal(stage.omitted[0].path, 'keys/k00.pem');
+  assert.equal(stage.omitted[31].path, 'keys/k31.pem');
+});
+test('with the flag off the mirror takes every file and the result has no omitted fields', async (t) => {
+  const setup = await fixture(t);
+  await write(path.join(setup.root, '.env'), 'A=1');
+  const stage = await stageMirrorSync({ ...setup, omitSensitive: false });
+  assert.equal(stage.index.has('.env'), true);
+  assert.equal('omitted' in stage, false);
+  assert.equal('omittedCount' in stage, false);
+  await verifyMirrorSync(stage);
+});
+test('the mirror default follows JENNY_ENABLE_SANDBOX_OMIT_SENSITIVE', async (t) => {
+  const setup = await fixture(t);
+  await write(path.join(setup.root, '.env'), 'A=1');
+  const stage = await stageMirrorSync(setup);
+  assert.equal(stage.omittedCount, 1);
+  assert.equal(stage.index.has('.env'), false);
+});

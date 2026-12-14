@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "directory_names": [".ssh", ".aws", ".kube", ".docker", ".gnupg"],
+  "profile_directory_names": [".config"],
+  "exact_names": [".env", ".netrc", ".pgpass", ".npmrc", ".pypirc", "credentials", "cookies.sqlite", "login data"],
+  "basename_globs": [".env*", "id_rsa*", "id_dsa*", "id_ecdsa*", "id_ed25519*", "*.pem", "*.key", "*.p12", "*.pfx", "*.kdbx"],
+  "broad_basename_globs": ["*credentials*", "*secret*"]
+}

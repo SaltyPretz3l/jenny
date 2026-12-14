@@ -261,8 +261,11 @@
           sendButton: dom.sendButton,
           getReason: () => {
             const reasons = composerV2RenderModule.BLOCKED_SEND_REASONS || {};
-            // A model load is the reason Send is off, session or not (F6).
-            const modelLoading = composerV2RenderModule.describeModelLoading?.(state.backend);
+            const runtimeHelper = root.jennyModelLoadFailure
+              || (typeof require === 'function' ? require('../shared/model-load-failure') : null);
+            const cloudOrTeamImmediate = Boolean(runtimeHelper?.isImmediateSendAllowedWhileModelLoads?.(state, state.currentSessionId));
+            // A model load is the reason Send is off for local chats, session or not (F6).
+            const modelLoading = !cloudOrTeamImmediate && composerV2RenderModule.describeModelLoading?.(state.backend);
             if (modelLoading) return modelLoading;
             const heroView = root.rendererHeroModelState?.deriveHeroView(state);
             if (heroView?.kind === 'noModel' || heroView?.kind === 'downloading') return root.rendererHeroModelState.heroCopy(heroView).composerLine;
@@ -270,7 +273,10 @@
             if (!sessionId) return reasons.NO_SESSION;
             if (!state.auth?.authenticated) return reasons.NOT_AUTHENTICATED;
             if (state.backend?.phase === 'preflight') return reasons.BACKEND_PREFLIGHT;
-            if (state.backend?.phase && state.backend.phase !== 'ready') return reasons.BACKEND_NOT_READY;
+            const runtimeReady = runtimeHelper?.isBackendRuntimeReady
+              ? runtimeHelper.isBackendRuntimeReady(state.backend)
+              : state.backend?.phase === 'ready';
+            if (state.backend?.phase && !runtimeReady) return reasons.BACKEND_NOT_READY;
             const sessionForBatch = (state.sessions || []).find((s) => s && s.id === sessionId);
             if (sessionForBatch && sessionForBatch.pending_question_batch) return reasons.INTERACTIVE_PENDING;
             const sessionBusy = Boolean(multiStreamController?.isStreamingForSession?.(sessionId))
@@ -486,7 +492,11 @@
         hostId: 'modelTuningContextRestartConfirmOverlay',
       })
       : null;
-    const modelTuningDrawerController = (windowRef.rendererModelTuningDrawer || {})
+    // The Tune drawer's scripts load on its first open (feature manifest `modelTuning`); the real controller is
+    // built then, behind this stand-in with the same open/close/dispose surface.
+    let modelTuningDrawer = null;
+    let modelTuningDrawerDisposed = false;
+    const buildModelTuningDrawer = () => modelTuningDrawer || (modelTuningDrawer = (windowRef.rendererModelTuningDrawer || {})
       .createModelTuningDrawerController?.({
         state,
         windowRef,
@@ -496,7 +506,21 @@
           || (String(state.activeStreamSessionId || '').trim() ? [String(state.activeStreamSessionId).trim()] : []),
         confirmDialog: modelTuningConfirmDialog,
         onEngineSettingsChanged: (localEngines) => modelLibrarySectionController?.syncEngineSettings?.(localEngines),
-      }) || null;
+      }) || null);
+    const modelTuningDrawerController = {
+      async open(...args) {
+        if (!windowRef.rendererModelTuningDrawer) {
+          // The loader logs a failed load; the drawer then stays closed.
+          await windowRef.rendererFeatureScriptManifest?.sharedLoader(windowRef, {
+            appendClientLog: (...a) => callbacks.appendClientLog?.(...a),
+          }).ensureGroup('modelTuning').catch(() => false);
+        }
+        if (modelTuningDrawerDisposed) return false;
+        return buildModelTuningDrawer()?.open?.(...args) ?? false;
+      },
+      close: (...args) => modelTuningDrawer?.close?.(...args),
+      dispose() { modelTuningDrawerDisposed = true; modelTuningDrawer?.dispose?.(); },
+    };
     controllers.modelTuningDrawerController = modelTuningDrawerController;
     windowRef.rendererModelTuningDrawerController = modelTuningDrawerController;
     registerCleanup(() => {
@@ -529,6 +553,9 @@
       .bindSettingsSectionControllers?.({
         state, windowRef, documentRef: documentRef || windowRef.document, callbacks, constants, registerCleanup, controllers,
       }) || null;
+    controllers.settingsShellController?.setDynamicSectionSync?.(() => {
+      settingsSectionsBinding?.syncScope?.();
+    });
     ctx.controllers.reactivateSettingsSections = () => {
       settingsSectionsBinding?.reactivate?.();
       modelLibrarySectionController?.syncFeatureState?.();
@@ -588,12 +615,20 @@
       const backendStatus = await windowRef.jennyShell.backend.getStatus();
       const previousPhase = String(state.backend?.phase || '').trim().toLowerCase();
       const nextPhase = String(backendStatus?.phase || '').trim().toLowerCase();
-      const previousSettled = previousPhase === 'ready' || previousPhase === 'failed';
+      const runtimeHelper = root.jennyModelLoadFailure
+        || (typeof require === 'function' ? require('../shared/model-load-failure') : null);
+      const previousRuntimeReady = runtimeHelper?.isBackendRuntimeReady
+        ? runtimeHelper.isBackendRuntimeReady(state.backend)
+        : previousPhase === 'ready';
+      const nextRuntimeReady = runtimeHelper?.isBackendRuntimeReady
+        ? runtimeHelper.isBackendRuntimeReady(backendStatus)
+        : nextPhase === 'ready';
+      const previousSettled = previousRuntimeReady || previousPhase === 'failed';
       const nextTransient = !nextPhase || nextPhase === 'starting' || nextPhase === 'retrying';
       if (previousSettled && nextTransient) {
         return;
       }
-      const phaseChanged = previousPhase !== nextPhase;
+      const phaseChanged = previousPhase !== nextPhase || previousRuntimeReady !== nextRuntimeReady;
       const detailChanged = String(state.backend?.detail || '') !== String(backendStatus?.detail || '');
       const stageChanged = String(state.backend?.startupStage || '') !== String(backendStatus?.startupStage || '');
       if (!phaseChanged && !detailChanged && !stageChanged) {
@@ -604,7 +639,7 @@
       syncBackendActivityFromStatus(backendStatus);
       handleLifecycleBackendStatus(backendStatus);
       try { applySetupBackendStatus(backendStatus); } catch (_setupStatusErr) { /* ignore */ }
-      if (nextPhase === 'ready') {
+      if (nextRuntimeReady && !previousRuntimeReady) {
         appendClientLog('INFO', 'renderer.backend_ready_reconciled', {
           elapsedMs: getRendererElapsedMs(),
           startupStage: backendStatus?.startupStage || '',
@@ -634,6 +669,8 @@
             });
           });
         }
+      }
+      if (nextPhase === 'ready') {
         await runStartupAuditAutoSend();
       }
       renderAll();

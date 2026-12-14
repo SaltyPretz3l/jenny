@@ -17,7 +17,7 @@
     || (typeof require === 'function' ? require('../shared/async-fence') : null);
 
   const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
-    || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+    || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
   function normalizeStatus(value) {
     var status = String(value || '').trim().toLowerCase();

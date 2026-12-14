@@ -573,11 +573,11 @@ test('leaving the page stops the elapsed timer', async (t) => {
 
 test('with the Team feature off no script of this slice loads: both live only in the lazy team lists', () => {
   const manifest = require('../renderer/shell/renderer-settings-script-manifest');
-  const fs = require('node:fs');
-  const html = fs.readFileSync(require('node:path').join(__dirname, '..', 'index.html'), 'utf8');
+  const { JSDOM } = require('jsdom');
+  const indexDocument = new JSDOM(require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'index.html'), 'utf8')).window.document;
   for (const src of ['renderer/shell/renderer-settings-team-gpu.js', 'renderer/team/renderer-team-gpus.js']) {
     assert.equal(manifest.some(([s]) => s === src), false, `${src} is not in the always-loaded group`);
-    assert.equal(html.includes(src), false, `${src} is not in index.html`);
+    assert.equal(indexDocument.querySelectorAll(`[src*="${src}"], [href*="${src}"]`).length, 0, `${src} is not in index.html`);
   }
   assert.ok(manifest.teamSection.some(([s]) => s === 'renderer/shell/renderer-settings-team-gpu.js'));
   assert.ok(manifest.teamTab.some(([s]) => s === 'renderer/team/renderer-team-gpus.js'));

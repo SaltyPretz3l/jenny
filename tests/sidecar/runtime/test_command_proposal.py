@@ -45,7 +45,7 @@ def _sha(text: str) -> str:
 
 
 def _shell() -> str:
-    from sidecar.ai.tools.builtins.shell import _shell_name
+    from sidecar.ai.tools.builtins.shell_command_result import _shell_name
 
     return _shell_name()
 

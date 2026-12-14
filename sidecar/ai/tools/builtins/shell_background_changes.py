@@ -20,14 +20,16 @@ from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import TypeVar
+from typing import TYPE_CHECKING, TypeVar
 
 from sidecar.ai.tools.builtins import scripted_change_capture as scripted
-from sidecar.ai.tools.builtins import shell_background
-from sidecar.ai.tools.builtins import worktree_change_tracking as tracking
+from sidecar.ai.tools.builtins import shell_background, worktree_observation
 from sidecar.ai.tools.builtins.shell_background_status import BACKGROUND_JOB_CANCELLED_ERROR
 from sidecar.ai.tools.contracts import ToolHandlerResult
 from sidecar.ai.tools.workspace import WorkspaceGuard
+
+if TYPE_CHECKING:
+    from sidecar.ai.tools.builtins.worktree_change_tracking import WorktreeSnapshot
 
 MAX_CHANGE_WINDOWS = 64
 _BACKGROUND_JOB_TOOLS = frozenset({"check_background_job", "stop_background_job"})
@@ -39,7 +41,7 @@ _T = TypeVar("_T")
 class ChangeWindow:
     """Status and fingerprints before a background job started, or why not."""
 
-    before: tracking.WorktreeSnapshot | None
+    before: WorktreeSnapshot | None
     state: str = scripted.STATE_OBSERVED
     reason: str | None = None
     restore_point: dict[str, str] | None = None
@@ -60,7 +62,7 @@ def run_with_change_observation(  # noqa: PLR0913 - mirrors the dispatch seam it
 ) -> _T:
     """``run_with_worktree_observation`` plus background-job change windows."""
     window = _begin_window(tool_name, arguments, workspace)
-    result = tracking.run_with_worktree_observation(
+    result = worktree_observation.run_with_worktree_observation(
         side_effecting=side_effecting, tool_name=tool_name, arguments=arguments,
         workspace=workspace, handler=handler, logger=logger,
     )
@@ -86,15 +88,15 @@ def _begin_window(
 ) -> ChangeWindow | None:
     if (
         tool_name != "run_command" or arguments.get("run_in_background") is not True
-        or workspace.root is None or not tracking.shell_change_evidence_enabled()
+        or workspace.root is None or not worktree_observation.shell_change_evidence_enabled()
     ):
         return None
     point = scripted.restore_point_argument(arguments)
     try:
-        repo_root = tracking._repo_root_for(arguments, workspace)
-        before = tracking._status_snapshot(repo_root, workspace=workspace)
+        repo_root = worktree_observation._repo_root_for(arguments, workspace)
+        before = worktree_observation._status_snapshot(repo_root, workspace=workspace)
     except Exception as error:  # noqa: BLE001 - the terminal review says why instead.
-        state, reason = tracking._probe_failure(error)
+        state, reason = worktree_observation._probe_failure(error)
         return ChangeWindow(None, state=state, reason=reason, restore_point=point)
     return ChangeWindow(before, restore_point=point)
 
@@ -149,7 +151,7 @@ def _terminal_evidence(
     if window is None:
         return {}
     return _reconcile(
-        window, workspace, _job_outcome(status), tracking.diff_id_prefix_for(arguments)
+        window, workspace, _job_outcome(status), worktree_observation.diff_id_prefix_for(arguments)
     )
 
 
@@ -165,16 +167,16 @@ def _reconcile(
             restore_point=point,
         )}
     try:
-        after = tracking._status_snapshot(before.repo_root, workspace=workspace)
+        after = worktree_observation._status_snapshot(before.repo_root, workspace=workspace)
         changed = sorted(
-            path for path in tracking._changed_paths(before, after)
-            if not tracking._is_cache_path(path)
+            path for path in worktree_observation._changed_paths(before, after)
+            if not worktree_observation._is_cache_path(path)
         )
         diffs = scripted.summary_only_diffs(
             changed, prefix, "preimage_unavailable", statuses=_statuses(before, after, changed),
         )
     except Exception as error:  # noqa: BLE001 - evidence is optional; the tool result is primary.
-        state, reason = tracking._probe_failure(error)
+        state, reason = worktree_observation._probe_failure(error)
         return {"scripted_change_review": scripted.build_review(
             state=state, reason=reason, call_outcome=outcome, certainty=certainty,
             restore_point=point,
@@ -188,7 +190,7 @@ def _reconcile(
 
 
 def _statuses(
-    before: tracking.WorktreeSnapshot, after: tracking.WorktreeSnapshot, changed: list[str]
+    before: WorktreeSnapshot, after: WorktreeSnapshot, changed: list[str]
 ) -> dict[str, str]:
     """created/modified/deleted from existence at both ends of the window."""
     statuses: dict[str, str] = {}

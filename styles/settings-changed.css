@@ -1,0 +1,135 @@
+/* styles/settings-changed.css - the Changed settings page (row 202 S1). Imported from settings.css after settings-rows.css. */
+
+/* D1 A / C3: the rail's badge slot draws only toned numbers today (warning, pending, success).
+ * A plain count needs a quiet tone of its own. Add "count" to setNavItemBadge's allowed tones. */
+.settings-nav-item-badge[data-tone="count"] {
+  color: var(--text-muted);
+}
+
+/* C4: a page's group in the list. Tighter than a page's own groups: these hold a few short lines. */
+.settings-changed-group {
+  margin-top: var(--space-8);
+  padding-top: var(--space-7);
+}
+
+.settings-changed-count {
+  margin-inline-start: var(--space-3);
+  color: var(--text-muted);
+  font-size: var(--font-size-footnote);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.settings-changed-rows {
+  margin-top: var(--space-4);
+}
+
+/* D2 A / C4: one line per changed setting. Name (a link), default -> now, the row's own revert.
+ * Same hairline and column gap as .settings-field--row, so it reads as the same family. */
+.settings-changed-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, auto) 24px;
+  align-items: center;
+  column-gap: 28px;
+  min-height: 44px;
+  padding: 9px 0;
+  border-top: 1px solid var(--settings-row-hairline);
+}
+
+.settings-changed-rows > .settings-changed-row:first-child,
+.settings-changed-rows > .settings-field--row:first-child {
+  border-top: 0;
+}
+
+.settings-changed-text {
+  min-width: 0;
+}
+
+.settings-changed-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-4);
+  min-width: 0;
+}
+
+.settings-changed-name {
+  font-size: var(--font-size-body);
+  font-weight: 500;
+  line-height: 1.4;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.settings-changed-values {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-3);
+  min-width: 0;
+  max-width: 44ch;
+  font-size: var(--font-size-body);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+}
+
+.settings-changed-default,
+.settings-changed-arrow {
+  flex: none;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+/* The value now carries the weight; a long one (typed text) is cut with an ellipsis, full text in the tooltip. */
+.settings-changed-now {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-primary);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A changed setting that cannot be changed right now: values muted, the reason under the name,
+ * the revert disabled. The name stays a link, so you can still go and see why. */
+.settings-changed-row[data-unavailable] .settings-changed-now {
+  color: var(--text-muted);
+  font-weight: 400;
+}
+
+.settings-changed-row .settings-field-reason {
+  margin-top: 2px;
+  color: var(--text-secondary);
+}
+
+/* The empty state: one sentence in the body font. */
+.settings-changed-empty {
+  margin-top: var(--space-7);
+  color: var(--text-primary);
+  font-size: var(--font-size-body);
+}
+
+/* The foot line: what the list does not cover. */
+.settings-changed-foot {
+  max-width: 72ch;
+  margin-top: var(--space-8);
+}
+
+.settings-changed-pending .settings-actions {
+  margin-top: var(--space-4);
+}
+
+/* A small window: the name takes the first line, default -> now and the revert the second. */
+@media (max-width: 720px) {
+  .settings-changed-row {
+    grid-template-columns: minmax(0, 1fr) 24px;
+    row-gap: 2px;
+  }
+
+  .settings-changed-row > .settings-changed-text {
+    grid-column: 1 / -1;
+  }
+
+  .settings-changed-values {
+    max-width: none;
+  }
+}

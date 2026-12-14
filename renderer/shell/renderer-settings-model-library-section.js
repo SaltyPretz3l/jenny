@@ -272,8 +272,9 @@
     function render() {
       renderer.renderToolbar();
       renderRows();
-      windowRef.rendererSettingsLazyRenderers?.mountModelRoles?.({ windowRef: windowRef, documentRef: documentRef, state: state, onDefaultChange: rebuildFromState }); // row 194
+      renderRoles();
     }
+    function renderRoles() { windowRef.rendererSettingsLazyRenderers?.mountModelRoles?.({ windowRef: windowRef, documentRef: documentRef, state: state, onDefaultChange: rebuildFromState }); } // row 194
 
     // force: this refresh answers a user action or follows a mutation, so it must
     // start its own read instead of joining one that began before the change.
@@ -502,7 +503,7 @@
       var flagsChanged = nextSignature !== featureSignature;
       featureSignature = nextSignature;
       if (!flagsChanged && sourceData) {
-        rebuildFromState();
+        rebuildFromState(); renderRoles(); // row 179 P5: the helper's status is outside the merge signature; the block memoizes
         return Promise.resolve(null);
       }
       return refresh();

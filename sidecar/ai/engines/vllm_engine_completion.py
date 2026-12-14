@@ -110,6 +110,7 @@ class _VLLMCompletionMixin:
             tool_capable: bool,
             tool_payload_bytes: int = 0,
             provider_sampler: dict[str, Any] | None = None,
+            provider_reasoning_effort: str | None = None,
             final_output_tokens: int | None = None,
             thinking_headroom_tokens: int = 0,
         ) -> None: ...
@@ -222,6 +223,8 @@ class _VLLMCompletionMixin:
         tool_defs = _build_tools_payload(tools)
         if tool_defs:
             payload["tools"] = tool_defs
+            if getattr(self, "_served_parallel_tool_calls", None) is True:
+                payload["parallel_tool_calls"] = True
         tool_payload_bytes = len(json.dumps(tool_defs)) if tool_defs else 0
         num_predict = self._fit_output_to_window(payload)
         payload_messages = payload.get("messages")
@@ -284,12 +287,13 @@ class _VLLMCompletionMixin:
 
         content = _normalize_content(message.get("content"))
         native_reasoning = extract_reasoning_delta(message)
+        has_native_reasoning = bool(native_reasoning)
         if native_reasoning and not self._reasoning_output_enabled():
             _log_native_reasoning_suppressed(self, native_reasoning)
             thinking_text = ""
         else:
             thinking_text = self._sanitize_thinking(native_reasoning)
-        if not thinking_text:
+        if not has_native_reasoning:
             extracted = self._extract_request_reasoning(
                 content,
                 parser_mode="content_fallback",

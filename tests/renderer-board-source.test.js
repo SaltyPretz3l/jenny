@@ -8,7 +8,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const model = require('../services/boards/board-model');
-const { createMemoryBoardSource } = require('../renderer/features/board/board-source-memory');
+const { createMemoryBoardSource } = require('./helpers/board-source-memory');
 const { createBridgeBoardSource, chooseBoardSource } = require('../renderer/features/board/board-source-bridge');
 
 const PROJECT = 'project_alpha';

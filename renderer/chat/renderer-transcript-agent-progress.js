@@ -22,7 +22,7 @@
     ? agentStepUtils.formatElapsed
     : function fallbackFormat() { return ''; };
 
-  const defaultEscapeHtml = (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+  const defaultEscapeHtml = (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
   function renderAgentProgressRow(options) {
     const opts = options || {};

@@ -32,6 +32,7 @@ const { TEAM_POOL_CONTEXT_MAX, TEAM_POOL_CONTEXT_MIN } = require('../config');
 const { isId } = require('./ids');
 const { POOL_MODEL_ALIAS, createPoolGateway } = require('./pool-gateway');
 const { safeLogger } = require('./safe-logger');
+const { startSweeps } = require('./sweep-timer');
 const { createPoolScheduler } = require('./scheduler');
 const { isEligible } = require('./scheduler/selection');
 const { normalizeAllowedNodes } = require('./scheduler/state');
@@ -215,10 +216,6 @@ function createPoolComposition({
     }
   }
 
-  function sweep() {
-    try { scheduler.sweep(clock()); } catch (_error) { say('WARN', 'team.pool.sweep_failed'); }
-  }
-
   async function start() {
     if (state !== 'new') throw poolError('unavailable', 'team_pool_unavailable');
     state = 'starting';
@@ -226,8 +223,8 @@ function createPoolComposition({
       unsubscribe = scheduler.onChange(onSchedulerChange);
       const port = await gateway.start();
       if (state !== 'starting') throw poolError('unavailable', 'team_pool_unavailable');
-      sweepTimer = setInterval(sweep, sweepIntervalMs);
-      sweepTimer.unref?.();
+      sweepTimer = startSweeps({ tasks: [['team.pool.sweep_failed', () => scheduler.sweep(clock())]],
+        intervalMs: sweepIntervalMs, immediate: false, warn: (event) => say('WARN', event) });
       state = 'started';
       say('INFO', 'team.pool.started', { context_length: contextLength });
       return { modelEndpoint: { engine: 'openai-compatible', model: POOL_MODEL_ALIAS, apiUrl: `http://127.0.0.1:${port}/v1` } };

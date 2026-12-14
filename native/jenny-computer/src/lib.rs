@@ -60,57 +60,7 @@ where
     }
 }
 
-/// What one bounded read produced.
-#[derive(Debug, PartialEq, Eq)]
-pub enum LineRead {
-    /// End of input with nothing pending.
-    Eof,
-    /// One line, line feed (and a carriage return before it) removed.
-    Line(Vec<u8>),
-    /// A line longer than the cap; it was read to its end and thrown away.
-    TooLong,
-}
-
-/// Read one line of at most `cap` bytes without ever holding more than `cap` bytes of it.
-pub fn read_line_bounded<R: BufRead>(input: &mut R, cap: usize) -> std::io::Result<LineRead> {
-    let mut line = Vec::new();
-    let mut too_long = false;
-    let mut saw_any = false;
-    loop {
-        let chunk = input.fill_buf()?;
-        if chunk.is_empty() {
-            if !saw_any {
-                return Ok(LineRead::Eof);
-            }
-            break;
-        }
-        saw_any = true;
-        let (taken, done) = match chunk.iter().position(|&b| b == b'\n') {
-            Some(pos) => (pos, true),
-            None => (chunk.len(), false),
-        };
-        if !too_long {
-            let part = chunk.get(..taken).unwrap_or_default();
-            if line.len() + part.len() > cap {
-                too_long = true;
-                line.clear();
-            } else {
-                line.extend_from_slice(part);
-            }
-        }
-        input.consume(if done { taken + 1 } else { taken });
-        if done {
-            break;
-        }
-    }
-    if too_long {
-        return Ok(LineRead::TooLong);
-    }
-    if line.last() == Some(&b'\r') {
-        line.pop();
-    }
-    Ok(LineRead::Line(line))
-}
+pub use jenny_ndjson::{read_line_bounded, LineRead};
 
 /// Answer requests from `input` until `shutdown` or the end of input. Returns the exit code.
 pub fn serve<R: BufRead>(mut input: R, emitter: Emitter) -> i32 {

@@ -1,7 +1,5 @@
-const {
-  DEFAULT_OFFLINE_INTELLIGENCE,
-  normalizeOfflineIntelligence,
-} = require('./shell-config-service');
+const { DEFAULT_OFFLINE_INTELLIGENCE, normalizeOfflineIntelligence } = require('./shell-config-service');
+const { isBackendRuntimeReady } = require('./backend/backend-observed-status');
 const { normalizeString } = require('./backend/path-utils');
 const { assertLocalDefaultModel } = require('./backend/backend-service-utils');
 const { managedModelKey } = require('./shell-config-engines');
@@ -196,6 +194,7 @@ function buildDisabledSummary({ localChatReady, preferredLocalModel, unavailable
 
 function buildUnavailableReason({
   backendPhase,
+  runtimeReady = undefined,
   preferredLocalModel,
   selectedLocalModelInstalled,
   catalogReason,
@@ -203,7 +202,7 @@ function buildUnavailableReason({
   forcedRouteBlocked = false,
   managedEngine = '',
 }) {
-  if (backendPhase !== 'ready') {
+  if (runtimeReady === false || (runtimeReady === undefined && backendPhase !== 'ready')) {
     return t('main.backend.sidecarNotReady', 'Managed sidecar is not ready yet.');
   }
   if (!preferredLocalModel) {
@@ -361,7 +360,7 @@ class OfflineIntelligenceService {
       };
     }
     const backendStatus = backend.getBackendStatus();
-    if (String(backendStatus?.phase || '') !== 'ready') {
+    if (!isBackendRuntimeReady(backendStatus)) {
       return {
         available: false,
         reason: t('main.backend.sidecarNotReady', 'Managed sidecar is not ready yet.'),
@@ -412,7 +411,7 @@ class OfflineIntelligenceService {
     const managedSidecar = {
       mode: normalizeString(backendStatus?.mode),
       phase: normalizeString(backendStatus?.phase) || 'stopped',
-      ready: Boolean(backend) && normalizeString(backendStatus?.phase) === 'ready',
+      ready: Boolean(backend) && isBackendRuntimeReady(backendStatus),
     };
 
     let currentStatus = backend?.currentStatus || null;
@@ -451,6 +450,7 @@ class OfflineIntelligenceService {
       && isVisionCapableLocalModel(selectedModelEntry, preferredLocalModel);
     const unavailableReason = buildUnavailableReason({
       backendPhase: managedSidecar.phase,
+      runtimeReady: managedSidecar.ready,
       preferredLocalModel,
       selectedLocalModelInstalled,
       catalogReason: localCatalog.reason,

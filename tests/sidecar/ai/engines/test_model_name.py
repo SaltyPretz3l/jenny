@@ -3,8 +3,10 @@ from __future__ import annotations
 import pytest
 
 from sidecar.ai.app_profiles import resolve_profile, resolve_variant
+from sidecar.ai.engines.catalog import _parse_vllm_models_payload
 from sidecar.ai.engines.model_name import (
     canonical_model_token,
+    is_qwen4_model,
     is_qwen38_model,
     uses_qwen38_chat_contract,
 )
@@ -72,3 +74,20 @@ def test_canonical_model_token_trailing_slash_yields_empty_segment() -> None:
     # A name that is only/ends with a separator has no final family segment.
     assert canonical_model_token("hf.co/org/") == ""
     assert canonical_model_token("/") == ""
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["Qwen4-35B-A3B-UD-Q4_K_XL", "hf.co/unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_XL", "qwen-4-35b"],
+)
+def test_qwen4_model_detection_and_openai_compatible_fallback_ladder(name: str) -> None:
+    assert is_qwen4_model(name) is True
+    parsed = _parse_vllm_models_payload({"data": [{"id": name}]}, openai_compatible_controls=True)
+    assert parsed is not None
+    assert parsed[0]["capabilities"]["thinking"] is True
+    assert parsed[0]["capabilities"]["reasoning_efforts"] == ["none", "low", "high", "xhigh"]
+
+
+@pytest.mark.parametrize("name", ["MyQwen4-35B", "Qwen3.8-27B", "gemma4:26b", ""])
+def test_non_qwen4_names_are_not_matched(name: str) -> None:
+    assert is_qwen4_model(name) is False

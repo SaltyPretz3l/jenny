@@ -5,6 +5,7 @@
 const {
   recordServicePhasePercentile,
 } = require('./phase-percentiles-aggregator');
+const { buildImageAttachmentSendParams, buildMediaAttachmentSendParams } = require('./managed-sidecar-media-send');
 const {
   CHAT_STREAM_SETTLEMENT_MARGIN_MS,
   CHAT_STREAM_IDLE_ACTIVITY_CEILING_MS,
@@ -367,47 +368,6 @@ function emitManagedHistoryScopeNarrowing(service, frameOutcome, eventBase) {
   });
 }
 
-function imageSendEntry(entry) {
-  return {
-    id: String(entry.id || '').trim(),
-    kind: 'image',
-    displayName: String(entry.displayName || '').trim(),
-    mimeType: String(entry.mimeType || '').trim(),
-    sizeBytes: Math.max(Number(entry.sizeBytes || 0), 0),
-    width: Math.max(Number(entry.width || 0), 0),
-    height: Math.max(Number(entry.height || 0), 0),
-    assetPath: String(entry.assetPath || '').trim(),
-    sourceKind: String(entry.sourceKind || 'file').trim() || 'file',
-  };
-}
-
-// Audio carries no transcript text on the wire: the sidecar reads the managed WAV itself.
-function audioSendEntry(entry) {
-  return {
-    id: String(entry.id || '').trim(),
-    kind: 'audio',
-    displayName: String(entry.displayName || '').trim(),
-    mimeType: String(entry.mimeType || 'audio/wav').trim() || 'audio/wav',
-    sizeBytes: Math.max(Number(entry.sizeBytes || 0), 0),
-    durationMs: Math.max(Number(entry.durationMs || 0), 0),
-    assetPath: String(entry.assetPath || '').trim(),
-    sourceKind: String(entry.sourceKind || 'file').trim() || 'file',
-  };
-}
-
-function buildMediaAttachmentSendParams(imageAttachments, audioAttachments) {
-  const images = Array.isArray(imageAttachments) ? imageAttachments : [];
-  const audio = Array.isArray(audioAttachments) ? audioAttachments : [];
-  if (!images.length && !audio.length) {
-    return {};
-  }
-  return { attachments: [...images.map(imageSendEntry), ...audio.map(audioSendEntry)] };
-}
-
-function buildImageAttachmentSendParams(imageAttachments) {
-  return buildMediaAttachmentSendParams(imageAttachments, []);
-}
-
 // Emits the per-turn preflight summary and context-assembly percentile. Its
 // field set is pinned by tests/backend-service-inject.test.js.
 function emitManagedTurnPerformanceSummary(service, {
@@ -424,6 +384,7 @@ function emitManagedTurnPerformanceSummary(service, {
   textAttachments,
   imageAttachments,
   audioAttachments = [],
+  videoAttachments = [],
   requestToolPreferences,
   normalizedDebugOptions,
   sessionTimingStartedAt,
@@ -454,6 +415,7 @@ function emitManagedTurnPerformanceSummary(service, {
     text_attachment_count: textAttachments.length,
     image_attachment_count: imageAttachments.length,
     audio_attachment_count: audioAttachments.length,
+    video_attachment_count: videoAttachments.length,
     tool_preferences_present: Boolean(requestToolPreferences),
     debug_options: normalizedDebugOptions || {},
     ms_pre_flight_total: Math.max(performanceSummaryEmittedAt - sessionTimingStartedAt, 0),

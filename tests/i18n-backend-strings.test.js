@@ -62,7 +62,7 @@ function setMembers(name) {
 }
 
 function loadBackendStrings(tag, strings) {
-  const i18nUtils = require('../renderer/shared/i18n-utils');
+  const i18nUtils = require('../shared/i18n-utils');
   globalThis.jennyI18n = i18nUtils.createI18n();
   globalThis.jennyI18n.load({ tag, strings: strings || {} });
   delete require.cache[require.resolve('../renderer/shared/i18n-backend-strings')];

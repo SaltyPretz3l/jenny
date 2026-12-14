@@ -39,7 +39,7 @@
     const { TOAST_SOURCE = {} } = deps?.constants || {};
     const callbacks = deps?.callbacks || {};
     const {
-      escapeHtml = (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml,
+      escapeHtml = (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml,
       appendClientLog = noop,
       showToastMessage = noop,
       showShellErrorToast = noop,

@@ -23,7 +23,7 @@ MAX_LINES = 1000
 BUFFER_LINES = 15
 CODE_SUFFIXES = {".css", ".js", ".mjs", ".py", ".ts", ".tsx"}
 SKIP_DIRS = {"archive", "docs", "node_modules", "dist", "out", ".git", ".venv", "__pycache__"}
-ACTIVE_DIRS = {"renderer", "services", "scripts", "sidecar", "styles", "tests"}
+ACTIVE_DIRS = {"renderer", "services", "shared", "scripts", "sidecar", "styles", "tests"}
 # tests/sidecar/ joins the ratchet in a later enforcement packet (see
 # "Planned Refactor Expansion" in docs/operations/LEGACY_SIZE_ALLOWLIST.md);
 # sidecar production source is enforced as of 2026-07-05.

@@ -113,8 +113,12 @@
       const want = `${path}@${version}#lsp`;
       inflight = want;
       let answer = null;
+      const nav = getSymbolNav();
       try {
-        answer = await lspSymbols().requestDocumentSymbols(path, languageId);
+        // The symbol navigation's per-version request, shared with the breadcrumbs.
+        answer = nav && typeof nav.serverDocumentSymbols === 'function'
+          ? await nav.serverDocumentSymbols(model, path, languageId)
+          : await lspSymbols().requestDocumentSymbols(path, languageId);
       } catch (error) {
         logError('document_symbols', error);
       }

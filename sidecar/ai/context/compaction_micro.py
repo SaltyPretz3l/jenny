@@ -4,7 +4,8 @@ Microcompaction stubs old tool output in place, without an LLM call. It is only
 the fallback after a failed or unavailable full summary (row 230 retired the
 micro-first policy: at the trigger a full summary always runs and is saved).
 
-``compaction_policy(feature_flags)`` is ``None`` when both row 60 flags are OFF.
+``compaction_policy(feature_flags)`` returns the active row 60 compaction
+policy (both flags graduated default-on in Row 235 W3.1).
 The touched-files list is derived from the messages being compacted
 (successful mutating tool calls plus the list a prior summary row carried), never
 from the model's summary.
@@ -26,13 +27,7 @@ from sidecar.ai.context.compaction_window import (
     _tool_call_name,
 )
 from sidecar.ai.context.token_budget import CharEstimationBackend, TokenBudget, TokenizerBackend
-from sidecar.ai.feature_flags import (
-    FEATURE_COMPACTION_RECALL_TOOL,
-    FEATURE_COMPACTION_TOUCHED_FILES,
-    context_cold_trim_enabled,
-    is_default_on_flag_enabled,
-    recall_tool_enabled,
-)
+from sidecar.ai.feature_flags import context_cold_trim_enabled
 
 MICRO_TARGET = 2 / 3  # fallback lands under the tool-loop trigger, not at it (HB-028)
 # Preserve the most recent N messages from stripping so the model has
@@ -196,7 +191,7 @@ def apply_request_tool_trim(
         mark=stored,
         idle_seconds=getattr(request, "idle_seconds", None) if move else None,
         cache_lifetime_seconds=lifetime if isinstance(lifetime, int) and lifetime > 0 else 3_600,
-        recall_hint=recall_tool_enabled(flags),
+        recall_hint=True,
     )
     if mark is None and isinstance(stored, str) and stored.strip():
         return trimmed, ""
@@ -343,10 +338,13 @@ def microcompact(  # noqa: PLR0913  # keyword-only policy knobs
 
 
 TOUCHED_FILES_HEADING = "## Files touched this session"
+READ_FILES_HEADING = "## Files already read (read-only)"
 MAX_TOUCHED_FILES = 40
+MAX_READ_FILES = 60
 # Scalar path arguments a stubbed call keeps, so a micro pass does not erase which files it touched.
 PATH_ARGUMENT_KEYS = frozenset({"path", "file_path", "source", "destination", "moves"})
 _MUTATING_TOOLS = frozenset({"write_file", "edit_file", "delete_file", "move_file"})
+_READ_TOOLS = frozenset({"read_file"})
 
 
 @dataclass(frozen=True)
@@ -359,14 +357,8 @@ class CompactionPolicy:
         return PATH_ARGUMENT_KEYS if self.touched_files else frozenset()
 
 
-def compaction_policy(feature_flags: Mapping[str, Any] | None) -> CompactionPolicy | None:
-    policy = CompactionPolicy(
-        recall_hint=is_default_on_flag_enabled(feature_flags, FEATURE_COMPACTION_RECALL_TOOL),
-        touched_files=is_default_on_flag_enabled(feature_flags, FEATURE_COMPACTION_TOUCHED_FILES),
-    )
-    if not (policy.recall_hint or policy.touched_files):
-        return None
-    return policy
+def compaction_policy(_feature_flags: Mapping[str, Any] | None = None) -> CompactionPolicy:
+    return CompactionPolicy(recall_hint=True, touched_files=True)
 
 
 def _call_arguments(call: dict[str, Any]) -> dict[str, Any]:
@@ -391,16 +383,37 @@ def _call_paths(call: dict[str, Any]) -> list[str]:
     return [path.strip() for path in paths if isinstance(path, str) and path.strip()]
 
 
-def _carried_paths(content: str) -> list[str]:
-    _, found, block = content.rpartition(f"\n{TOUCHED_FILES_HEADING}\n")
+def _call_read_paths(call: dict[str, Any]) -> list[str]:
+    if _tool_call_name(call) not in _READ_TOOLS:
+        return []
+    arguments = _call_arguments(call)
+    paths = [arguments.get(key) for key in ("path", "file_path")]
+    return [path.strip() for path in paths if isinstance(path, str) and path.strip()]
+
+
+def _carried_section_paths(content: str, heading: str) -> list[str]:
+    _, found, block = content.rpartition(f"\n{heading}\n")
     if not found:
         return []
-    paths = (line[2:].strip() for line in block.splitlines() if line.startswith("- "))
-    return [path for path in paths if path]
+    paths: list[str] = []
+    for line in block.splitlines():
+        if line.startswith("## "):
+            break
+        if line.startswith("- "):
+            path = line[2:].strip()
+            if path:
+                paths.append(path)
+    return paths
 
 
-def collect_touched_files(messages: list[dict[str, Any]]) -> list[str]:
-    """Paths of successful write/edit/move/delete calls, oldest first, latest MAX_TOUCHED_FILES."""
+def _collect_tool_paths(
+    messages: list[dict[str, Any]],
+    *,
+    heading: str,
+    extractor: Any,
+    limit: int,
+    exclude_paths: frozenset[str] = frozenset(),
+) -> list[str]:
     results = [row for row in messages if str(row.get("role", "")).lower() == "tool"]
     failed = {str(row.get("tool_call_id") or "") for row in results if row.get("is_error") is True}
     answered = {str(row.get("tool_call_id") or "") for row in results}
@@ -408,7 +421,7 @@ def collect_touched_files(messages: list[dict[str, Any]]) -> list[str]:
     for row in messages:
         role = str(row.get("role", "")).lower()
         if role == "system":
-            ordered.extend(_carried_paths(str(row.get("content") or "")))
+            ordered.extend(_carried_section_paths(str(row.get("content") or ""), heading))
             continue
         if role != "assistant" or not isinstance(row.get("tool_calls"), list):
             continue
@@ -417,9 +430,47 @@ def collect_touched_files(messages: list[dict[str, Any]]) -> list[str]:
                 continue
             call_id = str(call.get("id") or call.get("call_id") or call.get("tool_call_id") or "")
             if call_id in answered and call_id not in failed:
-                ordered.extend(_call_paths(call))
-    latest = list(dict.fromkeys(reversed(ordered)))[:MAX_TOUCHED_FILES]
+                ordered.extend(extractor(call))
+    filtered = [path for path in ordered if path not in exclude_paths] if exclude_paths else ordered
+    latest = list(dict.fromkeys(reversed(filtered)))[:limit]
     return list(reversed(latest))
+
+
+def collect_touched_files(messages: list[dict[str, Any]]) -> list[str]:
+    """Paths of successful write/edit/move/delete calls, oldest first, latest MAX_TOUCHED_FILES."""
+    return _collect_tool_paths(
+        messages,
+        heading=TOUCHED_FILES_HEADING,
+        extractor=_call_paths,
+        limit=MAX_TOUCHED_FILES,
+    )
+
+
+def collect_read_files(
+    messages: list[dict[str, Any]],
+    *,
+    exclude_paths: frozenset[str] = frozenset(),
+) -> list[str]:
+    """Paths of successful read_file calls, oldest first, latest MAX_READ_FILES."""
+    return _collect_tool_paths(
+        messages,
+        heading=READ_FILES_HEADING,
+        extractor=_call_read_paths,
+        limit=MAX_READ_FILES,
+        exclude_paths=exclude_paths,
+    )
+
+
+def read_files_block(paths: list[str]) -> str:
+    """The derived read-only ledger appended to a summary row; empty when nothing was read."""
+    if not paths:
+        return ""
+    note = (
+        "Already inspected earlier in this session; do not re-read unless checking "
+        "an uninspected range or verifying after edits."
+    )
+    lines = "\n".join(f"- {path}" for path in paths)
+    return f"\n\n{READ_FILES_HEADING}\n{note}\n{lines}"
 
 
 def touched_files_block(paths: list[str]) -> str:
@@ -428,3 +479,10 @@ def touched_files_block(paths: list[str]) -> str:
         return ""
     lines = "\n".join(f"- {path}" for path in paths)
     return f"\n\n{TOUCHED_FILES_HEADING}\n{lines}"
+
+
+def session_files_block(messages: list[dict[str, Any]]) -> str:
+    """Append read-only and mutated file ledgers (read-only first so touched stays trailing)."""
+    touched = collect_touched_files(messages)
+    read_only = collect_read_files(messages, exclude_paths=frozenset(touched))
+    return read_files_block(read_only) + touched_files_block(touched)

@@ -49,7 +49,7 @@
   const MORE_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true" class="projects-row-more-icon"><circle cx="3.25" cy="8" r="1.25" /><circle cx="8" cy="8" r="1.25" /><circle cx="12.75" cy="8" r="1.25" /></svg>';
 
   const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
-    || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+    || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
   // The Chats list's relative time ("5m", "3h", "Sep 3"): one age vocabulary.
   function resolveFormatSessionTime() {

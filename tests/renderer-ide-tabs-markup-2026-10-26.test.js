@@ -9,7 +9,7 @@ const assert = require('node:assert/strict');
 const { JSDOM } = require('jsdom');
 
 const ideTabs = require('../renderer/features/renderer-ide-tabs');
-const { escapeHtml } = require('../renderer/shared/string-utils');
+const { escapeHtml } = require('../shared/string-utils');
 
 const JENNY_LABEL = "a.js (Jenny's change)";
 

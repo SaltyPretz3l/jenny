@@ -7,10 +7,20 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const fs = require('node:fs');
-const path = require('node:path');
-
+const manifest = require('../renderer/shared/stylesheet-manifest');
 const { createToolbarFit } = require('../renderer/chat/renderer-composer-toolbar-fit');
+const { assertDeclares, loadCascade } = require('./helpers/css-cascade');
+
+const css = loadCascade();
+// Rules whose selector or declarations mention the pattern.
+const mentioning = (pattern, options) => css.rulesMatching((rule) => pattern.test(rule.selector)
+  || rule.declarations.some(([prop, value]) => pattern.test(`${prop}: ${value}`)), options);
+// The declarations of every rule for the selector that `test(prop, value)` picks out; the rule must exist.
+const declared = (selector, test) => {
+  const rules = css.rulesFor(selector);
+  assert.ok(rules.length > 0, `missing ${selector}`);
+  return rules.flatMap((rule) => rule.declarations).filter(([prop, value]) => test(prop, value));
+};
 
 function createRig({ available = 800, needed = 600, host = 'chat' } = {}) {
   const frames = [];
@@ -172,78 +182,95 @@ test('dispose cancels the pending frame and disconnects the observer', () => {
 });
 
 test('CSS: expanded, the settings group is one rail item carrying the break and the summary pill is absent', () => {
-  const css = fs.readFileSync(path.join(__dirname, '..', 'styles', 'chat-composer-fit.css'), 'utf8');
-  const body = (selector) => {
-    const at = css.indexOf(`${selector} {`);
-    assert.ok(at >= 0, `missing ${selector}`);
-    return css.slice(at, css.indexOf('}', at));
-  };
-  assert.match(body('.composer-settings-group'), /display: flex;[\s\S]*margin-inline-end: var\(--space-3\);/);
-  assert.match(body('.composer-settings-summary'), /display: none;/);
-  assert.match(body('.composer[data-toolbar-compact] .composer-settings-group'), /display: none;/);
-  assert.match(body('.composer[data-toolbar-compact][data-settings-open] .composer-settings-group'), /position: absolute;/);
-  assert.match(body('.composer[data-toolbar-compact][data-settings-open] :is(#composerSettingsGroup, .composer-settings-group) > [data-settings-label]:empty'), /display: none;/);
-  assert.equal(css.includes('▾'), false, 'the caret is an SVG span, not a text glyph');
-  assert.match(body('.composer-settings-summary[aria-expanded="true"] .composer-settings-summary-caret'), /transform: rotate\(180deg\);/);
-  const styles = fs.readFileSync(path.join(__dirname, '..', 'styles.css'), 'utf8').split(/\r?\n/);
-  const shell = styles.findIndex((line) => line.includes('./styles/chat-composer-shell-v2.css'));
-  assert.ok(styles[shell + 1].includes('./styles/chat-composer-fit.css'), 'imported right after chat-composer-shell-v2.css');
+  assertDeclares(css, '.composer-settings-group', { display: 'flex', 'margin-inline-end': 'var(--space-3)' });
+  assertDeclares(css, '.composer-settings-summary', { display: 'none' });
+  assertDeclares(css, '.composer[data-toolbar-compact] .composer-settings-group', { display: 'contents' });
+  assertDeclares(css, '.composer[data-toolbar-compact][data-settings-open] .composer-settings-group', { position: 'absolute' });
+  assertDeclares(css, '.composer[data-toolbar-compact][data-settings-open] :is(#composerSettingsGroup, .composer-settings-group) > [data-settings-label]:empty', { display: 'none' });
+  assert.deepEqual(mentioning(/▾/), [], 'the caret is an SVG span, not a text glyph');
+  assertDeclares(css, '.composer-settings-summary[aria-expanded="true"] .composer-settings-summary-caret', { transform: 'rotate(180deg)' });
+  const at = (name) => manifest.SHEET_ORDER.indexOf(`styles/${name}`);
+  assert.ok(at('chat-composer-shell-v2.css') >= 0, 'the shell sheet is in the cascade');
+  assert.equal(at('chat-composer-fit.css'), at('chat-composer-shell-v2.css') + 1, 'imported right after chat-composer-shell-v2.css');
+});
+
+test('CSS: folded, the context ring stays on the rail beside the summary pill', () => {
+  // Row 230 (owner, 2026-12-12): the folded group used to be display: none, which took the ring with it.
+  const GROUP = '.composer[data-toolbar-compact] .composer-settings-group';
+  assert.deepEqual(css.values(GROUP, 'display'), ['contents'], 'the folded group lets its slots sit on the rail, not hide whole');
+  // Every other slot stays out of the closed rail; the context slot is the one the rule spares.
+  const HIDE = '.composer[data-toolbar-compact]:not([data-settings-open]) :is(#composerSettingsGroup, .composer-settings-group) > :not(.composer-context-usage-slot)';
+  assertDeclares(css, HIDE, { display: 'none' });
+  // The ring's own slot and chip are hidden by no rule that applies while folded and closed.
+  const hidesRing = css.rulesMatching((rule) => /data-toolbar-compact/.test(rule.selector)
+    && !/data-settings-open/.test(rule.selector)
+    && /context-usage|context-ring/.test(rule.selector)
+    && rule.declarations.some(([prop, value]) => prop === 'display' && value === 'none'));
+  assert.deepEqual(hidesRing, []);
+  // The glance opens against the rail, end edge to end edge, so a narrow dock's clip never cuts it (the placement's inline left is beaten by !important).
+  const FOLDED = '.composer[data-toolbar-compact]:not([data-settings-open])';
+  assertDeclares(css, `${FOLDED} .composer-context-usage-slot`, { flex: 'none', position: 'static' });
+  const glance = css.rulesFor(`${FOLDED} .inv-context-glance`).flatMap((rule) => rule.declarations);
+  assert.deepEqual(glance.filter(([prop]) => prop === 'inset-inline-start' || prop === 'inset-inline-end'), [['inset-inline-start', 'auto', true], ['inset-inline-end', '0', true]]);
+  // The one squeeze with no room (a 320px dock mid-reply): the ring yields there, nowhere else.
+  const yields = css.rulesMatching((rule) => /composer-context-usage-slot/.test(rule.selector) && /@container composer/.test(String(rule.at)));
+  assert.equal(yields.length, 1);
+  assert.deepEqual(yields[0].declarations, [['display', 'none', false]]);
+  assert.match(yields[0].selector, /:has\(:is\(\.composer-pause-button, \.composer-stop-button\):not\(\.hidden\)\)/);
+  // Open, the group is the absolute settings list again and carries the ring as a row.
+  assertDeclares(css, '.composer[data-toolbar-compact][data-settings-open] .composer-settings-group', { display: 'flex' });
 });
 
 test('CSS: a chat-view button row stays on one line; the summary label gives way first', () => {
-  const css = fs.readFileSync(path.join(__dirname, '..', 'styles', 'chat-composer-fit.css'), 'utf8');
-  const body = (selector) => {
-    const at = css.indexOf(`${selector} {`);
-    assert.ok(at >= 0, `missing ${selector}`);
-    return css.slice(at, css.indexOf('}', at));
-  };
+  const TOOLBAR = ':is(.chat-view, .ide-chat-dock-body) .composer';
   // (0,3,0) out-specifies the narrow-window `.chat-view .composer-toolbar { flex-wrap: wrap }`.
-  assert.match(body(':is(.chat-view, .ide-chat-dock-body) .composer .composer-toolbar'), /flex-wrap: nowrap;/);
-  assert.match(body(':is(.chat-view, .ide-chat-dock-body) .composer .composer-toolbar-left'), /flex: none;/);
-  assert.match(body(':is(.chat-view, .ide-chat-dock-body) .composer .composer-toolbar-right'), /min-width: 0;/);
-  assert.match(body(':is(.chat-view, .ide-chat-dock-body) .composer .composer-rail'), /flex-wrap: nowrap;/);
+  assertDeclares(css, `${TOOLBAR} .composer-toolbar`, { 'flex-wrap': 'nowrap' });
+  assertDeclares(css, `${TOOLBAR} .composer-toolbar-left`, { flex: 'none' });
+  assertDeclares(css, `${TOOLBAR} .composer-toolbar-right`, { 'min-width': '0' });
+  assertDeclares(css, `${TOOLBAR} .composer-rail`, { 'flex-wrap': 'nowrap' });
   // Review P1: expanded items must not shrink, or the summed offsetWidths hide the overflow and the fit never collapses.
-  assert.match(body(':is(.chat-view, .ide-chat-dock-body) .composer:not([data-toolbar-compact]) :is(.composer-rail, .composer-settings-group) > *'), /flex-shrink: 0;/);
-  assert.match(body('.composer[data-toolbar-compact] .composer-rail > :is(.composer-send, .composer-stop-button, .composer-pause-button)'), /flex: none;/);
+  assertDeclares(css, `${TOOLBAR}:not([data-toolbar-compact]) :is(.composer-rail, .composer-settings-group) > *`, { 'flex-shrink': '0' });
+  assertDeclares(css, '.composer[data-toolbar-compact] .composer-rail > :is(.composer-send, .composer-stop-button, .composer-pause-button)', { flex: 'none' });
   // Gate F3 (2026-09-27): an overflowing rail spills past its end edge, never back over Attach and Commands.
-  assert.match(body(':is(.chat-view, .ide-chat-dock-body) .composer .composer-toolbar-right'), /justify-content: safe flex-end;/);
+  assertDeclares(css, `${TOOLBAR} .composer-toolbar-right`, { 'justify-content': 'safe flex-end' });
   // Row 192: Queue is Send's size at every width, so the compact arrow override is gone.
-  assert.equal(css.includes('composer-send-queue'), false);
-  assert.match(body('.composer[data-toolbar-compact] .composer-settings-summary'), /min-width: 0;/);
-  assert.match(body('.composer[data-toolbar-compact] .composer-settings-summary .inv-chip-label'), /min-width: 0;[\s\S]*text-overflow: ellipsis;/);
-  assert.match(body('.composer-settings-summary-mode-icon,\n.composer-settings-summary-caret'), /flex: none;/);
-  const media = fs.readFileSync(path.join(__dirname, '..', 'styles', 'chat-media-queries.css'), 'utf8');
-  assert.match(media, /\.chat-view \.composer-toolbar \{[^}]*flex-wrap: wrap;/, 'the rule this out-specifies still exists (update this pin if it goes)');
+  // chat-composer.css still styles Queue, so the sheet this test is about keeps its file scope; no sheet may bring the compact override back.
+  assert.deepEqual(mentioning(/composer-send-queue/, { sheet: 'chat-composer-fit.css' }), []);
+  assert.deepEqual(css.rulesMatching((rule) => /data-toolbar-compact/.test(rule.selector) && /composer-send-queue/.test(rule.selector)), []);
+  assertDeclares(css, '.composer[data-toolbar-compact] .composer-settings-summary', { 'min-width': '0' });
+  assertDeclares(css, '.composer[data-toolbar-compact] .composer-settings-summary .inv-chip-label', { 'min-width': '0', 'text-overflow': 'ellipsis' });
+  assertDeclares(css, '.composer-settings-summary-caret', { flex: 'none' });
+  assertDeclares(css, '.composer-settings-summary-mode-icon', { flex: 'none' });
+  assertDeclares(css, '.chat-view .composer-toolbar', { 'flex-wrap': 'wrap' }); // the rule this out-specifies still exists (update this pin if it goes)
 });
 
 test('CSS: the open group is a settings list with in-place sub-menus', () => {
-  const css = fs.readFileSync(path.join(__dirname, '..', 'styles', 'chat-composer-fit.css'), 'utf8');
   const G = '.composer[data-toolbar-compact][data-settings-open] :is(#composerSettingsGroup, .composer-settings-group)';
-  const body = (selector) => {
-    const at = css.indexOf(`${selector} {`);
-    assert.ok(at >= 0, `missing ${selector}`);
-    return css.slice(at, css.indexOf('}', at));
-  };
-  assert.match(body('.composer[data-toolbar-compact][data-settings-open] .composer-settings-group'), /width: min\(280px, var\(--settings-max-inline, 280px\)\);[\s\S]*max-block-size: var\(--settings-max-block, none\);[\s\S]*overflow-y: auto;/);
-  assert.match(body(`${G} > [data-settings-label]`), /min-height: 36px;[\s\S]*position: static;|position: static;[\s\S]*min-height: 36px;/);
-  assert.match(body(`${G} .inv-popover`), /bottom: 0;[\s\S]*min-width: 100%;[\s\S]*min-height: 100%;/);
-  assert.match(body('.composer-run-mode-segments'), /display: none;/, 'segments exist only inside the open list');
-  assert.match(body(`${G} .composer-run-mode-chip`), /display: none;/);
+  assertDeclares(css, '.composer[data-toolbar-compact][data-settings-open] .composer-settings-group', {
+    width: 'min(280px, var(--settings-max-inline, 280px))',
+    'max-block-size': 'var(--settings-max-block, none)',
+    'overflow-y': 'auto',
+  });
+  assertDeclares(css, `${G} > [data-settings-label]`, { 'min-height': '36px', position: 'static' });
+  assertDeclares(css, `${G} .inv-popover`, { bottom: '0', 'min-width': '100%', 'min-height': '100%' });
+  assertDeclares(css, '.composer-run-mode-segments', { display: 'none' }); // segments exist only inside the open list
+  assertDeclares(css, `${G} .composer-run-mode-chip`, { display: 'none' });
   // Astra review P2: translated segments wrap under the label and may shrink; their labels break, never clip.
-  assert.match(body(`${G} > .composer-run-mode-slot`), /flex-wrap: wrap;/);
-  assert.match(body(`${G} .composer-run-mode-segments`), /min-width: 0;[\s\S]*max-width: 100%;/);
-  assert.doesNotMatch(body('.composer-run-mode-segment-label'), /white-space: nowrap|text-overflow/);
+  assertDeclares(css, `${G} > .composer-run-mode-slot`, { 'flex-wrap': 'wrap' });
+  assertDeclares(css, `${G} .composer-run-mode-segments`, { 'min-width': '0', 'max-width': '100%' });
+  assert.deepEqual(declared('.composer-run-mode-segment-label', (prop, value) => (prop === 'white-space' && /^nowrap/.test(value)) || prop === 'text-overflow'), []);
   // Gate F4 (2026-09-27): a label wraps only between words (no break-word, no zero floor);
   // segments that still do not fit stack whole.
-  assert.doesNotMatch(body('.composer-run-mode-segment-label'), /overflow-wrap|word-break|min-width: 0/);
-  assert.doesNotMatch(body('.composer-run-mode-segments .composer-run-mode-segment'), /min-width: 0/);
-  assert.match(body('.composer-run-mode-segments .composer-run-mode-segment'), /flex: 1 1 0;/, 'even shares, floored at the longest word');
-  assert.match(body(`${G} .composer-run-mode-segments`), /flex-wrap: wrap;/);
-  assert.match(body('.inv-usage-bar,\n.inv-context-ring-percent'), /display: none;/, 'bar and percent stay off the toolbar');
+  assert.deepEqual(declared('.composer-run-mode-segment-label', (prop, value) => prop === 'overflow-wrap' || prop === 'word-break' || (prop === 'min-width' && value === '0')), []);
+  assert.deepEqual(declared('.composer-run-mode-segments .composer-run-mode-segment', (prop, value) => prop === 'min-width' && value === '0'), []);
+  assertDeclares(css, '.composer-run-mode-segments .composer-run-mode-segment', { flex: '1 1 0' }); // even shares, floored at the longest word
+  assertDeclares(css, `${G} .composer-run-mode-segments`, { 'flex-wrap': 'wrap' });
+  assertDeclares(css, '.inv-usage-bar', { display: 'none' }); // bar and percent stay off the toolbar
+  assertDeclares(css, '.inv-context-ring-percent', { display: 'none' });
   // Review P3s: a General project stays muted (out-specifies the chip stripping); bar, then percent, then chevron.
-  assert.match(body(`${G} > [data-settings-label] .inv-chip.composer-project-pill--general:not(.inv-popover *)`), /color: var\(--text-muted\);/);
-  assert.match(body(`${G} .inv-context-ring .inv-chip-label`), /order: 1;/);
-  assert.match(body(`${G} > [data-settings-label] .inv-chip[aria-haspopup]:not(.inv-popover *)::after`), /order: 2;/);
+  assertDeclares(css, `${G} > [data-settings-label] .inv-chip.composer-project-pill--general:not(.inv-popover *)`, { color: 'var(--text-muted)' });
+  assertDeclares(css, `${G} .inv-context-ring .inv-chip-label`, { order: '1' });
+  assertDeclares(css, `${G} > [data-settings-label] .inv-chip[aria-haspopup]:not(.inv-popover *)::after`, { order: '2' });
 });
 
 

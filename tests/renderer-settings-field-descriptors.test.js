@@ -7,7 +7,7 @@ const { JSDOM } = require('jsdom');
 const descriptors = require('../renderer/shell/renderer-settings-field-descriptors.js');
 const fieldCopy = require('../renderer/shell/renderer-settings-field-copy.js');
 const registry = require('../renderer/shell/renderer-settings-section-registry.js');
-const schema = require('../renderer/shared/engine-tuning-schema.js');
+const schema = require('../shared/engine-tuning-schema.js');
 
 const all = descriptors.listSettingDescriptors();
 
@@ -211,6 +211,7 @@ test('units reach the translators: number boxes, Revert and quick picks show the
   assert.equal(fresh.getSettingDescriptor('advancedTuningField-maxLoopWallSeconds').presentation.unit, '<settings.unit.min>');
   assert.equal(fresh.getSettingDescriptor('unattendedGuardMinutesInput').presentation.unit, '<settings.unit.min>');
   assert.equal(fresh.getSettingDescriptor('advancedTuningField-toolsPythonRuntimeMaxMemoryMb').presentation.unit, '<settings.unit.mb>');
+  assert.equal(fresh.getSettingDescriptor('advancedTuningField-toolsDatasetMaxSpillGb').presentation.unit, '<settings.unit.gb>');
   const payload = fresh.getSettingDescriptor('advancedTuningField-maxInlinePayloadBytes');
   assert.equal(payload.presentation.unit, '<settings.unit.kb>');
   assert.deepEqual(payload.presentation.presets.map((pick) => pick.label), ['16 <settings.unit.kb>', '64 <settings.unit.kb>', '256 <settings.unit.kb>']);
@@ -289,4 +290,143 @@ test('each debug adapter program has a workspaceIde descriptor that search reach
     assert.equal(descriptors.validateSettingValue(descriptor, 'x'.repeat(1025)).ok, false);
     assert.ok(fieldCopy.listSettingsSearchEntries().some((entry) => entry.id === id && entry.keywords.includes(keyword) && entry.keywords.includes('debugger')));
   });
+});
+
+test('the Limits page shows the three data file query limits beside the Python ones (row 238)', () => {
+  const rows = (id) => descriptors.LIMITS_PAGE_GROUPS.find((group) => group.id === id).rows.map((row) => row.id);
+  assert.deepEqual(rows('timeouts').slice(rows('timeouts').indexOf('pythonRun')).slice(0, 2), ['pythonRun', 'datasetRun']);
+  assert.deepEqual(rows('rare').slice(rows('rare').indexOf('pythonMemory')).slice(0, 3), ['pythonMemory', 'datasetMemory', 'datasetSpill']);
+  const all = descriptors.LIMITS_PAGE_GROUPS.flatMap((group) => group.rows);
+  for (const [id, tuning] of [['datasetRun', 'toolsDatasetTimeoutSeconds'], ['datasetMemory', 'toolsDatasetMaxMemoryMb'], ['datasetSpill', 'toolsDatasetMaxSpillGb']]) {
+    const row = all.find((entry) => entry.id === id);
+    assert.deepEqual(row.lines.map((line) => ({ ...line })), [{ side: 'both', tuning }]);
+    assert.ok(row.label && row.help, id);
+    assert.ok(descriptors.getSettingDescriptor('advancedTuningField-' + tuning), `${tuning} has its search stub`);
+  }
+});
+
+// Row 202 S0: the stated default of every record agrees with what a fresh install gets. Each record's value is read the
+// way Settings reads it (the section's adapter, then the binding's registry.read), from a fresh config built by the
+// function the main process uses for an empty or absent config file. A mismatch would show a setting as "Modified"
+// on a fresh install, and the row 202 "what I've changed" list would name it.
+const { normalizeState } = require('../services/shell-config-state.js');
+const { buildFeatureStatePayload } = require('../services/feature-settings-service.js');
+const { normalizeContextPreferences } = require('../services/backend/context-preferences.js');
+const { chatgptModelsEnabled } = require('../services/backend/chatgpt-models-enabled.js');
+const settingsSupport = require('../renderer/shell/renderer-settings-support.js');
+const toolConfigModel = require('../renderer/shell/renderer-settings-tool-config.js');
+const fieldBinding = require('../renderer/shell/renderer-settings-field-binding.js');
+const editorSection = require('../renderer/shell/renderer-settings-editor-section.js');
+const appearanceModel = require('../shared/appearance-utils.js');
+const ideState = require('../renderer/features/renderer-ide-state.js');
+const { withGlobals, makeContainer } = require('./helpers/settings-editor-section-harness');
+
+// Records whose default is only known live (defaultSource 'adapter': the runtime hands Settings the default through
+// `liveDefault`), so no static value exists to compare. The test requires this list to be exactly those records.
+const SKIPPED_LIVE_DEFAULT = Object.freeze({
+  'runtime_limit_local_runnable_turns': 'default comes from the runtime through liveDefault',
+  'runtime_limit_cloud_runnable_turns': 'default comes from the runtime through liveDefault',
+  'runtime_limit_local_inference_requests': 'default comes from the runtime through liveDefault',
+  'runtime_limit_cloud_inference_requests': 'default comes from the runtime through liveDefault',
+  'runtime_limit_local_descendants': 'default comes from the runtime through liveDefault',
+  'runtime_limit_cloud_descendants': 'default comes from the runtime through liveDefault',
+  'runtime_limit_local_descendant_depth': 'default comes from the runtime through liveDefault',
+  'runtime_limit_cloud_descendant_depth': 'default comes from the runtime through liveDefault',
+  'runtime_limit_resources_tool_operations': 'default comes from the runtime through liveDefault',
+  'runtime_limit_resources_native_processes': 'default comes from the runtime through liveDefault',
+  'runtime_limit_resources_tests': 'default comes from the runtime through liveDefault',
+});
+
+// Disagreements that are not a plain wrong number: neither side is changed here. Each entry says why.
+const KNOWN_DISAGREEMENTS = Object.freeze({});
+
+// What each adapter's read() hands the binding on a fresh install, one function per adapter id.
+// The workspaceIde adapter is not here: the test binds the real editor section for it.
+function freshAdapterReaders(fresh) {
+  const features = settingsSupport.normalizeFeatureState(buildFeatureStatePayload({
+    shellConfigService: { getState: () => fresh, getWorkspaceRootStatus: () => ({ state: 'missing', message: '' }) },
+    backendService: null, env: {}, platform: 'win32',
+  }));
+  const tools = features.tools || {};
+  const toolConfig = Object.fromEntries(toolConfigModel.getToolConfigFieldsForRender(features)
+    .map((field) => [field.key, Object.prototype.hasOwnProperty.call(tools, field.key) ? tools[field.key] === true : field.default]));
+  const context = normalizeContextPreferences({});
+  const stored = appearanceModel.loadAppearancePreferences({ getItem: () => null }); // an empty store
+  const chatUiKeys = ['use24HourTime', 'drawingInstructions', 'defaultRunMode', 'uiLanguage', 'safetyMode', 'unattendedGuardMinutes', 'autoApproveStreakCap', 'digestQuietStart', 'digestQuietEnd'];
+  return {
+    chatUi: () => ({ ...fresh.chatUi, ...Object.fromEntries(chatUiKeys.map((key) => [key, fresh[key]])) }),
+    features: () => ({ ...features, toolConfig }),
+    commandSandbox: () => ({ enabled: fresh.commandSandbox.enabled === true }),
+    commandSandboxMode: () => ({ mode: fresh.commandSandbox.mode === 'synced' ? 'synced' : 'copy' }),
+    engines: () => ({ ...fresh.localEngines }),
+    cloudModels: () => ({ chatgptEnabled: chatgptModelsEnabled({ getState: () => fresh }) }),
+    runtimePreferences: () => ({ contextPreferences: { includePersonality: context.include_personality, includeMemory: context.include_memory, memoryOptOut: context.memory_opt_out } }),
+    compactionTuning: () => ({ customPrompt: String(fresh.compactionTuning.customPrompt || '') }),
+    skills: () => ({ userEnabled: fresh.skills.userEnabled === true, projectEnabled: fresh.skills.projectEnabled === true, autoIndex: fresh.skills.autoIndex }),
+    // The appearance store is renderer-local (no main-process normalizer): loading an empty store is the fresh value.
+    appearance: () => ({ ...stored, composerHoloId: stored.composerHoloId !== 'off', themeBundleId: appearanceModel.detectActiveThemeBundle(stored)?.id || 'custom' }),
+    performance: () => ({ show_counter: fresh.performanceTelemetry.showCounter, gpu_warnings_enabled: fresh.performanceTelemetry.gpuWarningsEnabled }),
+    windowUi: () => ({ appZoomPercent: Number(fresh.windowUi.appZoomPercent) || 110 }),
+    'windowUi.notifications': () => fresh.windowUi.notifications,
+    home: () => ({ captureMode: fresh.home.scratchpad.settings.captureMode, globalCapture: fresh.home.scratchpad.settings.globalCapture !== false }),
+    offline: () => ({ localOnly: fresh.offlineIntelligence.mode === 'local_only' }),
+    memory: () => features.memory,
+    // No override on a fresh install; the schema default is what the page then shows.
+    engineTuning: () => Object.fromEntries(schema.ENGINE_TUNING_FIELDS.map((field) => [field.key, fresh.engineTuning[field.key] ?? field.default])),
+  };
+}
+
+// Reads every record the way the binding does: registry.read(descriptor) over the adapter's fresh read().
+function readFreshValues() {
+  const fresh = normalizeState({});
+  const readers = freshAdapterReaders(fresh);
+  const registry = fieldBinding.createSettingsAdapterRegistry();
+  Object.keys(readers).forEach((id) => registry.register({
+    id, mode: 'patch', optimistic: false, read: readers[id], normalize: (value) => value,
+    write: () => {}, ack: () => {}, apply: () => {},
+  }));
+  const dom = makeContainer().dom;
+  const values = new Map();
+  return withGlobals(() => {
+    const prevWindow = globalThis.window;
+    globalThis.window = dom.window;
+    dom.window.jennyShell = { workspaceIde: { getState: async () => ({}) } };
+    try {
+      // The real editor section registers the workspaceIde adapter (and its dev container record) on the shared registry.
+      const state = { ui: { ide: { ...fresh.workspaceIde.preferences } } };
+      editorSection.bindEditorSection({ container: dom.window.document.getElementById('host'), state, renderSettings: () => {}, registerListener: () => true });
+      const ide = fieldBinding.sharedRegistryFor(state, 'workspaceIde').registry;
+      // The records at load, plus the editor records the section adds when it binds; earlier cases define throwaway ones.
+      const records = all.concat(descriptors.listSettingDescriptors({ adapterId: 'workspaceIde' }).filter((d) => !all.includes(d)));
+      records.forEach((descriptor) => {
+        if (descriptor.defaultSource === 'adapter') return;
+        const owner = descriptor.adapterId === 'workspaceIde' ? ide : registry;
+        values.set(descriptor.id, owner.has(descriptor.adapterId) ? owner.read(descriptor) : { unreadable: true });
+      });
+      return { records, values };
+    } finally {
+      globalThis.window = prevWindow;
+    }
+  });
+}
+
+test('row 202 S0: every checkable record\'s stated default is the value a fresh install gets', () => {
+  const { records, values } = readFreshValues();
+  const liveDefault = records.filter((d) => d.defaultSource === 'adapter').map((d) => d.id).sort();
+  assert.deepEqual(Object.keys(SKIPPED_LIVE_DEFAULT).sort(), liveDefault, 'the skip list is exactly the records whose default is only known live');
+  const disagreements = new Map();
+  let checked = 0;
+  for (const descriptor of records) {
+    if (SKIPPED_LIVE_DEFAULT[descriptor.id]) continue;
+    const fromConfig = values.get(descriptor.id);
+    assert.ok(!(fromConfig && fromConfig.unreadable), `${descriptor.id}: no reader for adapter "${descriptor.adapterId}"; add one or list the record with a reason`);
+    checked += 1;
+    if (descriptors.isSettingModified(descriptor, fromConfig)) {
+      disagreements.set(descriptor.id, `${descriptor.id}: stated default ${JSON.stringify(descriptor.default)}, normalizer ${JSON.stringify(fromConfig)}`);
+    }
+  }
+  assert.equal(checked + Object.keys(SKIPPED_LIVE_DEFAULT).length, records.length, 'every record is checked or skipped');
+  for (const id of Object.keys(KNOWN_DISAGREEMENTS)) assert.ok(disagreements.has(id), `${id}: listed as a known disagreement but it now agrees; remove it`);
+  const unexpected = [...disagreements].filter(([id]) => !KNOWN_DISAGREEMENTS[id]).map(([, message]) => message);
+  assert.deepEqual(unexpected, [], `stated defaults the fresh config does not give:\n${unexpected.join('\n')}`);
 });

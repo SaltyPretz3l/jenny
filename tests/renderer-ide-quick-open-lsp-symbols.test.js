@@ -16,11 +16,7 @@ const { createIdeQuickOpen } = require('../renderer/features/renderer-ide-quick-
 
 const realSymbolNav = require('../renderer/features/renderer-ide-symbol-nav');
 
-function deferred() {
-  let resolve;
-  const promise = new Promise((done) => { resolve = done; });
-  return { promise, resolve };
-}
+const { deferred } = require('./helpers/deferred');
 
 function createFakeTimers() {
   let nextId = 1;
@@ -355,4 +351,25 @@ test('"@" falls back to the built-in worker for TypeScript when the server reque
   await settle();
   assert.equal(symbolRows(ctx).length, 0);
   assert.match(statusText(ctx), /No symbols/);
+});
+
+test('row 236 W3.2: "@" reuses the answer the breadcrumbs already asked for at this model version', async (t) => {
+  const model = { uri: { toString: () => 'jenny-workspace:/src/widgets.py' }, getVersionId: () => 3 };
+  const monaco = { Uri: { parse: (value) => ({ toString: () => value }) }, editor: { getModel: () => model } };
+  const restoreEditor = installEditor('src/widgets.py', 'python', monaco);
+  const bridge = installBridge({ documentSymbols: () => ({ ok: true, result: TREE }) });
+  const prior = globalThis.rendererIdeSymbolNav;
+  globalThis.rendererIdeSymbolNav = realSymbolNav;
+  const ctx = build([]);
+  t.after(() => { ctx.quickOpen.dispose(); bridge.restore(); restoreEditor(); globalThis.rendererIdeSymbolNav = prior; });
+  const nav = realSymbolNav.createIdeSymbolNav({ windowRef: {}, editorHost: { isUsingMonaco: () => true } });
+  t.after(() => nav.dispose());
+  await nav.serverDocumentSymbols(model, 'src/widgets.py', 'python');
+  assert.equal(bridge.requests.length, 1);
+  ctx.quickOpen.toggle();
+  await settle();
+  typeQuery(ctx, '@');
+  await settle();
+  assert.equal(bridge.requests.length, 1, 'the cached answer serves the "@" list');
+  assert.deepEqual(symbolRows(ctx).map((r) => r.name), ['Widget', 'render', 'make_widget']);
 });

@@ -16,9 +16,7 @@ function codedError(code, message) {
   return Object.assign(new Error(message || code), { code });
 }
 
-function isPlainObject(value) {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
+const { isRecord: isPlainObject } = require('./value-utils');
 
 function clip(text) {
   const value = String(text ?? '').replace(/\s+/gu, ' ').trim();

@@ -533,3 +533,16 @@ test('the Codex CLI drawer holds its row and Check again reaches the bridge', as
   assert.equal(refreshed, 1);
   assert.equal(services.drawerBody().querySelector('[data-settings-field="cloudModelsCodexCli"]').dataset.cloudCodexState, 'ready');
 });
+
+test('row 202: the switch is readable from bind, before its drawer has been opened', async () => {
+  const dom = new JSDOM('<!doctype html><body></body>', { url: 'http://localhost/' });
+  const bridge = { async getState() { return cloudState({ auth: 'signed_in', enabled: false }); } };
+  const controller = createCloudModelsController({ windowRef: dom.window, documentRef: dom.window.document, inventory: inventoryFixture(), getBridge: () => bridge, getCodexBridge: () => null });
+  controller.bind();
+  await settle();
+  const binding = require('../renderer/shell/renderer-settings-field-binding.js');
+  const descriptor = require('../renderer/shell/renderer-settings-field-descriptors.js').getSettingDescriptor('chatgptModelsEnabledToggle');
+  assert.equal(binding.settingsRegistryFor('cloudModels').read(descriptor), false);
+  controller.dispose();
+  dom.window.close();
+});

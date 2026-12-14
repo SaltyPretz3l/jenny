@@ -29,7 +29,8 @@ const { RECORDING, replayScriptPath: resolveReplayScriptPath } = require('./demo
 const { WORKING_TREE_EDIT, materialize } = require('./demo-fixture');
 const { DEMO_MODEL, buildSeededSessions, buildSeededCalendarEvents } = require('./demo-sessions');
 const { resolveDateTokens, localDateStamp } = require('./demo-dates');
-const { DISCLOSURE_VERSION } = require('../../renderer/features/setup-scenes/scene-utils');
+const { resolveTokens } = require('./demo-scene-drivers');
+const { DISCLOSURE_VERSION } = require('../../shared/setup-disclosure');
 
 const CALENDAR_STORE_FILE = 'home-calendar.json';
 const CALENDAR_STORE_VERSION = 1;
@@ -147,34 +148,34 @@ function seedDemoToolPolicy(profile, workspace) {
   return capture.authority;
 }
 
-// The scene's replay script with its {{date+N}} / {{weekday+N}} tokens
-// resolved, written next to the profile so the repo copy stays date-free.
-function materializeReplayScript(scene, base, now) {
+// The scene's replay script with its {{date+N}} / {{weekday+N}} and scene tokens
+// (e.g. {{fixtureUrl}}) resolved, written next to the profile so the repo copy stays static.
+function materializeReplayScript(scene, base, now, tokens = {}) {
   const sourcePath = resolveReplayScriptPath(scene);
   if (!sourcePath) {
     return null;
   }
-  const resolved = resolveDateTokens(fs.readFileSync(sourcePath, 'utf8'), now);
+  const resolved = resolveTokens(resolveDateTokens(fs.readFileSync(sourcePath, 'utf8'), now), tokens);
   JSON.parse(resolved); // a token must never break the script
   const targetPath = path.join(base, path.basename(sourcePath));
   fs.writeFileSync(targetPath, resolved, 'utf8');
   return targetPath;
 }
 
-function seedDemoProfile(scene, { recording = RECORDING, now = Date.now() } = {}) {
+function seedDemoProfile(scene, { recording = RECORDING, now = Date.now(), tokens = {}, mockLlmBaseUrl = null, mockLlmModel = null } = {}) {
   const { base, profile } = require('../dev/capture-ui').seedProfile();
   ownDirectory(base);
   let workspace;
   try {
     workspace = demoWorkspaceDir();
-    return populateDemoProfile(scene, { base, profile, workspace, recording, now });
+    return populateDemoProfile(scene, { base, profile, workspace, recording, now, tokens, mockLlmBaseUrl, mockLlmModel });
   } catch (error) {
     cleanupDemoProfile({ base, workspace });
     throw error;
   }
 }
 
-function populateDemoProfile(scene, { base, profile, workspace, recording, now }) {
+function populateDemoProfile(scene, { base, profile, workspace, recording, now, tokens = {}, mockLlmBaseUrl = null, mockLlmModel = null }) {
   // Maximized window (the app's full-screen look) at the recording zoom.
   writeJson(path.join(profile, 'window-state.json'), {
     version: 1,
@@ -198,6 +199,13 @@ function populateDemoProfile(scene, { base, profile, workspace, recording, now }
     acknowledgedAt: new Date(now).toISOString(),
     steps: { ...shellConfig.setup?.steps, acknowledgement: 'done' },
   };
+  if (mockLlmBaseUrl) {
+    shellConfig.provider = 'openai_compatible';
+    shellConfig.openaiCompatibleBaseUrl = mockLlmBaseUrl;
+    if (mockLlmModel) {
+      shellConfig.preferredLocalModel = mockLlmModel;
+    }
+  }
   writeJson(shellConfigPath, shellConfig);
 
   const projectAuthority = seedDemoToolPolicy(profile, workspace);
@@ -239,7 +247,7 @@ function populateDemoProfile(scene, { base, profile, workspace, recording, now }
     workspace,
     projectId: projectAuthority.project_id,
     now,
-    replayScriptPath: materializeReplayScript(scene, base, now),
+    replayScriptPath: materializeReplayScript(scene, base, now, tokens),
   };
 }
 

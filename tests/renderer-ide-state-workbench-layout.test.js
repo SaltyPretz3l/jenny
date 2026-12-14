@@ -8,7 +8,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
 const ideState = require('../renderer/features/renderer-ide-state');
-const model = require('../renderer/shared/workbench-layout-model');
+const model = require('../shared/workbench-layout-model');
 const bridge = require('../renderer/shared/workbench-layout-legacy');
 const ops = require('../renderer/shared/workbench-layout-ops');
 

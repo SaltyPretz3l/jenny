@@ -7,7 +7,7 @@
    a head re-render never touches it. Loaded lazily with the owner on the first open of the panel. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('../shared/string-utils'), require('../inventory/action-button'));
+    module.exports = factory(require('../../shared/string-utils'), require('../inventory/action-button'));
     return;
   }
   root.rendererChatTerminalPanelRender = factory(root.stringUtils, root.inventoryActionButton);

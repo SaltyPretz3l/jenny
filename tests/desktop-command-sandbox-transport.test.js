@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const path = require('node:path');
-const { DockerLauncher, workerPlatform, OWNER, VERSION } = require('../services/execution/docker-launcher');
+const { DockerLauncher, workerPlatform, DEPS, OWNER, VERSION } = require('../services/execution/docker-launcher');
 const { DockerWorkerTransport } = require('../services/execution/docker-worker-transport');
 const { encodeEnvelope, decodeEnvelope, decodeOutputChunks } = require('../services/execution/worker-protocol');
 
@@ -248,6 +248,9 @@ test('an x64 daemon builds and creates for linux/amd64 and checks an amd64 image
   assert.equal(await launcher.build('context', DIGEST), IMAGE_ID);
   const build = calls.find((args) => args.includes('build'));
   assert.deepEqual(build.slice(2, 7), ['build', '--platform', 'linux/amd64', '--label', 'com.jenny.command.context=' + DIGEST]);
+  // Row 145 E1: the tag is keyed by platform, so a daemon that changed architecture builds its own image.
+  assert.equal(build[build.indexOf('--tag') + 1], 'jenny-command-worker:' + DIGEST + '-amd64');
+  assert.equal(calls.find((args) => args.includes('ls') && args.includes('image')).at(-1), 'jenny-command-worker:' + DIGEST + '-amd64');
   await launcher.create({ imageId: IMAGE_ID, snapshotDirectory: path.resolve('snapshot') });
   assert.equal(platformOf(calls.find((args) => args.includes('create'))), 'linux/amd64');
 });
@@ -258,6 +261,8 @@ test('an arm64 daemon builds and creates for linux/arm64 and checks an arm64 ima
   await launcher.detect();
   assert.equal(await launcher.build('context', DIGEST), IMAGE_ID);
   assert.equal(platformOf(calls.find((args) => args.includes('build'))), 'linux/arm64');
+  const build = calls.find((args) => args.includes('build'));
+  assert.equal(build[build.indexOf('--tag') + 1], 'jenny-command-worker:' + DIGEST + '-arm64');
   await launcher.create({ imageId: IMAGE_ID, snapshotDirectory: path.resolve('snapshot') });
   assert.equal(platformOf(calls.find((args) => args.includes('create'))), 'linux/arm64');
 });
@@ -408,4 +413,77 @@ test('mirror volumes carry owner, version and mirror labels and only owned names
   assert.deepEqual(await launcher.listMirrorVolumes(), [MIRROR_ID]);
   listed = 'someone-else\n';
   await assert.rejects(launcher.listMirrorVolumes(), /docker_owned_resource_limit/u);
+});
+
+// Row 145 E1: a team project's read-only dependencies volume at /deps.
+const DEPS_ID = 'e'.repeat(16);
+const DEPS_VOLUME = 'jenny-deps-' + OWNER_ID + '-' + DEPS_ID;
+function depsLauncher({ mounts = null, volumes = '', inspectVolume = null } = {}) {
+  const calls = [];
+  const launcher = new DockerLauncher({ ownerId: OWNER_ID, platform: 'linux', env: { PATH: 'safe' },
+    spawnImpl: (_command, args) => {
+      calls.push(args);
+      const has = (...words) => words.every((word) => args.includes(word));
+      if (has('container', 'create')) return fakeChild({ stdout: CONTAINER_ID + '\n' });
+      if (has('container', 'inspect')) {
+        const value = inspectValue();
+        if (mounts) value.Mounts = [...value.Mounts, ...mounts];
+        return fakeChild({ stdout: JSON.stringify([value]) });
+      }
+      if (has('volume', 'ls')) return fakeChild({ stdout: args.some((arg) => arg.startsWith('name=')) ? volumes.split('\n')[0] : volumes });
+      if (has('volume', 'inspect')) return fakeChild({ stdout: JSON.stringify([inspectVolume]) });
+      return fakeChild({ stdout: '' });
+    } });
+  launcher.endpoint = ENDPOINT;
+  launcher.target = workerPlatform('x86_64');
+  return { launcher, calls };
+}
+const depsMount = (changes = {}) => ({ Type: 'volume', Name: DEPS_VOLUME, Destination: '/deps', RW: false, ...changes });
+const createArgs = (calls) => calls.find((args) => args.includes('container') && args.includes('create'));
+
+test('/deps is mounted read-only from the named volume, verified exactly, and absent without deps', async () => {
+  const plain = depsLauncher();
+  await plain.launcher.create({ imageId: IMAGE_ID, snapshotDirectory: path.resolve('snapshot') });
+  const withDeps = depsLauncher({ mounts: [depsMount()] });
+  const deps = { depsId: DEPS_ID, volume: DEPS_VOLUME };
+  assert.equal(await withDeps.launcher.create({ imageId: IMAGE_ID, snapshotDirectory: path.resolve('snapshot'), deps }), CONTAINER_ID);
+  const mount = 'type=volume,source=' + DEPS_VOLUME + ',target=/deps,readonly';
+  const before = createArgs(plain.calls).filter((arg) => !/^jenny-command-a{32}-/u.test(arg));
+  const after = createArgs(withDeps.calls).filter((arg) => !/^jenny-command-a{32}-/u.test(arg));
+  assert.equal(before.some((arg) => arg.includes('/deps')), false, 'without deps the argv has no /deps');
+  const at = after.indexOf(mount);
+  assert.equal(after[at - 1], '--mount');
+  assert.deepEqual([...after.slice(0, at - 1), ...after.slice(at + 1)], before, 'the deps mount is the only difference');
+  for (const [mounts, given] of [[[depsMount({ RW: true })], deps], [[depsMount({ Name: 'jenny-deps-other' })], deps],
+    [[depsMount({ Type: 'bind' })], deps], [[], deps], [[depsMount()], null], [[{ Type: 'tmpfs', Destination: '/deps', RW: true }], null]]) {
+    await assert.rejects(depsLauncher({ mounts }).launcher.verify(CONTAINER_ID, { imageId: IMAGE_ID, deps: given }),
+      /docker_(mount|security)_contract_invalid/u, JSON.stringify(mounts));
+  }
+  await assert.rejects(withDeps.launcher.create({ imageId: IMAGE_ID, snapshotDirectory: path.resolve('snapshot'),
+    deps: { depsId: DEPS_ID, volume: 'jenny-mirror-x' } }), /docker_create_arguments_invalid/u);
+});
+
+test('dependency volumes: owner and deps labels, a bounded owned list, removal only of the matching volume', async () => {
+  const volume = { Name: DEPS_VOLUME, Driver: 'local', Labels: { [OWNER]: OWNER_ID, [VERSION]: '1', [DEPS]: DEPS_ID } };
+  const fresh = depsLauncher({ inspectVolume: volume });
+  assert.deepEqual(await fresh.launcher.ensureDepsVolume(DEPS_ID), { name: DEPS_VOLUME, created: true });
+  const create = fresh.calls.find((args) => args.includes('volume') && args.includes('create'));
+  assert.deepEqual(create.slice(-7), ['--label', OWNER + '=' + OWNER_ID, '--label', VERSION + '=1', '--label', DEPS + '=' + DEPS_ID, DEPS_VOLUME]);
+  await assert.rejects(depsLauncher({ inspectVolume: { ...volume, Labels: { ...volume.Labels, [DEPS]: 'f'.repeat(16) } } })
+    .launcher.ensureDepsVolume(DEPS_ID), /docker_volume_identity_invalid/u);
+  assert.throws(() => fresh.launcher.depsVolumeName('../x'), /docker_deps_identity_invalid/u);
+  assert.deepEqual(await depsLauncher({ volumes: DEPS_VOLUME }).launcher.listDepsVolumes(), [DEPS_ID]);
+  await assert.rejects(depsLauncher({ volumes: 'jenny-deps-' + 'b'.repeat(32) + '-' + DEPS_ID }).launcher.listDepsVolumes(),
+    /docker_owned_resource_limit/u);
+  const many = Array.from({ length: 65 }, (_, index) => 'jenny-deps-' + OWNER_ID + '-' + index.toString(16).padStart(16, '0')).join('\n');
+  await assert.rejects(depsLauncher({ volumes: many }).launcher.listDepsVolumes(), /docker_owned_resource_limit/u);
+  const removable = depsLauncher({ volumes: DEPS_VOLUME, inspectVolume: volume });
+  await removable.launcher.removeDepsVolume(DEPS_ID);
+  assert.deepEqual(removable.calls.at(-1).slice(2), ['volume', 'rm', DEPS_VOLUME]);
+  const foreign = depsLauncher({ volumes: DEPS_VOLUME, inspectVolume: { ...volume, Labels: { [OWNER]: OWNER_ID } } });
+  await assert.rejects(foreign.launcher.removeDepsVolume(DEPS_ID), /docker_deps_identity_invalid/u);
+  assert.equal(foreign.calls.some((args) => args.includes('rm')), false);
+  const absent = depsLauncher();
+  await absent.launcher.removeDepsVolume(DEPS_ID);
+  assert.equal(absent.calls.some((args) => args.includes('rm')), false, 'nothing to remove');
 });

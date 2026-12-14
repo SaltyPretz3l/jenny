@@ -3,7 +3,7 @@
  * `createAttachments({ teamId, projectId, sessionId, call, online, changed })` -> `{ html(ownerKey, attachments), hydrate(rootEl), dispose() }`,
  * one per conversation: the log's rows and the thread panel (the Board's column too) share it, so a file is fetched and kept once.
  * - `html`: the markup for one row's files, at most 4 (a record that fails its shape is skipped; an id must match
- *   `[A-Za-z0-9_-]{1,128}`): pictures first in a wrapping row, each a fixed frame (one 220 px tall, several 140 px: styles/team-chat.css
+ *   `[A-Za-z0-9_-]{1,128}`): pictures first in a wrapping row, each a fixed frame (one 220 px tall, several 140 px: styles/team-chat-reactions-files.css
  *   `.team-img`, so nothing moves when one arrives), then a line per text file (glyph, name, "{type} . {size}") with a three-line
  *   peek for a file of at most 64 KiB. A name is one line, cut, escaped, `dir="auto"`. The markup holds no bytes and no state: the
  *   wrapper carries `data-keep`, so the log's patch leaves what `hydrate` painted inside it alone, and a row's cached markup
@@ -31,7 +31,7 @@
 
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
-    || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+    || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
   let nodeButton;
   const actionButton = (o) => ((globalThis.inventory || 0).actionButton || nodeButton || (nodeButton = require('../inventory/action-button')))(o);
 

@@ -73,8 +73,47 @@
 .chat-timeline[data-transcript-view="thinking"] .turn-row-list .reasoning-row-header {
   width: calc(100% + var(--space-3));
 }
+/* A test command's record (the Files link, the failed files) starts where its row's words
+   do. Its own inset (chat-test-progress.css) counts the toggle padding and a status dot,
+   but here the padding is pulled back and a settled step draws no dot, so its words sit on
+   the edge; a running step keeps its dot, so its live block starts one dot and gap in. */
+.chat-timeline[data-transcript-view="thinking"] .turn-row-list .tool-call-row--minimal > .tool-test-progress {
+  padding-inline-start: 0;
+}
+.chat-timeline[data-transcript-view="thinking"] .turn-row-list .tool-call-row--minimal > .tool-test-progress[data-test-progress-state="live"] {
+  padding-inline-start: calc(var(--tl-dot-size) + var(--space-3));
+}
 /* A settled file step drops its pencil in the record: the name already says Edit or
    Write, and the glyph pushed its words off the edge every other row starts on. */
 .chat-timeline[data-transcript-view="thinking"] .turn-row-list .tool-call-file-settled .tool-call-file-icon {
   display: none;
+}
+/* PO review 2026-12-11 (D2 B): folded-thought count on silent-turn headings never truncates. */
+.chat-timeline:not([data-transcript-view="answers"]) .work-ledger .tool-run-thoughts {
+  flex: none;
+  white-space: nowrap;
+  font-size: var(--tl-font-ui);
+  font-weight: var(--tl-weight-body);
+  color: var(--text-muted);
+}
+/* PO review 2026-12-11 (D3 A): expanded audited thinking rows in Thinking view wear the same
+   flush soft quiet tray as the live thinking block (no vertical left hairline, full chat width). */
+.chat-timeline[data-transcript-view="thinking"] .turn-row-list .reasoning-row-panel {
+  margin-inline-start: 0;
+  padding-inline: var(--space-4);
+  border: 0;
+  border-radius: var(--tl-radius-panel);
+  background: transparent;
+}
+.chat-timeline[data-transcript-view="thinking"] .turn-row-list .reasoning-row-panel.expanded {
+  margin-block: var(--space-1) var(--space-2);
+  padding-block: var(--space-3);
+  background: color-mix(in srgb, var(--bg-surface) 35%, transparent);
+  border: 1px solid color-mix(in srgb, var(--border-subtle) 75%, transparent);
+}
+.chat-timeline[data-transcript-view="thinking"] .turn-row-list .reasoning-row-panel.expanded[data-collapsing="true"] {
+  margin-block: 0;
+  padding-block: 0;
+  background: transparent;
+  border: 0;
 }

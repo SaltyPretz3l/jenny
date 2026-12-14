@@ -459,13 +459,22 @@
             // status, transcript emphasis) have the same
             // authority during streaming as after reconciliation.
             let liveViewModel = null;
-            if (typeof projectTurn === 'function' && Array.isArray(entry.events) && entry.events.length > 0) {
+            if (Array.isArray(entry.events) && entry.events.length > 0) {
               try {
-                const liveProjection = projectTurn(
-                  { turn_id: turnId, events: entry.events, primary_user_message_id: entry.primary_user_message_id, primary_assistant_message_id: entry.primary_assistant_message_id },
-                  { messageById }
-                );
-                liveViewModel = liveProjection && liveProjection.viewModel ? liveProjection.viewModel : null;
+                const buildViewModel = globalThis.rendererTurnViewModel?.buildTurnViewModel
+                  || (typeof require === 'function' ? require('./renderer-turn-view-model')?.buildTurnViewModel : null);
+                if (typeof buildViewModel === 'function') {
+                  liveViewModel = buildViewModel(
+                    { turn_id: turnId, events: entry.events, primary_user_message_id: entry.primary_user_message_id, primary_assistant_message_id: entry.primary_assistant_message_id },
+                    { messageById }
+                  ) || null;
+                } else if (typeof projectTurn === 'function') {
+                  const liveProjection = projectTurn(
+                    { turn_id: turnId, events: entry.events, primary_user_message_id: entry.primary_user_message_id, primary_assistant_message_id: entry.primary_assistant_message_id },
+                    { messageById }
+                  );
+                  liveViewModel = liveProjection && liveProjection.viewModel ? liveProjection.viewModel : null;
+                }
               } catch (_liveViewModelError) {
                 liveViewModel = null;
               }

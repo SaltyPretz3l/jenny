@@ -23,6 +23,7 @@ const { dataFrames } = require('./helpers/session-scope-fixture');
 const { must } = require('./helpers/team-board-kit');
 const { createTeamProjectFixture } = require('./helpers/team-project-fixture');
 const { randomKey } = require('./helpers/team-host-fixture');
+const { withoutDiskFlush } = require('./helpers/no-disk-flush');
 
 const { seedBatches, cardId } = fixture;
 
@@ -90,7 +91,8 @@ function report(t, name, value) {
 const cleanups = [];
 let built = null;
 test.after(async () => { for (const off of cleanups.reverse()) await off(); });
-const world = () => { built ??= build(); return built; };
+// The host and the 500-card board are set up without waiting on the disk's flush; every measured call runs with the real one.
+const world = () => { built ??= withoutDiskFlush(build); return built; };
 
 async function build() {
   const clock = { now: Date.now() };

@@ -109,11 +109,12 @@ function createStreamForwarder({ backendService, sessionAccess, eventBus, now = 
       const projected = projectStreamEvent(event);
       if (!projected || !isVisible(projected.sessionId)) return;
       if (projected.type === 'delta') {
-        // A delta is never stored or replayed, and the phone shows only reply text: with no phone
-        // listening, or for the thinking channel, there is nothing to send (R5.2 review).
-        if (projected.payload.channel !== 'text' || eventBus.streamCount() === 0) return;
+        // Deltas are never stored or replayed; with no phone listening do zero work.
+        // Both text and thinking channels forward only while a phone stream is open (v1.1 polish).
+        const ch = projected.payload.channel;
+        if ((ch !== 'text' && ch !== 'thinking') || eventBus.streamCount() === 0) return;
         eventBus.publishDelta({
-          sessionId: projected.sessionId, streamId: projected.streamId, channel: projected.payload.channel, text: projected.payload.text,
+          sessionId: projected.sessionId, streamId: projected.streamId, channel: ch, text: projected.payload.text,
         });
         return;
       }

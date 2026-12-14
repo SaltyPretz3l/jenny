@@ -138,14 +138,16 @@
     }
 
     function createDismissControl(toastId) {
-      const dismiss = document.createElement('button');
-      dismiss.className = 'inv-toast__dismiss';
-      dismiss.type = 'button';
-      dismiss.dataset.toastDismiss = toastId;
-      dismiss.setAttribute('aria-label', jt('toast.dismissNotification', 'Dismiss notification'));
-      dismiss.title = jt('toast.dismissNotification', 'Dismiss notification');
-      dismiss.textContent = '×';
-      return dismiss;
+      const actionBtn = (typeof globalThis !== 'undefined' && globalThis.inventoryActionButton)
+        || (typeof require === 'function' ? require('../inventory/action-button') : null);
+      return actionBtn.createElement(document, {
+        plain: true,
+        className: 'inv-toast__dismiss',
+        dataset: { 'toast-dismiss': toastId },
+        ariaLabel: jt('toast.dismissNotification', 'Dismiss notification'),
+        title: jt('toast.dismissNotification', 'Dismiss notification'),
+        textContent: '×',
+      });
     }
 
     // Drains in CSS, paused while the stack is held, as the store's clock is.
@@ -237,11 +239,13 @@
     }
 
     function createTextAction(className, label) {
-      const button = document.createElement('button');
-      button.className = className;
-      button.type = 'button';
-      button.textContent = label;
-      return button;
+      const actionBtn = (typeof globalThis !== 'undefined' && globalThis.inventoryActionButton)
+        || (typeof require === 'function' ? require('../inventory/action-button') : null);
+      return actionBtn.createElement(document, {
+        plain: true,
+        className,
+        textContent: label,
+      });
     }
 
     function detachToastNode(toastId, node) {

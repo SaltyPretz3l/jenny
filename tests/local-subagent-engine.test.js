@@ -13,8 +13,8 @@ const assert = require('node:assert/strict');
 
 const { loadModel } = require('../services/backend/backend-model-load');
 const {
-  applyLocalSubagentEnginePatch, getLocalSubagentEngineStatus, localSubagentEngineApplies,
-  normalizeLocalSubagentEngine, syncLocalSubagentEngine,
+  applyLocalSubagentEnginePatch, getLocalSubagentEngineSettingsState, getLocalSubagentEngineStatus,
+  localSubagentEngineApplies, normalizeLocalSubagentEngine, queueLocalSubagentEngineSync, repaintHelperState, syncLocalSubagentEngine,
 } = require('../services/backend/local-subagent-engine');
 const { buildManagedSidecarConfig, buildManagedSidecarSecrets } = require('../services/backend/managed-sidecar-config');
 const { clearExactSecretsForTests, redactExactSecrets } = require('../services/backend/exact-secret-redaction');
@@ -193,8 +193,6 @@ test('a ready helper adds exactly seven keys to the sidecar config and its key a
     ['http://127.0.0.1:8033', 'ornith:9b', 'llama-server', 32768]);
   assert.equal(llamaConfig.prefill_progress, true);
   assert.equal(llamaConfig.json_schema_response_format, true);
-  llama.featureFlags.prefill_progress = false;
-  assert.equal(buildManagedSidecarConfig(llama).local_subagent_engine.prefill_progress, false);
 });
 
 test('no config key and no secret when the helper is not ready or fenced', () => {
@@ -376,4 +374,164 @@ test('the setting persists through the feature settings patch and survives a rel
 test('the flag defaults on and the env kill switch turns it off', () => {
   assert.equal(buildFeatureFlags({}, {}).local_subagent_engine, true);
   assert.equal(buildFeatureFlags({ JENNY_ENABLE_LOCAL_SUBAGENT_ENGINE: '0' }, {}).local_subagent_engine, false);
+});
+
+// ---- settings state (row 179 P5, C3) -------------------------------------------------
+
+const settingsOf = getLocalSubagentEngineSettingsState;
+
+test('the settings state carries the saved pick and one status reason per fence and manager state', () => {
+  const cases = [
+    [makeService({ flags: { local_subagent_engine: false } }), 'flag_off'],
+    [Object.assign(makeService(), { hostMode: 'server' }), 'hosted'],
+    [(() => { const s = makeService(); s.setMode('local_only'); return s; })(), 'forced_local'],
+    [makeService({ engine: 'openai-compatible' }), 'primary_local'],
+    [Object.assign(makeService(), { _teamEngineSelection: { modelId: 'team-model' } }), 'team'],
+    [makeService({ helper: { engine: '', model: '' } }), 'not_picked'],
+    [makeService({ helper: { engine: 'ninfer', model: 'no-such-artifact' } }), 'model_unavailable'],
+    [makeService({ ninferState: 'stopped' }), 'stopped'],
+    [makeService({ ninferState: 'starting' }), 'starting'],
+    [makeService({ ninferState: 'crashed' }), 'crashed'],
+    [makeService({ ninferState: 'ready' }), ''],
+  ];
+  for (const [service, reason] of cases) {
+    const state = settingsOf(service);
+    assert.equal(state.localSubagentEngineStatus.reason, reason, reason);
+    assert.equal(state.localSubagentEngineStatus.ready, reason === '', reason);
+    assert.equal(state.localSubagentEngineStatus.applies, ['stopped', 'starting', 'crashed', ''].includes(reason), reason);
+    assert.deepEqual(state.localSubagentEngine, normalizeLocalSubagentEngine(service.state.localSubagentEngine));
+  }
+  const other = makeService({ ninferState: 'ready' });
+  other.ninfer.status.artifactId = 'some-other-artifact';
+  assert.equal(settingsOf(other).localSubagentEngineStatus.reason, 'other_model');
+  assert.deepEqual(settingsOf(makeService({ ninferState: 'ready' })).localSubagentEngineStatus, {
+    applies: true, ready: true, reason: '', engine: 'ninfer', model: ARTIFACT.model_id, provider: '',
+  });
+});
+
+test('the cloud chat provider is named for each cloud engine type and empty for a local chat', () => {
+  const providerOf = (service) => settingsOf(service).localSubagentEngineStatus.provider;
+  assert.equal(providerOf(makeService({ engine: 'chatgpt' })), 'ChatGPT');
+  assert.equal(providerOf(makeService({ engine: 'codex-cli' })), 'Codex CLI');
+  assert.equal(providerOf(Object.assign(makeService({ engine: 'api-provider' }), { currentModel: CLOUD_MODEL })), 'OpenRouter');
+  assert.equal(providerOf(makeService({ engine: 'api-provider' })), '', 'no model loaded: no instance to name');
+  assert.equal(providerOf(Object.assign(makeService({ engine: 'api-provider' }), { currentModel: 'api-provider/gone/some-model' })), '');
+  for (const engine of ['openai-compatible', 'ollama']) assert.equal(providerOf(makeService({ engine })), '', engine);
+});
+
+test('a queued or running sync reads Starting only while the helper applies and is not ready', async () => {
+  const stopped = makeService();
+  const ready = makeService({ ninferState: 'ready' });
+  const local = makeService({ engine: 'openai-compatible' });
+  const release = [];
+  for (const service of [stopped, ready, local]) {
+    void queueLocalSubagentEngineSync(service, () => new Promise((resolve) => release.push(resolve)));
+  }
+  assert.equal(settingsOf(stopped).localSubagentEngineStatus.reason, 'starting');
+  assert.equal(settingsOf(ready).localSubagentEngineStatus.ready, true, 'a served pick stays ready');
+  assert.equal(settingsOf(local).localSubagentEngineStatus.reason, 'primary_local');
+  await new Promise((resolve) => setImmediate(resolve));
+  release.forEach((resolve) => resolve());
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(settingsOf(stopped).localSubagentEngineStatus.reason, 'stopped');
+});
+
+test('queued syncs run one after the other and a failing one is logged without stopping the next', async () => {
+  const service = makeService();
+  const order = [];
+  let release;
+  const first = queueLocalSubagentEngineSync(service, () => new Promise((resolve) => { order.push('first:start'); release = resolve; })
+    .then(() => order.push('first:end')));
+  const second = queueLocalSubagentEngineSync(service, async () => { order.push('second:start'); throw new Error('boom'); });
+  const third = queueLocalSubagentEngineSync(service, async () => { order.push('third:start'); });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(order, ['first:start'], 'the second waits for the first');
+  assert.equal(service._localSubagentSyncPending, 3);
+  release();
+  await Promise.all([first, second, third]);
+  assert.deepEqual(order, ['first:start', 'first:end', 'second:start', 'third:start']);
+  assert.equal(service._localSubagentSyncPending, 0);
+  const failed = service.logs.filter(({ event }) => event === 'backend.local_subagent_engine_sync_failed');
+  assert.equal(failed.length, 1);
+  assert.equal(JSON.stringify(failed).includes('boom'), false, 'the name and code only, never the message');
+});
+
+test('each engine lists its models; one the engine cannot run is listed as cannot_run', () => {
+  const service = makeService();
+  Object.assign(service.managed.perModel, {
+    'gemma4-12b': { engine: 'llama-server', modelPath: 'G:\\models\\gemma.gguf', tag: 'gemma4:12b', mtp: null },
+    'ollama-only': { engine: 'ollama', modelPath: '', tag: '', mtp: null },
+  });
+  service.ninferRuntime.artifacts.artifacts.push({ id: 'abc', model_id: 'aaa-small', display_name: 'AAA small' });
+  const { localSubagentEngineModels: models } = settingsOf(service);
+  assert.deepEqual(models.ninfer.map(({ model, label, eligible, reason }) => [model, label, eligible, reason]), [
+    ['aaa-small', 'AAA small', true, ''], [ARTIFACT.model_id, 'Qwen3.8 27B', true, ''],
+  ]);
+  assert.deepEqual(models['llama-server'].map(({ model, eligible, reason }) => [model, eligible, reason]), [
+    ['gemma4:12b', true, ''], ['ornith-9b', true, ''],
+  ], 'the tag when the entry has one, else the key; sorted by label; no Ollama entry');
+  for (const [engine, list] of Object.entries(models)) {
+    for (const entry of list) {
+      service.state.localSubagentEngine = { engine, model: entry.model };
+      assert.notEqual(getLocalSubagentEngineStatus(service).reason, 'model_unavailable', `${engine} ${entry.model} resolves`);
+    }
+  }
+  service.managed.enabled = false;
+  service.options.getNinferManager = () => null;
+  const off = settingsOf(service).localSubagentEngineModels;
+  for (const entry of [...off.ninfer, ...off['llama-server']]) {
+    assert.deepEqual([entry.eligible, entry.reason], [false, 'cannot_run'], entry.model);
+    service.state.localSubagentEngine = { engine: off.ninfer.includes(entry) ? 'ninfer' : 'llama-server', model: entry.model };
+    assert.equal(getLocalSubagentEngineStatus(service).reason, 'model_unavailable', 'cannot_run means resolveLaunch finds nothing');
+  }
+});
+
+test('the model lists are capped at 64 and empty with the flag off', () => {
+  const service = makeService();
+  for (let index = 79; index >= 0; index -= 1) { // reverse order: the cap must not keep config order
+    service.managed.perModel[`model-${index}`] = { engine: 'llama-server', modelPath: '', tag: '', mtp: null };
+    service.ninferRuntime.artifacts.artifacts.push({ id: `a${index}`, model_id: `m${index}`, display_name: `M ${index}` });
+  }
+  const { ninfer, 'llama-server': llama } = settingsOf(service).localSubagentEngineModels;
+  assert.deepEqual([ninfer.length, llama.length], [64, 64]);
+  assert.equal(ninfer[0].model, 'm0', 'sorted before the cap');
+  service.managed.perModel['model-0-copy'] = { engine: 'llama-server', modelPath: '', tag: 'model-0', mtp: null };
+  assert.equal(settingsOf(service).localSubagentEngineModels['llama-server'].filter(({ model }) => model === 'model-0').length, 1, 'one entry per model');
+  const off = settingsOf(makeService({ flags: { local_subagent_engine: false } }));
+  assert.deepEqual(off.localSubagentEngineModels, { ninfer: [], 'llama-server': [] });
+  assert.equal(off.localSubagentEngineStatus.reason, 'flag_off');
+});
+
+test('the settings state holds no key, URL, port, pid or path', () => {
+  const service = makeService({ engine: 'chatgpt', ninferState: 'ready' });
+  service.managed.perModel['ornith-9b'].runtimePath = 'G:\\engines\\llama-server.exe';
+  const text = JSON.stringify(settingsOf(service));
+  for (const secret of ['launch-key', 'http', '127.0.0.1', '8034', '8033', '4242', '4343', 'G:', '.gguf', '.exe', 'api_key', 'apiKey']) {
+    assert.equal(text.includes(secret), false, secret);
+  }
+  assert.deepEqual(Object.keys(settingsOf(service).localSubagentEngineStatus).sort(),
+    ['applies', 'engine', 'model', 'provider', 'ready', 'reason']);
+});
+
+test('a fault while reading the status gives a state, not an exception', () => {
+  const service = makeService();
+  Object.defineProperty(service, 'currentEngineType', { get() { throw new Error('unreadable'); } });
+  const state = settingsOf(service);
+  assert.deepEqual([state.localSubagentEngineStatus.applies, state.localSubagentEngineStatus.ready], [false, false]);
+  assert.equal(state.localSubagentEngineStatus.reason, 'model_unavailable');
+  assert.deepEqual(state.localSubagentEngine, NINFER_HELPER);
+  const none = settingsOf(undefined);
+  assert.deepEqual(none.localSubagentEngine, { engine: '', model: '' });
+  assert.equal(none.localSubagentEngineStatus.reason, 'flag_off');
+  assert.deepEqual(none.localSubagentEngineModels, { ninfer: [], 'llama-server': [] });
+});
+
+test('a helper state change pushes Settings once per change, not once per manager transition', () => {
+  const service = { ...makeService(), currentEngineType: 'chatgpt' };
+  let pushes = 0;
+  service.broadcastFeatureState = () => { pushes += 1; };
+  assert.equal(repaintHelperState(service, 'ninfer'), true, 'ninfer is the picked helper');
+  repaintHelperState(service, 'ninfer');
+  assert.equal(pushes, 1, 'the same status twice sends one push');
+  assert.equal(repaintHelperState(service, 'llama-server'), false);
 });

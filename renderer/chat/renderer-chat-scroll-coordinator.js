@@ -22,6 +22,9 @@
   // reports no scrollend: with no scroll event in this window the hold ends.
   var SMOOTH_NAVIGATION_IDLE_RELEASE_MS = 100;
   var SLOW_FRAME_MS = 50;
+  // An unmarked downward move landing this close to the bottom this soon after
+  // reader input is the reader arriving (scrollbar release, slow frame), 2026-12-11.
+  var BOTTOM_ARRIVAL_PX = 2, BOTTOM_ARRIVAL_INPUT_MS = 1000;
   var DIAGNOSTIC_INTERVAL_MS = 5000;
   var TELEMETRY_INTERVAL_MS = 1000;
   var UNATTRIBUTED_JUMP_PX = 120;
@@ -126,6 +129,11 @@
     var touchActive = false;
     var pendingUserIntent = false;
     var userIntentUntil = 0;
+    // A scroll event seen while intent was fresh credits a frame that runs late.
+    var scrollIntentPending = false;
+    var lastUserInputAt = -Infinity;
+    var sessionPositions = typeof scrollUtils.createSessionPositionMemory === 'function'
+      ? scrollUtils.createSessionPositionMemory({ now: function sessionNow() { return now(win); } }) : null;
     var pendingProgrammaticReason = null;
     var programmaticMarkerArmedAt = 0;
     var smoothNavigationUntil = 0;
@@ -169,10 +177,13 @@
       : null;
     var writeRateLoggedThisTurn = false;
 
-    if (win && typeof win.MutationObserver === 'function' && timelineContainer) {
+    // attach() connects; detach and dispose() disconnect. An unbound coordinator watches nothing (runFrame then scans).
+    function connectContentObserver() {
+      if (contentMutationObserver || !win || typeof win.MutationObserver !== 'function' || !timelineContainer) return;
       try {
         contentMutationObserver = new win.MutationObserver(function handleTimelineMutation() {
           contentGeneration += 1;
+          if (sessionPositions && sessionPositions.isPending()) scheduleFrame();
         });
         contentMutationObserver.observe(timelineContainer, { childList: true, subtree: true });
         hasContentMutationObserver = true;
@@ -180,6 +191,12 @@
         try { contentMutationObserver?.disconnect?.(); } catch (_disconnectError) { /* best-effort */ }
         contentMutationObserver = null;
       }
+    }
+
+    function disconnectContentObserver() {
+      try { contentMutationObserver?.disconnect?.(); } catch (_error) { /* best-effort */ }
+      contentMutationObserver = null;
+      hasContentMutationObserver = false;
     }
 
     function logRateLimited(eventName, details) {
@@ -215,31 +232,6 @@
       try { return isStreaming ? isStreaming() === true : false; } catch (_error) { return false; }
     }
 
-    function readViewportRowKinds() {
-      if (!timelineContainer?.querySelectorAll || !scrollContainer?.getBoundingClientRect) return [];
-      var viewportRect;
-      var rows;
-      try {
-        viewportRect = scrollContainer.getBoundingClientRect();
-        rows = timelineContainer.querySelectorAll('.chat-row[data-row-kind]');
-      } catch (_error) {
-        return [];
-      }
-      var kinds = [];
-      var seen = new Set();
-      for (var index = 0; index < rows.length && index < 200 && kinds.length < MAX_TELEMETRY_ROW_KINDS; index += 1) {
-        var row = rows[index];
-        var rect;
-        try { rect = row?.getBoundingClientRect?.(); } catch (_error2) { rect = null; }
-        if (!rect || rect.bottom <= viewportRect.top || rect.top >= viewportRect.bottom) continue;
-        var kind = String(row?.getAttribute?.('data-row-kind') || '').trim();
-        if (!kind || seen.has(kind)) continue;
-        seen.add(kind);
-        kinds.push(kind);
-      }
-      return kinds;
-    }
-
     function buildFrameTelemetryDetails(snapshot, context) {
       var details = context || {};
       var delta = finiteNumber(details.delta, 0);
@@ -249,7 +241,7 @@
         direction: snapshot.direction,
         followLatest: details.followLatest === true,
         reason: String(details.reason || 'marker_absent'),
-        rowKinds: readViewportRowKinds(),
+        rowKinds: scrollUtils.readViewportRowKinds?.(scrollContainer, timelineContainer, MAX_TELEMETRY_ROW_KINDS) || [],
         frameDurationMs: Math.round(finiteNumber(details.duration, 0) * 100) / 100,
         renderedInFrame: details.renderedInFrame === true,
         caseTag: details.followLatest === true ? 'following_bottom' : 'scrolling_away',
@@ -268,18 +260,10 @@
         ] || 0;
         p95DurationDirty = false;
       }
-      publishedStats.frames = stats.frames;
-      publishedStats.scrollEvents = stats.scrollEvents;
-      publishedStats.inputEvents = stats.inputEvents;
-      publishedStats.coalescedEvents = stats.coalescedEvents;
-      publishedStats.userFrames = stats.userFrames;
-      publishedStats.malformedMetrics = stats.malformedMetrics;
+      Object.assign(publishedStats, stats); // counters as they are; the three durations rounded to 0.01 ms
       publishedStats.lastFrameDurationMs = Math.round(stats.lastFrameDurationMs * 100) / 100;
       publishedStats.maxFrameDurationMs = Math.round(stats.maxFrameDurationMs * 100) / 100;
       publishedStats.p95FrameDurationMs = Math.round(stats.p95FrameDurationMs * 100) / 100;
-      publishedStats.listenerCount = stats.listenerCount;
-      publishedStats.pendingFrame = stats.pendingFrame;
-      publishedStats.disposed = stats.disposed;
       publishedStats.nearBottom = snapshot ? snapshot.nearBottom === true : false;
       publishedStats.bottomDistance = snapshot ? Math.round(snapshot.bottomDistance) : 0;
       publishedStats.direction = snapshot ? snapshot.direction : 'none';
@@ -334,11 +318,15 @@
       var clientHeight = Math.max(0, finiteNumber(rawClient, 0));
       var bottomDistance = Math.max(0, scrollHeight - (scrollTop + clientHeight));
       var direction = scrollTop > lastScrollTop ? 'down' : scrollTop < lastScrollTop ? 'up' : 'none';
-      var intentIsFresh = userIntentUntil > 0 && timestamp <= userIntentUntil;
+      var intentIsFresh = (userIntentUntil > 0 && timestamp <= userIntentUntil) || scrollIntentPending;
+      var programmaticReason = pendingProgrammaticReason
+        && timestamp - programmaticMarkerArmedAt <= PROGRAMMATIC_MARKER_TTL_MS ? pendingProgrammaticReason : null;
+      var bottomArrival = direction === 'down' && !programmaticReason && bottomDistance <= BOTTOM_ARRIVAL_PX
+        && timestamp - lastUserInputAt <= BOTTOM_ARRIVAL_INPUT_MS;
       // Input can bubble from a nested scroller without moving the timeline.
       // Only actual outer movement promotes candidate input to reader intent.
       var userInitiated = direction !== 'none' && ((pendingUserIntent && intentIsFresh)
-        || pointerActive || touchActive || intentIsFresh);
+        || pointerActive || touchActive || intentIsFresh || bottomArrival);
       return Object.freeze({
         scrollTop: scrollTop,
         scrollHeight: scrollHeight,
@@ -347,10 +335,7 @@
         nearBottom: bottomDistance <= FOLLOW_THRESHOLD,
         direction: direction,
         userInitiated: userInitiated,
-        programmaticReason: pendingProgrammaticReason
-          && timestamp - programmaticMarkerArmedAt <= PROGRAMMATIC_MARKER_TTL_MS
-          ? pendingProgrammaticReason
-          : null,
+        programmaticReason: programmaticReason,
         timestamp: timestamp,
       });
     }
@@ -401,7 +386,7 @@
     // timeline scrolled in place while a reply streamed (2026-11-11).
     function readerMovedSinceAnchor() {
       if (readerAnchorTop === null) return false;
-      var intentIsFresh = userIntentUntil > 0 && now(win) <= userIntentUntil;
+      var intentIsFresh = (userIntentUntil > 0 && now(win) <= userIntentUntil) || scrollIntentPending;
       if (!intentIsFresh && !pointerActive && !touchActive) return false;
       return Math.abs(finiteNumber(scrollContainer.scrollTop, 0) - readerAnchorTop) >= 1;
     }
@@ -463,11 +448,14 @@
 
     function restoreReaderAnchor() {
       if (disposed || !anchorRegistry || !scrollContainer || followState.get() !== false) return 'skipped';
+      if (sessionPositions && sessionPositions.isPending()) return applySessionRestore() ? 'session_pending' : 'session_restore';
       if (isSmoothNavigationInFlight()) { deferredAnchorRestore = true; return 'navigating'; }
       if (readerMovedSinceAnchor()) {
         captureReaderAnchor();
         return 'reader_moved';
       }
+      // A reader already at the bottom stays there: a stale anchor would yank them up (2026-12-11).
+      if (readerAnchorTop !== null && readSnapshot(now(win)).nearBottom) { clearReaderAnchor(); return 'near_bottom'; }
       var topBefore = scrollContainer.scrollTop;
       var outcome = anchorRegistry.restore('reader', scrollContainer, timelineContainer || scrollContainer);
       if (readerAnchorTop !== null) {
@@ -482,6 +470,39 @@
       return outcome;
     }
 
+    // Per-chat reading position (2026-12-11): a chat left mid-history reopens there.
+    function rememberSessionPosition(sessionId) {
+      return !disposed && Boolean(sessionPositions) && sessionPositions.remember(sessionId, scrollContainer, timelineContainer || scrollContainer, {
+        messages: state.messagesBySession?.get?.(String(sessionId || '').trim()),
+        detached: followState.get() === false && !readSnapshot(now(win)).nearBottom });
+    }
+    // True when a remembered position will be restored: the caller leaves follow off.
+    function armSessionRestore(sessionId) {
+      if (disposed || !sessionPositions) return false;
+      clearReaderAnchor();
+      if (!sessionPositions.arm(sessionId)) return false;
+      if (win && typeof win.setTimeout === 'function') win.setTimeout(scheduleFrame, 4100);
+      return scheduleFrame() || true;
+    }
+    // True while the remembered entry has not rendered yet; a miss lands on the latest.
+    function applySessionRestore() {
+      if (disposed || !sessionPositions || !sessionPositions.isPending()) return false;
+      var outcome = sessionPositions.apply(scrollContainer, timelineContainer || scrollContainer, function (top, found) {
+        clearReaderAnchor();
+        followState.set?.(!found);
+        armProgrammaticMarker(found ? 'session_restore' : 'session_restore_miss');
+        scrollContainer.scrollTop = top;
+      });
+      if (outcome === 'waiting' && !hasContentMutationObserver) scheduleFrame();
+      return outcome === 'waiting';
+    }
+    // A deliberate expand/collapse (compaction details): re-read the anchor where the reader now is.
+    function noteIntentionalLayoutChange() {
+      if (disposed || readerAnchorShape === null) return;
+      captureReaderAnchor();
+      scheduleFrame();
+    }
+
     function runFrame(timestamp) {
       if (disposed) return null;
       if (!hasContentMutationObserver) contentGeneration += 1;
@@ -490,7 +511,8 @@
       // Content mutations (the terminal render, the next user row) run frames
       // even while the viewport sits still: re-open the per-turn WARN latch.
       if (!readStreamingState()) writeRateLoggedThisTurn = false;
-      restoreAnchorAfterReflow();
+      var sessionRestoreWaiting = applySessionRestore();
+      if (!sessionRestoreWaiting) restoreAnchorAfterReflow();
       var startedAt = now(win);
       var followLatestAtFrameStart = followState.get() !== false;
       var frameContentGeneration = contentGeneration;
@@ -579,8 +601,9 @@
       }
 
       if (snapshot.nearBottom) clearReaderAnchor();
-      else captureReaderAnchor(snapshot);
+      else if (!sessionRestoreWaiting) captureReaderAnchor(snapshot);
       pendingUserIntent = false;
+      scrollIntentPending = false;
       var duration = Math.max(0, now(win) - startedAt);
       lastFrameContentGeneration = frameContentGeneration;
       stats.lastFrameDurationMs = duration;
@@ -635,8 +658,10 @@
       if (event && event.ctrlKey && source === 'wheel') return;
       // The reader took over: their input cancels the animation anyway.
       clearSmoothNavigation();
+      sessionPositions?.cancel();
       pendingUserIntent = true;
-      userIntentUntil = now(win) + USER_INTENT_WINDOW_MS;
+      lastUserInputAt = now(win);
+      userIntentUntil = lastUserInputAt + USER_INTENT_WINDOW_MS;
       stats.inputEvents += 1;
       scheduleFrame();
     }
@@ -646,7 +671,9 @@
       stats.scrollEvents += 1;
       noteWriteRateWindow(writeRateMeter?.noteScrollEvent(now(win)));
       if (smoothNavigationUntil) smoothNavigationScrolls += 1;
-      var nativeSnapshot = readSnapshot(now(win));
+      var eventAt = now(win);
+      if (pointerActive || touchActive || (userIntentUntil > 0 && eventAt <= userIntentUntil)) scrollIntentPending = true;
+      var nativeSnapshot = readSnapshot(eventAt);
       if (nativeSnapshot.userInitiated) {
         try { viewportController?.noteScrollInputIntent?.(nativeSnapshot.direction); } catch (_error) {
           logRateLimited('chat.scroll_consumer_failed', { consumer: 'viewport_intent' });
@@ -738,6 +765,7 @@
     function attach(config) {
       if (disposed || attached || !scrollContainer) return function noopDetach() {};
       attached = true;
+      connectContentObserver();
       var settings = config || {};
       var registerListener = settings.registerListener;
       var listenerOptions = settings.listenerOptions;
@@ -767,6 +795,7 @@
         // Event-utils owns signal-backed listener teardown. Direct listeners
         // are removed here so an isolated coordinator can be rebound safely.
         detachAttachedListeners();
+        disconnectContentObserver();
       };
     }
 
@@ -774,8 +803,10 @@
       if (disposed) return;
       var settings = options || {};
       armProgrammaticMarker(settings.reason);
+      sessionPositions?.cancel();
       pendingUserIntent = false;
       userIntentUntil = 0;
+      scrollIntentPending = false;
       if (settings.smooth === true && settings.followLatest !== true) armSmoothNavigation();
       else clearSmoothNavigation();
       if (settings.followLatest === true) clearReaderAnchor();
@@ -795,6 +826,8 @@
       touchActive = false;
       pendingUserIntent = false;
       userIntentUntil = 0;
+      scrollIntentPending = false;
+      sessionPositions?.cancel();
       pendingProgrammaticReason = null;
       programmaticMarkerArmedAt = 0;
       clearSmoothNavigation();
@@ -805,8 +838,7 @@
       if (frameHandle) cancelFrame(frameHandle);
       frameHandle = 0;
       detachAttachedListeners();
-      try { contentMutationObserver?.disconnect?.(); } catch (_error) { /* best-effort */ }
-      contentMutationObserver = null;
+      disconnectContentObserver();
       anchorRegistry?.dispose?.();
       viewportController = null;
       unreadController = null;
@@ -830,7 +862,10 @@
       isStreaming: readStreamingState,
       markUserIntent: markUserIntent,
       noteExplicitNavigation: noteExplicitNavigation,
+      noteIntentionalLayoutChange: noteIntentionalLayoutChange,
       noteProgrammaticWrite: noteProgrammaticWrite,
+      rememberSessionPosition: rememberSessionPosition,
+      armSessionRestore: armSessionRestore,
       readSnapshot: function readPublicSnapshot() {
         return disposed ? DISPOSED_SNAPSHOT : readSnapshot(now(win));
       },

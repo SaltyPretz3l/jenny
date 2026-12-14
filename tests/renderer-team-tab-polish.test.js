@@ -10,13 +10,9 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { ME, TEAM, OTHER, CHAT_MEMBERS, message, msgId, openChat, type, flush, key, menu, memberTeam, snapshot, chatChannel, overview, searchField, searchMatch } = require('./helpers/team-settings-harness');
+const { ME, TEAM, OTHER, CHAT_MEMBERS, message, msgId, openChat, type, flush, elapse, SEARCH_WAIT_MS, key, menu, memberTeam, snapshot, chatChannel, overview, searchField, searchMatch } = require('./helpers/team-settings-harness');
 const { listAnswer, openProjects } = require('./helpers/team-project-renderer-host');
-
-const css = (name) => fs.readFileSync(path.join(__dirname, '..', 'styles', name), 'utf8');
-// The selector lists of every rule in a stylesheet whose declarations set `prop`.
-const selectorsSetting = (text, prop) => [...text.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)]
-  .filter((m) => new RegExp('(^|;)\\s*' + prop + '\\s*:').test(m[2])).map((m) => m[1].trim());
+const { assertDeclares, loadCascade } = require('./helpers/css-cascade');
 
 test('a fenced code block in a message is one block: header and code joined, under the markdown code-block styles', async (t) => {
   const { h } = await openChat({ messages: [message(1, { text: '<@channel>\n```\ntesting this\n```', mentions: ['channel'] })] });
@@ -31,7 +27,9 @@ test('a fenced code block in a message is one block: header and code joined, und
 });
 
 test('the team inline-code chip never paints code inside a block (no chip behind the code, no stray bar after it)', () => {
-  const chips = selectorsSetting(css('team-chat.css'), 'background').filter((s) => /\.team-msg__text code/.test(s));
+  // The selector lists of every rule that sets `background` on the message text's code.
+  const chips = loadCascade().rulesMatching((rule) => /\.team-msg__text code/.test(rule.selector) && rule.declarations.some(([prop]) => prop === 'background'))
+    .map((rule) => rule.selector);
   assert.ok(chips.length > 0, 'the inline-code chip rule is found');
   for (const selector of chips) assert.match(selector, /code:not\(pre code\)/, selector);
 });
@@ -52,7 +50,6 @@ test('Send is greyed with its reason while the box is empty, and live once there
 });
 
 // The one muted empty-list line of the left column (Projects and Direct messages share it, team-tab.css).
-const EMPTY_RULE = /\.team-col-empty\s*\{[^}]*color:\s*var\(--text-muted\)[^}]*font-size:\s*var\(--font-size-footnote\)/;
 
 test('the empty Projects line uses the column\'s muted hint style', async (t) => {
   const { h } = await openProjects({ list: listAnswer({ projects: [] }) });
@@ -61,7 +58,7 @@ test('the empty Projects line uses the column\'s muted hint style', async (t) =>
   const empty = /<p class="([^"]*)">No shared projects yet\.<\/p>/.exec(html);
   assert.ok(empty, html);
   assert.deepEqual(empty[1].split(' '), ['team-col-empty'], 'not the Settings body note, which reads at body size and colour');
-  assert.match(css('team-tab.css'), EMPTY_RULE);
+  assertDeclares(loadCascade(), '.team-col-empty', { color: 'var(--text-muted)', 'font-size': 'var(--font-size-footnote)' });
 });
 
 test('no direct messages: one muted line under the label and its New message plus, as Projects has', async (t) => {
@@ -85,13 +82,12 @@ test('the channel header\'s search button says it searches every channel', async
 });
 
 test('a team message\'s text stops at the desktop chat\'s measure; blocks scroll inside it, the row does not', () => {
-  const rules = [...css('team-chat.css').replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)];
-  const text = rules.find((m) => m[1].trim() === '.team-msg__text');
-  assert.ok(text, 'the message text rule');
-  assert.match(text[2], /max-width:\s*var\(--chat-measure-cap\)/, 'the chat column\'s own cap (foundation.css), following the Chat width setting');
-  const body = rules.find((m) => m[1].trim() === '.team-msg__body');
-  assert.match(body[2], /min-width:\s*0/, 'the body may shrink, so a long code line scrolls in its block');
-  assert.match(css('markdown.css'), /:is\(\.chat-bubble-markdown, \.tool-result-body\) pre \{[^}]*overflow-x:\s*auto/);
+  const rules = loadCascade();
+  // the chat column's own cap (foundation.css), following the Chat width setting
+  assertDeclares(rules, '.team-msg__text', { 'max-inline-size': 'var(--chat-measure-cap)' });
+  // the body may shrink, so a long code line scrolls in its block
+  assertDeclares(rules, '.team-msg__body', { 'min-width': '0' });
+  assertDeclares(rules, ':is(.chat-bubble-markdown, .tool-result-body) pre', { 'overflow-x': 'auto' });
 });
 
 // ------------------------------------------------------------------ right-click message menu (owner, 2026-11-13)
@@ -182,12 +178,16 @@ test('the menu closes when its message leaves the timeline', async (t) => {
   assert.equal(menu(h), null);
 });
 
-test('the hover toolbar ends where the capped text column ends, not at the far edge of a wide window', () => {
-  const text = css('team-chat.css').replace(/\/\*[\s\S]*?\*\//g, '');
-  const acts = [...text.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find((m) => m[1].trim() === '.team-acts');
-  // Row padding 18px + avatar 30px + gap 12px = 60px before the text, which stops at --chat-measure-cap.
-  assert.match(acts[2], /inset-inline-end:\s*max\(18px,\s*calc\(100% - 60px - var\(--chat-measure-cap\)\)\)/);
-  assert.match(text, /:root\[data-team-density="compact"\] \.team-acts \{\s*inset-inline-end:\s*18px;?\s*\}/, 'compact text is inline and not capped');
+test('a conversation title keeps its width up to half the head, so a long project link gives way first (gate 2026-12-12)', () => {
+  assertDeclares(loadCascade(), '.team-conv .team-head__name', { flex: '0 0 auto', 'max-inline-size': 'min(46ch, 50%)' });
+});
+
+test('the hover toolbar anchors cleanly inside the capped message row (row 240 D1 A)', () => {
+  const rules = loadCascade();
+  // Row 240: .team-msg itself is capped to --team-col-max, so .team-acts anchors at inset-inline-end: 18px.
+  assertDeclares(rules, '.team-acts', { 'inset-inline-end': '18px' });
+  // compact text is inline and not capped
+  assertDeclares(rules, ':root[data-team-density="compact"] .team-acts', { 'inset-inline-end': '18px' });
 });
 
 // ------------------------------------------------------------------ one frame per team (row 201: OD-10, C10.2, C9.3)
@@ -195,14 +195,13 @@ test('the hover toolbar ends where the capped text column ends, not at the far e
 const DESIGN = 'chan_c_aaaaaaaaaaaaaaaa';
 const designRow = () => chatChannel({ channel_id: DESIGN, kind: 'channel', name: 'design', topic: '', created_by: ME, archived: false, archived_by: null, changes: [], rev: 2 });
 const withDesign = (answers = {}) => ({ answers: { chatOverview: overview({ channels: [chatChannel(), designRow()] }), ...answers } });
-const searchWait = () => new Promise((resolve) => { setTimeout(resolve, 330); }).then(flush); // the search's own 300 ms
+const searchFor = (h, text) => elapse(SEARCH_WAIT_MS, () => type(h, text, searchField(h))); // the search's own 300 ms, on the mock clock
 
 test('C10.2: a search hit in another channel shows that channel and keeps the query, the results and the column', async (t) => {
   const { h } = await openChat(withDesign({ chatSearch: { ok: true, matches: [searchMatch(5, { channel_id: DESIGN })], next_cursor: null } }));
   t.after(h.restore);
   const nav = h.view.q('nav.team-panel');
-  type(h, 'hello', searchField(h));
-  await searchWait();
+  await searchFor(h, 'hello');
   assert.equal(h.view.qa('.team-result').length, 1);
   h.view.q('.team-result').click();
   await flush();
@@ -251,8 +250,7 @@ test('OD-8 (row 201): a search hit in a project channel shows that channel, name
   const { P1 } = require('./helpers/team-project-renderer-host');
   const { h } = await openProjects({ answers: { chatSearch: { ok: true, matches: [searchMatch(5, { channel_id: 'chan_' + P1 })], next_cursor: null } } });
   t.after(h.restore);
-  type(h, 'hello', searchField(h));
-  await searchWait();
+  await searchFor(h, 'hello');
   h.view.q('.team-result').click();
   await flush();
   assert.equal(h.view.q('.team-head__name').textContent, '#jenny-site', 'the project channel is shown by its project\'s name');
@@ -295,4 +293,21 @@ test('C14: a push for a team that is not shown repaints nothing', async (t) => {
   push(TEAM, { type: 'channels', partial: true, channels: [chatChannel({ unread: 5 })] });
   push(TEAM, { type: 'members', members: CHAT_MEMBERS });
   assert.equal(paints, 0, 'nothing repaints for the team that is not shown');
+});
+
+test('every Team stylesheet the tab loads exists and is readable: under 600 lines, no line over 200 characters in the unpacked sheets', () => {
+  const { VIEW_STYLES } = require('../renderer/team/renderer-team-tab-gate');
+  assert.equal(new Set(VIEW_STYLES).size, VIEW_STYLES.length, 'no sheet is listed twice');
+  for (const href of VIEW_STYLES) {
+    const file = path.join(__dirname, '..', href);
+    assert.ok(fs.existsSync(file), href + ' exists');
+    const lines = fs.readFileSync(file, 'utf8').split('\n');
+    if (lines[lines.length - 1] === '') lines.pop();
+    assert.ok(lines.length < 600, href + ' has ' + lines.length + ' lines');
+    // team-tab.css and team-settings.css were never packed; the two unpacked families must stay that way.
+    if (/team-(chat|projects)-/.test(href)) {
+      const wide = lines.map((line, i) => [i + 1, line.length]).filter(([, n]) => n > 200);
+      assert.deepEqual(wide, [], href + ': lines over 200 characters (line, length)');
+    }
+  }
 });

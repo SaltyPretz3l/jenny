@@ -112,7 +112,7 @@
 
   function resolveDeps(overrides) {
     const given = overrides || {};
-    const stringUtils = globalThis.stringUtils || requireOptional('../shared/string-utils') || {};
+    const stringUtils = globalThis.stringUtils || requireOptional('../../shared/string-utils') || {};
     const pick = (key) => (typeof given[key] === 'function' ? given[key] : configured[key]);
     return {
       escapeHtml: typeof given.escapeHtml === 'function' ? given.escapeHtml : stringUtils.escapeHtml,

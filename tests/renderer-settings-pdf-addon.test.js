@@ -9,7 +9,7 @@ const assert = require('node:assert/strict');
 const { JSDOM } = require('jsdom');
 
 const { createPdfAddonController } = require('../renderer/shell/renderer-settings-pdf-addon.js');
-const { escapeHtml } = require('../renderer/shared/string-utils');
+const { escapeHtml } = require('../shared/string-utils');
 const toolCallUtils = require('../renderer/chat/tool-call-utils');
 const { createTurnRowToolRenderUtils } = require('../renderer/chat/renderer-turn-row-tool-render-utils');
 const { createShellRuntimeController } = require('../renderer/shell/renderer-shell-runtime-utils.js');

@@ -206,7 +206,7 @@
    data-own-header while that view's panel is on screen); its header reserves --chat-drawer-controls-inline-size. */
 .chat-right-drawer[data-own-header="true"] > .chat-right-drawer-header {
   position: absolute;
-  z-index: 1;
+  z-index: 3;
   inset-block-start: 0;
   inset-inline-end: 0;
   flex: none;
@@ -247,6 +247,11 @@
 .chat-right-drawer[data-own-header="true"] .artifact-review-panel[data-artifact-review-mode="live"] .artifact-panel-header-primary {
   display: flex;
   flex: 0 1 auto;
+}
+
+/* The row sizes to its title here, so the side panel's glyph allowance (a share of the row) would halve the title. */
+.chat-right-drawer[data-own-header="true"] .artifact-review-panel[data-artifact-review-mode="live"] .artifact-panel-title {
+  max-width: none;
 }
 
 .chat-right-drawer .artifact-review-panel .lv-bar {

@@ -189,7 +189,7 @@
 
   // The parts of a heading's or a run line's summary that are its words. Its state, its clock and
   // whether it is drawn are not held.
-  const RUN_WORD_FIELDS = ['sentence', 'lines', 'failedCount', 'notRun', 'notRunCount'];
+  const RUN_WORD_FIELDS = ['sentence', 'lines', 'failedCount', 'notRun', 'notRunCount', 'thoughtCount'];
 
   /**
    * A heading's or a run line's summary with the words the clock allows now.

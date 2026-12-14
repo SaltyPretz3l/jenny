@@ -1,4 +1,3 @@
-# ruff: noqa: PLR0913
 """vLLM inference engine using the OpenAI-compatible HTTP API."""
 
 from __future__ import annotations
@@ -11,6 +10,7 @@ from sidecar.ai.engines.local_server_props import (
     ThinkingControl,
     context_length_from_props,
     modality_from_props,
+    parallel_tool_calls_from_props,
     probe_server_modalities,
     props_base_url,
     thinking_control_from_props,
@@ -26,59 +26,15 @@ from sidecar.ai.engines.provider_http import ProviderHttpService, is_idle_local_
 from sidecar.ai.engines.vllm_engine_generation import _VLLMGenerationMixin
 from sidecar.ai.engines.vllm_engine_telemetry import _VLLMTelemetryMixin
 from sidecar.runtime.local_engine.reasoning import (
-    create_request_reasoning_parser as _create_shared_reasoning_parser,
-)
-from sidecar.runtime.local_engine.reasoning import (
-    extract_request_reasoning as _extract_shared_reasoning,
-)
-from sidecar.runtime.local_engine.reasoning import (
-    log_reasoning_parser_fallback as _log_shared_reasoning_parser_fallback,
-)
-from sidecar.runtime.local_engine.reasoning import (
     reasoning_output_enabled as _shared_reasoning_output_enabled,
-)
-from sidecar.runtime.local_engine.request_context import (
-    clear_request_context as _clear_shared_request_context,
-)
-from sidecar.runtime.local_engine.request_context import (
-    current_app_profile_behavior as _shared_current_app_profile_behavior,
-)
-from sidecar.runtime.local_engine.request_context import (
-    current_request_context as _shared_current_request_context,
-)
-from sidecar.runtime.local_engine.request_context import (
-    effective_min_p as _shared_effective_min_p,
-)
-from sidecar.runtime.local_engine.request_context import (
-    effective_presence_penalty as _shared_effective_presence_penalty,
-)
-from sidecar.runtime.local_engine.request_context import (
-    effective_repeat_penalty as _shared_effective_repeat_penalty,
-)
-from sidecar.runtime.local_engine.request_context import (
-    effective_sampler as _shared_effective_sampler,
-)
-from sidecar.runtime.local_engine.request_context import (
-    effective_temperature as _shared_effective_temperature,
-)
-from sidecar.runtime.local_engine.request_context import (
-    effective_top_k as _shared_effective_top_k,
-)
-from sidecar.runtime.local_engine.request_context import (
-    effective_top_p as _shared_effective_top_p,
-)
-from sidecar.runtime.local_engine.request_context import (
-    install_request_context as _install_shared_request_context,
 )
 from sidecar.runtime.provider_capability_profile import (
     record_capability_probe_failure,
     record_capability_probe_success,
 )
 from sidecar.runtime.vllm_engine_support import (
-    DelimitedReasoningParser,
     EngineConnectionError,
     ModelNotLoadedError,
-    ReasoningExtraction,
     strip_known_reasoning_blocks,
     strip_known_reasoning_markers,
 )
@@ -145,11 +101,17 @@ class VLLMEngine(_VLLMGenerationMixin, _VLLMTelemetryMixin, BaseEngine):
         *,
         host: str | None = None,
         headers: dict[str, str] | None = None,
+        base_url_verbatim: bool = False,
+        provider_label: str | None = None,
     ) -> None:
-        self._base_url = _resolve_base_url(host, default=self._DEFAULT_BASE_URL)
+        self._base_url = (
+            str(host or "").strip().rstrip("/") or self._DEFAULT_BASE_URL
+            if base_url_verbatim
+            else _resolve_base_url(host, default=self._DEFAULT_BASE_URL)
+        )
         self._headers = dict(headers or {})
         self._service = ProviderHttpService(
-            provider=self._PROVIDER_LABEL,
+            provider=provider_label or self._PROVIDER_LABEL,
             base_url=self._base_url,
             headers=self._headers,
             timeout_seconds=_REQUEST_TIMEOUT_SECONDS,
@@ -159,6 +121,7 @@ class VLLMEngine(_VLLMGenerationMixin, _VLLMTelemetryMixin, BaseEngine):
         self._context_length: int | None = None
         self._served_context_length: int | None = None
         self._served_thinking_control: ThinkingControl | None = None
+        self._served_parallel_tool_calls: bool | None = None
         self._served_props_ok = False
         self._thinking = False
         self._vision = False
@@ -194,39 +157,8 @@ class VLLMEngine(_VLLMGenerationMixin, _VLLMTelemetryMixin, BaseEngine):
         """Thinking support for the current request (a subclass may detect it per request)."""
         return self._thinking
 
-    def set_turn_diagnostics_store(self, store: Any | None) -> None:
-        self._turn_diagnostics_store = store
-
-    def set_provider_capability_profile_store(self, store: Any | None) -> None:
-        self._provider_capability_profile_store = store
-
-    def begin_request_context(
-        self,
-        *,
-        request_id: str,
-        trace_id: str | None = None,
-        diagnostics_store: Any | None = None,
-        debug_options: dict[str, Any] | None = None,
-        mode: str | None = None,
-        agent_id: str | None = None,
-        agent_depth: int = 0,
-        app_profile_behavior: dict[str, Any] | None = None,
-    ) -> None:
-        _install_shared_request_context(
-            self,
-            request_id=request_id,
-            trace_id=trace_id,
-            diagnostics_store=diagnostics_store,
-            debug_options=debug_options,
-            mode=mode,
-            agent_id=agent_id,
-            agent_depth=agent_depth,
-            app_profile_behavior=app_profile_behavior,
-            tracked_flags=("first_chunk_logged", "reasoning_parser_logged"),
-        )
-
-    def clear_request_context(self, *, request_id: str | None = None) -> None:
-        _clear_shared_request_context(self, request_id=request_id)
+    def _reasoning_logger(self) -> logging.Logger:
+        return logger
 
     # -- model lifecycle ---------------------------------------------------
 
@@ -257,6 +189,7 @@ class VLLMEngine(_VLLMGenerationMixin, _VLLMTelemetryMixin, BaseEngine):
             self._served_props_ok = props is not None
             self._served_context_length = context_length_from_props(props)
             self._served_thinking_control = thinking_control_from_props(props)
+            self._served_parallel_tool_calls = parallel_tool_calls_from_props(props)
             served_thinking = bool(
                 self._served_thinking_control and self._served_thinking_control.offers_levels
             )
@@ -350,6 +283,7 @@ class VLLMEngine(_VLLMGenerationMixin, _VLLMTelemetryMixin, BaseEngine):
         self._context_length = None
         self._served_context_length = None
         self._served_thinking_control = None
+        self._served_parallel_tool_calls = None
         self._served_props_ok = False
         self._thinking = False
         self._vision = False
@@ -369,89 +303,10 @@ class VLLMEngine(_VLLMGenerationMixin, _VLLMTelemetryMixin, BaseEngine):
     get_inference_budget_context_length = get_model_context_length
     # -- internal helpers --------------------------------------------------
 
-    def _current_request_context(self) -> dict[str, Any] | None:
-        return _shared_current_request_context(self)
-
-    def _current_app_profile_behavior(self) -> dict[str, Any]:
-        return _shared_current_app_profile_behavior(self)
-
-    def _request_id(self) -> str:
-        context = self._current_request_context()
-        if not isinstance(context, dict):
-            return ""
-        return str(context.get("request_id") or "").strip()
-
     def _reasoning_output_enabled(self) -> bool:
         return _shared_reasoning_output_enabled(
             native_thinking=self._native_thinking(),
             app_profile_behavior=self._current_app_profile_behavior(),
-        )
-
-    def _effective_temperature(self, requested_temperature: float) -> float:
-        return _shared_effective_temperature(self, requested_temperature)
-
-    def _effective_top_k(self) -> int | None:
-        return _shared_effective_top_k(self)
-
-    def _effective_top_p(self) -> float | None:
-        return _shared_effective_top_p(self)
-
-    def _effective_min_p(self) -> float | None:
-        return _shared_effective_min_p(self)
-
-    def _effective_presence_penalty(self) -> float | None:
-        return _shared_effective_presence_penalty(self)
-
-    def _effective_repeat_penalty(self) -> float | None:
-        return _shared_effective_repeat_penalty(self)
-
-    def _effective_sampler(
-        self,
-        requested_temperature: float,
-        *,
-        thinking: bool,
-    ) -> dict[str, float | int | None]:
-        return _shared_effective_sampler(
-            self,
-            requested_temperature,
-            thinking=thinking,
-        )
-
-    def _create_request_reasoning_parser(self) -> DelimitedReasoningParser | None:
-        return _create_shared_reasoning_parser(self._current_app_profile_behavior())
-
-    def _extract_request_reasoning(
-        self,
-        text: str,
-        *,
-        parser_mode: str,
-    ) -> ReasoningExtraction | None:
-        return _extract_shared_reasoning(
-            text,
-            app_profile_behavior=self._current_app_profile_behavior(),
-            parser_mode=parser_mode,
-            logger=logger,
-            context=self._current_request_context(),
-            engine_type=self._ENGINE_TYPE,
-            model_name=self.model_name,
-        )
-
-    def _log_reasoning_parser_fallback(
-        self,
-        *,
-        parser_mode: str,
-        reasoning_chars: int,
-        visible_chars: int,
-    ) -> None:
-        _log_shared_reasoning_parser_fallback(
-            logger=logger,
-            context=self._current_request_context(),
-            engine_type=self._ENGINE_TYPE,
-            model_name=self.model_name,
-            app_profile_behavior=self._current_app_profile_behavior(),
-            parser_mode=parser_mode,
-            reasoning_chars=reasoning_chars,
-            visible_chars=visible_chars,
         )
 
     @staticmethod

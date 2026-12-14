@@ -11,7 +11,7 @@ const path = require('node:path');
 const { randomUUID, createHash } = require('node:crypto');
 const { mapWithConcurrency } = require('../bounded-concurrency');
 const { sandboxError, digest } = require('./sandbox-errors');
-const { removeSnapshot, inside } = require('./desktop-workspace-snapshot');
+const { removeSnapshot, inside, sandboxOmitSensitive, isOmittedEntry, omittedSummary } = require('./desktop-workspace-snapshot');
 const { removeFile } = require('../fs-remove-no-follow');
 const { PROTECTED_NAMES, foldName, isSyncExcluded, discoverProtectionPolicy, gitDirFromGitfile,
   protectionPolicy } = require('./sandbox-protected-paths');
@@ -43,7 +43,7 @@ function checkSignal(signal) {
 
 // Phase 1: lstat-only walk. Returns path -> {dir:true} | {size, mtimeNs, ino}, plus skipped links and
 // special files and any gitfiles met (their in-root gitdirs join the policy).
-async function scanFolder({ root, policy, limits, signal }) {
+async function scanFolder({ root, policy, limits, signal, omitSensitive = false }) {
   const entries = new Map();
   const skipped = [];
   const gitfiles = [];
@@ -65,6 +65,8 @@ async function scanFolder({ root, policy, limits, signal }) {
       catch { skipped.push({ path: relative, reason: 'unreadable' }); continue; }
       if (foldName(name) === '.git' && info.isFile() && !info.isSymbolicLink() && info.size <= GITFILE_LIMIT) gitfiles.push(relative);
       if (isSyncExcluded(relative, policy)) continue;
+      // Not an entry, so a mirror that already holds one has it deleted by the next delta.
+      if (omitSensitive && isOmittedEntry(info.isDirectory(), name, relative)) { skipped.push({ path: relative, reason: 'sensitive' }); continue; }
       if (info.isSymbolicLink()) { skipped.push({ path: relative, reason: 'link' }); continue; }
       if (info.isDirectory()) {
         // A mount point or other directory reparse point resolves somewhere else: never entered.
@@ -84,8 +86,8 @@ async function scanFolder({ root, policy, limits, signal }) {
   return { entries, skipped, gitfiles, bytes };
 }
 
-async function scanWithPolicy({ root, policy, limits, signal }) {
-  const scan = await scanFolder({ root, policy, limits, signal });
+async function scanWithPolicy({ root, policy, limits, signal, omitSensitive }) {
+  const scan = await scanFolder({ root, policy, limits, signal, omitSensitive });
   const gitDirs = new Set(policy.gitDirs);
   for (const gitfile of scan.gitfiles) {
     let text = '';
@@ -210,7 +212,7 @@ function protectedForWorker(policy) {
 
 // indexFile, or indexDirectory holding one `<mirrorId>.json` per folder.
 async function stageMirrorSync({ root, stagingRoot, indexFile = null, indexDirectory = null, forbiddenRoots = [], signal,
-  limits = SYNCED_LIMITS, id: requestedId = null }) {
+  limits = SYNCED_LIMITS, id: requestedId = null, omitSensitive = sandboxOmitSensitive() }) {
   root = path.resolve(root);
   checkSignal(signal);
   const rootInfo = await assertRealDirectory(root);
@@ -230,7 +232,7 @@ async function stageMirrorSync({ root, stagingRoot, indexFile = null, indexDirec
   try {
     const previous = await readMirrorIndex(indexFile, { root, rootIdentity });
     const discovered = await discoverProtectionPolicy(root);
-    const scan = await scanWithPolicy({ root, policy: discovered, limits, signal });
+    const scan = await scanWithPolicy({ root, policy: discovered, limits, signal, omitSensitive });
     const trees = [...previous.trees];
     const toStage = [];
     const directories = [];
@@ -268,7 +270,8 @@ async function stageMirrorSync({ root, stagingRoot, indexFile = null, indexDirec
     await fs.chmod(directory, 0o555);
     return { id, directory, root, rootIdentity, mirrorId, indexFile, digest: stateDigest(scan.entries),
       syncDigest: digest(syncText), policy: scan.policy, index: scan.entries, delta: sync, limits,
-      entries: scan.entries.size, bytes: scan.bytes, stagedBytes, skipped: scan.skipped };
+      entries: scan.entries.size, bytes: scan.bytes, stagedBytes, skipped: scan.skipped, omitSensitive,
+      ...(omitSensitive ? omittedSummary(scan.skipped.filter((item) => item.reason === 'sensitive').map((item) => item.path)) : {}) };
   } catch (error) {
     await removeSnapshot({ directory, stagingRoot });
     throw error;
@@ -280,7 +283,8 @@ async function verifyMirrorSync(stage) {
   const current = await assertRealDirectory(stage.root);
   if (digest([stage.root, current.dev, current.ino]) !== stage.rootIdentity) throw sandboxError('snapshot_changed');
   let scan;
-  try { scan = await scanFolder({ root: stage.root, policy: stage.policy, limits: stage.limits || SYNCED_LIMITS }); }
+  try { scan = await scanFolder({ root: stage.root, policy: stage.policy, limits: stage.limits || SYNCED_LIMITS,
+    omitSensitive: stage.omitSensitive === true }); }
   catch (error) { throw error.reason === 'snapshot_limit' ? error : sandboxError('snapshot_changed'); }
   if (scan.entries.size !== stage.index.size) throw sandboxError('snapshot_changed');
   for (const [relative, entry] of scan.entries) {

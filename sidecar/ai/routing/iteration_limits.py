@@ -27,6 +27,28 @@ from sidecar.runtime.turn_state import TERMINAL_SUBCODE_TIMEOUT_TOOL, TURN_STATE
 
 AGENT_SURFACE_MAIN = "main"
 AGENT_SURFACE_SUB_AGENT = "sub_agent"
+AGENT_SURFACE_AUTOMATION = "automation"
+
+
+def is_sub_agent_surface(request_context: object | None) -> bool:
+    """True for delegated sub-agent turns; False for main chat and automation.
+
+    Automation runs (``agent_surface == "automation"``) keep the main-chat
+    prompt (Diagrams, Mockups, Personality) because their output reaches the
+    owner like a chat reply.
+    """
+    if request_context is None:
+        return False
+    surface = str(
+        getattr(request_context, "agent_surface", AGENT_SURFACE_MAIN) or AGENT_SURFACE_MAIN
+    ).strip().lower()
+    if surface == AGENT_SURFACE_SUB_AGENT:
+        return True
+    try:
+        depth = int(getattr(request_context, "agent_depth", 0) or 0)
+    except (TypeError, ValueError):
+        depth = 0
+    return depth > 0
 SUB_AGENT_REPORT_MODE_PLAIN_TEXT = _subagent_finalization.SUB_AGENT_REPORT_MODE_PLAIN_TEXT
 SUB_AGENT_REPORT_MODE_STRUCTURED = _subagent_finalization.SUB_AGENT_REPORT_MODE_STRUCTURED
 parse_sub_agent_report_object = _subagent_finalization.parse_structured_report

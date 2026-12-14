@@ -91,12 +91,7 @@ function emptyPayload() {
   };
 }
 
-function deferred() {
-  let resolve;
-  let reject;
-  const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
-  return { promise, resolve, reject };
-}
+const { deferred } = require('./helpers/deferred');
 
 function harness(options = {}) {
   const dom = new JSDOM(MARKUP, { url: 'https://jenny.local/', pretendToBeVisual: true });

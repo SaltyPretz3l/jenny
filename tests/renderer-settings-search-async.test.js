@@ -9,11 +9,7 @@ const {
   createSettingsSearchController,
 } = require('../renderer/shell/renderer-settings-search.js');
 
-function deferred() {
-  let resolve;
-  const promise = new Promise((done) => { resolve = done; });
-  return { promise, resolve };
-}
+const { deferred } = require('./helpers/deferred');
 
 function createHarness(getSectionRefreshPromise) {
   const dom = new JSDOM(`
@@ -194,4 +190,15 @@ test('a hit on a merged page waits for its companion refresh (Skills under Exten
   await skills.promise;
   await Promise.resolve();
   assert.equal(group.getAttribute('data-search-hit'), 'true');
+});
+
+test('row 202: revealSetting goes to a setting the way a search pick does, and reports an unknown id', (t) => {
+  const visited = [];
+  const h = createFlashHarness({ navigateToSection: (id) => { visited.push(id); return true; } });
+  t.after(() => { h.controller.dispose(); h.dom.window.close(); });
+  assert.equal(h.controller.revealSetting('contextIncludeMemoryToggle'), true);
+  assert.deepEqual(visited, ['chat']);
+  assert.equal(h.documentRef.querySelector('[data-settings-field="contextIncludeMemoryToggle"]').getAttribute('data-search-hit'), 'true');
+  assert.equal(h.controller.revealSetting('noSuchSetting'), false);
+  assert.deepEqual(visited, ['chat']);
 });

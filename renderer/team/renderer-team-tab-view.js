@@ -46,7 +46,7 @@
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   const jtn = (globalThis.jennyI18n && globalThis.jennyI18n.tn) || function (k, count, params, one, other) { return jt.call(null, k, count === 1 ? one : other, Object.assign({ count }, params || {})); };
   const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
-    || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+    || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
   // The status row's tone for each connection state; any other state has the plain dot.
   const TONES = { online: 'success', connecting: 'warning', reconnecting: 'warning', offline: 'danger' };
   const PANEL_ID = 'teamTabPanel';
@@ -301,7 +301,7 @@
   function panelHtml(vm) {
     return wantsHtml(vm) + channelsHtml(vm) + directsHtml(vm)
       + projectColumn.sectionHtml(vm.projects, { channelRow: (channel, options) => channelRow(vm, channel, options), folded: vm.listFolds.projects })
-      + '<div class="team-aside">' + gpus.sectionHtml(vm.gpus, label) + peopleHtml(vm) + '</div>';
+      + '<div class="team-aside">' + gpus.sectionHtml(vm.gpus, { sectionHead: projectColumn.sectionHead, folded: vm.listFolds.gpus }) + peopleHtml(vm) + '</div>';
   }
 
   // ------------------------------------------------------------ the Overview

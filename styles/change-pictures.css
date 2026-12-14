@@ -64,6 +64,7 @@
 }
 .cp-caps .changes-wt-link { font-size: var(--font-size-caption); }
 .changes-history-turn .cp { padding-inline: var(--space-8); }
+.changes-detail-page[data-changes-scope="this_chat"] .changes-history-turn .cp { padding-inline: 0; }
 
 /* One picture of the page, as wide as the block. */
 .cp-shot {

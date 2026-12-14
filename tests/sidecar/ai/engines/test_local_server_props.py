@@ -7,10 +7,15 @@ import pytest
 
 from sidecar.ai.engines import local_server_props
 from sidecar.ai.engines.local_server_props import (
+    ThinkingControl,
     context_length_from_props,
     modality_from_props,
+    parallel_tool_calls_from_props,
     probe_server_modalities,
     props_base_url,
+    resolve_native_effort,
+    thinking_control_from_props,
+    thinking_ladder,
     vision_from_props,
 )
 from sidecar.ai.engines.provider_http import ProviderHttpError, ProviderHttpService
@@ -213,4 +218,60 @@ def test_non_auth_failures_stay_at_debug(
     events = [getattr(record, "event", "") for record in caplog.records]
     assert "ai.engines.local_server_props.probe_failed" in events
     assert "ai.engines.local_server_props.probe_unauthorized" not in events
+
+
+@pytest.mark.parametrize(
+    ("props", "expected"),
+    [
+        ({"chat_template_caps": {"supports_parallel_tool_calls": True}}, True),
+        ({"chat_template_caps": {"supports_parallel_tool_calls": False}}, False),
+        ({"chat_template_caps": {"supports_parallel_tool_calls": "yes"}}, None),
+        ({"chat_template_caps": {}}, None),
+        ({}, None),
+        (None, None),
+    ],
+)
+def test_parallel_tool_calls_from_props(props: object, expected: bool | None) -> None:
+    assert parallel_tool_calls_from_props(props) is expected  # type: ignore[arg-type]
+
+
+def test_thinking_control_reads_advertised_effort_levels_for_qwen4_props() -> None:
+    qwen4_props = {
+        "chat_template_caps": {
+            "supports_reasoning_effort": True,
+            "reasoning_effort_levels": ["low", "high", "xhigh"],
+            "reasoning_effort_rejected": ["minimal", "medium", "max"],
+        },
+        "chat_template": "{%- set enable_thinking = enable_thinking | default(none) -%}",
+    }
+    control = thinking_control_from_props(qwen4_props)
+    assert control == ThinkingControl(
+        native_effort=True,
+        toggle=True,
+        effort_levels=("low", "high", "xhigh"),
+    )
+    ladder = thinking_ladder(control)
+    assert ladder is not None
+    assert ladder["reasoning_efforts"] == ["none", "low", "high", "xhigh"]
+
+
+@pytest.mark.parametrize(
+    ("requested", "supported", "expected"),
+    [
+        ("low", ("low", "high", "xhigh"), "low"),
+        ("medium", ("low", "high", "xhigh"), "high"),
+        ("high", ("low", "high", "xhigh"), "high"),
+        ("xhigh", ("low", "high", "xhigh"), "xhigh"),
+        ("minimal", ("low", "high", "xhigh"), "low"),
+        ("max", ("low", "high", "xhigh"), "xhigh"),
+        ("xhigh", (), "high"),
+        ("medium", (), "medium"),
+    ],
+)
+def test_resolve_native_effort_maps_unsupported_levels_to_nearest_valid(
+    requested: str,
+    supported: tuple[str, ...],
+    expected: str,
+) -> None:
+    assert resolve_native_effort(requested, supported) == expected
 

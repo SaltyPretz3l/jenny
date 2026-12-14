@@ -25,10 +25,9 @@ const PROJECT_CHANGED_EVENT = 'team_project_changed';
 const POOL_NODES_EVENT = 'team_pool_nodes';
 // Row 201: the owner renamed the team (team-commands.js), to every active member, ephemeral: `{ name }`.
 const TEAM_RENAMED_EVENT = 'team_renamed';
-// Slice 5-6: the owner deleted the team, to every active member, under the #team channel's chat bucket so the
-// stream predicate admits it as it does #team's messages. No host sends it since OD-6 (a desktop delete tells no
-// member); the member's handling (services/team/team-deleted.js) stays.
-const TEAM_DELETED_EVENT = 'team_deleted';
+// Row 145 E1: the host's execution switch and Docker state (execution/team-execution-host.js), to every active member,
+// ephemeral: the view without its project list.
+const EXECUTION_STATUS_EVENT = 'team_execution_status';
 // Slice 3-12 (team-project-rules.js): a project's rules changed (everyone with a row in it, under its bucket), its
 // open-request count (its admins only, the same bucket), and a request answered (the asker's conversation).
 const RULES_CHANGED_EVENT = 'team_project_rules_changed';
@@ -51,14 +50,14 @@ const MAX_DROP_KEYS = 64;
 // Each carries `session_id`; their publishers pass no options (or a capture). `approval_unattended`:
 // slice 3-6b (server/team/team-approvals.js).
 // Row 223 C3 (shared-turn-queue.js): `team_conv_queue_changed`, ids and counts only.
-const SESSION_SCOPED = new Set(['session_changed', 'control_changed', 'decision_changed', 'chat_stream',
+const SESSION_SCOPED = new Set(['session_changed', 'decision_changed', 'chat_stream',
   'approval_unattended', RULE_ANSWERED_EVENT, 'team_conv_queue_changed', 'team_conv_thread_changed']);
 // Team chat (services/host/team-chat-commands.js), presence (team-presence.js) and the project
 // change (team-project-commands.js) set their own audience. Slice 3-8b: `team_upload_progress`
 // (project-files.js), the uploading member only, live only, under the project's bucket.
 // Slice 6-3: `team_model_offer` and `team_model_transfer` (model-sharing.js), the relay's audience only, live only.
 const PUBLISHER_SCOPED = new Set(['team_chat_channel', 'team_chat_message', 'team_chat_read', 'team_chat_typing',
-  PRESENCE_EVENT, PROJECT_CHANGED_EVENT, POOL_NODES_EVENT, TEAM_RENAMED_EVENT, TEAM_DELETED_EVENT, 'team_upload_progress',
+  PRESENCE_EVENT, PROJECT_CHANGED_EVENT, POOL_NODES_EVENT, TEAM_RENAMED_EVENT, EXECUTION_STATUS_EVENT, 'team_upload_progress',
   'team_model_offer', 'team_model_transfer', RULES_CHANGED_EVENT, RULE_REQUESTS_EVENT, BOARD_CHANGED_EVENT,
   BOARD_LIST_EVENT, BOARD_VIEWERS_EVENT, BOARD_CURSOR_EVENT, BOARD_LOCK_EVENT, BOARD_PROPOSALS_EVENT,
   // Row 175 F13 (command-router-redo.js): the asked member's devices only.
@@ -120,6 +119,6 @@ function createEventScope({ sessionScope, logger } = {}) {
 
 module.exports = {
   BOARD_CHANGED_EVENT, BOARD_CURSOR_EVENT, BOARD_LIST_EVENT, BOARD_LOCK_EVENT, BOARD_PROPOSALS_EVENT, BOARD_VIEWERS_EVENT,
-  DEFAULT_BUCKET, POOL_NODES_EVENT, PRESENCE_EVENT, PROJECT_BUCKET, PROJECT_CHANGED_EVENT, SESSION_BUCKET, TEAM_DELETED_EVENT,
+  DEFAULT_BUCKET, EXECUTION_STATUS_EVENT, POOL_NODES_EVENT, PRESENCE_EVENT, PROJECT_BUCKET, PROJECT_CHANGED_EVENT, SESSION_BUCKET,
   RULE_ANSWERED_EVENT, RULE_REQUESTS_EVENT, RULES_CHANGED_EVENT, TEAM_RENAMED_EVENT, createEventScope,
 };

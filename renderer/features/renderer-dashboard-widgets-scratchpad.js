@@ -19,17 +19,16 @@
   root.rendererDashboardWidgetsScratchpad = factory();
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
-  const jtn = (globalThis.jennyI18n && globalThis.jennyI18n.tn) || function (k, count, params, one, other) { return jt.call(null, k, count === 1 ? one : other, params); };
   const windowRef = typeof globalThis !== 'undefined' ? globalThis : {};
-  const MAX_NOTES = 8;            // mirrors MAX_HOME_SCRATCHPAD_NOTES
-  const MAX_PINS = 4;            // mirrors MAX_HOME_SCRATCHPAD_PINS
-  const MAX_NOTE_CHARS = 4000;    // mirrors MAX_HOME_SCRATCHPAD_CHARS
-  const COUNT_VISIBLE_AT = 3600;  // show the n/4000 counter only near the cap
-  const STATUS_CLEAR_MS = 4000;
-  const MIN_ROWS = 3;             // mirrors HOME_SCRATCHPAD_ROWS_MIN
-  const MAX_ROWS = 30;            // mirrors HOME_SCRATCHPAD_ROWS_MAX
-  const DEFAULT_ROWS = 6;        // mirrors HOME_SCRATCHPAD_ROWS_DEFAULT
-  const BODY_TEARDOWNS = new WeakMap();
+  const limits = globalThis.rendererScratchpadLimits || (typeof require === 'function' ? require('./renderer-scratchpad-limits.js') : null);
+  const MIN_ROWS = limits.ROWS_MIN;
+  const MAX_ROWS = limits.ROWS_MAX;
+  const DEFAULT_ROWS = limits.ROWS_DEFAULT;
+  // The widget's parts (row 236 W2.3): markup builders, footer status, menus and the body listeners.
+  const markupUtils = globalThis.rendererDashboardWidgetsScratchpadMarkup || require('./renderer-dashboard-widgets-scratchpad-markup.js');
+  const statusUtils = globalThis.rendererDashboardWidgetsScratchpadStatus || require('./renderer-dashboard-widgets-scratchpad-status.js');
+  const menusUtils = globalThis.rendererDashboardWidgetsScratchpadMenus || require('./renderer-dashboard-widgets-scratchpad-menus.js');
+  const eventsUtils = globalThis.rendererDashboardWidgetsScratchpadEvents || require('./renderer-dashboard-widgets-scratchpad-events.js');
 
   function defer(fn) {
     Promise.resolve().then(fn);
@@ -54,17 +53,16 @@
     // completely untouched.
     const markdownModule = deps.markdownModule || windowRef.rendererDashboardScratchpadMarkdown || null;
     const nowProvider = typeof deps.nowProvider === 'function' ? deps.nowProvider : () => new Date();
-    const escapeHtml = typeof textField?.escapeHtml === 'function' ? textField.escapeHtml : (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+    const escapeHtml = typeof textField?.escapeHtml === 'function' ? textField.escapeHtml : (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
     // Optimistic active note (lazily adopted from config), the last scratchpad
     // rendered (so delegated handlers can read note ids), the in-progress rename
-    // target, a pending status-clear timer, and a one-shot "focus the textarea
+    // target, and a one-shot "focus the textarea
     // after the next render" flag (used after add/switch so focus lands on the
     // freshly-built node, not a node about to be replaced by the echo repaint).
     let localActiveId = null;
     let lastConfigActiveId = null;
     let lastScratchpad = null;
     let renamingNoteId = null;
-    let statusTimer = null;
     let bodyTeardown = null;
     let focusAfterRender = false;
     // Transient view state for the markdown preview (never persisted). Reset to
@@ -82,6 +80,18 @@
     // One-shot: id of a just-added note so its tab plays the grow-in animation
     // exactly once (cleared the moment the strip is built).
     let newNoteId = null;
+
+    const status = statusUtils.createScratchpadStatus({ nowProvider, windowRef });
+    const { setNote, setMeta, syncSavedAt, syncMeta } = status;
+    const markup = markupUtils.createScratchpadMarkup({
+      actionButton,
+      textField,
+      escapeHtml,
+      markdownModule,
+      // The new tab's grow-in plays once: the strip build consumes the id.
+      takeNewNoteId: () => { const id = newNoteId; newNoteId = null; return id; },
+    });
+    const { tabLabel, buildTabsHtml, buildFooterHtml, buildFieldHtml, renderPreviewInner, buildPreviewHtml } = markup;
 
     function getNotes(scratchpad) {
       return Array.isArray(scratchpad?.notes) ? scratchpad.notes : [];
@@ -108,65 +118,6 @@
       return notes.find((note) => note.id === id) || notes[0];
     }
 
-    function relativeTime(iso, now) {
-      if (!iso) {
-        return '';
-      }
-      const then = Date.parse(iso);
-      if (!Number.isFinite(then)) {
-        return '';
-      }
-      const deltaSec = Math.floor((now.getTime() - then) / 1000);
-      if (deltaSec < 45) {
-        return jt('dashboard.widgets.scratchpad.justNow', 'just now');
-      }
-      const min = Math.floor(deltaSec / 60);
-      if (min < 60) {
-        return jtn('dashboard.widgets.scratchpad.minutesAgo', min, { count: min }, '{count}m ago', '{count}m ago');
-      }
-      const hr = Math.floor(min / 60);
-      if (hr < 24) {
-        return jtn('dashboard.widgets.scratchpad.hoursAgo', hr, { count: hr }, '{count}h ago', '{count}h ago');
-      }
-      return jtn('dashboard.widgets.scratchpad.daysAgo', Math.floor(hr / 24), { count: Math.floor(hr / 24) }, '{count}d ago', '{count}d ago');
-    }
-
-    function setNote(body, message, isError) {
-      const note = body.querySelector('[data-scratchpad-note]');
-      if (!note) {
-        return;
-      }
-      note.textContent = message || '';
-      note.dataset.state = isError ? 'error' : '';
-      if (statusTimer) {
-        clearTimeout(statusTimer);
-        statusTimer = null;
-      }
-      if (message) {
-        statusTimer = setTimeout(() => {
-          statusTimer = null;
-          if (note.isConnected !== false) {
-            note.textContent = '';
-            note.dataset.state = '';
-          }
-        }, STATUS_CLEAR_MS);
-        // Never hold a Node test process (or the app) open on this cosmetic timer.
-        statusTimer.unref?.();
-      }
-    }
-
-    function setMeta(body, text) {
-      const meta = body.querySelector('[data-scratchpad-meta]');
-      if (meta && meta.textContent !== text) {
-        meta.textContent = text;
-      }
-    }
-
-    function syncSavedAt(body, activeNote) {
-      const rel = relativeTime(activeNote?.updatedAt, nowProvider());
-      setMeta(body, rel ? jt('dashboard.widgets.scratchpad.savedAt', 'Saved · {time}', { time: rel }) : '');
-    }
-
     // A pad write settled. Failure replaces "Saving…" with the error (the draft
     // stays pending and retries on the next edit, blur or note action); success
     // refreshes "Saved · …" unless a newer draft is already queued, which also
@@ -181,178 +132,6 @@
       if (saved === true && active && actions?.pendingDraftFor?.(active.id) == null) {
         syncSavedAt(body, active);
       }
-    }
-
-    function syncCount(body, text) {
-      const countEl = body.querySelector('[data-scratchpad-count]');
-      if (!countEl) {
-        return;
-      }
-      const len = String(text || '').length;
-      const visible = len >= COUNT_VISIBLE_AT;
-      const label = visible ? `${len}/${MAX_NOTE_CHARS}` : '';
-      const state = visible && len >= MAX_NOTE_CHARS ? 'danger' : '';
-      if (countEl.textContent !== label) countEl.textContent = label;
-      if (countEl.dataset.state !== state) countEl.dataset.state = state;
-    }
-
-    // `hasDraft`: unsaved text is on screen, so leave the meta alone ("Saving…"
-    // while queued, blank after a failed write) rather than claim "Saved".
-    function syncMeta(body, activeNote, text, hasDraft) {
-      syncCount(body, text);
-      if (!hasDraft) {
-        syncSavedAt(body, activeNote);
-      }
-    }
-
-    function copyToClipboard(text, documentRef) {
-      const nav = (documentRef?.defaultView || windowRef)?.navigator;
-      if (nav?.clipboard?.writeText) {
-        return nav.clipboard.writeText(String(text)).then(() => true, () => false);
-      }
-      let area = null;
-      try {
-        area = documentRef.createElement('textarea');
-        area.value = String(text);
-        area.style.cssText = 'position:fixed;left:-9999px;top:-9999px;opacity:0';
-        documentRef.body.appendChild(area);
-        area.select();
-        const ok = typeof documentRef.execCommand === 'function' && documentRef.execCommand('copy');
-        return Boolean(ok);
-      } catch (_error) {
-        return false;
-      } finally {
-        area?.remove();
-      }
-    }
-
-    // ---- multi-note markup -------------------------------------------------
-
-    function tabLabel(note, index) {
-      const title = String(note?.title || '').trim();
-      const generated = /^Note (\d+)$/.exec(title);
-      if (title && !generated) {
-        return title;
-      }
-      return jt('dashboard.widgets.scratchpad.noteNumber', 'Note {number}', { number: generated ? generated[1] : index + 1 });
-    }
-
-    // The active tab gets a rename pencil; every tab past the one-note floor
-    // gets a close ×. Both sit at tabIndex -1 (reached via hover / right-click
-    // / Delete) so the roving-tabindex arrow nav still cycles only the tab
-    // buttons, never these controls.
-    function tabControl(noteId, kind, glyph, ariaLabel, title) {
-      return actionButton({
-        plain: true,
-        className: `dashboard-scratchpad__tab-${kind}`,
-        label: glyph,
-        ariaLabel,
-        tabIndex: -1,
-        title,
-        dataset: { [`scratchpad-${kind}`]: noteId },
-      });
-    }
-
-    function buildTabsHtml(notes, activeId) {
-      const atFloor = notes.length <= 1;
-      const renameLabel = jt('dashboard.widgets.scratchpad.renameNote', 'Rename note');
-      const tabs = notes.map((note, index) => {
-        const label = tabLabel(note, index);
-        const selected = note.id === activeId;
-        const tab = actionButton({
-          plain: true,
-          className: 'dashboard-scratchpad__tab',
-          label,
-          role: 'tab',
-          ariaSelected: selected,
-          ariaControls: 'homeScratchpadPanel',
-          tabIndex: selected ? 0 : -1,
-          title: jt('dashboard.widgets.scratchpad.doubleClickRename', '{label} — double-click to rename', { label }),
-          dataset: { 'scratchpad-tab': note.id },
-        });
-        const edit = selected ? tabControl(note.id, 'edit', '✎', renameLabel, renameLabel) : '';
-        const close = atFloor ? '' : tabControl(note.id, 'close', '×', jt('dashboard.widgets.scratchpad.deleteNamedNote', 'Delete {label}', { label }), jt('dashboard.widgets.scratchpad.deleteNote', 'Delete note'));
-        const wrapClass = 'dashboard-scratchpad__tab-wrap'
-          + (note.id === newNoteId ? ' dashboard-scratchpad__tab-wrap--new' : '');
-        return `<div class="${wrapClass}">` + tab + edit + close + '</div>';
-      }).join('');
-      const atCap = notes.length >= MAX_NOTES;
-      const add = actionButton({
-        plain: true,
-        className: 'dashboard-scratchpad__tab-add',
-        label: '+',
-        ariaLabel: jt('dashboard.widgets.scratchpad.newNote', 'New note'),
-        disabled: atCap,
-        title: atCap ? jt('dashboard.widgets.scratchpad.noteLimit', 'Up to {count} notes — delete one to add another', { count: MAX_NOTES }) : jt('dashboard.widgets.scratchpad.newNote', 'New note'),
-        dataset: { 'scratchpad-add': '1' },
-      });
-      // The grow-in is one-shot: consuming newNoteId here means a later repaint
-      // (idle tick / note switch) rebuilds the same tab without re-animating.
-      newNoteId = null;
-      return '<div class="dashboard-scratchpad__tabs" role="tablist" aria-label="' + escapeHtml(jt('dashboard.widgets.scratchpad.notesLabel', 'Scratchpad notes')) + '">'
-        + tabs + add + '</div>';
-    }
-
-    function buildFooterHtml(markdownOn, inPreview) {
-      const previewToggle = markdownOn
-        ? actionButton({
-          plain: true,
-          className: 'dashboard-scratchpad__preview-toggle',
-          label: inPreview ? jt('common.edit', 'Edit') : jt('dashboard.widgets.scratchpad.preview', 'Preview'),
-          ariaPressed: inPreview,
-          title: inPreview ? jt('dashboard.widgets.scratchpad.backToEditing', 'Back to editing') : jt('dashboard.widgets.scratchpad.previewMarkdown', 'Preview markdown & checklists'),
-          dataset: { 'scratchpad-preview-toggle': '1' },
-        })
-        : '';
-      return '<div class="dashboard-scratchpad__footer">'
-        + '<span class="dashboard-scratchpad__note" data-scratchpad-note aria-live="polite"></span>'
-        + '<div class="dashboard-scratchpad__actions">'
-        + '<span class="dashboard-scratchpad__count" data-scratchpad-count></span>'
-        + '<span class="dashboard-scratchpad__saved" data-scratchpad-meta></span>'
-        + previewToggle
-        + actionButton({
-          plain: true,
-          className: 'dashboard-scratchpad__menu-btn',
-          label: '⋯',
-          ariaLabel: jt('dashboard.widgets.scratchpad.noteActions', 'Note actions'),
-          title: jt('dashboard.widgets.scratchpad.noteActions', 'Note actions'),
-          ariaHaspopup: 'menu',
-          dataset: { 'scratchpad-actions': '1' },
-        })
-        + '</div>'
-        + '</div>';
-    }
-
-    function buildFieldHtml(text, markdownOn) {
-      return textField({
-        id: 'homeScratchpadInput',
-        multiline: true,
-        value: text,
-        maxLength: MAX_NOTE_CHARS,
-        placeholder: markdownOn
-          ? jt('dashboard.widgets.scratchpad.markdownPlaceholder', 'New note — jot, list, or “- [ ] task” for a checklist')
-          : jt('dashboard.widgets.scratchpad.placeholder', 'Jot something down…'),
-        ariaLabel: jt('dashboard.widgets.scratchpad.quickLabel', 'Quick scratchpad'),
-        spellcheck: true,
-        className: 'dashboard-scratchpad__field',
-      });
-    }
-
-    function renderPreviewInner(text) {
-      if (String(text || '').trim() === '') {
-        return '<div class="dashboard-scratchpad__preview-empty">' + escapeHtml(jt('dashboard.widgets.scratchpad.nothingToPreview', 'Nothing to preview yet.')) + '</div>';
-      }
-      if (markdownModule && typeof markdownModule.renderPreviewHtml === 'function') {
-        return markdownModule.renderPreviewHtml(String(text || ''), { actionButton, escapeHtml });
-      }
-      return '<div class="dashboard-scratchpad__preview-line">' + escapeHtml(String(text || '')) + '</div>';
-    }
-
-    function buildPreviewHtml(text) {
-      return '<div class="dashboard-scratchpad__preview" data-scratchpad-preview'
-        + ' role="group" aria-label="' + escapeHtml(jt('dashboard.widgets.scratchpad.previewLabel', 'Note preview')) + '">'
-        + renderPreviewInner(text)
-        + '</div>';
     }
 
     // Markdown preview is available only when the opt-in setting is on AND the
@@ -626,246 +405,46 @@
       });
     }
 
-    function openActionsMenu(body, anchor) {
-      if (!contextMenu?.show || !buildScratchpadMenu) {
-        return;
-      }
-      const ta = body.querySelector('#homeScratchpadInput');
-      const active = getActiveNote(lastScratchpad);
-      // In markdown preview the textarea is gone; act on the note's saved text.
-      const text = ta ? ta.value : String(active?.text || '');
-      const selection = ta && typeof ta.selectionStart === 'number'
-        ? String(ta.value).slice(ta.selectionStart, ta.selectionEnd)
-        : '';
-      const documentRef = body.ownerDocument;
-      // Pin state for the active note.
-      const pins = Array.isArray(lastScratchpad?.pins) ? lastScratchpad.pins : [];
-      const pinOpts = active
-        ? { noteId: active.id, isPinned: pins.includes(active.id), pinsAtCap: pins.length >= MAX_PINS }
-        : {};
-      const present = (items) => contextMenu.show({
-        items,
-        anchorX: anchor.x,
-        anchorY: anchor.y,
-        rootEl: body,
-        onActionError: (error) => setNote(body, String(error?.message || error || jt('dashboard.widgets.scratchpad.actionFailed', 'Action failed.')), true),
-      });
-      const finish = (canSaveFile) => present(buildScratchpadMenu({
-        actions,
-        text,
-        selection,
-        title: String(active?.title || ''),
-        canSaveFile,
-        settings: lastScratchpad?.settings || {},
-        copyText: (value) => copyToClipboard(value, documentRef),
-        onResult: (message, isError) => setNote(body, message, isError),
-        ...pinOpts,
-      }));
-      if (actions?.canSaveFile) {
-        Promise.resolve(actions.canSaveFile()).then(finish, () => finish(false));
-      } else {
-        finish(false);
-      }
+    function togglePreview(body) {
+      previewMode = !previewMode;
+      renderMulti(body, lastScratchpad);
     }
 
-    function openTabMenu(body, noteId, anchor) {
-      if (!contextMenu?.show) {
-        return;
-      }
-      const isLast = getNotes(lastScratchpad).length <= 1;
-      contextMenu.show({
-        items: [
-          { label: jt('common.rename', 'Rename'), action: () => beginRename(body, noteId) },
-          { separator: true },
-          {
-            label: jt('dashboard.widgets.scratchpad.deleteNote', 'Delete note'),
-            disabled: isLast,
-            shortcutHint: isLast ? jt('dashboard.widgets.scratchpad.lastNoteHint', 'last note') : '',
-            action: isLast ? undefined : () => deleteNote(body, noteId),
-          },
-        ],
-        anchorX: anchor.x,
-        anchorY: anchor.y,
-        rootEl: body,
-      });
-    }
-
-    // Pointer position when the event has one, else just below `fallbackEl`
-    // (keyboard paths pass a null event).
-    function menuAnchor(event, fallbackEl) {
-      if (event?.clientX || event?.clientY) {
-        return { x: event.clientX || 0, y: event.clientY || 0 };
-      }
-      const rect = fallbackEl?.getBoundingClientRect?.();
-      return { x: rect ? rect.left : 0, y: rect ? rect.bottom : 0 };
-    }
-
-    // Delegated listeners are bound once per body (render() calls this first);
-    // the WeakMap entry identifies this widget's live binding.
-    function bindBody(body) {
-      if (bodyTeardown && BODY_TEARDOWNS.get(body) === bodyTeardown) {
-        return;
-      }
-      BODY_TEARDOWNS.get(body)?.();
-      bodyTeardown?.();
-
-      function handleInput(event) {
-        const target = event.target;
-        if (target?.id !== 'homeScratchpadInput') {
-          return;
-        }
-        // Auto-grow first: it is presentation only, so it must not depend on a
-        // save pipeline being wired.
-        autosizeField(target);
-        syncCount(body, target.value);
-        if (!actions) {
-          return;
-        }
-        // Per keystroke: touch the status line only when it actually changes.
-        if (body.querySelector('[data-scratchpad-note]')?.textContent) {
-          setNote(body, '', false);
-        }
-        setMeta(body, jt('common.saving', 'Saving…'));
-        const noteId = body.querySelector('.dashboard-scratchpad__tab[aria-selected="true"]')
-          ?.dataset.scratchpadTab || '';
-        actions.queueSave(target.value, noteId, (saved) => settleSave(body, saved));
-      }
-
-      function handleClick(event) {
-        const target = event.target;
-        if (!actions || !target?.closest) {
-          return;
-        }
-        const editBtn = target.closest('[data-scratchpad-edit]');
-        if (editBtn) {
-          beginRename(body, editBtn.dataset.scratchpadEdit);
-          return;
-        }
-        const closeBtn = target.closest('[data-scratchpad-close]');
-        if (closeBtn) {
-          requestDelete(body, closeBtn.dataset.scratchpadClose, menuAnchor(event, closeBtn));
-          return;
-        }
-        const tab = target.closest('[data-scratchpad-tab]');
-        if (tab) {
-          switchTo(body, tab.dataset.scratchpadTab);
-          return;
-        }
-        if (target.closest('[data-scratchpad-add]')) {
-          addNote(body);
-          return;
-        }
-        if (target.closest('[data-scratchpad-preview-toggle]')) {
-          previewMode = !previewMode;
-          renderMulti(body, lastScratchpad);
-          return;
-        }
-        const checkRow = target.closest('[data-scratchpad-check]');
-        if (checkRow) {
-          toggleCheck(body, Number(checkRow.dataset.scratchpadCheck));
-          return;
-        }
-        const menuBtn = target.closest('[data-scratchpad-actions]');
-        if (menuBtn) {
-          openActionsMenu(body, menuAnchor(event, menuBtn));
-        }
-      }
-
-      function handleDoubleClick(event) {
-        const tab = event.target?.closest?.('[data-scratchpad-tab]');
-        if (tab) {
-          beginRename(body, tab.dataset.scratchpadTab);
-        }
-      }
-
-      function handleContextMenu(event) {
-        const tab = event.target?.closest?.('[data-scratchpad-tab]');
-        if (tab) {
-          event.preventDefault();
-          openTabMenu(body, tab.dataset.scratchpadTab, menuAnchor(event, tab));
-        }
-      }
-
-      function handleKeydown(event) {
-        const target = event.target;
-        if (target?.dataset?.scratchpadRename != null) {
-          if (event.isComposing) return;
-          if (event.key === 'Enter') {
-            event.preventDefault();
-            endRename(body, true, target);
-          } else if (event.key === 'Escape') {
-            event.preventDefault();
-            endRename(body, false, target);
-          }
-          return;
-        }
-        const tab = target?.closest?.('[data-scratchpad-tab]');
-        if (!tab) {
-          return;
-        }
-        if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') {
-          event.preventDefault();
-          const tabs = tabElements(body);
-          const index = tabs.indexOf(tab);
-          const next = event.key === 'ArrowRight' ? tabs[index + 1] : tabs[index - 1];
-          if (next) {
-            next.focus();
-          }
-        } else if ((event.key === 'F10' && event.shiftKey) || event.key === 'ContextMenu') {
-          event.preventDefault();
-          openTabMenu(body, tab.dataset.scratchpadTab, menuAnchor(null, tab));
-        } else if (event.key === 'Delete') {
-          event.preventDefault();
-          if (getNotes(lastScratchpad).length > 1) {
-            requestDelete(body, tab.dataset.scratchpadTab, menuAnchor(null, tab));
-          }
-        } else if (event.key === 'F2') {
-          event.preventDefault();
-          beginRename(body, tab.dataset.scratchpadTab);
-        }
-      }
-
-      function handleFocusOut(event) {
-        const target = event.target;
-        if (target?.dataset?.scratchpadRename != null && renamingNoteId != null) {
-          const relatedTarget = event.relatedTarget;
-          const movedIntoContextMenu = relatedTarget
-            && typeof relatedTarget.closest === 'function'
-            && relatedTarget.closest('.inv-context-menu');
-          // Opening the body-level menu is not leaving the field: it synchronously takes focus.
-          if (!movedIntoContextMenu) endRename(body, true, target);
-        }
-        // Persist the pad the moment the textarea loses focus, so the last
-        // <600ms of typing survives a click-away AND a capture-from-anywhere
-        // write (which reads shared state) can never race this debounce.
-        if (target?.id === 'homeScratchpadInput' && actions?.flushSave) {
-          void Promise.resolve(actions.flushSave()).then((saved) => settleSave(body, saved));
-        }
-      }
-
-      body.addEventListener('input', handleInput);
-      body.addEventListener('click', handleClick);
-      body.addEventListener('dblclick', handleDoubleClick);
-      body.addEventListener('contextmenu', handleContextMenu);
-      body.addEventListener('keydown', handleKeydown);
-      body.addEventListener('focusout', handleFocusOut);
-      const teardown = () => {
-        body.removeEventListener('input', handleInput);
-        body.removeEventListener('click', handleClick);
-        body.removeEventListener('dblclick', handleDoubleClick);
-        body.removeEventListener('contextmenu', handleContextMenu);
-        body.removeEventListener('keydown', handleKeydown);
-        body.removeEventListener('focusout', handleFocusOut);
-        if (statusTimer) {
-          clearTimeout(statusTimer);
-          statusTimer = null;
-        }
-        if (BODY_TEARDOWNS.get(body) === teardown) BODY_TEARDOWNS.delete(body);
-        if (bodyTeardown === teardown) bodyTeardown = null;
-      };
-      bodyTeardown = teardown;
-      BODY_TEARDOWNS.set(body, teardown);
-    }
+    const menus = menusUtils.createScratchpadMenus({
+      actions,
+      contextMenu,
+      buildScratchpadMenu,
+      getLastScratchpad: () => lastScratchpad,
+      getNotes,
+      getActiveNote,
+      setNote,
+      copyToClipboard: status.copyToClipboard,
+      beginRename,
+      deleteNote,
+    });
+    const { openActionsMenu, openTabMenu, menuAnchor } = menus;
+    const { bindBody } = eventsUtils.createScratchpadEvents({
+      actions,
+      status,
+      getBodyTeardown: () => bodyTeardown,
+      setBodyTeardown: (teardown) => { bodyTeardown = teardown; },
+      getLastScratchpad: () => lastScratchpad,
+      getNotes,
+      getRenamingNoteId: () => renamingNoteId,
+      autosizeField,
+      tabElements,
+      settleSave,
+      beginRename,
+      endRename,
+      requestDelete,
+      switchTo,
+      addNote,
+      toggleCheck,
+      togglePreview,
+      openActionsMenu,
+      openTabMenu,
+      menuAnchor,
+    });
 
     // ---- render ------------------------------------------------------------
 

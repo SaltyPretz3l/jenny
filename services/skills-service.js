@@ -3,7 +3,6 @@ const os = require('os');
 const path = require('path');
 const { EventEmitter } = require('events');
 const { normalizeString } = require('./shared/normalize');
-const { t } = require('./i18n-main');
 
 const {
   DEFAULT_SKILLS,
@@ -12,179 +11,15 @@ const {
 const { isWorkspaceRootChangeReason } = require('./workspace-root-change-reasons');
 const { authorityProjectRoot, createScopeFolder } = require('./skills-project-scope');
 const { cloneSkillScope, cloneSkillsState } = require('./skills-state-clone');
-
-const SKILL_FILENAME = 'SKILL.md';
-const SCOPE_BUNDLED = 'bundled';
-const SCOPE_USER = 'user';
-const SCOPE_PROJECT = 'project';
-const DEFAULT_WATCH_INTERVAL_MS = 5000;
-const MAX_DISCOVERED_SKILLS_PER_SCOPE = 128;
-const MAX_SKILL_SCAN_DEPTH = 8;
-const MAX_SKILL_SCAN_ENTRIES = 2048;
-const MAX_SKILL_SCAN_MS = 500;
-const MAX_SKILL_METADATA_BYTES = 15 * 1024;
-const SKILL_COMMAND_PATTERN = /^[a-z][a-z0-9-]{0,31}$/;
-const TOOL_NAME_ALIASES = Object.freeze({
-  bash: 'run_command',
-  glob: 'glob_files',
-  grep: 'grep_search',
-});
-
-class SkillParseError extends Error {
-  constructor(message) {
-    super(message);
-    this.name = 'SkillParseError';
-  }
-}
-
-function normalizeAllowedToolName(value) {
-  const normalized = normalizeString(value);
-  if (!normalized) {
-    return '';
-  }
-  const alias = TOOL_NAME_ALIASES[normalized.toLowerCase()];
-  return alias || normalized;
-}
-
-function splitFrontmatter(content) {
-  // Normalize CRLF to LF so the delimiter checks work on Windows checkouts
-  // (where core.autocrlf=true converts the bundled SKILL.md files to CRLF).
-  const normalized = String(content || '').replace(/\r\n/g, '\n');
-  if (!normalized.startsWith('---\n')) {
-    return { frontmatter: '', body: normalized };
-  }
-  const closingIndex = normalized.indexOf('\n---\n', 4);
-  if (closingIndex === -1) {
-    throw new SkillParseError('Skill frontmatter is missing a closing delimiter.');
-  }
-  return {
-    frontmatter: normalized.slice(4, closingIndex),
-    body: normalized.slice(closingIndex + 5),
-  };
-}
-
-function parseFrontmatter(frontmatter) {
-  const result = {
-    name: '',
-    description: '',
-    command: '',
-    commandExplicit: false,
-    whenToUse: '',
-    allowedTools: [],
-    always: false,
-  };
-  if (!normalizeString(frontmatter)) {
-    return result;
-  }
-
-  let metadataDepth = -1;
-  let metadataAlwaysDepth = -1;
-  let metadataAlwaysSource = '';
-  let hasJennyMetadata = false;
-  let allowedToolsDepth = -1;
-  for (const rawLine of String(frontmatter).split(/\r?\n/)) {
-    const line = rawLine.replace(/\t/g, '  ');
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith('#')) {
-      continue;
-    }
-
-    const indent = line.length - line.trimStart().length;
-    while (allowedToolsDepth !== -1 && indent <= allowedToolsDepth) {
-      allowedToolsDepth = -1;
-    }
-    while (metadataAlwaysDepth !== -1 && indent <= metadataAlwaysDepth) {
-      metadataAlwaysDepth = -1;
-    }
-    while (metadataDepth !== -1 && indent <= metadataDepth && metadataAlwaysDepth === -1) {
-      metadataDepth = -1;
-    }
-
-    if (/^metadata\s*:\s*$/i.test(trimmed)) {
-      metadataDepth = indent;
-      metadataAlwaysDepth = -1;
-      continue;
-    }
-    // "nanobot" is a compatibility alias for third-party skill packs.
-    const metadataAlwaysMatch = trimmed.match(/^(jenny|nanobot)\s*:\s*$/i);
-    if (metadataDepth !== -1 && metadataAlwaysMatch) {
-      metadataAlwaysDepth = indent;
-      metadataAlwaysSource = metadataAlwaysMatch[1].toLowerCase();
-      hasJennyMetadata ||= metadataAlwaysSource === 'jenny';
-      continue;
-    }
-
-    const keyValueMatch = trimmed.match(/^([A-Za-z0-9_-]+)\s*:\s*(.*)$/);
-    if (keyValueMatch) {
-      const key = normalizeString(keyValueMatch[1]).toLowerCase();
-      const rawValue = normalizeString(keyValueMatch[2]).replace(/^['"]|['"]$/g, '');
-      if (metadataAlwaysDepth !== -1 && key === 'always') {
-        if (metadataAlwaysSource === 'jenny' || !hasJennyMetadata) {
-          result.always = ['1', 'true', 'yes', 'on'].includes(rawValue.toLowerCase());
-        }
-        continue;
-      }
-      if (key === 'name') {
-        result.name = rawValue;
-        continue;
-      }
-      if (key === 'description') {
-        result.description = rawValue;
-        continue;
-      }
-      if (key === 'command') {
-        result.command = rawValue;
-        result.commandExplicit = true;
-        continue;
-      }
-      if (key === 'whentouse' || key === 'when_to_use' || key === 'when-to-use') {
-        result.whenToUse = rawValue;
-        continue;
-      }
-      if (
-        key === 'allowedtools'
-        || key === 'allowed_tools'
-        || key === 'allowed-tools'
-      ) {
-        if (rawValue.startsWith('[') && rawValue.endsWith(']')) {
-          result.allowedTools = rawValue
-            .slice(1, -1)
-            .split(',')
-            .map((entry) => normalizeString(entry).replace(/^['"]|['"]$/g, ''))
-            .filter(Boolean);
-        } else if (rawValue) {
-          result.allowedTools = [rawValue];
-        } else {
-          result.allowedTools = [];
-          allowedToolsDepth = indent;
-        }
-        continue;
-      }
-    }
-
-    if (
-      (trimmed.startsWith('- ') || trimmed.startsWith('* '))
-      && allowedToolsDepth !== -1
-      && metadataAlwaysDepth === -1
-      && metadataDepth === -1
-      && Array.isArray(result.allowedTools)
-    ) {
-      const tool = normalizeString(trimmed.slice(2)).replace(/^['"]|['"]$/g, '');
-      if (tool) {
-        result.allowedTools.push(tool);
-      }
-    }
-  }
-
-  result.allowedTools = Array.from(
-    new Set(
-      result.allowedTools
-        .map((toolName) => normalizeAllowedToolName(toolName))
-        .filter(Boolean)
-    )
-  );
-  return result;
-}
+const {
+  SCOPE_BUNDLED,
+  SCOPE_PROJECT,
+  SCOPE_USER,
+  buildEntryFromFile,
+  readScope,
+  scanScope,
+} = require('./skills/skills-scope-scanner');
+const { DEFAULT_DEBOUNCE_MS, DEFAULT_FALLBACK_MS, createSkillsWatcher } = require('./skills/skills-watch');
 
 function resolveScopeEnabled(scope, settings) {
   if (scope === SCOPE_BUNDLED) {
@@ -196,139 +31,6 @@ function resolveScopeEnabled(scope, settings) {
   return settings.projectEnabled === true;
 }
 
-function buildEntryFromFile(
-  scope,
-  rootPath,
-  skillPath,
-  realpathFn,
-  readFileImpl = fs.readFileSync,
-  displayPath = skillPath,
-) {
-  let content;
-  if (readFileImpl === fs.readFileSync) {
-    const fd = fs.openSync(skillPath, 'r');
-    try {
-      const buffer = Buffer.alloc(MAX_SKILL_METADATA_BYTES + 1);
-      const bytesRead = fs.readSync(fd, buffer, 0, buffer.length, 0);
-      content = buffer.subarray(0, bytesRead).toString('utf8');
-    } finally {
-      fs.closeSync(fd);
-    }
-  } else {
-    content = String(readFileImpl(skillPath, 'utf8') || '');
-  }
-  if (Buffer.byteLength(content, 'utf8') > MAX_SKILL_METADATA_BYTES) {
-    throw new SkillParseError('Skill exceeds the 15 KiB size limit.');
-  }
-  const { frontmatter } = splitFrontmatter(content);
-  const metadata = parseFrontmatter(frontmatter);
-  const realPath = realpathFn(skillPath);
-  const relPath = path.relative(rootPath, skillPath) || SKILL_FILENAME;
-  const explicitCommand = normalizeString(metadata.command).toLowerCase();
-  const fallbackCommand = path.basename(path.dirname(skillPath)).trim().toLowerCase().replace(/_/g, '-');
-  const commandInvalid = metadata.commandExplicit && !SKILL_COMMAND_PATTERN.test(explicitCommand);
-  const command = SKILL_COMMAND_PATTERN.test(explicitCommand)
-    ? explicitCommand
-    : SKILL_COMMAND_PATTERN.test(fallbackCommand)
-      ? fallbackCommand
-      : '';
-  return {
-    scope,
-    name: metadata.name || path.basename(path.dirname(skillPath)) || 'Unnamed Skill',
-    description: metadata.description,
-    command,
-    commandInvalid,
-    whenToUse: metadata.whenToUse,
-    allowedTools: metadata.allowedTools,
-    always: metadata.always === true,
-    // Discovery is metadata-only. The trusted sidecar owns body loading after
-    // the source has been explicitly enabled.
-    body: '',
-    path: displayPath,
-    realPath,
-    relPath,
-  };
-}
-
-function listSkillFiles(rootPath, options = {}) {
-  const files = [];
-  const fsImpl = options.fsImpl || fs;
-  const includeStats = options.includeStats === true;
-  const normalizeBound = (value, fallback, minimum, maximum) => {
-    if (value === null || value === undefined || String(value).trim() === '') return fallback;
-    const numeric = Number(value);
-    if (!Number.isFinite(numeric)) return fallback;
-    return Math.min(maximum, Math.max(minimum, Math.trunc(numeric)));
-  };
-  const maxFiles = normalizeBound(
-    options.maxFiles,
-    MAX_DISCOVERED_SKILLS_PER_SCOPE,
-    1,
-    MAX_DISCOVERED_SKILLS_PER_SCOPE
-  );
-  const maxDepth = normalizeBound(options.maxDepth, MAX_SKILL_SCAN_DEPTH, 0, MAX_SKILL_SCAN_DEPTH);
-  const stack = [{ currentPath: rootPath, depth: 0 }];
-  const deadline = performance.now() + MAX_SKILL_SCAN_MS;
-  let visited = 0;
-  Object.defineProperty(files, 'partial', { value: false, writable: true });
-  while (stack.length) {
-    const { currentPath, depth } = stack.shift();
-    const entries = [];
-    let directory;
-    try {
-      // Electron 43 has no ASAR opendir; bundled archive contents are immutable.
-      const archiveEntries = options.bundled && /\.asar[\\/]/i.test(currentPath)
-        ? fsImpl.readdirSync(currentPath, { withFileTypes: true }) : null;
-      directory = archiveEntries ? null : fsImpl.opendirSync(currentPath);
-      while (visited < MAX_SKILL_SCAN_ENTRIES && performance.now() < deadline) {
-        const entry = archiveEntries ? archiveEntries.shift() : directory.readSync();
-        if (!entry) break;
-        visited += 1;
-        entries.push(entry);
-      }
-    } catch (_error) {
-      files.partial = true;
-    } finally {
-      directory?.closeSync();
-    }
-    const sortedEntries = entries.sort((left, right) => left.name.localeCompare(right.name));
-    for (const entry of sortedEntries) {
-      if (entry.isFile() && entry.name === SKILL_FILENAME) {
-        const skillPath = path.join(currentPath, entry.name);
-        let signatureEntry;
-        if (includeStats) {
-          try {
-            const stats = fsImpl.statSync(skillPath);
-            signatureEntry = [skillPath, Number(stats.mtimeMs || 0), Number(stats.size || 0)];
-          } catch (error) {
-            signatureEntry = [skillPath, 'error', String(error.code || error.message || 'unknown')];
-          }
-        }
-        files.push(includeStats ? { skillPath, signatureEntry } : skillPath);
-        if (files.length >= maxFiles) {
-          files.partial = true;
-          return files;
-        }
-      }
-    }
-    if (depth < maxDepth) {
-      const directories = sortedEntries.filter((entry) => entry.isDirectory());
-      for (const entry of directories) {
-        stack.push({ currentPath: path.join(currentPath, entry.name), depth: depth + 1 });
-      }
-    }
-    if (visited >= MAX_SKILL_SCAN_ENTRIES || performance.now() >= deadline) {
-      files.partial = true;
-      break;
-    }
-  }
-  return files.sort((left, right) => {
-    const leftPath = includeStats ? left.skillPath : left;
-    const rightPath = includeStats ? right.skillPath : right;
-    return leftPath.localeCompare(rightPath);
-  });
-}
-
 class SkillsService extends EventEmitter {
   constructor({
     configService,
@@ -337,7 +39,9 @@ class SkillsService extends EventEmitter {
     featureEnabled = false,
     homedir = os.homedir,
     logger = null,
-    watchIntervalMs = DEFAULT_WATCH_INTERVAL_MS,
+    watchIntervalMs = DEFAULT_FALLBACK_MS,
+    watchDebounceMs = DEFAULT_DEBOUNCE_MS,
+    watchImpl = null,
     fsImpl = fs,
     readFileImpl = fs.readFileSync,
     buildEntryFromFileImpl = buildEntryFromFile,
@@ -359,22 +63,28 @@ class SkillsService extends EventEmitter {
     this.buildEntryFromFileImpl =
       typeof buildEntryFromFileImpl === 'function' ? buildEntryFromFileImpl : buildEntryFromFile;
     this.realpathImpl = typeof realpathImpl === 'function' ? realpathImpl : ((targetPath) => targetPath);
-    this._watchTimer = null;
     this._windowVisible = true;
     this._watchScanInFlight = false;
     this._lastWatchSignature = '';
     this._lastScopeScan = null;
     this._bundledScan = null;
     this._bundledScopeState = null;
-    const initialWatchSignature = this._buildWatchSignature();
-    this.lastState = this._buildState();
-    this._lastWatchSignature = initialWatchSignature;
+    // Nothing is read here: the first scan runs on the first getState() or
+    // refreshState(), and only then do the folder watchers start.
+    this.lastState = null;
     this._handleConfigChanged = this._handleConfigChanged.bind(this);
     this._pollForChanges = this._pollForChanges.bind(this);
     if (typeof this.configService.on === 'function') {
       this.configService.on('changed', this._handleConfigChanged);
     }
-    this._startWatching();
+    this._watcher = createSkillsWatcher({
+      onChange: this._pollForChanges,
+      watchImpl: typeof watchImpl === 'function' ? watchImpl
+        : (typeof this.fsImpl.watch === 'function' ? this.fsImpl.watch.bind(this.fsImpl) : fs.watch),
+      debounceMs: watchDebounceMs,
+      fallbackMs: this.watchIntervalMs,
+      logger: this.logger,
+    });
   }
 
   dispose() {
@@ -383,22 +93,21 @@ class SkillsService extends EventEmitter {
     } else if (typeof this.configService.removeListener === 'function') {
       this.configService.removeListener('changed', this._handleConfigChanged);
     }
-    this._stopWatching();
+    this._watcher.close();
   }
 
-  // The poll only pushes 'changed' to the Skills UI; getState() rescans on
-  // demand. So a hidden or minimised window stops it, and showing the window
-  // runs one scan at once so the UI catches up.
+  // The watchers only push 'changed' to the Skills UI; getState() rescans on
+  // demand. So a hidden or minimised window releases them, and showing the
+  // window runs one scan at once so the UI catches up and the watchers rebind.
   setWindowVisible(visible) {
     const nextVisible = visible !== false;
     if (nextVisible === this._windowVisible) return;
     this._windowVisible = nextVisible;
     if (!nextVisible) {
-      this._stopWatching();
+      this._watcher.pause();
       return;
     }
-    this._startWatching();
-    if (this._watchTimer) this._pollForChanges();
+    if (this._canWatch()) this._pollForChanges();
   }
 
   _log(level, event, details = {}) {
@@ -472,22 +181,27 @@ class SkillsService extends EventEmitter {
     ];
   }
 
-  _startWatching() {
-    if (!this.featureEnabled || !this._windowVisible || this.watchIntervalMs <= 0 || this._watchTimer) {
-      return;
-    }
-    this._watchTimer = setInterval(this._pollForChanges, this.watchIntervalMs);
-    if (typeof this._watchTimer.unref === 'function') {
-      this._watchTimer.unref();
-    }
+  // Watching needs a first scan (nothing to compare before it), the feature on,
+  // a visible window, and a non-zero fallback interval (0 turns watching off).
+  _canWatch() {
+    return this.featureEnabled && this._windowVisible && this.watchIntervalMs > 0 && this.lastState !== null;
   }
 
-  _stopWatching() {
-    if (!this._watchTimer) {
+  // Bind the debounced watchers to the user and project roots the last scan saw
+  // (never the read-only bundle). A folder the scan did not find rides the slow
+  // fallback timer until it appears.
+  _syncWatchers() {
+    if (!this._canWatch()) {
+      this._watcher.pause();
       return;
     }
-    clearInterval(this._watchTimer);
-    this._watchTimer = null;
+    const watched = [];
+    const missing = [];
+    for (const { scopeDef, normalizedPath, rootStats } of this._lastScopeScan.scopes) {
+      if (scopeDef.scope === SCOPE_BUNDLED || !scopeDef.enabled || scopeDef.blocked || !normalizedPath) continue;
+      (rootStats?.isDirectory() ? watched : missing).push(normalizedPath);
+    }
+    this._watcher.update(watched, missing);
   }
 
   _buildWatchSignature() {
@@ -500,7 +214,7 @@ class SkillsService extends EventEmitter {
       if (scopeDef.scope === SCOPE_BUNDLED && scopeDef.enabled && this._bundledScan) {
         return { ...this._bundledScan, scopeDef };
       }
-      const scopeScan = this._scanScope(scopeDef);
+      const scopeScan = scanScope(scopeDef, this.fsImpl);
       if (scopeDef.scope === SCOPE_BUNDLED && scopeDef.enabled) {
         this._bundledScan = scopeScan;
       }
@@ -554,31 +268,13 @@ class SkillsService extends EventEmitter {
     return JSON.stringify({ settings, scopes: snapshot });
   }
 
-  _scanScope(scopeDef) {
-    const normalizedPath = normalizeString(scopeDef.root);
-    let rootExists = false;
-    let rootStats = null;
-    let files = [];
-    if (scopeDef.enabled && !scopeDef.blocked && normalizedPath) {
-      try {
-        rootExists = this.fsImpl.existsSync(normalizedPath);
-      } catch (_error) {
-        rootExists = false;
-      }
-      try {
-        rootStats = this.fsImpl.statSync(normalizedPath);
-      } catch (_error) {
-        rootStats = null;
-      }
-      if (rootStats?.isDirectory()) {
-        files = listSkillFiles(normalizedPath, {
-          fsImpl: this.fsImpl,
-          includeStats: true,
-          bundled: scopeDef.scope === SCOPE_BUNDLED,
-        });
-      }
-    }
-    return { scopeDef, normalizedPath, rootExists, rootStats, files };
+  _readScope(scopeScan, seenRealPaths) {
+    return readScope(scopeScan, seenRealPaths, {
+      realpathImpl: this.realpathImpl,
+      readFileImpl: this.readFileImpl,
+      buildEntryFromFileImpl: this.buildEntryFromFileImpl,
+      log: (level, event, details) => this._log(level, event, details),
+    });
   }
 
   _pollForChanges() {
@@ -589,6 +285,7 @@ class SkillsService extends EventEmitter {
     try {
       const nextSignature = this._buildWatchSignature();
       if (nextSignature === this._lastWatchSignature) {
+        this._syncWatchers();
         return;
       }
       this._log('INFO', 'skills.changed_detected', {
@@ -602,174 +299,6 @@ class SkillsService extends EventEmitter {
     } finally {
       this._watchScanInFlight = false;
     }
-  }
-
-  _buildWarning(scopeDef, skillPath, error) {
-    const errorCode = normalizeString(error?.code).toLowerCase();
-    const errorName = normalizeString(error?.name);
-    let code = 'skill_load_failed';
-    if (errorName === 'SkillParseError') {
-      code = 'skill_parse_failed';
-    } else if (errorCode === 'enoent' || errorCode === 'eacces' || errorCode === 'eperm') {
-      code = 'skill_read_failed';
-    } else if (errorCode === 'eloop') {
-      code = 'skill_realpath_failed';
-    }
-    return {
-      scope: scopeDef.scope,
-      path: skillPath,
-      code,
-      message: normalizeString(error?.message) || 'Skill could not be loaded.',
-    };
-  }
-
-  _readScope(scopeScan, seenRealPaths) {
-    const {
-      scopeDef,
-      normalizedPath,
-      rootExists,
-      rootStats,
-      files,
-    } = scopeScan;
-    if (!scopeDef.enabled) {
-      return {
-        scope: scopeDef.scope,
-        label: scopeDef.label,
-        path: normalizedPath,
-        enabled: false,
-        status: 'disabled',
-        message: t('main.skills.disabledInSettings', '{scope} skills are disabled in Settings.', { scope: scopeDef.label }),
-        entries: [],
-        warnings: [],
-      };
-    }
-    if (scopeDef.blocked) {
-      return {
-        scope: scopeDef.scope,
-        label: scopeDef.label,
-        path: '',
-        enabled: scopeDef.enabled,
-        status: 'blocked',
-        message: t('main.skills.workspaceRootRequired', 'Set a tools workspace root to enable project skills.'),
-        entries: [],
-      };
-    }
-    if (!normalizedPath) {
-      return {
-        scope: scopeDef.scope,
-        label: scopeDef.label,
-        path: '',
-        enabled: scopeDef.enabled,
-        status: 'missing',
-        message: t('main.skills.folderNotConfigured', 'No skill folder is configured for this scope.'),
-        entries: [],
-      };
-    }
-    if (!rootExists) {
-      return {
-        scope: scopeDef.scope,
-        label: scopeDef.label,
-        path: normalizedPath,
-        enabled: scopeDef.enabled,
-        status: 'missing',
-        message: t('main.skills.folderMissing', 'Skill folder does not exist yet.'),
-        entries: [],
-      };
-    }
-    if (!rootStats || !rootStats.isDirectory()) {
-      return {
-        scope: scopeDef.scope,
-        label: scopeDef.label,
-        path: normalizedPath,
-        enabled: scopeDef.enabled,
-        status: 'invalid',
-        message: t('main.skills.pathNotDirectory', 'Configured skill path is not a directory.'),
-        entries: [],
-      };
-    }
-
-    let realRoot;
-    try {
-      realRoot = this.realpathImpl(normalizedPath);
-    } catch (error) {
-      return {
-        scope: scopeDef.scope,
-        label: scopeDef.label,
-        path: normalizedPath,
-        enabled: scopeDef.enabled,
-        status: 'invalid',
-        message: t('main.skills.folderResolveFailed', 'Skill folder could not be resolved safely.'),
-        entries: [],
-        warnings: [this._buildWarning(scopeDef, normalizedPath, error)],
-      };
-    }
-    const entries = [];
-    const warnings = files.partial ? [{ scope: scopeDef.scope, path: normalizedPath,
-      code: 'skill_load_failed', message: 'Skill discovery is partial: scan limit reached or directory unreadable.' }] : [];
-    for (const { skillPath } of files) {
-      let entry;
-      try {
-        const candidateRealPath = this.realpathImpl(skillPath);
-        const relativeRealPath = path.relative(realRoot, candidateRealPath);
-        if (!relativeRealPath || relativeRealPath.startsWith('..' + path.sep) || path.isAbsolute(relativeRealPath)) {
-          const containmentError = new Error('Skill path resolves outside its configured source.');
-          containmentError.code = 'EPERM';
-          throw containmentError;
-        }
-        entry = this.buildEntryFromFileImpl(
-          scopeDef.scope,
-          realRoot,
-          candidateRealPath,
-          this.realpathImpl,
-          this.readFileImpl,
-          skillPath,
-        );
-      } catch (error) {
-        const warning = this._buildWarning(scopeDef, skillPath, error);
-        warnings.push(warning);
-        this._log('WARN', `skills.${warning.code}`, {
-          scope: scopeDef.scope,
-          path: skillPath,
-          message: warning.message,
-        });
-        continue;
-      }
-      if (seenRealPaths.has(entry.realPath)) {
-        continue;
-      }
-      seenRealPaths.add(entry.realPath);
-      if (entry.commandInvalid) {
-        const warning = {
-          scope: scopeDef.scope,
-          path: skillPath,
-          code: 'invalid_command',
-          message: `Invalid skill command; using '${entry.command}' from the directory name.`,
-        };
-        warnings.push(warning);
-        this._log('WARN', 'skills.invalid_command', {
-          scope: scopeDef.scope,
-          path: skillPath,
-          message: warning.message,
-        });
-      }
-      entries.push(entry);
-    }
-    return {
-      scope: scopeDef.scope,
-      label: scopeDef.label,
-      path: normalizedPath,
-      enabled: scopeDef.enabled,
-      status: entries.length ? 'ready' : 'empty',
-      message: entries.length
-        ? entries.length === 1
-          ? t('main.skills.availableOne', '{count} skill available.', { count: entries.length })
-          : t('main.skills.availableOther', '{count} skills available.', { count: entries.length })
-        : warnings.length
-          ? t('main.skills.noneLoadable', 'No loadable skills found in this folder.')
-          : t('main.skills.noneFound', 'No skills found in this folder yet.'),
-      entries,
-      warnings,
-    };
   }
 
   _buildState() {
@@ -837,8 +366,9 @@ class SkillsService extends EventEmitter {
       this._bundledScopeState = null;
     }
     const nextSignature = signature === null ? this._buildWatchSignature() : signature;
-    if (!force && nextSignature === this._lastWatchSignature) {
+    if (!force && this.lastState !== null && nextSignature === this._lastWatchSignature) {
       const snapshot = cloneSkillsState(this.lastState);
+      this._syncWatchers();
       if (emit) {
         this.emit('changed', snapshot, { reason });
       }
@@ -848,6 +378,7 @@ class SkillsService extends EventEmitter {
     this.lastState = nextState;
     this._lastWatchSignature = nextSignature;
     const snapshot = cloneSkillsState(this.lastState);
+    this._syncWatchers();
     if (emit) {
       this.emit('changed', snapshot, { reason });
     }
@@ -873,7 +404,7 @@ class SkillsService extends EventEmitter {
     const seenRealPaths = new Set(state.scopes
       .filter((scope) => scope.scope !== SCOPE_PROJECT)
       .flatMap((scope) => scope.entries.map((entry) => entry.realPath)));
-    const projectScope = this._readScope(this._scanScope(scopeDef), seenRealPaths);
+    const projectScope = this._readScope(scanScope(scopeDef, this.fsImpl), seenRealPaths);
     const scopes = state.scopes.map((scope) => (scope.scope === SCOPE_PROJECT ? projectScope : scope));
     return cloneSkillsState(this._summarizeState(scopes, state.settings,
       new Set(state.settings.disabledSkillIds)));
@@ -882,14 +413,10 @@ class SkillsService extends EventEmitter {
   setFeatureEnabled(enabled) {
     const nextValue = enabled === true;
     if (nextValue === this.featureEnabled) {
-      return this.getState();
+      // Boot re-applies the same flag: that must not trigger the first scan.
+      return this.lastState === null ? null : this.getState();
     }
     this.featureEnabled = nextValue;
-    if (nextValue) {
-      this._startWatching();
-    } else {
-      this._stopWatching();
-    }
     return this.refreshState({
       emit: true,
       reason: 'skills_feature_enabled_updated',
@@ -951,14 +478,5 @@ class SkillsService extends EventEmitter {
 }
 
 module.exports = {
-  SKILL_FILENAME,
-  SCOPE_BUNDLED,
-  SCOPE_PROJECT,
-  SCOPE_USER,
-  SkillParseError,
   SkillsService,
-  buildEntryFromFile,
-  listSkillFiles,
-  parseFrontmatter,
-  splitFrontmatter,
 };

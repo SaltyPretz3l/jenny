@@ -159,3 +159,40 @@ test('M1: a path label that was cut or had characters removed marks the diff as 
   assert.equal(projectToolDiff('edit_file', { file_path: 'ok/file.js', old_string: 'a', new_string: 'b' }).truncated, false);
   assert.equal(projectToolDiff('write_file', { file_path: 'ok/file.js', content: 'x' }).truncated, false);
 });
+
+// Row 214 Q7: a credential file's change is counted, never drawn.
+test('a .env write or edit projects its counts and a marker, with no content line', () => {
+  const write = projectToolDiff('write_file', { path: '.ENV', content: 'API_KEY=hunter2\nB=2\n' });
+  assert.deepEqual(write, {
+    path_label: '.ENV', unified: '', added: 2, removed: 0, truncated: true, sensitive: true, hidden: { kind: 'write', lines: 2 },
+  });
+  for (const edits of [[{ old_string: 'A=1\nB=2', new_string: 'A=hunter2' }], JSON.stringify([{ old_string: 'A=1\nB=2', new_string: 'A=hunter2' }])]) {
+    const edit = projectToolDiff('edit_file', { file_path: 'keys\\id_rsa', edits });
+    assert.deepEqual(edit, {
+      path_label: 'keys\\id_rsa', unified: '', added: 1, removed: 2, truncated: true, sensitive: true,
+      hidden: { kind: 'edit', edits: 1, removed_lines: 2, added_lines: 1 },
+    });
+  }
+  assert.equal(JSON.stringify([write]).includes('hunter2'), false);
+});
+
+test('a path with .. or in a credential folder is hidden; src/secrets.py and the guard off are not', () => {
+  assert.equal(projectToolDiff('write_file', { path: 'a/../.env', content: 'x' }).sensitive, true);
+  assert.equal(projectToolDiff('write_file', { path: '.aws/credentials', content: 'x' }).sensitive, true);
+  assert.equal(projectToolDiff('write_file', { path: 'src/secrets.py', content: 'x' }).sensitive, undefined);
+  assert.equal(projectToolDiff('write_file', { path: 'src/secrets.py', content: 'x' }).unified.includes('+x'), true);
+  assert.equal(projectToolDiff('write_file', { path: 'src/a.js', content: 'x' }, { sensitive: true }).sensitive, true);
+  const saved = process.env.JENNY_ENABLE_SENSITIVE_PATH_GUARD;
+  process.env.JENNY_ENABLE_SENSITIVE_PATH_GUARD = '0';
+  try {
+    assert.equal(projectToolDiff('write_file', { path: '.env', content: 'x' }).unified.includes('+x'), true);
+  } finally {
+    if (saved === undefined) delete process.env.JENNY_ENABLE_SENSITIVE_PATH_GUARD;
+    else process.env.JENNY_ENABLE_SENSITIVE_PATH_GUARD = saved;
+  }
+});
+
+test('an input that was already hidden projects no counts', () => {
+  const diff = projectToolDiff('write_file', { path: '.env', content: '[contents hidden: sensitive file]' });
+  assert.deepEqual(diff, { path_label: '.env', unified: '', added: 0, removed: 0, truncated: true, sensitive: true });
+});

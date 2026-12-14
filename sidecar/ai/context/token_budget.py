@@ -142,6 +142,11 @@ class TokenBudget:
     # Row 166 D3: a compaction point in whole-prompt tokens (the provider's units). The lower of
     # it and the ratio's point wins; None leaves every number as the ratio alone gives it.
     auto_compact_tokens: int | None = None
+    # The measured size of the request's tool schemas, in this budget's units (0 when
+    # unmeasured). The quarter-window cap on the tool reserve guards a flat or framing-inflated
+    # estimate; it never holds back less than the schemas really take, or the prompt the
+    # provider receives lands past the trigger (gate 2026-12-12: 17-20k of schemas on 32k).
+    tool_schema_tokens: int = 0
 
     def _output_reservation(self) -> int:
         # Cap the output reservation used for budgeting so a model's advertised
@@ -169,11 +174,12 @@ class TokenBudget:
         return min(requested, output_reservation_cap)
 
     def tool_overhead(self, num_tools: int = 0) -> int:
-        """Tokens reserved for the request's tool schemas (capped at a quarter)."""
-        return min(
-            self.tool_overhead_per_tool * max(0, int(num_tools)),
-            self.context_window // 4,
-        )
+        """Tokens reserved for the request's tool schemas (capped at a quarter of the window,
+        or at the measured schemas when those are larger, within the room the reply leaves)."""
+        cap = self.context_window // 4
+        if self.tool_schema_tokens > cap:
+            cap = min(self.tool_schema_tokens, max(0, self.context_window - self.reply_floor()))
+        return min(self.tool_overhead_per_tool * max(0, int(num_tools)), cap)
 
     def summary_reservation(self) -> int:
         """Budgeting share for the compaction summary (capped at an eighth)."""
@@ -298,8 +304,10 @@ class TokenBudget:
         the provider's whole-prompt count, which includes them. Adding the tool
         reserve back puts both sides of the meter in the same units.
         """
-        threshold = self.auto_compact_threshold(num_tools)
-        return threshold + self.tool_overhead(num_tools) if threshold > 0 else 0
+        # The message share plus the tool reserve is the trigger itself; stated so when the
+        # schemas fill the trigger and no message share is left (a provider count still
+        # compares against the whole figure).
+        return self.trigger()
 
     def error_threshold(self, num_tools: int = 0) -> int:
         return self._provider_share(self.error_line(), num_tools)
@@ -473,7 +481,11 @@ class BudgetTracker:
         # figure holds, exactly as context.preview adds them (the measured schemas, not the
         # 1.25x reserve), so the idle and live ticks agree.
         threshold = self.budget.new_turn_threshold(self.num_tools)
-        return threshold + self.meter_tool_tokens() if threshold > 0 else 0
+        if threshold <= 0:
+            return 0
+        # Never past the whole-prompt trigger: tools promoted mid-turn (tool_search) can be
+        # measured larger than the budget's reserve was.
+        return min(threshold + self.meter_tool_tokens(), self.budget.trigger())
 
     def record_iteration(
         self,
@@ -756,6 +768,7 @@ def apply_budget_check(  # noqa: PLR0913 - keyword-only budget inputs.
         measured_per_tool = measured_tool_overhead_per_tool(tool_schema_tokens, num_tools)
         if measured_per_tool is not None:
             budget_kwargs["tool_overhead_per_tool"] = measured_per_tool
+            budget_kwargs["tool_schema_tokens"] = int(tool_schema_tokens or 0)
     if warning_ratio is not None:
         budget_kwargs["warning_ratio"] = float(warning_ratio)
     budget_kwargs["auto_compact_ratio"] = resolve_auto_compact_ratio(

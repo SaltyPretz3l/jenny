@@ -34,7 +34,7 @@
   const BYTES_PER_MB = 1000 * 1000;
 
   const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
-    || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+    || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
   const settingsSupport = (typeof globalThis !== 'undefined' && globalThis.rendererSettingsSupport)
     || (typeof require === 'function' ? require('./renderer-settings-support.js') : null);
 
@@ -277,7 +277,7 @@
           const blocked = Boolean(toggle) && !row.hasAttribute('data-setting-parent-off')
             && (toggle.hasAttribute('data-setting-unavailable') || (toggle.disabled && !toggle.hasAttribute('data-setting-busy')));
           const field = settingsSupport.DEFAULT_TOOL_CONFIG_FIELDS.find((entry) => entry.key === key);
-          help.textContent = settingsSupport.composeToolHelp(field, { pdfAddonNeeded: needed, blocked });
+          help.textContent = settingsSupport.composeToolHelp(field, { pdfAddonNeeded: needed, blocked, blockedBy: row.dataset?.toolBlockedBy });
         }
       }
       if (!host) return;

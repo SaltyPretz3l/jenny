@@ -1,4 +1,4 @@
-const { projectTurnTree } = require('../../renderer/chat/renderer-turn-tree-projector');
+const { projectTurnTree } = require('../../shared/renderer-turn-tree-projector');
 const {
   TURN_EVENT_LOG_VERSION,
   persistDurableTurnEvents,
@@ -7,6 +7,10 @@ const {
   createPromotedObservationQueue,
   mergePromotedObservationsIntoTurnEvents,
 } = require('./tool-observation-promotion');
+const {
+  mergeCapturedWithProjected,
+  stampLiveMatchingEventIds,
+} = require('./canonical-turn-event-mid-turn-merge');
 const { normalizeSourceCitations } = require('./tool-result-source-metadata');
 const { normalizeToolResultDiffMetadata } = require('./tool-result-diff-metadata');
 const { resolveCanonicalTextMessageOwners } = require('./canonical-text-message-ownership');
@@ -219,9 +223,6 @@ class CanonicalTurnEventCollector {
   // tool_result) come for free. Normalization is the bounded untrusted-input
   // chokepoint in tool-result-source-metadata.js.
   _maybeDeriveSourceCitations(capturedEvent) {
-    if (this.featureFlags?.source_citations !== true) {
-      return;
-    }
     if (!capturedEvent || normalizeId(capturedEvent.kind) !== 'tool_result') {
       return;
     }
@@ -429,6 +430,13 @@ class CanonicalTurnEventCollector {
   }
 
   buildFinalizedTurnEvents(turnId, messages) {
+    return stampLiveMatchingEventIds(
+      this.assembleFinalizedTurnEvents(turnId, messages),
+      buildMessageIndex(Array.isArray(messages) ? messages : [])
+    );
+  }
+
+  assembleFinalizedTurnEvents(turnId, messages) {
     const normalizedTurnId = normalizeId(turnId);
     const sourceMessages = Array.isArray(messages) ? messages : [];
     // Earlier attempts already published their canonical prefix. Projecting
@@ -499,26 +507,12 @@ class CanonicalTurnEventCollector {
       return capturedReplacementKeys.has(kind);
     }
     if (this.canonicalPrimary && capturedLiveEvents.length) {
-      const prefixKinds = new Set(['user_prompt', 'attachment_cluster', 'system_notice']);
-      const prefixEvents = [];
-      const suffixEvents = [];
-      for (const event of projectedEvents) {
-        const kind = normalizeId(event?.kind);
-        if (capturedReplacesProjectedEvent(event)) {
-          continue;
-        }
-        const persisted = buildPersistedTurnEvent(event, messageById);
-        if (prefixKinds.has(kind)) {
-          prefixEvents.push(persisted);
-        } else {
-          suffixEvents.push(persisted);
-        }
-      }
-      return this.mergePromotedObservations(normalizedTurnId, [
-        ...prefixEvents,
-        ...capturedLiveEvents.map((event) => buildPersistedTurnEvent(event, messageById)),
-        ...suffixEvents,
-      ]);
+      return this.mergePromotedObservations(normalizedTurnId, mergeCapturedWithProjected({
+        projectedEvents,
+        capturedLiveEvents,
+        capturedReplacesProjectedEvent,
+        messageById,
+      }));
     }
     // source_citations rides inside its producing tool's span (it carries the
     // same tool_call_id), so both merge paths below emit it directly after

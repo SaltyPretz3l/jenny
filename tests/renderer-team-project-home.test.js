@@ -8,6 +8,7 @@ const assert = require('node:assert/strict');
 const { P1, P2, S1, S2, OTHER, DOT, MAYA, project, listAnswer, conversation, openProjects, projectRow, pageSection, region, flush, memberTeam, CHAT_PEOPLE } = require('./helpers/team-project-renderer-host');
 const { chatChannel, overview } = require('./helpers/team-settings-harness');
 const words = require('../renderer/shell/renderer-settings-team-strings');
+const { assertDeclares, loadCascade } = require('./helpers/css-cascade');
 
 const MB = 1024 * 1024;
 const text = (el) => { const walk = el.ownerDocument.createTreeWalker(el, 4); const out = []; while (walk.nextNode()) out.push(walk.currentNode.nodeValue); return out.join(' ').replace(/\s+/g, ' ').trim(); };
@@ -60,7 +61,8 @@ test('the header switch Home | Settings draws before Rename; Home is the default
   assert.equal(group.getAttribute('role'), 'radiogroup');
   assert.deepEqual([...group.querySelectorAll('[role="radio"]')].map((el) => [el.textContent, el.getAttribute('aria-checked')]), [['Home', 'true'], ['Settings', 'false']]);
   assert.ok(group.compareDocumentPosition(act(h, 'rename')) & 4, 'the switch comes before Rename (an admin)');
-  assert.deepEqual(parts(h), ['header', 'notes', 'lede', 'home', 'brain', 'members', 'rules', 'review', 'model', 'pulse', 'files', 'commands', 'activity', 'delete', 'join']);
+  assert.deepEqual(parts(h), ['header', 'notes', 'lede', 'home', 'groups', 'head-knows', 'brain', 'head-people', 'members', 'head-approvals', 'rules', 'review',
+    'head-workspace', 'model', 'pulse', 'files', 'commands', 'head-activity', 'activity', 'head-leave', 'leave', 'delete', 'join']);
   assert.deepEqual(sections(h), ['home-actions', 'home-chats', 'home-brief', 'home-places']);
   await settingsView(h);
   assert.equal(region(h).querySelector('.team-page-switch [aria-checked="true"]').textContent, 'Settings');
@@ -136,7 +138,7 @@ test('Home: a decision row and the brief link open Settings; the decision gets t
   pageSection(h, 'home-brief').querySelector('.team-home__more a').click();
   await flush();
   assert.equal(region(h).querySelector('.team-page-switch [aria-checked="true"]').textContent, 'Settings');
-  assert.equal(doc(h).activeElement, pageSection(h, 'brief').querySelector('h3'), 'the focus goes to the brief section’s heading');
+  assert.equal(doc(h).activeElement, pageSection(h, 'brief').querySelector('h4'), 'the focus goes to the brief section’s heading');
   region(h).querySelector('.team-page-switch [data-value="home"]').click();
   pageSection(h, 'home-brief').querySelector('[data-decision-id="dec_b"]').click();
   await flush();
@@ -146,14 +148,15 @@ test('Home: a decision row and the brief link open Settings; the decision gets t
   assert.equal(row.getAttribute('data-jumped'), 'true');
 });
 
-test('summary-jump on Home switches to Settings first and opens its fold', async (t) => {
+test('summary-jump on Home switches to Settings first and shows the group that holds its section', async (t) => {
   const { h } = await openPage(P2);
   t.after(h.restore);
   region(h).querySelector('.team-page').insertAdjacentHTML('beforeend', '<a href="#" data-project-action="summary-jump" data-jump="rules">Always allowed</a>');
   act(h, 'summary-jump').click();
   await flush();
   assert.equal(region(h).querySelector('.team-page-switch [aria-checked="true"]').textContent, 'Settings');
-  assert.equal(region(h).querySelector('details[data-team-fold="rules"]').open, true);
+  assert.equal(region(h).querySelector('[data-team-group="approvals"]').hidden, false);
+  assert.equal(h.window.document.activeElement, pageSection(h, 'rules').querySelector('h4'));
 });
 
 test('Home: Channels and boards list the channel, each live sub-channel with its unread and each board; an unread change redraws it', async (t) => {
@@ -199,22 +202,22 @@ test('Home: Recent changes shows the three newest with the Changes tab’s by-li
   assert.equal(pageSection(none.h, 'home-changes'), null, 'nothing yet: the section is left out');
 });
 
-test('Settings: every old section in the old order plus Commands (off, greyed, its words); no Files buttons and no Boards list; the new lede', async (t) => {
+test('Settings: every old section in the old order plus Commands (the real section, row 145 C4); no Files buttons and no Boards list; the new lede', async (t) => {
   const { h } = await openPage(P2);
   t.after(h.restore);
   await settingsView(h);
-  assert.deepEqual(sections(h), ['brief', 'decisions', 'members', 'rules', 'review', 'model', 'pulse', 'commands', 'activity', 'delete']);
-  assert.match(text(region(h).querySelector('.team-page__lede')), /^Who is in palette-tools, what Jenny may do here without asking, and how changes are reviewed\. Admins change these; everyone can read them\./);
+  assert.deepEqual(sections(h), ['brief', 'decisions', 'members', 'rules', 'review', 'model', 'pulse', 'commands', 'activity', 'leave', 'delete']);
+  assert.match(text(region(h).querySelector('.team-page__lede')), /^What Jenny knows here, who works in palette-tools, and what Jenny may do here without asking\./);
   for (const action of ['browse-files', 'upload', 'download', 'upload-menu', 'board-open']) assert.equal(act(h, action), null, action);
   const commands = pageSection(h, 'commands');
-  const toggle = commands.querySelector('[role="switch"]');
-  assert.deepEqual([text(commands.querySelector('h3')), toggle.getAttribute('aria-checked'), toggle.disabled], ['Commands', 'false', true]);
-  assert.equal(text(commands.querySelector('.inv-toggle-label')), 'Let Jenny run commands in this project');
-  assert.equal(text(commands.querySelector('.inv-toggle-description')), 'Not in this version yet. It arrives with shared commands, and needs Docker on the team’s host.');
+  assert.deepEqual([text(commands.querySelector('h4')), commands.querySelector('h4').classList.contains('team-sec-quiet')], ['Commands', true]);
+  assert.equal(text(commands).includes('Not in this version yet'), false, 'the retired placeholder is gone');
+  assert.equal(commands.querySelector('[role="switch"]'), null, 'no switch: the three-way control and the Dependencies button (tests/renderer-team-project-commands.test.js)');
+  assert.ok(commands.querySelector('[data-commands-mode]') && commands.querySelector('[data-project-action="commands-prepare"]'));
   const writer = await openPage(P1);
   t.after(writer.h.restore);
   await settingsView(writer.h);
-  assert.ok(pageSection(writer.h, 'commands').querySelector('[role="switch"]'), 'shown to everyone');
+  assert.ok(pageSection(writer.h, 'commands').querySelector('[data-commands-mode]'), 'shown to everyone');
 });
 
 test('one read per project: a page makes one settings read and one brief and decisions read; their pushes make the next read fresh', async (t) => {
@@ -398,7 +401,7 @@ test('import: the preview shows the counts for the choice, the switch changes th
   assert.match(home().textContent, /in 5 parts\. If you stop, what has arrived stays on the team\./);
   push({ ...base, state: 'done', files: 9412, bytes: 640 * 1024 * 1024 });
   await flush();
-  assert.match(home().textContent, /Imported jenny \(9,412 files, 640 MB\)\. Left out: \.git\./);
+  assert.match(home().textContent, /Imported jenny \(9,412 files, 640 MB\)\. Left out: \.git, and 32,465 files your \.gitignore names\. These are never copied to a team\./); // the preview's count
   push({ kind: 'transfer', direction: 'upload', project_id: P1, imported: true, folder: 'jenny', state: 'cancelled' });
   await flush();
   assert.match(home().textContent, /The import was stopped\. What had already arrived stays on the team\./);
@@ -449,4 +452,57 @@ test('linked folder: Home shows the line; Update previews five counts and the pr
   await flush();
   assert.equal(line(), null);
   assert.match(home().textContent, /Unlinked\. The files on the team and the folder on this PC are both as they were\./);
+});
+
+// Gate 2026-12-12 (rows 225): at 1455 px "Unlink" wrapped to a row of its own beside nothing; the two buttons wrap as one pair.
+test('linked folder: Update and Unlink are one nowrap pair inside the line, so Unlink never drops alone', async (t) => {
+  const link = { ok: true, linked: true, path: 'D:/scratch/gates-1212/t-owner/import-src', folder: 'import-src', leave_out: true, updated_at: Date.now() - 60_000 };
+  const { h } = await openPage(P1, { answers: { projectLink: link } });
+  t.after(h.restore);
+  await flush();
+  const line = pageSection(h, 'home-actions').querySelector('.team-link-line');
+  const pair = act(h, 'link-update').parentElement;
+  assert.equal(act(h, 'link-unlink').parentElement, pair, 'Update and Unlink share one parent');
+  assert.equal(pair.className, 'team-link-line__actions');
+  assert.equal(pair.parentElement, line, 'the pair is a direct child of the line, a sibling of the path text');
+  const css = loadCascade();
+  assertDeclares(css, '.team-link-line__actions', { display: 'inline-flex', 'flex-wrap': 'nowrap' });
+});
+
+// Gate 2026-12-12 (row 225): the done line said what is never copied but not the files .gitignore left out, which the preview counted.
+test('import: the done line counts the files .gitignore left out, as the preview did; nothing when the switch is off or Git is absent', async (t) => {
+  const TOKEN = 'c'.repeat(32);
+  let plan;
+  const make = (extra) => ({ ok: true, started: false, token: TOKEN, folder: 'jenny', git: true, on: { files: 100, bytes: 1024, ok: true }, off: { files: 112, bytes: 2048, ok: true }, left_out: ['.git'], links_skipped: 0, unreadable: 0, ...extra });
+  const { h, push } = await openPage(P1, { answers: { importPlan: () => plan, importStart: { ok: true, started: true, folder: 'jenny', files: 100, bytes: 1, left_out: ['.git'] } } });
+  t.after(h.restore);
+  const home = () => pageSection(h, 'home-actions');
+  const done = async (files, left_out = ['.git']) => {
+    push({ kind: 'transfer', direction: 'upload', project_id: P1, imported: true, folder: 'jenny', state: 'done', files, bytes: 1024, left_out });
+    await flush();
+    return text(home());
+  };
+  const start = async (switchOff) => {
+    act(h, 'upload-menu').click();
+    menuItems(h)[2].click();
+    await flush();
+    if (switchOff) { home().querySelector('.team-import [role="switch"]').click(); await flush(); }
+    act(h, 'import-start').click();
+    await flush();
+  };
+  plan = make({});
+  await start(false);
+  assert.match(await done(100), /Imported jenny \(100 files, 1 KB\)\. Left out: \.git, and 12 files your \.gitignore names\. These are never copied to a team\./);
+  plan = make({ off: { files: 101, bytes: 2048, ok: true } });
+  await start(false);
+  assert.match(await done(100), /Left out: \.git, and 1 file your \.gitignore names\./);
+  plan = make({});
+  await start(true);
+  assert.doesNotMatch(await done(112), /gitignore/);
+  plan = make({ git: false });
+  await start(false);
+  assert.doesNotMatch(await done(100), /gitignore/);
+  plan = make({ left_out: [] });
+  await start(false);
+  assert.match(await done(100, []), /Left out: 12 files your \.gitignore names\./);
 });

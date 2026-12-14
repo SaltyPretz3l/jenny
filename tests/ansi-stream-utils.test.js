@@ -9,7 +9,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
-const { createAnsiStreamStripper } = require('../renderer/shared/ansi-stream-utils');
+const { createAnsiStreamStripper } = require('../shared/ansi-stream-utils');
 
 const ESC = String.fromCharCode(27);
 const BEL = String.fromCharCode(7);

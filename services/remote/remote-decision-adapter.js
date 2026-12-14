@@ -18,6 +18,7 @@ const { createDecisionAdapter } = require('../../server/decision-adapter');
 const { visibleInputDigest } = require('../backend/parked-approval-gate');
 const { guidedDenyTool } = require('../backend/chat-stream-tool-approval');
 const { REMOTE_LIMITS } = require('./remote-limits');
+const { CONTENT_FIELDS } = require('../tools/sensitive-write-input');
 const { remoteError } = require('./remote-errors');
 const {
   isDesktopOnlyTool, assertToolAnswerable, usesDesktopOnlyFamily, assertNoDesktopOnlyFamily, COMMAND_TOOLS: COMMAND_TOOL_NAMES, FILE_TOOLS: FILE_TOOL_NAMES,
@@ -94,18 +95,31 @@ const FILE_TOOLS = new Set(FILE_TOOL_NAMES);
 const EXACT_FIELD_MAX = 8 * 1024;
 const EXACT_FIELDS_MAX = 8;
 
+// The counts a hidden change carries: bounded integers by name, nothing else.
+function hiddenCounts(hidden) {
+  const source = hidden && typeof hidden === 'object' ? hidden : {};
+  const counts = { kind: source.kind === 'edit' ? 'edit' : 'write' };
+  for (const name of ['lines', 'edits', 'removed_lines', 'added_lines']) {
+    if (safeInteger(source[name]) !== null) counts[name] = source[name];
+  }
+  return counts;
+}
+
 function exactFacts(toolName, exact) {
   if (!COMMAND_TOOLS.has(toolName) && !FILE_TOOLS.has(toolName)) return null;
   if (!exact || exact.too_large === true || !Array.isArray(exact.fields)) return { fields: [], complete: false };
   // Nothing shown is never whole.
   let complete = exact.fields.length > 0 && exact.fields.length <= EXACT_FIELDS_MAX;
-  const fields = exact.fields.slice(0, EXACT_FIELDS_MAX).map((field) => {
-    const text = String(field?.text ?? '');
-    const cut = cutChars(text, EXACT_FIELD_MAX);
-    if (cut.length !== text.length) complete = false;
-    return { name: cutChars(String(field?.name || ''), 64), text: cut };
-  });
-  return { fields, complete };
+  // Row 214 Q7: a credential file's contents are hidden on the card, so they are not sent to a phone either.
+  const sensitive = exact.sensitive === true;
+  const fields = exact.fields.filter((field) => !sensitive || !CONTENT_FIELDS.includes(field?.name))
+    .slice(0, EXACT_FIELDS_MAX).map((field) => {
+      const text = String(field?.text ?? '');
+      const cut = cutChars(text, EXACT_FIELD_MAX);
+      if (cut.length !== text.length) complete = false;
+      return { name: cutChars(String(field?.name || ''), 64), text: cut };
+    });
+  return { fields, complete, ...(sensitive ? { sensitive: true, hidden: hiddenCounts(exact.hidden) } : {}) };
 }
 
 // R5.2 (security review): what a phone may allow is what it was shown whole. A command needs its
@@ -151,10 +165,10 @@ function createRemoteDecisionAdapter({
   }
 
   // Only the named diff fields leave; the raw tool input never does.
-  function diffFor(toolName, toolInput) {
+  function diffFor(toolName, toolInput, sensitive = false) {
     let diff;
     try {
-      diff = projectToolDiff(toolName, toolInput);
+      diff = projectToolDiff(toolName, toolInput, { sensitive });
     } catch {
       return null;
     }
@@ -165,6 +179,7 @@ function createRemoteDecisionAdapter({
       added: safeInteger(diff.added) ?? 0,
       removed: safeInteger(diff.removed) ?? 0,
       truncated: diff.truncated === true,
+      ...(diff.sensitive === true ? { sensitive: true, hidden: hiddenCounts(diff.hidden) } : {}),
     };
   }
 
@@ -177,7 +192,7 @@ function createRemoteDecisionAdapter({
       const pending = map.get(row.approval_id);
       if (!pending || String(pending.callId || '') !== row.call_id) continue;
       const { digest, allowable } = liveDigest(pending);
-      const { diff, exact } = fileView(row.tool_name, diffFor(row.tool_name, pending.toolInput), exactFacts(row.tool_name, pending.exactApproval));
+      const { diff, exact } = fileView(row.tool_name, diffFor(row.tool_name, pending.toolInput, pending.exactApproval?.sensitive === true), exactFacts(row.tool_name, pending.exactApproval));
       rows.push({
         approval_id: row.approval_id,
         decision_revision: row.decision_revision,
@@ -350,7 +365,7 @@ function createRemoteDecisionAdapter({
     if (params.decision === 'approve_once') {
       assertToolAnswerable(toolName);
       if (!allowable) throw remoteError('invalid_request', 'cannot_allow');
-      const shown = fileView(toolName, diffFor(toolName, pending.toolInput), exactFacts(toolName, pending.exactApproval));
+      const shown = fileView(toolName, diffFor(toolName, pending.toolInput, pending.exactApproval?.sensitive === true), exactFacts(toolName, pending.exactApproval));
       const listed = hosted.listApprovals(params.session_id).find((row) => row.approval_id === params.approval_id);
       const textWhole = fits(pending.summary ?? listed?.summary, SUMMARY_MAX) && fits(listed?.summary, SUMMARY_MAX);
       if (!shownWhole(toolName, shown.exact, shown.diff, textWhole)) throw remoteError('invalid_request', 'cannot_allow');

@@ -8,6 +8,7 @@ const test = require('node:test');
 const { JSDOM } = require('jsdom');
 const { SKIP } = require('./helpers/composer-layout-harness');
 const { withSharedBrowser, closeSharedBrowser } = require('./helpers/layout-shared-browser');
+const { assertDeclares, loadCascade } = require('./helpers/css-cascade');
 
 test.after(closeSharedBrowser);
 
@@ -17,51 +18,32 @@ function readRepoFile(relativePath) {
   return fs.readFileSync(path.join(repoRoot, relativePath), 'utf8');
 }
 
-function findRuleBody(css, selector) {
-  for (const match of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
-    const selectorList = match[1].replace(/\/\*[\s\S]*?\*\//g, '');
-    if (selectorList.split(',').map((item) => item.trim()).includes(selector)) return match[2];
-  }
-  return '';
-}
+const SHELL = { sheet: 'styles/chat-composer-shell-v2.css' };
 
 test('composer model carrier shells remain hidden beneath author styles', () => {
-  const css = readRepoFile('styles/chat-composer-shell-v2.css');
+  const css = loadCascade();
 
-  assert.match(
-    findRuleBody(css, '.composer-model-popover .composer-select-shell[hidden]'),
-    /display:\s*none;/
-  );
-  assert.match(findRuleBody(css, '.composer-model-carriers[hidden]'), /display:\s*none;/);
-  assert.doesNotMatch(
-    css,
-    /\.composer-model-popover \.composer-select-shell\s*\{[^}]*display:\s*flex;/s
-  );
-  assert.doesNotMatch(css, /\.composer-model-popover-source/);
+  assertDeclares(css, '.composer-model-popover .composer-select-shell[hidden]', { display: 'none' }, SHELL);
+  assertDeclares(css, '.composer-model-carriers[hidden]', { display: 'none' }, SHELL);
+  assert.equal(css.values('.composer-model-popover .composer-select-shell', 'display', SHELL).includes('flex'), false);
+  assert.deepEqual(css.rulesMatching(/\.composer-model-popover-source/, SHELL).map((rule) => rule.selector), []);
 });
 
 test('composer model pill labels truncate within the rail', () => {
-  const css = readRepoFile('styles/chat-composer-shell-v2.css');
-  const body = findRuleBody(css, '.composer-model-pill .inv-chip-label');
+  const css = loadCascade();
 
-  assert.match(body, /max-width:\s*[^;]+;/);
-  assert.match(body, /text-overflow:\s*ellipsis;/);
+  assertDeclares(css, '.composer-model-pill .inv-chip-label', { 'max-width': /\S/, 'text-overflow': 'ellipsis' }, { ...SHELL, at: null });
 });
 
 // Seen live: seven effort choices beside the label ran past the popover and were cut off.
 test('the thinking row wraps so no effort choice is cut off', () => {
-  const css = readRepoFile('styles/chat-composer-shell-v2.css');
+  const css = loadCascade();
 
-  assert.match(findRuleBody(css, '.composer-model-picker-thinking'), /flex-wrap:\s*wrap;/);
-  const segments = findRuleBody(css, '.composer-model-picker-segments');
-  assert.match(segments, /flex-wrap:\s*wrap;/);
-  assert.match(segments, /max-width:\s*100%;/);
-  assert.match(findRuleBody(css, '.composer-model-picker-segment'), /white-space:\s*nowrap;/);
-  assert.match(findRuleBody(css, '.composer-model-picker-segments:has(> :nth-child(6))'), /flex:\s*1 1 100%;/);
-  assert.match(
-    findRuleBody(css, '.composer-model-picker-segments:has(> :nth-child(7)) .composer-model-picker-segment'),
-    /padding-inline:\s*var\(--space-2\);/,
-  );
+  assertDeclares(css, '.composer-model-picker-thinking', { 'flex-wrap': 'wrap' }, SHELL);
+  assertDeclares(css, '.composer-model-picker-segments', { 'flex-wrap': 'wrap', 'max-width': '100%' }, SHELL);
+  assertDeclares(css, '.composer-model-picker-segment', { 'white-space': 'nowrap' }, SHELL);
+  assertDeclares(css, '.composer-model-picker-segments:has(> :nth-child(6))', { flex: '1 1 100%' }, SHELL);
+  assertDeclares(css, '.composer-model-picker-segments:has(> :nth-child(7)) .composer-model-picker-segment', { 'padding-inline': 'var(--space-2)' }, SHELL);
 });
 
 test('composer model popover contains the picker before hidden select carriers', () => {
@@ -91,7 +73,7 @@ async function openModelMenu(browser, { width, height }) {
   const page = await browser.newPage({ viewport: { width, height }, bypassCSP: true });
   await page.route('**/*', (route) => (/\.m?js(\?|$)/.test(route.request().url()) ? route.abort() : route.continue()));
   await page.goto(require('node:url').pathToFileURL(path.join(repoRoot, 'index.html')).href);
-  for (const file of ['renderer/shared/string-utils.js', 'renderer/inventory/chip.js']) {
+  for (const file of ['shared/string-utils.js', 'renderer/inventory/chip.js']) {
     await page.addScriptTag({ content: readRepoFile(file) });
   }
   await page.evaluate(() => {
@@ -166,9 +148,8 @@ test('a tall window leaves the model menu as it was: the list keeps its 320px ca
 // bar, a hint on its own row) lifts the pill, and the menu with it, back over the top rail; the room measured when the
 // menu opens (fitMenuRoom) holds it under the rail whatever stands below.
 test('a taller composer foot: the measured room keeps the model menu below the top rail', { skip: SKIP }, async () => {
-  const css = readRepoFile('styles/chat-composer-shell-v2.css');
-  assert.match(findRuleBody(css, '.composer-model-popover'),
-    /max-block-size:\s*var\(--composer-model-popover-room,\s*calc\(100dvh - var\(--titlebar-height\) - 190px\)\);/);
+  assertDeclares(loadCascade(), '.composer-model-popover',
+    { 'max-block-size': 'var(--composer-model-popover-room, calc(100dvh - var(--titlebar-height) - 190px))' }, SHELL);
   await withSharedBrowser(async (browser) => {
     const page = await openModelMenu(browser, { width: 1024, height: 720 });
     await page.addScriptTag({ content: readRepoFile('renderer/chat/renderer-composer-model-picker-utils.js') });

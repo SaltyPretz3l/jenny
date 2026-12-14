@@ -19,6 +19,7 @@ const { createConversationThreads } = require('../../server/team/conversation-th
 const { createConversationThreadStore } = require('../../server/team/conversation-threads-store');
 const { command, createFixture, createSession } = require('../helpers/command-router-fixture');
 const { BOUNDED, frames, reasonOf, setup } = require('./helpers/team-approvals-fixture');
+require('./helpers/no-disk-flush').stubForFile();
 
 const OPS = Object.freeze(['read', 'post', 'edit', 'delete', 'react'].map((name) => `team.project.thread.${name}`));
 const [READ, POST, EDIT, DELETE, REACT] = OPS;

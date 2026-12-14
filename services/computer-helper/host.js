@@ -12,6 +12,12 @@ const { EventEmitter } = require('node:events');
 
 const protocol = require('./protocol');
 const { resolveHelperBinary } = require('./helper-binary');
+const {
+  codedError: hostError,
+  createCrashWindowTracker,
+  createPendingRequestRegistry,
+  shutdownChildProcess,
+} = require('../shared/native-stdio-client');
 
 const STDERR_TAIL_BYTES = 64 * 1024;
 const STDERR_PARTIAL_MAX = 4096;
@@ -23,12 +29,6 @@ const NAMED_EVENTS = new Set(['run.window', 'run.window_state', 'run.exited']);
 const HELPER_LOG_LEVELS = new Set(['info', 'warn', 'error']);
 const NOOP = () => {};
 const SILENT = { debug: NOOP, info: NOOP, warn: NOOP, error: NOOP };
-
-function hostError(code, message, reason) {
-  const error = Object.assign(new Error(message || code), { code });
-  if (reason) error.reason = reason;
-  return error;
-}
 
 function bound(text) {
   const line = String(text);
@@ -84,10 +84,16 @@ class ComputerHelperHost extends EventEmitter {
     this._startPromise = null;
     this._lastUnavailable = null;
     this._stopPromise = null;
-    this._pending = new Map();
+    this._pending = createPendingRequestRegistry({
+      setTimeoutImpl: this.opts.setTimeout,
+      clearTimeoutImpl: this.opts.clearTimeout,
+    });
     this._nextId = 1;
-    this._restartTimes = [];
-    this._restarts = 0;
+    this._restarts = createCrashWindowTracker({
+      maxCount: this.opts.maxRestarts,
+      windowMs: this.opts.restartWindowMs,
+      now: this.opts.now,
+    });
     this._badLines = 0;
     this._runIds = new Set();
     this._stderr = createStderrTail(STDERR_TAIL_BYTES, (line) => {
@@ -103,11 +109,11 @@ class ComputerHelperHost extends EventEmitter {
 
   stderrTail() { return this._stderr.text(); }
 
-  stats() { return { badLines: this._badLines, restarts: this._restarts }; }
+  stats() { return { badLines: this._badLines, restarts: this._restarts.totalCount() }; }
 
   /** Forget a sticky `unavailable` and the restart count, so the next request tries again. */
   reset() {
-    this._restartTimes = [];
+    this._restarts.reset();
     if (this._state !== 'unavailable') return;
     this._lastUnavailable = null;
     this._setState('stopped');
@@ -241,12 +247,7 @@ class ComputerHelperHost extends EventEmitter {
   }
 
   _allowRestart() {
-    const now = this.opts.now();
-    this._restartTimes = this._restartTimes.filter((at) => now - at < this.opts.restartWindowMs);
-    if (this._restartTimes.length >= this.opts.maxRestarts) return false;
-    this._restartTimes.push(now);
-    this._restarts += 1;
-    return true;
+    return this._restarts.tryConsume();
   }
 
   _timeoutFor(op, args, timeoutMs) {
@@ -265,8 +266,12 @@ class ComputerHelperHost extends EventEmitter {
       }
       const id = this._nextId;
       this._nextId += 1;
-      const timer = this.opts.setTimeout(() => this._settle(id, () => reject(hostError('timeout', `${op} got no answer`))), timeoutMs);
-      this._pending.set(id, { resolve, reject, timer, entry, op, runId: op === 'run.start' ? args.run_id : null, exitedEarly: false });
+      this._pending.add(
+        id,
+        { resolve, reject, entry, op, runId: op === 'run.start' ? args.run_id : null, exitedEarly: false },
+        timeoutMs,
+        () => reject(hostError('timeout', `${op} got no answer`)),
+      );
       try { entry.child.stdin.write(protocol.encodeRequest(id, op, args)); } catch (error) {
         this._settle(id, (pending) => pending.reject(hostError('helper_exited', error.message)));
       }
@@ -274,18 +279,17 @@ class ComputerHelperHost extends EventEmitter {
   }
 
   _settle(id, action) {
-    const pending = this._pending.get(id);
+    const pending = this._pending.take(id);
     if (!pending) return false;
-    this._pending.delete(id);
-    this.opts.clearTimeout(pending.timer);
     action(pending);
     return true;
   }
 
   _rejectPending(entry, code) {
-    for (const [id, pending] of [...this._pending]) {
-      if (pending.entry === entry) this._settle(id, () => pending.reject(hostError(code)));
-    }
+    this._pending.rejectMatching(
+      (pending) => pending.entry === entry,
+      (pending) => pending.reject(hostError(code)),
+    );
   }
 
   // --- messages ----------------------------------------------------------
@@ -380,20 +384,16 @@ class ComputerHelperHost extends EventEmitter {
 
   async _shutdownEntry(entry) {
     entry.intentional = true;
-    this._send('shutdown', {}, this.opts.shutdownTimeoutMs).catch(NOOP);
-    await this._waitClosed(entry, this.opts.shutdownTimeoutMs);
-    if (entry.done) return;
-    this._killEntry(entry);
-    await this._waitClosed(entry, KILL_WAIT_MS);
-  }
-
-  _waitClosed(entry, ms) {
-    return new Promise((resolve) => {
-      const timer = this.opts.setTimeout(resolve, ms);
-      entry.closed.then(() => {
-        this.opts.clearTimeout(timer);
-        resolve();
-      });
+    await shutdownChildProcess({
+      child: entry.child,
+      writeShutdown: () => { this._send('shutdown', {}, this.opts.shutdownTimeoutMs).catch(NOOP); },
+      isDone: () => entry.done,
+      exitedPromise: entry.closed,
+      gracefulTimeoutMs: this.opts.shutdownTimeoutMs,
+      killTimeoutMs: KILL_WAIT_MS,
+      onKillError: (error) => { this.opts.logger.warn(`jenny-computer could not be ended: ${bound(error.message)}`); },
+      setTimeoutImpl: this.opts.setTimeout,
+      clearTimeoutImpl: this.opts.clearTimeout,
     });
   }
 }

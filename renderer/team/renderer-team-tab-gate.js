@@ -53,7 +53,12 @@
 
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   const jtn = (globalThis.jennyI18n && globalThis.jennyI18n.tn) || function (k, count, params, one, other) { return jt.call(null, k, count === 1 ? one : other, Object.assign({ count }, params || {})); };
-  const VIEW_STYLES = Object.freeze(['styles/team-settings.css', 'styles/team-tab.css', 'styles/team-chat.css', 'styles/team-projects.css']);
+  // The view's sheets in cascade order, from the one list (stylesheet-manifest.js group `team`); board-team.css is
+  // the Board page's and loads with the team board scripts.
+  const BOARD_TEAM_STYLE = 'styles/board-team.css';
+  const manifest = globalThis.jennyStylesheetManifest
+    || (typeof module === 'object' && module.exports ? require('../shared/stylesheet-manifest') : null);
+  const VIEW_STYLES = Object.freeze((manifest ? manifest.groupSheets('team') : []).filter((href) => href !== BOARD_TEAM_STYLE));
 
   // The tab's label: what the number counts, in words ("Team: 2 channels mention you, 1 person wants to join";
   // "1 unread conversation" since slice 2d).
@@ -73,27 +78,19 @@
     return jt('team.tab.badge.one', 'Team: {what}', { what: first || asking });
   }
 
-  // Loads manifest entries (`[src, globalName]`, in order) and adds each stylesheet once. Resolves
-  // true when every global is there; a failed script can be asked for again.
+  // Loads manifest entries (`[src, globalName]`, in order) and each stylesheet once, at its cascade slot
+  // (stylesheet-loader-utils.js, row 236 W1.1). Resolves true when every global is there, and only once the
+  // stylesheets have loaded or failed, so nothing shows unstyled; a failed script can be asked for again.
   function ensureTeamAssets({ windowRef, scripts = [], styles = [] } = {}) {
     const loader = windowRef && windowRef.scriptLoaderUtils;
     if (!scripts.length || !loader || typeof loader.ensureScript !== 'function') return Promise.resolve(false);
-    const doc = windowRef.document;
-    if (doc && typeof doc.createElement === 'function') {
-      for (const href of styles) {
-        if (doc.querySelector('link[data-team-style="' + href + '"]')) continue;
-        const sheet = doc.createElement('link');
-        sheet.rel = 'stylesheet';
-        sheet.href = href;
-        sheet.setAttribute('data-team-style', href);
-        (doc.head || doc.documentElement).appendChild(sheet);
-      }
-    }
+    const sheets = windowRef.stylesheetLoaderUtils || (typeof module === 'object' && module.exports ? require('../shared/stylesheet-loader-utils') : null);
+    const styled = sheets ? sheets.ensureStylesheets(styles, { slot: 'before-core', marker: 'data-team-style', document: windowRef.document }) : null;
     const loads = scripts.map(([src], index) => {
       const isReady = () => scripts.slice(0, index + 1).every(([, name]) => Boolean(windowRef[name]));
       return Promise.resolve(loader.ensureScript({ src, isReady })).then((loaded) => loaded === true, () => false);
     });
-    return Promise.all(loads).then((results) => results.every(Boolean) && scripts.every(([, name]) => Boolean(windowRef[name])));
+    return Promise.all([Promise.all(loads), styled]).then(([results]) => results.every(Boolean) && scripts.every(([, name]) => Boolean(windowRef[name])));
   }
 
   // `teamData()`: whether main reported team data on disk, or a first action since found some (the shell's E50 rule).

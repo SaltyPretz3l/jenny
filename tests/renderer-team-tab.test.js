@@ -74,13 +74,11 @@ test('reconnecting, then offline: one banner line, no Try again, and the people 
   const h = await open({ teams: [memberTeam()], answers: { members: { ok: true, members: MEMBER_ROSTER } } });
   t.after(h.restore);
   assert.equal(h.view.qa('.team-people .team-row--member').length, 2);
-  h.listeners.state({ teams: [memberTeam({ state: 'reconnecting' })] });
-  await pushed();
+  await pushed(() => h.listeners.state({ teams: [memberTeam({ state: 'reconnecting' })] }));
   assert.equal(h.view.q('.team-banner').textContent.trim(), 'Reconnecting…');
   assert.match(h.view.q('.team-panel__host').textContent, /reconnecting/);
   const since = Date.UTC(2026, 10, 9, 13, 20);
-  h.listeners.state({ teams: [memberTeam({ state: 'offline', since })] });
-  await pushed();
+  await pushed(() => h.listeners.state({ teams: [memberTeam({ state: 'offline', since })] }));
   const banner = h.view.q('.team-banner');
   assert.match(banner.textContent, /Offline since /);
   assert.match(banner.textContent, /2026/);
@@ -372,8 +370,7 @@ test('2a-6c: Export in the team menu opens its two choices; the export line runs
   release({ ok: true, messages: [], has_more: false });
   await flush();
   assert.equal(slot.textContent.trim(), '', 'a late answer after Cancel changes nothing');
-  h.listeners.state({ teams: [snapshot({ state: 'offline' })] });
-  await pushed();
+  await pushed(() => h.listeners.state({ teams: [snapshot({ state: 'offline' })] }));
   h.view.q('[data-team-tab-action="switch"]').click();
   const offline = [...menuOf(h).querySelectorAll('[role="menuitem"]')].at(-1);
   assert.equal(offline.disabled, true);

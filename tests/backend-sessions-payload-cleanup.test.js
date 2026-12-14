@@ -75,40 +75,6 @@ test('session delete degrades without pruning when a remaining session read fail
   assert.deepEqual(result.cleanup_errors, [{ step: 'ipc_payloads', code: 'cleanup_failed' }]);
 });
 
-test('session delete preserves a payload referenced only by the SHADOW store', async () => {
-  // collectRemainingSessionIds unions canonical AND shadow ids, but the payload
-  // scan used to read every one of them from the canonical store, which answers
-  // [] for a shadow-only session. The reference was dropped and the payload
-  // deleted immediately, because this path passes graceMs: 0. The asset
-  // collector beside it always read both stores; this one did not.
-  const message = (path) => ({ tool_result: { external_payloads: { output: { path } } } });
-  const sessions = new Map([['deleted', { id: 'deleted', messages: [message('shared.json')] }]]);
-  const unlinked = [];
-  const service = {
-    sessionStore: {
-      getSessionMessages: (id) => sessions.get(id)?.messages || [],
-      listSessions: () => [...sessions.values()].map((session) => ({
-        id: session.id,
-        message_count: session.messages.length,
-      })),
-      deleteSession: (id) => sessions.delete(id),
-    },
-    shadowStore: {
-      summarize: () => ({ shadowOnly: { id: 'shadowOnly' } }),
-      getMessages: (id) => (id === 'shadowOnly' ? [message('shared.json')] : []),
-    },
-    ipcPayloadStore: {
-      prunePayloadPaths(candidates, referenced) {
-        unlinked.push(...candidates.filter((name) => !referenced.has(name)));
-      },
-    },
-  };
-
-  await deleteSession(service, 'deleted');
-
-  assert.deepEqual(unlinked, []);
-});
-
 test('session delete refuses to prune when a remaining session reads empty against its index', async () => {
   // getSessionMessages turns a missing, unreadable, or future-schema session
   // into [] rather than throwing, so an incomplete scan is indistinguishable

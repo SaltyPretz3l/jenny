@@ -3,45 +3,14 @@
 use std::ptr::{null, null_mut};
 
 use windows_sys::Win32::Foundation::{
-    CloseHandle, DuplicateHandle, DUPLICATE_SAME_ACCESS, GENERIC_READ, GENERIC_WRITE, HANDLE,
+    DuplicateHandle, DUPLICATE_SAME_ACCESS, GENERIC_READ, GENERIC_WRITE, HANDLE,
     INVALID_HANDLE_VALUE,
-};
-use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
-use windows_sys::Win32::Storage::FileSystem::{
-    CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
 };
 use windows_sys::Win32::System::Console::{GetStdHandle, STD_ERROR_HANDLE, STD_OUTPUT_HANDLE};
 use windows_sys::Win32::System::Pipes::CreatePipe;
 use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
-/// A handle closed exactly once, when this value is dropped.
-pub struct OwnedHandle(HANDLE);
-
-impl OwnedHandle {
-    /// Take ownership of `raw`. Returns `None` for a null or invalid handle.
-    pub fn from_raw(raw: HANDLE) -> Option<Self> {
-        if raw.is_null() || raw == INVALID_HANDLE_VALUE {
-            None
-        } else {
-            Some(Self(raw))
-        }
-    }
-
-    pub fn raw(&self) -> HANDLE {
-        self.0
-    }
-}
-
-impl Drop for OwnedHandle {
-    fn drop(&mut self) {
-        // SAFETY: `self.0` is a valid handle that this value owns exclusively
-        // (it came from a successful Win32 call and is never copied out as an
-        // owner), so closing it once here cannot double-close.
-        unsafe {
-            CloseHandle(self.0);
-        }
-    }
-}
+pub use jenny_win_proc::OwnedHandle;
 
 /// Duplicate `source` into this process as an inheritable handle.
 fn duplicate_inheritable(source: HANDLE) -> Option<OwnedHandle> {
@@ -66,29 +35,9 @@ fn duplicate_inheritable(source: HANDLE) -> Option<OwnedHandle> {
     OwnedHandle::from_raw(duplicate)
 }
 
-/// Open the `NUL` device with an inheritable handle.
+/// Open the `NUL` device with an inheritable read/write handle.
 pub fn open_nul() -> Option<OwnedHandle> {
-    let name: Vec<u16> = "NUL".encode_utf16().chain(std::iter::once(0)).collect();
-    let attributes = SECURITY_ATTRIBUTES {
-        nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
-        lpSecurityDescriptor: null_mut(),
-        bInheritHandle: 1,
-    };
-    // SAFETY: `name` is a NUL-terminated UTF-16 string that outlives the
-    // call; `attributes` is a fully initialised struct that outlives the
-    // call; the template handle is null as the API allows.
-    let raw = unsafe {
-        CreateFileW(
-            name.as_ptr(),
-            GENERIC_READ | GENERIC_WRITE,
-            FILE_SHARE_READ | FILE_SHARE_WRITE,
-            &attributes,
-            OPEN_EXISTING,
-            FILE_ATTRIBUTE_NORMAL,
-            null_mut(),
-        )
-    };
-    OwnedHandle::from_raw(raw)
+    jenny_win_proc::open_nul(GENERIC_READ | GENERIC_WRITE)
 }
 
 /// An inheritable duplicate of one of this process's own standard output

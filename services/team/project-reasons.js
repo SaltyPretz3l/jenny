@@ -66,6 +66,10 @@ const HOST = Object.freeze([
   'team_changes_off', 'team_file_not_text', 'team_file_write_failed',
   // Row 223 L73/L74.2: the host's answer for an attachment it will not serve to this member.
   'attachment_reference_not_found',
+  // Row 145 E1: the owner's command switch (Docker unavailable, off, busy, a bad write) and a project's dependency prepare.
+  'team_execution_unavailable', 'team_execution_off', 'team_dep_prepare_off', 'team_execution_busy', 'team_execution_invalid',
+  'team_execution_no_projects_root', 'team_execution_write_failed', 'team_dep_busy', 'team_dep_no_manifests',
+  'team_dep_manifest_ambiguous', 'team_dep_manifest_invalid', 'team_dep_manifests_too_large',
 ]);
 
 const PROJECT_REASONS = Object.freeze([...new Set([...CLIENT, ...HOST, ...VIEW_ENDING])]);

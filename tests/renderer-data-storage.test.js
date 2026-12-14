@@ -117,20 +117,11 @@ test('sizes read Measuring until the usage arrives and the page never waits for 
   t.after(h.dispose);
   await flush();
   assert.equal(h.doc.querySelector('.data-storage-total').textContent, 'Measuring…');
-  assert.equal(h.doc.querySelectorAll('[data-settings-field]').length, 7);
+  assert.equal(h.doc.querySelectorAll('[data-settings-field]').length, 8);
   assert.ok([...h.doc.querySelectorAll('.data-storage-size')].every((el) => el.textContent === 'Measuring…'));
   release(usageResult());
   await flush();
   assert.equal(h.doc.querySelector('.data-storage-total strong') !== null, true);
-});
-
-test('the flag off renders nothing and never measures', async (t) => {
-  const h = setup({ flag: false });
-  t.after(h.dispose);
-  await flush();
-  assert.equal(h.doc.getElementById('dataStorageGroup').hidden, true);
-  assert.equal(h.doc.getElementById('dataStorageMount').textContent, '');
-  assert.equal(h.calls.usage, 0);
 });
 
 test('measuring waits for Settings to open on the account section, then runs once per visit', async () => {
@@ -361,4 +352,33 @@ test('normalizeUsage drops unknown ids and keeps a stable order for equal sizes'
   ] }).categories.map((row) => row.id);
   assert.deepEqual(rows, ['chats', 'logs', 'engines']);
   assert.equal(normalizeUsage({ ok: false }), null);
+});
+
+test('jenny_other renders Kept with folder link, no Clear action, and image model set note when flagged', async (t) => {
+  const h = setup({
+    usage: usageResult({
+      categories: [
+        ...usageResult().categories,
+        {
+          id: 'jenny_other',
+          bytes: 34 * GB,
+          files: 12,
+          clearable: false,
+          available: true,
+          partial: false,
+          locationDisplay: 'D:\\Work\\jenny\\.jenny',
+          includesImageModelSet: true,
+        },
+      ],
+    }),
+  });
+  t.after(h.dispose);
+  await flush();
+  const row = h.row('jenny_other');
+  assert.ok(row);
+  assert.equal(row.querySelector('.settings-field-title').textContent, 'Other .jenny files');
+  assert.match(row.querySelector('.settings-field-help').textContent, /includes the image model set/);
+  assert.equal(row.querySelector('.data-storage-kept').textContent, 'Kept');
+  assert.equal(row.querySelector('[data-action="storage-clear"]'), null);
+  assert.equal(row.querySelector('.data-storage-path').textContent, 'D:\\Work\\jenny\\.jenny');
 });

@@ -100,12 +100,12 @@
       return globalThis.stringUtils;
     }
     if (typeof require === 'function') {
-      try { return require('../shared/string-utils'); } catch (_error) { /* not available */ }
+      try { return require('../../shared/string-utils'); } catch (_error) { /* not available */ }
     }
     return null;
   })();
 
-  const fallbackEscapeHtml = (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+  const fallbackEscapeHtml = (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
   const defaultEscapeHtml = stringUtils && typeof stringUtils.escapeHtml === 'function'
     ? stringUtils.escapeHtml
     : fallbackEscapeHtml;
@@ -447,12 +447,22 @@
       : jt('approval.block.alwaysAllowAriaLabel', 'Always allow {tool}', { tool: displayToolName });
     const alwaysLabelHtml = commandCopy ? commandCopy.labelHtml : escapeHtml(chatGrant
       ? jt('approval.block.alwaysForChat', 'Always for this chat') : jt('approval.block.alwaysAllow', 'Always allow'));
+    const actionBtn = resolveActionButton();
+    const identityDataset = {
+      'tool-call-id': toolCallId,
+      'call-id': toolCallId,
+      ...(approvalId ? { 'approval-id': approvalId } : {}),
+    };
     const alwaysAllowMarkup = alwaysWithheld ? ''
-      : `<button class="tool-approve-btn tool-approve-always-btn" type="button" data-action="approve"`
-        + ` data-approval-scope="always"${buttonIdentity}`
-        + ` title="${escapeHtml(alwaysTitle)}"`
-        + ` aria-label="${escapeHtml(alwaysAria)}">`
-        + `${alwaysLabelHtml}</button>`;
+      : actionBtn({
+        id: 'approve',
+        plain: true,
+        className: 'tool-approve-btn tool-approve-always-btn',
+        title: alwaysTitle,
+        ariaLabel: alwaysAria,
+        trustedHtml: alwaysLabelHtml,
+        dataset: { 'approval-scope': 'always', ...identityDataset },
+      });
     const scopeNote = commandScope && commandScope.kind === 'none'
       ? scopeNoteMarkup(escapeHtml(jt('approval.block.scopeNoteChained', 'Chained commands can only be allowed once.')))
       : scopeNoteMarkup(alwaysAllowMarkup && commandCopy ? commandCopy.noteHtml : '');
@@ -518,12 +528,25 @@
     const actionsMarkup = cardState === 'parked' ? parkedActionsMarkup : cardState === 'paused' ? pausedActionsMarkup : `${scopeNote}${rememberMarkup ? scopeNoteMarkup(escapeHtml(jt('approval.block.rememberLinkedNote',
       'Always allow saves a rule you can remove in Activity > Permissions. Each message is still recorded.'))) : ''}<div class="tool-approval-actions">`
       + roundMarkup
-      + (withholdsAllow ? '' : `<button class="tool-approve-btn${roundMarkup ? ' tool-approve-btn--quiet' : ''}" type="button" data-action="approve"`
-      + ` data-approval-scope="once"${buttonIdentity}`
-      + ` title="${escapeHtml(ownCopy?.allow || jt('approval.block.allowTitle', 'Allow this tool call'))}" aria-label="${escapeHtml(ownCopy?.allow || jt('approval.block.allowOnceAriaLabel', 'Allow {tool} once', { tool: displayToolName }))}">${escapeHtml(ownCopy?.allow || (roundMarkup ? jt('approval.block.allowThisOne', 'Allow this one') : jt('approval.block.allowOnce', 'Allow once')))}</button>`)
+      + (withholdsAllow ? '' : actionBtn({
+        id: 'approve',
+        plain: true,
+        className: `tool-approve-btn${roundMarkup ? ' tool-approve-btn--quiet' : ''}`,
+        title: ownCopy?.allow || jt('approval.block.allowTitle', 'Allow this tool call'),
+        ariaLabel: ownCopy?.allow || jt('approval.block.allowOnceAriaLabel', 'Allow {tool} once', { tool: displayToolName }),
+        label: ownCopy?.allow || (roundMarkup ? jt('approval.block.allowThisOne', 'Allow this one') : jt('approval.block.allowOnce', 'Allow once')),
+        dataset: { 'approval-scope': 'once', ...identityDataset },
+      }))
       + alwaysAllowMarkup + rememberMarkup
-      + `<button class="tool-deny-btn" type="button" data-action="deny"${buttonIdentity}`
-      + ` title="${escapeHtml(jt('approval.block.denyTitle', 'Deny this tool call'))}" aria-label="${escapeHtml(jt('approval.block.denyAriaLabel', 'Deny {tool}', { tool: displayToolName }))}">${escapeHtml(jt('approval.block.deny', 'Deny'))}</button>`
+      + actionBtn({
+        id: 'deny',
+        plain: true,
+        className: 'tool-deny-btn',
+        title: jt('approval.block.denyTitle', 'Deny this tool call'),
+        ariaLabel: jt('approval.block.denyAriaLabel', 'Deny {tool}', { tool: displayToolName }),
+        label: jt('approval.block.deny', 'Deny'),
+        dataset: identityDataset,
+      })
       + `</div>`;
 
     const approvalStatus = cardState === 'paused' || cardState === 'parked' ? cardState : 'pending';

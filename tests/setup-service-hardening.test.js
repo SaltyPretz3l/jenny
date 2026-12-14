@@ -125,3 +125,106 @@ test('A6 namespaced and hosted names stay distinct from their latest siblings', 
   assert.deepEqual(spawns, ['hf.co/org/repo:Q4', 'org/model']);
   service.signalActive();
 });
+
+// Row 191 C2: "Local only" stops Ollama install and model pull in the main process.
+const LOCAL_ONLY_TEXT = 'Local only is on, so Jenny downloads nothing.';
+
+function installManifest(sizeBytes) {
+  return {
+    source: 'ollama.com',
+    url: 'https://example.test/OllamaSetup.exe',
+    version: '1.2.3',
+    minimumSupportedVersion: '1.2.3',
+    sizeBytes,
+    sha256: 'a'.repeat(64),
+    license: 'MIT',
+    manualFallbackUrl: 'https://ollama.com/download/windows',
+  };
+}
+
+test('C2 installOllama refuses with local_only and contacts nothing while Local only is on', async () => {
+  const { OllamaInstallService } = require('../services/ollama-install-service');
+  let fetched = 0;
+  let spawned = 0;
+  const service = new OllamaInstallService({
+    manifest: installManifest(30),
+    platform: 'win32',
+    arch: 'x64',
+    fetchImpl: async () => { fetched += 1; throw new Error('must not fetch'); },
+    spawnImpl: () => { spawned += 1; return fakeChild(); },
+    isLocalOnly: () => true,
+  });
+  const result = await service.installOllama({ confirmed: true });
+  assert.equal(result.status, 'failed');
+  assert.equal(result.code, 'local_only');
+  assert.equal(result.summary, LOCAL_ONLY_TEXT);
+  assert.equal(fetched, 0);
+  assert.equal(spawned, 0);
+});
+
+test('C2 an install in flight stops at the next progress tick when Local only turns on', async () => {
+  const { OllamaInstallService } = require('../services/ollama-install-service');
+  let localOnly = false;
+  let spawned = 0;
+  const service = new OllamaInstallService({
+    manifest: installManifest(30),
+    platform: 'win32',
+    arch: 'x64',
+    spawnImpl: () => { spawned += 1; return fakeChild(); },
+    isLocalOnly: () => localOnly,
+    fetchImpl: async () => ({
+      ok: true,
+      status: 200,
+      headers: { get: () => '30' },
+      body: (async function* body() {
+        yield Buffer.alloc(10);
+        localOnly = true; // the owner flips the switch mid-download
+        yield Buffer.alloc(10);
+        yield Buffer.alloc(10);
+      })(),
+    }),
+  });
+  const result = await service.installOllama({ confirmed: true });
+  assert.equal(result.code, 'local_only');
+  assert.notEqual(result.status, 'completed');
+  assert.equal(spawned, 0, 'the installer never runs');
+});
+
+test('C2 a pull refuses with local_only and spawns nothing while Local only is on', () => {
+  let spawned = 0;
+  let daemonStarts = 0;
+  const service = new SetupService({
+    configService: createConfigService(),
+    spawnImpl: () => { spawned += 1; return fakeChild(); },
+    getBackendService: () => { daemonStarts += 1; return null; },
+    isLocalOnly: () => true,
+  });
+  const result = service.startOllamaPullPublic({ model: 'qwen3:8b' });
+  assert.equal(result.status, 'failed');
+  assert.equal(result.code, 'local_only');
+  assert.equal(result.error, LOCAL_ONLY_TEXT);
+  assert.equal(result.model, 'qwen3:8b');
+  const direct = service.startOllamaPull({ model: 'qwen3:8b' });
+  assert.equal(direct.code, 'local_only');
+  assert.equal(spawned, 0);
+  assert.equal(daemonStarts, 0);
+});
+
+test('C2 a pull in flight is stopped when Local only turns on', async () => {
+  let localOnly = false;
+  const child = fakeChild();
+  const killed = [];
+  const service = new OllamaPullService({
+    spawnImpl: () => child,
+    killProcessTreeImpl: async (pid) => { killed.push(pid); return { terminated: true }; },
+    isLocalOnly: () => localOnly,
+  });
+  const entry = service.start({ model: 'qwen3:8b' });
+  assert.equal(entry.status, 'running');
+  localOnly = true;
+  child.stdout.emit('data', 'pulling 1234abcd... 10% ▕█   ▏ 1.0 GB/10 GB\n');
+  const settled = await entry.promise;
+  assert.equal(settled.status, 'failed');
+  assert.equal(settled.code, 'local_only');
+  assert.deepEqual(killed, [4242]);
+});

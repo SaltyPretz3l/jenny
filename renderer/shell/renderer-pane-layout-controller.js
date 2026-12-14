@@ -33,14 +33,14 @@
  */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('./renderer-pane-model'), require('../chat/renderer-pane-visibility-utils'));
+    module.exports = factory(require('../../shared/renderer-pane-model'), require('../chat/renderer-pane-visibility-utils'));
     return;
   }
   root.rendererPaneLayoutController = factory(root.rendererPaneModel, root.rendererPaneVisibilityUtils);
 })(typeof globalThis !== 'undefined' ? globalThis : this, function (defaultPaneModel, paneVisibilityUtils) {
   'use strict';
 
-  const normalizeId = (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).normalizeId;
+  const normalizeId = (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).normalizeId;
 
   function toPlain(layout) {
     return {

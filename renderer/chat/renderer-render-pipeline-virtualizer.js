@@ -117,6 +117,12 @@
       },
       prepareForStructuralMorph() { virtualizer && virtualizer.prepareForStructuralMorph(); },
       refreshScope(rootEl) { virtualizer && virtualizer.refreshScope(rootEl); },
+      // Tail-first reopen (row 236 W2.1) needs the DOM window: a virtualizer that can observe.
+      canAdoptShells() {
+        const win = typeof window !== 'undefined' ? window : null;
+        return Boolean(virtualizer && (win?.IntersectionObserver || (typeof IntersectionObserver !== 'undefined' && IntersectionObserver)));
+      },
+      adoptShells(shells) { return virtualizer ? virtualizer.adoptShells(shells) : 0; },
       getBudgetStats() { return virtualizer?._internals?.getBudgetStats?.() || null; },
     };
 

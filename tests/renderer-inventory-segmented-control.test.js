@@ -88,6 +88,22 @@ test('segmentedControl maxOptions opts into up to 6 options and is capped there'
   assert.equal(segmentedControl({ value: '1', maxOptions: 2, options: make(4) }) === '', false, 'maxOptions never lowers the default ceiling of 4');
 });
 
+test('an option count is drawn after its label, hidden from readers; ariaLabel names the option; 0 and junk draw nothing', () => {
+  const html = segmentedControl({ value: 'a', options: [{ value: 'a', label: 'Alpha' },
+    { value: 'b', label: 'Beta', count: 2, ariaLabel: 'Beta, 2 requests wait' }, { value: 'c', label: 'Gamma', count: 0 }] });
+  const doc = new JSDOM('<div>' + html + '</div>').window.document;
+  const [a, b, c] = doc.querySelectorAll('.inv-segmented-option');
+  assert.equal(b.querySelector('.inv-segmented-count').textContent, '2');
+  assert.equal(b.querySelector('.inv-segmented-count').getAttribute('aria-hidden'), 'true');
+  assert.equal(b.querySelector('.inv-segmented-option-label').nextElementSibling.className, 'inv-segmented-count');
+  assert.equal(b.getAttribute('aria-label'), 'Beta, 2 requests wait');
+  assert.equal(c.querySelector('.inv-segmented-count'), null);
+  assert.equal(a.hasAttribute('aria-label'), false);
+  for (const count of [-1, 1.5, '3', NaN]) {
+    assert.doesNotMatch(segmentedControl({ value: 'a', options: [{ value: 'a', label: 'A', count }, { value: 'b', label: 'B' }] }), /inv-segmented-count/);
+  }
+});
+
 test('segmentedControl accepts the boundary sizes 2 and 4', () => {
   assert.notEqual(segmentedControl({ value: 'a', options: TWO_OPTIONS }), '');
   const fourOptions = [1, 2, 3, 4].map((n) => ({ value: String(n), label: 'Opt ' + n }));

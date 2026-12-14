@@ -10,6 +10,7 @@ const {
   el, clear, button, field,
 } = require('../remote-dom');
 const { renderMarkdown } = require('../remote-markdown');
+const { icon } = require('../remote-icons');
 const { refusalText, noticeText } = require('./inbox-view');
 
 const PAGE = 30;
@@ -65,33 +66,52 @@ function readerText(kind, jt) {
 }
 
 // The message field and its one line of trouble. Nothing else sits beside it.
-function buildComposer(doc, jt, placeholder) {
+function buildComposer(doc, jt, placeholder, { onInput, onSubmit } = {}) {
   const input = field(doc, {
     id: 'rp-team-message', ariaLabel: jt('remote.pwa.team.message', 'Message'), placeholder, multiline: true, rows: 1,
   });
   const send = button(doc, {
-    id: 'send', plain: true, className: 'rp-round rp-round--go', ariaLabel: jt('remote.pwa.team.send', 'Send'), children: ['↑'],
+    id: 'send', plain: true, className: 'rp-round rp-round--go', ariaLabel: jt('remote.pwa.team.send', 'Send'), children: [icon(doc, 'send')],
   });
   const problem = el(doc, 'p', { className: 'rp-note rp-notice', data: { role: 'field-error' }, attrs: { role: 'status' } });
   const row = el(doc, 'div', { className: 'rp-field', data: { role: 'field' } }, [input.root, send]);
   const control = input.control;
   control.addEventListener('input', () => {
-    control.style.height = 'auto';
-    control.style.height = `${Math.min(control.scrollHeight || 0, MAX_FIELD_PX)}px`;
+    control.style.height = '';
+    if (control.value && control.scrollHeight > 0) {
+      control.style.height = `${Math.min(control.scrollHeight, MAX_FIELD_PX)}px`;
+    }
+    if (onInput) onInput();
+  });
+  control.addEventListener('keydown', (event) => {
+    if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && onSubmit) {
+      event.preventDefault();
+      onSubmit();
+    }
   });
   return {
     node: el(doc, 'div', { className: 'rp-composer', data: { role: 'composer' } }, [problem, row]), control, send, problem,
   };
 }
 
-// A message: the writer's name, then the text. Jenny's reply is Markdown with who asked and whose PC served it.
+function initialOf(name) {
+  const clean = String(name || '').trim();
+  return clean ? clean[0].toUpperCase() : '?';
+}
+
+// A message: circular avatar + writer's name, then the text. Jenny's reply is Markdown with who asked and whose PC served it.
 function messageNode(doc, row, jt) {
   const jenny = Boolean(row.jenny) || row.role === 'assistant';
   if (row.role === 'system_note') return el(doc, 'p', { className: 'rp-note', data: { role: 'msg', from: 'note' }, text: row.text });
   if (!row.text && row.deleted !== true) return null;
   const parts = [];
   const who = jenny ? jt('remote.pwa.team.jenny', 'Jenny') : (row.author_name || '');
-  if (who) parts.push(el(doc, 'p', { className: 'rp-tmsg__who', text: who }));
+  if (who) {
+    parts.push(el(doc, 'div', { className: 'rp-tmsg__head' }, [
+      el(doc, 'span', { className: jenny ? 'rp-avatar rp-avatar--jenny' : 'rp-avatar', aria: { hidden: 'true' }, text: initialOf(who) }),
+      el(doc, 'p', { className: 'rp-tmsg__who', text: who }),
+    ]));
+  }
   if (row.jenny && (row.jenny.asked_by || row.jenny.served_by)) {
     const how = row.jenny.asked_by && row.jenny.served_by
       ? jt('remote.pwa.team.askedServed', 'asked by {asker} · served by {server}’s PC', { asker: row.jenny.asked_by, server: row.jenny.served_by })
@@ -103,7 +123,7 @@ function messageNode(doc, row, jt) {
     parts.push(el(doc, 'p', { className: 'rp-note', text: jt('remote.pwa.team.deleted', 'This message was deleted.') }));
   } else if (jenny) {
     const body = el(doc, 'div', { className: 'rp-md' });
-    body.appendChild(renderMarkdown(doc, row.text));
+    body.appendChild(renderMarkdown(doc, row.text, { jt }));
     parts.push(body);
   } else {
     parts.push(el(doc, 'p', { className: 'rp-tmsg__text', text: row.text }));
@@ -294,6 +314,15 @@ function createTeamRoomView({
     }
     if (keepScroll) body.scrollTop += body.scrollHeight - before;
     else if (stick) body.scrollTop = body.scrollHeight;
+    updateJumpPill();
+  }
+
+  function updateJumpPill() {
+    if (!nodes.jump || !nodes.body) return;
+    const body = nodes.body;
+    const scrollable = body.scrollHeight - body.clientHeight > NEAR_BOTTOM_PX;
+    const nearBottom = body.scrollHeight - body.scrollTop - body.clientHeight < NEAR_BOTTOM_PX;
+    nodes.jump.hidden = !scrollable || nearBottom;
   }
 
   // ---- the tail: the quiet lines and the approval tray ----
@@ -414,8 +443,9 @@ function createTeamRoomView({
     }
     if (mode !== 'field') return;
     const on = connected();
-    nodes.composer.control.disabled = !on;
-    nodes.composer.send.disabled = !on || sending;
+    const typed = Boolean(nodes.composer.control.value.trim());
+    nodes.composer.control.disabled = false;
+    nodes.composer.send.disabled = !on || sending || !typed;
   }
 
   async function deliver() {
@@ -434,7 +464,7 @@ function createTeamRoomView({
       }
       if (!alive) return;
       nodes.composer.control.value = '';
-      nodes.composer.control.style.height = 'auto';
+      nodes.composer.control.style.height = '';
       void requestRead();
     } catch (error) {
       if (alive) setProblem(teamProblem(error, jt));
@@ -494,13 +524,30 @@ function createTeamRoomView({
     nodes.list = el(doc, 'div', { data: { role: 'messages' } });
     nodes.tail = el(doc, 'div', { data: { role: 'tail' } });
     nodes.body = el(doc, 'div', { className: 'rp-body rp-chat' }, [nodes.earlier, nodes.list, nodes.tail]);
+    nodes.body.addEventListener('scroll', updateJumpPill);
+    nodes.jump = button(doc, {
+      id: 'jump-latest',
+      plain: true,
+      className: 'rp-jump',
+      ariaLabel: jt('remote.pwa.chat.jumpLatest', 'Jump to latest'),
+      children: [icon(doc, 'arrowDown'), el(doc, 'span', { text: jt('remote.pwa.chat.latest', 'Latest') })],
+    });
+    nodes.jump.hidden = true;
+    nodes.jump.addEventListener('click', () => {
+      nodes.body.scrollTop = nodes.body.scrollHeight;
+      updateJumpPill();
+    });
     const placeholder = params.kind === 'dm'
       ? jt('remote.pwa.team.messageDm', 'Message {name}', { name: params.name || '' })
       : jt('remote.pwa.team.messageProject', 'Message the project, or @Jenny');
-    nodes.composer = buildComposer(doc, jt, placeholder);
+    nodes.composer = buildComposer(doc, jt, placeholder, {
+      onInput: () => syncComposer(),
+      onSubmit: () => { void deliver(); },
+    });
     nodes.composer.send.addEventListener('click', () => { void deliver(); });
     nodes.composerHost = el(doc, 'div', { data: { role: 'composer-host' } });
     container.appendChild(nodes.body);
+    container.appendChild(nodes.jump);
     container.appendChild(nodes.composerHost);
   }
 

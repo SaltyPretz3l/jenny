@@ -18,14 +18,12 @@
  */
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const { JSDOM } = require('jsdom');
 
 const { createAttentionInboxController } = require('../renderer/shell/renderer-attention-inbox');
 const inventoryActionButton = require('../renderer/inventory/action-button');
+const { assertDeclares, loadCascade } = require('./helpers/css-cascade');
 
-const ROOT = path.resolve(__dirname, '..');
 const MARKUP = '<div class="titlebar-brand">'
   + '<div class="workbench-health-pill-slot" id="workbenchHealthPillSlot"></div>'
   + '</div>'
@@ -92,71 +90,53 @@ const approval = (overrides = {}) => ({
 const session = (id, extra = {}) => ({ id, title: `Chat ${id}`, pending_question_batch: null, ...extra });
 const map = (entries) => new Map(entries.map((entry) => [entry.approvalId, entry]));
 
+const css = loadCascade();
+// The values a selector's property takes across the cascade, outside any at-rule.
+const valuesOf = (selector, prop) => css.values(selector, prop, { at: null });
+// What a rule says as text, to look for what it must not carry.
+const textOfRules = (rules) => rules.flatMap((rule) => [rule.selector, ...rule.declarations.map(([prop, value]) => `${prop}: ${value}`)]).join('\n');
+
 test('the section is a bounded, self-scrolling neighbour of the chat list, never a flex:1 rival', () => {
-  const css = fs.readFileSync(path.join(ROOT, 'styles', 'attention-inbox.css'), 'utf8');
-  const hostRule = css.match(/\.attention-inbox\s*\{([^}]*)\}/);
-  assert.ok(hostRule, 'styles/attention-inbox.css must style the host');
-  assert.equal(/flex\s*:\s*1/.test(hostRule[1]), false, 'the host must not compete with .conversation-groups for the panel height');
+  assert.ok(css.rulesFor('.attention-inbox').length > 0, 'the cascade must style the host');
+  assert.equal(valuesOf('.attention-inbox', 'flex').some((value) => /^1(?:\s|$)/.test(value)), false, 'the host must not compete with .conversation-groups for the panel height');
   // Two pinned sections and a chat list share one overflow: hidden column, so
   // the section grows to its rows and then yields BY ITS LIST: 0 1 auto with
   // min-block-size: 0, the heading rigid and the list the shrinkable child, so
   // a short window shortens the list and never clips the kicker.
-  assert.match(hostRule[1], /flex\s*:\s*0\s+1\s+auto/, 'the host takes only the room its rows need, and yields it back');
-  assert.match(hostRule[1], /min-block-size\s*:\s*0/, 'a flex item only shrinks below its content with a zero minimum');
-  const headingRule = css.match(/\.attention-inbox__heading\s*\{([^}]*)\}/);
-  assert.ok(headingRule, 'the heading must be styled');
-  assert.match(headingRule[1], /flex\s*:\s*0\s+0\s+auto/, 'the kicker never shrinks: the section yields by its list');
-  const listRule = css.match(/\.attention-inbox__list\s*\{([^}]*)\}/);
-  assert.ok(listRule, 'the row list must be styled');
-  assert.match(listRule[1], /flex\s*:\s*0\s+1\s+auto/);
-  assert.match(listRule[1], /min-block-size\s*:\s*0/);
-  assert.match(listRule[1], /max-block-size/, 'many rows scroll inside the section');
-  assert.match(listRule[1], /overflow-y\s*:\s*auto/);
-  assert.equal(/(^|[^-])(left|right)\s*:/.test(css), false, 'logical properties only');
+  assertDeclares(css, '.attention-inbox', { flex: '0 1 auto', 'min-block-size': '0' }, { at: null });
+  assertDeclares(css, '.attention-inbox__heading', { flex: '0 0 auto' }, { at: null });
+  assertDeclares(css, '.attention-inbox__list', { flex: '0 1 auto', 'min-block-size': '0', 'max-block-size': /./, 'overflow-y': 'auto' }, { at: null });
+  const own = css.rulesMatching(() => true, { sheet: 'attention-inbox.css' });
+  assert.ok(own.length > 0);
+  assert.equal(own.some((rule) => rule.declarations.some(([prop]) => prop === 'left' || prop === 'right')), false, 'logical properties only');
   // The other half of the joint bound: the only item that CAN shrink keeps a
   // floor of three session rows, so the two pinned sections can never clip the
   // chat list to nothing.
-  const panelCss = fs.readFileSync(path.join(ROOT, 'styles', 'chats-panel.css'), 'utf8');
-  const groupsRule = panelCss.match(/\.conversation-groups\s*\{([^}]*)\}/);
-  assert.ok(groupsRule, 'styles/chats-panel.css must style the chat list');
   // 176px in border-box terms: the list's own 16px end padding, the group
   // kicker (~30px) and three 42px session rows (40px + 2px margin).
-  assert.match(groupsRule[1], /min-block-size\s*:\s*176px/, 'the chat list keeps a three-row floor');
+  assertDeclares(css, '.conversation-groups', { 'min-block-size': '176px' }, { at: null });
   // The titlebar is the window's drag region (styles/foundation.css); every
   // control in it opts out, or a click moves the window instead of firing.
-  const badgeRule = css.match(/\.attention-inbox-badge\s*\{([^}]*)\}/);
-  assert.ok(badgeRule, 'the badge must be styled');
-  assert.match(badgeRule[1], /-webkit-app-region\s*:\s*no-drag/, 'the badge opts out of the titlebar drag region');
+  assertDeclares(css, '.attention-inbox-badge', { '-webkit-app-region': 'no-drag' }, { at: null });
 });
 
 test('the inbox is a native list group, not a card surface with a filled badge', () => {
-  const css = fs.readFileSync(path.join(ROOT, 'styles', 'attention-inbox.css'), 'utf8');
-  const rowRule = css.match(/\.attention-inbox__row\s*\{([^}]*)\}/);
-  assert.ok(rowRule, 'the row must be styled');
-  const declarations = rowRule[1].split(';').map((line) => line.trim()).filter(Boolean);
-  assert.equal(declarations.find((line) => /^border\s*:/.test(line)), 'border: 0',
-    'a wait is a list item, not a bordered card');
-  assert.equal(declarations.find((line) => /^background(?:-color)?\s*:/.test(line)), 'background: transparent',
-    'the only surface a row gets is the panel hover');
-  assert.match(css, /\.attention-inbox__row:(?:hover|is\([^)]*hover[^)]*\))[^{]*\{[^}]*background\s*:\s*var\(--rail-hover-bg\)/,
-    'hover is the chats-panel rail hover, nothing bespoke');
-  assert.equal(/--accent-amber/.test(css), false,
+  assertDeclares(css, '.attention-inbox__row', { border: '0', background: 'transparent' }, { at: null });
+  assertDeclares(css, '.attention-inbox__row:hover', { background: 'var(--rail-hover-bg)' }, { at: null });
+  const inbox = css.rulesMatching(/attention-inbox/);
+  assert.equal(/--accent-amber/.test(textOfRules(inbox)), false,
     'the approval colour comes from the sidebar state token the session rows already use');
-  assert.equal(/data-fact-kind/.test(css), false, 'facts are uniform: no kind is painted louder than another');
-  assert.equal(/\battention-inbox__count\b[^{]*\{[^}]*border-radius/.test(css), false, 'the count is plain text, never a pill');
-  const toggleRule = css.match(/\.attention-inbox\s+\.attention-inbox__toggle\s*\{([^}]*)\}/);
-  assert.ok(toggleRule, 'the kicker must be styled as chrome only');
-  assert.equal(/font-size/.test(toggleRule[1]), false, '.group-label owns the kicker type, the colour and the hairline');
-  const badgeRule = css.match(/\.attention-inbox-badge\s*\{([^}]*)\}/);
-  assert.match(badgeRule[1], /background\s*:\s*transparent/, 'the titlebar mark is the health pill\'s shape, not a filled dot');
-  assert.match(css, /\.attention-inbox-badge:hover[^{]*\{[^}]*var\(--toprail-item-hover-bg\)/,
+  assert.equal(css.rulesMatching(/data-fact-kind/).length, 0, 'facts are uniform: no kind is painted louder than another');
+  assert.equal(css.rulesMatching(/\battention-inbox__count\b/).some((rule) => rule.declarations.some(([prop]) => prop === 'border-radius')), false, 'the count is plain text, never a pill');
+  assert.ok(css.rulesFor('.attention-inbox .attention-inbox__toggle').length > 0, 'the kicker must be styled as chrome only');
+  assert.equal(valuesOf('.attention-inbox .attention-inbox__toggle', 'font-size').length, 0, '.group-label owns the kicker type, the colour and the hairline');
+  assertDeclares(css, '.attention-inbox-badge', { background: 'transparent' }, { at: null });
+  assert.ok(css.rulesFor('.attention-inbox-badge:hover').some((rule) => rule.declarations.some(([, value]) => /var\(--toprail-item-hover-bg\)/.test(value))),
     'and the health pill\'s own hover');
-  assert.equal(/border-radius\s*:\s*(?:999px|var\(--radius-pill\))/.test(badgeRule[1]), false, 'the mark is not a pill');
-  const staleRule = css.match(/\.attention-inbox__stale\s*\{([^}]*)\}/);
-  assert.ok(staleRule, 'the stale line must be styled');
-  assert.equal(/font-style\s*:\s*italic/.test(staleRule[1]), false, '"Already resolved" is a quiet line, not an aside');
-  const headingRule = css.match(/\.attention-inbox__heading\s*\{([^}]*)\}/);
-  assert.match(headingRule[1], /padding-inline\s*:\s*var\(--space-4\)/);
+  assert.equal(valuesOf('.attention-inbox-badge', 'border-radius').some((value) => /^(?:999px|var\(--radius-pill\))/.test(value)), false, 'the mark is not a pill');
+  assert.ok(css.rulesFor('.attention-inbox__stale').length > 0, 'the stale line must be styled');
+  assert.equal(valuesOf('.attention-inbox__stale', 'font-style').some((value) => /^italic/.test(value)), false, '"Already resolved" is a quiet line, not an aside');
+  assertDeclares(css, '.attention-inbox__heading', { 'padding-inline': 'var(--space-4)' }, { at: null });
 });
 
 test('a question row answers with the answer modifier, and a plan row opens with the open one', () => {

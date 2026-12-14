@@ -11,8 +11,8 @@ const MAX_DRAFT_IMAGE_RECEIPTS = 4096;
 const MAX_ATTACHMENT_ID_CHARS = 256;
 const MAX_ASSET_PATH_CHARS = 4096;
 const importScopes = new WeakMap();
-// Managed asset kinds that carry a receipt (row 143 S2 adds audio beside images).
-const ASSET_KINDS = new Set(['image', 'audio']);
+// Managed asset kinds that carry a receipt (row 143 S2 adds audio beside images, S3 video).
+const ASSET_KINDS = new Set(['image', 'audio', 'video']);
 
 function assetKind(entry) {
   return String(entry?.kind || '').trim().toLowerCase();
@@ -20,6 +20,12 @@ function assetKind(entry) {
 
 // Per-kind refusals; the image sentences are the historical ones and stay as they were.
 function kindError(kind, name) {
+  if (kind === 'video') {
+    if (name === 'identityInvalid') return new Error(t('main.attachments.videoIdentityInvalid', 'Video attachment identity is invalid.'));
+    if (name === 'managedStoreRequired') return new Error(t('main.attachments.videoManagedStoreRequired', 'Video attachments must come from the app-managed local asset store.'));
+    if (name === 'notAuthorizedForNewSession') return new Error(t('main.attachments.videoNotAuthorizedForNewSession', 'Video attachment is not authorized for this new session.'));
+    return new Error(t('main.attachments.videoNotAuthorizedForSession', 'Video attachment is not authorized for this session.'));
+  }
   if (kind === 'audio') {
     if (name === 'identityInvalid') return new Error(t('main.attachments.audioIdentityInvalid', 'Audio attachment identity is invalid.'));
     if (name === 'managedStoreRequired') return new Error(t('main.attachments.audioManagedStoreRequired', 'Audio attachments must come from the app-managed local asset store.'));
@@ -111,6 +117,14 @@ function sameProjectAuthority(left, right) {
 
 function fileSha256(filePath) {
   return crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
+}
+
+// A video's digest covers every file of its group, in order: a changed, added or removed still or
+// soundtrack gives a different digest and voids the receipt.
+function groupSha256(paths) {
+  const hash = crypto.createHash('sha256');
+  for (const filePath of paths) hash.update(`${fileSha256(filePath)}\n`);
+  return hash.digest('hex');
 }
 
 function canonicalAssetReferences(record) {
@@ -227,6 +241,7 @@ class SessionAttachmentAuthority {
           kind: image.kind,
           assetPath: image.assetPath,
           sha256: image.sha256,
+          paths: image.paths,
           authority: captured.authority,
           identity: captured.identity,
           reservedSessionId: '',
@@ -366,7 +381,7 @@ class SessionAttachmentAuthority {
       .map(normalizedPathKey));
     let deletedCount = 0;
     for (const [id, receipt] of this._receipts) {
-      if (keys.has(normalizedPathKey(receipt.assetPath))) {
+      if ([receipt.assetPath, ...(receipt.paths || [])].some((assetPath) => keys.has(normalizedPathKey(assetPath)))) {
         this._receipts.delete(id);
         deletedCount += 1;
       }
@@ -392,7 +407,15 @@ class SessionAttachmentAuthority {
     if (!assetPath || assetPath.length > MAX_ASSET_PATH_CHARS) {
       throw kindError(kind, 'managedStoreRequired');
     }
-    return { id, kind, assetPath, sha256: fileSha256(assetPath) };
+    if (kind !== 'video') return { id, kind, assetPath, sha256: fileSha256(assetPath), paths: [assetPath] };
+    // A video is named by its first still; the store lists the group from disk, links refused.
+    const group = typeof this._assetStore.resolveVideoGroup === 'function'
+      ? this._assetStore.resolveVideoGroup(assetPath) : null;
+    if (!group) throw kindError(kind, 'managedStoreRequired');
+    // The digest covers what is sent, the stills. The stored soundtrack is never sent (S3), so it is
+    // only listed for revocation; the slice that sends it adds it to the digest.
+    const paths = [...group.stills, ...(group.soundPath ? [group.soundPath] : [])];
+    return { id, kind, assetPath, sha256: groupSha256(group.stills), paths };
   }
 
   _captureProjectAuthority(sessionId, identity) {

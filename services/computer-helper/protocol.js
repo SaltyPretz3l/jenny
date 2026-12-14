@@ -102,10 +102,7 @@ function sourceIdForHwnd(hwnd) {
   return `window:${hwnd}:0`;
 }
 
-function isPlainObject(value) {
-  return value !== null && typeof value === 'object' && !Array.isArray(value)
-    && Object.getPrototypeOf(value) === Object.prototype;
-}
+const { isPlainObject } = require('../value-utils');
 
 // One request line, line feed included.
 function encodeRequest(id, op, args = {}) {

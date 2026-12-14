@@ -14,7 +14,7 @@ from typing import Any, cast
 
 import pytest
 
-from sidecar.ai.engines import codex_cli, codex_cli_transport
+from sidecar.ai.engines import codex_cli, codex_cli_process, codex_cli_transport
 from sidecar.ai.engines.codex_cli import (
     CodexCliEngine,
     CodexCliProcessResult,
@@ -293,7 +293,7 @@ def test_codex_cli_process_rejects_output_over_byte_budget(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(codex_cli, "_MAX_CODEX_OUTPUT_BYTES", 1024)
+    monkeypatch.setattr(codex_cli_process, "_MAX_CODEX_OUTPUT_BYTES", 1024)
 
     with pytest.raises(RuntimeError, match="output exceeded"):
         _run_codex_process(
@@ -608,7 +608,7 @@ def test_real_codex_exec_parses_the_pinned_argv(
 # already run by the time Jenny said no. These pin the in-flight tripwire that
 # mirrors the byte-budget one.
 def test_tool_event_tripwire_trips_on_the_first_tool_event_line() -> None:
-    tripwire = codex_cli._ToolEventTripwire.create()
+    tripwire = codex_cli_process._ToolEventTripwire.create()
 
     tripwire.feed(b'{"type":"session.created","id":"s1"}\n')
     assert tripwire.tripped is False
@@ -619,7 +619,7 @@ def test_tool_event_tripwire_trips_on_the_first_tool_event_line() -> None:
 
 
 def test_tool_event_tripwire_ignores_partial_lines_and_non_json() -> None:
-    tripwire = codex_cli._ToolEventTripwire.create()
+    tripwire = codex_cli_process._ToolEventTripwire.create()
 
     # A tool event split across chunks must not trip until the line completes.
     tripwire.feed(b'{"type":"tool_')
@@ -629,18 +629,18 @@ def test_tool_event_tripwire_ignores_partial_lines_and_non_json() -> None:
     tripwire.feed(b"\n")
     assert tripwire.tripped is True
 
-    benign = codex_cli._ToolEventTripwire.create()
+    benign = codex_cli_process._ToolEventTripwire.create()
     benign.feed(b"not json at all\n[1,2,3]\n")
     benign.feed(_jsonl({"type": "agent_message", "message": "hello"}).encode("utf-8"))
     assert benign.tripped is False
 
 
 def test_tool_event_tripwire_bounds_its_partial_line_buffer() -> None:
-    tripwire = codex_cli._ToolEventTripwire.create()
+    tripwire = codex_cli_process._ToolEventTripwire.create()
 
-    tripwire.feed(b"x" * (codex_cli._MAX_TRIPWIRE_LINE_BYTES + 8192))
+    tripwire.feed(b"x" * (codex_cli_process._MAX_TRIPWIRE_LINE_BYTES + 8192))
 
-    assert len(tripwire.pending) <= codex_cli._MAX_TRIPWIRE_LINE_BYTES
+    assert len(tripwire.pending) <= codex_cli_process._MAX_TRIPWIRE_LINE_BYTES
     assert tripwire.tripped is False
 
 
@@ -689,7 +689,7 @@ def test_codex_cli_subprocess_does_not_inherit_ambient_credentials(
             captured["env"] = kwargs.get("env")
             raise OSError("stop before any IO")
 
-    monkeypatch.setattr(codex_cli.subprocess, "Popen", _FakePopen)
+    monkeypatch.setattr(codex_cli_process.subprocess, "Popen", _FakePopen)
 
     with pytest.raises(RuntimeError):
         _run_codex_process(
@@ -736,10 +736,10 @@ def test_windows_codex_teardown_tree_kills_before_closing_job(
     def run(argv: list[str], **kwargs: object) -> None:
         events.append(("taskkill", argv, kwargs))
 
-    monkeypatch.setattr(codex_cli, "os", _os_named("nt"))
-    monkeypatch.setattr(codex_cli.subprocess, "run", run)
+    monkeypatch.setattr(codex_cli_process, "os", _os_named("nt"))
+    monkeypatch.setattr(codex_cli_process.subprocess, "run", run)
 
-    thread = codex_cli._terminate_codex_tree(
+    thread = codex_cli_process._terminate_codex_tree(
         _Process(),  # type: ignore[arg-type]
         _JobObject(),  # type: ignore[arg-type]
         wait=False,
@@ -755,8 +755,8 @@ def test_windows_codex_teardown_tree_kills_before_closing_job(
         "taskkill",
         ["taskkill", "/T", "/F", "/PID", "4321"],
         {
-            "stdout": codex_cli.subprocess.DEVNULL,
-            "stderr": codex_cli.subprocess.DEVNULL,
+            "stdout": codex_cli_process.subprocess.DEVNULL,
+            "stderr": codex_cli_process.subprocess.DEVNULL,
             "timeout": 5,
             "check": False,
         },
@@ -796,11 +796,11 @@ def test_windows_codex_cancel_callback_returns_without_blocking_on_taskkill(
     def slow_taskkill(argv: list[str], **kwargs: object) -> None:
         release.wait(timeout=5.0)
 
-    monkeypatch.setattr(codex_cli, "os", _os_named("nt"))
-    monkeypatch.setattr(codex_cli.subprocess, "run", slow_taskkill)
+    monkeypatch.setattr(codex_cli_process, "os", _os_named("nt"))
+    monkeypatch.setattr(codex_cli_process.subprocess, "run", slow_taskkill)
 
     started = time.perf_counter()
-    thread = codex_cli._terminate_codex_tree(_Process(), None, wait=False)  # type: ignore[arg-type]
+    thread = codex_cli_process._terminate_codex_tree(_Process(), None, wait=False)  # type: ignore[arg-type]
     elapsed = time.perf_counter() - started
     release.set()
     assert thread is not None

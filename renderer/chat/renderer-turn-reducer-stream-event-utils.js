@@ -11,7 +11,7 @@
     module.exports = factory(
       require('./renderer-stream-terminal-state'),
       require('./tool-call-utils'),
-      require('./renderer-turn-normalization-utils')
+      require('../../shared/renderer-turn-normalization-utils')
     );
     return;
   }
@@ -127,6 +127,22 @@
           });
         }
         return events;
+      }
+      if (type === 'background_job_notice') {
+        // Live twin of the projector's receipt notice; its id matches the finalized one (mid-turn merge stamps it).
+        const message = payload && payload.message && typeof payload.message === 'object' ? payload.message : null;
+        const messageId = normalizeId(message && message.id);
+        const jobs = message && message.background_job_notice && message.background_job_notice.jobs;
+        if (!messageId || !Array.isArray(jobs)) return null;
+        return {
+          event_id: `${turnId}:background_job_notice:${messageId}`,
+          turn_id: turnId,
+          kind: 'system_notice',
+          primary_message_id: messageId,
+          source_message_ids: [messageId],
+          sort_key: sortKey,
+          payload: { subkind: 'background_job_notice', background_job_notice: { jobs: jobs.slice(0, 8).map((job) => deepCloneJsonValue(job)) } },
+        };
       }
       if (type === 'phase_started' || type === 'phase_completed') {
         const phaseId = normalizeId(payloadPhase && payloadPhase.phase_id || payload && payload.phaseId);
@@ -494,8 +510,13 @@
             tokensAfter: Number(payload && payload.tokensAfter) || 0,
             phase: String(payload && payload.compactionPhase || 'preflight'),
           };
+        // Anchored on the segment, not the ordinal, so the finalized canonical
+        // notice (collector: `${turn}:context_compacted:${message}`) matches on the first pass.
+        const compactedEventId = settings.event_id || !assistantMessageId
+          ? eventId
+          : `${turnId}:context_compacted:${assistantMessageId}`;
         return {
-          event_id: eventId,
+          event_id: compactedEventId,
           turn_id: turnId,
           kind: 'system_notice',
           primary_message_id: assistantMessageId,

@@ -86,18 +86,14 @@ function createHarness(overrides = {}) {
       return { turns: [...turns.values()] };
     },
   };
-  const turnRowProjectorUtils = overrides.turnRowProjectorUtils || {
-    projectTurnRows(events) {
-      return (Array.isArray(events) ? events : []).map((e, i) => ({ row_id: `hr_${i}`, kind: e?.kind || 'delta' }));
-    },
-    projectTurn(turn) {
+  const streamRehydrateUtils = overrides.streamRehydrateUtils || {
+    projectPersistedEventsWithReducer(events) {
       return {
-        rows: (turn.messages || []).map((m, i) => ({ row_id: `hr_${i}`, kind: m.kind || 'tool_use', primary_message_id: m.id })),
-        viewModel: { id: turn.turn_id },
+        rows: (Array.isArray(events) ? events : []).map((e, i) => ({ row_id: `hr_${i}`, kind: e?.kind || 'delta' })),
+        viewModel: null,
       };
     },
   };
-  const streamRehydrateUtils = overrides.streamRehydrateUtils || {};
 
   const wiring = createReducerWiring({
     streamSegmentState,
@@ -112,9 +108,7 @@ function createHarness(overrides = {}) {
     applyTurnStreamEvent,
     reconcileTurnRows,
     turnTreeProjectorUtils,
-    turnRowProjectorUtils,
     streamRehydrateUtils,
-    isCanonicalRendererProjectionEnabled: overrides.isCanonicalRendererProjectionEnabled || (() => false),
     isRenderTelemetryEnabled: overrides.isRenderTelemetryEnabled,
     recordChatTimelineRolloutSignal(sessionId, signal, details) {
       rolloutSignals.push({ sessionId, signal, details });
@@ -223,11 +217,9 @@ test('reconcileLiveTurnWithHydratedRows returns null on missing dependencies or 
   assert.equal(harness.wiring.reconcileLiveTurnWithHydratedRows('', 'stream-1', []), null);
 });
 
-test('reconcileLiveTurnWithHydratedRows uses reducer projection when canonical renderer projection is enabled', () => {
-  let legacyProjectTurnCalled = false;
+test('reconcileLiveTurnWithHydratedRows uses reducer projection unconditionally', () => {
   let reducerProjectionCalled = false;
   const harness = createHarness({
-    isCanonicalRendererProjectionEnabled: () => true,
     sessionMessages: {
       s1: [{ id: 'a1', role: 'assistant', turn_id: 'stream-1', kind: 'assistant' }],
     },
@@ -239,16 +231,6 @@ test('reconcileLiveTurnWithHydratedRows uses reducer projection when canonical r
             events: [{ event_id: 'evt:txt', turn_id: 'stream-1', kind: 'assistant_text_segment' }],
           }],
         };
-      },
-    },
-    turnRowProjectorUtils: {
-      projectTurn() {
-        legacyProjectTurnCalled = true;
-        return { rows: [{ row_id: 'legacy-row', kind: 'assistant_text' }], viewModel: null };
-      },
-      projectTurnRows() {
-        legacyProjectTurnCalled = true;
-        return [{ row_id: 'legacy-row', kind: 'assistant_text' }];
       },
     },
     streamRehydrateUtils: {
@@ -275,26 +257,16 @@ test('reconcileLiveTurnWithHydratedRows uses reducer projection when canonical r
 
   assert.ok(result);
   assert.equal(reducerProjectionCalled, true);
-  assert.equal(legacyProjectTurnCalled, false);
   const reconciled = harness.sessionLiveStates.get('s1').reconciled_rows_by_turn_id['stream-1'];
   assert.equal(reconciled.rows[0].row_id, 'reducer-row');
   assert.deepEqual(reconciled.viewModel, { id: 'stream-1', source: 'reducer' });
-  // The flag is DEFAULT-ON as of 2026-08-25, so which builder produced a hydrated
-  // turn is no longer inferable from the flag alone. The signal is how the owner
-  // telemetry pass tells "the fold ran" from "the fold was skipped".
   const applied = harness.rolloutSignals.find((entry) => entry.signal === 'canonical_projection_applied');
   assert.ok(applied, 'a delegated hydration must announce itself');
   assert.equal(applied.details.rowCount, 1);
 });
 
 test('reconcileLiveTurnWithHydratedRows names the fallback when the reducer projection yields nothing', () => {
-  // The flag can be ON and this path still hand the turn back to the projector:
-  // projectPersistedEventsWithReducer returns null when the replay resolves no
-  // turn, and the legacy branch silently takes over. Wave 1 lost an entire owner
-  // telemetry pass to exactly this shape of anonymous fallback, so it is named.
-  let legacyProjectTurnCalled = false;
   const harness = createHarness({
-    isCanonicalRendererProjectionEnabled: () => true,
     sessionMessages: {
       s1: [{ id: 'a1', role: 'assistant', turn_id: 'stream-1', kind: 'assistant' }],
     },
@@ -306,16 +278,6 @@ test('reconcileLiveTurnWithHydratedRows names the fallback when the reducer proj
             events: [{ event_id: 'evt:txt', turn_id: 'stream-1', kind: 'assistant_text_segment' }],
           }],
         };
-      },
-    },
-    turnRowProjectorUtils: {
-      projectTurn() {
-        legacyProjectTurnCalled = true;
-        return { rows: [{ row_id: 'legacy-row', kind: 'assistant_text' }], viewModel: null };
-      },
-      projectTurnRows() {
-        legacyProjectTurnCalled = true;
-        return [{ row_id: 'legacy-row', kind: 'assistant_text' }];
       },
     },
     streamRehydrateUtils: {
@@ -337,7 +299,6 @@ test('reconcileLiveTurnWithHydratedRows names the fallback when the reducer proj
   const signals = harness.rolloutSignals.map((entry) => entry.signal);
   assert.ok(signals.includes('canonical_projection_fallback'), 'the skipped delegation must say so');
   assert.ok(!signals.includes('canonical_projection_applied'));
-  assert.equal(legacyProjectTurnCalled, true, 'the turn must still render, via the projector');
 });
 
 test('reconcileLiveTurnWithHydratedRows prefers hydrated turn events over message-only projection', () => {
@@ -366,18 +327,15 @@ test('reconcileLiveTurnWithHydratedRows prefers hydrated turn events over messag
         };
       },
     },
-    turnRowProjectorUtils: {
-      projectTurn(turn) {
+    streamRehydrateUtils: {
+      projectPersistedEventsWithReducer(events) {
         return {
-          rows: (turn.events || []).map((event) => ({
+          rows: (events || []).map((event) => ({
             row_id: event.event_id,
             kind: event.kind,
           })),
           viewModel: null,
         };
-      },
-      projectTurnRows(events) {
-        return events.map((event) => ({ row_id: event.event_id, kind: event.kind }));
       },
     },
   });
@@ -480,7 +438,7 @@ test('reconcileLiveTurnWithHydratedRows does not count tombstoned draft rows as 
 // last written by a newer build) cannot carry the canonical fold, so the
 // carried events are not handed over and telemetry names the store.
 test('reconcileLiveTurnWithHydratedRows does not claim the canonical fold for an unsupported log version', () => {
-  const realTree = require('../renderer/chat/renderer-turn-tree-projector');
+  const realTree = require('../shared/renderer-turn-tree-projector');
   const projectionInputs = [];
   const harness = createHarness({
     isRenderTelemetryEnabled: () => true,
@@ -502,9 +460,8 @@ test('reconcileLiveTurnWithHydratedRows does not claim the canonical fold for an
 
 test('reconcileLiveTurnWithHydratedRows records orphan_row and interrupted_running_tool_hydration signals', () => {
   const harness = createHarness({
-    turnRowProjectorUtils: {
-      projectTurnRows() { return []; },
-      projectTurn() {
+    streamRehydrateUtils: {
+      projectPersistedEventsWithReducer() {
         return {
           rows: [
             { row_id: 'r1', kind: 'system_notice', primary_message_id: 'sn1', payload: { subkind: 'orphan_dangling' } },

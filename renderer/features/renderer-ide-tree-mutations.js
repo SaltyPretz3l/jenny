@@ -75,9 +75,11 @@
     const treeMarkup = resolveModule('rendererIdeTreeMarkup', './renderer-ide-tree-markup');
     const { parentDirOf } = treeMarkup;
 
+    const { stripIpcErrorPrefix } = resolveModule('stringUtils', '../../shared/string-utils');
+
     function toMessage(error, fallback) {
-      return String(error?.message || error || fallback || '')
-        .replace(/^Error invoking remote method '[^']+':\s*(?:(?:Error|[A-Z]\w*Error): )?/, '');
+      const raw = String(error?.message || error || fallback || '');
+      return typeof stripIpcErrorPrefix === 'function' ? stripIpcErrorPrefix(raw) : raw;
     }
 
     async function captureMutationContext() {

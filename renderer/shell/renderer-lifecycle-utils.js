@@ -141,6 +141,7 @@
             }
           : session
       );
+      state.sessionsRevision = (state.sessionsRevision || 0) + 1;
     }
 
     function syncRuntimeDraftFromActiveSession() {
@@ -397,6 +398,8 @@
         renderMessages: (...a) => fwd.renderMessages?.(...a),
         renderComposerState: (...a) => fwd.renderComposerState(...a),
         setFollowLatest: (...a) => fwd.setFollowLatest(...a),
+        rememberSessionScroll: (...a) => call.rememberSessionScroll?.(...a) === true,
+        armSessionScrollRestore: (...a) => call.armSessionScrollRestore?.(...a) === true,
         appendClientLog: (...a) => appendClientLog(...a),
         patchSessionSummary: (...a) => patchSessionSummary(...a),
         upsertSessionSummary: (...a) => fwd.upsertSessionSummary(...a),

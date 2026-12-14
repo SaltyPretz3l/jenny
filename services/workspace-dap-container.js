@@ -35,7 +35,7 @@ const LOOKUP = Object.freeze({
   gdb: ['sh', '-c', 'command -v gdb'],
 });
 
-const isPlain = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+const { isRecord: isPlain } = require('./value-utils');
 
 // The first line of the answer when it is an absolute POSIX path of sane size, else null.
 function foundProgram(answer) {

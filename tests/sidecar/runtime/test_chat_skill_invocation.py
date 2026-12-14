@@ -7,10 +7,11 @@ from typing import Any
 from sidecar.ai.config import RuntimeConfig
 from sidecar.ai.context.builder import ContextBuilder, SkillScope
 from sidecar.ai.context.builder_shared import MAX_SKILL_FILE_BYTES
-from sidecar.ai.routing.router import ChatRouter
+from sidecar.ai.routing.router import AgentKernel
 from sidecar.ai.tools.models import GenerationResult
 from sidecar.runtime.chat import _normalize_skill_invocation
 from sidecar.runtime.chat_models import ChatRequestContext
+from tests.sidecar.fakes import StubMCPClient as _StubMCPClient
 
 SKILL_ID = "bundled/humanizer"
 
@@ -59,19 +60,10 @@ class _CapturingEngine:
         return None
 
 
-class _StubMCPClient:
-    @property
-    def available_tools(self):
-        return []
-
-    def tool_descriptor(self, _tool_name):
-        return None
-
-
 def test_valid_skill_is_injected_once_on_the_router_path_and_not_next_request(tmp_path):
     builder = _builder(tmp_path)
     engine = _CapturingEngine()
-    router = ChatRouter(
+    router = AgentKernel(
         config=replace(
             RuntimeConfig(engine_type="mock", model="mock-v1"),
             mode="assist", skills_auto_index="off", tools_workspace_root="C:/workspace",

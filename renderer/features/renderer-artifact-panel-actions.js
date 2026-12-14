@@ -1,7 +1,7 @@
 /** Download and overflow actions for Artifact Panel V3. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('../inventory/context-menu'), require('../shared/log-contract-utils'), require('./renderer-artifacts-projection'));
+    module.exports = factory(require('../inventory/context-menu'), require('../../shared/log-contract-utils'), require('./renderer-artifacts-projection'));
     return;
   }
   root.rendererArtifactPanelActions = factory(root.inventoryContextMenu, root.logContractUtils, root.rendererArtifactsProjection);

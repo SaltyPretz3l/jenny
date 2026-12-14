@@ -66,6 +66,7 @@ function createRuntimeChatOperations(adapter, { work, route, context, assertCurr
     requestId: context.lease.identity.streamId,
     sessionId: work.session_id,
     authorityRevision: context.trusted.authorityRevision,
+    getAuthorityRevision: () => context.trusted.authorityRevision,
     assertCurrent: check,
   }, tools: {
     broker: adapter.resourceBroker,

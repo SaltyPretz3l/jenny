@@ -147,7 +147,8 @@ test('renderer app owner modules load before the app bootstrap in production and
 });
 
 test('surface-effect dependency chains match in production and the renderer harness', () => {
-  const productionScripts = extractScriptSources(readRepoFile('index.html'));
+  // Production loads the effects on first use, in the feature manifest's order (row 236 closeout).
+  const productionScripts = require('../renderer/shell/renderer-feature-script-manifest').surfaceEffects.map(([src]) => src);
   const chains = [
     [
       'renderer/shell/renderer-surface-effect-runtime.js',
@@ -252,13 +253,14 @@ test('composition self-wrappers for escapeSelectorValue have an in-file default 
 });
 
 test('every production Scratchpad action factory receives the full Home snapshot', () => {
-  // snapshotCount can exceed the factory count: the Daybook controller in the
-  // manager also persists live Home-config writes (rail width / rows) and must
-  // read the same full snapshot, so it is a second legitimate consumer there.
+  // The manager's default-widgets part (row 236 W2.3) builds the factory; the Daybook controller in the
+  // manager itself also persists live Home-config writes (rail width / rows) and must read the same full
+  // snapshot, so it is a second legitimate consumer.
   const cases = [
     ['renderer/app/renderer-app-controller-composition.js', 'createScratchpadActions?.({', 2, 2, 'getHomeConfig: () => ctx.state.homeConfig'],
     ['renderer/app/renderer-app-shell-bindings-controllers.js', 'createScratchpadActions?.({', 1, 1],
-    ['renderer/features/renderer-dashboard-manager.js', 'createScratchpadActions({', 1, 2],
+    ['renderer/features/renderer-dashboard-manager-widgets.js', 'createScratchpadActions({', 1, 1],
+    ['renderer/features/renderer-dashboard-manager.js', 'createDaybookController?.({', 1, 1],
   ];
   for (const [file, callToken, expectedCount, snapshotCount, snapshotToken = 'getHomeConfig: () => state.homeConfig'] of cases) {
     const source = readRepoFile(file);
@@ -283,7 +285,7 @@ test('the pane model loads before the boot seed and the pane visibility predicat
   const productionScripts = extractScriptSources(readRepoFile('index.html'));
   const chains = [
     [
-      'renderer/shell/renderer-pane-model.js',
+      'shared/renderer-pane-model.js',
       'renderer/shell/renderer-bootstrap-utils.js',
     ],
     [
@@ -295,7 +297,7 @@ test('the pane model loads before the boot seed and the pane visibility predicat
     // (no lazy retry, no browser require), so a pane-model tag ordered after
     // it would silently collapse the retained set to the current session.
     [
-      'renderer/shell/renderer-pane-model.js',
+      'shared/renderer-pane-model.js',
       'renderer/chat/renderer-render-pipeline-projection-cache.js',
     ],
   ];

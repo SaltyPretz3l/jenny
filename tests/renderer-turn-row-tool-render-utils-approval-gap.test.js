@@ -10,7 +10,7 @@ const {
 } = require('../renderer/chat/renderer-turn-row-tool-render-utils');
 const toolCallUtils = require('../renderer/chat/tool-call-utils');
 const { renderApprovalBlock, resolveApprovalCardState } = require('../renderer/chat/renderer-approval-block');
-const { projectTurnRows } = require('../renderer/chat/renderer-turn-row-projector');
+const { projectTurnRows } = require('../renderer/chat/renderer-stream-rehydrate');
 const { projectPersistedEventsWithReducer } = require('../renderer/chat/renderer-stream-rehydrate');
 const { projectRows } = require('./helpers/renderer-turn-row-projector-helpers');
 const { livePendingApproval } = require('./helpers/exact-approval-fixtures');

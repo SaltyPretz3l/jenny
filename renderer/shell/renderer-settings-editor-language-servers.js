@@ -13,7 +13,7 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
-  const { escapeHtml } = globalThis.stringUtils || require('../shared/string-utils');
+  const { escapeHtml } = globalThis.stringUtils || require('../../shared/string-utils');
 
   // The language-server program keys. The renderer normalizer does not know them yet, so the
   // section keeps its own check: an absolute local path that is not a .cmd or .bat launcher, else '' (automatic).

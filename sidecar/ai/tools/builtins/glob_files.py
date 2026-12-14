@@ -11,7 +11,12 @@ from time import monotonic
 from typing import Iterator
 
 from sidecar.ai.error_codes import CMP_TOOL_INVALID_PATH
-from sidecar.ai.tools.builtins.filesystem import SEARCH_IGNORE_DIRS, workspace_relative_path
+from sidecar.ai.tools.builtins.filesystem_common import (
+    SEARCH_IGNORE_DIRS,
+    SensitiveWalkFilter,
+    sensitive_files_note,
+    workspace_relative_path,
+)
 from sidecar.ai.tools.builtins.grep_search_file import (
     MAX_BRACE_EXPANSIONS,
     BraceExpansionLimitError,
@@ -59,11 +64,12 @@ def glob_files_tool(arguments: dict[str, object], workspace: WorkspaceGuard) -> 
     ignore_filter = load_search_ignore_filter(base_root)
     roots = _walk_roots(plans, ignore_filter)
     budget = _ScanBudget(started_at=monotonic())
+    sensitive = SensitiveWalkFilter(workspace.root)
     try:
         for candidate in _iter_search_files(
             roots, workspace, budget=budget, ignore_filter=ignore_filter
         ):
-            if not _matches_any_plan(candidate, plans):
+            if not _matches_any_plan(candidate, plans) or not sensitive.allows(candidate):
                 continue
             relative_path = workspace_relative_path(candidate, workspace.root)
             matched_count_scanned += 1
@@ -92,6 +98,8 @@ def glob_files_tool(arguments: dict[str, object], workspace: WorkspaceGuard) -> 
     ignored_directories = ignore_filter.skipped_directories if ignore_filter else 0
     if ignored_directories and (not ordered_matches or truncation_reason is not None):
         output = f"{output}\n{ignored_directories_note(ignored_directories)}"
+    if sensitive.omitted:
+        output = f"{output}\n{sensitive_files_note(sensitive.omitted)}"
     output = f"path: {display_root} (workspace-relative)\n\n{output}"
     metadata = _metadata(
         len(ordered_matches),
@@ -101,6 +109,7 @@ def glob_files_tool(arguments: dict[str, object], workspace: WorkspaceGuard) -> 
         truncation_reason,
     )
     metadata["ignored_directories_skipped"] = ignored_directories
+    metadata["skipped_sensitive_files"] = sensitive.omitted
     return ToolHandlerResult(output=output, metadata=metadata)
 
 
@@ -120,6 +129,7 @@ def _metadata(
         "scan_complete": scan_complete,
         "truncation_reason": truncation_reason,
         "ignored_directories_skipped": 0,
+        "skipped_sensitive_files": 0,
     }
 
 

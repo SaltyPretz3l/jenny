@@ -127,6 +127,23 @@ test('non-durable writes drain asynchronously and flush persists ordered JSONL',
   assert.deepEqual(lines.map((entry) => entry.event), ['app.ready', 'sidecar.slow']);
 });
 
+test('flushSync writes the queued lines before a synchronous exit', (t) => {
+  // 2026-12-14 review F1: process.exit after a signal dropped the async queue,
+  // so the log of the run that died stopped seconds early.
+  const filePath = path.join(makeTempDir(t), 'shell.log');
+  const writer = new ProcessLogWriter({ stream: { write() { return true; } }, filePath });
+
+  writer.write({ level: 'INFO', event: 'ipc.handler_slow' });
+  writer.write({ level: 'WARN', event: 'app.signal_received' });
+  assert.equal(fs.existsSync(filePath), false);
+  assert.equal(writer.flushSync(), true);
+
+  const lines = fs.readFileSync(filePath, 'utf8').trim().split('\n').map(JSON.parse);
+  assert.deepEqual(lines.map((entry) => entry.event), ['ipc.handler_slow', 'app.signal_received']);
+  assert.equal(writer.flushSync(), true, 'an empty queue is a no-op');
+  assert.equal(fs.readFileSync(filePath, 'utf8').trim().split('\n').length, 2);
+});
+
 test('rotation remains ordered across asynchronous drains', async (t) => {
   const filePath = path.join(makeTempDir(t), 'shell.log');
   const writer = new ProcessLogWriter({

@@ -22,7 +22,7 @@ const {
   syncChatEntryCvExemptAttribute,
 } = require('../renderer/chat/renderer-turn-shell');
 const {
-  loadRendererApp,
+  loadRendererTestApp,
 } = require('./helpers/renderer-shell-harness');
 const { waitForUiState } = require('./helpers/wait-for-ui-state');
 
@@ -76,13 +76,6 @@ function buildSession(sessionId, overrides = {}) {
   };
 }
 
-async function loadRendererTestApp(t, options) {
-  const app = await loadRendererApp(options);
-  t.after(async () => {
-    await app.dispose();
-  });
-  return app;
-}
 
 function makeStartStreamShell(sessionId, streamId) {
   return {

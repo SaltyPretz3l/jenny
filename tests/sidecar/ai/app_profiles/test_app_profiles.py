@@ -480,7 +480,7 @@ def _patch_container_deps(monkeypatch: pytest.MonkeyPatch, tmp_path):
         lambda *a, **kw: MagicMock(),
     )
     monkeypatch.setattr(container_mod, "MCPClient", lambda **kw: MagicMock())
-    monkeypatch.setattr(container_mod, "ChatRouter", lambda **kw: MagicMock())
+    monkeypatch.setattr(container_mod, "AgentKernel", lambda **kw: MagicMock())
     monkeypatch.setattr(
         container_mod,
         "HarnessSnapshotBuilder",

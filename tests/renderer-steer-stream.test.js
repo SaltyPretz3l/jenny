@@ -119,8 +119,8 @@ test('the live reducer and the hydrated projection agree on the steer bubble', (
   const liveRows = live.turns_by_id[STREAM].rows.filter((row) => row.kind === 'user_bubble');
   assert.equal(liveRows.length, 1);
 
-  const { projectTurnTree } = require('../renderer/chat/renderer-turn-tree-projector');
-  const { projectTurnRows } = require('../renderer/chat/renderer-turn-row-projector');
+  const { projectTurnTree } = require('../shared/renderer-turn-tree-projector');
+  const { projectTurnRows } = require('../renderer/chat/renderer-stream-rehydrate');
   const tree = projectTurnTree({ messages: [
     { id: 'user_stream-s1', role: 'user', content: 'Start', turn_id: STREAM },
     { id: 'tool_use_call-1', role: 'assistant', kind: 'tool_use', turn_id: STREAM, tool_call: { call_id: 'call-1', tool_name: 'Read', status: 'completed', parent_stream_id: STREAM } },

@@ -1,6 +1,6 @@
 ---
 kind: docs-index
-last_reviewed: 2026-10-03
+last_reviewed: 2026-12-09
 status: active
 ---
 
@@ -98,12 +98,11 @@ Electron and isolate foreground commands. Docker is optional for ordinary
 desktop chat. In either sandbox, command-written files are discarded; typed
 file tools make durable edits. Capabilities and qualification differ by mode.
 
-### What happened to Remote Control?
+### How does Remote Control work?
 
-Remote Control was removed on 2026-10-02. It may return later as a new design.
-When you update, Jenny deletes any stored phone pairing record; your chats are
-not touched. To use Jenny from a browser, see the
-[browser quick start](../operations/HOSTED_QUICKSTART.md).
+Desktop Remote Control returned in Jenny `1.11.2` as a ground-up v2 design. It is **off by default** and binds zero sockets while disabled or while **Force local** is on. Turn it on under **Settings → Remote Control** to pair up to five phones with a single-use QR code or 8-character code over Tailscale (passive detection only; Funnel is refused), your own private HTTPS reverse proxy, or one home Wi-Fi address you choose.
+
+Paired phones can browse non-lockdown personal chats and joined Team conversations, send/steer/stop turns, attach photos or voice notes, switch models and safe run modes (`Ask`, `Plan`, `Plan Plus`), and answer live or parked one-off approvals. Chats, files, and keys remain strictly on your PC; a phone can never create `Always allow` rules, enter `Auto`, start Computer Use, edit Settings, or view locked chats. You can also use the [browser quick start](../operations/HOSTED_QUICKSTART.md) if you want a separate headless Docker host instead of controlling Desktop Jenny.
 
 ### How do I uninstall Jenny without losing my chats?
 

@@ -30,6 +30,7 @@ const {
   cleanupTrackedResources,
   createTrackedTempDir,
 } = require('./helpers/resource-cleanup');
+const { buildCommittedRepo, createGitTemplates } = require('./helpers/git-template-repo');
 
 const execFileAsync = promisify(execFile);
 // The test's own status reads must not refresh the index they compare.
@@ -40,18 +41,16 @@ function git(cwd, args) {
   return execFileAsync('git', args, { cwd, windowsHide: true, encoding: 'utf8', env: READ_ENV });
 }
 
+// Each starting repository is built once per file and copied per case (see helpers/git-template-repo.js).
+const templates = createGitTemplates();
+test.after(() => templates.dispose());
+
 async function createGitRepo() {
-  const repoRoot = createTrackedTempDir('jenny-git-untracked-');
-  await git(repoRoot, ['init']);
-  await git(repoRoot, ['symbolic-ref', 'HEAD', 'refs/heads/main']);
-  await git(repoRoot, ['config', 'user.email', 'jenny@example.invalid']);
-  await git(repoRoot, ['config', 'user.name', 'Jenny Tests']);
-  await git(repoRoot, ['config', 'commit.gpgsign', 'false']);
-  await git(repoRoot, ['config', 'core.autocrlf', 'false']);
-  await fs.writeFile(path.join(repoRoot, 'README.md'), 'line1\nline2\n', 'utf8');
-  await git(repoRoot, ['add', 'README.md']);
-  await git(repoRoot, ['commit', '-m', 'initial']);
-  return repoRoot;
+  const repo = await templates.copy('standard', (dir) => buildCommittedRepo(dir, { 'README.md': 'line1\nline2\n' }), 'jenny-git-untracked-');
+  // The copied files carry new timestamps, so the first read that refreshes the index would rewrite it; the
+  // cases below compare the index file's bytes, so refresh it once here as a fresh repository's already is.
+  await git(repo, ['update-index', '-q', '--refresh']);
+  return repo;
 }
 
 function createService(root) {

@@ -74,7 +74,15 @@ from sidecar.runtime.memory import (
     update_memory,
 )
 from sidecar.runtime.outcomes import ProcessOutcome
-from sidecar.runtime.rpc import error_response, result_response, validate_accept_version
+from sidecar.runtime.rpc import (
+    StackNotInitializedError,
+    error_response,
+    lease_configured_stack,
+    leased_brain_view,
+    result_response,
+    runtime_not_ready_response,
+    validate_accept_version,
+)
 
 INVALID_PARAMS_CODE = -32602
 INTERNAL_ERROR_CODE = -32000
@@ -479,10 +487,7 @@ _HANDLERS: dict[str, Callable[[dict[str, Any], BrainContainer], dict[str, object
 
 def _outcome(initialized: bool, response: Any) -> ProcessOutcome:
     return ProcessOutcome(
-        initialized=initialized,
-        shutdown_requested=False,
-        response=response,
-        notifications=[],
+        initialized=initialized, shutdown_requested=False, response=response, notifications=[],
     )
 
 
@@ -499,11 +504,8 @@ def process_memory_method(  # mirrors the dispatcher boundary.
     if handler is None and method != MEMORY_STATUS_METHOD:
         return None
     version_error = validate_accept_version(
-        method=method,
-        message_id=message_id,
-        params=params,
-        invalid_params_code=INVALID_PARAMS_CODE,
-        version_mismatch_code=PROTOCOL_VERSION_MISMATCH,
+        method=method, message_id=message_id, params=params,
+        invalid_params_code=INVALID_PARAMS_CODE, version_mismatch_code=PROTOCOL_VERSION_MISMATCH,
     )
     if version_error is not None:
         return _outcome(initialized, version_error)
@@ -513,40 +515,35 @@ def process_memory_method(  # mirrors the dispatcher boundary.
     if handler is None:
         return _outcome(initialized, _status_response(message_id, request, brain_container, logger))
     try:
-        payload = handler(request, brain_container)
+        with leased_brain_view(brain_container) as leased:
+            payload = handler(request, leased)
+    except StackNotInitializedError:
+        resp = runtime_not_ready_response(
+            message_id, method, code=INTERNAL_ERROR_CODE, extra_data={"code": CMP_MEMORY_FAILED},
+        )
+        return _outcome(initialized, resp)
     except ValueError as error:
-        return _outcome(
-            initialized,
-            error_response(
-                message_id,
-                code=INVALID_PARAMS_CODE,
-                message=f"{method} invalid params",
-                data=memory_error_payload(error),
-            ),
+        resp = error_response(
+            message_id, code=INVALID_PARAMS_CODE, message=f"{method} invalid params",
+            data=memory_error_payload(error),
         )
+        return _outcome(initialized, resp)
     except MemoryStoreError as error:
-        return _outcome(
-            initialized,
-            error_response(
-                message_id,
-                code=INTERNAL_ERROR_CODE,
-                message=f"{method} failed",
-                data=memory_error_payload(error),
-            ),
+        resp = error_response(
+            message_id, code=INTERNAL_ERROR_CODE, message=f"{method} failed",
+            data=memory_error_payload(error),
         )
+        return _outcome(initialized, resp)
     if payload.get("status") in {"refused", "conflict"}:
         emit_log_event(
-            logger,
-            logging.INFO,
+            logger, logging.INFO,
             component="runtime.request_dispatch",
             event="sidecar.runtime.memory_write.refused",
             message="Memory write returned a refusal or conflict result.",
             status="refused",
             data={
-                "method": method,
-                "status": payload.get("status"),
-                "reason": payload.get("reason"),
-                "code": payload.get("code"),
+                "method": method, "status": payload.get("status"),
+                "reason": payload.get("reason"), "code": payload.get("code"),
             },
         )
     return _outcome(initialized, result_response(message_id, payload))
@@ -562,14 +559,16 @@ def _status_response(
 
     try:
         project_id, all_projects = _request_list_scope(params)
-        status = brain_container.stack.memory_service.status(
-            project_id=project_id, all_projects=all_projects
+        with lease_configured_stack(brain_container) as stack:
+            status = stack.memory_service.status(project_id=project_id, all_projects=all_projects)
+    except StackNotInitializedError:
+        return runtime_not_ready_response(
+            message_id, MEMORY_STATUS_METHOD, code=INTERNAL_ERROR_CODE,
+            extra_data={"code": CMP_MEMORY_FAILED},
         )
     except ValueError as error:
         return error_response(
-            message_id,
-            code=INVALID_PARAMS_CODE,
-            message="memory.status invalid params",
+            message_id, code=INVALID_PARAMS_CODE, message="memory.status invalid params",
             data=memory_error_payload(error),
         )
     except Exception as error:  # noqa: BLE001 - status must be fail-soft.

@@ -33,6 +33,7 @@ coverage/
 # Build outputs
 dist/
 /build/
+/native/target/
 
 # Generated sandboxed preload bundle (built by scripts/build/build-preload.js on
 # every dev launch and before packaging; never hand-edited, never committed).

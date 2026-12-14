@@ -1,5 +1,7 @@
 /* renderer/chat/renderer-chat-timeline-virtualizer-entry-store.js
- * Bounded storage and restoration for DOM-windowed timeline articles.
+ * Bounded storage and restoration for DOM-windowed timeline articles, and the
+ * adoption of the shells a tail-first cold reopen mounts in their place
+ * (renderer-render-pipeline-tail-first-reopen.js).
  */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
@@ -18,7 +20,7 @@
   var HISTORICAL_LIVE_SELECTOR = '[role="alert"], [role="status"], [aria-live]:not([aria-live="off"])';
   var SEMANTIC_DETAIL_SELECTOR = '.tool-call-row-body, .tool-call-details, .tool-result-body';
 
-  const normalizeId = (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).normalizeId;
+  const normalizeId = (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).normalizeId;
 
   function normalizePreview(value) {
     var text = String(value || '').replace(/\s+/g, ' ').trim();
@@ -27,7 +29,25 @@
   }
 
   const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
-    || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+    || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
+
+  // The placeholder's text-only summary: "<Role> message[ (status)]: <text>", bounded.
+  function formatSemanticPreview(role, status, text) {
+    var normalizedRole = normalizeId(role);
+    var normalizedStatus = normalizeId(status);
+    var prefix = normalizedRole ? normalizedRole.charAt(0).toUpperCase() + normalizedRole.slice(1) + ' message' : 'Message';
+    if (normalizedStatus && normalizedStatus !== 'complete') prefix += ' (' + normalizedStatus + ')';
+    var body = normalizePreview(text);
+    return normalizePreview(body ? prefix + ': ' + body : prefix + '.');
+  }
+
+  // One element, so placeholder integrity can hold on to its node.
+  function buildPlaceholderHtml(preview) {
+    return '<div class="chat-entry-virtualized">'
+      + '<span class="sr-only" data-virtualized-summary="true">'
+      + escapeHtml(preview)
+      + '</span></div>';
+  }
 
   function createTimelineVirtualizerEntryStore(deps) {
     var options = deps || {};
@@ -190,19 +210,20 @@
     }
 
     function getSemanticPreview(entryEl) {
-      var role = normalizeId(entryEl?.getAttribute?.('data-message-role'));
-      var status = normalizeId(entryEl?.getAttribute?.('data-message-status'));
-      var prefix = role ? role.charAt(0).toUpperCase() + role.slice(1) + ' message' : 'Message';
-      if (status && status !== 'complete') prefix += ' (' + status + ')';
-      var body = normalizePreview(collectSemanticPreviewText(entryEl));
-      return normalizePreview(body ? prefix + ': ' + body : prefix + '.');
+      return formatSemanticPreview(entryEl?.getAttribute?.('data-message-role'),
+        entryEl?.getAttribute?.('data-message-status'), collectSemanticPreviewText(entryEl));
     }
 
-    function buildPlaceholderHtml(preview) {
-      return '<div class="chat-entry-virtualized">'
-        + '<span class="sr-only" data-virtualized-summary="true">'
-        + escapeHtml(preview)
-        + '</span></div>';
+    // The shell attributes a mount puts back as they were.
+    function captureShellAttributes(entryEl) {
+      return {
+        previousTabindex: entryEl.getAttribute ? entryEl.getAttribute('tabindex') : null,
+        hadTabindex: hasAttribute(entryEl, 'tabindex'),
+        previousAriaHidden: entryEl.getAttribute ? entryEl.getAttribute('aria-hidden') : null,
+        hadAriaHidden: hasAttribute(entryEl, 'aria-hidden'),
+        previousAriaLabel: entryEl.getAttribute ? entryEl.getAttribute('aria-label') : null,
+        hadAriaLabel: hasAttribute(entryEl, 'aria-label'),
+      };
     }
 
     function restoreShellAttributes(entryEl, stash) {
@@ -247,7 +268,7 @@
       // below otherwise short content. Preserve unrelated authored min-heights.
       var minHeightIsPredictionOwned = predictedHeight > 0
         && previousMinHeight === predictedHeight + 'px';
-      var stash = {
+      var stash = Object.assign(captureShellAttributes(entryEl), {
         mode: 'string',
         originalHtml: '',
         placeholderHtml: buildPlaceholderHtml(preview),
@@ -261,13 +282,7 @@
         toolCallIds: collectAttributeValues(entryEl, '[data-tool-call-id], [data-call-id]', ['data-tool-call-id', 'data-call-id']),
         previousMinHeight: minHeightIsPredictionOwned ? '' : previousMinHeight,
         hadInlineMinHeight: Boolean(previousMinHeight) && !minHeightIsPredictionOwned,
-        previousTabindex: entryEl.getAttribute ? entryEl.getAttribute('tabindex') : null,
-        hadTabindex: hasAttribute(entryEl, 'tabindex'),
-        previousAriaHidden: entryEl.getAttribute ? entryEl.getAttribute('aria-hidden') : null,
-        hadAriaHidden: hasAttribute(entryEl, 'aria-hidden'),
-        previousAriaLabel: entryEl.getAttribute ? entryEl.getAttribute('aria-label') : null,
-        hadAriaLabel: hasAttribute(entryEl, 'aria-label'),
-      };
+      });
       stash.originalHtml = entryEl.innerHTML;
       admitString(entryEl, stash);
       entryStates.set(entryEl, stash);
@@ -282,6 +297,45 @@
       // both would duplicate it and make remounts more likely to be announced.
       entryEl.removeAttribute?.('aria-hidden');
       return { ok: true, reason: 'virtualized', stash: stash };
+    }
+
+    // A tail-first reopen mounted these articles as shells already: index each one,
+    // `shells` keyed by message id ({ rowIds, toolCallIds, semanticPreview }), so a
+    // scroll, focus, find or citation jump rebuilds it through requestEntryMarkup.
+    // Its min-height is the prediction's (cleared on mount, as for any predicted row).
+    function adoptShells(shells, layout) {
+      if (disposed || !chatTimeline || !(shells instanceof Map) || shells.size === 0) return 0;
+      var nodes;
+      try { nodes = Array.from(chatTimeline.querySelectorAll('.chat-entry[data-virtualized="true"]')); } catch (_error) { return 0; }
+      var adopted = 0;
+      for (var index = 0; index < nodes.length; index += 1) {
+        var entryEl = nodes[index];
+        var messageId = normalizeId(entryEl.getAttribute && entryEl.getAttribute('data-message-id'));
+        var shell = messageId ? shells.get(messageId) : null;
+        if (!shell) continue;
+        dropIfMorphed(entryEl);
+        if (entryStates.has(entryEl)) continue;
+        var stash = Object.assign(captureShellAttributes(entryEl), {
+          mode: 'rebuild',
+          originalHtml: '',
+          placeholderHtml: entryEl.innerHTML,
+          placeholderNode: entryEl.firstChild || null,
+          semanticPreview: String(shell.semanticPreview || ''),
+          height: Math.max(0, parseFloat(entryEl.style && entryEl.style.minHeight) || 0),
+          layoutEpoch: Math.max(0, Number(layout && layout.epoch) || 0),
+          layoutWidth: Math.max(0, Number(layout && layout.width) || 0),
+          messageId: messageId,
+          rowIds: Array.isArray(shell.rowIds) ? shell.rowIds.slice() : [],
+          toolCallIds: Array.isArray(shell.toolCallIds) ? shell.toolCallIds.slice() : [],
+          previousMinHeight: '',
+          hadInlineMinHeight: false,
+        });
+        entryStates.set(entryEl, stash);
+        virtualizedCount += 1;
+        indexEntry(entryEl, stash);
+        adopted += 1;
+      }
+      return adopted;
     }
 
     function dropIfMorphed(entryEl) {
@@ -387,6 +441,7 @@
 
     return {
       acknowledgeCanonicalRerender: acknowledgeCanonicalRerender,
+      adoptShells: adoptShells,
       applyUnmount: applyUnmount,
       dispose: dispose,
       dropIfMorphed: dropIfMorphed,
@@ -413,6 +468,8 @@
     FALLBACK_TEXT: FALLBACK_TEXT,
     LIVE_STATE_SELECTOR: LIVE_STATE_SELECTOR,
       SEMANTIC_PREVIEW_CAP: SEMANTIC_PREVIEW_CAP,
+    buildPlaceholderHtml: buildPlaceholderHtml,
     createTimelineVirtualizerEntryStore: createTimelineVirtualizerEntryStore,
+    formatSemanticPreview: formatSemanticPreview,
   };
 });

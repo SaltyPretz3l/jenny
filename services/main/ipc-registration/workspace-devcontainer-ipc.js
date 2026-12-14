@@ -24,7 +24,7 @@ const SHA256_RE = /^[0-9a-f]{64}$/;
 const STATES = new Set(['closed', 'opening', 'open', 'closing', 'failed']);
 const MAX_LOG_LINE_CHARS = 2000;
 
-const isPlainObject = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+const { isRecord: isPlainObject } = require('../../value-utils');
 const strings = (value) => (Array.isArray(value) ? value.filter((item) => typeof item === 'string') : []);
 const code = (value, fallback) => (typeof value === 'string' && /^[a-z0-9_]{1,40}$/.test(value) ? value : fallback);
 

@@ -357,24 +357,19 @@ test('projectLibraryGgufs never projects an entry whose tag is not library-shape
 // its source, so a new one fails here until the renderer refuses it too.
 test('libraryTagFromPath refuses exactly the ids main anchors to another engine', () => {
   const { inferEngineTypeFromModel, resolveRequestedEngineType } = require('../services/backend/backend-service-utils');
+  // source-text: ID_ANCHORED_ENGINE_TYPES is not exported and a new anchor's id shape cannot be guessed, so only its declaration shows that main gained an anchored engine
   const source = fs.readFileSync(path.join(__dirname, '..', 'services', 'backend', 'backend-service-utils.js'), 'utf8');
   const anchoredSet = /const ID_ANCHORED_ENGINE_TYPES = Object\.freeze\(\s*new Set\(\[([^\]]*)\]\)/.exec(source);
   assert.ok(anchoredSet, 'main still declares ID_ANCHORED_ENGINE_TYPES');
   const anchored = anchoredSet[1].split(',').map((item) => item.trim().replace(/^'|'$/g, '')).filter(Boolean);
   assert.deepEqual([...anchored].sort(), ['api-provider', 'chatgpt', 'codex-cli', 'mock', 'replay']);
-  const body = source.slice(source.indexOf('function inferEngineTypeFromModel'), source.indexOf('const ID_ANCHORED_ENGINE_TYPES'));
-  const conditions = {};
-  for (const match of body.matchAll(/if \(([^{]+)\) \{\s*return '([a-z_-]+)';/g)) {
-    if (anchored.includes(match[2])) (conditions[match[2]] ||= []).push(match[1].trim());
-  }
-  // The codex-cli and api-provider anchors need a "/", which no library tag has.
-  assert.deepEqual(conditions, {
-    'api-provider': ["token.startsWith('api-provider/')"],
-    'codex-cli': ["token.startsWith('codex-cli/')"],
-    chatgpt: ["token === 'gpt-6-astra' || /^gpt-5([.:-]|$)/.test(token)"],
-    mock: ["token.startsWith('mock')"],
-    replay: ["token.startsWith('replay')"],
-  });
+  // Each anchor, observed as the verdict that overrides the llama-server pin. The codex-cli and api-provider anchors
+  // need a "/", which no library tag has.
+  const anchoredVerdicts = {
+    'api-provider/x': 'api-provider', 'codex-cli/x': 'codex-cli', 'gpt-5': 'chatgpt', 'gpt-5.1-mini': 'chatgpt', 'gpt-5:x': 'chatgpt',
+    'gpt-5-distill': 'chatgpt', 'gpt-6-astra': 'chatgpt', 'mock-7b': 'mock', mockingbird: 'mock', replay_7b: 'replay',
+  };
+  for (const [id, engine] of Object.entries(anchoredVerdicts)) assert.equal(resolveRequestedEngineType('llama-server', id), engine, id);
   const refused = ['GPT-5.gguf', 'gpt-5-Distill-Qwen3-8B-Q4_K_M.gguf', 'GPT-5.1-mini-abliterated.Q4_K_M.gguf',
     'gpt-6-astra.gguf', 'Mock-7B.gguf', 'replay_7b.gguf', 'mockingbird.gguf'];
   const accepted = ['gpt-50.gguf', 'gpt-5_x.gguf', 'gpt-6-astra-q4.gguf', 'gpt-6.gguf', 'gpt-oss-20b.gguf', 'my-gpt-5.gguf', 'my-mock.gguf'];

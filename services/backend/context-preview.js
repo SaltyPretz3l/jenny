@@ -4,6 +4,7 @@ const { resolveSessionToolDenyList } = require('./backend-service-utils');
 const { randomUUID } = require('node:crypto');
 const { API_VERSION } = require('./sidecar-client');
 const { buildPreparedContextHistory } = require('./chat-stream-reasoning');
+const { boundCanonicalSessionMessagesForFrame, projectCanonicalSessionMessagesForSend } = require('./chat-send-frame-budget');
 const { applyCompactionSnapshotToHistory, isCompactionSnapshotEnabled } = require('./session-compaction-snapshot');
 const { normalizeContextPreferences } = require('./context-preferences');
 const { contextCalibrationSendField, toolTrimSendFields } = require('./session-context-usage');
@@ -18,6 +19,10 @@ const { buildMemoryPolicy } = require('./backend-memory');
 const { getConfiguredCompactionTuning } = require('./managed-sidecar-config-readers');
 
 const unavailable = (reason) => ({ status: 'unavailable', reason });
+// What sidecar/ai/tools/tool_search.py scan_history_for_undeferrals reads: a tool_search result row.
+const isToolSearchRow = (row) => row?.kind === 'tool_search_result' || row?.tool_result?.tool_name === 'tool_search';
+const PREVIEW_PARAMS_MAX_BYTES = 8 * 1024 * 1024; // the sidecar refuses a larger request
+const PREVIEW_PARAMS_RESERVE_BYTES = 64 * 1024;
 const inFlight = new WeakMap(); // service -> Map(sessionId -> { key, promise })
 
 // The saved auto-compact ratios (row 206 C26): a ratio set live changes the key, so a call made before it is not joined.
@@ -83,7 +88,12 @@ async function runPreview(service, sessionId, session) {
       memoryOptOut: preferences.memory_opt_out === true, projectId: executionContext.project_id });
     const params = {
       accept_version: API_VERSION, session_id: sessionId, request_id: requestId,
-      execution_context: executionContext, messages, context_blocks: contextBlocks,
+      execution_context: executionContext, messages,
+      // The rows chat.send un-defers tool_search loads from (the whole stored history, never the snapshot-substituted
+      // one), so the inspector lists the tools the next request sends (row 242). The contract reads only tool_search
+      // results from them, so only those go: a preview never ships a chat's tool metadata.
+      canonical_session_messages: projectCanonicalSessionMessagesForSend(session.messages || []).filter(isToolSearchRow),
+      context_blocks: contextBlocks,
       run_mode: session.run_mode || 'ask', session_start_date: session.session_start_date || null,
       preferred_model: session.preferred_model || null,
       ...contextCalibrationSendField(session), ...toolTrimSendFields(session, { withIdle: false }), ...primaryChatRoleFields(service, session), ...(memoryPolicy ? { memory_policy: memoryPolicy } : {}),
@@ -91,8 +101,11 @@ async function runPreview(service, sessionId, session) {
       tool_preferences: withLspToolGate(service, { sessionId, session }, withComputerToolGate(service, withRunViewToolGate(service, { sessionId, session }, withPrimarySettingsToolGate(service, { sessionId, session },
         withDirectoryToolGate(service, { sessionId, session }, { disabled_tools: resolveSessionToolDenyList(session, service.currentStatus?.tools_status) }))))),
     };
-    if (Buffer.byteLength(JSON.stringify(params), 'utf8') > 8 * 1024 * 1024) return unavailable('preview_too_large');
-    const result = await service.sidecarClient.request('context.preview', params, { timeoutMs: 5000 });
+    // The send's own bound: the oldest canonical rows go first, so a long history cannot make the preview too large.
+    const { params: bounded } = boundCanonicalSessionMessagesForFrame(params,
+      { budgetBytes: PREVIEW_PARAMS_MAX_BYTES - PREVIEW_PARAMS_RESERVE_BYTES });
+    if (Buffer.byteLength(JSON.stringify(bounded), 'utf8') > PREVIEW_PARAMS_MAX_BYTES) return unavailable('preview_too_large');
+    const result = await service.sidecarClient.request('context.preview', bounded, { timeoutMs: 5000 });
     service.sessionExecutionAuthority.requireCurrent(binding);
     return result?.status === 'estimated' ? { ...result, sampled_at: new Date().toISOString() } : unavailable(result?.reason || 'preview_unavailable');
   } catch (_error) {

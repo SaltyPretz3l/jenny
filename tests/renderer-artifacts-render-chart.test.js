@@ -10,11 +10,7 @@ const projection = require('../renderer/features/renderer-artifacts-projection.j
 const escapeHtml = (value) => String(value ?? '')
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
-function deferred() {
-  let resolve;
-  const promise = new Promise((res) => { resolve = res; });
-  return { promise, resolve };
-}
+const { deferred } = require('./helpers/deferred');
 
 function makeCtx(t, { content } = {}) {
   const dom = new JSDOM('<body></body>');

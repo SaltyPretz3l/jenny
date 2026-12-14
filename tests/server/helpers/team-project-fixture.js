@@ -14,7 +14,6 @@ const { Readable } = require('node:stream');
 
 const { loadHostConfig } = require('../../../server/config');
 const { ClientRegistry } = require('../../../server/client-registry');
-const controlLeases = require('../../../server/control-leases');
 const { createHostCore } = require('../../../server/host-core');
 const { createAuthorizer } = require('../../../server/team/authorize');
 const { createInviteService } = require('../../../server/team/invites');
@@ -188,7 +187,7 @@ function folderRoots(fx) {
 // Row 223 Phase 5: `review` is a function `({ approvals, store, directory, config, backend })` that answers the review port
 // the router reads as `approvals.review` (review-wiring.js builds it on a real host); without it the router has none.
 async function createTeamProjectFixture(t, { projectsRoot = false, clock = Date.now, countCaps = {}, realProjects = false,
-  leaseNow = Date.now, viewerNow, createAudit, files: fileOptions = null, approvalOptions = {}, rules: ruleOptions = null, commandLimiter = null, boards: boardsOption = false, boardLimits = {}, wrapBoards = (value) => value, boardEventLimits = {}, boardPresenceNow, review: reviewOption = null } = {}) {
+  viewerNow, createAudit, files: fileOptions = null, approvalOptions = {}, rules: ruleOptions = null, commandLimiter = null, boards: boardsOption = false, boardLimits = {}, wrapBoards = (value) => value, boardEventLimits = {}, boardPresenceNow, review: reviewOption = null } = {}) {
   const { wrapFolders = (value) => value, wrapAuthorize = (value) => value, hardLinks = true, ...fileRest } = fileOptions ?? {};
   const fx = createTeamHostFixture(t);
   const roots = projectsRoot ? folderRoots(fx) : { projectsRoot: null, trashRoot: null };
@@ -206,7 +205,6 @@ async function createTeamProjectFixture(t, { projectsRoot = false, clock = Date.
   const approvals = createTeamApprovals({ userDataPath: config.userDataPath, authorize, sessionProject, logger: fx.logger,
     clock, ...(viewerNow ? { viewerClock: viewerNow } : {}), ...(createAudit ? { createAudit } : {}), ...approvalOptions });
   approvals.open();
-  const leases = new controlLeases.ControlLeases({ now: () => leaseNow() });
   const fake = fakeApplicationProjects();
   const chat = fakeChatStore();
   const state = { app: fake, chat, remover: fakeRecordRemover(fake), recheckCalls: 0,
@@ -262,7 +260,7 @@ async function createTeamProjectFixture(t, { projectsRoot = false, clock = Date.
   const ruled = rules ? rules.withApprovals(approvals) : approvals;
   const reviewPort = reviewOption ? reviewOption({ approvals, store, directory: store.directory, config,
     backend: () => core?.composition?.backend ?? null }) : null;
-  core = createHostCore({ config, clients, leases, authorize, guardRequired: true,
+  core = createHostCore({ config, clients, authorize, guardRequired: true,
     maxEventClients: 64, logger: fx.logger, createBackend, teamCommands, sessionScope,
     teamApprovals: reviewPort ? Object.freeze({ ...ruled, review: reviewPort }) : ruled });
   const backend = core.composition.backend;
@@ -270,8 +268,6 @@ async function createTeamProjectFixture(t, { projectsRoot = false, clock = Date.
   t.after(() => { for (const off of detach) off(); });
   const unsubscribe = subscribeProjectChanges({ store, announce,
     pool: () => ({ recheckLeases: () => { state.recheckCalls += 1; } }), logger: fx.logger,
-    // Slice 3-7: the control-lease revocation, as team-main.js wires it.
-    revokeLeases: controlLeases.projectLeaseRevoker({ leases, sessionProject }),
     dropViewers: (event) => { try { approvals.dropForProject(event); } finally { boardHost?.dropForProject(event); } },
     dropFiles: files ? files.dropForProject : undefined });
   t.after(() => unsubscribe());
@@ -371,7 +367,7 @@ async function createTeamProjectFixture(t, { projectsRoot = false, clock = Date.
     records: () => (realProjects ? core.composition.backend.projectService : state.remover), folders,
     chat: state.chat, logger: fx.logger, deleter, ...options });
   return {
-    fx, store, seats, core, backend, state, send, ok, reason, attach, projectFrames, listed, sharedProject, leases, clients,
+    fx, store, seats, core, backend, state, send, ok, reason, attach, projectFrames, listed, sharedProject, clients,
     folders, roots, deleter, reconcile, approvals, files, rules, authorize, projects, fileRoute, putPart, getPart, boardRoute, sessionScope, config, logText: () => JSON.stringify(fx.logs),
   };
 }

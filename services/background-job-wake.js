@@ -240,7 +240,7 @@ function wireBackgroundJobWake(backendService, tracker, { log = () => {} } = {})
   const store = () => backendService.sessionStore || null;
   const runtime = () => backendService.sessionRuntime || null;
   const ops = createBackgroundJobWakeOps({
-    enabled: () => backendService.featureFlags?.background_job_wake !== false,
+    enabled: () => true,
     paused: (sessionId) => backendService.primaryChatControls?.isPaused?.(sessionId) === true,
     storeReadOnly: () => store()?.hasNewerSchema?.() === true,
     getSessionSummary: (sessionId) => store()?.getSessionSummary?.(sessionId) || null,

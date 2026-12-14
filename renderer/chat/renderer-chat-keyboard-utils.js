@@ -187,6 +187,8 @@
 
     function handleTimelineKeydown(event) {
       const key = String(event.key || '');
+      // A sent audio clip's seek line owns its arrow, Home and End keys (row 143 S4).
+      if (event.target?.closest?.('[data-message-audio-seek]')) return;
       if (event.altKey && (key === 'ArrowDown' || key === 'ArrowUp')) {
         const currentIndex = indexFromEvent(event);
         const entries = getEntries();

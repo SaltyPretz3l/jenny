@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import math
+import random
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -10,6 +11,7 @@ from tempfile import TemporaryDirectory
 import pytest
 
 import sidecar.ai.memory.embedding as embedding_module
+import sidecar.ai.semantic.vectors as vectors_module
 from sidecar.ai.memory.embedding import (
     EmbeddingStore,
     SemanticRecallService,
@@ -441,3 +443,42 @@ def test_semantic_recall_partial_scan_cannot_influence_results(
         assert service.last_recall_partial is True
     finally:
         store.close()
+
+
+def _seeded_store(store: EmbeddingStore) -> list[float]:
+    """300 seeded 24-float embeddings (two tied pairs); a query near memory 180."""
+    rng = random.Random(236)
+    vectors: list[list[float]] = []
+    for memory_id in range(1, 301):
+        tie = memory_id in (181, 250)
+        vectors.append(vectors[-1] if tie else [rng.gauss(0.0, 1.0) for _ in range(24)])
+        store.store_embedding(memory_id, vectors[-1], model_name="model-a")
+    return [value + 0.7 * rng.gauss(0.0, 1.0) for value in vectors[179]]
+
+
+# Captured from the pre-change implementation (plain-sum loop) on this fixture.
+EXPECTED_SIMILAR: list[tuple[int, float]] = [(181, 0.638805), (180, 0.638805), (211, 0.560169), (223, 0.557708), (53, 0.48926),
+ (197, 0.408195), (167, 0.393405), (120, 0.392646), (135, 0.385969), (111, 0.31668),
+ (268, 0.307399), (29, 0.302361), (157, 0.298937), (295, 0.296118), (169, 0.273483),
+ (109, 0.256358), (255, 0.255737), (75, 0.254169), (84, 0.246766), (299, 0.245199)]
+
+
+@pytest.mark.parametrize("numpy_available", [True, False])
+def test_find_similar_matches_the_pre_change_ranking(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, numpy_available: bool
+) -> None:
+    if not numpy_available:
+        monkeypatch.setattr(vectors_module, "load_numpy", lambda: None)
+    store = EmbeddingStore(tmp_path / "seeded.db")
+    try:
+        query = _seeded_store(store)
+        scan = store.find_similar(query, limit=20, min_similarity=0.2, model_name="model-a")
+    finally:
+        store.close()
+    assert [match.memory_id for match in scan.matches] == [row[0] for row in EXPECTED_SIMILAR]
+    rounded = [round(match.similarity, 6) for match in scan.matches]
+    if numpy_available:
+        # float32 accumulation (row 236 W2.4) may move the sixth decimal by one.
+        assert rounded == pytest.approx([row[1] for row in EXPECTED_SIMILAR], abs=1.5e-6)
+    else:
+        assert rounded == [row[1] for row in EXPECTED_SIMILAR]

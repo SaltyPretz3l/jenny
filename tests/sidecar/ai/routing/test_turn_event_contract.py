@@ -345,3 +345,28 @@ def test_concatenating_delta_fields_never_carry_the_marker() -> None:
     )
     assert args.event is not None
     assert args.event.payload["arguments_delta"] == "a" * EVENT_CAPS["tool_input_summary"]
+
+
+def test_text_delta_with_control_chars_cannot_bypass_event_payload_byte_cap() -> None:
+    # Control chars escape to 6 bytes (\u00XX) in JSON; 6,000 of them encode to
+    # >36 KiB even though len(delta) * 4 is under 32 KiB.
+    from sidecar.ai.routing.turn_event_contract import _cap_payload
+
+    capped, diags = _cap_payload("text_delta", {"delta": "\x01" * 6000})
+    assert capped == {"truncated": True, "summary": "[truncated:event-payload]"}
+    assert any(
+        item["code"] in {"event_payload_truncated", "structure_budget_exceeded"} for item in diags
+    )
+
+    result = validate_turn_event(
+        {
+            "v": 1,
+            "turn_id": "turn_ctrl_cap",
+            "seq": 9,
+            "type": "text_delta",
+            "payload": {"delta": "\x01" * 6000},
+        }
+    )
+    assert result.status == "accepted"
+    assert result.event is not None
+    assert result.event.payload["truncated"] is True

@@ -34,7 +34,7 @@ function setup({ client = {}, confirm = true, current = 'main' } = {}) {
     showShellErrorToast: (message) => calls.errors.push(message),
     refreshGit: async () => { calls.refresh += 1; },
     textField: require('../renderer/inventory/text-field'),
-    escapeHtml: require('../renderer/shared/string-utils').escapeHtml,
+    escapeHtml: require('../shared/string-utils').escapeHtml,
   });
   return { picks, calls, stage, doc };
 }

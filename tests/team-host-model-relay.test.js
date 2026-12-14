@@ -10,7 +10,15 @@ const test = require('node:test');
 const { HOST_KEY_NAME } = require('../services/team/host/host-key-store');
 const { deriveTeamId, encodeBase64url, keyPairFromSeed } = require('../server/team/ids');
 const { HOST_SEED } = require('./server/helpers/team-host-fixture');
-const { createTestHostController, healthyHostScript } = require('./helpers/team-host-fakes');
+const fakes = require('./helpers/team-host-fakes');
+// A fake host that never sends an owner invite makes the controller wait out its whole invite bound
+// before it answers "missing"; the answer is the same at any bound, so those cases use a short one.
+// The relay's numbers reach the page as a quiet push at most once per `reachPushMs` (1 s); these cases wait for
+// that push, so they use the same short throttle autostart's tests use.
+const NO_INVITE_BOUNDS = { ...fakes.BOUNDS, ownerInviteMs: 1, reachPushMs: 5 };
+const healthyHostScript = (options = {}) => Object.assign(fakes.healthyHostScript(options), { noInvite: !options.invite });
+const createTestHostController = (t, options = {}) => fakes.createTestHostController(t, {
+  ...(options.script?.noInvite && !options.bounds ? { bounds: NO_INVITE_BOUNDS } : {}), ...options });
 const { createMemorySecureStore, tempProfile } = require('./helpers/team-client-host');
 const { MAX_RELAY_FLOWING, createParentChannel } = require('../server/team/parent-channel');
 const { MODEL_TRANSFER_LIMITS } = require('../server/team/model-manifest');
@@ -33,10 +41,10 @@ function seededStore() {
 // A healthy host that also answers the relay message the way model-relay-link.js does: { flowing, passing }.
 function relayHostScript(passing = 0) {
   const base = healthyHostScript({ teamId: TEAM_ID });
-  return (child, message) => {
+  return Object.assign((child, message) => {
     base(child, message);
     if (message.type === 'model_relay') setImmediate(() => child.reply({ type: 'model_relay', flowing: message.flowing, passing }));
-  };
+  }, { noInvite: base.noInvite });
 }
 
 const configPath = (userDataPath) => prepareHostLayout(userDataPath).configPath;

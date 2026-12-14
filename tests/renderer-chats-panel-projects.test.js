@@ -155,12 +155,13 @@ function makeSwitcher(currentId = 'project_alpha') {
   };
 }
 
-function makeHarness(t, { sessions = SESSIONS, switcher = makeSwitcher(), prefs, withSearch = false } = {}) {
+function makeHarness(t, { sessions = SESSIONS, switcher = makeSwitcher(), prefs, withSearch = false, setupWindow } = {}) {
   const dom = new JSDOM('<!doctype html><html><body><div class="chats-project-row" id="chatsProjectRow"></div><div class="chats-scope-row"><div class="chats-scope-slot" id="chatsScopeSlot"></div></div>'
     + '<input id="search"><div id="conversationGroups"></div><div id="chatsPanelStatus"></div><span id="conversationCount"></span></body></html>', { pretendToBeVisual: true, url: 'http://localhost/' });
   const { window } = dom;
   const doc = window.document;
   if (prefs) window.localStorage.setItem(KEY, JSON.stringify(prefs));
+  if (setupWindow) setupWindow(window);
   const state = { ui: {}, sessions: sessions.slice() };
   const controller = createChatsPanelController({
     state,
@@ -440,4 +441,21 @@ test('a section never carries project classes when its key switches back to a da
   assert.equal(h.qa('.conversation-group:not(.project-group) .project-header').length, 0);
   assert.equal(h.qa('.project-group').length, 3);
   assert.equal(h.q('[data-chats-group="recent_pinned"]').classList.contains('project-group'), false);
+});
+
+test('a window that refuses localStorage still renders project groups and keeps the view choices in memory', async (t) => {
+  const refuse = (window) => {
+    Object.defineProperty(window, 'localStorage', { configurable: true, get() { throw new Error('storage blocked'); } });
+  };
+  const h = makeHarness(t, { setupWindow: refuse });
+  await ready(h);
+  assert.equal(h.qa('.project-group').length, 3, 'the default grouping renders without storage');
+  h.q('[data-project-toggle="project_beta"]').click();
+  h.controller.renderNow();
+  assert.equal(h.q('[data-chats-group="recent_project:project_beta"]').dataset.collapsed, 'true', 'a collapse holds for the session');
+  h.q('[data-chats-group-by]').click();
+  h.pickMenu('Group by date');
+  h.controller.renderNow();
+  assert.equal(h.q('.project-group'), null, 'the group-by choice holds for the session');
+  assert.ok(h.qa('.group-label').length >= 1);
 });

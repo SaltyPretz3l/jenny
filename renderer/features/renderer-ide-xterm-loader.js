@@ -6,8 +6,8 @@
  * optional addon that fails to load does not fail the runtime: its feature degrades.
  * The terminal's theme stylesheet (styles/ide-terminal-theme.css: ANSI palette, find
  * bar) is not part of the eager styles.css: the first start injects one <link> and
- * waits for it (bounded), so the first theme read sees the palette tokens.
- * An already-ready runtime is a no-op.
+ * waits for it (bounded), so the first theme read sees the palette tokens; xterm.css is
+ * waited for at its cascade slot (row 236 W1.1). An already-ready runtime is a no-op.
  */
 /* global window, document */
 
@@ -187,7 +187,7 @@
     if (typeof window === 'undefined') {
       return Promise.resolve(false);
     }
-    const theme = ensureThemeStylesheet();
+    const theme = Promise.all([ensureThemeStylesheet(), globalThis.stylesheetLoaderUtils ? globalThis.stylesheetLoaderUtils.ensureGroup('terminal') : true]);
     if (isXtermRuntimeReady()) {
       return theme.then(function ready() { return true; });
     }

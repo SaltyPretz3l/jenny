@@ -23,8 +23,8 @@ from sidecar.ai.memory.store_migrations import (
     SCHEMA_VERSION,
     _execute_schema_script,
     run_migrations,
-    v6_schema_script,
 )
+from sidecar.ai.memory.store_migrations_legacy import v6_schema_script
 
 CREATED_AT = "2026-10-01T00:00:00+00:00"
 UPDATED_AT = "2026-10-02T00:00:00+00:00"

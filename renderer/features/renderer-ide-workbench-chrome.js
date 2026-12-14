@@ -21,7 +21,7 @@
     more: SVG_OPEN + '<circle cx="3.5" cy="8" r="0.6"/><circle cx="8" cy="8" r="0.6"/><circle cx="12.5" cy="8" r="0.6"/></svg>',
   });
 
-  const escapeHtml = (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+  const escapeHtml = (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
   // A count badge, else (W6) an unread dot: something new arrived while the view was hidden.
   function countMarkup(count, unread) {

@@ -21,15 +21,15 @@ const { dataFrames } = require('./helpers/session-scope-fixture');
 const {
   BOUNDED, STREAM, assertNoNames, frames, reasonOf, setup,
 } = require('./helpers/team-approvals-fixture');
+require('./helpers/no-disk-flush').stubForFile();
 
 // ---- Who decides ----------------------------------------------------------------
 
-test('a viewing writer answers without a lease; the lease holder who is not viewing and a viewing reader are refused', BOUNDED, async (t) => {
+test('a viewing writer answers without a lease; a non-viewing writer and a viewing reader are refused', BOUNDED, async (t) => {
   const s = await setup(t);
   const approval = s.openApproval(s.sP);
   const ref = s.openQuestions(s.sP);
-  await s.h.ok(s.send('alice', 'control.acquire', {}, { session_id: s.sP }), 'alice takes the lease');
-  assert.equal(reasonOf(await s.resolve('alice', approval)), 'approval_not_viewing', 'the holder is not viewing');
+  assert.equal(reasonOf(await s.resolve('alice', approval)), 'approval_not_viewing', 'not viewing');
   assert.equal(reasonOf(await s.answerQ('alice', s.sP, ref)), 'approval_not_viewing', 'nor for a question');
   assert.equal(reasonOf(await s.declineQ('alice', s.sP, ref)), 'approval_not_viewing');
   await s.look('rae', s.sP);
@@ -412,15 +412,12 @@ test('a member removed or re-roled while the answer waits in the queue is refuse
     const s = await setup(t);
     const approval = s.openApproval(s.sP);
     await s.look('carl', s.sP);
-    const lease = (await s.h.ok(s.send('alice', 'control.acquire', {}, { session_id: s.sP }))).lease;
     let release;
     let entered;
     const inside = new Promise((resolve) => { entered = resolve; });
     s.h.backend.renameGate = new Promise((resolve) => { release = resolve; });
     s.h.backend.renameEntered = entered;
-    const revision = s.h.core.router.snapshot(s.sP).session.revision;
-    const rename = s.send('alice', 'sessions.rename', { title: 'Held' },
-      { session_id: s.sP, control_generation: lease.generation, expected_revision: revision });
+    const rename = s.send('alice', 'sessions.rename', { title: 'Held' }, { session_id: s.sP });
     await inside; // the rename holds the conversation's queue
     const answer = s.resolve('carl', approval);
     await new Promise((resolve) => setImmediate(resolve)); // past the early gate, waiting in the queue

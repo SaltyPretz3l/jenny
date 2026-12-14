@@ -6,11 +6,9 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const { JSDOM } = require('jsdom');
 
 const K = require('./helpers/board-team-page-kit');
+const { loadCascade } = require('./helpers/css-cascade');
 
 const { host, TEAM, PROJECT, DOT, MAYA, mount, items, heads, uid, teamBoard } = K;
 const key = (m, target, k, init) => {
@@ -177,22 +175,18 @@ test('a control the role does not allow is off with its reason as the title, the
 });
 
 test('the stylesheet of the team half has nothing that animates or transitions under reduced motion', () => {
-  const css = fs.readFileSync(path.join(__dirname, '..', 'styles', 'board-team.css'), 'utf8');
-  const { window } = new JSDOM(`<!doctype html><style>${css}</style>`);
-  const sheet = window.document.styleSheets[0];
-  assert.ok(sheet.cssRules.length > 10, 'the stylesheet parsed');
+  // The point of the test is this one sheet, so the file scope stays.
+  const css = loadCascade({ sheets: ['styles/board-team.css'] });
+  assert.ok(css.rules.length > 10, 'the stylesheet parsed');
   const MOVING = ['transition', 'transition-property', 'transition-duration', 'animation', 'animation-name', 'animation-duration', 'scroll-behavior'];
-  const moving = [];
-  const scan = (rules, reduced) => [...rules].forEach((rule) => {
-    // A style rule has cssRules too in this CSSOM: only a media rule is entered, or no style rule would ever be read.
-    if (rule.media) { scan(rule.cssRules, reduced || /prefers-reduced-motion:\s*reduce/.test(String(rule.conditionText || rule.media.mediaText || ''))); return; }
-    if (rule.type === 7 || rule.type === 8) moving.push(`${rule.cssText.slice(0, 30)} (keyframes)`);
-    if (!rule.style || reduced) return;
-    MOVING.forEach((prop) => { const value = rule.style.getPropertyValue(prop); if (value && value !== 'none' && !/^0s?$/.test(value) && value !== 'auto') moving.push(`${rule.selectorText} ${prop}: ${value}`); });
-  });
-  scan(sheet.cssRules, false);
+  const moving = css.atBlocks('@keyframes').map((block) => `${block.prelude} (keyframes)`);
+  for (const rule of css.rules) {
+    if (rule.at.some((condition) => /prefers-reduced-motion:\s*reduce/.test(condition))) continue;
+    for (const [prop, value] of rule.declarations) {
+      if (MOVING.includes(prop) && value !== 'none' && !/^0s?$/.test(value) && value !== 'auto') moving.push(`${rule.selector} ${prop}: ${value}`);
+    }
+  }
   assert.deepEqual(moving, [], 'nothing moves unless a reduced-motion rule turns it off');
-  window.close();
 });
 
 const CONV_FIRST = host.conversation(K.S1, PROJECT, 'Palette loader cleanup');

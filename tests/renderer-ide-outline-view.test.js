@@ -11,7 +11,7 @@ const { JSDOM } = require('jsdom');
 
 const { createIdeOutlineView } = require('../renderer/features/renderer-ide-outline-view');
 const { createFakeTimers } = require('./helpers/fake-timers');
-const model = require('../renderer/shared/workbench-layout-model');
+const model = require('../shared/workbench-layout-model');
 const ops = require('../renderer/shared/workbench-layout-ops');
 const legacy = require('../renderer/shared/workbench-layout-legacy');
 const { normalizeWorkspaceIde } = require('../services/workspace-ide-config-schema');
@@ -71,6 +71,7 @@ function setup(t, opts = {}) {
     getViewDeps: () => ({ getMountEl: () => host, isActivePanel: () => state.visible }),
     editorHost,
     getSymbolNav: () => opts.symbolNav || null,
+    escapeHtml: opts.escapeHtml,
     windowRef: window,
     setTimeoutFn: (fn, ms) => { delays.push(ms); return timers.setTimeout(fn, ms); },
     clearTimeoutFn: timers.clearTimeout,
@@ -485,4 +486,82 @@ test('palette: "Explorer: Focus on Outline View" adds the view, reveals it and f
   const bare = createIdeCommandRegistry();
   registerIdePaletteCommands(bare, {});
   assert.equal(bare.list({ ctx }).some((row) => row.id === 'ide:focus-outline'), false, 'no outline seam, no row');
+});
+
+// Row 236 W3.1: a caret move that changes no tree input skips buildMarkup.
+function countingEscape() {
+  const counter = { calls: 0 };
+  counter.fn = (value) => {
+    counter.calls += 1;
+    return String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  };
+  return counter;
+}
+
+function moveCursor(h, line) {
+  h.state.cursor = line;
+  h.view.noteCursor();
+  h.flush();
+}
+
+test('W3.1: a cursor move inside the same tree builds no markup and keeps the mounted tree element', (t) => {
+  const escape = countingEscape();
+  const h = setup(t, { cursor: 4, escapeHtml: escape.fn });
+  h.view.render();
+  const tree = h.host.querySelector('.ide-outline-tree');
+  const built = escape.calls;
+  assert.ok(built > 0);
+  moveCursor(h, 6);
+  assert.equal(escape.calls, built, 'no markup was built for the caret move');
+  assert.equal(h.host.querySelector('.ide-outline-tree'), tree);
+  assert.equal(h.row('Linux').classList.contains('ide-tree-row--active'), true);
+  assert.equal(h.row('Windows').classList.contains('ide-tree-row--active'), false);
+  assert.equal(h.row('Linux').getAttribute('tabindex'), '0');
+  assert.equal(h.row('Windows').getAttribute('tabindex'), '-1');
+  h.view.setSortMode('name');
+  assert.ok(escape.calls > built, 'a sort change still rebuilds');
+});
+
+test('W3.1: after caret moves the DOM equals a forced rebuild, including an ancestor auto-expansion', (t) => {
+  const escape = countingEscape();
+  const h = setup(t, { cursor: 4, escapeHtml: escape.fn });
+  h.view.render();
+  const forcedRebuild = () => {
+    const before = escape.calls;
+    h.view.setSortMode('name');
+    h.view.setSortMode('position');
+    assert.ok(escape.calls > before, 'the sort round trip rebuilt the tree');
+    return h.host.innerHTML;
+  };
+  for (const line of [6, 7, 8, 1]) {
+    moveCursor(h, line);
+    const incremental = h.host.innerHTML;
+    assert.equal(incremental, forcedRebuild(), `caret on line ${line}`);
+  }
+  // Collapse All hides every child; a caret inside one re-opens its ancestors, which must rebuild.
+  h.view.collapseAll();
+  assert.deepEqual(h.names(), ['Guide', 'Appendix']);
+  const builtBefore = escape.calls;
+  moveCursor(h, 5);
+  assert.ok(escape.calls > builtBefore, 'the auto-expansion rebuilt the tree');
+  assert.deepEqual(h.names(), ['Guide', '  Install', '    Windows', '    Linux', '  Use', 'Appendix']);
+  const incremental = h.host.innerHTML;
+  assert.equal(incremental, forcedRebuild());
+  // A move inside the now-open tree builds nothing and still matches.
+  const stable = escape.calls;
+  moveCursor(h, 8);
+  assert.equal(escape.calls, stable);
+  const afterMove = h.host.innerHTML;
+  assert.equal(afterMove, forcedRebuild());
+});
+
+test('W3.1: a tree replaced under the view is rebuilt on the next paint', (t) => {
+  const escape = countingEscape();
+  const h = setup(t, { escapeHtml: escape.fn });
+  h.view.render();
+  h.host.innerHTML = '<div>foreign</div>';
+  const before = escape.calls;
+  h.view.render();
+  assert.ok(escape.calls > before);
+  assert.deepEqual(h.names(), ['Guide', '  Install', '    Windows', '    Linux', '  Use', 'Appendix']);
 });

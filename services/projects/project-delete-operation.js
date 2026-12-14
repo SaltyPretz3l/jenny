@@ -45,7 +45,7 @@ function succeeded(step) {
 
 class ProjectDeleteOperation {
   constructor({
-    projects, projectStore, sessions, shadow = null, permissions, isSessionBusy, sessionIsBusy,
+    projects, projectStore, sessions, permissions, isSessionBusy, sessionIsBusy,
     knowledge = null, archiveMemories = null, journal = null, folderStatus, isCurrentProject, fail,
     onSessionProjectChanged = null,
     onProjectDeleted = null,
@@ -53,7 +53,6 @@ class ProjectDeleteOperation {
     this._projects = projects;
     this._projectStore = projectStore;
     this._sessions = sessions;
-    this._shadow = shadow;
     this._permissions = permissions;
     this._isSessionBusy = isSessionBusy;
     this._recordIsBusy = sessionIsBusy;
@@ -321,7 +320,6 @@ class ProjectDeleteOperation {
   _assignDurably(sessionId, projectId) {
     const result = assignSessionProjectDurably({
       sessionStore: this._sessions,
-      shadowStore: this._shadow,
       sessionId,
       projectId,
     });

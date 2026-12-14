@@ -1,6 +1,8 @@
 'use strict';
 
 const test = require('node:test');
+// A restore re-derives the key its export derived; the memo keys on password, salt and cost.
+require('./server/helpers/memo-scrypt').stubForFile();
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');

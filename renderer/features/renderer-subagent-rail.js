@@ -204,15 +204,8 @@
     }
 
     function prepareSurface(surface) {
-      surface.detailEmpty?.classList?.add('hidden');
-      surface.detailPanel?.classList?.remove('hidden');
-      surface.metaPane?.classList?.add('hidden');
-      for (const button of [surface.saveButton, surface.revertButton, surface.revealButton,
-        surface.openExternalButton, surface.deleteButton, surface.jumpButton]) button?.classList?.add('hidden');
-      surface.editorShell?.classList?.add('hidden');
-      surface.dirtyBadge?.classList?.add('hidden');
-      if (surface.detailNote) surface.detailNote.textContent = '';
-      surface.previewContent?.classList?.remove?.('hidden');
+      const helper = (globalThis.rendererChatRightStack || (typeof require === 'function' ? require('../chat/renderer-chat-right-stack') : null))?.prepareRailPreviewSurface;
+      return helper ? helper(surface) : (surface?.previewContent || surface || null);
     }
 
     function paint(surface, parts, record) {

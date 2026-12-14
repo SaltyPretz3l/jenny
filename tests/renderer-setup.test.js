@@ -16,10 +16,7 @@ const {
   allStepsTerminal,
   mergeSetupPayload,
 } = require('../renderer/features/renderer-setup-controller');
-const { createSetupHub } = require('../renderer/features/renderer-setup-hub');
 const { createScene: createFactoryResetScene } = require('../renderer/features/setup-scenes/scene-factory-reset');
-const { createScene: createPersonalityScene } = require('../renderer/features/setup-scenes/scene-personality');
-const { createScene: createWorkspaceRootScene } = require('../renderer/features/setup-scenes/scene-workspace-root');
 const { computeSetupHealth } = require('../services/shell-config-setup-state');
 const personalityForm = require('../renderer/features/personality-form');
 const rendererSetupSceneUtils = require('../renderer/features/setup-scenes/scene-utils');
@@ -309,189 +306,13 @@ test('reset onboarding surfaces an incomplete backend result without success UI'
   dom.window.close();
 });
 
-test('workspace root scene uses existing workspace-root bridge result shapes', async () => {
-  const dom = new JSDOM('<!doctype html><div id="root"></div>');
-  const rootEl = dom.window.document.getElementById('root');
-  const events = [];
-  const scene = createWorkspaceRootScene({
-    state: {},
-    workspaceRootService: {
-      async getState() {
-        return {
-          workspaceRoot: 'C:/dev/jenny',
-          workspaceRootStatus: { state: 'ready', message: 'Ready.' },
-        };
-      },
-    },
-    chooseWorkspaceRoot: async () => ({
-      workspaceRoot: {
-        path: 'C:/dev/jenny',
-        status: { state: 'ready', message: 'Ready.' },
-      },
-    }),
-    markStep: async (step, status) => events.push(['mark', step, status]),
-    closeModal: () => events.push('close'),
-    showToastMessage: (message) => events.push(['toast', message]),
-    showShellErrorToast: () => events.push('error'),
-    appendClientLog: () => {},
-  });
-
-  scene.mount(rootEl);
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(rootEl.querySelector('#setup-workspace-root-path').value, 'C:/dev/jenny');
-  rootEl.querySelector('[data-step-modal-action="browse"]').click();
-  await new Promise((resolve) => setImmediate(resolve));
-
-  assert.deepEqual(events, [
-    ['mark', 'workspaceRoot', 'done'],
-    ['toast', 'Workspace root saved.'],
-    'close',
-  ]);
-  scene.dispose();
-  dom.window.close();
-});
-
-test('workspace root scene does not advance a blocked root transaction', async () => {
-  const dom = new JSDOM('<!doctype html><div id="root"></div>');
-  const rootEl = dom.window.document.getElementById('root');
-  const events = [];
-  const scene = createWorkspaceRootScene({
-    state: {
-      toolsWorkspaceRoot: 'G:/old',
-      workspaceRootStatus: { state: 'ready', message: 'Ready.' },
-    },
-    workspaceRootService: {
-      async getState() { return { workspaceRoot: 'G:/old', workspaceRootStatus: { state: 'ready' } }; },
-    },
-    chooseWorkspaceRoot: async () => ({
-      blocked: true,
-      workspaceRoot: { path: 'G:/old', status: { state: 'ready', message: 'Ready.' } },
-      transition: { committed: false, blocked: true, code: 'participants_active' },
-    }),
-    markStep: async () => events.push('mark'),
-    closeModal: () => events.push('close'),
-    showToastMessage: () => events.push('toast'),
-  });
-
-  scene.mount(rootEl);
-  await new Promise((resolve) => setImmediate(resolve));
-  rootEl.querySelector('[data-step-modal-action="browse"]').click();
-  await new Promise((resolve) => setImmediate(resolve));
-
-  assert.deepEqual(events, []);
-  scene.dispose();
-  dom.window.close();
-});
-
-test('workspace root scene does not treat a failed transition over an existing ready root as success', async () => {
-  const dom = new JSDOM('<!doctype html><div id="root"></div>');
-  const rootEl = dom.window.document.getElementById('root');
-  const events = [];
-  const scene = createWorkspaceRootScene({
-    state: {
-      toolsWorkspaceRoot: 'G:/old',
-      workspaceRootStatus: { state: 'ready', message: 'Ready.' },
-    },
-    workspaceRootService: {
-      async getState() { return { workspaceRoot: 'G:/old', workspaceRootStatus: { state: 'ready' } }; },
-    },
-    chooseWorkspaceRoot: async () => ({
-      committed: false,
-      changed: false,
-      code: 'commit_failed',
-      workspaceRoot: { path: 'G:/old', status: { state: 'ready', message: 'Ready.' } },
-    }),
-    markStep: async () => events.push('mark'),
-    closeModal: () => events.push('close'),
-    showToastMessage: () => events.push('toast'),
-    showShellErrorToast: () => events.push('error'),
-  });
-
-  scene.mount(rootEl);
-  await new Promise((resolve) => setImmediate(resolve));
-  rootEl.querySelector('[data-step-modal-action="browse"]').click();
-  await new Promise((resolve) => setImmediate(resolve));
-
-  assert.deepEqual(events, []);
-  assert.match(
-    rootEl.querySelector('[role="alert"]').textContent,
-    /workspace root was not changed/i
-  );
-  scene.dispose();
-  dom.window.close();
-});
-
-test('personality scene saves name, note and About you through personality.save', async () => {
-  const dom = new JSDOM('<!doctype html><div id="root"></div>');
-  const rootEl = dom.window.document.getElementById('root');
-  const saved = [];
-  let savedIdentity = null;
-  dom.window.jennyShell = {
-    personality: {
-      async save(payload) {
-        saved.push(payload);
-        return { ok: true, agentName: payload.agentName, compiled: { text: '', tokensEstimate: 0 } };
-      },
-    },
-  };
-  const scene = createPersonalityScene({
-    state: { assistantIdentity: { agentName: 'Jenny' } },
-    windowRef: dom.window,
-    applyAssistantIdentity: async (identity) => {
-      savedIdentity = identity;
-      return makeBackendPayload({
-        setup_state: { acknowledged_version: '1', assistant_identity: identity },
-      });
-    },
-    markStep: async () => {},
-    closeModal: () => {},
-    showToastMessage: () => {},
-    showShellErrorToast: () => {},
-    appendClientLog: () => {},
-  });
-
-  scene.mount(rootEl);
-  assert.match(rootEl.textContent, /Personality and name/);
-  assert.match(
-    rootEl.textContent,
-    /Give the assistant a name and say how it should sound\. You can change this any time in Settings\./
-  );
-  assert.equal(rootEl.querySelector('#setup-personality-custom'), null, 'the custom-text field is retired');
-
-  // A preset pick fills the note; the wizard note starts empty so it is silent.
-  const group = rootEl.querySelector('[data-inv-segmented="setup-personality-voice"]');
-  assert.ok(group, 'the wizard renders the voice segmented control');
-  group.dispatchEvent(new dom.window.CustomEvent('inv-segmented-change', {
-    bubbles: true,
-    detail: { id: 'setup-personality-voice', value: 'mentor' },
-  }));
-  assert.equal(rootEl.querySelector('#setup-personality-note').value, personalityForm.PRESETS.mentor);
-
-  rootEl.querySelector('#setup-personality-name').value = 'x'.repeat(120);
-  rootEl.querySelector('#setup-personality-user').value = 'Brendan. CST.';
-  const saveBtn = rootEl.querySelector('[data-step-modal-action="save"]');
-  assert.ok(saveBtn, 'Save button must be present in the personality scene');
-  saveBtn.click();
-  await new Promise((resolve) => setImmediate(resolve));
-
-  assert.equal(saved.length, 1);
-  assert.equal(saved[0].agentName.length, 80, 'the name is clamped to 80 chars before it leaves the form');
-  assert.equal(saved[0].personality, personalityForm.PRESETS.mentor);
-  assert.equal(saved[0].user, 'Brendan. CST.');
-  assert.deepEqual(Object.keys(savedIdentity), ['agentName']);
-  scene.dispose();
-  dom.window.close();
-});
-
-test('renderer setup registry is the source for step order, scene mapping, and persistence keys', () => {
+test('renderer setup registry is the source for step order and persistence keys', () => {
   assert.equal(rendererSetupSceneUtils.SETUP_STEP_REGISTRY.length, 6);
   assert.deepEqual(
     rendererSetupSceneUtils.STEP_ORDER,
     rendererSetupSceneUtils.SETUP_STEP_REGISTRY.map((step) => step.id)
   );
-  assert.equal(rendererSetupSceneUtils.STEP_SCENE.localModel, 'modelLibrary');
   assert.equal(rendererSetupSceneUtils.snakeStepKey('workspaceRoot'), 'workspace_root');
-  assert.equal(rendererSetupSceneUtils.setupStepEyebrow('capabilities'), 'Setup · 6 of 6');
 });
 
 test('allStepsTerminal returns true only when every step is done or skipped', () => {
@@ -512,44 +333,6 @@ test('mergeSetupPayload preserves unspecified branches', () => {
   assert.equal(merged.steps.workspaceRoot, 'pending');
   assert.equal(merged.steps.localModel, 'done');
   assert.equal(merged.assistantIdentity.agentName, 'Jenny');
-});
-
-test('controller threads persistFeatureSettings into opened scenes', (t) => {
-  const dom = new JSDOM('<!doctype html><html><body></body></html>');
-  const { document } = dom.window;
-  let capturedDeps = null;
-  const persistFeatureSettings = async () => ({ ok: true });
-  const state = { setup: { steps: {} } };
-  const controller = createSetupController({
-    state,
-    documentRef: document,
-    setupService: {
-      async getState() { return normalizeSetupPayload(makeBackendPayload()); },
-    },
-    persistFeatureSettings,
-    dom: { homeSetupModalRoot: null },
-    modules: {
-      scenes: {
-        capabilities: (deps) => {
-          capturedDeps = deps;
-          return { mount() {}, dispose() {} };
-        },
-      },
-    },
-    callbacks: {
-      appendClientLog: () => {},
-      showShellErrorToast: () => {},
-      showToastMessage: () => {},
-      setActiveView: () => {},
-    },
-  });
-  t.after(() => controller.dispose());
-
-  controller.openScene('capabilities');
-
-  assert.ok(capturedDeps, 'capabilities scene factory was invoked');
-  assert.equal(capturedDeps.persistFeatureSettings, persistFeatureSettings,
-    'scene receives the persistFeatureSettings closure through openScene deps');
 });
 
 test('controller seeds state.setup and routes Finish through completeSetup', async () => {
@@ -625,9 +408,9 @@ test('controller seeds state.setup and routes Finish through completeSetup', asy
   dom.window.close();
 });
 
-// UIUX-005: leaving a fresh checklist persists firstRunCompleted so it does
+// UIUX-005: leaving the first-run sheet persists firstRunCompleted so it does
 // not auto-reopen, but unresolved steps remain untouched and setup stays false.
-test('Finish later from a fresh checklist persists firstRunCompleted and leaves setup incomplete', async () => {
+test('Set up later from the first-run sheet persists firstRunCompleted and leaves setup incomplete', async () => {
   const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>');
   const { document } = dom.window;
 
@@ -666,10 +449,9 @@ test('Finish later from a fresh checklist persists firstRunCompleted and leaves 
     state,
     documentRef: document,
     setupService: fakeService,
-    dom: { homeSetupModalRoot: null },
+    dom: { homeSetupModalRoot: document.getElementById('root') },
     modules: {
-      setupHub: { createSetupHub },
-      scenes: { setupHub: mockSceneFactory },
+      scenes: { firstRunSheet: mockSceneFactory },
     },
     callbacks: {
       appendClientLog: () => {},
@@ -682,7 +464,7 @@ test('Finish later from a fresh checklist persists firstRunCompleted and leaves 
   await controller.init();
 
   assert.equal(typeof finishHub, 'function');
-  await finishHub({ force: true });
+  await finishHub({ started: false });
   await new Promise((resolve) => setTimeout(resolve, 10));
 
   const firstRunPersisted = calls.find(
@@ -702,8 +484,8 @@ test('Finish later from a fresh checklist persists firstRunCompleted and leaves 
   dom.window.close();
 });
 
-test('controller does not start the setup hub for returning users (firstRunCompleted true)', async () => {
-  const dom = new JSDOM('<!doctype html><html><body></body></html>');
+test('controller does not open the first-run sheet for returning users (firstRunCompleted true)', async () => {
+  const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>');
   const { document } = dom.window;
 
   let hubStarted = false;
@@ -726,10 +508,9 @@ test('controller does not start the setup hub for returning users (firstRunCompl
     state,
     documentRef: document,
     setupService: fakeService,
-    dom: { homeSetupModalRoot: null },
+    dom: { homeSetupModalRoot: document.getElementById('root') },
     modules: {
-      setupHub: { createSetupHub: () => { hubStarted = true; return { start() {}, dispose() {} }; } },
-      scenes: {},
+      scenes: { firstRunSheet: () => { hubStarted = true; return { mount() {}, dispose() {} }; } },
     },
     callbacks: {
       appendClientLog: () => {},
@@ -741,7 +522,7 @@ test('controller does not start the setup hub for returning users (firstRunCompl
   controller.bind();
   await controller.init();
 
-  assert.equal(hubStarted, false, 'setup hub must not start for returning users');
+  assert.equal(hubStarted, false, 'the sheet must not open for returning users');
   assert.equal(state.setup.setupComplete, false, 'setup stays incomplete for the returning user');
 
   controller.dispose();

@@ -27,7 +27,7 @@
 
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
-    || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+    || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
   let nodeChip;
   const chipOf = (o) => ((globalThis.inventory || 0).chip || nodeChip || (nodeChip = require('../inventory/chip')))(o);
 
@@ -170,7 +170,7 @@
       const title = jt('team.boardChip.title', 'Jenny can read this board and propose changes to it in this chat. A member accepts each proposal.') + (why ? ' ' + why : '');
       const html = chipOf({ domId: chipId, label: jt('team.boardChip.label', 'Board'), count: name, title, ariaLabel: jt('team.boardChip.aria', 'Board for this chat: {name}', { name }),
         className: 'team-board-chip' + (live.board ? ' inv-chip--open' : '') });
-      return '<span class="team-conv-ctl team-conv-ctl--board">' + html.replace(/^<(\w+)/, (_all, tag) => '<' + tag + ' data-board-chip aria-haspopup="listbox" aria-expanded="' + Boolean(live.board) + '"' + (why ? ' aria-disabled="true"' : '')) + '</span>';
+      return '<span class="team-conv-ctl team-conv-ctl--board">' + html.replace(/^<(\w+)/, (_all, tag) => '<' + tag + ' data-board-chip aria-haspopup="listbox" aria-expanded="' + Boolean(live.board) + '"' + (!pick1 ? ' data-chip-idle="true"' : '') + (why ? ' aria-disabled="true"' : '')) + '</span>';
     }
     const chipEl = () => root.querySelector('[id="' + chipId + '"]');
     function closeBoardList(back) {

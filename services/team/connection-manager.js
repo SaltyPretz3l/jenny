@@ -33,12 +33,13 @@ const { STATES_SEEN } = require('./client-file');
 const { DEFAULT_BACKOFF, addressSets, backoffDelay, cleanAddresses, createRefusalWindow, createWaits, openLink } = require('./bridge-link');
 const { sendCommand } = require('./command-send');
 const { createDialSecrets } = require('./dial-secrets');
+const { createEndingCalls } = require('./connection-ending');
 const { createEventFeed } = require('./event-feed');
 const { createRoute, resolveHostName } = require('./host-name');
 const { REQUEST_ID, envelopeFields } = require('./team-session');
 const { engineCall } = require('./team-engine');
 const {
-  TEAM_ERROR_CODES, TeamError, VERSION_REASONS, failureOf, invalidRequest, isFailureAnswer, teamFailure,
+  TEAM_ERROR_CODES, VERSION_REASONS, failureOf, invalidRequest, isFailureAnswer, teamFailure,
 } = require('./team-errors');
 
 const STATES = Object.freeze({
@@ -82,8 +83,6 @@ function createConnectionManager({
   let frameRejections = 0;
   const refusals = createRefusalWindow({ now, cooldownMs: refusedCooldownMs });
   let stopped = false;
-  let busy = false;
-  let lossDuringBusy = null;
   let limitedUntil = 0;
   let limitedAnswer = null;
 
@@ -204,7 +203,7 @@ function createConnectionManager({
 
   function onLinkLost(gen, reason) {
     if (gen !== generation || stopped) return;
-    if (busy) { lossDuringBusy = reason; return; }
+    if (ending.lostWhileBusy(reason)) return;
     const greeted = link?.greeted === true;
     dropLink();
     if (reason === 'host_refused') {
@@ -475,86 +474,6 @@ function createConnectionManager({
     return answer;
   }
 
-  // One dial with the device key: 'admitted' (status answered), 'revoked' (status says so), 'refused' (the key was refused) or 'unknown'.
-  async function probeOnce() {
-    const result = await connect(null);
-    if (!result.ok) return result.reason === 'host_refused' ? 'refused' : 'unknown';
-    const probe = result.link;
-    probes.add(probe);
-    try {
-      const hello = await probe.session.hello();
-      if (!hello.ok) return 'unknown';
-      const status = await probe.session.status();
-      if (status.ok) return 'admitted';
-      return status.error.reason === 'member_revoked' ? 'revoked' : 'unknown';
-    } catch {
-      return (await probe.offlineReason()) === 'host_refused' ? 'refused' : 'unknown';
-    } finally {
-      probes.delete(probe);
-      await probe.close();
-    }
-  }
-
-  // After a reset during a change that ends this device's access: did it happen? A refusal is confirmed by a
-  // second one past the bridge's cooldown (the same rule as a reconnect); one refusal alone proves nothing.
-  async function changeHappened() {
-    const first = await probeOnce();
-    if (first === 'revoked') return true;
-    if (first !== 'refused' || stopped) return false;
-    await waits.wait(refusals.windowMs);
-    if (stopped) return false;
-    const second = await probeOnce();
-    return second === 'refused' || second === 'revoked';
-  }
-
-  // Runs a call that ends this device's access when it succeeds (leave, own-device revoke).
-  async function endingCall(runCall) {
-    if (stopped) return { outcome: 'failed', answer: teamFailure('HOST_STOPPED', 'team_connection_stopped') };
-    if (busy) return { outcome: 'failed', answer: teamFailure('CONNECTION_FAILED', 'team_busy') };
-    busy = true;
-    lossDuringBusy = null;
-    const target = link;
-    let outcome;
-    let answer;
-    try {
-      answer = await runCall();
-      outcome = answer.ok === true ? 'done' : 'failed';
-    } catch (error) {
-      answer = failureOf(error);
-      outcome = 'failed';
-      if (error instanceof TeamError && error.reset) {
-        // A key the host refused after greeting it on this very connection is a revoke: no second refusal to wait for.
-        const refusal = lossDuringBusy ?? (target ? await target.offlineReason() : null);
-        const happened = (refusal === 'host_refused' && target?.greeted === true) || await track(changeHappened());
-        outcome = happened ? 'done' : 'failed';
-        answer = happened ? { ok: true } : teamFailure('CONNECTION_FAILED', 'team_change_unconfirmed');
-      }
-    } finally {
-      busy = false;
-    }
-    if (outcome === 'failed' && lossDuringBusy && !stopped) {
-      const reason = lossDuringBusy;
-      lossDuringBusy = null;
-      onLinkLost(generation, reason);
-    }
-    return { outcome, answer };
-  }
-
-  async function leave() {
-    const { outcome, answer } = await endingCall(async () => {
-      if (!link) return teamFailure('CONNECTION_FAILED', 'team_not_connected');
-      return link.session.leave();
-    });
-    if (outcome === 'done') await stop();
-    return answer;
-  }
-
-  async function revokeOwnDevice(params) {
-    const { outcome, answer } = await endingCall(() => send('team.device.revoke', params));
-    if (outcome === 'done') terminal(STATES.REVOKED, 'device_revoked');
-    return answer;
-  }
-
   async function stop() {
     stopped = true;
     for (const route of routes) route.cancel();
@@ -572,6 +491,8 @@ function createConnectionManager({
     await Promise.all([...stopping]);
   }
   const borrow = () => ({ link, ensureClient, online: !stopped && current.state === STATES.ONLINE });
+  const ending = createEndingCalls({ connect, waits, refusals, probes, track, isStopped: () => stopped, getLink: () => link, send, stop,
+    onLost: (reason) => onLinkLost(generation, reason), onRevoked: () => terminal(STATES.REVOKED, 'device_revoked') });
 
   return {
     teamId,
@@ -589,8 +510,8 @@ function createConnectionManager({
     onEvent: (listener) => (stopped ? () => {} : feed.onEvent(listener)),
     // The cursor of the last delivered event (the number only), or null.
     eventCursor: () => feed.cursor(),
-    leave,
-    revokeOwnDevice,
+    leave: ending.leave,
+    revokeOwnDevice: ending.revokeOwnDevice,
     isOwnDevice: (deviceId) => deviceId === record.device_id,
     resources: () => ({ bridges: (link ? 1 : 0) + stopping.size + dialing.size, timers: timer === null ? 0 : 1,
       sockets: link ? link.http.openSockets() : 0, streams: link && link.stream ? 1 : 0 }),

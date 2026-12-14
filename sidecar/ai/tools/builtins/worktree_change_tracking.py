@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import logging
 import os
 import threading
 import time
@@ -11,64 +10,45 @@ import uuid
 from collections import OrderedDict
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Callable, Iterable, TypeVar
 
 from sidecar.ai.error_codes import (
     CMP_TOOL_INVALID_PATH,
     CMP_TOOL_PRECONDITION_UNMET,
     CMP_TOOL_WORKTREE_BASELINE_NOT_FOUND,
 )
-from sidecar.ai.tools.builtins import scripted_change_capture as scripted
 from sidecar.ai.tools.builtins.git_ops import (
     _find_git_root,
     _resolve_cwd,
     _run_git,
     _run_git_raw,
 )
+from sidecar.ai.tools.builtins.worktree_delta import (
+    _build_delta,
+    _changed_paths,
+    _preexisting_at_head,
+    _status_rows,
+)
 from sidecar.ai.tools.builtins.worktree_shell_evidence import (
-    MAX_STRAY_NOTE_ENTRIES,
     SHELL_CHANGE_EVIDENCE_FLAG,  # noqa: F401 - re-export
-    call_outcome,
-    created_untracked_entries,
-    diff_id_prefix_for,
-    failure_outcome,
-    model_notes,
-    shell_change_evidence_enabled,
-    with_model_notes,
 )
-from sidecar.ai.tools.builtins.worktree_shell_evidence import (
-    is_cache_path as _is_cache_path,
-)
-from sidecar.ai.tools.contracts import (
-    TOOL_FAILURE_RESULT_METADATA_KEYS,
-    ToolExecutionFailure,
-    ToolHandlerResult,
-)
+from sidecar.ai.tools.contracts import ToolExecutionFailure, ToolHandlerResult
 from sidecar.ai.tools.workspace import WorkspaceGuard
 
 BASELINE_TTL_SECONDS = 8 * 60 * 60
 MAX_BASELINES = 32
 MAX_STATUS_PATHS = 5_000
-MAX_STATUS_OUTPUT_CHARS = 12_000
-MAX_DELTA_OUTPUT_CHARS = 12_000
-MAX_TREE_PATHS_PER_QUERY = 128
-MAX_TREE_PATHSPEC_CHARS = 16_000
 # Lock-free HEAD lookups per delta before the last pass finishes under the lock.
 _DELTA_LOOKUP_ATTEMPTS = 3
 MAX_OPERATION_LEDGER_ENTRIES = 128
 MAX_OPERATION_LEDGER_PATHS = 256
 MIN_PORCELAIN_RECORD_CHARS = 4
 _DIRECT_SESSION_ID = "builtin-mcp"
-# TR-015 / row 34: these foreground tools get the shell change-evidence probe,
-# which also captures user-only diffs and a ``scripted_change_review`` record.
-_SHELL_EVIDENCE_TOOLS = frozenset({"run_command", "run_temp_script", "python_execute"})
 _INTERNAL_STATUS_PREFIXES = (
     ".jenny/artifacts/",
     ".jenny/backups/",
     ".jenny/tool-results/",
     ".jenny/trash/",
 )
-_T = TypeVar("_T")
 
 
 @dataclass(frozen=True)
@@ -94,19 +74,6 @@ class WorktreeBaseline:
     background_active: bool = False
     observation_degraded: bool = False
     operation_ledger: list[dict[str, object]] = field(default_factory=list)
-
-
-@dataclass(frozen=True)
-class _ShellProbe:
-    """Pre-call state for one foreground shell call, or why it is not observed."""
-
-    before: WorktreeSnapshot | None
-    preimages: dict[str, scripted.FileContent] = field(default_factory=dict)
-    state: str = scripted.STATE_OBSERVED
-    reason: str | None = None
-    diff_id_prefix: str = "scripted:call"
-    # The turn's restore point routing handed this call (row 34 S5), if any.
-    restore_point: dict[str, str] | None = None
 
 
 class _StatusOverLimit(ToolExecutionFailure):
@@ -207,15 +174,6 @@ def workspace_change_delta_tool(
     raise AssertionError("unreachable: the last attempt always returns")  # pragma: no cover
 
 
-def _preexisting_at_head(
-    initial: WorktreeSnapshot, paths: list[str], workspace: WorkspaceGuard
-) -> set[str]:
-    """Which of ``paths`` the baseline's HEAD already tracked."""
-    if initial.head is None or not paths:
-        return set()
-    return _paths_at_ref(initial.repo_root, initial.head, paths, workspace=workspace)
-
-
 def _delta_candidates(baseline: WorktreeBaseline, current: WorktreeSnapshot) -> set[str]:
     """Every path the delta may categorize once this observation is recorded."""
     return (
@@ -225,267 +183,6 @@ def _delta_candidates(baseline: WorktreeBaseline, current: WorktreeSnapshot) -> 
         | baseline.external_paths
         | _changed_paths(baseline.last_observed, current)
     )
-
-
-def run_with_worktree_observation(  # noqa: PLR0913 - dispatch context is explicit.
-    *,
-    side_effecting: bool,
-    tool_name: str,
-    arguments: dict[str, object],
-    workspace: WorkspaceGuard,
-    handler: Callable[[], _T],
-    logger: logging.Logger,
-) -> _T:
-    """Run one handler with fail-soft worktree observation at the dispatch seam."""
-    observation = None
-    if side_effecting:
-        try:
-            observation = begin_mutation_observation(
-                tool_name=tool_name, arguments=arguments, workspace=workspace
-            )
-        except Exception as error:  # noqa: BLE001 - attribution must not alter the tool outcome.
-            _safe_mark_observation_failure(arguments, reason="pre-observation failed")
-            logger.warning(
-                "worktree attribution pre-observation failed",
-                extra={"tool_name": tool_name, "error_type": type(error).__name__},
-            )
-    # A live baseline's pre-call snapshot doubles as the probe's before state.
-    shell_probe = _begin_shell_change_probe(
-        tool_name, arguments, workspace,
-        before=observation.before if isinstance(observation, MutationObservation) else None,
-    )
-    try:
-        result = handler()
-    except BaseException as error:
-        _finish_observation_fail_soft(
-            observation=observation,
-            arguments=arguments,
-            workspace=workspace,
-            success=False,
-            tool_name=tool_name,
-            logger=logger,
-        )
-        if shell_probe is not None and isinstance(error, ToolExecutionFailure):
-            _attach_failure_evidence(error, shell_probe, workspace)
-        raise
-    attribution = _finish_observation_fail_soft(
-        observation=observation,
-        arguments=arguments,
-        workspace=workspace,
-        success=bool(getattr(result, "success", True)),
-        tool_name=tool_name,
-        logger=logger,
-    )
-    evidence: dict[str, object] = {}
-    if attribution is not None:
-        evidence["worktree_observation"] = attribution
-    if not isinstance(result, ToolHandlerResult):
-        return result
-    output = result.output
-    if shell_probe is not None:
-        shell_evidence, notes = _finish_shell_change_probe(
-            shell_probe, workspace, call_outcome(result)
-        )
-        evidence.update(shell_evidence)
-        output = with_model_notes(output, notes)
-    if not evidence:
-        return result
-    return replace(result, output=output, metadata={**result.metadata, **evidence})
-
-
-def _begin_shell_change_probe(
-    tool_name: str,
-    arguments: dict[str, object],
-    workspace: WorkspaceGuard,
-    *,
-    before: WorktreeSnapshot | None = None,
-) -> _ShellProbe | None:
-    """Status snapshot and bounded preimages before a foreground shell tool.
-
-    Consumers (the write-progress streak, the verification gate) treat a command
-    as a save only on ``workspace_changed`` evidence. No git repository, a
-    background job, or any probe failure yields no evidence rather than a
-    guess; the review record says which case applies.
-    """
-    if tool_name not in _SHELL_EVIDENCE_TOOLS:
-        return None
-    probe = _shell_probe_state(arguments, workspace, before)
-    return replace(probe, restore_point=scripted.restore_point_argument(arguments))
-
-
-def _shell_probe_state(
-    arguments: dict[str, object], workspace: WorkspaceGuard, before: WorktreeSnapshot | None
-) -> _ShellProbe:
-    if arguments.get("run_in_background") is True:
-        return _ShellProbe(None, state=scripted.STATE_UNAVAILABLE, reason="background")
-    if not shell_change_evidence_enabled():
-        return _ShellProbe(None, state=scripted.STATE_UNAVAILABLE, reason="disabled")
-    if workspace.root is None:
-        return _ShellProbe(None, state=scripted.STATE_UNSUPPORTED, reason="no_workspace")
-    try:
-        if before is None:
-            before = _status_snapshot(_repo_root_for(arguments, workspace), workspace=workspace)
-    except Exception as error:  # noqa: BLE001 - evidence is optional; the tool result is primary.
-        state, reason = _probe_failure(error)
-        return _ShellProbe(None, state=state, reason=reason)
-    return _ShellProbe(
-        before,
-        preimages=_capture_preimages_fail_soft(before, workspace),
-        diff_id_prefix=diff_id_prefix_for(arguments),
-    )
-
-
-def _probe_failure(error: Exception) -> tuple[str, str]:
-    if isinstance(error, _StatusOverLimit):
-        return scripted.STATE_UNAVAILABLE, "status_over_limit"
-    if getattr(error, "precondition_id", "") == "git_repo":
-        return scripted.STATE_UNSUPPORTED, "not_git"
-    return scripted.STATE_UNAVAILABLE, "probe_failed"
-
-
-def _capture_preimages_fail_soft(
-    before: WorktreeSnapshot, workspace: WorkspaceGuard
-) -> dict[str, scripted.FileContent]:
-    """In-memory preimages of paths dirty or untracked before the call."""
-    try:
-        return scripted.capture_preimages(
-            before.repo_root,
-            workspace.require_root().resolve(),
-            [path for path in before.status if not _is_cache_path(path)],
-        )
-    except Exception:  # noqa: BLE001 - missing preimages degrade to summary-only diffs.
-        return {}
-
-
-def _attach_failure_evidence(
-    error: ToolExecutionFailure, probe: _ShellProbe, workspace: WorkspaceGuard
-) -> None:
-    """Review evidence of a call that raised, on ``error.result_metadata``.
-
-    The model-facing message gains only the path-only scripted-edit line.
-    """
-    try:
-        evidence, notes = _finish_shell_change_probe(probe, workspace, failure_outcome(error))
-    except Exception:  # noqa: BLE001 - the raised error stays the primary outcome.
-        return
-    carried = {key: evidence[key] for key in TOOL_FAILURE_RESULT_METADATA_KEYS if key in evidence}
-    error.result_metadata = {**getattr(error, "result_metadata", {}), **carried}
-    note = dict(notes).get("scripted_edit_note")
-    if note:
-        error.message = f"{error.message}\n{note}" if error.message else note
-
-
-def _finish_shell_change_probe(
-    probe: _ShellProbe, workspace: WorkspaceGuard, outcome: str
-) -> tuple[dict[str, object], list[tuple[str, str]]]:
-    """Metadata evidence plus model notes (paths only) for one finished call."""
-    before, point = probe.before, probe.restore_point
-    if before is None:
-        review = scripted.build_review(
-            state=probe.state, reason=probe.reason, call_outcome=outcome, restore_point=point
-        )
-        return {"scripted_change_review": review}, []
-    try:
-        after = _status_snapshot(before.repo_root, workspace=workspace)
-        changed = sorted(
-            path for path in _changed_paths(before, after) if not _is_cache_path(path)
-        )
-        source_paths = [path for path in changed if _is_source_change(before, after, path)]
-        created_untracked = created_untracked_entries(before, after, changed)
-    except Exception as error:  # noqa: BLE001 - evidence is optional; the tool result is primary.
-        state, reason = _probe_failure(error)
-        review = scripted.build_review(
-            state=state, reason=reason, call_outcome=outcome, restore_point=point
-        )
-        return {"scripted_change_review": review}, []
-    diffs = _scripted_diffs_fail_soft(probe, before, after, changed, workspace)
-    evidence: dict[str, object] = {
-        "workspace_changed": bool(changed),
-        "source_changed": bool(source_paths),
-    }
-    if diffs.diffs:
-        evidence["diffs"] = diffs.diffs
-    evidence["scripted_change_review"] = scripted.build_review(
-        state=scripted.observed_state(diffs), call_outcome=outcome,
-        changed_paths=changed, diffs=diffs, restore_point=point,
-    )
-    notes = model_notes(before, after, source_paths, created_untracked)
-    if created_untracked:
-        evidence["created_untracked_paths"] = list(created_untracked[:MAX_STRAY_NOTE_ENTRIES])
-    return evidence, notes
-
-
-def _scripted_diffs_fail_soft(
-    probe: _ShellProbe,
-    before: WorktreeSnapshot,
-    after: WorktreeSnapshot,
-    changed: list[str],
-    workspace: WorkspaceGuard,
-) -> scripted.ScriptedDiffs:
-    try:
-        return scripted.build_scripted_diffs(
-            repo_root=before.repo_root,
-            workspace_root=workspace.require_root().resolve(),
-            changed=changed,
-            before_status=before.status,
-            after_status=after.status,
-            preimages=probe.preimages,
-            run_git=lambda args: _run_git_raw(args, cwd=before.repo_root, workspace=workspace),
-            diff_id_prefix=probe.diff_id_prefix,
-        )
-    except Exception:  # noqa: BLE001 - the changed paths are still reported.
-        return scripted.summary_only_diffs(changed, probe.diff_id_prefix, "unknown")
-
-
-def _is_source_change(before: WorktreeSnapshot, after: WorktreeSnapshot, path: str) -> bool:
-    """Content changed and the path is tracked, or untracked with a source suffix.
-
-    A status change with unchanged bytes is an index-only transition. A path
-    that left status (committed or cleaned) is compared against a fresh lstat.
-    A path that was clean (or absent) before and is in status now differs from
-    HEAD because of this call, also when the same command staged it.
-    """
-    before_state, after_state = before.status.get(path), after.status.get(path)
-    if before_state is not None:
-        if after_state is not None:
-            after_print = after.fingerprints.get(path)
-        else:
-            after_print = _fingerprint_status_paths(after.repo_root, {path: ""})[path]
-        if before.fingerprints.get(path) == after_print:
-            return False
-    tracked = "??" not in (before_state, after_state)
-    return tracked or scripted.is_source_like(path)
-
-
-def _finish_observation_fail_soft(  # noqa: PLR0913 - dispatch evidence context.
-    *,
-    observation: MutationObservation | None,
-    arguments: dict[str, object],
-    workspace: WorkspaceGuard,
-    success: bool,
-    tool_name: str,
-    logger: logging.Logger,
-) -> dict[str, object] | None:
-    if observation is None:
-        return None
-    try:
-        return finish_mutation_observation(
-            observation,
-            workspace=workspace,
-            arguments=arguments,
-            success=success,
-        )
-    except Exception as error:  # noqa: BLE001 - attribution is secondary evidence.
-        _safe_mark_observation_failure(
-            arguments,
-            baseline_id=getattr(observation, "baseline_id", None),
-            reason="post-observation failed",
-        )
-        logger.warning(
-            "worktree attribution post-observation failed",
-            extra={"tool_name": tool_name, "error_type": type(error).__name__},
-        )
-        return None
 
 
 def begin_mutation_observation(
@@ -711,134 +408,6 @@ def _is_internal_status_path(path: str) -> bool:
     return any(path.startswith(prefix) for prefix in _INTERNAL_STATUS_PREFIXES)
 
 
-def _build_delta(baseline: WorktreeBaseline, current: WorktreeSnapshot,
-                 *, preexisting_paths: set[str]) -> dict[str, object]:
-    """Categorize under the lock; ``preexisting_paths`` covers every candidate path."""
-    initial = baseline.initial.status
-    final = current.status
-    all_paths = sorted(set(initial) | set(final) | baseline.session_paths | baseline.external_paths)
-    changed_from_initial = _changed_paths(baseline.initial, current)
-    categories: dict[str, list[str]] = {
-        "created_by_session": [],
-        "created_then_removed_by_session": [],
-        "preexisting_and_touched": [],
-        "appeared_externally": [],
-        "unchanged_preexisting": [],
-        "resolved_preexisting": [],
-        "mixed_or_ambiguous": [],
-    }
-    for path in all_paths:
-        session = path in baseline.session_paths
-        external = path in baseline.external_paths
-        ambiguous = (
-            path in baseline.ambiguous_paths
-            or (session and external)
-            or (baseline.observation_degraded and path in changed_from_initial)
-        )
-        existed = path in preexisting_paths
-        remains = path in final
-        if ambiguous:
-            category = "mixed_or_ambiguous"
-        elif not existed and not remains and session and not external:
-            category = "created_then_removed_by_session"
-        elif existed and not remains:
-            category = "resolved_preexisting" if session and not external else "mixed_or_ambiguous"
-        elif existed and session and not external:
-            category = "preexisting_and_touched"
-        elif not existed and remains and session and not external:
-            category = "created_by_session"
-        elif not existed and remains and external and not session:
-            category = "appeared_externally"
-        elif existed and initial.get(path) == final.get(path) and not session and not external:
-            category = "unchanged_preexisting"
-        else:
-            category = "mixed_or_ambiguous"
-        categories[category].append(path)
-    bounded_categories, delta_truncated = _bound_categories(categories)
-    return {
-        "baseline_id": baseline.baseline_id,
-        "head": current.head,
-        "branch": current.branch,
-        **bounded_categories,
-        "category_totals": {key: len(paths) for key, paths in categories.items()},
-        "truncated": delta_truncated,
-        "ambiguity_reasons": list(baseline.ambiguity_reasons),
-        "operation_ledger": list(baseline.operation_ledger),
-        "attribution_caveat": (
-            "Attribution is observational and limited to paths reported by Git status; "
-            "ignored paths and unchanged clean files are not tracked exhaustively. Concurrent "
-            "edits during a Jenny-owned tool call cannot be distinguished from that tool's effects."
-        ),
-    }
-
-
-def _paths_at_ref(repo_root: Path, ref: str, paths: Iterable[str],
-                  *, workspace: WorkspaceGuard | None = None) -> set[str]:
-    candidates = list(paths)
-    matched: set[str] = set()
-    chunk: list[str] = []
-    chunk_chars = 0
-
-    def flush() -> None:
-        nonlocal chunk, chunk_chars
-        if not chunk:
-            return
-        output = _run_git_raw(
-            [
-                "ls-tree",
-                "-r",
-                "-z",
-                "--name-only",
-                ref,
-                "--",
-                *(f":(literal){path}" for path in chunk),
-            ],
-            cwd=repo_root, workspace=workspace,
-        )
-        matched.update(path for path in output.split("\0") if path)
-        chunk = []
-        chunk_chars = 0
-
-    for path in candidates:
-        path_chars = len(path) + len(":(literal)")
-        if chunk and (
-            len(chunk) >= MAX_TREE_PATHS_PER_QUERY
-            or chunk_chars + path_chars > MAX_TREE_PATHSPEC_CHARS
-        ):
-            flush()
-        chunk.append(path)
-        chunk_chars += path_chars
-    flush()
-    return matched
-
-
-def _changed_paths(before: WorktreeSnapshot, after: WorktreeSnapshot) -> set[str]:
-    paths = set(before.status) | set(after.status)
-    return {
-        path
-        for path in paths
-        if before.status.get(path) != after.status.get(path)
-        or before.fingerprints.get(path) != after.fingerprints.get(path)
-    }
-
-
-def _bound_categories(
-    categories: dict[str, list[str]],
-) -> tuple[dict[str, list[str]], bool]:
-    bounded: dict[str, list[str]] = {key: [] for key in categories}
-    used_chars = 0
-    truncated = False
-    for key, paths in categories.items():
-        for path in paths:
-            estimated_chars = len(path) + 4
-            if used_chars + estimated_chars > MAX_DELTA_OUTPUT_CHARS:
-                truncated = True
-                continue
-            bounded[key].append(path)
-            used_chars += estimated_chars
-    return bounded, truncated
-
-
 def _fingerprint_status_paths(
     repo_root: Path, status: dict[str, str]
 ) -> dict[str, tuple[int, int] | None]:
@@ -851,26 +420,6 @@ def _fingerprint_status_paths(
         else:
             fingerprints[path] = (max(file_stat.st_size, 0), max(file_stat.st_mtime_ns, 0))
     return fingerprints
-
-
-def _status_rows(status: dict[str, str]) -> tuple[list[dict[str, object]], bool]:
-    rows: list[dict[str, object]] = []
-    used_chars = 0
-    for path, state in sorted(status.items()):
-        estimated_chars = len(path) + 80
-        if used_chars + estimated_chars > MAX_STATUS_OUTPUT_CHARS:
-            return rows, True
-        rows.append(
-            {
-            "path": path,
-            "status": state,
-            "staged": state[0] not in {" ", "?"},
-            "unstaged": state[1] not in {" ", "?"},
-            "untracked": state == "??",
-            }
-        )
-        used_chars += estimated_chars
-    return rows, False
 
 
 def _session_id(arguments: dict[str, object]) -> str:

@@ -11,6 +11,7 @@ const test = require('node:test');
 const { REACTION_EMOJI } = require('../../services/host/team-chat-emoji');
 const { createTeamChatCommandsFixture } = require('./helpers/team-chat-commands-fixture');
 const { createChatFixture, ALICE, ALICE_DEVICE } = require('./helpers/team-chat-fixture');
+require('./helpers/no-disk-flush').stubForFile();
 
 const THUMB = REACTION_EMOJI[0];
 const CHANNEL = 'chan_team';

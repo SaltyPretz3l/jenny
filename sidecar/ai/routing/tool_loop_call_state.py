@@ -1,7 +1,8 @@
 """Cycle-state and blocked-call helpers of the tool-call phase (P7).
 
-Split from ``tool_loop_calls.py``: ``_ToolCallPhasesMixin`` inherits this mixin,
-so ``_ToolLoopRun`` resolves every helper exactly as before. Host attributes come
+Split from ``tool_loop_calls.py``: ``_ToolCallRoundMixin`` inherits this mixin
+(and ``_ToolCallPhasesMixin`` inherits ``_ToolCallRoundMixin``), so
+``_ToolLoopRun`` resolves every helper exactly as before. Host attributes come
 from that class; hub names use a function-local import to keep this module's
 import fan-out bounded.
 """
@@ -10,73 +11,21 @@ from __future__ import annotations
 
 import logging
 from dataclasses import replace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sidecar.ai.error_codes import CMP_LOOP_INVALID_TOOL_CALL, CMP_TOOL_CAP_EXCEEDED
 from sidecar.ai.routing import context_usage_events, tool_loop_cycle_recovery
 
+if TYPE_CHECKING:
+    from sidecar.ai.routing.tool_loop_run_lifecycle import _ToolLoopHost
+else:
+    _ToolLoopHost = object
+
 logger = logging.getLogger("sidecar.ai.routing.tool_loop")
 
 
-class _ToolCallStateMixin:
-    """P7 cycle-state, blocked-call and unknown-call helpers, plus the host-state declarations."""
-
-    # -- Host-state declarations (zero runtime effect) --------------------
-    # The concrete host owns these attributes. Annotations and TYPE_CHECKING
-    # stubs let mypy check this split module without runtime shadowing.
-    runtime: Any
-    kernel: Any
-    request_context: Any | None
-    is_sub_agent_request: bool
-    working_messages: list[dict[str, object]]
-    tool_contract: Any
-    tool_payload: list[dict[str, Any]]
-    tool_resolution_context: Any | None
-    tool_preferences: dict[str, tuple[str, ...]] | None
-    mode_policy: Any
-    plan_mode: bool
-    read_only: bool
-    approvals_pre_granted: bool
-    request_id: str
-    session_id: str | None
-    latest_user_content: str
-    prompt_cache_enabled: bool
-    cache_source_key: str
-    system_prompt: Any
-    budget_tracker: Any | None
-    feature_flags: dict[str, Any]
-    read_snapshot_cache: dict[str, Any]
-    tool_statuses: Any
-    request_messages_hash: str
-    outcomes: list[Any]
-    usage_totals: Any | None
-    request_disabled_tools: frozenset[str]
-    streamed_event_types: set[str]
-    last_tool_calls: tuple[Any, ...]
-    previous_tool_calls: tuple[Any, ...]
-    previous_error_output: str | None
-    tool_call_history: tuple[tuple[str, ...], ...]
-    error_output_history: tuple[str, ...]
-    outcome_index: int
-    completed_generations: int
-    tool_nudge_attempted: bool
-    checkpoint_created: bool
-    reflexive_retries_used: dict[str, int]
-    pending_retry_response_format: Any | None
-    post_tool_continuation_attempted: bool
-    sub_agent_report_finalization_requested: bool
-    sub_agent_budget_finalization_requested: bool
-    cycle_hint_attempted: bool
-    current_info_context_injected: bool
-    failure_context_outcome_count: int
-    failure_context_nudged: bool
-    max_iterations: Any
-    iteration_base: int
-    iteration_total: int
-    quota_registry: Any
-    current_tool_signatures: tuple[str, ...] | None
-    meter_estimate_tokens: int
-    missing_status_counter: Any
+class _ToolCallStateMixin(_ToolLoopHost):
+    """P7 cycle-state, blocked-call and unknown-call helpers."""
 
     # -- Cycle-state and blocked-call helpers -----------------------------
     def _append_failed_tool_context_if_needed(self) -> None:
@@ -204,12 +153,9 @@ class _ToolCallStateMixin:
     ) -> tuple[tuple[tuple[str, ...], ...], tuple[str, ...]]:
         import sidecar.ai.routing.tool_loop as _tl_hub
 
-        result_aware = _tl_hub.is_default_on_flag_enabled(
-            getattr(self, "feature_flags", {}), _tl_hub.FEATURE_LOOP_RESULT_AWARE_SIGNATURE,
-        )
         return _tl_hub.advance_cycle_history(
             self, history, errors, new_last_tool_calls, new_error_output, new_outcomes,
-            result_aware=result_aware,
+            result_aware=True,
         )
 
     def _apply_cycle_hint(
@@ -250,18 +196,22 @@ class _ToolCallStateMixin:
             _tl_hub.loop_event_emit.reset_streamed_text_bookkeeping(
                 self.streamed_event_types
             )
-        _tl_hub.tool_loop_recovery.emit_degradation_status(
+        _tl_hub.emit_degradation_status(
             self,
             text="Pausing tool use except for one bounded discovery recovery.",
             event="ai.router.cycle_hint_status",
             data={"iteration": iteration, "code": stop_reason.code},
         )
-        self.tool_payload = []
+        if not getattr(self, "prompt_cache_enabled", False):  # cached: keep the tools prefix
+            self.tool_payload = []
         self.last_tool_calls = ()
         self.previous_tool_calls = ()
         self.previous_error_output = None
         self.tool_call_history = ()
         self.current_tool_signatures = None
+        self.repeated_seen_streak = 0
+        self.repeated_seen_window = ()
+        self.exploration_streak = 0
         self.error_output_history = ()
 
     def _cycle_recovery_generation_payload(self) -> list[dict[str, Any]]:
@@ -269,6 +219,15 @@ class _ToolCallStateMixin:
             self.cycle_recovery_phase,
             self.tool_payload,
             self.tool_contract,
+            cache_enabled=self.prompt_cache_enabled,
+        )
+
+    def _cycle_discovery_gate(
+        self, result: Any, last_error_output: str | None
+    ) -> tuple[Any, bool]:
+        """Pre-dispatch gate for a cached cycle recovery (see ``discovery_gate``)."""
+        return tool_loop_cycle_recovery.discovery_gate(
+            self, result, last_error_output=last_error_output
         )
 
     def _next_cycle_recovery_payload(
@@ -425,7 +384,7 @@ class _ToolCallStateMixin:
                 request_id=request_id,
                 session_id=session_id,
             )
-            _tl_hub.tool_loop_recovery.emit_degradation_status(
+            _tl_hub.emit_degradation_status(
                 self,
                 text=(
                     f"Skipped {len(skipped_unknown_tool_calls)} unrecognized "

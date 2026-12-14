@@ -15,6 +15,8 @@ const test = require('node:test');
 const vectors = require('../fixtures/win32-segment-name-vectors.json');
 const { createRouteGuard } = require('../../server/team/route-guard');
 const { createTeamProjectFixture } = require('./helpers/team-project-fixture');
+const { pollUntil } = require('./helpers/poll-wait');
+require('./helpers/no-disk-flush').stubForFile();
 
 const BOUNDED = { timeout: 60_000 };
 const MIB = 1024 * 1024;
@@ -131,9 +133,7 @@ test('removal and re-role while a part body arrives: refused after the body, sta
     'team.project.members.setRole', { project_id: projectId, member_id: h.seats.carl.member_id, role: 'reader' })) });
   assert.equal(refused.status, 403);
   assert.equal(h.files.resources().uploads, 0);
-  for (let tries = 0; tries < 100 && fs.readdirSync(h.files.stagingRoot).length > 0; tries += 1) {
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
+  await pollUntil(() => fs.readdirSync(h.files.stagingRoot).length === 0, { timeoutMs: 1000, stepMs: 10 });
   assert.deepEqual(fs.readdirSync(h.files.stagingRoot), []);
 });
 

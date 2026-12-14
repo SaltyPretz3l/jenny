@@ -380,7 +380,7 @@ def test_lineage_mode_finds_a_descendant_orphaned_between_two_samples(
 def test_owner_names_the_sampled_mechanism_on_a_confirmed_verdict(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from sidecar.ai.tools.builtins import owned_process
+    from sidecar.ai.tools.builtins import owned_process, owned_process_termination
 
     # Stands in for macOS, and for Linux when the subreaper call is refused.
     monkeypatch.setattr(
@@ -401,7 +401,7 @@ def test_owner_names_the_sampled_mechanism_on_a_confirmed_verdict(
     assert result.stdout.strip() == "ok"
     assert result.containment == supervisor.LINEAGE_CONTAINMENT
     assert result.cleanup_verdict.cleanup == "confirmed"
-    assert result.cleanup_verdict.reason == owned_process.SAMPLED_LINEAGE_REASON
+    assert result.cleanup_verdict.reason == owned_process_termination.SAMPLED_LINEAGE_REASON
     assert service.snapshot().active == 0
 
 

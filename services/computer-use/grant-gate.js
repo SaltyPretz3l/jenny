@@ -11,6 +11,7 @@
  * browser's consent gate does. */
 
 const { allowsInput, normalizeProgramPath, programKind } = require('./program-rules');
+const { askMidToolConsent } = require('../tools/mid-tool-consent');
 
 const APPROVAL_SCHEMA_VERSION = 1;
 const MAX_GRANTS = 64;
@@ -96,25 +97,25 @@ function createGrantGate({ jennyPrograms = () => [process.execPath], windowsDir,
     return fileDialogs.has(normalizeProgramPath(programPath));
   }
 
-  async function ask(kind, { program, name, view_only: viewOnly }, { authorize, callId, toolInput, signal }) {
+  function ask(kind, { program, name, view_only: viewOnly }, { authorize, callId, toolInput, signal }) {
     if (!ASK_KINDS.includes(kind)) throw new TypeError(`unknown ask kind ${kind}`);
-    if (typeof authorize !== 'function') return { allowed: false, unanswerable: true, waitedMs: 0 };
-    const startedAt = now();
-    let answer;
-    try {
-      answer = await authorize({
-        tool_name: 'computer', tool_call_id: callId, tool_input: toolInput,
-        // A grant lasts the chat at most, so the card never offers a saved rule.
-        one_off_only: true,
-        messageFields: { computer_approval: {
+    return askMidToolConsent({
+      toolName: 'computer',
+      callId,
+      toolInput,
+      authorize,
+      signal,
+      now,
+      messageFields: {
+        computer_approval: {
           schema_version: APPROVAL_SCHEMA_VERSION,
-          kind, program_name: name, program_path: displayPath(program), view_only: viewOnly === true,
-        } },
-      }, signal);
-    } catch (_error) {
-      answer = null;
-    }
-    return { allowed: answer === true || answer?.approved === true, waitedMs: Math.max(0, now() - startedAt) };
+          kind,
+          program_name: name,
+          program_path: displayPath(program),
+          view_only: viewOnly === true,
+        },
+      },
+    });
   }
 
   /**

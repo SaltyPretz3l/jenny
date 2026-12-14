@@ -1,7 +1,7 @@
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
     module.exports = factory(
-      require('./renderer-turn-normalization-utils'),
+      require('../../shared/renderer-turn-normalization-utils'),
       require('./renderer-transcript-tool-result-utils'),
       require('./renderer-subagent-monitor-view'),
       require('./renderer-tool-detail-body'),
@@ -22,7 +22,7 @@
   const windowRef = globalRef.window || null;
   const _stringUtils = typeof globalThis !== 'undefined' && typeof globalThis.stringUtils !== 'undefined'
     ? globalThis.stringUtils
-    : typeof require === 'function' ? require('../shared/string-utils')
+    : typeof require === 'function' ? require('../../shared/string-utils')
     : {
       normalizeString: function normalizeString(value) {
         return String(value || '').trim();

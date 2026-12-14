@@ -21,6 +21,7 @@ const { fakeTimers } = require('./helpers/team-chat-timers');
 const { createAttachmentsFixture } = require('./helpers/team-chat-attachments-fixture');
 const { startMountedHost } = require('./helpers/team-engine-mount-fixture');
 const { randomKey } = require('./helpers/team-host-fixture');
+require('./helpers/no-disk-flush').stubForFile();
 
 const BOUNDED = { timeout: 60_000 };
 const TEAM = 'chan_team';

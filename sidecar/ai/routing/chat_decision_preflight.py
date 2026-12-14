@@ -317,11 +317,8 @@ def _run_context_compaction(
             working_messages=working_messages,
             final_status=final_status,
         )
-    if context.cache_break_detector is not None and freed > 0:
-        context.cache_break_detector.reset_baseline(
-            context.cache_source_key,
-            reason="compaction",
-        )
+    if freed > 0:
+        _reset_cache_baseline(context, reason="compaction")
     return _BudgetPreflightResult(working_messages, compaction.budget_tracker)
 
 
@@ -502,6 +499,9 @@ def _build_context_budget_terminal_decision(
 
 
 def _reset_cache_baseline(context: _BudgetPreflightContext, *, reason: str) -> None:
+    reset_prefix = getattr(context.kernel, "reset_prefix_baseline", None)
+    if callable(reset_prefix):
+        reset_prefix(context.cache_source_key, reason=reason)
     if context.cache_break_detector is None:
         return
     context.cache_break_detector.reset_baseline(

@@ -7,7 +7,7 @@ const { createMainWindowStartupLifecycle } = require('../main-window-startup-lif
 const { attachSpellcheckMenuBridge } = require('./spellcheck-menu-bridge');
 const { installApplicationMenu } = require('./app-menu');
 const { buildFeatureFlags } = require('../feature-flags');
-const { getDefaultAppearancePreferences, resolvePaletteBootColors } = require('../../renderer/shared/appearance-utils');
+const { getDefaultAppearancePreferences, resolvePaletteBootColors } = require('../../shared/appearance-utils');
 
 const DEFAULT_WINDOW_BACKGROUND = '#0b0d14';
 

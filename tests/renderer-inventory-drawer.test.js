@@ -5,6 +5,7 @@ const test = require('node:test');
 const { JSDOM } = require('jsdom');
 
 const { createDrawer } = require('../renderer/inventory/drawer');
+const { assertDeclares, loadCascade } = require('./helpers/css-cascade');
 
 test('drawer traps focus, closes on Escape, restores focus, and disposes its host', () => {
   const dom = new JSDOM('<!doctype html><body><button id="origin">Open</button></body>',
@@ -45,33 +46,35 @@ test('drawer integrates with the overlay manager close contract', () => {
   drawer.dispose();
 });
 
+// Scoped to the drawer's own sheet.
+const drawerCss = () => loadCascade({ sheets: ['renderer/inventory/inventory-drawer.css'] });
+
 test('the drawer panel starts below the title bar, clear of the window controls that stack above it', () => {
-  const css = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'renderer', 'inventory', 'inventory-drawer.css'), 'utf8');
-  const panel = css.match(/\.inv-drawer-panel \{([^}]*)\}/)[1];
-  assert.match(panel, /margin-top: var\(--titlebar-height, 0px\)/);
-  assert.match(panel, /height: calc\(100% - var\(--titlebar-height, 0px\)\)/);
-  const scrim = css.match(/\.inv-drawer-scrim \{([^}]*)\}/)[1];
-  assert.match(scrim, /margin-top: var\(--titlebar-height, 0px\)/, 'the scrim leaves the title bar evenly undimmed instead of dimming only its left part');
-  const tier = css.match(/\.inv-drawer-host \{([^}]*)\}/)[1];
-  assert.match(tier, /z-index: calc\(var\(--z-popover\) - 1\)/, 'the drawer stays below the window controls tier this offset accounts for');
+  const css = drawerCss();
+  assertDeclares(css, '.inv-drawer-panel', {
+    'margin-top': 'var(--titlebar-height, 0px)',
+    height: 'calc(100% - var(--titlebar-height, 0px))',
+  });
+  // the scrim leaves the title bar evenly undimmed instead of dimming only its left part
+  assertDeclares(css, '.inv-drawer-scrim', { 'margin-top': 'var(--titlebar-height, 0px)' });
+  // the drawer stays below the window controls tier this offset accounts for
+  assertDeclares(css, '.inv-drawer-host', { 'z-index': 'calc(var(--z-popover) - 1)' });
 });
 
 test('drawer content never widens the panel: one shrinkable column and no sideways scroll', () => {
-  const css = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'renderer', 'inventory', 'inventory-drawer.css'), 'utf8');
-  const body = css.match(/\.inv-drawer-body \{([^}]*)\}/)[1];
-  assert.match(body, /grid-template-columns: minmax\(0, 1fr\)/, 'an implicit auto track grows to the widest unwrapped line');
-  const panel = css.match(/\.inv-drawer-panel \{([^}]*)\}/)[1];
-  assert.match(panel, /overflow: hidden auto/, 'the panel scrolls down only');
+  const css = drawerCss();
+  // an implicit auto track grows to the widest unwrapped line
+  assertDeclares(css, '.inv-drawer-body', { 'grid-template-columns': 'minmax(0, 1fr)' });
+  // the panel scrolls down only
+  assertDeclares(css, '.inv-drawer-panel', { overflow: 'hidden auto' });
 });
 
 test('API provider model rows wrap their details under the ID instead of one wide line', () => {
-  const css = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'styles', 'settings-api-providers.css'), 'utf8');
-  // Every block whose selector list ends in this selector, joined.
-  const rule = (selector) => [...css.matchAll(new RegExp(`(?:^|\\n)${selector.replace(/[.>-]/g, '\\$&')} \\{([^}]*)\\}`, 'g'))]
-    .map((match) => match[1]).join('\n');
-  assert.match(rule('.api-providers-model'), /grid-template-columns: auto minmax\(0, 1fr\);/);
-  const meta = rule('.api-providers-model-meta');
-  assert.match(meta, /grid-column: 2;/);
-  assert.doesNotMatch(meta, /nowrap/, 'one unwrapped details line pushed the drawer past its panel');
-  assert.match(rule('.api-providers-models-foot'), /flex-wrap: wrap;/);
+  const css = loadCascade();
+  assertDeclares(css, '.api-providers-model', { 'grid-template-columns': 'auto minmax(0, 1fr)' });
+  assertDeclares(css, '.api-providers-model-meta', { 'grid-column': '2' });
+  // one unwrapped details line pushed the drawer past its panel
+  const unwrapped = css.rulesFor('.api-providers-model-meta').flatMap((rule) => rule.declarations).filter(([, value]) => /nowrap/.test(value));
+  assert.deepEqual(unwrapped, []);
+  assertDeclares(css, '.api-providers-models-foot', { 'flex-wrap': 'wrap' });
 });

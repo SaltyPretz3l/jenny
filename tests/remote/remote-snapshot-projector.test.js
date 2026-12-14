@@ -22,7 +22,7 @@ test('a session row has exactly the listed keys and none of the extra source fie
     run_mode: 'propose', plan_mode: false, preferred_model: 'qwen4', session_role: 'primary', lockdown: false,
   }, { isRunning: true, waitingCount: 2 });
   assert.deepEqual(keys(row), [
-    'is_primary_jenny', 'is_running', 'model', 'plan_mode', 'project_id', 'run_mode', 'session_id', 'title', 'updated_at', 'waiting_count',
+    'is_primary_jenny', 'is_running', 'last_message_preview', 'model', 'plan_mode', 'project_id', 'run_mode', 'session_id', 'title', 'updated_at', 'waiting_count',
   ]);
   assert.equal(row.title.length, 200);
   assert.equal(row.run_mode, 'plan_plus');
@@ -75,7 +75,7 @@ test('a user message has exactly the listed keys and no attachment paths', () =>
     ],
   });
   assert.deepEqual(keys(row), ['attachments', 'created_at', 'message_id', 'role', 'text']);
-  assert.deepEqual(row.attachments, [{ kind: 'image', name: 'photo.png' }, { kind: 'text', name: 'notes.txt' }]);
+  assert.deepEqual(row.attachments, [{ kind: 'image', name: 'photo.png', attachment_id: 'a1' }, { kind: 'text', name: 'notes.txt' }]);
   assert.equal(row.text, 'hello');
   assert.equal(JSON.stringify(row).includes('assets'), false);
 });
@@ -197,4 +197,70 @@ test('stream events outside the allowlist or without ids are dropped', () => {
   assert.equal(projector.projectStreamEvent({ type: 'complete', sessionId: 's1' }), null);
   assert.equal(projector.projectStreamEvent(null), null);
   assert.equal(projector.projectStreamEvent('complete'), null);
+});
+
+test('v1.1: next-step metadata, read-only proposal previews, audio duration and session changes project safely', () => {
+  const validMeta = {
+    result_kind: 'next_step', schema_version: 1, recap: 'Checked 4 chats.', question: 'What next?',
+    actions: [{ label: 'Inspect all', message: 'Inspect all 4 chats' }, { label: 'Todos', message: 'Show todos' }],
+  };
+  assert.deepEqual(projector.projectNextStep(validMeta, []), {
+    recap: 'Checked 4 chats.', question: 'What next?',
+    actions: [{ label: 'Inspect all', message: 'Inspect all 4 chats' }, { label: 'Todos', message: 'Show todos' }],
+    state: 'live', picked: -1,
+  });
+  assert.equal(projector.projectNextStep(validMeta, [{ role: 'user', application_turn: 'wake', content: 'x' }]).state, 'live');
+  const picked = projector.projectNextStep(validMeta, [{ role: 'user', content: 'Show todos' }]);
+  assert.deepEqual({ state: picked.state, picked: picked.picked }, { state: 'picked', picked: 1 });
+  assert.equal(projector.projectNextStep(validMeta, [{ role: 'user', content: 'Something else' }]).state, 'passed');
+  assert.equal(projector.projectNextStep({ result_kind: 'next_step', schema_version: 1, recap: '' }, []), null);
+
+  const audio = projector.projectMessage({
+    id: 'ma', role: 'user', content: '', timestamp: 't',
+    attachments: [{ id: 'au1', kind: 'audio', displayName: 'voice.wav', durationMs: 14200, assetPath: 'C:\\secret\\v.wav' }],
+  });
+  assert.deepEqual(audio.attachments, [{ kind: 'audio', name: 'voice.wav', duration_ms: 14200 }]);
+  assert.equal(JSON.stringify(audio).includes('secret'), false);
+
+  const git = projector.projectProposalPreview({
+    proposal_id: 'proposal_1', kind: 'git', decision_state: 'pending',
+    normalized_input: { summary: 'Commit tokens', paths: ['a.css', 'b.html'] },
+    binding: { secret_hash: 'h' },
+  });
+  assert.deepEqual(git, {
+    proposal_id: 'proposal_1', kind: 'git', decision_state: 'pending',
+    title: 'Commit tokens', detail: 'a.css, b.html', paths_count: 2,
+  });
+  assert.equal(JSON.stringify(git).includes('secret_hash'), false);
+
+  const changes = projector.projectSessionChanges([
+    { id: 't1', role: 'assistant', kind: 'tool_use', tool_call: { call_id: 'c1', tool_name: 'edit_file', status: 'completed', input: { file_path: 'a.css', old_string: 'x', new_string: 'y' } } },
+    { id: 't2', role: 'assistant', kind: 'tool_use', tool_call: { call_id: 'c2', tool_name: 'edit_file', status: 'completed', input: { file_path: 'a.css', old_string: 'y', new_string: 'z\nw' } } },
+    { id: 't3', role: 'assistant', kind: 'tool_use', tool_call: { call_id: 'c3', tool_name: 'edit_file', status: 'pending_approval', input: { file_path: 'b.css', old_string: 'a', new_string: 'b' } } },
+  ]);
+  assert.equal(changes.length, 1);
+  assert.equal(changes[0].path_label, 'a.css');
+  assert.equal(changes[0].edits, 2);
+  assert.ok(changes[0].diff && changes[0].diff.unified.includes('+z'));
+});
+
+// Row 214 Q7: a credential file's stored change reaches a phone as a marker and no lines.
+test('a completed .env write or edit is projected without contents, in the row and in the session changes', () => {
+  const secret = 'API_KEY=hunter2';
+  const rows = [
+    { id: 't1', role: 'assistant', kind: 'tool_use', content: '', timestamp: 't', tool_call: {
+      call_id: 'c1', tool_name: 'write_file', status: 'completed', summary: 'wrote', input: { path: '.env', content: secret } } },
+    { id: 't2', role: 'assistant', kind: 'tool_use', content: '', timestamp: 't', tool_call: {
+      call_id: 'c2', tool_name: 'edit_file', status: 'completed', summary: 'edited', input: { file_path: 'config/.ENV', old_string: 'a', new_string: secret } } },
+  ];
+  const messages = rows.map((row) => projector.projectMessage(row));
+  for (const message of messages) {
+    assert.equal(message.tool_calls[0].diff.sensitive, true);
+    assert.equal(message.tool_calls[0].diff.unified, '');
+    assert.equal(message.tool_calls[0].diff.truncated, true);
+  }
+  const changes = projector.projectSessionChanges(rows);
+  assert.equal(changes.length, 2);
+  assert.ok(changes.every((change) => change.diff.sensitive === true && change.diff.unified === ''));
+  assert.equal(JSON.stringify([messages, changes]).includes('hunter2'), false);
 });

@@ -7,13 +7,17 @@
 const { REMOTE_LIMITS, KIB } = require('./remote-limits');
 const { runModeWord } = require('./remote-policy');
 const { projectToolDiff } = require('./remote-diff-projector');
+const { normalizeNextStepResultMetadata } = require('../backend/next-step-result-metadata');
 
 const TITLE_MAX = 200;
+const PREVIEW_MAX = 140;
 const NAME_MAX = 120;
 const ID_MAX = 128;
 const MODEL_MAX = 200;
 const TIME_MAX = 40;
 const SUMMARY_MAX = 300;
+const PROPOSAL_DETAIL_MAX = 200;
+const MAX_SESSION_CHANGES = 50;
 const MESSAGE_TEXT_MAX_BYTES = 64 * KIB;
 const THINKING_MAX_BYTES = 16 * KIB;
 const MAX_TOOL_CALLS = 40;
@@ -29,9 +33,7 @@ const APPLICATION_TURN_NOTES = Object.freeze({
   digest: 'While you were away',
 });
 
-function isRecord(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-}
+const { isRecord } = require('../value-utils');
 
 function isControl(code) {
   return code < 32 || (code >= 127 && code <= 159);
@@ -70,6 +72,7 @@ function projectSessionRow(summary, { isRunning = false, waitingCount = 0 } = {}
     session_id: idText(summary.id),
     project_id: idText(summary.project_id),
     title: clean(summary.title, TITLE_MAX),
+    last_message_preview: clean(summary.last_message_preview, PREVIEW_MAX),
     updated_at: clean(summary.updated_at, TIME_MAX),
     run_mode: runModeWord(summary),
     plan_mode: summary.plan_mode === true,
@@ -122,6 +125,7 @@ function projectToolCall(call) {
     if (diff) {
       out.diff = {
         path_label: diff.path_label, unified: diff.unified, added: diff.added, removed: diff.removed, truncated: diff.truncated,
+        ...(diff.sensitive === true ? { sensitive: true } : {}),
       };
     }
   }
@@ -133,10 +137,107 @@ function projectAttachments(list) {
   const out = [];
   for (const item of list) {
     if (!isRecord(item) || !ATTACHMENT_KINDS.has(item.kind)) continue;
-    out.push({ kind: item.kind, name: clean(item.displayName, REMOTE_LIMITS.UPLOAD_NAME_MAX) || 'Attachment' });
+    const entry = { kind: item.kind, name: clean(item.displayName, REMOTE_LIMITS.UPLOAD_NAME_MAX) || 'Attachment' };
+    if (item.kind === 'image' && idText(item.id)) entry.attachment_id = idText(item.id);
+    if (item.kind === 'audio' && Number.isFinite(item.durationMs) && item.durationMs > 0) {
+      entry.duration_ms = Math.round(item.durationMs);
+    }
+    out.push(entry);
     if (out.length >= REMOTE_LIMITS.ATTACHMENTS_PER_SEND) break;
   }
   return out;
+}
+
+function projectNextStep(metadata, afterMessages) {
+  const step = normalizeNextStepResultMetadata(metadata);
+  if (!step || step.result_kind !== 'next_step') return null;
+  let state = 'live';
+  let picked = -1;
+  if (Array.isArray(afterMessages)) {
+    for (const message of afterMessages) {
+      if (!isRecord(message) || message.role !== 'user') continue;
+      if (typeof message.application_turn === 'string' && message.application_turn.trim()) continue;
+      const reply = typeof message.content === 'string' ? message.content.trim() : '';
+      picked = step.actions.findIndex((action) => action.message === reply);
+      state = picked >= 0 ? 'picked' : 'passed';
+      break;
+    }
+  }
+  return {
+    recap: step.recap,
+    question: step.question == null ? null : step.question,
+    actions: step.actions.map((action) => ({ label: action.label, message: action.message })),
+    state,
+    picked,
+  };
+}
+
+function projectProposalPreview(record) {
+  if (!isRecord(record) || !idText(record.proposal_id)) return null;
+  const kind = token(record.kind, 16);
+  if (kind !== 'git' && kind !== 'command' && kind !== 'session') return null;
+  const input = isRecord(record.normalized_input) ? record.normalized_input : {};
+  let title;
+  let detail;
+  let pathsCount = 0;
+  if (kind === 'git') {
+    title = clean(input.summary || input.question || 'Git proposal', TITLE_MAX);
+    const paths = Array.isArray(input.paths) ? input.paths.filter((p) => typeof p === 'string') : [];
+    pathsCount = paths.length;
+    detail = clean(paths.slice(0, 4).join(', '), PROPOSAL_DETAIL_MAX);
+  } else if (kind === 'command') {
+    title = clean(input.purpose || 'Command proposal', TITLE_MAX);
+    detail = clean(input.command || '', PROPOSAL_DETAIL_MAX);
+  } else {
+    title = clean(input.title || 'Session proposal', TITLE_MAX);
+    detail = clean(input.description || '', PROPOSAL_DETAIL_MAX);
+  }
+  return {
+    proposal_id: idText(record.proposal_id),
+    kind,
+    decision_state: token(record.decision_state, 24) || 'pending',
+    title,
+    detail,
+    paths_count: pathsCount,
+  };
+}
+
+function projectSessionChanges(rawRows) {
+  if (!Array.isArray(rawRows) || !rawRows.length) return [];
+  const byPath = new Map();
+  for (let index = rawRows.length - 1; index >= 0; index -= 1) {
+    const message = rawRows[index];
+    if (!isRecord(message) || message.kind !== 'tool_use') continue;
+    const call = isRecord(message.tool_call) ? message.tool_call : null;
+    if (!call) continue;
+    const toolName = clean(call.tool_name, ID_MAX);
+    const status = token(call.status) || 'completed';
+    if (status !== 'completed' || !DIFF_TOOLS.has(toolName)) continue;
+    const diff = projectToolDiff(toolName, call.input);
+    if (!diff || !diff.path_label) continue;
+    const existing = byPath.get(diff.path_label);
+    if (existing) {
+      existing.added += count(diff.added);
+      existing.removed += count(diff.removed);
+      existing.edits += 1;
+    } else if (byPath.size < MAX_SESSION_CHANGES) {
+      byPath.set(diff.path_label, {
+        path_label: diff.path_label,
+        added: count(diff.added),
+        removed: count(diff.removed),
+        edits: 1,
+        diff: {
+          path_label: diff.path_label,
+          unified: diff.unified,
+          added: diff.added,
+          removed: diff.removed,
+          truncated: diff.truncated,
+          ...(diff.sensitive === true ? { sensitive: true } : {}),
+        },
+      });
+    }
+  }
+  return [...byPath.values()];
 }
 
 function thinkingOf(message) {
@@ -155,7 +256,7 @@ function roleOf(message) {
   return null;
 }
 
-function projectMessage(message) {
+function projectMessage(message, options = undefined) {
   if (!isRecord(message)) return null;
   const messageId = idText(message.id);
   const role = roleOf(message);
@@ -169,6 +270,11 @@ function projectMessage(message) {
     const call = projectToolCall(message.tool_call);
     if (!call) return null;
     row.tool_calls = [call].slice(0, MAX_TOOL_CALLS);
+    if (call.tool_name === 'suggest_next_step' && call.status === 'completed' && options && options.resultMetaByCallId) {
+      const meta = options.resultMetaByCallId.get(call.call_id);
+      const nextStep = meta ? projectNextStep(meta, options.afterMessages) : null;
+      if (nextStep) row.next_step = { call_id: call.call_id, ...nextStep };
+    }
   } else {
     const body = cutBytes(typeof message.content === 'string' ? message.content : '', MESSAGE_TEXT_MAX_BYTES);
     row.text = body.text;
@@ -254,6 +360,9 @@ module.exports = {
   projectProject,
   projectModel,
   projectMessage,
+  projectNextStep,
+  projectProposalPreview,
+  projectSessionChanges,
   projectActiveTurn,
   projectStreamEvent,
 };

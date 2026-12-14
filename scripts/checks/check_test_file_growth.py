@@ -28,6 +28,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 TESTS_RELATIVE_DIR = Path("tests")
 GRANDFATHERED_RELATIVE_PATH = Path("scripts/checks/test_file_growth_grandfathered.json")
+TIMEOUTS_RELATIVE_PATH = Path("tests/.timeouts.json")
+RUNNER_SUPPORT_RELATIVE_PATH = Path("scripts/run-node-tests-safe-support.js")
+EXACT_TEST_BASENAME_RE = re.compile(r"/\^([A-Za-z0-9._-]+\\\.test\\\.js)\$/")
 TEST_SUFFIX = ".test.js"
 LINE_CAP = 600
 REASON_SCAN_LINES = 40
@@ -109,6 +112,43 @@ def load_grandfathered(path: Path) -> tuple[set[str], list[str]]:
     return set(files), []
 
 
+def check_test_metadata_references(root: Path, existing_tests: Iterable[str]) -> list[str]:
+    """Fail if tests/.timeouts.json or run-node-tests-safe-support.js names a missing test file."""
+    existing_set = set(existing_tests)
+    existing_basenames = {Path(item).name for item in existing_set}
+    missing: list[str] = []
+
+    timeouts_path = root / TIMEOUTS_RELATIVE_PATH
+    if timeouts_path.is_file():
+        try:
+            payload = json.loads(timeouts_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as error:
+            missing.append(f"malformed {TIMEOUTS_RELATIVE_PATH.as_posix()}: {error}")
+        else:
+            if isinstance(payload, dict):
+                for key in sorted(payload):
+                    if key.startswith("_"):
+                        continue
+                    normalized = key.replace("\\", "/")
+                    if not (root / normalized).is_file():
+                        missing.append(f"{TIMEOUTS_RELATIVE_PATH.as_posix()} references missing file: {normalized}")
+
+    support_path = root / RUNNER_SUPPORT_RELATIVE_PATH
+    if support_path.is_file():
+        support_text = support_path.read_text(encoding="utf-8", errors="replace")
+        seen: set[str] = set()
+        for match in EXACT_TEST_BASENAME_RE.finditer(support_text):
+            basename = match.group(1).replace(r"\.", ".")
+            if basename in seen:
+                continue
+            seen.add(basename)
+            if basename not in existing_basenames:
+                missing.append(
+                    f"{RUNNER_SUPPORT_RELATIVE_PATH.as_posix()} references missing test basename: {basename}"
+                )
+    return missing
+
+
 def evaluate(root: Path, grandfathered: set[str]) -> tuple[list[str], list[str]]:
     """Return (failures, stale grandfather entries) for the tree at `root`."""
     extensions = find_extensions(list_test_files(root))
@@ -142,6 +182,7 @@ def main() -> int:
         return 1
 
     failures, stale = evaluate(ROOT, grandfathered)
+    missing_refs = check_test_metadata_references(ROOT, list_test_files(ROOT))
     if failures:
         print("FAIL: new test file(s) whose cases fit in the existing file for the same surface")
         for failure in failures:
@@ -154,7 +195,11 @@ def main() -> int:
         )
         for entry in stale:
             print(f"  - {entry}")
-    if failures or stale:
+    if missing_refs:
+        print("FAIL: test runner metadata references missing test file(s)")
+        for entry in missing_refs:
+            print(f"  - {entry}")
+    if failures or stale or missing_refs:
         return 1
 
     print(f"PASS: test-file growth ({len(grandfathered)} grandfathered file(s))")

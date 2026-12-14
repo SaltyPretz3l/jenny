@@ -492,7 +492,7 @@ test('chat.stream_reset reason=tool_continuation preserves even when the canonic
   // from the store and the turn-event log — the terminal reconcile then
   // deleted the live rows the user had watched stream. tool_continuation
   // preservation now keys off the reason alone.
-  const ctx = makeCtx({ canonicalBridgeEnabled: false });
+  const ctx = makeCtx();
   ctx.hasPersistedSegments = true;
   handleNotification(
     ctx,

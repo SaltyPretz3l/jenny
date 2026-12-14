@@ -13,8 +13,6 @@ import pytest
 import sidecar.runtime.diagnostics as _diag_module
 from sidecar.runtime.diagnostics import (
     SCHEMA_VERSION,
-    NdjsonRollingFileHandler,
-    StructuredLogFormatter,
     apply_logging_preferences,
     build_redacted_snippet_data,
     configure_sidecar_logging,
@@ -26,6 +24,10 @@ from sidecar.runtime.diagnostics import (
     sanitize_diagnostic_text,
     sanitize_diagnostic_value,
     shutdown_sidecar_logging,
+)
+from sidecar.runtime.diagnostics_handlers import (
+    NdjsonRollingFileHandler,
+    StructuredLogFormatter,
 )
 
 
@@ -1138,7 +1140,7 @@ def test_shared_hostile_redaction_and_raw_file(tmp_path) -> None:
 def test_saturated_handler_never_calls_blocking_sink() -> None:
     import threading
 
-    from sidecar.runtime.diagnostics import ContextQueueHandler
+    from sidecar.runtime.diagnostics_handlers import ContextQueueHandler
     from sidecar.runtime.diagnostics_queue import BoundedDiagnosticsQueue
 
     entered = threading.Event()

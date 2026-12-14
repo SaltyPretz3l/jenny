@@ -202,7 +202,7 @@ Tool-execution failures: approval denials, workspace policy violations, IO error
 |---|---|---|---|---|---|---|
 | `CMP_TOOL_APPROVAL_DENIED` / `TOOL_ERROR_CODES.APPROVAL_DENIED` (Node) | `CMP-TOOL-0001` | User denied a tool approval prompt | No | `denied` | "Tool execution was denied." | [sidecar/runtime/headless.py:384](../../sidecar/runtime/headless.py#L384) |
 | `CMP_TOOL_DISABLED` / `TOOL_ERROR_CODES.DISABLED` (Node) | `CMP-TOOL-0002` | Tool blocked by current mode policy | No | `runtime_error` | "Tool is disabled in this mode." | [sidecar/ai/tools/policy.py:18](../../sidecar/ai/tools/policy.py#L18) |
-| `CMP_TOOL_OUTSIDE_WORKSPACE` | `CMP-TOOL-0003` | Path resolves outside the workspace root | No | `runtime_error` | internal-only | [sidecar/ai/tools/workspace.py:74](../../sidecar/ai/tools/workspace.py#L74) |
+| `CMP_TOOL_OUTSIDE_WORKSPACE` | `CMP-TOOL-0003` | Path resolves outside the workspace root | No | `runtime_error` | internal-only | [sidecar/ai/tools/workspace.py:127](../../sidecar/ai/tools/workspace.py#L127) |
 | `CMP_TOOL_INVALID_PATH` | `CMP-TOOL-0004` | Path argument failed validation | No | `runtime_error` | internal-only | [sidecar/ai/tools/builtins/edit_file.py:44](../../sidecar/ai/tools/builtins/edit_file.py#L44) |
 | `CMP_TOOL_UNKNOWN` / `TOOL_ERROR_CODES.UNKNOWN` (Node) | `CMP-TOOL-0005` | Tool name not registered | No | `runtime_error` | "Unknown tool: {name}." | [services/tools/tool-executor.js:79](../../services/tools/tool-executor.js#L79) |
 | `CMP_TOOL_IO_FAILED` | `CMP-TOOL-0006` | Underlying file IO raised | Conditional | `runtime_error` | "File operation failed: {detail}." | [sidecar/runtime/file_locking.py:32](../../sidecar/runtime/file_locking.py#L32) |
@@ -247,6 +247,10 @@ Tool-execution failures: approval denials, workspace policy violations, IO error
 | `CMP_TOOL_PDF_ADDON_MISSING` | `CMP-TOOL-0047` | Optional PDF reading add-on is not installed or could not be loaded | No | `unavailable` | "PDF reading needs the optional PDF reading add-on, which is not installed. Tell the user they can install it in Settings › Tools › PDF reading add-on. Do not retry this PDF until they say it is installed." | [sidecar/ai/tools/builtins/filesystem_content.py](../../sidecar/ai/tools/builtins/filesystem_content.py) |
 | `CMP_TOOL_REVIEW_FINDINGS_INVALID` | `CMP-TOOL-0048` | `report_findings` got no list of findings with at least one usable title | No | `runtime_error` | internal-only | [sidecar/ai/tools/builtins/review_findings.py](../../sidecar/ai/tools/builtins/review_findings.py) |
 | `CMP_TOOL_COMPUTER_LOOK_FIRST` | `CMP-TOOL-0049` | A model message held more than one `computer` call that changes something; the first ran and the rest were settled before dispatch, because they were aimed at a screen the model had not seen (row 196) | Yes | `runtime_error` | "Tool 'computer' was not executed: look at the new picture before acting again. Send one changing step at a time." | [sidecar/ai/routing/tool_call_prefilter.py](../../sidecar/ai/routing/tool_call_prefilter.py) |
+| `CMP_TOOL_RESOURCE_ADMISSION` | `CMP-TOOL-0050` | A tool-resource admission fault inside the harness (malformed authority response, bridge unavailable, settlement conflict); the call never started and changed nothing. Busy-slot waits stay `CMP-RUNTIME-0001`; named refusals (`tool_resource_operation_capacity`, `project_authority_stale` and the like) and non-zero command exits stay `CMP-TOOL-0008` | No | `unavailable` | "This call did not start due to a harness resource-admission error. Check `jenny_status` or verify the active worktree binding before retrying." | [sidecar/runtime/tool_resource_admission.py](../../sidecar/runtime/tool_resource_admission.py) |
+| `CMP_TOOL_DATASET_UNAVAILABLE` | `CMP-TOOL-0051` | A dataset tool could not start: Jenny's Python runtime is not ready, or its DuckDB engine is missing (row 238) | No | `unavailable` | "Jenny's Python runtime is not ready" | [sidecar/ai/tools/builtins/dataset/launch.py](../../sidecar/ai/tools/builtins/dataset/launch.py) |
+| `CMP_TOOL_DATASET_REFUSED` | `CMP-TOOL-0052` | A dataset tool refused the request before anything ran: the SQL is not one `SELECT`, a source name or path is not allowed, the file type is unsupported, or the call names too many files | No | `bad_arguments` | "only a SELECT statement is allowed; this is COPY" | [sidecar/ai/tools/builtins/dataset/launch.py](../../sidecar/ai/tools/builtins/dataset/launch.py) |
+| `CMP_TOOL_DATASET_QUERY_FAILED` | `CMP-TOOL-0053` | A dataset query ran and failed: a SQL error (`bad_arguments`), or the time limit, the worker's memory cap or the saved-result size limit (`limit_exceeded`, set per call) | No | `bad_arguments` | "the query passed the 120s limit; filter or aggregate less data" | [sidecar/ai/tools/builtins/dataset/launch.py](../../sidecar/ai/tools/builtins/dataset/launch.py) |
 
 ## MEM — `CMP-MEM-NNNN` (16 active codes, 1 retired number)
 
@@ -348,7 +352,7 @@ Engine layer (model load/connection/generation). Python engine errors flow throu
 | `CMP_AI_UNSUPPORTED_MODAL` | `CMP-AI-0006` | Unsupported modality | No | `runtime_error` | "This model doesn't support {modality}." | [sidecar/ai/engines/ollama.py:700](../../sidecar/ai/engines/ollama.py#L700) |
 | (retired) | `CMP&#8209;AI&#8209;0007` | Retired; number reserved | - | - | - | Retired |
 
-## CHAT — `CMP-CHAT-NNNN` (2 Python + 1 Node = 3 codes, 0 dead)
+## CHAT — `CMP-CHAT-NNNN` (3 Python + 1 Node = 4 codes, 0 dead)
 
 Chat-stream parameter validation and serialization.
 
@@ -356,6 +360,7 @@ Chat-stream parameter validation and serialization.
 |---|---|---|---|---|---|---|
 | `CMP_CHAT_INVALID_PARAMS` | `CMP-CHAT-0001` | Chat request payload invalid | No | `runtime_error` | internal-only | [sidecar/runtime/chat.py:1577](../../sidecar/runtime/chat.py#L1577) |
 | `CMP_CHAT_STREAM_FAILED` | `CMP-CHAT-0002` | Chat stream failed mid-stream | Conditional | `runtime_error` | "Chat stream failed." | [sidecar/runtime/chat_serialization.py:117](../../sidecar/runtime/chat_serialization.py#L117) |
+| `CMP_CHAT_LIMITS_CHANGED` | `CMP-CHAT-0003` | A paused turn cannot resume because its limits changed since it paused (approval-plan tool budget drift, or the quota policy changed after an upgrade or a changed setting) | No (send the message again) | `runtime_error` | "Your limits changed while this turn was paused. Send your message again." | [sidecar/runtime/chat_resume.py](../../sidecar/runtime/chat_resume.py) |
 | `CHAT_PROTOCOL_ERROR_CODES.REASONING_AFTER_VISIBLE` (Node) | `CMP-CHAT-0013` | Reasoning emitted after visible text | No | `runtime_error` | "Transcript protocol error: reasoning after visible text." | [services/backend/chat-stream-managed-runtime.js:246](../../services/backend/chat-stream-managed-runtime.js#L246) |
 
 ## BG — `CMP-BG-NNNN` (1 code, 0 dead)
@@ -807,7 +812,7 @@ Prompt-cache instrumentation.
 
 | Constant | Wire code | Meaning | Retryable | Terminal class | User message | Example site |
 |---|---|---|---|---|---|---|
-| `CMP_CACHE_BREAK_DETECTED` | `CMP-CACHE-0001` | Prompt-cache break detected | No | `internal` | internal-only (telemetry) | [sidecar/ai/routing/generation_runtime.py:489](../../sidecar/ai/routing/generation_runtime.py#L489) |
+| `CMP_CACHE_BREAK_DETECTED` | `CMP-CACHE-0001` | Prompt-cache break detected | No | `internal` | internal-only (telemetry) | [sidecar/ai/routing/generation_diagnostics.py:222](../../sidecar/ai/routing/generation_diagnostics.py#L222) |
 
 ## TSRCH — `CMP-TSRCH-NNNN` (2 active codes, 1 retired number)
 
@@ -945,6 +950,7 @@ This test catches the drift classes that affect runtime contracts: undocumented 
 
 ## Change log
 
+- **2026-12-10** - Added `CMP-CHAT-0003` (`CMP_CHAT_LIMITS_CHANGED`): a resume refused because its tool budget or quota policy changed since the turn paused now says so instead of `CMP-CHAT-0002` or a bare Preempted (row 236 W1.4).
 - **2026-10-28** - Added `CMP-PRIMARY-0009` to `0011` for Activity's Undo of a Jenny-made settings batch (row 88).
 - **2026-10-25** - Added the `PRIMARY` domain (`CMP-PRIMARY-0001` to `0007`) for the primary Jenny chat controls bridge (row 76).
 - **2026-10-15** - Added the `PERFORMANCE` domain (`CMP-PERFORMANCE-0001` to `0004`) for the live inference metrics and GPU-pressure bridge (row 59 checkpoint 6).

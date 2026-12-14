@@ -1,0 +1,598 @@
+/* ------------------------------------- the Tools chip and model pill (row 172) */
+
+/* The local composer's own chip, panel and picker (chat-composer-shell-v2.css) in the #team bar: the chip follows the attach
+ * icon, the pill sits before Send, both open upward from their own anchor. Disabled, never hidden; the reason is in the popover. */
+.team-conv-ctl {
+  position: relative;
+  display: inline-flex;
+}
+
+.team-conv-ctl .inv-chip {
+  block-size: var(--composer-secondary-control-size, 26px);
+}
+
+.team-conv-ctl--tools {
+  margin-inline-start: var(--space-3);
+}
+
+.team-conv-ctl--model {
+  margin-inline-end: var(--space-4);
+}
+
+/* Row 223 Phase 7: the Board chip of a Project Chat (which board Jenny reads and proposes to); its list has the reference list's look. */
+.team-conv-ctl--board {
+  margin-inline-start: var(--space-2);
+}
+
+/* A Project Chat's file peek is a div: the hidden attribute must win over .team-peek's display. */
+.team-peek[hidden] {
+  display: none;
+}
+
+.team-board-chip {
+  max-inline-size: 22ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.team-conv-ctl .composer-chat-panel {
+  inset-inline-start: 0;
+}
+
+.team-conv-ctl .composer-model-popover {
+  inset-inline-end: 0;
+}
+
+.team-conv-ctl .inv-popover:focus {
+  outline: none;
+}
+
+.team-conv-ctl .inv-chip[aria-disabled="true"] { opacity: 0.55; cursor: default; }
+
+/* Row 240 F6: subdued idle chips (off Plan, Board none, off Tools) so active chips stand out cleanly. */
+.team-conv-ctl .inv-chip[data-chip-idle="true"] {
+  color: var(--text-muted);
+  border-color: var(--line);
+  background: transparent;
+}
+.team-conv-ctl .inv-chip[data-chip-idle="true"]:hover {
+  color: var(--text-secondary);
+  border-color: var(--line-strong);
+}
+
+.team-conv-ctl .composer-model-pill .inv-chip-label {
+  max-inline-size: 18ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A narrow bar (live run 2026-11-25: Send was pushed out of the box between 770 and 1000 px): the pill gives way,
+ * its name shortened with an ellipsis, so the icons, the tools chip and Send always stay inside. */
+.team-conv-ctl--model,
+.team-conv-ctl--model .composer-model-pill,
+.team-conv-ctl--model .composer-model-pill .inv-chip-label {
+  min-inline-size: 0;
+}
+
+.team-conv-ctl--model {
+  flex: 0 1 auto;
+}
+
+.team-conv-ctl--model .composer-model-pill {
+  max-inline-size: 100%;
+}
+
+.team-conv--channel .team-composer__bar [data-project-action="send"] {
+  flex: none;
+}
+
+/* A narrow bar (2.0 owner call, live run 2026-11-25: at about 800 px the pill showed only its dot): the Tools chip gives
+ * way first, to its icon (its aria-label and title stay; "N off" becomes the amber icon, as in the local composer), and
+ * the pill keeps a floor of about five characters, so the name never reads as nothing. Below about 360 px the controls
+ * would still outrun the box, so the bar wraps (Send stays inside). Measured on the box, which is the bar's own width. */
+.team-conv--channel .team-composer {
+  container: teambar / inline-size;
+}
+
+.team-conv-ctl--model .composer-model-pill .inv-chip-label {
+  min-inline-size: 5ch;
+}
+
+.team-conv-ctl--model,
+.team-conv-ctl--model .composer-model-pill {
+  min-inline-size: calc(5ch + 34px);
+}
+
+@container teambar (max-width: 380px) {
+  .team-conv-ctl--tools .composer-tools-chip {
+    inline-size: var(--composer-secondary-control-size, 26px);
+    padding: 0;
+    justify-content: center;
+  }
+
+  .team-conv-ctl--tools .composer-tools-chip :is(.inv-chip-label, .inv-chip-count) {
+    display: none;
+  }
+
+  .team-conv-ctl--tools .composer-tools-chip--off .inv-chip-icon {
+    color: var(--accent-amber);
+  }
+}
+
+@container teambar (max-width: 320px) {
+  .team-composer__bar {
+    flex-wrap: wrap;
+    row-gap: var(--space-2);
+  }
+}
+
+.team-conv-ctl .composer-tools-chip .inv-chip-count {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent-amber);
+  font-size: var(--font-size-caption);
+}
+
+.team-conv-ctl .composer-chat-panel-foot > :last-child {
+  margin-inline-start: auto;
+  color: var(--text-muted);
+}
+
+/* Who may change: a read-only line in the popover's head. */
+.team-conv-ro {
+  margin: 0;
+  padding-block: 0 var(--space-3);
+  padding-inline: var(--space-5);
+  font-size: var(--font-size-footnote);
+  color: var(--text-muted);
+}
+
+.composer-model-picker > .team-conv-ro {
+  padding-inline: 0;
+}
+
+/* The channel's quiet line when somebody changes Jenny's model or tools: plain text in the message column. */
+.team-conv-note {
+  padding-block: 2px;
+  padding-inline: 60px 18px;
+  font-size: var(--font-size-footnote);
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.team-conv-note b {
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+
+/* ------------------------------------- a project's files: the tree, a file, the workspace panel (row 175 round 2, D13) */
+
+/* The tree reuses the column's own row (.team-row.team-row--link: hover, current and focus rings exist); indent by depth. */
+.team-ftree {
+  display: flex;
+  flex-direction: column;
+}
+
+.team-ftree__row {
+  padding-inline-start: calc(var(--space-4) + var(--depth, 0) * var(--space-7));
+  font-size: var(--font-size-footnote);
+}
+
+.team-ftree__chev {
+  flex: none;
+  inline-size: 12px;
+  block-size: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  color: var(--text-muted);
+  transition: transform var(--motion-duration-fast, 120ms);
+}
+
+.team-ftree__row[aria-expanded="false"] .team-ftree__chev {
+  transform: rotate(-90deg);
+}
+
+[dir="rtl"] .team-ftree__row[aria-expanded="false"] .team-ftree__chev {
+  transform: rotate(90deg);
+}
+
+.team-ftree__gap {
+  flex: none;
+  inline-size: 12px;
+}
+
+.team-ftree__row[data-ftree-kind="dir"] .team-row__name {
+  color: var(--text-primary);
+}
+
+.team-ftree__row .team-row__meta {
+  font-variant-numeric: tabular-nums;
+}
+
+/* "Showing the first 500 of 1,284 entries" and its button: one quiet line under the tree. */
+.team-ftree__foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3) var(--space-5);
+  margin-block-start: var(--space-5);
+  padding-inline: var(--space-4);
+  font-size: var(--font-size-footnote);
+  color: var(--text-muted);
+}
+
+.team-ftree__foot p {
+  margin: 0;
+}
+
+/* A state in the tree's place (loading, empty, unavailable, failed). */
+.team-ftree__state {
+  margin-block-start: var(--space-5);
+  padding-inline: var(--space-4);
+  font-size: var(--font-size-body);
+  line-height: 1.5;
+  color: var(--text-muted);
+  max-inline-size: 520px;
+}
+
+.team-ftree__state b {
+  display: block;
+  margin-block-end: var(--space-1);
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.team-ftree__state .btn {
+  margin-block-start: var(--space-3);
+}
+
+/* The tree in the side column: the preview body's padding, narrower. */
+.team-preview__body--tree {
+  padding-block: var(--space-4) var(--space-8);
+  padding-inline: var(--space-5);
+}
+
+/* A picture: fitted to the width, never wider than its own pixels. */
+.team-fimg {
+  margin: 0;
+}
+
+.team-fimg__img {
+  display: block;
+  max-inline-size: 100%;
+  block-size: auto;
+  margin-inline: auto;
+  border-radius: var(--radius-sm);
+}
+
+/* The workspace panel: the inventory drawer, wider, with the tree and the file side by side. */
+#teamFilesPanel.inv-drawer-host {
+  grid-template-columns: minmax(0, 1fr) minmax(320px, min(1180px, 88vw));
+}
+
+#teamFilesPanel .inv-drawer-panel {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+#teamFilesPanel .inv-drawer-body {
+  flex: 1;
+  min-block-size: 0;
+  padding: 0;
+}
+
+.team-fpanel {
+  display: grid;
+  grid-template-columns: minmax(220px, 32%) minmax(0, 1fr);
+  block-size: 100%;
+  min-block-size: 0;
+}
+
+.team-fpanel__tree {
+  min-block-size: 0;
+  overflow: auto;
+  padding-block: var(--space-4) var(--space-8);
+  padding-inline: var(--space-4);
+  border-inline-end: 1px solid var(--line);
+}
+
+.team-fpanel__view {
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 0;
+  min-block-size: 0;
+}
+
+.team-fpanel .team-preview__head {
+  padding-inline-start: var(--space-6);
+}
+
+.team-fpanel .team-preview__body {
+  padding-inline: var(--space-7);
+}
+
+@media (max-width: 720px) {
+  #teamFilesPanel.inv-drawer-host {
+    grid-template-columns: 0 minmax(0, 1fr);
+  }
+
+  .team-fpanel {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 40%) minmax(0, 1fr);
+  }
+
+  .team-fpanel__tree {
+    border-inline-end: 0;
+    border-block-end: 1px solid var(--line);
+  }
+}
+
+/* Row 175 item 16: the dictation line (the local composer's own) above the project box's field. */
+.team-composer__field > .composer-dictation-line {
+  padding: var(--space-2) var(--space-3) 0;
+}
+
+/* Row 175 item 8: Find in a project conversation (renderer-team-project-find.js). The bar is the local chat's own
+ * .chat-search-bar* (styles/chat-search-v2.css, with its ::highlight paint); only its place in the head and the one quiet
+ * line under the head are new. The popover host is inside the stage, under the head, so the field is never covered. */
+.team-head > .chat-find {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  max-inline-size: 34rem;
+  margin-inline-end: auto;
+  container-type: inline-size;
+}
+
+.team-head[data-find-open] > :is(.team-head__name, .team-head__sub, .team-head__project-link, .team-head__rename, .team-head__title, .team-head__actions) {
+  display: none;
+}
+
+.team-find-note {
+  margin: 0;
+  padding-block: var(--space-3);
+  padding-inline: 60px 18px;
+  font-size: var(--font-size-footnote);
+  color: var(--text-muted);
+}
+
+.team-find-note button {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  color: var(--text-link);
+  cursor: pointer;
+}
+
+.team-find-note button:hover {
+  text-decoration: underline;
+}
+
+.team-find-note button:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-outline);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
+@container teamview (max-width: 720px) {
+  .team-find-note,
+  .team-conv-note {
+    padding-inline: 54px 12px;
+  }
+}
+
+/* Row 175 item 1, D13 and item 13: path chips, the head's Files button and the @file picker (renderer-team-project-paths.js).
+ * The chips are the local chat's own .tool-path-chip, .chat-inline-path and .chat-path-more (styles/chat-tool-block-v2.css,
+ * styles/chat-machinery.css); the path menu is the inventory context menu; the picker is the channel composer's .team-menu. */
+.team-head__actions + .team-head__actions {
+  margin-inline-start: 0;
+}
+
+.team-menu--files {
+  max-inline-size: min(420px, 100%);
+}
+
+.team-menu--files .team-row__name {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.team-menu--files .team-row__note {
+  max-inline-size: 55%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.team-menu__note {
+  padding-block: 4px;
+  padding-inline: 8px;
+  font-size: var(--font-size-footnote);
+  color: var(--text-muted);
+}
+
+/* Row 175 item 7, D14: plan mode in a project conversation (renderer-team-project-plan.js). The Plan chip is the Tools chip's sibling and,
+ * on, takes the local composer's Plan colour; the plan is the local .plan-document and its receipt (styles/chat-plan-document.css) at the
+ * row's text measure, read-only (no title or step editing in Team). */
+.team-conv-ctl--plan {
+  margin-inline-start: var(--space-2);
+}
+
+.team-conv-ctl .composer-plan-chip.inv-chip--on {
+  color: var(--accent-amber);
+  border-color: color-mix(in srgb, var(--accent-amber) 60%, var(--border-strong));
+  background: color-mix(in srgb, var(--accent-amber) 16%, transparent);
+}
+
+.team-conv-ctl .composer-plan-chip.inv-chip--on:hover:not(.inv-chip--disabled) {
+  background: color-mix(in srgb, var(--accent-amber) 24%, transparent);
+}
+
+/* Row 240 F6: right-align shortcut hint next to actions and wrap gracefully on narrower bars. */
+.team-conv--channel .team-conv__box .team-composer__bar {
+  flex-wrap: nowrap;
+  gap: 4px;
+  padding-block: 4px 8px;
+  padding-inline: 8px;
+}
+.team-conv--channel .team-conv__box .team-composer__bar .team-composer__hint {
+  flex: 1 1 0;
+  min-inline-size: 0;
+  text-align: end;
+  padding-inline-end: 6px;
+}
+@container teambar (max-width: 720px) {
+  .team-conv--channel .team-conv__box .team-composer__bar { flex-wrap: wrap; row-gap: var(--space-2); }
+}
+
+.team-msg__body .plan-document {
+  margin-block: var(--space-4) 0;
+  padding-block: var(--space-3) 0;
+  gap: var(--space-6);
+  max-inline-size: 72ch;
+}
+
+.team-msg__body .plan-document :is(.plan-document__title, .plan-document__step-text) {
+  cursor: default;
+}
+
+.team-msg__body .plan-document :is(.plan-document__step-lead, .plan-document__step-flow, .plan-document__step-plain) {
+  padding-inline-end: 0;
+}
+
+.team-msg__body .plan-document .tool-approval-who,
+.team-plan-act .tool-approval-who {
+  margin: 0;
+}
+
+.team-msg__body .plan-document-receipt,
+.team-turn-pop .plan-document-receipt {
+  max-inline-size: 72ch;
+}
+
+.team-plan-act {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin-block-start: var(--space-3);
+}
+
+.team-turn-pop .plan-document-receipt {
+  margin-block-start: var(--space-6);
+}
+
+/* Row 175 items 5, 6, 11, F13, F18 (renderer-team-project-actions.js): the row's redo confirm and editor at the text measure, the
+ * toast over the stage (it ends above the box), Ask a teammate under an approval card, and host receipts under their turn (inside
+ * the row, so without the log's gutter). */
+.team-conv-act {
+  margin-block: var(--space-2) 0;
+  max-inline-size: 72ch;
+}
+
+.inv-context-menu.team-approval-more-menu {
+  min-inline-size: 260px;
+  max-inline-size: min(360px, calc(100vw - 24px));
+}
+
+.team-conv__stage > .team-copied {
+  inset-block-end: var(--space-6);
+}
+
+.team-conv-ask {
+  margin: var(--space-2) 0 0;
+}
+
+/* Row 223 Phase 5 (renderer-team-approval-review.js): inside the approval card, Deny… gives its actions way to a note box with three buttons;
+ * the ask form (a note and the tag) takes the ask line's place; Allowed, waiting for a GPU is one line and Resume now. No new container. */
+.team-approval-guidance {
+  display: grid;
+  gap: var(--space-3);
+  margin-block-start: var(--space-3);
+}
+
+.team-approval-guidance textarea {
+  min-block-size: 4.5em;
+  resize: vertical;
+  font-family: inherit;
+}
+
+.team-approval-guidance .tool-approval-actions {
+  margin-block-start: 0;
+}
+
+.team-approval-ask {
+  display: grid;
+  gap: var(--space-3);
+  margin-block-start: var(--space-3);
+}
+
+.team-approval-ask__lead {
+  margin: 0;
+  font-size: var(--font-size-footnote);
+  color: var(--text-secondary);
+}
+
+.team-approval-ask .team-page__acts {
+  margin-block-start: 0;
+}
+
+.team-approval-gpu {
+  display: grid;
+  gap: var(--space-2);
+  margin-block-start: var(--space-2);
+}
+
+.team-approval-gpu p {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  font-size: var(--font-size-footnote);
+  color: var(--text-secondary);
+}
+
+.team-approval-gpu .tool-approval-actions {
+  margin-block-start: 0;
+}
+
+.team-conv--channel .team-msg .team-conv__receipts--turn {
+  padding-inline: 0;
+}
+
+/* H23.5: where nothing hovers (touch), the controls that wait for a hover are always there. The conversation's rename pencil and the
+ * conversation row's menu button show at rest; the menu takes the place of the row's trailing facts, as it does on hover. */
+@media (hover: none) {
+  .team-head__rename {
+    opacity: 1;
+  }
+
+  .team-row__menu {
+    opacity: 1;
+  }
+
+  .team-row--conv .team-row__trail {
+    visibility: hidden;
+  }
+}
+
+/* A list fold inside a section (Decisions' Archived): the Settings fold, at the page's text size. */
+.team-page .settings-fold {
+  margin-top: var(--space-10);
+}
+
+.team-page .settings-fold > summary {
+  font-size: var(--font-size-body);
+  color: var(--text-primary);
+}
+
+.team-page .team-set-summary {
+  margin-top: var(--space-6);
+}

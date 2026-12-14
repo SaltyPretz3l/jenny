@@ -102,6 +102,8 @@ test('read, find, press, navigate, screenshot and wait each fire their cue', asy
   assert.deepEqual(kinds.find((args) => args.kind === 'findMatches').refs, ['r3', 'r4']);
   assert.equal(kinds.find((args) => args.kind === 'keycap').key, 'Escape');
   assert.equal(kinds.find((args) => args.kind === 'opening').label, 'Opening shop.example…', 'the host only, never the path or query');
+  const opened = kinds.findIndex((args) => args.kind === 'opening');
+  assert.ok(kinds.findIndex((args) => args.kind === 'openingEnd') > opened, 'row 227: the Opening pill is cleared once the load settles');
   // The viewfinder comes after the mask is off, so it is never in the picture.
   const order = h.order();
   const unmask = order.lastIndexOf('secretMask');

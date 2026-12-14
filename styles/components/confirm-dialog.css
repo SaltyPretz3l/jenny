@@ -1,0 +1,25 @@
+/* styles/components/confirm-dialog.css - the confirm dialog's body (renderer/features/renderer-ide-confirm-dialog.js).
+ * Chat, Settings, the window-exit prompt and the IDE all open it, so it loads at boot; moved verbatim from
+ * styles/ide-view.css (row 236 W1.6), at that sheet's place in the cascade (renderer/shared/stylesheet-manifest.js). */
+
+/* ── Dirty-tab close confirm (rendered in the inventory help-overlay body) ── */
+.ide-confirm-message {
+  margin: 0 0 10px;
+  font-size: var(--font-size-body);
+}
+
+.ide-confirm-list {
+  margin: 0 0 12px;
+  padding-inline-start: 18px;
+  max-height: 160px;
+  overflow: auto;
+  font-size: var(--font-size-footnote);
+  color: var(--text-secondary, var(--ink-2, #8a8a8a));
+}
+
+.ide-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 6px;
+}

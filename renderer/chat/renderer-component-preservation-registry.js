@@ -130,6 +130,7 @@
               id: String(question.getAttribute('data-user-question-id') || ''),
               checked: queryAllSafe(question, '[data-user-question-option]:checked').map((input) => String(input.value || '')),
               otherChecked: otherToggle?.checked === true,
+              otherOpen: question.querySelector?.('.user-questions-other-option')?.getAttribute('data-open') === 'true',
               otherText: otherInput ? String(otherInput.value || '') : null,
               freeText: freeText ? String(freeText.value || '') : null,
             };
@@ -146,13 +147,15 @@
             const otherInput = question.querySelector?.('[data-user-question-other-input]');
             const freeText = question.querySelector?.('[data-user-question-free-text]');
             if (otherToggle) otherToggle.checked = saved.otherChecked === true;
+            // An Other field being typed in stays open across the morph.
+            question.querySelector?.('.user-questions-other-option')?.setAttribute('data-open', saved.otherOpen === true ? 'true' : 'false');
             if (otherInput && typeof saved.otherText === 'string') otherInput.value = saved.otherText;
             if (freeText && typeof saved.freeText === 'string') freeText.value = saved.freeText;
           }
           // Restored answers re-count and re-enable Submit (row 157: the card renders it disabled).
           const questionsBlock = globalThis.rendererUserQuestionsBlock
             || (typeof require === 'function' ? require('./renderer-user-questions-block') : null);
-          questionsBlock?.syncUserQuestionsState?.(node);
+          questionsBlock?.syncUserQuestionsState?.(node, { announce: false });
         },
       },
       {

@@ -11,7 +11,7 @@ const {
   normalizeScheduledTasks,
 } = require('./scheduler-task-registry');
 const {
-  buildAutomationRunId,
+  buildAutomationRunId, disarmModelSettleRetick,
   dispatchAutomationTask,
   hasActiveAutomationRun,
   reconcileAutomationRuns,
@@ -169,7 +169,7 @@ class SchedulerService extends EventEmitter {
       this.clearIntervalImpl(this._pollTimer);
       this._pollTimer = null;
     }
-    this._tickQueued = false;
+    this._tickQueued = false; disarmModelSettleRetick(this);
     this._setLifecycle('idle', { relevant: false, qualifyingTaskCount: 0, reason });
   }
 

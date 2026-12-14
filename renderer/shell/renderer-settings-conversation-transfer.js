@@ -5,7 +5,7 @@
   'use strict';
 
   const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
-    || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+    || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback
     || ((key, fallback, params) => String(fallback).replace(/\{(\w+)\}/g, (match, name) => params?.[name] ?? match));

@@ -44,6 +44,7 @@
         showToastMessage: (...a) => callbacks?.showToastMessage?.(...a),
         showSessionActionError: (...a) => callbacks?.showSessionActionError?.(...a),
         openSettingsSection: (...a) => callbacks?.openSettingsSection?.(...a),
+        refreshComposerToolToggles: (...a) => callbacks?.refreshComposerToolToggles?.(...a),
         setActiveView: (...a) => callbacks?.setActiveView?.(...a),
         constants: { TOAST_SOURCE: constants?.TOAST_SOURCE },
         overlayManager: appControllers?.overlayManager || null,
@@ -64,6 +65,17 @@
         for (const controller of controllers) {
           try {
             controller.syncFeatureState?.();
+          } catch (_error) {
+            /* fail-soft */
+          }
+        }
+      },
+      // Re-sync scope-sensitive Settings sections (e.g., Knowledge folders)
+      // when Settings opens or the active chat/project changes.
+      syncScope() {
+        for (const controller of controllers) {
+          try {
+            controller.syncScope?.();
           } catch (_error) {
             /* fail-soft */
           }

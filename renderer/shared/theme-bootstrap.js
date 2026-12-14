@@ -13,11 +13,8 @@
   }
   try {
     var appearanceUtils = globalScope && globalScope.appearanceUtils;
-    if (!appearanceUtils || typeof appearanceUtils.applyAppearanceToDocument !== 'function') {
-      return;
-    }
     var doc = globalScope.document;
-    if (!doc || !doc.documentElement) {
+    if (!appearanceUtils || typeof appearanceUtils.applyAppearanceToDocument !== 'function' || !doc || !doc.documentElement) {
       return;
     }
     var storage = null;
@@ -57,7 +54,9 @@
       projected = null;
     }
     var preferences = projected || appearanceUtils.loadAppearancePreferences(storage);
-    appearanceUtils.applyAppearanceToDocument(doc, preferences);
+    var applied = appearanceUtils.applyAppearanceToDocument(doc, preferences) || preferences;
+    // Only the active palette's sheet loads at boot; it lands at its slot after the curtain (row 236 W1.1).
+    if (globalScope.stylesheetLoaderUtils) globalScope.stylesheetLoaderUtils.ensurePaletteStylesheet(applied && applied.paletteId);
   } catch (error) {
     // Theme bootstrap should never block the shell from rendering.
   }

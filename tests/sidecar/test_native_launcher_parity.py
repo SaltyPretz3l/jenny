@@ -25,6 +25,7 @@ from sidecar._owned_process_bootstrap import BOOTSTRAP_FLAG, encode_windows_boot
 ROOT = Path(__file__).resolve().parents[2]
 _LAUNCHER_CANDIDATES = (
     ROOT / "build" / "sidecar" / "jenny-launch.exe",
+    ROOT / "native" / "target" / "release" / "jenny-launch.exe",
     ROOT / "native" / "jenny-launch" / "target" / "release" / "jenny-launch.exe",
 )
 _LAUNCHER = next((path for path in _LAUNCHER_CANDIDATES if path.is_file()), None)

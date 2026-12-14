@@ -12,6 +12,7 @@ const { isPlainObject } = require('./value-utils');
 
 const SCHEMA_VERSION = 1;
 const SESSION_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/u;
+const WORKTREE_ID_PATTERN = /^(?:main|primary|wt_[A-Za-z0-9_-]{1,64}|git_[a-f0-9]{8,64})$/u;
 const MAX_CHANGE_PATH_CHARS = 1024;
 const REASON_PATTERN = /^[a-z][a-z0-9_]{0,63}$/u;
 const CHANGE_SCOPES = Object.freeze(['working_tree', 'branch']);
@@ -52,6 +53,21 @@ const REASON_CLASSES = Object.freeze({
   file_missing: [CHATWS_ERROR_CODES.NOT_FOUND, false],
   file_refused: [CHATWS_ERROR_CODES.PATH_REFUSED, false],
   text_too_large: [CHATWS_ERROR_CODES.INVALID_REQUEST, false],
+  // Row 237 Slice 3: per-chat worktree listing and idle-session switching.
+  session_busy: [CHATWS_ERROR_CODES.UNAVAILABLE, true],
+  hosted_unsupported: [CHATWS_ERROR_CODES.UNAVAILABLE, false],
+  sandbox_unsupported: [CHATWS_ERROR_CODES.UNAVAILABLE, false],
+  no_workspace: [CHATWS_ERROR_CODES.UNAVAILABLE, false],
+  not_a_git_repository: [CHATWS_ERROR_CODES.UNAVAILABLE, false],
+  worktree_not_found: [CHATWS_ERROR_CODES.NOT_FOUND, false],
+  worktree_missing: [CHATWS_ERROR_CODES.NOT_FOUND, false],
+  worktree_stale: [CHATWS_ERROR_CODES.NOT_FOUND, false],
+  session_worktree_missing: [CHATWS_ERROR_CODES.NOT_FOUND, false],
+  worktree_invalid_link: [CHATWS_ERROR_CODES.PATH_REFUSED, false],
+  path_policy_rejected: [CHATWS_ERROR_CODES.PATH_REFUSED, false],
+  worktree_bare: [CHATWS_ERROR_CODES.INVALID_REQUEST, false],
+  ambiguous_worktree: [CHATWS_ERROR_CODES.INVALID_REQUEST, false],
+  git_list_failed: [CHATWS_ERROR_CODES.UNAVAILABLE, true],
 });
 
 function stableReason(reason) {
@@ -106,6 +122,15 @@ function validateSessionRequest(raw) {
     return { ok: false, reason: 'invalid_request' };
   }
   return { ok: true, value: { session_id: raw.session_id } };
+}
+
+function validateSelectWorktreeRequest(raw) {
+  if (!isPlainObject(raw) || !hasExactKeys(raw, ['schema_version', 'session_id', 'worktree_id'])
+    || raw.schema_version !== SCHEMA_VERSION || !validSessionId(raw.session_id)
+    || typeof raw.worktree_id !== 'string' || !WORKTREE_ID_PATTERN.test(raw.worktree_id)) {
+    return { ok: false, reason: 'invalid_request' };
+  }
+  return { ok: true, value: { session_id: raw.session_id, worktree_id: raw.worktree_id } };
 }
 
 function validScope(raw) {
@@ -204,6 +229,7 @@ module.exports = {
   MAX_RANGE_LINES,
   SCHEMA_VERSION,
   SECTION_STATES,
+  WORKTREE_ID_PATTERN,
   countOrNull,
   fail,
   hasExactKeys,
@@ -214,6 +240,7 @@ module.exports = {
   validateChangeDiffRequest,
   validateFileRangeRequest,
   validateListChangesRequest,
+  validateSelectWorktreeRequest,
   validateSessionRequest,
   validateSetViewRequest,
   validSessionId,

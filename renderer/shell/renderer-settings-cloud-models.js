@@ -18,7 +18,7 @@
   'use strict';
 
   const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
-    || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+    || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback
     || ((key, fallback, params) => (params ? String(fallback).replace(/\{(\w+)\}/g, (m, name) => (Object.prototype.hasOwnProperty.call(params, name) ? String(params[name]) : m)) : fallback));
 
@@ -513,11 +513,8 @@
       render();
     }
 
-    function bindSwitch(registerListener, host) {
-      const binding = fieldBinding();
-      if (typeof binding?.bindSettingFields !== 'function') return;
-      const registry = binding.createSettingsAdapterRegistry();
-      registry.register({
+    function switchAdapter() {
+      return {
         id: 'cloudModels',
         mode: 'patch',
         optimistic: false,
@@ -531,7 +528,14 @@
         },
         ack: (echo) => ({ chatgptEnabled: echo?.chatgptEnabled !== false }),
         apply: () => render(),
-      });
+      };
+    }
+
+    function bindSwitch(registerListener, host) {
+      const binding = fieldBinding();
+      if (typeof binding?.bindSettingFields !== 'function') return;
+      const registry = binding.createSettingsAdapterRegistry();
+      registry.register(switchAdapter());
       binding.bindSettingFields({ container: host, ids: ['chatgptModelsEnabledToggle'], registry, registerListener, inventory });
     }
 
@@ -562,6 +566,7 @@
         const maybe = getBridge()?.onChanged?.(onChanged);
         if (typeof maybe === 'function') unsubscribe = maybe;
       } catch (_error) { /* the section still refreshes on bind */ }
+      fieldBinding()?.createSettingsAdapterRegistry?.().register(switchAdapter()); // readable before the drawer opens (row 202)
       render();
       void refresh();
     }

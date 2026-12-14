@@ -8,7 +8,7 @@ before the multiplexer exists). That route used to run the turn with
 ``approval_if_needed``: the mandatory Python gate, always-ask destructive
 tools, policy ASK, destructive shell, strict auto-run and paranoid mode.
 
-These drive the real dispatcher and the real ``ChatRouter`` tool loop with a
+These drive the real dispatcher and the real ``AgentKernel`` tool loop with a
 scripted engine; only the engine and the MCP client are doubles.
 """
 
@@ -25,7 +25,7 @@ import pytest
 from sidecar.ai.config import RuntimeConfig
 from sidecar.ai.context.builder import ContextBuilder
 from sidecar.ai.mcp.models import MCPToolDescriptor
-from sidecar.ai.routing.router import ChatRouter
+from sidecar.ai.routing.router import AgentKernel
 from sidecar.ai.tools.models import GenerationResult, ToolCallRequest
 from sidecar.protocol import API_VERSION, CHAT_SEND_METHOD
 from sidecar.runtime import request_dispatch
@@ -108,7 +108,7 @@ def _descriptor(
     )
 
 
-def _brain(router: ChatRouter, mcp_client: _RecordingMCPClient) -> Any:
+def _brain(router: AgentKernel, mcp_client: _RecordingMCPClient) -> Any:
     stack = SimpleNamespace(
         raw_config={}, secrets={}, config=router._config, router=router,
         engine=router._engine, context_builder=router._context_builder,
@@ -147,7 +147,7 @@ def _router(config: RuntimeConfig, call: ToolCallRequest, descriptor: MCPToolDes
         _Plan(GenerationResult(content="", finish_reason="tool_calls", tool_calls=(call,))),
     ])
     mcp_client = _RecordingMCPClient(descriptor)
-    router = ChatRouter(
+    router = AgentKernel(
         config=config, engine=engine, mcp_client=mcp_client,
         context_builder=ContextBuilder(None),
     )

@@ -9,90 +9,33 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { JSDOM } = require('jsdom');
+const { loadCascade, parseCss } = require('./helpers/css-cascade');
 
 const rootDir = path.join(__dirname, '..');
 const read = (relativePath) => fs.readFileSync(path.join(rootDir, relativePath), 'utf8');
 
 const DOT_SHEET = 'styles/chat-sprite-dot.css';
-const dotCss = read(DOT_SHEET);
 
-// --- minimal CSS tree: rules, @media/@supports containers, @keyframes ---------
-function stripComments(text) {
-  return text.replace(/\/\*[\s\S]*?\*\//g, '');
-}
-
-function normalizeValue(value) {
-  return value.replace(/\s+/g, ' ').replace(/\s*,\s*/g, ',').replace(/\(\s+/g, '(').replace(/\s+\)/g, ')').trim();
-}
-
-function parseDecls(body) {
-  const decls = new Map();
-  for (const part of body.split(';')) {
-    const index = part.indexOf(':');
-    if (index === -1) continue;
-    const prop = part.slice(0, index).trim();
-    if (prop) decls.set(prop, normalizeValue(part.slice(index + 1)));
-  }
-  return decls;
-}
-
-function parseBlocks(text) {
-  const nodes = [];
-  let depth = 0;
-  let start = 0;
-  let preludeStart = 0;
-  for (let i = 0; i < text.length; i += 1) {
-    const ch = text[i];
-    if (ch === '{') {
-      if (depth === 0) {
-        start = i + 1;
-      }
-      depth += 1;
-    } else if (ch === '}') {
-      depth -= 1;
-      if (depth === 0) {
-        const prelude = text.slice(preludeStart, start - 1).trim();
-        const body = text.slice(start, i);
-        nodes.push({ prelude, body });
-        preludeStart = i + 1;
-      }
-    }
-  }
-  return nodes;
-}
-
-function collect(text, context, out) {
-  for (const { prelude, body } of parseBlocks(text)) {
-    if (/^@keyframes\s/.test(prelude)) {
-      const frames = new Map();
-      for (const frame of parseBlocks(body)) {
-        for (const stop of frame.prelude.split(',')) {
-          const key = stop.trim().replace('from', '0%').replace('to', '100%');
-          frames.set(key, { ...(frames.get(key) || {}), ...Object.fromEntries(parseDecls(frame.body)) });
-        }
-      }
-      out.keyframes.set(prelude.replace(/^@keyframes\s+/, '').trim(), frames);
-    } else if (prelude.startsWith('@')) {
-      collect(body, `${context} ${prelude}`.trim(), out);
-    } else {
-      const selectors = prelude.split(',').map((s) => normalizeValue(s));
-      out.rules.push({ context, selectors, decls: parseDecls(body), prelude });
-    }
-  }
-}
-
-function parseSheet(text) {
-  const out = { rules: [], keyframes: new Map() };
-  collect(stripComments(text), '', out);
-  return out;
-}
-
-const dot = parseSheet(dotCss);
-const REDUCED = '@media (prefers-reduced-motion: reduce)';
-const isReduced = (rule) => rule.context.includes(REDUCED);
-const baseRules = dot.rules.filter((rule) => !isReduced(rule));
-const reducedRules = dot.rules.filter(isReduced);
-
+// The sheets as the parsed cascade (tests/helpers/css-cascade.js), in the shape the assertions below read:
+// `decls` maps a property to its value with `, ` closed up to `,` and `!important` kept on the value.
+const cascades = new Map();
+const cascadeOf = (sheet) => {
+  if (!cascades.has(sheet)) cascades.set(sheet, loadCascade({ sheets: [sheet] }));
+  return cascades.get(sheet);
+};
+const compact = (value) => value.replace(/, /g, ',');
+const sheetRules = (sheet) => cascadeOf(sheet).rules.filter((rule) => rule.sheet === sheet).map((rule) => ({
+  context: rule.at.join(' '),
+  selectors: rule.selectors,
+  decls: new Map(rule.declarations.map(([prop, value, important]) => [prop, compact(value) + (important ? ' !important' : '')])),
+  prelude: rule.selector,
+}));
+// Every selector, property and value the sheet writes, with its keyframe and font-face blocks, as text.
+const sheetText = (sheet) => [
+  ...cascadeOf(sheet).rules.filter((rule) => rule.sheet === sheet).flatMap((rule) => [rule.selector, ...rule.declarations.map(([prop, value]) => `${prop}: ${value}`)]),
+  ...['@keyframes', '@font-face', '@property'].flatMap((name) => cascadeOf(sheet).atBlocks(name)).filter((block) => block.sheet === sheet).map((block) => `${block.prelude} ${block.body}`),
+].join('\n');
+// A rule list's declarations of one selector, merged in cascade order.
 function declsFor(rules, selector) {
   const merged = new Map();
   for (const rule of rules) {
@@ -102,15 +45,35 @@ function declsFor(rules, selector) {
   }
   return merged;
 }
+// Whether one rule of the sheet declares every property with the value.
+const ruleDeclares = (rules, expected) => rules.some((rule) => Object.entries(expected).every(([prop, value]) => rule.decls.get(prop) === value));
+
+const dot = {
+  rules: sheetRules(DOT_SHEET),
+  keyframes: new Map(cascadeOf(DOT_SHEET).atBlocks('@keyframes').filter((block) => block.sheet === DOT_SHEET).map((block) => {
+    const frames = new Map();
+    for (const frame of parseCss(block.body).rules) {
+      for (const stop of frame.selectors) {
+        const key = stop.replace('from', '0%').replace('to', '100%');
+        frames.set(key, { ...(frames.get(key) || {}), ...Object.fromEntries(frame.declarations.map(([prop, value]) => [prop, compact(value)])) });
+      }
+    }
+    return [block.prelude.replace(/^@keyframes\s+/, ''), frames];
+  })),
+};
+const REDUCED = '@media (prefers-reduced-motion: reduce)';
+const isReduced = (rule) => rule.context.includes(REDUCED);
+const baseRules = dot.rules.filter((rule) => !isReduced(rule));
+const reducedRules = dot.rules.filter(isReduced);
 
 const D = '.chat-sprite-dot';
 const state = (name) => `${D}[data-activity="${name}"]`;
 
 // --- 1. wiring ----------------------------------------------------------------
 test('styles.css imports the dot sheet and the retired v2 sheet is gone', () => {
-  const imports = read('styles.css');
-  assert.ok(imports.includes('./styles/chat-sprite-dot.css'), 'styles.css imports chat-sprite-dot.css');
-  assert.equal(imports.includes('chat-sprite-v2.css'), false, 'v2 folded into chat-thread.css');
+  const { sheets } = loadCascade();
+  assert.ok(sheets.includes(DOT_SHEET), 'the cascade loads chat-sprite-dot.css');
+  assert.equal(sheets.some((href) => href.includes('chat-sprite-v2.css')), false, 'v2 folded into chat-thread.css');
   assert.equal(fs.existsSync(path.join(rootDir, 'styles', 'chat-sprite-v2.css')), false);
   assert.ok(fs.existsSync(path.join(rootDir, 'styles', 'chat-sprite-dot.css')));
 });
@@ -135,7 +98,7 @@ test('no sprite holo, streaming promotion, state tint or promotion hint remains'
   ];
   for (const sheet of spriteSheets) {
     if (!fs.existsSync(path.join(rootDir, sheet))) continue;
-    const css = stripComments(read(sheet));
+    const css = sheetText(sheet);
     assert.equal(/data-sprite-holo/.test(css), false, `${sheet} data-sprite-holo`);
     assert.equal(/chat-sprite-holo/.test(css), false, `${sheet} .chat-sprite-holo`);
     assert.equal(/chat-assistant-sprite\.is-streaming/.test(css), false, `${sheet} .is-streaming`);
@@ -143,21 +106,21 @@ test('no sprite holo, streaming promotion, state tint or promotion hint remains'
     assert.equal(/chat-assistant-sprite::(?:before|after)/.test(css), false, `${sheet} holo rings`);
     assert.equal(/--sprite-holo-/.test(css), false, `${sheet} --sprite-holo-* tokens`);
     assert.equal(/sprite-holo-cycle/.test(css), false, `${sheet} holo keyframes`);
-    for (const rule of parseSheet(css).rules) {
+    for (const rule of sheetRules(sheet)) {
       if (rule.selectors.some((selector) => /sprite/.test(selector))) {
         assert.equal(rule.decls.has('will-change'), false, `${sheet} ${rule.prelude} will-change`);
       }
     }
   }
+  const everySheet = fs.readdirSync(path.join(rootDir, 'styles')).filter((f) => f.endsWith('.css')).map((f) => `styles/${f}`);
   assert.equal(/data-sprite-holo|\.chat-sprite-holo/.test(
-    fs.readdirSync(path.join(rootDir, 'styles')).filter((f) => f.endsWith('.css'))
-      .map((f) => stripComments(read(`styles/${f}`))).join('\n')
+    everySheet.map((sheet) => sheetText(sheet)).join('\n')
   ), false, 'no stylesheet selects the sprite holo');
-  assert.equal(/will-change/.test(stripComments(dotCss)), false, 'no compositor promotion in the dot sheet');
+  assert.equal(/will-change/.test(sheetText(DOT_SHEET)), false, 'no compositor promotion in the dot sheet');
 });
 
 test('the sprite layer and its glyph keep their contracts without the disc', () => {
-  const thread = parseSheet(read('styles/chat-thread.css'));
+  const thread = { rules: sheetRules('styles/chat-thread.css') };
   const sprite = declsFor(thread.rules, '.chat-assistant-sprite');
   assert.equal(sprite.get('width'), 'var(--chat-sprite-size)');
   assert.equal(sprite.get('height'), 'var(--chat-sprite-size)');
@@ -222,23 +185,27 @@ function contrast(fg, bgHex) {
 
 const SPRITE_TONES = ['active', 'warn', 'error', 'ok', 'muted'];
 
+const paletteSheet = (name) => `styles/palette-${name}.css`;
+const paletteNames = () => fs.readdirSync(path.join(rootDir, 'styles'))
+  .filter((name) => /^palette-.+\.css$/.test(name))
+  .map((name) => name.replace(/^palette-/, '').replace(/\.css$/, ''));
+
 function lightPalettes() {
-  return fs.readdirSync(path.join(rootDir, 'styles'))
-    .filter((name) => /^palette-.+\.css$/.test(name))
-    .filter((name) => /color-scheme:\s*light/.test(read(`styles/${name}`)))
-    .map((name) => name.replace(/^palette-/, '').replace(/\.css$/, ''))
+  return paletteNames()
+    .filter((name) => sheetRules(paletteSheet(name)).some((rule) => /^light/.test(rule.decls.get('color-scheme') || '')))
     .sort();
 }
 
 function paletteBackgrounds(name) {
-  const css = stripComments(read(`styles/palette-${name}.css`));
+  // Each declaration of the palette sheet, in source order.
+  const declarations = sheetRules(paletteSheet(name)).flatMap((rule) => [...rule.decls]);
   const colors = [];
-  const baseMatch = css.match(/--bg-base:\s*(#[0-9a-fA-F]{6})/);
-  assert.ok(baseMatch, `${name} --bg-base`);
-  colors.push(baseMatch[1]);
+  const base = declarations.find(([prop, value]) => prop === '--bg-base' && /^#[0-9a-fA-F]{6}/.test(value));
+  assert.ok(base, `${name} --bg-base`);
+  colors.push(base[1].slice(0, 7));
   for (const token of ['--surface-body-background', '--mat-work-bg']) {
-    const m = css.match(new RegExp(`${token}:[^;]*?(#[0-9a-fA-F]{6})\\s*;`));
-    if (m) colors.push(m[1]);
+    const found = declarations.find(([prop, value]) => prop === token && /#[0-9a-fA-F]{6}$/.test(value));
+    if (found) colors.push(found[1].slice(-7));
   }
   return colors;
 }
@@ -250,7 +217,7 @@ test('every light palette sheet sets the sprite tones and meets 3:1 on its chat 
   assert.equal(baseRules.some((rule) => rule.selectors.some((s) => s.includes('[data-palette'))), false,
     'chat-sprite-dot.css holds no per-palette blocks');
   for (const name of light) {
-    const decls = declsFor(parseSheet(read(`styles/palette-${name}.css`)).rules, `:root[data-palette="${name}"]`);
+    const decls = declsFor(sheetRules(paletteSheet(name)), `:root[data-palette="${name}"]`);
     const backgrounds = paletteBackgrounds(name);
     for (const tone of SPRITE_TONES) {
       const value = decls.get(`--sprite-dot-${tone}`);
@@ -260,10 +227,9 @@ test('every light palette sheet sets the sprite tones and meets 3:1 on its chat 
       }
     }
   }
-  for (const name of fs.readdirSync(path.join(rootDir, 'styles'))
-    .filter((f) => /^palette-.+\.css$/.test(f)).map((f) => f.replace(/^palette-|\.css$/g, ''))) {
+  for (const name of paletteNames()) {
     if (!light.includes(name)) {
-      const decls = declsFor(parseSheet(read(`styles/palette-${name}.css`)).rules, `:root[data-palette="${name}"]`);
+      const decls = declsFor(sheetRules(paletteSheet(name)), `:root[data-palette="${name}"]`);
       assert.equal([...decls.keys()].some((prop) => prop.startsWith('--sprite-dot-')), false, `${name} (dark) keeps the defaults`);
     }
   }
@@ -286,9 +252,9 @@ test('the dot root is a fixed 30px centered coordinate space that alone takes th
   // only the sprite's own dot root takes that ratio on top of the throbber scale.
   assert.equal(declsFor(baseRules, '.chat-assistant-sprite .chat-sprite-dot').get('--sprite-dot-scale'),
     'calc(var(--chat-sprite-scale,1) * var(--tl-throbber-scale))');
-  assert.match(read('styles/foundation.css'), /--chat-sprite-size:\s*40px;\s*(?:\/\*[^*]*\*\/\s*)?--chat-sprite-scale:\s*calc\(4 \/ 3\);/);
-  assert.match(read('styles/chat-media-queries.css'),
-    /@media \(max-width:\s*700px\)\s*\{[^@]*?--chat-sprite-size:\s*28px;\s*--chat-sprite-scale:\s*calc\(28 \/ 30\);/);
+  assert.ok(ruleDeclares(sheetRules('styles/foundation.css'), { '--chat-sprite-size': '40px', '--chat-sprite-scale': 'calc(4 / 3)' }), 'foundation: the rail sprite is 40px at 4 / 3');
+  assert.ok(ruleDeclares(sheetRules('styles/chat-media-queries.css').filter((rule) => rule.context.includes('@media (max-width: 700px)')),
+    { '--chat-sprite-size': '28px', '--chat-sprite-scale': 'calc(28 / 30)' }), 'at <= 700px the rail sprite is 28px at 28 / 30');
   for (const rule of baseRules) {
     if (rule.selectors.some((s) => s.startsWith(D) && s !== D)) {
       assert.equal(rule.decls.get('transform')?.includes('var(--sprite-dot-scale)') || false, false,
@@ -298,7 +264,7 @@ test('the dot root is a fixed 30px centered coordinate space that alone takes th
 });
 
 test('throbbers follow Text size at a damped rate and leave the machinery dot alone', () => {
-  const tokens = declsFor(parseSheet(read('styles/chat-timeline-tokens.css')).rules, ':root');
+  const tokens = declsFor(sheetRules('styles/chat-timeline-tokens.css'), ':root');
   assert.equal(tokens.get('--tl-dot-size'), '6px', 'settled machinery and task-rail dots keep their size');
   const scale = tokens.get('--tl-throbber-scale');
   assert.equal(scale, 'min(calc(0.55 + var(--font-scale,1.2) * 0.5),1.2)');
@@ -313,9 +279,8 @@ test('throbbers follow Text size at a damped rate and leave the machinery dot al
   const moonRadius = parseFloat(declsFor(baseRules, `${state('think')} .p2`).get('width')) / 2;
   assert.ok((orbit + moonRadius) * evaluate(1.3) < 15, `moon reaches ${(orbit + moonRadius) * evaluate(1.3)}px`);
 
-  const row = parseSheet(read('styles/chat-activity-row.css'));
-  const rowCss = stripComments(read('styles/chat-activity-row.css'));
-  assert.equal(/var\(--tl-dot-size\)/.test(rowCss), false, 'the activity row sizes from the throbber token');
+  const row = { rules: sheetRules('styles/chat-activity-row.css') };
+  assert.equal(/var\(--tl-dot-size\)/.test(sheetText('styles/chat-activity-row.css')), false, 'the activity row sizes from the throbber token');
   const dotDecls = declsFor(row.rules, '.turn-activity-row > .status-dot');
   assert.equal(dotDecls.get('width'), 'var(--tl-activity-dot-size)');
   assert.equal(dotDecls.get('height'), 'var(--tl-activity-dot-size)');
@@ -473,7 +438,9 @@ test('parity holds for the RTL caret and the moon keyframes are exact', () => {
   for (const selector of [`${state('write')} .p1 .q`, `[dir="rtl"] ${state('write')} .p1 .q`, `${state('write')} .p2 .q`]) {
     assert.match(declsFor(baseRules, selector).get('animation'), / linear infinite$/, `${selector} crosses at a steady pace, no steps`);
   }
-  assert.equal(/steps\(/.test(dotCss.slice(dotCss.indexOf('@keyframes sprite-type-caret'), dotCss.indexOf('@keyframes sprite-hop'))), false);
+  const typingBlocks = cascadeOf(DOT_SHEET).atBlocks('@keyframes').filter((block) => ['sprite-type-caret', 'sprite-type-caret-rtl', 'sprite-type-line'].some((name) => block.prelude === `@keyframes ${name}`));
+  assert.equal(typingBlocks.length, 3);
+  assert.equal(typingBlocks.some((block) => /steps\(/.test(block.body)), false);
   assert.equal(declsFor(baseRules, `${state('write')} .p3`).size, 0, 'write draws a single line');
   assert.equal(declsFor(baseRules, `${state('write')} .p2`).get('transform'), 'translate(-2px,3.5px)');
   assert.equal(declsFor(baseRules, `[dir="rtl"] ${state('write')} .p2`).get('transform'), 'translate(2px,3.5px)');
@@ -512,6 +479,8 @@ test('RTL flips the inline-start origins and the caret direction', () => {
   assert.equal(rtl(`${state('write')} .p2 .q`).get('transform-origin'), 'right center');
   assert.equal(declsFor(baseRules, `${state('check')} .q`).get('transform-origin'), 'left center');
   assert.equal(rtl(`${state('check')} .q`).get('transform-origin'), 'right center');
+  // source-text: the `rtl:physical` annotation is a comment, and the parsed cascade drops comments.
+  const dotCss = fs.readFileSync(path.join(rootDir, 'styles/chat-sprite-dot.css'), 'utf8');
   assert.match(dotCss, /transform-origin:\s*left center;\s*\/\*\s*rtl:physical\s*\*\//);
   assert.match(dotCss, /transform-origin:\s*right center;\s*\/\*\s*rtl:physical\s*\*\//);
 });

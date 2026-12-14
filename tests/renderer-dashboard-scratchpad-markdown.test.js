@@ -75,3 +75,10 @@ test('renderPreviewHtml degrades to inert escaped text when no action-button is 
   assert.ok(!/<button/i.test(html), 'no raw button when the primitive is missing');
   assert.ok(/&lt;b&gt;/i.test(html), 'label still escaped');
 });
+
+test('toggleChecklistLine keeps the carriage return on a CRLF-stored line it rewrites', () => {
+  const crlf = 'intro\r\n- [ ] a\r\n- [x] b\r\noutro';
+  assert.equal(md.toggleChecklistLine(crlf, 1), 'intro\r\n- [x] a\r\n- [x] b\r\noutro');
+  assert.equal(md.toggleChecklistLine(crlf, 2), 'intro\r\n- [ ] a\r\n- [ ] b\r\noutro');
+  assert.equal(md.toggleChecklistLine('- [ ] \r', 0), '- [x]\r');
+});

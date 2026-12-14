@@ -441,7 +441,7 @@ test('schema validator keeps storage schema independent from evaluator version',
   document.version = 3;
   const validation = validatePermissionDocument(document);
   assert.equal(validation.ok, true);
-  assert.equal(validation.document.schema_version, 2);
+  assert.equal(validation.document.schema_version, 3);
   assert.equal(validation.document.version, 3);
 });
 

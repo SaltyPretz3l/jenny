@@ -8,6 +8,7 @@ COPY package.json package-lock.json ./
 RUN npm ci --ignore-scripts --no-audit --no-fund
 
 # The browser build intentionally receives only its explicit source allowlist.
+COPY shared ./shared
 COPY renderer/browser ./renderer/browser
 COPY renderer/shared ./renderer/shared
 COPY renderer/chat ./renderer/chat
@@ -52,7 +53,7 @@ RUN apt-get update \
 COPY package.json ./package.json
 COPY server ./server
 COPY services ./services
-COPY reasoning-effort-profiles.js ./reasoning-effort-profiles.js
+COPY shared ./shared
 COPY --from=browser-builder /src/node_modules ./node_modules
 COPY renderer/shared ./renderer/shared
 COPY renderer/chat ./renderer/chat

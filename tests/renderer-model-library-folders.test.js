@@ -8,11 +8,7 @@ const {
   createModelLibraryFoldersController,
 } = require('../renderer/shell/renderer-model-library-folders');
 
-function deferred() {
-  let resolve;
-  const promise = new Promise((done) => { resolve = done; });
-  return { promise, resolve };
-}
+const { deferred } = require('./helpers/deferred');
 
 async function flush() {
   await new Promise((resolve) => setImmediate(resolve));

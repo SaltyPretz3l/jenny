@@ -13,7 +13,7 @@ from sidecar.ai.error_codes import (
     CMP_TOOL_INVALID_PATH,
 )
 from sidecar.ai.tools.builtins import artifact_replace
-from sidecar.ai.tools.builtins.filesystem import encode_utf8_text
+from sidecar.ai.tools.builtins.filesystem_common import encode_utf8_text
 from sidecar.ai.tools.contracts import ToolExecutionFailure, ToolHandlerResult
 from sidecar.ai.tools.workspace import WorkspaceGuard
 from sidecar.ai.tools.workspace_store import (

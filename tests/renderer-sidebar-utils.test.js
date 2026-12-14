@@ -178,3 +178,159 @@ test('row 153: audio without a duration reads "Audio"', () => {
   controller.renderAttachmentTray();
   assert.equal(tray.querySelector('.composer-attachment-meta').textContent, 'Audio');
 });
+
+// Row 143 S4: the gate's blocked kinds grey the matching tiles and repaint the tray when the model changes.
+const BLOCK_AUDIO = { kinds: ['audio'], reasons: { audio: "Qwen4 can't listen to audio. Switch to a model that can or remove the clip." } };
+
+test('row 143 S4: switching the model blocks, unblocks and blocks the audio tile again', () => {
+  const { state, tray, controller } = trayRig();
+  state.attachments.queued = [{ id: 'a1', kind: 'audio', displayName: 'memo.wav', durationMs: 4000 }];
+  state.ui.composerMediaBlock = null;
+  controller.renderAttachmentTray();
+  assert.equal(tray.querySelector('.composer-attachment--blocked'), null);
+  state.ui.composerMediaBlock = BLOCK_AUDIO;
+  controller.renderAttachmentTray();
+  const tile = tray.querySelector('[data-attachment-id="a1"]');
+  assert.equal(tile.classList.contains('composer-attachment--blocked'), true);
+  assert.equal(tile.getAttribute('title'), BLOCK_AUDIO.reasons.audio);
+  state.ui.composerMediaBlock = null;
+  controller.renderAttachmentTray();
+  assert.equal(tray.querySelector('.composer-attachment--blocked'), null);
+  assert.equal(tray.querySelector('[data-attachment-id="a1"]').hasAttribute('title'), false);
+  state.ui.composerMediaBlock = { kinds: ['audio'], reasons: { audio: 'Other model can\'t listen.' } };
+  controller.renderAttachmentTray();
+  assert.equal(tray.querySelector('[data-attachment-id="a1"]').getAttribute('title'), 'Other model can\'t listen.', 'a changed reason alone repaints');
+});
+
+const video = (index, extra = {}) => ({ id: `vid-${index}`, kind: 'video', displayName: `clip-${index}.mp4`, mimeType: 'video/mp4', durationMs: 83000, stillCount: 8, assetPath: `C:/a/clip-${index}-s01.jpg`, ...extra });
+const NO_VIDEO = { kinds: ['video'], reasons: { video: "Qwen4 can't see video stills. Switch to a vision model or remove the video." } };
+
+test('row 143 S4: a video is a poster tile reading "m:ss · N stills, no sound"', () => {
+  const { state, tray, controller } = trayRig();
+  state.attachments.queued = [video(1), video(2, { durationMs: 0, stillCount: undefined, displayName: 'nodur.mp4' })];
+  controller.renderAttachmentTray();
+  const tiles = tray.querySelectorAll('.composer-attachment--video');
+  assert.equal(tiles.length, 2);
+  assert.equal(tray.querySelector('.composer-attachment--file'), null);
+  assert.equal(tiles[0].querySelector('.composer-attachment-meta').textContent, '1:23 · 8 stills, no sound');
+  assert.equal(tiles[1].querySelector('.composer-attachment-meta').textContent, '8 stills, no sound', 'no duration, no stillCount: 8');
+  assert.equal(tiles[0].querySelector('.composer-attachment-poster img').getAttribute('src'), 'file:///C:/a/clip-1-s01.jpg');
+  assert.equal(tiles[0].getAttribute('title'), 'clip-1.mp4 · Jenny sends 8 stills from this video. Its sound is not sent.');
+  state.attachments.queued = [video(3, { stillCount: 12 })];
+  controller.renderAttachmentTray();
+  assert.equal(tray.querySelector('.composer-attachment-meta').textContent, '1:23 · 12 stills, no sound');
+  assert.match(tray.querySelector('.composer-attachment--video').title, /sends 12 stills/);
+});
+
+test('row 143 S4: a video without a first still shows the file icon, and a poster that fails to load falls back to it', () => {
+  const { state, tray, controller } = trayRig();
+  state.attachments.queued = [video(1, { assetPath: '' }), video(2)];
+  controller.renderAttachmentTray();
+  const bare = tray.querySelector('[data-attachment-id="vid-1"]');
+  assert.equal(bare.querySelector('.composer-attachment-poster'), null);
+  assert.match(bare.querySelector('.composer-attachment-icon').innerHTML, />MP4</);
+  const tile = tray.querySelector('[data-attachment-id="vid-2"]');
+  tile.querySelector('.composer-attachment-poster img').dispatchEvent(new tray.ownerDocument.defaultView.Event('error'));
+  assert.equal(tile.querySelector('.composer-attachment-poster'), null);
+  assert.match(tile.querySelector('.composer-attachment-icon').innerHTML, />MP4</);
+  assert.equal(tile.querySelector('.composer-attachment-name').textContent, 'clip-2.mp4');
+});
+
+test('row 143 S4: a pane tray takes its own block and falls back to the icon on a failed poster', () => {
+  const dom = new JSDOM('<!DOCTYPE html><html><body><main id="chatView"></main><div id="attachmentTray"></div><div id="attachmentNotice"></div><div id="paneTray"></div></body></html>');
+  const doc = dom.window.document;
+  const { controller } = trayRig();
+  const paneTray = doc.getElementById('paneTray');
+  const target = { tray: paneTray, notice: null, chatView: null, queued: [video(1), { id: 'a1', kind: 'audio', displayName: 'memo.wav' }], dragDepth: 0, sessionId: 'session-b' };
+  controller.renderAttachmentTray(target);
+  assert.equal(paneTray.querySelector('.composer-attachment--blocked'), null, 'no block input: nothing greyed');
+  controller.renderAttachmentTray({ ...target, mediaBlock: NO_VIDEO });
+  assert.deepEqual([...paneTray.querySelectorAll('.composer-attachment--blocked')].map((node) => node.dataset.attachmentId), ['vid-1']);
+  paneTray.querySelector('.composer-attachment-poster img').dispatchEvent(new dom.window.Event('error'));
+  assert.equal(paneTray.querySelector('.composer-attachment-poster'), null);
+  assert.ok(paneTray.querySelector('.composer-attachment-icon svg'));
+});
+
+test('row 143 S4: audio and video both blocked grey both tiles; the remove button stays', () => {
+  const { state, tray, controller } = trayRig();
+  state.attachments.queued = [{ id: 'a1', kind: 'audio', displayName: 'memo.wav' }, video(1), file(1)];
+  state.ui.composerMediaBlock = { kinds: ['audio', 'video'], reasons: { audio: 'cannot hear', video: 'cannot see video' } };
+  controller.renderAttachmentTray();
+  assert.deepEqual([...tray.querySelectorAll('.composer-attachment--blocked')].map((node) => [node.dataset.attachmentId, node.getAttribute('title')]),
+    [['a1', 'cannot hear'], ['vid-1', 'cannot see video']]);
+  assert.equal(tray.querySelectorAll('.composer-attachment--blocked [data-attachment-remove]').length, 2);
+  assert.equal(tray.querySelector('[data-attachment-id="file-1"]').classList.contains('composer-attachment--blocked'), false);
+});
+
+test('row 143 S4: a blocked image keeps its over-limit mark; an over-cap image alone is not blocked', () => {
+  const { state, tray, controller } = trayRig();
+  state.attachments.queued = [image(1), image(2), image(3), image(4), image(5)];
+  controller.renderAttachmentTray();
+  assert.deepEqual([...tray.querySelectorAll('.composer-attachment--over')].map((node) => node.dataset.attachmentId), ['img-5']);
+  assert.equal(tray.querySelector('.composer-attachment--blocked'), null);
+  state.ui.composerMediaBlock = { kinds: ['image'], reasons: { image: 'cannot see images' } };
+  controller.renderAttachmentTray();
+  assert.equal(tray.querySelectorAll('.composer-attachment--blocked').length, 5);
+  assert.equal(tray.querySelector('[data-attachment-id="img-5"]').classList.contains('composer-attachment--over'), true);
+  assert.equal(tray.querySelector('[data-attachment-id="img-1"] .composer-attachment-thumb').title, 'cannot see images');
+});
+
+test('row 143 S4: an unchanged block does not rewrite the tray, a changed one does', () => {
+  const { state, tray, controller } = trayRig();
+  state.attachments.queued = [{ id: 'a1', kind: 'audio', displayName: 'memo.wav' }];
+  state.ui.composerMediaBlock = BLOCK_AUDIO;
+  controller.renderAttachmentTray();
+  const first = tray.firstElementChild;
+  state.ui.composerMediaBlock = { kinds: [...BLOCK_AUDIO.kinds], reasons: { ...BLOCK_AUDIO.reasons } };
+  controller.renderAttachmentTray();
+  assert.equal(tray.firstElementChild, first, 'an equal block: kept');
+  state.ui.composerMediaBlock = { kinds: [], reasons: {} };
+  controller.renderAttachmentTray();
+  assert.notEqual(tray.firstElementChild, first);
+  assert.equal(tray.querySelector('.composer-attachment--blocked'), null, 'an empty kinds list is no block');
+});
+
+test('row 143 S4: a pending placeholder is greyed by the kind its name implies', () => {
+  const { state, tray, controller } = trayRig();
+  state.attachmentPending = [
+    { operationId: 'op-1', sessionId: 'session-a', kind: 'file', name: 'clip.webm' },
+    { operationId: 'op-2', sessionId: 'session-a', kind: 'file', name: 'Voice.MP3' },
+    { operationId: 'op-3', sessionId: 'session-a', kind: 'file', name: 'notes.md' },
+    { operationId: 'op-4', sessionId: 'session-a', kind: 'image', name: 'Pasted.png' },
+    { operationId: 'op-5', sessionId: 'session-a', kind: 'file', name: 'README' },
+  ];
+  state.ui.composerMediaBlock = { kinds: ['video'], reasons: { video: 'no video' } };
+  controller.renderAttachmentTray();
+  const pending = [...tray.querySelectorAll('.composer-attachment--pending')];
+  assert.deepEqual(pending.map((node) => node.classList.contains('composer-attachment--blocked')), [true, false, false, false, false], 'a .webm is a video');
+  assert.equal(pending[0].getAttribute('title'), 'no video');
+  state.ui.composerMediaBlock = { kinds: ['audio', 'image'], reasons: { audio: 'no audio', image: 'no images' } };
+  controller.renderAttachmentTray();
+  assert.deepEqual([...tray.querySelectorAll('.composer-attachment--pending')].map((node) => node.getAttribute('title')), [null, 'no audio', null, 'no images', null]);
+});
+
+test('row 143 S4: a pending placeholder\'s extension lists equal the asset store\'s', () => {
+  const store = require('../services/attachment-asset-store');
+  const sidebar = require('../renderer/shell/renderer-sidebar-utils');
+  const videoKeys = [...store.VIDEO_EXTENSION_TO_MIME.keys()].sort();
+  const audioKeys = [...store.AUDIO_EXTENSION_TO_MIME.keys()].filter((key) => !videoKeys.includes(key)).sort();
+  assert.deepEqual([...sidebar.VIDEO_EXTENSIONS].sort(), videoKeys);
+  assert.deepEqual([...sidebar.AUDIO_EXTENSIONS].sort(), audioKeys);
+  for (const key of store.AUDIO_EXTENSION_TO_MIME.keys()) {
+    assert.equal(sidebar.pendingMediaKind({ kind: 'file', name: `x${key}` }), videoKeys.includes(key) ? 'video' : 'audio');
+  }
+});
+
+test('row 143 S4: names keep the extension in its own span and the text stays the full name', () => {
+  const { state, tray, controller } = trayRig();
+  state.attachments.queued = [video(1, { displayName: 'a <b>.mp4' }), { id: 'a1', kind: 'audio', displayName: 'memo.wav' }, file(1, { displayName: 'README' }), file(2, { displayName: 'a.tar.gz' })];
+  state.attachmentPending = [{ operationId: 'op-1', sessionId: 'session-a', kind: 'file', name: 'big.pdf' }];
+  controller.renderAttachmentTray();
+  const names = [...tray.querySelectorAll('.composer-attachment-name')];
+  assert.deepEqual(names.map((node) => node.textContent), ['a <b>.mp4', 'memo.wav', 'README', 'a.tar.gz', 'big.pdf']);
+  assert.deepEqual(names.map((node) => node.querySelector('.attachment-name-stem').textContent), ['a <b>', 'memo', 'README', 'a.tar', 'big']);
+  assert.deepEqual(names.map((node) => node.querySelector('.attachment-name-ext')?.textContent ?? null), ['.mp4', '.wav', null, '.gz', '.pdf']);
+  assert.equal(names[0].getAttribute('title'), 'a <b>.mp4');
+  assert.equal(names[0].querySelector('b'), null, 'the name is escaped');
+  assert.equal(names[4].hasAttribute('title'), false, 'a pending name keeps no tooltip');
+});

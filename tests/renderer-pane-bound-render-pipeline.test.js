@@ -29,7 +29,7 @@ const {
   createSharedSessionStore,
   createPaneRuntime,
 } = require('../renderer/chat/renderer-pane-runtime.js');
-const { normalizePaneLayout } = require('../renderer/shell/renderer-pane-model.js');
+const { normalizePaneLayout } = require('../shared/renderer-pane-model.js');
 
 const SESSION_A = 'session-bound-a';
 const SESSION_B = 'session-bound-b';

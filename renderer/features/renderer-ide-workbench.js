@@ -30,7 +30,7 @@
 
   function createIdeWorkbench(deps) {
     const d = deps || {};
-    const model = resolveDep('jennyWorkbenchLayoutModel', '../shared/workbench-layout-model');
+    const model = resolveDep('jennyWorkbenchLayoutModel', '../../shared/workbench-layout-model');
     const ops = resolveDep('jennyWorkbenchLayoutOps', '../shared/workbench-layout-ops');
     const chrome = resolveDep('rendererIdeWorkbenchChrome', './renderer-ide-workbench-chrome');
     const sashLib = resolveDep('rendererIdeWorkbenchSash', './renderer-ide-workbench-sash');

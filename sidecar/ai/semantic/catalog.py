@@ -17,6 +17,7 @@ import time
 from array import array
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import asdict, dataclass, field
+from itertools import compress
 from pathlib import Path, PurePosixPath
 from typing import Any, Protocol
 
@@ -45,10 +46,15 @@ from sidecar.ai.semantic.store import (
     PendingDocument,
     RootRow,
     ScanEntry,
-    VectorRow,
     empty_root_counts,
 )
-from sidecar.ai.semantic.vectors import render_template, unpack_vector
+from sidecar.ai.semantic.vectors import (
+    VECTOR_MATRIX_CACHE,
+    group_mask,
+    pack_matrix,
+    render_template,
+    score_cosine_batch,
+)
 
 MAX_SCAN_FILES_PER_ROOT_STEP = 5_000
 # Files one step may walk past before yielding. A root's walk resumes where the
@@ -78,7 +84,8 @@ POISON_ATTEMPTS = 3
 # embedder itself is broken: stop failing documents and report the error.
 MAX_CONSECUTIVE_POISONED = 3
 _PENDING_PAGE = 8
-_PYTHON_SCORE_DEADLINE_STRIDE = 256
+# Ranked chunks hydrated per read; admission may skip some, so later pages follow.
+_HYDRATE_PAGE = 64
 _SCORE_DECIMALS = 6
 _CATALOG_CODE_PREFIX = CMP_CATALOG_EMBEDDER_UNAVAILABLE.rsplit("-", 1)[0] + "-"
 _STORE_ERRORS = (CatalogStoreError, sqlite3.Error, OSError)
@@ -154,14 +161,6 @@ class _Step:
 
     def remaining(self) -> float:
         return max(self.deadline - self.clock(), 0.0)
-
-
-def _load_numpy() -> Any | None:
-    try:
-        import numpy
-    except Exception:  # noqa: BLE001 - numpy is an optional fast path only.
-        return None
-    return numpy
 
 
 class _Admission:
@@ -599,31 +598,73 @@ class SemanticCatalog:
         admission: _Admission | None = None,
     ) -> SearchResult:
         query = array("f", query_vector)
-        query_norm = math.sqrt(sum(value * value for value in query))
-        if query_norm == 0.0:
+        if math.sqrt(sum(value * value for value in query)) == 0.0:
             return SearchResult()
-        rows, partial = self._store.vector_rows(
-            self._model_key, keys, dim=len(query), cap=MAX_SIMILARITY_SCAN_ROWS, expired=expired
+        scores, partial = self._scores(query_vector, keys, len(query), expired, accept)
+        ranked = sorted(
+            ((round(score, _SCORE_DECIMALS), chunk_id) for score, chunk_id in scores),
+            key=lambda pair: (-pair[0], -pair[1]),
         )
+        return SearchResult(hits=self._hydrate(ranked, limit, admission or _Admission(None)),
+                            partial=partial)
+
+    def _scores(
+        self,
+        query_vector: list[float],
+        keys: list[str],
+        dim: int,
+        expired: Callable[[], bool],
+        accept: Callable[[str, str], bool] | None,
+    ) -> tuple[list[tuple[float, int]], bool]:
+        """Raw ``(cosine, chunk_id)`` in scope, and whether the read or the score was cut.
+
+        The key's revision is read before the rows; a deadline-cut read is never cached.
+        """
+        cache_key = None
+        if VECTOR_MATRIX_CACHE.active:
+            cache_key = (self._store.cache_token, self._model_key, dim, tuple(sorted(keys)),
+                         self._store.revision_key())
+        matrix = VECTOR_MATRIX_CACHE.get(cache_key) if cache_key is not None else None
+        if matrix is None:
+            rows, partial = self._store.vector_rows(
+                self._model_key, keys, dim=dim, cap=MAX_SIMILARITY_SCAN_ROWS, expired=expired)
+            if cache_key is not None and not (partial and len(rows) < MAX_SIMILARITY_SCAN_ROWS):
+                matrix = pack_matrix(rows, dim, groups=[row.doc_id for row in rows],
+                                     complete=not partial, extra=self._store.document_paths(keys))
+                VECTOR_MATRIX_CACHE.put(cache_key, matrix)
+        if matrix is not None:
+            mask = group_mask(matrix.groups, _accepts(matrix.extra, accept)) if accept else None
+            scored, _cut = score_cosine_batch(query_vector, matrix, expired=expired, mask=mask)
+            return scored, not matrix.complete
         if accept is not None:
-            rows = [row for row in rows if accept(row.root_path, row.rel_path)]
-        scores, scored_partial = _cosine_scores(query, query_norm, rows, expired)
-        ranked = sorted(scores, key=lambda pair: (-pair[0], -rows[pair[1]].chunk_id))
-        admit = admission or _Admission(None)
+            paths = self._store.document_paths(keys)
+            rows = list(compress(rows, group_mask([row.doc_id for row in rows],
+                                                  _accepts(paths, accept))))
+        scored, cut = score_cosine_batch(query_vector, rows, expired=expired)
+        return scored, partial or cut
+
+    def _hydrate(
+        self, ranked: Sequence[tuple[float, int]], limit: int, admit: _Admission
+    ) -> list[SearchHit]:
+        """Read text and receipts for ranked chunks a page at a time until ``limit`` admit."""
         hits: list[SearchHit] = []
-        for score, index in ranked:
-            if len(hits) == limit:
-                break
-            row = rows[index]
-            extraction = decode_evidence(row.extraction_json)
-            if not admit(row.root_path, row.rel_path, row.source_hash, extraction):
-                continue
-            hits.append(SearchHit(
-                root_path=row.root_path, rel_path=row.rel_path, locator=row.locator,
-                snippet=_snippet(row.text), score=score, source_hash=row.source_hash,
-                extraction=extraction,
-            ))
-        return SearchResult(hits=hits, partial=partial or scored_partial)
+        for start in range(0, len(ranked), _HYDRATE_PAGE):
+            page = ranked[start:start + _HYDRATE_PAGE]
+            rows = self._store.chunk_rows([chunk_id for _score, chunk_id in page])
+            for score, chunk_id in page:
+                row = rows.get(chunk_id)  # None: replaced since the scan
+                if len(hits) == limit:
+                    return hits
+                extraction = decode_evidence(row.extraction_json) if row else None
+                if row is None or not admit(row.root_path, row.rel_path, row.source_hash,
+                                            extraction):
+                    continue
+                hits.append(SearchHit(
+                    root_path=row.root_path, rel_path=row.rel_path, locator=row.locator,
+                    snippet=_snippet(row.text), score=score, source_hash=row.source_hash,
+                    extraction=extraction,
+                ))
+        return hits
 
     # -- status / purge ------------------------------------------------------
 
@@ -686,51 +727,8 @@ class SemanticCatalog:
         return self._store.delete_roots(keys)
 
 
-def _cosine_scores(
-    query: array,
-    query_norm: float,
-    rows: Sequence[VectorRow],
-    expired: Callable[[], bool],
-) -> tuple[list[tuple[float, int]], bool]:
-    """Return ``[(rounded score, row index)]`` and whether the deadline cut it short."""
-    if not rows:
-        return [], False
-    numpy = _load_numpy()
-    if numpy is not None:
-        return _cosine_scores_numpy(numpy, query, query_norm, rows), False
-    scores: list[tuple[float, int]] = []
-    for index, row in enumerate(rows):
-        if index % _PYTHON_SCORE_DEADLINE_STRIDE == 0 and index and expired():
-            return scores, True
-        stored = unpack_vector(row.blob)
-        norm = float(row.norm)
-        if stored is None or len(stored) != len(query) or not norm or not math.isfinite(norm):
-            continue
-        dot = math.fsum(a * b for a, b in zip(query, stored, strict=True))
-        score = dot / (query_norm * norm)
-        if math.isfinite(score):
-            scores.append((round(score, _SCORE_DECIMALS), index))
-    return scores, False
-
-
-def _cosine_scores_numpy(
-    numpy: Any, query: array, query_norm: float, rows: Sequence[VectorRow]
-) -> list[tuple[float, int]]:
-    dim = len(query)
-    usable = [
-        index for index, row in enumerate(rows)
-        if len(row.blob) == dim * 4 and row.norm and math.isfinite(float(row.norm))
-    ]
-    if not usable:
-        return []
-    matrix = numpy.frombuffer(
-        b"".join(rows[index].blob for index in usable), dtype=numpy.float32
-    ).reshape(len(usable), dim).astype(numpy.float64)
-    norms = numpy.asarray([float(rows[index].norm) for index in usable], dtype=numpy.float64)
-    dots = matrix @ numpy.asarray(query, dtype=numpy.float64)
-    scores = dots / (norms * query_norm)
-    return [
-        (round(float(score), _SCORE_DECIMALS), index)
-        for score, index in zip(scores.tolist(), usable, strict=True)
-        if math.isfinite(score)
-    ]
+def _accepts(
+    paths: dict[int, tuple[str, str]], accept: Callable[[str, str], bool]
+) -> Callable[[int], bool]:
+    """``accept(root_path, rel_path)`` of a document id (a document without a path is out)."""
+    return lambda doc_id: doc_id in paths and accept(*paths[doc_id])

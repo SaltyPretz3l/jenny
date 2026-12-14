@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const { createRequire } = require('node:module');
 const { JSDOM } = require('jsdom');
-const { createI18n } = require('../renderer/shared/i18n-utils');
+const { createI18n } = require('../shared/i18n-utils');
 const thinking = require('../renderer/chat/chat-thinking-utils');
 
 function fixture(t, { realMarkdown = false } = {}) {

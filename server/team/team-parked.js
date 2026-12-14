@@ -31,6 +31,7 @@ const { createStateReader } = require('./project-changes-track');
 const { safeLabel } = require('./review-text');
 const { isRuleTool } = require('./project-rules-match');
 const { safeLogger } = require('./safe-logger');
+const { startSweeps } = require('./sweep-timer');
 const { createTeamParkedStore } = require('./team-parked-store');
 
 const SWEEP_MS = 60_000;
@@ -343,8 +344,8 @@ function createTeamParked({
   }
   function keepSweeping() {
     if (timer !== null || !host) return;
-    timer = timers.setInterval(() => { sweep().catch(() => say('WARN', 'team_parked.sweep_failed')); }, SWEEP_MS);
-    timer?.unref?.();
+    timer = startSweeps({ tasks: [['team_parked.sweep_failed', sweep]], intervalMs: SWEEP_MS, timers, immediate: false,
+      warn: (event) => say('WARN', event) });
   }
   function stopSweeping() {
     if (timer !== null) timers.clearInterval(timer);

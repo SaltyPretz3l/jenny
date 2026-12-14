@@ -238,7 +238,7 @@
         summarize: { disabled: Boolean(reason), reason,
           label: hub.compactPending === true ? jt('sessionRail.hub.compacting', 'Compacting…') : jt('sessionRail.hub.compactNow', 'Compact now') } });
     }
-    return { valueText, parts: null, dot: null, meter, rows, defaultOpen: true };
+    return { valueText, parts: null, dot: null, meter, rows, defaultOpen: false };
   }
 
   // Context is built here; Environment by the lazy sections module (null while it is absent: not drawn).
@@ -271,6 +271,9 @@
         parts: built.parts, dot: stale ? null : built.dot, rows: built.rows, defaultOpen: built.defaultOpen, stale,
         meter: built.meter ? { ...built.meter, tone: stale ? '' : built.meter.tone } : null,
         ...(typeof built.foldedValue === 'string' ? { foldedValue: withStale(built.foldedValue) } : {}),
+        ...(typeof built.foldedTag === 'string' && built.foldedTag ? { foldedTag: built.foldedTag } : {}),
+        ...(built.foldedDot ? { foldedDot: built.foldedDot } : {}),
+        ...(built.foldedMissing === true ? { foldedMissing: true } : {}),
       };
     }
     return unavailableSection(key, jt, state === 'not_applicable' ? 'not_applicable' : 'unavailable');
@@ -278,18 +281,41 @@
 
   /* ── Jenny's checklist ───────────────────────────────────────────────── */
 
-  function buildChecklist(list, jt) {
+  /* One step's visual state. `now` only while the chat is actually streaming; an in-progress step of an idle chat
+     reads `paused` (the old glowing dot pulsed "Now" forever after a turn stopped or errored). */
+  function checklistState(state, streaming) {
+    if (state === 'now') return streaming ? 'now' : 'paused';
+    return CHECKLIST_STATES.includes(state) ? state : 'todo';
+  }
+
+  // The screen-reader state words, one per visual state (spec 2026-12-14 C1). Plain literals: the scanner
+  // records a dynamic jt key as an error, so each state gets its own static call.
+  const STEP_STATE_LABEL = Object.freeze({
+    todo: (jt) => jt('sessionRail.stepState.todo', 'Not started'),
+    now: (jt) => jt('sessionRail.stepState.now', 'In progress'),
+    paused: (jt) => jt('sessionRail.stepState.paused', 'Paused'),
+    done: (jt) => jt('sessionRail.stepState.done', 'Completed'),
+  });
+
+  /* The step list with its progress: a compact "{done}/{total}" head value plus the meter's percentage, the
+     screen-reader full sentence, and the streaming flag the markup keys the active step's calm breathe on. */
+  function buildChecklist(list, jt, streaming) {
+    const live = streaming === true;
     const steps = (Array.isArray(list) ? list : []).filter((step) => isObject(step) && text(step.text)).slice(0, MAX_CHECKLIST_ROWS)
-      .map((step) => ({ text: text(step.text), state: CHECKLIST_STATES.includes(step.state) ? step.state : 'todo' }));
+      .map((step) => ({ text: text(step.text), state: checklistState(step.state, live) }));
     if (!steps.length) return null;
+    const total = steps.length;
     const done = steps.filter((step) => step.state === 'done').length;
+    const allDone = done === total;
     const rows = steps.map((step, index) => ({
-      kind: 'fact', key: `step:${index}`, icon: '', text: step.text, title: step.text,
-      meta: step.state === 'done' ? jt('sessionRail.stepDone', 'Done') : (step.state === 'now' ? jt('sessionRail.stepNow', 'Now') : ''),
-      ...(step.state === 'now' ? { dot: taskDot('running') } : {}),
+      kind: 'checklist_step', key: `step:${index}`, text: step.text, state: step.state,
+      stateLabel: STEP_STATE_LABEL[step.state](jt),
     }));
     return { key: 'checklist', title: sectionTitle('checklist', jt), state: 'available', stateWord: '',
-      valueText: jt('sessionRail.checklistDone', '{done} of {total} done', { done, total: steps.length }), parts: null, dot: null, rows, defaultOpen: true, stale: false };
+      valueText: jt('sessionRail.checklistFraction', '{done}/{total}', { done, total }),
+      valueAria: jt('sessionRail.checklistDone', '{done} of {total} done', { done, total }),
+      checklistMeter: { pct: Math.round((done / total) * 100), allDone }, streaming: live,
+      parts: null, dot: null, rows, defaultOpen: true, stale: false };
   }
 
   /* Whether a section shows open in a built view model. */
@@ -341,12 +367,20 @@
     const runs = !parts ? [] : (Array.isArray(listed) ? parts.normalizeRuns(listed) : (belongs ? parts.summaryRuns(summary.background_tasks, jt) : []));
     const sections = [...mainSections,
       belongs ? parts?.buildOutputs(summary.outputs, jt) : null, belongs ? parts?.buildChanges(summary.changes, jt) : null,
-      parts?.buildBackgroundTasks(runs, browser, jt, safeCall(getFinishedCount, sessionId), facts, Array.isArray(listed)), buildChecklist(safeCall(getChecklist, sessionId), jt)].filter(Boolean);
+      parts?.buildBackgroundTasks(runs, browser, jt, safeCall(getFinishedCount, sessionId), facts, Array.isArray(listed)), buildChecklist(safeCall(getChecklist, sessionId), jt, facts.streaming === true)].filter(Boolean);
     return {
       sessionId: text(sessionId), status: belongs ? 'ready' : status,
       sections: sections.map((section) => {
         const open = resolveOpen(section, disclosures, pending[section.key]);
-        return { ...section, open, ...(typeof section.foldedValue === 'string' && !open ? { valueText: section.foldedValue } : {}) };
+        return {
+          ...section, open,
+          ...(typeof section.foldedValue === 'string' && !open ? {
+            valueText: section.foldedValue,
+            ...(section.foldedTag ? { valueTag: section.foldedTag } : {}),
+            ...(section.foldedDot && !section.stale ? { dot: section.foldedDot } : {}),
+            ...(section.foldedMissing ? { valueMissing: true } : {}),
+          } : {}),
+        };
       }),
     };
   }
@@ -359,7 +393,20 @@
     return sections.some((section) => section.key === 'running_now' && section.runningCount > 0) ? { pulse: true } : null;
   }
 
+  // Row 237 F2: the worktree change between two summaries of one chat, as the session bar's event detail
+  // ({ sessionId, status }), or null. The bar reads Git only on its own events, so the rail tells it what
+  // it learns (gone, back, or the chat moved); a chat's first summary is the bar's own read.
+  function worktreeChange(before, incoming, sessionId) {
+    const key = (value) => {
+      const data = value?.environment?.data;
+      return data && typeof data === 'object' ? `${String(data.worktree_status || '').toLowerCase()}|${String(data.worktree_id || '')}` : '';
+    };
+    if (!before || before.session_id !== sessionId || key(before) === key(incoming)) return null;
+    return { sessionId, status: key(incoming).split('|')[0] };
+  }
+
   return {
+    worktreeChange,
     CONTEXT_WARNING_RATIO,
     SECTION_KEYS,
     SUMMARY_KEYS,

@@ -486,7 +486,7 @@ test('scripted change review bounds paths and counts', () => {
 test('scripted summary-only diff reasons survive normalization', () => {
   for (const reason of ['preimage_unavailable', 'sensitive_path', 'time_limit']) {
     const [diff] = normalizeToolResultDiffsMetadata([{
-      diff_id: `diff:${reason}`, path: '.env', status: 'modified', review_state: 'summary_only',
+      diff_id: `diff:${reason}`, path: 'src/app.js', status: 'modified', review_state: 'summary_only',
       body_kind: 'summary_only', additions: 0, deletions: 0, truncated: true, truncation_reason: reason,
       before_hash: null, after_hash: null, hunks: [],
     }]);
@@ -532,4 +532,47 @@ test('scripted change review keeps a bounded restore point and drops a malformed
   ]) {
     assert.equal(Object.hasOwn(normalizeScriptedChangeReview(scriptedReview({ restore_point: bad })), 'restore_point'), false);
   }
+});
+
+// Row 214 Q7: a diff of a credential file keeps its path and counts and loses its lines and hashes.
+const SENSITIVE_DIFF = {
+  path: '.env', status: 'modified', additions: 1, deletions: 1, review_state: 'full', before_hash: `sha256:${'a'.repeat(64)}`,
+  hunks: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ['-API_KEY=old-secret', '+API_KEY=new-secret'] }],
+};
+
+test('a diff of .env is stored as a summary with no hunks and no hashes', () => {
+  const diff = normalizeToolResultDiffMetadata(SENSITIVE_DIFF, { input: { path: '.env' } });
+  assert.deepEqual(diff.hunks, []);
+  assert.equal(diff.truncated, true);
+  assert.equal(diff.truncation_reason, 'sensitive_path');
+  assert.equal(diff.body_kind, 'summary_only');
+  assert.equal(diff.review_state, 'summary_only');
+  assert.equal(diff.before_hash, null);
+  assert.equal(diff.after_hash, null);
+  assert.deepEqual([diff.path, diff.additions, diff.deletions, diff.status], ['.env', 1, 1, 'modified']);
+  assert.equal(JSON.stringify(diff).includes('secret'), false);
+});
+
+test('the credential-file rule reaches a diff by its path, its input path, its case and its folder', () => {
+  const hunks = SENSITIVE_DIFF.hunks;
+  const body = { additions: 1, deletions: 1, hunks };
+  for (const path of ['config/.ENV', 'keys\\id_rsa', '.aws/credentials', 'a/../.env']) {
+    const diff = normalizeToolResultDiffsMetadata([{ ...body, path }])[0];
+    // normalizeRelativePath refuses a `..` path, so that diff is dropped whole; the rest keep their counts.
+    if (diff) assert.deepEqual([diff.hunks, diff.truncation_reason], [[], 'sensitive_path'], path);
+  }
+  // A diff with no path of its own takes its input's, an absolute one included.
+  const absolute = normalizeToolResultDiffMetadata(body, { input: { file_path: 'C:\\proj\\.env' } });
+  assert.deepEqual([absolute.hunks, absolute.truncation_reason], [[], 'sensitive_path']);
+  // A failed review stays failed.
+  assert.equal(normalizeToolResultDiffMetadata({ ...SENSITIVE_DIFF, review_state: 'failed' }).review_state, 'failed');
+});
+
+test('a diff of src/secrets.py keeps its hunks, and so does .env with the guard off', () => {
+  const plain = normalizeToolResultDiffMetadata({ ...SENSITIVE_DIFF, path: 'src/secrets.py' });
+  assert.equal(plain.hunks.length, 1);
+  assert.equal(plain.truncated, false);
+  const off = normalizeToolResultDiffMetadata(SENSITIVE_DIFF, { env: { JENNY_ENABLE_SENSITIVE_PATH_GUARD: '0' } });
+  assert.equal(off.hunks.length, 1);
+  assert.equal(off.truncation_reason, null);
 });

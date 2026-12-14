@@ -11,7 +11,7 @@ const actions = require('../renderer/chat/chat-bubble-action-utils');
 const { resolveHandoffPreparationErrorNotice } = require('../renderer/chat/renderer-turn-row-model-utils');
 const { createArticleMarkupPipeline } = require('../renderer/chat/renderer-render-pipeline-article-markup');
 const { normalizeChatMessages } = require('../renderer/chat/chat-message-utils');
-const stringUtils = require('../renderer/shared/string-utils');
+const stringUtils = require('../shared/string-utils');
 
 // Owner pick A (/po-review quiet system turns, 2026-10-27): an app-started turn is not the
 // person's message. Wake and New session preparation turns draw no row (the mail card or the
@@ -29,7 +29,7 @@ test('a wake request is marked; only known markers cross into a chat request', (
 });
 
 test('the persisted user row of a wake turn carries application_turn', async () => {
-  const service = createManagedChatServiceStub({ featureFlags: { canonical_bridge: true, canonical_turn_events: true } });
+  const service = createManagedChatServiceStub();
   service.sidecarClient = {
     chatSend: async (_params, options = {}) => {
       options.onNotification({ method: 'chat.token', params: { delta: 'The review finished.', sequence: 1 } });

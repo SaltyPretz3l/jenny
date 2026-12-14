@@ -21,11 +21,13 @@ const { ControlLeases } = require('../../server/control-leases');
 const { createHostCore } = require('../../server/host-core');
 const { createHttpServer } = require('../../server/http-server');
 const { USAGE_LOG_FILE } = require('../../server/team/usage-log');
-const { SUPPORTED_TAGS } = require('../../renderer/shared/i18n-utils');
+const { SUPPORTED_TAGS } = require('../../shared/i18n-utils');
 const { createFakeBridgeSpawner } = require('./helpers/fake-bridge');
 const { CHAT_PATH, DONE, MODELS_PATH, chatBody, delta, engineError, usageChunk } = require('./helpers/team-engine-fixture');
 const { openEngineStream, startMountedHost } = require('./helpers/team-engine-mount-fixture');
 const { createTeamHostFixture, randomKey, writeSingleOwnerConfig } = require('./helpers/team-host-fixture');
+require('./helpers/no-disk-flush').stubForFile();
+require('./helpers/memo-scrypt').stubForFile();
 
 const test = (name, fn) => nodeTest(name, { timeout: 20_000 }, fn);
 const PATHS = Object.freeze([['GET', MODELS_PATH], ['POST', CHAT_PATH]]);

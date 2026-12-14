@@ -10,6 +10,7 @@ const { TextDecoder } = require('node:util');
 const { readJson, writeJson } = require('./durable-json');
 const { assertSafeDirectory, assertSafeFile } = require('./path-guard');
 const { acquirePipeLock } = require('./profile-pipe-lock');
+const { acquireFlockLock } = require('./profile-flock-lock');
 
 const MARKER = 'profile-owner.json';
 // Every host mode that may own a profile. The desktop never opens a `cli` or
@@ -307,28 +308,26 @@ function acquireProfile({
   const directory = claimProfileOwner(userDataPath, 'server');
   if (!fs.statSync(directory).isDirectory()) throw new Error('invalid_profile_directory');
   fs.chmodSync(directory, 0o700);
-  const fd = fs.openSync(path.join(directory, '.host.lock'),
-    fs.constants.O_CREAT | fs.constants.O_RDWR | fs.constants.O_NOFOLLOW, 0o600);
-  let retained = false;
+  let lock;
   try {
-    if (!fs.fstatSync(fd).isFile() || fs.fstatSync(fd).nlink !== 1) throw new Error('invalid_profile_lock');
-    const challenge = randomBytes(32).toString('hex');
-    const result = spawn(pythonExecutable, [path.join(__dirname, 'profile_lock.py'), challenge], {
-      stdio: ['ignore', 'pipe', 'pipe', fd], timeout: 10_000, maxBuffer: 1024, windowsHide: true,
+    lock = acquireFlockLock({
+      lockPath: path.join(directory, '.host.lock'),
+      pythonExecutable,
+      spawn,
     });
-    if (result.status === 2) {
-      throw Object.assign(new Error('Profile is locked or locking is unavailable.'),
+  } catch (error) {
+    if (error?.reason === 'invalid_lock') throw new Error('invalid_profile_lock', { cause: error });
+    if (error?.reason === 'busy') {
+      throw Object.assign(new Error('Profile is locked or locking is unavailable.', { cause: error }),
         { code: HOST_ERROR_CODES.CONFLICT, reason: 'profile_locked' });
     }
-    if (result.error || result.status !== 0 || result.stdout?.toString('utf8') !== `locked:${challenge}`) {
-      throw Object.assign(new Error('Profile lock helper did not acknowledge acquisition.'), { code: HOST_ERROR_CODES.UNAVAILABLE });
+    if (error?.reason === 'unavailable') {
+      throw Object.assign(new Error('Profile lock helper did not acknowledge acquisition.', { cause: error }),
+        { code: HOST_ERROR_CODES.UNAVAILABLE });
     }
-    retained = true;
-    let closed = false;
-    return { directory, release() { if (!closed) { closed = true; fs.closeSync(fd); } } };
-  } finally {
-    if (!retained) fs.closeSync(fd);
+    throw error;
   }
+  return { directory, release: lock.release };
 }
 
 function hostedLockError(message, code, extra = {}) {

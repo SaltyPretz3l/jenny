@@ -438,7 +438,6 @@ def _patch_sub_dispatchers(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(rd, "process_background_method", lambda *a, **k: None)
     monkeypatch.setattr(rd, "process_memory_method", lambda *a, **k: None)
     monkeypatch.setattr(rd, "process_harness_method", lambda *a, **k: None)
-    monkeypatch.setattr(rd, "process_suggestions_method", lambda *a, **k: None)
 
 
 # ---------------------------------------------------------------------------

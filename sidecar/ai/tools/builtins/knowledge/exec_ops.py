@@ -14,7 +14,7 @@ from pathlib import Path
 
 from sidecar.ai.error_codes import CMP_TOOL_INVALID_PATH, CMP_TOOL_IO_FAILED
 from sidecar.ai.tools.argument_coercion import bounded_int as _bounded_int
-from sidecar.ai.tools.builtins.filesystem import SEARCH_IGNORE_DIRS
+from sidecar.ai.tools.builtins.filesystem_common import SEARCH_IGNORE_DIRS
 from sidecar.ai.tools.builtins.knowledge.roots import (
     KnowledgeRoot,
     display_path,

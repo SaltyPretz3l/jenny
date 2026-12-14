@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Mapping, Sequence
 
 from sidecar.ai.context.request_fingerprint import compute_request_fingerprint
+from sidecar.ai.error_codes import CMP_CACHE_BREAK_DETECTED
 from sidecar.runtime.diagnostics import log_event
 from sidecar.runtime.local_engine.request_context import current_diagnostics_store
 
@@ -187,6 +188,52 @@ class PrefixReuseRecord:
     engine_type: str = ""
     model: str = ""
     iteration: int | None = None
+    source_key: str = ""
+
+
+def _emit_unified_cache_break(
+    *,
+    source_key: str,
+    request_id: str,
+    engine_type: str,
+    reused_tokens: int | None,
+    observation: PrefixObservation,
+) -> None:
+    if not source_key:
+        return
+    from sidecar.ai.context.prefix_stability import (
+        CACHE_BREAK_KIND_CLIENT,
+        shared_prefix_meter,
+    )
+
+    verdict = shared_prefix_meter().evaluate_cache_break(
+        source_key,
+        reused_tokens=reused_tokens,
+        observation=observation,
+        engine_type=engine_type,
+    )
+    if not verdict.detected:
+        return
+    is_client_break = verdict.kind == CACHE_BREAK_KIND_CLIENT
+    log_event(
+        logger,
+        logging.WARNING if is_client_break else logging.INFO,
+        component="ai.router",
+        event="ai.router.prompt_cache_break_detected",
+        message="Prompt cache break detected",
+        status="degraded" if is_client_break else "ok",
+        data={
+            "code": CMP_CACHE_BREAK_DETECTED,
+            "kind": verdict.kind,
+            "cache_read_tokens": verdict.reused_tokens,
+            "previous_cache_read_tokens": verdict.previous_reused_tokens,
+            "engine": str(engine_type or ""),
+            "reason": verdict.reason,
+            "first_changed": verdict.first_changed,
+            "changed_categories": list(verdict.changed_categories),
+        },
+        request_id=request_id,
+    )
 
 
 def record_prefix_reuse(store: Any, record: PrefixReuseRecord) -> None:
@@ -230,6 +277,13 @@ def record_prefix_reuse(store: Any, record: PrefixReuseRecord) -> None:
             status="ok",
             request_id=normalized_request_id,
             data=payload,
+        )
+        _emit_unified_cache_break(
+            source_key=str(record.source_key or "").strip(),
+            request_id=normalized_request_id,
+            engine_type=str(record.engine_type or ""),
+            reused_tokens=server["reused_tokens"],
+            observation=observation,
         )
     except Exception as error:  # noqa: BLE001
         # Diagnostic-only path: generation must not fail when the meter does.

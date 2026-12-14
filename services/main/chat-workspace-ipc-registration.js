@@ -18,6 +18,8 @@ const METHODS = Object.freeze({
   'chatWorkspace.getLinkedChatDetail': 'getLinkedChatDetail',
   'chatWorkspace.getInstructionFile': 'getInstructionFile',
   'chatWorkspace.writeInstructionFile': 'writeInstructionFile',
+  'chatWorkspace.listWorktrees': 'listWorktrees',
+  'chatWorkspace.selectWorktree': 'selectWorktree',
 });
 
 function registerChatWorkspaceIpc(ipcMain, { backendService, authorization }) {

@@ -39,7 +39,6 @@ function createDrainProbeService() {
     drained,
     service: {
       sessionStore: { dispose() { drained.push('sessionStore'); } },
-      shadowStore: { flush() { drained.push('shadowStore'); } },
       turnEventJournal: { dispose() { drained.push('turnEventJournal'); } },
       terminalRepairStore: { dispose() { drained.push('terminalRepairStore'); } },
     },
@@ -98,7 +97,7 @@ test('emergency runtime shutdown drains debounced session stores before killing 
 
   assert.deepEqual(
     probe.drained,
-    ['sessionStore', 'shadowStore', 'turnEventJournal', 'terminalRepairStore'],
+    ['sessionStore', 'turnEventJournal', 'terminalRepairStore'],
     'all session stores must be drained on the emergency path'
   );
 });
@@ -134,7 +133,7 @@ test('emergency runtime shutdown invokes every injected shutdown impl with the u
   // Stores are still drained before the kill helpers run.
   assert.deepEqual(
     probe.drained,
-    ['sessionStore', 'shadowStore', 'turnEventJournal', 'terminalRepairStore']
+    ['sessionStore', 'turnEventJournal', 'terminalRepairStore']
   );
 });
 
@@ -212,7 +211,7 @@ test('emergency runtime shutdown drains stores only once across repeated trigger
   controller.runEmergencyRuntimeShutdownSync();
   controller.runEmergencyRuntimeShutdownSync();
 
-  assert.equal(probe.drained.length, 4, 'the emergency latch must keep the drain single-shot');
+  assert.equal(probe.drained.length, 3, 'the emergency latch must keep the drain single-shot');
   // The latch must also keep the destructive shutdown helpers single-shot.
   assert.equal(fakes.calls.ollama.length, 1, 'the emergency latch must invoke the ollama shutdown impl only once');
   assert.equal(fakes.calls.sidecar.length, 1, 'the emergency latch must invoke the sidecar shutdown impl only once');
@@ -957,6 +956,6 @@ test('a throwing reap never blocks the rest of the shutdown sequence', () => {
   assert.equal(fakes.calls.ollama.length, 1, 'the destructive shutdown helpers must still run');
   assert.deepEqual(
     probe.drained,
-    ['sessionStore', 'shadowStore', 'turnEventJournal', 'terminalRepairStore']
+    ['sessionStore', 'turnEventJournal', 'terminalRepairStore']
   );
 });

@@ -15,7 +15,7 @@ const { createIdeEditorHost } = require('../renderer/features/renderer-ide-edito
 const { createIdeEditorGroupView } = require('../renderer/features/renderer-ide-editor-group-view');
 const { createIdeSelectionIntents } = require('../renderer/features/renderer-ide-selection-intents');
 const monacoUtils = require('../renderer/features/renderer-monaco-editor-utils');
-const { escapeHtml } = require('../renderer/shared/string-utils');
+const { escapeHtml } = require('../shared/string-utils');
 
 function selection(startLineNumber, endLineNumber) {
   return { startLineNumber, endLineNumber, isEmpty: () => false };

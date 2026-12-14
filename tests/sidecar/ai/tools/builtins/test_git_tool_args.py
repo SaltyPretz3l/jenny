@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import subprocess
 from pathlib import Path
 
@@ -9,7 +10,11 @@ import pytest
 
 from sidecar.ai.tools.builtins import git_ops as git_ops_module
 from sidecar.ai.tools.builtins.git_ops import git_log_tool
-from sidecar.ai.tools.builtins.git_tool_args import build_git_log_arguments, parse_max_count
+from sidecar.ai.tools.builtins.git_tool_args import (
+    GIT_LOG_ONELINE_FORMAT,
+    build_git_log_arguments,
+    parse_max_count,
+)
 from sidecar.ai.tools.contracts import ToolExecutionFailure
 from sidecar.ai.tools.workspace import WorkspaceGuard
 
@@ -44,15 +49,15 @@ def repo(tmp_path: Path) -> Path:
     return path
 
 
-def test_arguments_without_ref_or_path_are_the_old_command() -> None:
+def test_arguments_without_ref_or_path_are_the_dated_compact_command() -> None:
     assert build_git_log_arguments(max_count=7, ref=None, path_filter=None) == [
-        "log", "--no-show-signature", "--max-count=7", "--oneline",
+        "log", "--no-show-signature", "--max-count=7", GIT_LOG_ONELINE_FORMAT,
     ]
 
 
 def test_ref_and_path_are_separated_and_literal() -> None:
     assert build_git_log_arguments(max_count=5, ref="main", path_filter="src/*.py") == [
-        "log", "--no-show-signature", "--max-count=5", "--oneline",
+        "log", "--no-show-signature", "--max-count=5", GIT_LOG_ONELINE_FORMAT,
         "main", "--", ":(literal)src/*.py",
     ]
     assert build_git_log_arguments(max_count=5, ref=None, path_filter="a.txt")[-2:] == [
@@ -74,6 +79,7 @@ def test_log_for_one_path_lists_only_its_commits(repo: Path, tmp_path: Path) -> 
 
     assert "change a" in output and "add a" in output
     assert "add b" not in output
+    assert re.search(r"^[0-9a-f]+ \d{4}-\d{2}-\d{2} change a$", output, re.MULTILINE)
 
 
 def test_log_from_a_ref_starts_there(repo: Path, tmp_path: Path) -> None:

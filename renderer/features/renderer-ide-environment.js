@@ -23,7 +23,7 @@
   const globalRef = typeof globalThis !== 'undefined' ? globalThis : {};
   function noop() {}
 
-  const defaultEscape = (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+  const defaultEscape = (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
   const SCROLL_NAMES_AFTER = 12;
   const PROMPT_STATES = new Set(['needs_confirm', 'changed']);
   // Class lists kept as parts: the quick-open row and overlay styling this list shares.

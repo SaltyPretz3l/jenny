@@ -249,3 +249,58 @@ test('reconcile surfaces a provisional row with no hydrated counterpart as stale
   assert.equal(reconciliation.staleRows.length, 1, 'the unmatched provisional tool_result should be stale');
   assert.equal(reconciliation.staleRows[0].kind, 'tool_result', 'the stale row is the dropped tool_result');
 });
+
+// ---- Mid-turn steer + compaction: finalized canonical events vs live rows. ----
+test('flag-ON: a mid-turn steer and compaction notice match the live rows on the FIRST pass, in live order', () => {
+  const { CanonicalTurnEventCollector } = require('../services/backend/canonical-turn-event-collector');
+  const turn = 'turn_mid';
+  const asst = 'assistant_turn_mid';
+  const stamp = 't';
+  const msg = (id, extra) => ({ id, role: 'assistant', turn_id: turn, timestamp: stamp, ...extra });
+  const messages = [
+    msg('user_mid', { role: 'user', content: 'go' }),
+    msg('tool_use_c1', { kind: 'tool_use', tool_call: { call_id: 'c1', tool_name: 'Read', arguments: {} } }),
+    msg('tool_result_c1', { kind: 'tool_result', tool_result: { call_id: 'c1', tool_name: 'Read', output_text: 'ok' } }),
+    msg('steer_i1', { role: 'user', kind: 'steer', content: 'also x' }),
+    msg('tool_use_c2', { kind: 'tool_use', tool_call: { call_id: 'c2', tool_name: 'Grep', arguments: {} } }),
+    msg('tool_result_c2', { kind: 'tool_result', tool_result: { call_id: 'c2', tool_name: 'Grep', output_text: 'hit' } }),
+    msg(asst, { content: 'Done.', context_compacted: { strategy: 'micro', tokensBefore: 9, tokensAfter: 4, phase: 'preflight' } }),
+  ];
+  const collector = new CanonicalTurnEventCollector({ turnId: turn, sessionId: 'sess_mid', canonicalPrimary: true });
+  for (const callId of ['c1', 'c2']) {
+    collector.noteEvent({ kind: 'tool_use', turn_id: turn, event_id: `lu_${callId}`, tool_call_id: callId, primary_message_id: `tool_use_${callId}`, status: 'completed', payload: { tool_name: 'Read' } });
+    collector.noteEvent({ kind: 'tool_result', turn_id: turn, event_id: `lr_${callId}`, tool_call_id: callId, primary_message_id: `tool_result_${callId}`, status: 'completed', payload: { tool_name: 'Read', output_text: 'ok' } });
+  }
+  collector.noteEvent({ kind: 'assistant_text_segment', turn_id: turn, event_id: 'lt', primary_message_id: asst, payload: { text: 'Done.', segment_group_index: 0 } });
+  const canonical = collector.buildFinalizedTurnEvents(turn, messages)
+    .map((event, index) => ({ ...event, event_seq: index, sort_key: [index, 0, 0] }));
+
+  const state = createTurnReducerState({ deterministicRowId: true });
+  let ordinal = 0;
+  const apply = (payload, context = {}) => applyTurnStreamEvent(state, buildTurnEventFromStreamPayload(payload, {
+    turn_id: turn, primary_user_message_id: 'user_mid', primary_assistant_message_id: asst, ordinal: ordinal += 1, ...context,
+  }));
+  apply({ type: 'started', streamId: turn });
+  apply({ type: 'user_steer', streamId: turn, turnId: turn, message: { id: 'steer_i1', role: 'user', content: 'also x' } });
+  apply({ type: 'context_compacted', streamId: turn, contextCompacted: { strategy: 'micro', tokensBefore: 9, tokensAfter: 4, phase: 'preflight' } });
+  const live = state.turns_by_id[turn].rows.slice();
+  const steerRow = live.find((row) => row.row_id.includes('user_steer'));
+  const noticeRow = live.find((row) => row.kind === 'system_notice');
+  assert.equal(steerRow.row_id, `row:${turn}:user_steer:steer_i1`);
+  assert.equal(noticeRow.row_id, `row:${turn}:context_compacted:${asst}`);
+
+  const store = new Map();
+  rehydrateSessionLiveState({ sessionId: 'sess_mid', turnEvents: canonical, liveStateStore: store, deterministicRowId: true });
+  const hydrated = store.get('sess_mid').turns_by_id[turn].rows.slice();
+  const kindsAndIds = hydrated.map((row) => row.row_id);
+  assert.ok(kindsAndIds.includes(steerRow.row_id), kindsAndIds.join(','));
+  assert.ok(kindsAndIds.includes(noticeRow.row_id), kindsAndIds.join(','));
+  const order = (id) => kindsAndIds.indexOf(id);
+  assert.ok(order(`row:tool_result:${turn}:c1`) < order(steerRow.row_id), 'steer follows the first tool result');
+  assert.ok(order(steerRow.row_id) < order(`row:tool_call:${turn}:c2`), 'steer precedes the second tool call');
+  assert.ok(order(noticeRow.row_id) < kindsAndIds.findIndex((id) => id.startsWith('row:assistant_text')), 'notice precedes the answer');
+
+  const reconciliation = reconcileTurnRows(live, hydrated, { deterministicRowId: true });
+  assert.deepEqual(reconciliation.secondPassMatches, [], 'steer and compaction match on the first pass');
+  assert.equal(reconciliation.staleRows.length, 0);
+});

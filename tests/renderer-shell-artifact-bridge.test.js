@@ -235,3 +235,33 @@ describe("renderer-shell-artifact-bridge: new artifacts for the Chat rail’s Ar
     assert.equal(events.length, 1, 'after a reset the next list is a first list again');
   });
 });
+
+describe('renderer-shell-artifact-bridge: the Session tab reads Jenny’s checklist from the chat’s todo_write results', () => {
+  const todoWrite = (todos) => ({
+    kind: 'tool_result',
+    timestamp: '2026-12-11T09:00:00.000Z',
+    tool_result: { tool_name: 'todo_write', output_text: JSON.stringify({ count: todos.length, todos }), is_error: false, error_code: '' },
+  });
+
+  test('checklist() maps the latest todo_write list to done / now / todo rows, and is empty without one', () => {
+    const windowRef = { localStorage: { getItem: () => null } };
+    const state = { currentSessionId: 's1', ui: {}, artifacts: {}, messagesBySession: new Map([['s1', []]]) };
+    createShellArtifactBridge({ state, windowRef, constants: { ARTIFACT_REVIEW_STORAGE_KEY: STORAGE_KEY } });
+    assert.deepEqual(windowRef.rendererProjectTabSignals.checklist(), []);
+    state.messagesBySession.set('s1', [
+      todoWrite([{ content: 'Old list', status: 'pending' }]),
+      todoWrite([
+        { content: 'Load the ledger', status: 'completed' },
+        { content: 'Compare to plan', status: 'in_progress' },
+        { content: 'Chart FX', status: 'pending' },
+      ]),
+    ]);
+    assert.deepEqual(windowRef.rendererProjectTabSignals.checklist(), [
+      { text: 'Load the ledger', state: 'done' },
+      { text: 'Compare to plan', state: 'now' },
+      { text: 'Chart FX', state: 'todo' },
+    ]);
+    state.currentSessionId = 's2';
+    assert.deepEqual(windowRef.rendererProjectTabSignals.checklist(), [], 'another chat reads its own messages');
+  });
+});

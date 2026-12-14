@@ -4,7 +4,7 @@ const { JSDOM } = require('jsdom');
 const artifactCards = require('../renderer/chat/renderer-artifact-card-utils');
 const { normalizeGeneratedArtifactMetadataList } = require('../services/artifact-metadata-utils');
 const toolCallUtils = require('../renderer/chat/tool-call-utils');
-const { escapeHtml } = require('../renderer/shared/string-utils');
+const { escapeHtml } = require('../shared/string-utils');
 const { createTranscriptToolCallRenderer } = require('../renderer/chat/renderer-transcript-tool-calls');
 
 function createRenderer() {
@@ -225,8 +225,8 @@ test('the settled image row replaces the pending figure with the real figure', (
 });
 
 test('a hydrated image result whose journaled event carries no artifacts takes them from its tool_result message', () => {
-  const { projectTurnTree } = require('../renderer/chat/renderer-turn-tree-projector');
-  const { projectTurnRows } = require('../renderer/chat/renderer-turn-row-projector');
+  const { projectTurnTree } = require('../shared/renderer-turn-tree-projector');
+  const { projectTurnRows } = require('../renderer/chat/renderer-stream-rehydrate');
   const messages = [
     { id: 'u1', role: 'user', content: 'draw a fox', turn_id: 'turn-1' },
     { id: 'use-1', role: 'assistant', kind: 'tool_use', turn_id: 'turn-1', content: 'image_generate',
@@ -253,8 +253,8 @@ test('a hydrated image result whose journaled event carries no artifacts takes t
 // A Python chart is a stored tool-result attachment, not an artifact: the
 // projected row must keep its ref (asset path) or the detail body draws nothing.
 test('a projected python_execute result keeps its stored chart ref, from the event or its message', () => {
-  const { projectTurnTree } = require('../renderer/chat/renderer-turn-tree-projector');
-  const { projectTurnRows } = require('../renderer/chat/renderer-turn-row-projector');
+  const { projectTurnTree } = require('../shared/renderer-turn-tree-projector');
+  const { projectTurnRows } = require('../renderer/chat/renderer-stream-rehydrate');
   const storedRef = { id: 'image_1', source_id: 'att_1', kind: 'chart', mime_type: 'image/png',
     byte_length: 10, width: 64, height: 48, asset_path: String.raw`C:\profile\attachments\images\chart.png` };
   const wireRef = { id: 'att_1', kind: 'chart', mime_type: 'image/png', byte_length: 10, width: 64, height: 48 };

@@ -47,7 +47,7 @@
   }
 
   var escapeHtml = function (value) {
-    return ((root && root.stringUtils) || require('../../shared/string-utils')).escapeHtml(value);
+    return ((root && root.stringUtils) || require('../../../shared/string-utils')).escapeHtml(value);
   };
 
   // deps: { windowRef, documentRef, imageEngineEnabled(), ninferEnabled(), ninfer: { onState, onUse },

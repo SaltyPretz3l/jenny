@@ -7,7 +7,81 @@
 // localStorage writes are recorded so a test can prove a code never reaches them.
 // `shell(h)` adds the real top rail, the tab gate and the app shortcuts on top.
 
+const fs = require('node:fs');
+const { mock } = require('node:test');
 const { JSDOM } = require('jsdom');
+
+// `harness()` loads a fresh copy of about ninety renderer modules for every case, and each load read its file again (about a
+// fifth of a case on Windows). The text of a renderer script is read once per process: the loader's own `fs.readFileSync` call
+// is answered from a map. Only `.js` files under renderer/ read as utf8; nothing edits them while a test file runs.
+const RENDERER_DIR = require('node:path').resolve(__dirname, '../../renderer') + require('node:path').sep;
+if (!fs.readFileSync.cachesRendererScripts) {
+  const realReadFileSync = fs.readFileSync;
+  const texts = new Map();
+  const readFileSyncCached = function readFileSync(file, options, ...rest) {
+    const utf8 = options === 'utf8' || (options && options.encoding === 'utf8');
+    if (utf8 && typeof file === 'string' && file.endsWith('.js') && file.startsWith(RENDERER_DIR)) {
+      if (!texts.has(file)) texts.set(file, realReadFileSync.call(this, file, options, ...rest));
+      return texts.get(file);
+    }
+    return realReadFileSync.call(this, file, options, ...rest);
+  };
+  readFileSyncCached.cachesRendererScripts = true;
+  fs.readFileSync = readFileSyncCached;
+}
+
+// Two things about the page's timers, installed once per process over the global `setTimeout`:
+// - The stores guard every bridge call with a 10 s timer that a held answer (`new Promise(() => {})`) never clears. Left alive it
+//   keeps the test process running for up to 10 s after the last case. Timers of 1 s or more are unref'd: no Team test awaits one
+//   for real (they use the mock clock), so nothing waits on them, and they still fire if the process is alive for other reasons.
+// - Timers of 0 or 1 ms (the export's "saving" turn, a field's blur, JSDOM's selection events) are counted while they are pending,
+//   so `flush()` can wait for exactly those, instead of sleeping on the 15 ms Windows timer tick or spinning for a fixed time.
+const LONG_TIMER_MS = 1_000;
+const REAL_SET_TIMEOUT = globalThis.setTimeout.realSetTimeout || globalThis.setTimeout;
+const TINY_TIMER_MS = 1;
+const tinyTimers = new Set();
+const sleepForReal = (ms) => new Promise((resolve) => { REAL_SET_TIMEOUT(resolve, ms); });
+if (!globalThis.setTimeout.tracksTinyTimers) {
+  const realSetTimeout = globalThis.setTimeout;
+  const realClearTimeout = globalThis.clearTimeout;
+  const setTimeoutTracked = function setTimeout(fn, ms, ...args) {
+    const delay = Number(ms) || 0;
+    if (delay > TINY_TIMER_MS || typeof fn !== 'function') {
+      const timer = realSetTimeout(fn, ms, ...args);
+      if (delay >= LONG_TIMER_MS && typeof timer?.unref === 'function') timer.unref();
+      return timer;
+    }
+    const timer = realSetTimeout(function tiny(...rest) { tinyTimers.delete(timer); return fn.apply(this, rest); }, ms, ...args);
+    tinyTimers.add(timer);
+    return timer;
+  };
+  setTimeoutTracked.tracksTinyTimers = true;
+  setTimeoutTracked.realSetTimeout = realSetTimeout;
+  globalThis.setTimeout = setTimeoutTracked;
+  globalThis.clearTimeout = function clearTimeout(timer) { tinyTimers.delete(timer); return realClearTimeout(timer); };
+}
+// Web Crypto's `subtle.digest` (the Files editor's content hash) runs on the thread pool: no timer or immediate stands for it,
+// so `flush()` would return before it ended. The calls are counted while they are pending and `flush()` waits for them.
+const pendingWork = new Set();
+const subtle = globalThis.crypto && globalThis.crypto.subtle;
+if (subtle && !subtle.digest.tracksWork) {
+  const realDigest = subtle.digest.bind(subtle);
+  const digestTracked = (...args) => {
+    const work = realDigest(...args);
+    pendingWork.add(work);
+    const done = () => { pendingWork.delete(work); };
+    work.then(done, done);
+    return work;
+  };
+  digestTracked.tracksWork = true;
+  subtle.digest = digestTracked;
+}
+
+// How many 0 ms and 1 ms timers are armed and neither fired nor cleared (a cleared one leaves the set when it is looked at).
+function tinyPending() {
+  for (const timer of tinyTimers) if (timer._destroyed) tinyTimers.delete(timer);
+  return tinyTimers.size;
+}
 // Main's own payload check: a bridge call main would refuse fails the test at its teardown (slice 2c fix list M5).
 // Loaded at the first call, so a test that makes none loads no services/team module (team-off.test.js).
 const mainRefuses = (name, payload) => {
@@ -26,11 +100,72 @@ const CODE = 'jteam1_SECRETINVITECODEforTEST';
 const DEVICE_CODE = 'jteam1_DEVICECODEforTEST';
 // The store waits this long after a push before it re-reads lists (renderer-team-store.js).
 const PUSH_SETTLE_MS = 250;
+// The wait before the search box asks (renderer-team-search.js WAIT_MS), and the composer's pause before it saves a draft (renderer-team-composer.js DRAFT_PAUSE_MS).
+const SEARCH_WAIT_MS = 300;
+const DRAFT_PAUSE_MS = 500;
 
-const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
-async function flush() { for (let i = 0; i < 8; i += 1) await settle(); }
-// After a push: past the store's trailing delay, then the reads it started.
-async function pushed() { await new Promise((resolve) => setTimeout(resolve, PUSH_SETTLE_MS + 30)); await flush(); }
+// The animation frames a page has asked for and not yet had (JSDOM runs them on a 60 Hz timer). Only windows given to `trackFrames`
+// count; `flush()` waits one frame for them, as the old flush did by sleeping through several timer ticks.
+const FRAME_WAIT_MS = 20;
+const frames = new Set();
+function trackFrames(window) {
+  if (typeof window.requestAnimationFrame !== 'function') return () => {};
+  const request = window.requestAnimationFrame.bind(window);
+  const cancel = window.cancelAnimationFrame.bind(window);
+  const mine = new Map();
+  window.requestAnimationFrame = (callback) => {
+    const token = {};
+    token.id = request((time) => { frames.delete(token); mine.delete(token.id); callback(time); });
+    frames.add(token);
+    mine.set(token.id, token);
+    return token.id;
+  };
+  window.cancelAnimationFrame = (id) => {
+    const token = mine.get(id);
+    if (token) { frames.delete(token); mine.delete(id); }
+    cancel(id);
+  };
+  return () => { for (const token of mine.values()) frames.delete(token); mine.clear(); };
+}
+
+// A turn of the event loop that also lets the 0 and 1 ms timers of the code under test run. A bare `setTimeout(resolve, 0)` costs
+// about 15 ms on Windows (the OS timer tick), and eight of them were the old `flush()`; `setImmediate` costs nothing but would not
+// wait for a timer. So: turns on `setImmediate`, then more of them for as long as such a timer is pending (at most DRAIN_MS: a
+// chain that keeps arming new ones is not waited out). A timer that fell due while this process was descheduled runs in the first
+// turn after it, before the caller goes on (the timers phase comes first in a loop turn).
+const DRAIN_MS = 50;
+const immediate = () => new Promise((resolve) => { setImmediate(resolve); });
+async function drainTinyTimers() {
+  const start = performance.now();
+  for (let round = 0; round < 5; round += 1) {
+    while (tinyPending() > 0 && performance.now() - start < DRAIN_MS) await immediate();
+    if (pendingWork.size === 0) break;
+    await Promise.allSettled([...pendingWork]);
+    await immediate();
+  }
+  await immediate();
+}
+async function settle() { await immediate(); await drainTinyTimers(); }
+// Eight turns of promises and immediates, then the 0 and 1 ms timers they armed (the export's saving turn, then its dialog).
+async function flush() {
+  for (let i = 0; i < 8; i += 1) await immediate();
+  await drainTinyTimers();
+  for (let round = 0; round < 3 && frames.size > 0; round += 1) {
+    await sleepForReal(FRAME_WAIT_MS);
+    await drainTinyTimers();
+  }
+}
+// Runs `act` on the mock clock, moves the clock `ms` forward so the timers `act` armed (a debounce, a pause, a push's settle time)
+// fire without the test sleeping for them, then flushes the reads they start. Only `act` and the tick are mocked: the clock is
+// reset before the flush, so a timer armed by a read that follows is a real one, as in the app. Not for a test that has
+// `t.mock.timers` enabled itself (the mock can be enabled once): there, tick that clock.
+async function elapse(ms, act) {
+  mock.timers.enable({ apis: ['setTimeout'] });
+  try { await act(); mock.timers.tick(ms); } finally { mock.timers.reset(); }
+  await flush();
+}
+// After a push (`act` sends it): past the store's trailing delay, then the reads it started.
+const pushed = (act) => elapse(PUSH_SETTLE_MS, act);
 // Under mocked timers `flush` (a setTimeout) would never return; the stubbed bridge only needs microtasks.
 async function micro() { for (let i = 0; i < 60; i += 1) await Promise.resolve(); }
 
@@ -112,6 +247,8 @@ function harness({ host = NONE, teams = [], answers = {}, show = true, models = 
     + '<section class="main-view team-view view-offscreen" id="teamView" inert aria-hidden="true"></section></body>',
     { url: 'https://jenny.invalid/', pretendToBeVisual: true });
   const { window } = dom;
+  const untrackFrames = trackFrames(window);
+  window.stylesheetLoaderUtils = require('../../renderer/shared/stylesheet-loader-utils'); // as in the app (row 236 W1.1)
   const saved = {};
   for (const key of ['window', 'document', 'inventory', 'inventoryContextMenu', 'inventoryTextField', 'rendererSettingsTeamSection', 'rendererTeamExport', 'rendererTeamModelStore', ...SHELL_GLOBALS]) saved[key] = globalThis[key];
   globalThis.window = window;
@@ -157,6 +294,7 @@ function harness({ host = NONE, teams = [], answers = {}, show = true, models = 
     inviteCreate: () => ({ ok: true, invite_id: 'invite_one', expires_at: Date.UTC(2026, 10, 11, 14, 5) }),
     inviteReveal: () => ({ ok: true, invite: CODE }),
     deviceInvite: () => ({ ok: true, invite_id: 'invite_dev', expires_at: 3, invite: DEVICE_CODE }),
+    executionStatus: () => ({ ok: true, execution: { enabled: false, allow_dep_prepare: false, state: 'disabled', reason: null } }),
     hostPairOpen: () => ({ ok: true, pairing: { ...pairing(), code: PAIR_CODE, pattern: [...PAIR_PATTERN] } }),
     hostPairReveal: () => ({ ok: true, code: PAIR_CODE, pattern: [...PAIR_PATTERN] }),
     hostPairCancel: () => ({ ok: true }),
@@ -190,6 +328,7 @@ function harness({ host = NONE, teams = [], answers = {}, show = true, models = 
   if (show) section.showTeamSection({ container });
   const restore = () => {
     cleanups.splice(0).forEach((fn) => fn());
+    untrackFrames();
     // Slice 2c: waiting files (the hour's timer) and the pictures' cache are module state, as the gate's teardown clears them.
     for (const name of ['attach', 'files']) require.cache[require.resolve(`../../renderer/team/renderer-team-${name}`)]?.exports.disposeAll();
     section.leaveTeamSection();
@@ -299,14 +438,19 @@ function shell(h, { flag = true, activeView = 'chat', resolved = true, layout = 
 // JSDOM has no layout. This gives the timeline (`.team-scroll`) a height of 400 px, 40 px per message
 // row and 20 px per other row, and a scroll position clamped like a browser's; the window has focus.
 // With `narrow`, the view is under 720 px: on the list screen the channel is `display: none`, so the log
-// measures 0 and ignores scrolling, as team-chat.css makes it.
+// measures 0 and ignores scrolling, as the team-chat-*.css sheets make it.
 function layout(h, { focused = true, narrow = false } = {}) {
   const { window } = h;
   const proto = window.HTMLElement.prototype;
   const tops = new WeakMap();
   const hidden = (el) => narrow && el.closest('.team-shell')?.dataset.screen === 'list';
   const isScroll = (el) => el.classList.contains('team-scroll') && !hidden(el);
-  const height = (el) => [...el.children].reduce((sum, child) => sum + (child.classList.contains('team-msg') ? 40 : 20), 0);
+  // Walks the siblings: spreading `el.children` goes through jsdom's HTMLCollection proxy, which cost seconds with 400 rows.
+  const height = (el) => {
+    let sum = 0;
+    for (let child = el.firstElementChild; child; child = child.nextElementSibling) sum += child.classList.contains('team-msg') ? 40 : 20;
+    return sum;
+  };
   const max = (el) => Math.max(0, height(el) - 400);
   const saved = ['scrollHeight', 'clientHeight', 'scrollTop'].map((name) => [name, Object.getOwnPropertyDescriptor(proto, name)]);
   Object.defineProperty(proto, 'scrollHeight', { configurable: true, get() { return isScroll(this) ? height(this) : 0; } });
@@ -409,7 +553,7 @@ const OWN_KEY_CASES = [
 
 module.exports = {
   TEAM, OTHER, ME, DOT, MAYA, DESK, LAPTOP, CODE, DEVICE_CODE, CHAN, CHAT_MEMBERS, PAIR_ID, PAIR_CODE, PAIR_PATTERN, pairing,
-  flush, pushed, micro, snapshot, memberTeam, hostState, NONE, device, ROSTER, inventory, harness, shell, layout,
+  settle, flush, trackFrames, elapse, pushed, SEARCH_WAIT_MS, DRAFT_PAUSE_MS, micro, snapshot, memberTeam, hostState, NONE, device, ROSTER, inventory, harness, shell, layout,
   chatChannel, chatMember, msgId, message, overview, openChat, heldAnswers,
   liveTimers, menu, menuLabels, type, key,
   ROOT, rootMsg, reply, threadAnswer, byRoot, openThreadChat, threadOf, threadIds, channelRow, openThreadFrom, chatPush, pushMessages,

@@ -500,3 +500,40 @@ def test_engine_messages_without_audio_never_adds_the_audio_key() -> None:
     )
 
     assert all("audio" not in row for row in result)
+
+
+def test_engine_messages_puts_the_video_note_on_the_anchor_row_only() -> None:
+    from sidecar.ai.engines.base import VideoNote
+
+    stills = (_vision_image(), _vision_image())
+    note = VideoNote(text="NOTE", still_count=2)
+    result = engine_messages(
+        [
+            {"role": "user", "content": "older"},
+            {"role": "assistant", "content": "answer"},
+            {"role": "user", "content": "current"},
+        ],
+        primary_system_text="system",
+        vision_images=stills,
+        vision_anchor_text="current",
+        video_note=note,
+    )
+
+    assert result[-1]["images"] == list(stills)
+    assert result[-1]["video_note"] == note
+    assert all("video_note" not in row for row in result[:-1])
+
+
+def test_a_steered_rows_own_images_go_before_the_turns_so_video_stills_stay_last() -> None:
+    from sidecar.ai.engines.base import VideoNote
+
+    own, stills = _vision_image(), (_vision_image(), _vision_image())
+    result = engine_messages(
+        [{"role": "user", "content": "current", "images": [own]}],
+        primary_system_text="system",
+        vision_images=stills,
+        vision_anchor_text="current",
+        video_note=VideoNote(text="NOTE", still_count=2),
+    )
+
+    assert result[-1]["images"] == [own, *stills]

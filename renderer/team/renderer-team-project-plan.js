@@ -20,7 +20,7 @@
 
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || ((k, d, p) => (p ? String(d).replace(/\{(\w+)\}/g, (m, n) => (Object.hasOwn(p, n) ? String(p[n]) : m)) : d));
   const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
-    || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+    || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
   const chipOf = (o) => ((globalThis.inventory || {}).chip || require('../inventory/chip'))(o);
   const fieldOf = (o) => (globalThis.inventoryTextField || require('../inventory/text-field'))(o);
 
@@ -99,7 +99,7 @@
       const title = jt('team.plan.title', 'Plan mode: Jenny plans first and changes nothing until a plan is accepted. It applies to everyone in this conversation.')
         + ' ' + (reason || jt('team.plan.shortcutAlt', 'Shift+Tab or Alt+P switches it.'));
       const button = chipOf({ domId: (o.idPrefix || '') + 'teamConvPlanChip', label: jt('team.plan.chip', 'Plan'), iconHtml: ICON, pressed: isOn, title, className: 'composer-plan-chip' });
-      return '<span class="team-conv-ctl team-conv-ctl--plan">' + button.replace(/^<(\w+)/, '<$1 data-plan-chip aria-keyshortcuts="Shift+Tab Alt+P"' + (reason ? ' aria-disabled="true"' : '')) + '</span>';
+      return '<span class="team-conv-ctl team-conv-ctl--plan">' + button.replace(/^<(\w+)/, '<$1 data-plan-chip aria-keyshortcuts="Shift+Tab Alt+P"' + (!isOn ? ' data-chip-idle="true"' : '') + (reason ? ' aria-disabled="true"' : '')) + '</span>';
     }
     async function setPlan(next) {
       const answer = await o.change({ plan_mode: next });

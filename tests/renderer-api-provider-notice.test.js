@@ -7,6 +7,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
+const { createControllerHarness } = require('./helpers/send-controller-harness');
 const { groupCatalogEntries } = require('../renderer/chat/renderer-composer-model-picker-utils.js');
 const { createApiProviderNotice, instanceIdOf } = require('../renderer/chat/renderer-api-provider-notice.js');
 
@@ -115,13 +116,53 @@ test('two sends while the dialog is open share it', async () => {
   assert.equal(dialogs.length, 1);
 });
 
-test('the send boundary asks the notice right after the Auto-run gate', () => {
-  const source = require('fs').readFileSync(require('path').join(__dirname, '..', 'renderer', 'chat', 'renderer-send-utils.js'), 'utf8');
-  const auto = source.indexOf('confirmAutoSend');
-  const notice = source.indexOf('rendererApiProviderNotice?.confirmFirstSend?.(runtimePreferences.preferredModel || state.status?.model)');
-  const outbox = source.indexOf('Legacy outbox capture and draft consumption must precede any await');
-  assert.ok(auto > 0 && notice > auto && outbox > notice);
-  assert.match(source.slice(notice, notice + 200), /if \(providerNotice !== true && await providerNotice !== true\) return null;/);
+// The send boundary (startPromptSend) drives the real controller against recording stand-ins for the two gates.
+const PROVIDER_MODEL = 'api-provider/openrouter/openai/gpt-6-luna';
+function sendBoundary(t, { auto = true, notice = true, busy = false } = {}) {
+  const order = [];
+  const saved = { run: globalThis.rendererRunModeControl, notice: globalThis.rendererApiProviderNotice };
+  globalThis.rendererRunModeControl = { confirmAutoSend: (sessionId) => { order.push(`auto:${sessionId}`); return auto; } };
+  globalThis.rendererApiProviderNotice = { confirmFirstSend: (model) => { order.push(`notice:${model}`); return notice; } };
+  const harness = createControllerHarness([], { runtimePreferences: { preferredModel: PROVIDER_MODEL } });
+  if (busy) harness.multiStreamController.registerStream('session-1', 'stream-active');
+  t.after(() => {
+    harness.restore();
+    for (const [key, name] of [['run', 'rendererRunModeControl'], ['notice', 'rendererApiProviderNotice']]) {
+      if (saved[key] === undefined) delete globalThis[name]; else globalThis[name] = saved[key];
+    }
+  });
+  const send = () => harness.controller.startPromptSend('hello', { sessionIdOverride: 'session-1' });
+  return { harness, order, send, queued: () => harness.state.queuedSendBySession.get('session-1') };
+}
+
+test('the send boundary asks the notice right after the Auto-run gate and a declined notice stops the send', async (t) => {
+  const open = sendBoundary(t);
+  await open.send();
+  assert.deepEqual(open.order, ['auto:session-1', `notice:${PROVIDER_MODEL}`]);
+  assert.equal(open.harness.calls.startStream.length, 1);
+
+  for (const [answer, name] of [[false, 'a synchronous no'], [Promise.resolve(false), 'a dialog Cancel']]) {
+    const declined = sendBoundary(t, { notice: answer });
+    assert.equal(await declined.send(), null, name);
+    assert.equal(declined.harness.calls.startStream.length, 0, name);
+  }
+  const confirmed = sendBoundary(t, { notice: Promise.resolve(true) });
+  await confirmed.send();
+  assert.equal(confirmed.harness.calls.startStream.length, 1, 'the dialog Send lets it through');
+
+  const autoDeclined = sendBoundary(t, { auto: false });
+  assert.equal(await autoDeclined.send(), null);
+  assert.deepEqual(autoDeclined.order, ['auto:session-1'], 'a declined Auto-run gate never reaches the notice');
+});
+
+test('a send queued behind a busy session is held back by the notice before the outbox captures it', async (t) => {
+  const declined = sendBoundary(t, { busy: true, notice: Promise.resolve(false) });
+  assert.equal(await declined.send(), null);
+  assert.equal(declined.queued(), undefined, 'a declined notice leaves nothing queued');
+  const confirmed = sendBoundary(t, { busy: true, notice: Promise.resolve(true) });
+  await confirmed.send();
+  assert.ok(confirmed.queued(), 'the confirmed send is queued behind the busy session');
+  assert.equal(confirmed.harness.calls.startStream.length, 0);
 });
 
 test('the credit reader answers per model, lists credits lowest first and tells subscribers about changes', async () => {

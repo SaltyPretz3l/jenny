@@ -39,6 +39,51 @@ const MAX_ARGS = 32;
 const MAX_ARG_CHARS = 1024;
 const MAX_PACKAGE_JSON_BYTES = 256 * 1024;
 
+// Row 236 W3.1: a finder's answer is remembered per probe function and key (callers put the
+// platform, the PATH and the project folder in it) for PROBE_MEMO_TTL_MS, as the terminal's shell
+// list is. `refresh` (the owner's explicit Refresh) skips the stored answer and stores the new
+// one. A finder that throws or rejects stores nothing, and an answer that cannot be copied is
+// returned without being stored. Every caller gets its own copy, so none can change a stored one.
+const PROBE_MEMO_TTL_MS = 60_000;
+const PROBE_MEMO_LIMIT = 128;
+
+function createProbeMemo({ now = Date.now } = {}) {
+  const tables = new WeakMap();
+  const copy = (value) => (typeof value === 'object' && value !== null ? structuredClone(value) : value);
+  return {
+    run(scope, parts, compute, { refresh = false } = {}) {
+      let table = tables.get(scope);
+      if (!table) {
+        table = new Map();
+        tables.set(scope, table);
+      }
+      const key = JSON.stringify(parts);
+      const at = now();
+      const kept = table.get(key);
+      if (kept && !refresh && at - kept.at < PROBE_MEMO_TTL_MS) return kept.read();
+      table.delete(key);
+      const value = compute();
+      let entry;
+      try {
+        entry = typeof value?.then === 'function'
+          ? { at, read: () => value.then(copy) }
+          : { at, read: ((stored) => () => copy(stored))(copy(value)) };
+      } catch (_error) {
+        return value;
+      }
+      while (table.size >= PROBE_MEMO_LIMIT) table.delete(table.keys().next().value);
+      table.set(key, entry);
+      if (typeof value?.then === 'function') {
+        const forget = () => { if (table.get(key) === entry) table.delete(key); };
+        value.then(undefined, forget);
+      }
+      return entry.read();
+    },
+  };
+}
+
+const serverProbes = createProbeMemo();
+
 function pathApi(platform) {
   return platform === 'win32' ? path.win32 : path.posix;
 }
@@ -198,6 +243,7 @@ function resolveOverride(language, override, platform) {
  * @param {string} options.language one of LANGUAGES
  * @param {object} [options.env] the environment the server will run in (its PATH is searched)
  * @param {Record<string, {program: string, args?: string[]}>} [options.overrides] owner-set programs by language
+ * @param {boolean} [options.refresh] true to search again and replace the answer remembered for 60 s
  * @param {boolean} [options.projectLocal] false for a server the agent starts (owner decision,
  *   2026-12-08): the project's own `node_modules` is not searched, and a program or script
  *   inside the project is refused, because the agent can write those files
@@ -205,9 +251,15 @@ function resolveOverride(language, override, platform) {
  *     label: string, version: string, source: 'project'|'path'|'custom', memoryLimitMb: number, idleMs: number}}
  *   | {ok: false, code: 'unsupported_language'|'not_found'|'node_not_found'|'bad_override'|'unsupported_program'|'project_local_server'}}
  */
-function resolveLanguageServer({ root, language, env = process.env, platform = process.platform, overrides = null, projectLocal = true } = {}) {
+function resolveLanguageServer(options = {}) {
+  const { root, language, env = process.env, platform = process.platform, overrides = null, projectLocal = true, refresh = false } = options;
   if (!LANGUAGES.includes(language)) return { ok: false, code: 'unsupported_language' };
   const override = overrides && Object.hasOwn(overrides, language) ? overrides[language] : null;
+  const parts = [platform, String(env?.PATH ?? env?.Path ?? ''), typeof root === 'string' ? root : '', language, projectLocal, override];
+  return serverProbes.run(resolveLanguageServer, parts, () => resolveLanguageServerNow({ root, language, env, platform, override, projectLocal }), { refresh });
+}
+
+function resolveLanguageServerNow({ root, language, env, platform, override, projectLocal }) {
   const resolved = override
     ? resolveOverride(language, override, platform)
     : RESOLVERS[language]({ root: typeof root === 'string' && projectLocal ? root : '', env, platform });
@@ -239,4 +291,4 @@ function languageOfId(languageId) {
   return LANGUAGES.find((language) => LANGUAGE_IDS[language].includes(languageId)) || null;
 }
 
-module.exports = { LANGUAGES, LANGUAGE_IDS, LIMITS, PREFERENCE_KEYS, languageOfId, overridesFromPreferences, resolveLanguageServer };
+module.exports = { LANGUAGES, LANGUAGE_IDS, LIMITS, PREFERENCE_KEYS, createProbeMemo, languageOfId, overridesFromPreferences, resolveLanguageServer };

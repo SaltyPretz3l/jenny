@@ -14,6 +14,7 @@ const test = require('node:test');
 
 const { command, createFixture, createSession } = require('../helpers/command-router-fixture');
 const { BOUNDED, STREAM, assertNoNames, reasonOf, setup } = require('./helpers/team-approvals-fixture');
+require('./helpers/no-disk-flush').stubForFile();
 
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u;
 

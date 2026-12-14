@@ -25,11 +25,11 @@ _DEFAULT_CHATGPT_MODEL = "gpt-5.5"
 _TURN_EXTRA_TOOL_STEPS = 90  # browser 30 + computer 60, see iteration_limits.turn_tool_call_limit
 _PROVIDER_ENGINE_EXPORTS = frozenset(
     {
+        "ChatGPTSubscriptionEngine",
         "CodexCliEngine",
         "OllamaEngine",
         "OpenAICompatibleEngine",
         "ReplayEngine",
-        "ResponsesDescriptorEngine",
         "VLLMEngine",
     }
 )
@@ -258,9 +258,7 @@ def _create_openai_compatible_selection(
         def initialize() -> None:
             if resolved_model:
                 engine.load_model(resolved_model)
-            else:
-                # No model to bind: still prove the port answers, or a dead
-                # endpoint reads as a ready runtime.
+            elif not config.defer_engine_probe:
                 engine.probe_reachable()
 
         return engine, resolved_model, initialize
@@ -334,15 +332,14 @@ def _create_codex_cli_selection(
 def _create_chatgpt_selection(
     config: RuntimeConfig,
     *,
-    provider_descriptor: dict[str, Any] | None = None,
     provider_authority_check: Callable[[], bool] | None = None,
     capability_profile_store: Any | None = None,
 ) -> EngineSelection:
     from sidecar.ai.engines.provider_registry import (
-        ResponsesDescriptorEngine,
+        ChatGPTSubscriptionEngine,
     )
 
-    engine_class = globals().get("ResponsesDescriptorEngine", ResponsesDescriptorEngine)
+    engine_class = globals().get("ChatGPTSubscriptionEngine", ChatGPTSubscriptionEngine)
     access_token = str(config.chatgpt_access_token or "").strip()
     if not access_token:
         return _build_mock(
@@ -350,15 +347,6 @@ def _create_chatgpt_selection(
             fallback_reason="chatgpt engine unavailable: not signed in",
             capability_profile_store=capability_profile_store,
         )
-    if provider_descriptor is None:
-        # Core since the plugin platform retirement (stage 2): the descriptor no
-        # longer waits for a plugin runtime generation. The engine still
-        # validates it on every build, so a bad constant fails closed.
-        from sidecar.ai.engines.provider_registry import (
-            CORE_CHATGPT_PROVIDER_DESCRIPTOR,
-        )
-
-        provider_descriptor = CORE_CHATGPT_PROVIDER_DESCRIPTOR
     resolved_model = str(config.model or _DEFAULT_CHATGPT_MODEL).strip() or _DEFAULT_CHATGPT_MODEL
     # Reasoning items are replayed once per admitted function_call, so the cache must
     # cover a whole turn's tool budget or long turns lose their oldest replay items.
@@ -372,13 +360,12 @@ def _create_chatgpt_selection(
 
     def build() -> tuple[BaseEngine, str, Callable[[], None]]:
         engine = engine_class(
-            descriptor=provider_descriptor,
-            model_catalog=config.chatgpt_model_catalog,
             model=resolved_model,
             access_token=access_token,
             account_id=config.chatgpt_account_id,
             max_reasoning_items=max_reasoning_items,
             authority_check=provider_authority_check,
+            model_catalog=config.chatgpt_model_catalog,
         )
         return engine, resolved_model, lambda: engine.load_model(resolved_model)
 
@@ -499,13 +486,15 @@ def _create_vllm_selection(
     capability_profile_store: Any | None = None,
 ) -> EngineSelection:
     from sidecar.ai.engines.provider_registry import VLLMEngine
-
     engine_class = globals().get("VLLMEngine", VLLMEngine)
-    resolved_model = str(config.model or _DEFAULT_VLLM_MODEL).strip() or _DEFAULT_VLLM_MODEL
+    raw_model = str(config.model or "").strip()
+    defer = not raw_model and config.defer_engine_probe
+    resolved_model = "" if defer else (raw_model or _DEFAULT_VLLM_MODEL)
 
     def build() -> tuple[BaseEngine, str, Callable[[], None]]:
         engine = engine_class(host=config.api_url if config.api_url else None)
-        return engine, resolved_model, lambda: engine.load_model(resolved_model)
+        init = (lambda: None) if defer else (lambda: engine.load_model(resolved_model))
+        return engine, resolved_model, init
 
     return _init_or_fallback(
         "vllm",
@@ -520,7 +509,6 @@ def create_engine(
     *,
     progress_callback: Callable[[dict[str, Any]], None] | None = None,
     capability_profile_store: Any | None = None,
-    provider_descriptor: dict[str, Any] | None = None,
     provider_authority_check: Callable[[], bool] | None = None,
 ) -> EngineSelection:
     """Create and load the active engine for a runtime configuration.
@@ -570,7 +558,6 @@ def create_engine(
     if requested_type == "chatgpt":
         return _create_chatgpt_selection(
             config,
-            provider_descriptor=provider_descriptor,
             provider_authority_check=provider_authority_check,
             capability_profile_store=capability_profile_store,
         )

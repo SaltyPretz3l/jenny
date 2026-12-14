@@ -12,6 +12,7 @@
 
 const ENGINE_TYPE = 'openai-compatible';
 const UNLISTED_PACK_STATES = Object.freeze(['failed', 'missing']);
+const { offlineLocalThinkingCapabilities, readObservedCapabilities } = require('./llama-server-model-entries');
 
 function strataModelOf(service) {
   try {
@@ -43,6 +44,7 @@ function strataModelEntries(service) {
   if (install?.found !== true || setup?.found !== true || UNLISTED_PACK_STATES.includes(packs?.native)) return [];
   const settings = service.configService?.getLocalEngines?.()?.strata || null;
   const paramsB = Number(model.state.model.paramsB);
+  const thinking = offlineLocalThinkingCapabilities(model.id, readObservedCapabilities(service, model.id));
   return [{
     id: model.id,
     engine_type: ENGINE_TYPE,
@@ -50,7 +52,7 @@ function strataModelEntries(service) {
     managed: 'strata',
     // So model-size-class does not read "inkling-2-mini" as unknown (plan step 3).
     ...(Number.isFinite(paramsB) && paramsB > 0 ? { parameter_size: `${paramsB}B` } : {}),
-    capabilities: { vision: settings?.vision !== false && !UNLISTED_PACK_STATES.includes(packs?.vision) },
+    capabilities: { vision: settings?.vision !== false && !UNLISTED_PACK_STATES.includes(packs?.vision), ...(thinking || {}) },
   }];
 }
 

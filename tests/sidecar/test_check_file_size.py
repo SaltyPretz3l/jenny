@@ -84,7 +84,7 @@ def test_file_size_check_enforces_active_css_files(tmp_path, monkeypatch, capsys
 def test_file_size_check_enforces_renderer_source_files(tmp_path, monkeypatch, capsys) -> None:
     module = _load_check_file_size_module()
     repo_root = tmp_path / "repo"
-    oversized_source_file = repo_root / "renderer" / "chat" / "renderer-turn-row-projector.js"
+    oversized_source_file = repo_root / "renderer" / "chat" / "renderer-stream-rehydrate.js"
     _write_lines(oversized_source_file, module.MAX_LINES + module.BUFFER_LINES + 1)
     _configure_repo_root(module, monkeypatch, repo_root)
 
@@ -93,7 +93,7 @@ def test_file_size_check_enforces_renderer_source_files(tmp_path, monkeypatch, c
 
     assert exit_code == 1
     assert "FAIL: file-size ceiling exceeded" in output
-    assert "renderer/chat/renderer-turn-row-projector.js" in output
+    assert "renderer/chat/renderer-stream-rehydrate.js" in output
 
 
 def test_file_size_check_fails_for_oversized_active_source(tmp_path, monkeypatch, capsys) -> None:

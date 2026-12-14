@@ -51,12 +51,9 @@ function createHarness(t, options = {}) {
         };
       },
     },
-    turnRowProjectorUtils: {
-      projectTurnRows: () => hydratedRows,
-      projectTurn: () => ({ rows: hydratedRows, viewModel: null }),
+    streamRehydrateUtils: {
+      projectPersistedEventsWithReducer: () => ({ rows: hydratedRows, viewModel: null }),
     },
-    streamRehydrateUtils: {},
-    isCanonicalRendererProjectionEnabled: () => false,
     isRenderTelemetryEnabled: () => options.telemetryEnabled !== false,
     recordChatTimelineRolloutSignal(sessionId, signal, details) {
       rolloutSignals.push({ sessionId, signal, details });

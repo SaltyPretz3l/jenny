@@ -1,92 +1,73 @@
 ---
 kind: operations-doc
-last_reviewed: 2026-11-17
+last_reviewed: 2026-12-09
 ---
 
-# Demo clips
+# Demo clips & media workflow
 
-Short looping clips of the app for the README and other promo material. They are
-recorded by the owner-run clip recorder (`scripts/demo/`), not by CI and not by
-autonomous agents (it opens a real window).
+Short showcase clips and a hero screenshot of Desktop Jenny for the public README (`scripts/packaging/README.dist.md`), Reddit promo edits, and release notes. They are recorded by the owner-run clip recorder (`scripts/demo/`), never by CI or autonomous agents (it launches a real Electron window).
 
-## What each clip shows
+## Current `1.11.3` showcase lineup
 
-| File | Scene | What you see |
+| Output basename | Scene id | What it shows |
 |---|---|---|
-| `demo-streaming-tools.gif` / `.mp4` | `streaming-tools` | A prompt about a small sample project is typed into the composer and sent: the thinking row streams, the reply streams, `list_dir` and `read_file` run as real tool calls with their results, then the summary lands. |
-| `demo-assistant-edit.gif` / `.mp4` | `assistant-edit` | A code change asked for in chat: `read_file` runs on its own, `edit_file` stops at the approval block until the cursor allows it once, the structured diff card lands and is opened, and the reply confirms the change. |
-| `demo-calendar-week.gif` / `.mp4` | `calendar-week` | The Home tool from chat: an event and a reminder are written, the week is read back, the reply summarizes it, and the clip ends on the Home agenda with the new entries beside the seeded week. |
-| `demo-ide-tour.gif` / `.mp4` | `ide-tour` | Switching to the IDE, opening a file from the explorer with the git gutter on an uncommitted edit, the terminal panel running the sample project's tests, then the chat dock opened beside the editor and a question about the open file answered in place. |
-| `demo-board-map.gif` / `.mp4` | `board-map` | The Board tab on the project's seeded board (entry point, `add`, parser, ledger file and a rule note, with arrows). A question in the docked chat comes back with a `board` proposal; the new cards show as ghosts until the cursor accepts the additions, they land with their arrows, and Tidy lays the board out. |
-| `demo-palette-reel.gif` / `.mp4` | `palette-reel` | A settled chat with a drawn sketch of the command flow, then six of the built-in palettes (dark, light, and the Jenny XJ-9 pair) switched live, with a caption naming each one and the Reactive Grid and Circuit Trace background effects running. Palettes snap as they do in the app. |
+| `demo-ide-toolchains` | `ide-toolchains` | Workspace IDE on the `1.11.3` workbench: Monaco with LSP diagnostics and Git gutter, build target picker, built-in Node debugger session, docked chat asking for a fix, the new docked approval card above the composer, structured diff, and edit completion. |
+| `demo-team-collab` | `team-collab` | Zero-cloud multiplayer Team: a live loopback Team host with human teammate messages beside `@Jenny` in a Project Chat, Second Eyes peer-review policy, Changes/Revert visibility, and pooled GPU status. |
+| `demo-remote-control` | `remote-control` | Split-frame Desktop + paired Phone Remote Control PWA (`build/remote/`): mobile viewport browsing the live chat, approving a docked/parked edit with bound digest, and Desktop Jenny completing the turn immediately. |
+| `demo-live-browser-loop` | `live-browser-loop` | Local web app served from the demo fixture inside the built-in Browser/Live panel: Jenny inspects the live page with the gliding cursor and amber approval spotlight, applies an approved edit, and verifies the live change. |
+| `demo-board-map` | `board-map` | Refreshed `1.11.3` Project Board: seeded architecture map, Jenny proposing new cards and arrows as ghosts from the docked chat, accept, Tidy layout, and `.canvas` export cue. |
+| `hero-workbench.png` | captured via `--hero` / `ide-toolchains` | High-resolution still frame of the `1.11.3` unified workbench for the top of the public README. |
+
+## Native GitHub MP4 workflow (recommended for public README)
+
+GitHub READMEs render native HTML5 `<video>` players whenever you paste a GitHub-uploaded `.mp4` URL on its own line—delivering crisp 1080p playback with zero 256-color GIF dithering and zero git bloat.
+
+1. Record and encode the 5 MP4 clips (and `docs/media/hero-workbench.png`):
+
+```bash
+npm run demo:record
+npm run demo:encode -- --mp4-only
+```
+
+2. Open any draft issue or PR comment on `SaltyPretz3l/jenny` (no need to submit it), drag-and-drop each `docs/media/demo-*.mp4` file in, and copy the resulting `https://github.com/user-attachments/assets/...` URLs.
+3. Replace each `<!-- DEMO_VIDEO_SLOT: demo-<name>.mp4 ... -->` comment in `scripts/packaging/README.dist.md` with its pasted URL on its own line, and uncomment the `docs/media/hero-workbench.png` image line.
+4. Once the new MP4 URLs are live, remove the legacy `1.8.7` GIF/MP4 files (`demo-streaming-tools.*`, `demo-assistant-edit.*`, `demo-calendar-week.*`, `demo-ide-tour.*`, `demo-palette-reel.*`) from `docs/media/`.
+
+## Clean raw B-roll export (for the 30s sizzle reel editor)
+
+Pass `--clean` to suppress demo caption chips and cursor overlays during recording, and pass `--sizzle` to `demo:encode` to emit high-bitrate 30 fps H.264 MP4s (`-crf 17`, no fade-in/out baked in) under `artifacts/demo/sizzle/` so you can drop crisp footage straight into your video editor with your own transitions, typography, and music:
+
+```bash
+npm run demo:record -- --clean
+npm run demo:encode -- --sizzle
+```
+
+Pass specific scene ids to record or encode a subset, e.g.:
+
+```bash
+npm run demo:record -- ide-toolchains board-map
+npm run demo:encode -- --mp4-only demo-ide-toolchains demo-board-map
+```
 
 ## Honesty note
 
-The clips run the app for real (real renderer, real tool loop, real IDE, real
-terminal), but the model behind every chat turn is the sidecar's scripted
-`replay` engine, not a live language model. The reply text is authored in
-`scripts/demo/demo-replay-scripts/*.json` (the calendar script and prompt carry
-relative date tokens so "this week" is the recording week); the tool calls,
-their results, the approval stop, the diff, the calendar writes, and the test
-run in the terminal are genuine. The sample project (`ledger-cli`) is a fixture
-from `scripts/demo/demo-fixture.js`, materialized into a throwaway workspace at
-`%PUBLIC%\ledger-cli` (a neutral path, since the terminal prompt shows it).
+The scripted showcase clips run the real app (real renderer, real tool loop, real Monaco IDE, real debugger, real loopback Team/Remote Control servers, real file edits, real board mutations), while the chat model behind scripted turns is the sidecar's deterministic `replay` engine so every clip stays reproducible across releases. The sample project (`ledger-cli`) is materialized from `scripts/demo/demo-fixture.js` into a neutral throwaway directory (`%PUBLIC%\ledger-cli-<suffix>` on Windows, or OS temp elsewhere).
 
-The throwaway profile is seeded (`scripts/demo/demo-profile.js`) with history
-so the frame is not empty: eight past chats for the sidebar, written through
-the app's own session store from `scripts/demo/demo-sessions.js`; four
-calendar events for the recording week; for the board clip only, one board
-for the demo project written through the app's board service
-(`seedDemoBoard`); and an always-allow policy for the
-`home` tool so the calendar clip's writes do not stop for approval (the edit
-clip keeps the default policy, which is why `edit_file` waits). The one-time
-"How Jenny works" disclosure is marked acknowledged so it never covers a clip.
+The demo presentation layer (`scripts/demo/demo-presentation.js`) is injected only during recording (never part of the shipped app): visible cursor and click pulse, optional caption chips (omitted under `--clean`), hidden replay-only health pill, representative GPU/VRAM telemetry figures in `#metricList`, and the composer model pill relabelled to `qwen4 · 35b-a3b` (matching the local coding tier highlighted in launch material). Nothing else in frame is altered. Real-GPU live footage (with real title-bar VRAM readouts and live tokens/sec) is recorded separately for Reddit/launch posts.
 
-A demo-only presentation layer (`scripts/demo/demo-presentation.js`) is injected
-for the recording and is not part of the app: the visible cursor and its click
-pulse, the caption chips, an optional palette crossfade (no scene uses it:
-easing every element while the app re-reads its theme colours stalled each
-switch for seconds), the engine lifecycle pill
-hidden (it only means something with a live model), and two pins for chrome
-the scripted engine cannot drive itself: the titlebar CPU / GPU / VRAM figures
-are painted to representative in-use values (the replay engine never touches
-the GPU, so the real figures would read idle), and the composer model pill is relabelled `ornith15 · 9b · Med`, the local model the
-clips stand in for. The turn footer that appears on hover still names the
-scripted engine's own model.
-Nothing else in the frame is altered.
+## Prerequisites for regenerating (owner-run)
 
-## Regenerating (owner-run)
-
-From the repo root, with `npm install` done so `playwright-core` is present and
-`ffmpeg` / `ffprobe` on `PATH`:
-
-```bash
-npm run demo:record   # six real launches on throwaway profiles; window opens inactive
-npm run demo:encode   # frozen-frame check, then GIF (two-pass palette) + MP4 into docs/media/
-```
-
-`demo:record` writes `artifacts/demo/<name>.webm` plus a `.meta.json` carrying
-the commit SHA, viewport, and timings. `demo:encode` refuses a clip whose frame
-count is short, whose unique frames are too few, or whose picture stops changing
-well before the end (a fully covered window can stop producing frames), then walks a fixed size ladder until each GIF is under 6 MB.
-Leave the window unobstructed while it records. Pass scene ids to either
-command to regenerate a subset, e.g. `npm run demo:record -- ide-tour`.
-
-Each recording allocates a unique `ledger-cli-<suffix>` workspace under the
-Windows Public directory (or the system temporary directory elsewhere). It
-never reuses or clears an existing `ledger-cli` project. Cleanup removes only
-directories allocated by that recorder and refuses replaced roots or junctions.
-
-Scene choreography lives in `scripts/demo/demo-scenes.js` (cursor moves, clicks, typed text with a seeded human cadence, captions); the stills harness
-is documented in `docs/captures/README.md`.
+- `npm install` completed (`playwright-core` installed) and `npm run build:remote-pwa` built (for `remote-control`).
+- `ffmpeg` and `ffprobe` on `PATH`.
+- Leave the maximized Jenny window unobstructed while `demo:record` runs (`demo:encode` rejects frozen/occluded captures).
 
 ## Provenance
 
-| Clip | Recorded from commit | Date |
+| Clip | Target release | Status |
 |---|---|---|
-| `demo-streaming-tools` | `ccc294962` (the 1.8.7 cut window) plus the scene fixes in `scripts/demo/`: seeded history, pinned telemetry and model label, device scale 1.75 | 2026-11-17 |
-| `demo-assistant-edit` | `e05333be2` (1.8.7 cut), same scene tree | 2026-11-17 |
-| `demo-calendar-week` | `a5c2e18d7`, same scene tree | 2026-11-17 |
-| `demo-ide-tour` | `ccc294962`, same scene tree | 2026-11-17 |
-| `demo-board-map` | `4cd180b1a` (1.8.7), same scene tree | 2026-11-17 |
-| `demo-palette-reel` | `4cd180b1a` (1.8.7), same scene tree | 2026-11-17 |
+| `demo-ide-toolchains` | `1.11.3` | Scene & replay script updated; awaiting owner `npm run demo:record` run |
+| `demo-team-collab` | `1.11.3` | Scene & loopback team harness added; awaiting owner `npm run demo:record` run |
+| `demo-remote-control` | `1.11.3` | Scene & split-frame phone harness added; awaiting owner `npm run demo:record` run |
+| `demo-live-browser-loop` | `1.11.3` | Scene & local web fixture added; awaiting owner `npm run demo:record` run |
+| `demo-board-map` | `1.11.3` | Refreshed for `1.11.3` workbench; awaiting owner `npm run demo:record` run |
+| `hero-workbench.png` | `1.11.3` | Captured automatically on `ide-toolchains` recording |

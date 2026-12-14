@@ -13,15 +13,7 @@ const {
 } = require('../../services/session-runtime/resource-broker');
 const { cleanupTrackedResources, createTrackedTempDir } = require('../helpers/resource-cleanup');
 
-function deferred() {
-  let resolve;
-  let reject;
-  const promise = new Promise((resolvePromise, rejectPromise) => {
-    resolve = resolvePromise;
-    reject = rejectPromise;
-  });
-  return { promise, resolve, reject };
-}
+const { deferred } = require('../helpers/deferred');
 
 function nextTurn() {
   return new Promise((resolve) => setImmediate(resolve));

@@ -339,12 +339,15 @@
       };
     }
 
-    // The Chats stack's More menu keeps Reset layout only: the Chat room has no docking (D2).
+    // The Chats stack's More menu keeps Reset layout only: the Chat room has no docking (D2). The Chats panel's own
+    // actions come first, since its header row (and that row's overflow button) is hidden here.
     function chatMenu(base) {
       return {
         show(opts) {
           const reset = jt('ide.workbench.resetLayout', 'Reset layout');
-          const items = ((opts && opts.items) || []).filter((item) => item && !item.separator && item.label === reset);
+          const kept = ((opts && opts.items) || []).filter((item) => item && !item.separator && item.label === reset);
+          const panel = typeof d.panelMenuItems === 'function' ? (d.panelMenuItems() || []) : [];
+          const items = panel.length && kept.length ? panel.concat([{ separator: true }], kept) : panel.concat(kept);
           if (items.length && base && typeof base.show === 'function') base.show(Object.assign({}, opts, { items }));
         },
         hide: () => base && base.hide && base.hide(),

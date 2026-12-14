@@ -3,15 +3,15 @@
 A derived cache with the semantic catalog store's conventions: an unreadable
 file is renamed aside and rebuilt, a newer schema is refused
 (``ConversationIndexError``), every write runs in one ``BEGIN IMMEDIATE``
-transaction under one RLock, and caps refuse additions instead of evicting.
-Message text never reaches a log.
+transaction under one RLock (``sidecar.ai.utils.sqlite_store``) and bumps
+``write_revision``, and caps refuse additions instead of evicting. Message text
+never reaches a log.
 """
 
 from __future__ import annotations
 
 import logging
 import sqlite3
-import threading
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -19,7 +19,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from sidecar.ai.semantic.vectors import pack_vector
+from sidecar.ai.semantic.vectors import VECTOR_MATRIX_CACHE, new_store_token, pack_vector
+from sidecar.ai.utils import sqlite_store
 
 logger = logging.getLogger(__name__)
 
@@ -135,17 +136,15 @@ class ConversationStore:
 
     def __init__(self, db_path: Path) -> None:
         self._db_path = Path(db_path)
-        self._lock = threading.RLock()
+        self._writer = sqlite_store.SqliteWriter()
+        self._lock = self._writer.lock
+        self._cache_token = new_store_token()
         self._closed = False
         try:
-            self._db_path.parent.mkdir(parents=True, exist_ok=True)
-            try:
-                self._connection = self._open_and_migrate()
-            except sqlite3.OperationalError:
-                raise  # locked/unopenable is not corruption: never set a healthy file aside
-            except sqlite3.DatabaseError as error:
-                self._set_aside_corrupt_file(error)
-                self._connection = self._open_and_migrate()
+            self._connection = sqlite_store.open_with_recovery(
+                self._db_path, self._open_and_migrate, logger=logger,
+                message="conversation index was unreadable and is rebuilt from scratch",
+            )
         except (sqlite3.Error, OSError) as error:
             raise ConversationIndexError(
                 f"conversation index unavailable ({type(error).__name__})"
@@ -158,31 +157,16 @@ class ConversationStore:
             str(self._db_path), timeout=5.0, check_same_thread=False, isolation_level=None
         )
         try:
-            connection.execute("PRAGMA busy_timeout=5000")
-            connection.execute("PRAGMA foreign_keys=ON")
+            sqlite_store.apply_connection_pragmas(connection)
             self._migrate(connection)
-            connection.execute("PRAGMA journal_mode=WAL")
-            connection.execute("PRAGMA synchronous=NORMAL")
+            sqlite_store.apply_wal_pragmas(connection)
         except BaseException:
             connection.close()
             raise
         return connection
 
-    @staticmethod
-    def _read_version(connection: sqlite3.Connection) -> int:
-        row = connection.execute(
-            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta'"
-        ).fetchone()
-        if row is None:
-            return 0
-        value = connection.execute("SELECT value FROM meta WHERE key = 'schema_version'").fetchone()
-        try:
-            return int(value[0]) if value else 0
-        except (TypeError, ValueError):
-            return 0
-
     def _migrate(self, connection: sqlite3.Connection) -> None:
-        if self._read_version(connection) > CONVERSATION_INDEX_SCHEMA_VERSION:
+        if sqlite_store.read_meta_schema_version(connection) > CONVERSATION_INDEX_SCHEMA_VERSION:
             raise ConversationIndexError("conversation index schema is newer than this app")
         connection.execute("BEGIN IMMEDIATE")
         try:
@@ -197,17 +181,6 @@ class ConversationStore:
             connection.execute("ROLLBACK")
             raise
 
-    def _set_aside_corrupt_file(self, error: sqlite3.DatabaseError) -> None:
-        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-        for suffix in ("", "-wal", "-shm"):
-            source = Path(f"{self._db_path}{suffix}")
-            if source.exists():
-                source.replace(Path(f"{self._db_path}.corrupt-{stamp}{suffix}"))
-        logger.warning(
-            "conversation index was unreadable and is rebuilt from scratch",
-            extra={"error_type": type(error).__name__, "set_aside_suffix": f".corrupt-{stamp}"},
-        )
-
     def close(self) -> None:
         """Close the connection (idempotent) so Electron can move or delete the files."""
         with self._lock:
@@ -215,6 +188,7 @@ class ConversationStore:
                 return
             self._closed = True
             self._connection.close()
+            VECTOR_MATRIX_CACHE.drop_store(self._cache_token)
 
     @property
     def closed(self) -> bool:
@@ -223,18 +197,27 @@ class ConversationStore:
     @property
     def schema_version(self) -> int:
         with self._lock:
-            return self._read_version(self._connection)
+            return sqlite_store.read_meta_schema_version(self._connection)
+
+    @property
+    def write_revision(self) -> int:
+        """Monotonic count of this connection's write transactions."""
+        return self._writer.write_revision
+
+    @property
+    def cache_token(self) -> object:
+        """This store's identity in the vector matrix cache."""
+        return self._cache_token
+
+    def revision_key(self) -> tuple[int, int]:
+        """Changes on any committed write, this connection's or another's."""
+        return self._writer.revision_key(self._connection)
 
     @contextmanager
     def _write(self) -> Iterator[sqlite3.Connection]:
-        with self._lock:
-            self._connection.execute("BEGIN IMMEDIATE")
-            try:
-                yield self._connection
-                self._connection.execute("COMMIT")
-            except BaseException:
-                self._connection.execute("ROLLBACK")
-                raise
+        with self._writer.write(self._connection) as connection:
+            yield connection
+        VECTOR_MATRIX_CACHE.drop_store(self._cache_token)
 
     def _scalar(self, sql: str, params: Sequence[object] = ()) -> int:
         with self._lock:
@@ -349,10 +332,10 @@ class ConversationStore:
     def vector_rows(
         self, model_key: str, dim: int, project_id: str | None, exclude: Sequence[str], *,
         cap: int,
-    ) -> list[tuple[int, bytes, float]]:
-        """Newest-first ``(message rowid, blob, norm)`` in scope, at most ``cap`` rows."""
+    ) -> list[tuple[int, bytes, float, str]]:
+        """Newest-first ``(message rowid, blob, norm, session_id)`` in scope, at most ``cap``."""
         sql = (
-            "SELECT v.message_rowid, v.blob, v.norm FROM message_vectors v"
+            "SELECT v.message_rowid, v.blob, v.norm, m.session_id FROM message_vectors v"
             " JOIN messages m ON m.id = v.message_rowid"
             " JOIN sessions s ON s.session_id = m.session_id"
             f" WHERE v.model_key = ? AND v.dim = ?{_scope_sql(project_id, exclude)}"
@@ -362,7 +345,8 @@ class ConversationStore:
             rows = self._connection.execute(
                 sql, (model_key, dim, *_scope_params(project_id, exclude), int(cap))
             ).fetchall()
-        return [(int(rowid), bytes(blob), float(norm)) for rowid, blob, norm in rows]
+        return [(int(rowid), bytes(blob), float(norm), str(session_id))
+                for rowid, blob, norm, session_id in rows]
 
     def message_rows(self, rowids: Sequence[int]) -> dict[int, MessageRow]:
         if not rowids:

@@ -92,9 +92,10 @@ function harness(options = {}) {
 const ADD = '[data-model-library-folder-action="add-model"]';
 const action = (name) => `[data-model-library-add-action="${name}"]`;
 
-test('the first folder says new models go there', () => {
+test('no GGUF folder claims new models: imports go to Jenny\'s models folder, and the folders are only scanned', () => {
   const h = harness();
-  assert.equal(h.document.querySelector('.model-library-folders-home-note').textContent, 'new models go here');
+  assert.equal(h.document.querySelector('.model-library-folders-home-note'), null);
+  assert.equal(h.document.querySelector('.model-library-folders-path') !== null, true, 'the folder row itself still shows');
   h.controller.dispose();
 });
 

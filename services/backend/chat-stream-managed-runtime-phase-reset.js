@@ -97,9 +97,7 @@ function applyStreamReset(ctx, params) {
   } = ctx;
   // Most resets replace the entire active answer. Tool continuations and
   // terminal wind-downs instead preserve earlier durable segments while
-  // clearing only the current live slice. This deliberately does not depend
-  // on canonicalBridgeEnabled: multi-tool turns need the same persistence
-  // behavior with the canonical bridge canary disabled.
+  // clearing only the current live slice.
   // The Propose nudge has no tool boundary before it, so its prose is saved here and from then on
   // it is an ordinary preserving reset. A real tool_continuation was saved at its boundary.
   const proposeNudge = params.reason === 'propose_nudge';

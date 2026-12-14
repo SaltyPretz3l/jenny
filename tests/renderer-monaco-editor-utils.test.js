@@ -432,6 +432,8 @@ test('every Monaco create site opts in to the mono token and unregisters on disp
   const read = (relativePath) => fs.readFileSync(path.join(repoRoot, relativePath), 'utf8');
 
   const artifactSource = read('renderer/features/renderer-monaco-editor-utils.js');
+  // createIdeFontBinding moved to the fonts part (row 236 W3.4).
+  const fontsSource = read('renderer/features/renderer-monaco-editor-utils-fonts.js');
   // The IDE host's create sites live in the host and its diff-pane and group-editor siblings.
   const ideSource = ['renderer-ide-editor-host', 'renderer-ide-editor-host-diff-pane', 'renderer-ide-editor-host-group-editors']
     .map((name) => read(`renderer/features/${name}.js`)).join('\n');
@@ -462,7 +464,7 @@ test('every Monaco create site opts in to the mono token and unregisters on disp
   assert.match(ideSource, /registerMonacoFontConsumer\(editor, doc\)/);
   assert.match(ideSource, /function releaseGroupEditor\(editor\) \{[\s\S]*?entry\.unregisterFont\?\.\(\);/);
   // ...and the binding must actually invoke every handle it handed out.
-  assert.match(artifactSource, /release\(\) \{\s*handles\.splice\(0\)\.forEach\(/);
+  assert.match(fontsSource, /release\(\) \{\s*handles\.splice\(0\)\.forEach\(/);
 
   // MONACO_DEFAULTS must stay font-free: it is evaluated at module load,
   // before any appearance preference has been applied to the document.

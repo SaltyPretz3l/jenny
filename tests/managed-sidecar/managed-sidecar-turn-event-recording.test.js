@@ -18,7 +18,7 @@ const {
 
 function makeService(persistedMessages) {
   return {
-    featureFlags: { phase_events: true, canonical_turn_events: true },
+    featureFlags: { phase_events: true },
     emit() {},
     _emitServiceLog() {},
     renameSession: async () => null,
@@ -50,7 +50,6 @@ function makeRuntime(streamId, service, collector, options = {}) {
     transcriptPrompt: 'Prompt',
     userMessageId: `user-${streamId}`,
     turnEventCollector: collector,
-    canonicalBridge: options.canonicalBridge === true,
   });
 }
 
@@ -316,7 +315,7 @@ test('tool_continuation reset preserves pre-tool commentary as a phased segment 
   const collector = new CanonicalTurnEventCollector({ turnId: streamId });
   const service = makeService(persistedMessages);
   // Phase 1 preservation is gated behind the shared display flag + canonical path.
-  const runtime = makeRuntime(streamId, service, collector, { canonicalBridge: true });
+  const runtime = makeRuntime(streamId, service, collector);
   const context = { toolContext: {}, handleToolNotification() {} };
 
   // Segment 0: pre-tool reasoning + genuine commentary, then a tool boundary.
@@ -534,7 +533,7 @@ test('tool_continuation reset preserves commentary with the canonical bridge OFF
   const persistedMessages = [];
   const collector = new CanonicalTurnEventCollector({ turnId: streamId });
   const service = makeService(persistedMessages);
-  const runtime = makeRuntime(streamId, service, collector, { canonicalBridge: false });
+  const runtime = makeRuntime(streamId, service, collector);
   const context = { toolContext: {}, handleToolNotification() {} };
 
   streamReasoning(runtime, context, { thinkingId: 'think_pre', chunks: ['plan it.'] });

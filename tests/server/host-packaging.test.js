@@ -160,7 +160,7 @@ function browserBuildFixture() {
   fs.mkdirSync(input, { recursive: true });
   fs.mkdirSync(output, { recursive: true });
   fs.mkdirSync(path.join(root, 'locales'));
-  for (const tag of [...require('../../renderer/shared/i18n-utils').SUPPORTED_TAGS, 'qps-ploc']) {
+  for (const tag of [...require('../../shared/i18n-utils').SUPPORTED_TAGS, 'qps-ploc']) {
     fs.writeFileSync(path.join(root, 'locales', `${tag}.json`), '{}');
   }
   for (const file of ['index.html', 'app.js', 'styles.css']) {
@@ -387,4 +387,162 @@ test('3-11: the team config example loads, with a secret-file key, no pool and n
   assert.equal(config.team.exchangeDir, path.resolve('/mnt/jenny-exchange'));
   const raw = JSON.parse(fs.readFileSync(path.join(ROOT, 'config', 'team-host.example.json'), 'utf8'));
   assert.doesNotMatch(JSON.stringify(raw), /api_key|token|password|"model_endpoint"|"pool"/);
+});
+
+function hostedLinuxSteps() {
+  const yaml = require('js-yaml');
+  const workflow = yaml.load(fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'hosted.yml'), 'utf8'));
+  return { workflow, steps: workflow.jobs['linux-host'].steps };
+}
+
+test('hosted workflow records the image id, an SBOM and uploads both as evidence', () => {
+  const { steps } = hostedLinuxSteps();
+  const index = (matcher) => steps.findIndex((item) => matcher(item));
+  const build = index((item) => /docker build .*jenny-host:ci/.test(item.run || ''));
+  const digest = index((item) => /docker image inspect --format '\{\{\.Id\}\}' jenny-host:ci/.test(item.run || '')
+    && /GITHUB_STEP_SUMMARY/.test(item.run));
+  const sbom = index((item) => /emit_sbom\.py --hosted-inputs/.test(item.run || ''));
+  const upload = index((item) => item.uses === 'actions/upload-artifact@v4');
+  assert.ok(build >= 0 && digest > build, 'image id step must follow the build');
+  assert.ok(sbom > build, 'hosted SBOM step must follow the build');
+  assert.ok(upload > digest && upload > sbom, 'evidence upload must follow both evidence steps');
+  assert.equal(steps[upload].with.name, 'hosted-image-evidence');
+  assert.equal(steps[upload].with['retention-days'], 30);
+  assert.match(steps[digest].run, /\.Created/);
+});
+
+test('hosted workflow runs the backup, restore and rollback probe after the setup smokes', () => {
+  const { steps } = hostedLinuxSteps();
+  const probe = steps.findIndex((item) => /node scripts\/packaging\/probe-host-backup\.js jenny-host:ci\s*$/.test(item.run || ''));
+  const setup = steps.findIndex((item) => /smoke-host-setup\.js jenny-host:ci --localhost/.test(item.run || ''));
+  assert.ok(setup >= 0 && probe > setup, 'the probe step must follow the setup smokes');
+});
+
+test('hosted workflow never publishes an image or widens token permissions', () => {
+  const { workflow, steps } = hostedLinuxSteps();
+  assert.deepEqual(workflow.permissions, { contents: 'read' });
+  for (const job of Object.values(workflow.jobs)) assert.equal(job.permissions, undefined);
+  for (const item of steps) {
+    assert.doesNotMatch(item.run || '', /docker\s+(push|login)/, item.name || item.run);
+  }
+  const raw = fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'hosted.yml'), 'utf8')
+    .split('\n').filter((line) => !/^\s*#/.test(line)).join('\n');
+  assert.doesNotMatch(raw, /docker\s+(push|login)|packages:\s*write/);
+});
+
+const probe = require('../../scripts/packaging/probe-host-backup');
+
+const PROBE_IMAGE = 'jenny-host:ci';
+const observationFor = (names, expect, overrides = {}) => probe.ROLES.map(({ role }) => {
+  const seen = { marker: probe.markerFor(names.id, role, expect.generation), second: expect.second, ...overrides[role] };
+  return `${role} ${seen.marker} ${seen.second}`;
+}).join('\n');
+
+test('backup probe accepts one image reference and an optional --plan only', () => {
+  assert.deepEqual(probe.parseArgs([PROBE_IMAGE]), { image: PROBE_IMAGE, plan: false });
+  assert.deepEqual(probe.parseArgs([PROBE_IMAGE, '--plan']), { image: PROBE_IMAGE, plan: true });
+  for (const bad of [[], ['a', 'b'], [PROBE_IMAGE, '--keep'], ['bad image'], ['x;rm -rf /'], ['--privileged'], ['-v/:/host']]) {
+    assert.throws(() => probe.parseArgs(bad), /usage/, JSON.stringify(bad));
+  }
+  assert.throws(() => probe.generateNames('NOT-HEX!'), /8 lowercase hex/);
+});
+
+test('backup probe plan covers the five volumes, backs up before the second change and rolls back to it', () => {
+  const names = probe.generateNames('0a1b2c3d');
+  const { steps, cleanup } = probe.buildPlan(PROBE_IMAGE, names);
+  const text = steps.map((step) => probe.formatCommand(step.args));
+  const find = (matcher, from = 0) => text.findIndex((line, index) => index >= from && matcher(line));
+  const backup = find((line) => line.includes('tar --numeric-owner -cpf'));
+  const second = find((line) => line.includes('probe-second.txt'));
+  const rollbackRestore = find((line) => line.includes('tar --numeric-owner -xpf'), second);
+  assert.ok(backup > 0 && second > backup && rollbackRestore > second);
+  assert.equal(steps.filter((step) => step.expect).length, 3);
+  assert.deepEqual(steps.filter((step) => step.expect).map((step) => step.expect),
+    [{ generation: 1, second: 'absent' }, { generation: 2, second: 'present' }, { generation: 1, second: 'absent' }]);
+  for (const { role, target } of probe.ROLES) {
+    assert.ok(text[backup].includes(`src=${names.volumes[role]},dst=${target},readonly`), role);
+    assert.ok(text[backup].includes(`-C ${target} .`), role);
+  }
+  const app = steps.find((step) => step.args.includes('-d')).args.join(' ');
+  assert.match(app, /--user 10001:10001 --read-only --cap-drop ALL/);
+  assert.match(app, new RegExp(`${names.volumes.config},dst=/etc/jenny,readonly`));
+  assert.match(app, new RegExp(`${names.volumes.secrets},dst=/run/jenny-secrets,readonly`));
+  // Only generated names, only volume mounts, nothing privileged or shared with the owner.
+  assert.doesNotMatch(text.join('\n'), /docker\.sock|type=bind|--privileged|--network host|--volume|\s-v\s|jenny-host:local|jenny-host_/);
+  const generated = new Set([...cleanup.volumes, ...cleanup.containers]);
+  for (const step of steps) {
+    for (const [index, item] of step.args.entries()) {
+      if (item === '--name' || (/src=/.test(item) && step.args[index - 1] === '--mount')) {
+        const name = item === '--name' ? step.args[index + 1] : item.match(/src=([^,]+)/)[1];
+        assert.ok(generated.has(name), `${name} is not a generated name`);
+      }
+    }
+  }
+  assert.deepEqual(cleanup.volumes, [...probe.ROLES.map(({ role }) => names.volumes[role]), names.backupVolume]);
+});
+
+test('backup probe marker check reports missing, wrong and unexpected state per volume', () => {
+  const names = probe.generateNames('0a1b2c3d');
+  const expect = { generation: 1, second: 'absent' };
+  assert.deepEqual(probe.checkMarkers(names, expect, probe.parseObservation(observationFor(names, expect))), []);
+  const wrong = probe.parseObservation(observationFor(names, expect, {
+    profile: { marker: probe.markerFor(names.id, 'profile', 2) },
+    config: { marker: 'MISSING' },
+    staging: { second: 'present' },
+  }));
+  assert.deepEqual(probe.checkMarkers(names, expect, wrong), [
+    `profile: marker is ${probe.markerFor(names.id, 'profile', 2)}`,
+    'config: marker is MISSING',
+    'staging: second change is present',
+  ]);
+  assert.deepEqual(probe.checkMarkers(names, expect, probe.parseObservation('profile only-two-fields')).slice(0, 2),
+    ['profile: no observation', 'workspace: no observation']);
+});
+
+test('backup probe runs the plan, fails with a one-line reason and always cleans up its own names', () => {
+  const names = probe.generateNames('0a1b2c3d');
+  const plan = probe.buildPlan(PROBE_IMAGE, names);
+  const expectations = new Map(plan.steps.filter((step) => step.expect).map((step) => [step.args.join('\0'), step.expect]));
+  const fake = (overrides, failOn) => {
+    const calls = [];
+    return { calls, run(args) {
+      calls.push(args);
+      if (failOn && args.join(' ').includes(failOn)) return { status: 1, stdout: '', stderr: 'boom\nsecond line' };
+      const expect = expectations.get(args.join('\0'));
+      return { status: 0, stdout: expect ? observationFor(names, expect, overrides) : '', stderr: '' };
+    } };
+  };
+  const cleanupCalls = (calls) => calls.slice(-(plan.cleanup.containers.length + plan.cleanup.volumes.length));
+  const expectedCleanup = [
+    ...plan.cleanup.containers.map((name) => ['rm', '-f', name]),
+    ...plan.cleanup.volumes.map((name) => ['volume', 'rm', '-f', name]),
+  ];
+
+  const ok = fake({});
+  assert.equal(probe.runPlan(plan, names, ok.run), '');
+  assert.equal(ok.calls.length, plan.steps.length + expectedCleanup.length);
+  assert.deepEqual(cleanupCalls(ok.calls), expectedCleanup);
+
+  const failed = fake({}, 'tar --numeric-owner -cpf');
+  const reason = probe.runPlan(plan, names, failed.run);
+  assert.match(reason, /^back up every volume to a tar file in the backup volume: boom$/);
+  assert.deepEqual(cleanupCalls(failed.calls), expectedCleanup);
+
+  const lost = fake({ workspace: { marker: 'MISSING' } });
+  assert.match(probe.runPlan(plan, names, lost.run), /^check every marker after restoring "before": workspace: marker is MISSING$/);
+  assert.deepEqual(cleanupCalls(lost.calls), expectedCleanup);
+});
+
+test('backup probe --plan prints the docker commands and never starts Docker', () => {
+  const { spawnSync } = require('node:child_process');
+  const result = spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'packaging', 'probe-host-backup.js'), PROBE_IMAGE, '--plan'],
+    { encoding: 'utf8', env: { PATH: '' }, windowsHide: true });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /nothing is run/);
+  assert.match(result.stdout, /^docker volume create jenny-backup-probe-[0-9a-f]{8}-profile$/m);
+  assert.match(result.stdout, /^docker volume rm -f jenny-backup-probe-[0-9a-f]{8}-backup$/m);
+  const bad = spawnSync(process.execPath, [path.join(ROOT, 'scripts', 'packaging', 'probe-host-backup.js'), 'bad image'],
+    { encoding: 'utf8', windowsHide: true });
+  assert.equal(bad.status, 2);
+  assert.match(bad.stderr, /^probe-host-backup: FAIL: usage/);
 });

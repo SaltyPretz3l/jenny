@@ -39,7 +39,7 @@ const DAILY_AT = /^([01]\d|2[0-3]):[0-5]\d$/;
 const DAY_NAMES = Object.freeze(['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']);
 
 const refusal = (reason) => ({ ok: false, reason });
-const isPlain = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+const { isRecord: isPlain } = require('./value-utils');
 const onlyKeys = (value, keys) => Object.keys(value).every((key) => keys.includes(key));
 const pad = (value) => String(value).padStart(2, '0');
 

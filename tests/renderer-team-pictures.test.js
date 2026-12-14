@@ -11,6 +11,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { readTeamCss } = require('./helpers/team-stylesheets');
 const { OTHER, CHAN, flush, memberTeam, message, msgId, openChat, heldAnswers, type, key, harness, shell, chatPush, pushMessages,
   openThreadFrom } = require('./helpers/team-settings-harness');
 
@@ -150,7 +151,7 @@ test('a picture far from the viewport is not fetched until a scroll brings it ne
 // ------------------------------------------------------------------ no rebuild (M3)
 
 test('an unrelated message, typing, presence or a read mark never rebuilds a picture, decodes it again or escapes its bytes', async (t) => {
-  const strings = require('../renderer/shared/string-utils');
+  const strings = require('../shared/string-utils');
   const escape = strings.escapeHtml;
   const escaped = [];
   strings.escapeHtml = (value) => { escaped.push(String(value)); return escape(value); };
@@ -322,7 +323,7 @@ test('the paperclip names its reason, the tray is a group, typing never rewrites
   h.listeners.state({ teams: [memberTeam({ state: 'offline', since: 5 })] });
   await flush();
   assert.equal(h.view.q('[data-team-composer="attach"]').getAttribute('aria-label'), 'Attach files. Needs the team online');
-  const css = fs.readFileSync(path.join(__dirname, '..', 'styles', 'team-chat.css'), 'utf8');
+  const css = readTeamCss('team-chat', { flat: true });
   assert.match(css, /\.team-staged\[hidden\] \{ display: none; \}/, 'chat-composer.css gives .attachment-tray display: flex');
 });
 

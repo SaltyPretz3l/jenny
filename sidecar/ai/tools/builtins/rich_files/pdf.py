@@ -13,14 +13,11 @@ from sidecar.ai.tools.builtins.rich_files.base import (
     MAX_RICH_INSPECT_STRING_CHARS,
     RichFileSource,
     RichInspectResult,
-    build_unsupported_result,
     rich_inspect_result_payload,
-    rich_inspect_result_to_tool_result,
-    source_bytes,
-    string_argument,
+    run_rich_inspect,
     validate_rich_file_source,
 )
-from sidecar.ai.tools.contracts import ToolExecutionFailure, ToolHandlerResult
+from sidecar.ai.tools.contracts import ToolHandlerResult
 from sidecar.ai.tools.workspace import WorkspaceGuard
 
 # The rich-inspect serializer clips every summary string at
@@ -35,36 +32,31 @@ def pdf_inspect_tool(
     arguments: dict[str, object],
     workspace: WorkspaceGuard,
 ) -> ToolHandlerResult:
-    requested_path = string_argument(arguments, "path", required=True)
-    source = validate_rich_file_source(
-        requested_path=requested_path,
+    state: dict[str, Any] = {}
+
+    def prepare(_source: RichFileSource) -> RichInspectResult | None:
+        # A missing or unloadable PDF reading add-on fails the call with
+        # CMP-TOOL-0047, so read_file and pdf_inspect tell the model and the chat
+        # row the same thing (the row offers "Set up PDF reading").
+        state["fitz"] = filesystem_content._load_pymupdf()
+        return None
+
+    return run_rich_inspect(
+        arguments=arguments,
         workspace=workspace,
         adapter="pdf",
         max_bytes=filesystem_content.MAX_MEDIA_FILE_BYTES,
         expected_mime_prefix="application/pdf",
-    )
-    # A missing or unloadable PDF reading add-on fails the call with
-    # CMP-TOOL-0047, so read_file and pdf_inspect tell the model and the chat
-    # row the same thing (the row offers "Set up PDF reading").
-    fitz = filesystem_content._load_pymupdf()
-
-    try:
-        return _inspect_pdf_with_fitz(
+        prepare=prepare,
+        source_label="PDF",
+        validate_fn=validate_rich_file_source,
+        inspect_fn=lambda source, raw_pdf: _inspect_pdf_with_fitz(
             arguments=arguments,
-            workspace=workspace,
             source=source,
-            fitz=fitz,
-        )
-    except ToolExecutionFailure:
-        raise
-    except Exception:  # noqa: BLE001
-        return rich_inspect_result_to_tool_result(
-            build_unsupported_result(
-                adapter="pdf",
-                source=source,
-                reason="pdf_parse_failed",
-            )
-        )
+            raw_pdf=raw_pdf,
+            fitz=state["fitz"],
+        ),
+    )
 
 
 def _clamp_pages_past_end(pages: object, *, page_count: int) -> tuple[object, str]:
@@ -106,16 +98,10 @@ def _clamp_pages_past_end(pages: object, *, page_count: int) -> tuple[object, st
 def _inspect_pdf_with_fitz(
     *,
     arguments: dict[str, object],
-    workspace: WorkspaceGuard,
     source: RichFileSource,
+    raw_pdf: bytes,
     fitz: Any,
-) -> ToolHandlerResult:
-    raw_pdf = source_bytes(
-        source,
-        workspace=workspace,
-        max_bytes=filesystem_content.MAX_MEDIA_FILE_BYTES,
-        message="PDF source changed beyond rich-file size limit",
-    )
+) -> RichInspectResult:
     # Validation already hashed exactly these bytes; the cursor digest is that
     # SHA-256's prefix, so the document is not hashed twice.
     digest = (
@@ -224,5 +210,4 @@ def _inspect_pdf_with_fitz(
             )
         ),
     )
-    result = build_result([text for text, _next in fitted_excerpts])
-    return rich_inspect_result_to_tool_result(result)
+    return build_result([text for text, _next in fitted_excerpts])

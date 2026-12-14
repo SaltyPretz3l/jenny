@@ -22,6 +22,7 @@ from sidecar.ai.tools.builtins import git_process as git_process_module
 from sidecar.ai.tools.builtins import owned_process as owned_process_module
 from sidecar.ai.tools.builtins import owned_process_windows as owned_process_windows_module
 from sidecar.ai.tools.builtins import shell_background as shell_background_module
+from sidecar.ai.tools.builtins import shell_background_jobs, shell_background_process
 from sidecar.ai.tools.builtins.owned_process import (
     OwnedProcessCapacityError,
     OwnedProcessService,
@@ -135,16 +136,16 @@ def test_background_process_saturation_refuses_before_spawn(
     def _spawn(_argv: list[str], *, cwd: Path) -> object:
         nonlocal spawned
         spawned += 1
-        return shell_background_module._ManagedBackgroundProcess(
+        return shell_background_process._ManagedBackgroundProcess(
             process=_BlockingProcess(release, 10_000 + spawned)
         )
 
-    monkeypatch.setattr(shell_background_module, "_spawn_background_process", _spawn)
-    with shell_background_module._lock:
-        shell_background_module._active_jobs.clear()
+    monkeypatch.setattr(shell_background_process, "_spawn_background_process", _spawn)
+    with shell_background_jobs._lock:
+        shell_background_jobs._active_jobs.clear()
 
     try:
-        for _ in range(shell_background_module.MAX_BACKGROUND_JOBS):
+        for _ in range(shell_background_jobs.MAX_BACKGROUND_JOBS):
             shell_background_module.start_background_job(
                 ["fake"],
                 cwd=tmp_path,
@@ -160,10 +161,10 @@ def test_background_process_saturation_refuses_before_spawn(
                 timeout_seconds=30,
             )
         assert raised.value.code == CMP_TOOL_CAP_EXCEEDED
-        assert spawned == shell_background_module.MAX_BACKGROUND_JOBS
+        assert spawned == shell_background_jobs.MAX_BACKGROUND_JOBS
     finally:
         release.set()
-        _wait_until(lambda: not shell_background_module._active_jobs)
+        _wait_until(lambda: not shell_background_jobs._active_jobs)
 
 
 def test_initial_status_publication_failure_terminates_before_refusal(
@@ -172,11 +173,11 @@ def test_initial_status_publication_failure_terminates_before_refusal(
 ) -> None:
     release = threading.Event()
     process = _BlockingProcess(release, 20_001)
-    managed = shell_background_module._ManagedBackgroundProcess(process=process)
+    managed = shell_background_process._ManagedBackgroundProcess(process=process)
     terminated: list[object] = []
 
     monkeypatch.setattr(
-        shell_background_module,
+        shell_background_process,
         "_spawn_background_process",
         lambda _argv, *, cwd: managed,
     )
@@ -186,9 +187,9 @@ def test_initial_status_publication_failure_terminates_before_refusal(
         terminated.append(job)
         process.terminate()
 
-    monkeypatch.setattr(shell_background_module, "_terminate_background_process", _terminate)
-    with shell_background_module._lock:
-        shell_background_module._active_jobs.clear()
+    monkeypatch.setattr(shell_background_process, "_terminate_background_process", _terminate)
+    with shell_background_jobs._lock:
+        shell_background_jobs._active_jobs.clear()
 
     with pytest.raises(ToolExecutionFailure) as raised:
         shell_background_module.start_background_job(
@@ -201,7 +202,7 @@ def test_initial_status_publication_failure_terminates_before_refusal(
     assert raised.value.code == CMP_TOOL_IO_FAILED
     assert terminated == [managed]
     assert process.poll() is not None
-    assert not shell_background_module._active_jobs
+    assert not shell_background_jobs._active_jobs
 
 
 def test_terminal_status_failure_uses_bounded_in_memory_fallback(
@@ -211,11 +212,11 @@ def test_terminal_status_failure_uses_bounded_in_memory_fallback(
     release = threading.Event()
     release.set()
     process = _BlockingProcess(release, 30_001)
-    managed = shell_background_module._ManagedBackgroundProcess(process=process)
+    managed = shell_background_process._ManagedBackgroundProcess(process=process)
     original_write_status = shell_background_module._write_status
 
     monkeypatch.setattr(
-        shell_background_module,
+        shell_background_process,
         "_spawn_background_process",
         lambda _argv, *, cwd: managed,
     )
@@ -227,8 +228,8 @@ def test_terminal_status_failure_uses_bounded_in_memory_fallback(
         return False
 
     monkeypatch.setattr(shell_background_module, "_write_status", _fail_terminal_status)
-    with shell_background_module._lock:
-        shell_background_module._active_jobs.clear()
+    with shell_background_jobs._lock:
+        shell_background_jobs._active_jobs.clear()
 
     job_id, _pid = shell_background_module.start_background_job(
         ["fake"],
@@ -236,7 +237,7 @@ def test_terminal_status_failure_uses_bounded_in_memory_fallback(
         workspace_root=tmp_path,
         timeout_seconds=30,
     )
-    _wait_until(lambda: job_id not in shell_background_module._active_jobs)
+    _wait_until(lambda: job_id not in shell_background_jobs._active_jobs)
 
     status = shell_background_module.read_background_job(tmp_path, job_id)
     assert status["state"] == "completed"

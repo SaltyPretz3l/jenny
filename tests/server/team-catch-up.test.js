@@ -12,6 +12,7 @@ const { channelTranscript, conversationTranscript, recapSystemText } = require('
 const { LIMITS } = require('../../server/team/collab-contract');
 const { createChatFixture, ALICE, BOB, ALICE_DEVICE, BOB_DEVICE } = require('./helpers/team-chat-fixture');
 const { createTeamChatCommandsFixture } = require('./helpers/team-chat-commands-fixture');
+require('./helpers/no-disk-flush').stubForFile();
 
 const NAMES = { [ALICE]: { name: 'Alice', role: 'owner' }, [BOB]: { name: 'Bob', role: 'member' } };
 const speakersOf = (id) => NAMES[id];

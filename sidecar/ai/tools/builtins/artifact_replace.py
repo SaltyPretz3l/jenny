@@ -17,7 +17,7 @@ from sidecar.ai.error_codes import (
 )
 from sidecar.ai.tools.builtins.edit_matching import normalize_newlines, render_with_newlines
 from sidecar.ai.tools.builtins.file_state import build_no_match_message
-from sidecar.ai.tools.builtins.filesystem import encode_utf8_text
+from sidecar.ai.tools.builtins.filesystem_common import encode_utf8_text
 from sidecar.ai.tools.contracts import ToolExecutionFailure
 from sidecar.ai.tools.workspace_store import GuardedWorkspaceStore, StoreRef
 

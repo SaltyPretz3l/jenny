@@ -467,7 +467,6 @@ test('managed createSession refuses to create a plugin session (session provider
   for (const request of [
     { sessionType: 'plugin' },
     { sessionType: 'image' },
-    { providerAuthority: { publisher_id: 'jenny-official', plugin_id: 'local-image-generation' } },
   ]) {
     await assert.rejects(
       createSession(service, { title: 'New Plugin Session', preferences: {}, ...request }),

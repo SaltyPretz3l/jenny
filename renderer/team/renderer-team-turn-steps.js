@@ -24,17 +24,18 @@
 
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
 
+  const jtn = (globalThis.jennyI18n && globalThis.jennyI18n.tn) || function (k, count, params, one, other) { return jt.call(null, k, count === 1 ? one : other, Object.assign({ count }, params || {})); };
+
   // A module: the app's global, or under Node the file. In the app `require` is the editor's loader and throws.
   function load(globalName, path) {
     if (globalThis[globalName]) return globalThis[globalName];
     try { return typeof require === 'function' ? require(path) || null : null; } catch (_error) { return null; }
   }
-  const escapeHtml = (load('stringUtils', '../shared/string-utils') || {}).escapeHtml
+  const escapeHtml = (load('stringUtils', '../../shared/string-utils') || {}).escapeHtml
     || ((v) => String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'));
   let nodeButton;
   const actionButton = (o) => ((globalThis.inventory || 0).actionButton || nodeButton || (nodeButton = require('../inventory/action-button')))(o);
   const tools = () => load('toolCallUtils', '../chat/tool-call-utils');
-  const rowState = () => load('rendererTurnRowToolRenderUtils', '../chat/renderer-turn-row-tool-render-utils');
   const receipts = () => load('rendererApprovalReceipts', '../chat/renderer-approval-receipts');
 
   const str = (v) => (typeof v === 'string' ? v : '');
@@ -63,13 +64,30 @@
     return additions === null || deletions === null ? null : { additions, deletions };
   }
 
+  // Row 145 C8: what a finished command's step says besides the command: its box (a copy nothing was kept of) or the files it
+  // changed in the project. `facts`: call id -> the result's closed metadata. No workspace known: the command alone.
+  function commandWords(words, meta) {
+    const base = words.replace(/\s*\(exit -?\d+\)$/, '');
+    if (meta.workspace === 'disposable_copy') return jt('team.conv.stepRunCopy', '{words} · isolated copy, nothing kept', { words: base });
+    if (meta.workspace !== 'synced' || !Number.isSafeInteger(meta.changed_files)) return base;
+    return meta.changed_files === 0 ? jt('team.conv.stepRunSyncedNone', '{words} · changed no files', { words: base })
+      : jtn('team.conv.stepRunSynced', meta.changed_files, { words: base }, '{words} · changed {count} file', '{words} · changed {count} files');
+  }
+  // The closed metadata of each finished command in the turn's local-shape messages (renderer-team-turn-adapter.js `commandMetadata`).
+  function commandFacts(list) {
+    const facts = new Map();
+    for (const m of list) {
+      const r = m && m.tool_result;
+      if (r && r.tool_name === 'run_command' && r.metadata && r.call_id) facts.set(r.call_id, r.metadata);
+    }
+    return facts;
+  }
+
   // One swept row as a line: { id, html } with the note's place marked, and the run member the heading counts.
-  function lineOf(row, doc, names) {
+  function lineOf(row, doc, names, facts) {
     const header = row.querySelector('.tool-call-row-header');
     const toggle = header ? header.querySelector('.tool-call-row-toggle') : null;
     if (!toggle) return null;
-    const state = rowState();
-    if (state && typeof state.forgetToolRowDetails === 'function') state.forgetToolRowDetails(toggle.getAttribute('data-tool-row-key'));
     const id = cut(str(row.getAttribute('data-tool-call-id')), 200);
     const status = cut(str(row.getAttribute('data-tool-status')), 40);
     const isError = row.getAttribute('data-is-error') === 'true';
@@ -88,6 +106,9 @@
     const cluster = inner.querySelector('.tool-call-status-cluster');
     const mark = doc.createComment('note');
     if (cluster) cluster.prepend(mark); else inner.append(mark);
+    const meta = facts.get(id);
+    const said = meta ? inner.querySelector('.tool-call-row-summary') : null;
+    if (said) said.textContent = commandWords(str(said.textContent), meta);
     const name = cut(str((inner.querySelector('.tool-call-name') || {}).textContent).trim(), 80);
     const api = tools();
     const tool = names.get(id) || name;
@@ -105,9 +126,10 @@
     let found;
     try {
       const holder = doc.createElement('template');
-      holder.innerHTML = turnPop.turnBodyHtml({ messages: list, doc, sessionKey: str(sessionKey) + KEY_SUFFIX, turnId, live });
+      holder.innerHTML = turnPop.turnBodyHtml({ messages: list, doc, sessionKey: str(sessionKey) + KEY_SUFFIX, turnId, live, skipLazyDetailRegistration: true });
       const names = new Map(list.filter((m) => m.tool_call).map((m) => [str(m.tool_call.call_id), str(m.tool_call.tool_name)]));
-      found = Array.from(holder.content.querySelectorAll('.tool-call-row')).slice(0, LIMITS.rows).map((row) => lineOf(row, doc, names)).filter(Boolean);
+      const facts = commandFacts(list);
+      found = Array.from(holder.content.querySelectorAll('.tool-call-row')).slice(0, LIMITS.rows).map((row) => lineOf(row, doc, names, facts)).filter(Boolean);
     } catch (_error) { found = []; }
     if (!found.length) return EMPTY;
     const api = tools();
@@ -171,15 +193,18 @@
 
   /** The one steady line of a turn that runs, waits, failed or was stopped: its dot, its words (`chipState`'s, row 171),
    * the clock, and Stop for whoever may stop it. Not a live region: its clock ticks each second, and the conversation's
-   * announcer says a change of state once. `tail`: trusted markup. */
-  function liveLineHtml({ state = 'live', label = '', elapsed = '', canStop = false, tail = '' } = {}) {
+   * announcer says a change of state once. `tail`: trusted markup. Row 145 C6: `command`: a command runs, so Stop says what
+   * it ends; `out`: the newest line of its output, one quiet line under this one (text, escaped here). */
+  function liveLineHtml({ state = 'live', label = '', elapsed = '', canStop = false, tail = '', command = false, out = '' } = {}) {
     const stopLabel = jt('team.conv.stopTitle', 'Stop this turn');
-    const stop = canStop ? actionButton({ plain: true, className: 'team-icon-btn', ariaLabel: stopLabel, title: stopLabel, dataset: { 'project-action': 'stop' }, trustedHtml: STOP_ICON }) : '';
+    const stopTitle = command ? jt('team.conv.stopCommandTitle', 'Stop this turn. The command is ended and its box is cleaned up.') : stopLabel;
+    const stop = canStop ? actionButton({ plain: true, className: 'team-icon-btn', ariaLabel: stopLabel, title: stopTitle, dataset: { 'project-action': 'stop' }, trustedHtml: STOP_ICON }) : '';
     const time = cut(str(elapsed), 16);
     return '<div class="team-live-line" data-state="' + escapeHtml(cut(str(state), 16)) + '">'
       + '<span class="status-dot status-dot--' + (DOTS[state] || 'muted') + '" aria-hidden="true"></span>'
       + '<span class="team-live-line__label' + (state === 'live' ? ' shimmer-active' : '') + '" dir="auto">' + escapeHtml(cut(str(label), LIMITS.words)) + '</span>'
-      + (time ? '<span class="team-live-line__time">' + escapeHtml(time) + '</span>' : '') + stop + str(tail) + '</div>';
+      + (time ? '<span class="team-live-line__time">' + escapeHtml(time) + '</span>' : '') + stop + str(tail) + '</div>'
+      + (str(out) ? '<p class="team-live-out" dir="ltr" title="' + escapeHtml(jt('team.conv.liveOutTitle', 'The latest line of the command’s output')) + '">' + escapeHtml(cut(str(out), LIMITS.words)) + '</p>' : '');
   }
 
   /** The panel's one line while an approval waits (it never draws the card): what waits, and where it is answered. */

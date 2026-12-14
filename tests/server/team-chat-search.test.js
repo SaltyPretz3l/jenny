@@ -11,6 +11,7 @@ const test = require('node:test');
 const { encodeCursor, queryDigest } = require('../../services/host/team-chat-search');
 const { createTeamChatCommandsFixture } = require('./helpers/team-chat-commands-fixture');
 const { turn } = require('./helpers/team-chat-timers');
+require('./helpers/no-disk-flush').stubForFile();
 
 const DM = `chan_dm_${'a'.repeat(64)}`;
 const search = (f, seat, params) => f.send(seat, 'team.chat.search', { limit: 50, ...params });

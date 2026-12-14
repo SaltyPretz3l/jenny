@@ -14,10 +14,10 @@ const {
 } = require('../services/backend/exclusive-gpu-coordinator');
 
 const OWNER = Object.freeze({
-  kind: 'plugin',
-  publisher_id: 'jenny-official',
-  plugin_id: 'local-image-generation',
-  operation_id: 'operation-1',
+  kind: 'builtin',
+  tool_name: 'image_generate',
+  call_id: 'call-1',
+  stream_id: 'stream-1',
 });
 
 function coordinator() {
@@ -43,7 +43,7 @@ test('a second workload is rejected while the lease is held', async () => {
   const value = coordinator();
   await value.acquireExclusiveLease({ owner: OWNER });
   await assert.rejects(
-    value.acquireExclusiveLease({ owner: { ...OWNER, operation_id: 'operation-2' } }),
+    value.acquireExclusiveLease({ owner: { ...OWNER, call_id: 'call-2' } }),
     (error) => error.code === ERROR_GPU_BUSY,
   );
 });
@@ -54,10 +54,10 @@ test('promotion, assertion, and release all require exact owner identity', async
   assert.equal(value.markPrivilegedResident(leaseId, OWNER).state, STATE_PRIVILEGED_RESIDENT);
   assert.equal(value.assertLease(leaseId, OWNER), true);
   assert.throws(
-    () => value.assertLease(leaseId, { ...OWNER, operation_id: 'stale-operation' }),
+    () => value.assertLease(leaseId, { ...OWNER, call_id: 'stale-call' }),
     (error) => error.code === ERROR_STALE_LEASE,
   );
-  assert.equal(value.releaseLease(leaseId, { ...OWNER, operation_id: 'stale-operation' }), false);
+  assert.equal(value.releaseLease(leaseId, { ...OWNER, call_id: 'stale-call' }), false);
   assert.equal(value.getState().state, STATE_PRIVILEGED_RESIDENT);
   assert.equal(value.releaseLease(leaseId, OWNER), true);
   assert.deepEqual(value.getState(), { state: STATE_CHAT_RESIDENT, leaseId: null });
@@ -79,10 +79,14 @@ test('state events preserve the lease and stale release is a no-op', async () =>
   ]);
 });
 
-test('invalid owner identities fail before a lease is allocated', async () => {
+test('invalid and retired plugin owner identities fail before a lease is allocated', async () => {
   const value = coordinator();
   await assert.rejects(
-    value.acquireExclusiveLease({ owner: { kind: 'plugin' } }),
+    value.acquireExclusiveLease({ owner: { kind: 'plugin', publisher_id: 'jenny-official', plugin_id: 'local-image-generation', operation_id: 'op-1' } }),
+    (error) => error.code === ERROR_STALE_LEASE,
+  );
+  await assert.rejects(
+    value.acquireExclusiveLease({ owner: { kind: 'builtin' } }),
     (error) => error.code === ERROR_STALE_LEASE,
   );
   assert.deepEqual(value.getState(), { state: STATE_CHAT_RESIDENT, leaseId: null });

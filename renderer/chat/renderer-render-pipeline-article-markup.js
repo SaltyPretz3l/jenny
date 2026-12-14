@@ -13,7 +13,7 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   const resolveArticlePredictionUtils = () => globalThis.rendererRenderPipelineArticlePrediction
     || (typeof require === 'function' ? require('./renderer-render-pipeline-article-prediction') : null);
-  const { isPrimarySessionId = () => false } = (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)) || {};
+  const { isPrimarySessionId = () => false } = (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)) || {};
   const resolveArticleLegacyUtils = () => globalThis.rendererRenderPipelineArticleLegacy
     || (typeof require === 'function' ? require('./renderer-render-pipeline-article-legacy') : null);
   const jt = globalThis.jennyI18n?.t || globalThis.jennyI18nFallback || ((k, d, p) => (p ? String(d).replace(/\{(\w+)\}/g, (m, n) => (n in p ? String(p[n]) : m)) : d));
@@ -203,17 +203,28 @@
     const isSteerBubbleRow = (row, messages, ctx) => String(row?.kind || '').trim() === 'user_bubble' // row 180: sent mid-turn
       && getMessageFromCollection(String(row.primary_message_id || '').trim(), messages, ctx)?.kind === 'steer';
 
+    // Every message of a turn asks this and each answer reads all the turn's rows: at 1,000 rows that
+    // was a quarter of the markup build (row 239 F4). The answer is kept per rows array and asked again
+    // when the length or the last row differs: a live turn's array gains and loses rows in place.
+    const projectedTurnRowsCache = new WeakMap();
     function canRenderProjectedTurnArticle(turn, rows) {
       const primaryAssistantMessageId = String(turn?.primary_assistant_message_id || '').trim();
-      if (!primaryAssistantMessageId) {
+      if (!primaryAssistantMessageId || !Array.isArray(rows)) {
         return false;
       }
-      const visibleRows = (Array.isArray(rows) ? rows : []).filter(function filterVisibleRows(row) {
+      const last = rows[rows.length - 1];
+      const hit = projectedTurnRowsCache.get(rows);
+      if (hit && hit.length === rows.length && hit.last === last) {
+        return hit.supported;
+      }
+      const visibleRows = rows.filter(function filterVisibleRows(row) {
         return row && String(row.kind || '').trim() !== 'user_bubble';
       });
-      return visibleRows.length > 0 && visibleRows.every(function hasSupportedKind(row) {
+      const supported = visibleRows.length > 0 && visibleRows.every(function hasSupportedKind(row) {
         return COALESCED_TURN_ROW_KINDS.has(String(row?.kind || '').trim());
       });
+      projectedTurnRowsCache.set(rows, { length: rows.length, last, supported });
+      return supported;
     }
 
     function buildTurnArticleMarkup(turn, rows, messages, options) {
@@ -352,6 +363,8 @@
         : maybePredictTurnHeight(turn, sourceRows, messages, {
           ...renderOptions, renderSteerHoverRow, transcriptView, turnPhase: turnPhaseForMarkup, turnLive, rowListSegmentSink: null,
           sessionId: renderOptions.sessionId || getPaneSessionId(),
+          retryMessageId: isLatestTurn ? latestAssistantMessageId : '',
+          turnId: String(turn?.turn_id || ''),
         }, isStreaming ? null : rowListHtml);
       const extraAttributes = [
         `data-turn-id="${escapeHtml(String(turn?.turn_id || ''))}"`,

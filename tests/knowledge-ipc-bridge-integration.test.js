@@ -62,11 +62,7 @@ function wireBridgeToHandlers(knowledgeService, options = {}) {
   return createJennyShellBridge({ ipcRenderer });
 }
 
-function deferred() {
-  let resolve;
-  const promise = new Promise((onResolve) => { resolve = onResolve; });
-  return { promise, resolve };
-}
+const { deferred } = require('./helpers/deferred');
 
 function makeProjectAuthority() {
   let currentRevision = 1;

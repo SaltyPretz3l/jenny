@@ -65,7 +65,7 @@ test('gap overflow forces the watermark and warns once', () => {
 });
 
 test('deltas with no sequence are always applied', () => {
-  const ctx = makeCtx({ canonicalBridgeEnabled: false });
+  const ctx = makeCtx();
   const handle = makeHandleToolNotification(ctx);
   for (const delta of ['A', 'A']) {
     handleNotification(ctx, { method: 'chat.token', params: { delta } }, {
@@ -75,5 +75,5 @@ test('deltas with no sequence are always applied', () => {
 
   assert.equal(callsOf(ctx, 'emitChatStream').length, 2);
   assert.equal(ctx.assistantText, 'AA');
-  assert.deepEqual(ctx.appliedTextSequenceGate.state(), { watermark: 0, gapSize: 0 });
+  assert.deepEqual(ctx.appliedTextSequenceGate.state(), { watermark: 2, gapSize: 0 });
 });

@@ -51,6 +51,9 @@ RECOVERY_CLASS_PROJECTION: Mapping[str, str] = {
 TAXONOMY: Mapping[str, str] = {
     # Malformed inputs and validation failures.
     error_codes.CMP_TOOL_INVALID_PATH: "bad_arguments",
+    error_codes.CMP_TOOL_DATASET_REFUSED: "bad_arguments",
+    # A SQL error by default; the time, memory and size limits override it per call.
+    error_codes.CMP_TOOL_DATASET_QUERY_FAILED: "bad_arguments",
     error_codes.CMP_TOOL_COERCED_ARGS_REJECTED: "bad_arguments",
     error_codes.CMP_TOOL_TODO_INVALID: "bad_arguments",
     error_codes.CMP_TOOL_MERMAID_VALIDATION: "bad_arguments",
@@ -135,6 +138,8 @@ TAXONOMY: Mapping[str, str] = {
     error_codes.CMP_TOOL_RICH_FILES_UNSUPPORTED: "unavailable",
     error_codes.CMP_TOOL_RICH_FILES_DEPENDENCY_MISSING: "unavailable",
     error_codes.CMP_TOOL_PDF_ADDON_MISSING: "unavailable",
+    error_codes.CMP_TOOL_RESOURCE_ADMISSION: "unavailable",
+    error_codes.CMP_TOOL_DATASET_UNAVAILABLE: "unavailable",
     error_codes.CMP_MCP_SSE_DISABLED: "unavailable",
     error_codes.CMP_CFG_WORKSPACE_MISSING: "unavailable",
     error_codes.CMP_ROUTE_TOOL_DISABLED: "unavailable",
@@ -178,6 +183,7 @@ TAXONOMY: Mapping[str, str] = {
     error_codes.CMP_STREAM_INCOMPLETE: "transient",
     error_codes.CMP_AI_ENGINE_CONNECTION: "transient",
     error_codes.CMP_CHAT_STREAM_FAILED: "transient",
+    error_codes.CMP_CHAT_LIMITS_CHANGED: "precondition_unmet",
     error_codes.CMP_PLUGIN_REMOTE_TRANSPORT_FAILED: "transient",
     error_codes.CMP_PLUGIN_HOST_FAILED: "transient",
     error_codes.CMP_WEB_FETCH_FAILED: "transient",

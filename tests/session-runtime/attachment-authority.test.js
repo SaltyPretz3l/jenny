@@ -1,5 +1,6 @@
 'use strict';
 
+const { jpegStill } = require('../helpers/jpeg-still');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -430,4 +431,67 @@ test('a receipt taken as audio does not authorize the same id sent as an image',
     requestedSessionId: 'session-a',
     resolvedSessionId: 'session-a',
   }), /Image attachments must come from the app-managed local asset store/);
+});
+
+// Row 143 S3: a video's receipt covers its whole stored group: the first still names it, and the
+// digest is taken over every still and the soundtrack, so changing any file voids the receipt.
+const JPEG_STILL = jpegStill();
+
+function videoFixture(t) {
+  const base = audioFixture(t);
+  const video = (name) => base.attachmentAssetStore.saveVideoDerivatives({
+    stills: Array.from({ length: 8 }, (_, index) => Buffer.concat([JPEG_STILL, Buffer.from(`${name}-${index}`)])),
+    wav: wavBytes(name), displayName: `${name}.mp4`, durationMs: 8000, width: 64, height: 36,
+  });
+  return { ...base, video };
+}
+
+test('an imported video gets a receipt that authorizes its own session only', (t) => {
+  const { authority, video, session } = videoFixture(t);
+  session('session-a');
+  session('session-b');
+  const clip = video('owned-video');
+  assert.equal(authority.registerImportedAssets(authority.captureImportScope('session-a'), [clip]), 1);
+  assert.equal(authority.authorizeManagedSend([clip], { requestedSessionId: 'session-a', resolvedSessionId: 'session-a' }).count, 1);
+  assert.throws(() => authority.authorizeManagedSend([clip], {
+    requestedSessionId: 'session-b', resolvedSessionId: 'session-b',
+  }), /Video attachment is not authorized for this session/);
+});
+
+test('changing any still of a video voids its receipt; the unsent soundtrack is not hashed', (t) => {
+  const { authority, attachmentAssetStore, video, session } = videoFixture(t);
+  session('session-a');
+  const clip = video('tampered-video');
+  authority.registerImportedAssets(authority.captureImportScope('session-a'), [clip]);
+  const group = attachmentAssetStore.resolveVideoGroup(clip.assetPath);
+  // The soundtrack is never sent (S3), so the digest covers the stills only and a send reads no WAV.
+  fs.writeFileSync(group.soundPath, fs.readFileSync(group.soundPath));
+  authority.authorizeManagedSend([clip], { requestedSessionId: 'session-a', resolvedSessionId: 'session-a' });
+  fs.writeFileSync(group.stills[5], Buffer.concat([JPEG_STILL, Buffer.from('swapped')]));
+  assert.throws(() => authority.authorizeManagedSend([clip], {
+    requestedSessionId: 'session-a', resolvedSessionId: 'session-a',
+  }), /Video attachment is not authorized for this session/);
+});
+
+test('only a video group first still passes as a video, and a still never passes as an image', (t) => {
+  const { authority, attachmentAssetStore, image, video, session } = videoFixture(t);
+  session('session-a');
+  const clip = video('kind-video');
+  const group = attachmentAssetStore.resolveVideoGroup(clip.assetPath);
+  for (const assetPath of [group.stills[1], group.soundPath, image('kind-video-picture').assetPath]) {
+    assert.throws(() => authority.registerImportedAssets(authority.captureImportScope('session-a'), [
+      { ...clip, assetPath },
+    ]), /Video attachments must come from the app-managed local asset store/);
+  }
+  assert.throws(() => authority.registerImportedAssets(authority.captureImportScope('session-a'), [
+    { ...clip, kind: 'image' },
+  ]), /Image attachments must come from the app-managed local asset store/);
+});
+
+test('releasing a video revokes its receipt', (t) => {
+  const { authority, video, session } = videoFixture(t);
+  session('session-a');
+  const clip = video('released-video');
+  authority.registerImportedAssets(authority.captureImportScope('session-a'), [clip]);
+  assert.equal(authority.revokeAssetPaths([clip.assetPath]), 1);
 });

@@ -18,11 +18,15 @@ so it carries no system authority: its heading says what it is, and nothing in
 the runtime grants a row privileges for carrying that heading.
 
 Default ON for local template engines (owner, 2026-10-01);
-``JENNY_ENABLE_TRAILING_TURN_CONTEXT=0`` restores the leading layout. The
-Anthropic Messages API-key transport joins them (row 166 P2f), because its
-leading system text is a cached prefix; its wire demotes the row to user text.
-``JENNY_ENABLE_API_TRAILING_TURN_CONTEXT=0`` turns that lane alone back. Other
-cloud lanes keep the leading layout.
+``JENNY_ENABLE_TRAILING_TURN_CONTEXT=0`` restores the leading layout. All
+API-key transports (``anthropic_messages_v1``, ``openai_chat_completions_v1``
+including OpenAI/Gemini/OpenRouter, ``openai_responses_v1``) join them under
+``JENNY_ENABLE_API_TRAILING_TURN_CONTEXT=0`` as their lane rollback, and the
+ChatGPT subscription lane joins under
+``JENNY_ENABLE_CHATGPT_TRAILING_TURN_CONTEXT=0`` as its own rollback. Each
+wire demotes the row to user text so the leading system prefix / instructions
+remain byte-stable across turns. ``codex-cli`` and ``mock`` keep the leading
+layout.
 """
 
 from __future__ import annotations
@@ -36,10 +40,11 @@ from sidecar.ai.context.runtime_message_markers import (
     MEMORY_RECALL_HEADING,
     REPOSITORY_DELTA_HEADING,
 )
-from sidecar.ai.engines.provider_descriptor_v6 import TRANSPORT_ANTHROPIC_MESSAGES
+from sidecar.ai.engines.provider_descriptor_v6 import TRANSPORTS
 
 TRAILING_TURN_CONTEXT_FLAG = "JENNY_ENABLE_TRAILING_TURN_CONTEXT"
 API_TRAILING_TURN_CONTEXT_FLAG = "JENNY_ENABLE_API_TRAILING_TURN_CONTEXT"
+CHATGPT_TRAILING_TURN_CONTEXT_FLAG = "JENNY_ENABLE_CHATGPT_TRAILING_TURN_CONTEXT"
 TURN_CONTEXT_HEADING = "## Turn Context"
 # The last sentence points at the user's message: a small model asked "whats
 # this?" right after this row described the row instead of the attached image.
@@ -73,7 +78,11 @@ TRAILING_RUNTIME_HEADINGS: tuple[str, ...] = (
 )
 # Electron typed context blocks that stay in the leading run; every other kind
 # (active file, git, codebase, linked session, workspace presentation) is per-turn.
-LEADING_CONTEXT_BLOCK_KINDS = frozenset({"personality"})
+# `chat_tool_notes` holds session-stable Browser/Computer off-notes: placing it
+# leading keeps Turn 1->2 prefix reuse intact (changes coincide with a tool-schema
+# change anyway) and stops static off-notes from reappearing right before Turn 2's
+# user prompt as if a tool were newly turned off mid-session.
+LEADING_CONTEXT_BLOCK_KINDS = frozenset({"personality", "chat_tool_notes"})
 
 _LOCAL_TEMPLATE_ENGINE_TYPES = frozenset({"ollama", "vllm", "openai-compatible"})
 
@@ -85,8 +94,11 @@ def _flag_set() -> bool:
 def trailing_turn_context_enabled(config: Any) -> bool:
     """True when this request should carry its per-turn context trailing.
 
-    Default ON (kill switch ``=0``) for local template engines and the Anthropic
-    Messages API-key transport (its own kill switch too); other cloud engines
+    Default ON (kill switch ``=0``) for local template engines, all API-key
+    provider transports (``anthropic_messages_v1``, ``openai_chat_completions_v1``,
+    ``openai_responses_v1``; rolled back via ``JENNY_ENABLE_API_TRAILING_TURN_CONTEXT=0``),
+    and the ChatGPT subscription lane (rolled back via
+    ``JENNY_ENABLE_CHATGPT_TRAILING_TURN_CONTEXT=0``). ``codex-cli`` and ``mock``
     keep the leading layout.
     """
     if not _flag_set():
@@ -94,11 +106,13 @@ def trailing_turn_context_enabled(config: Any) -> bool:
     engine_type = str(getattr(config, "engine_type", "") or "").strip().lower()
     if engine_type in _LOCAL_TEMPLATE_ENGINE_TYPES:
         return True
+    if engine_type == "chatgpt":
+        return read_environment_value(CHATGPT_TRAILING_TURN_CONTEXT_FLAG, "1") != "0"
     descriptor = getattr(config, "api_provider_descriptor", None)
     transport = descriptor.get("transport") if isinstance(descriptor, Mapping) else None
     return (
         engine_type == "api-provider"
-        and transport == TRANSPORT_ANTHROPIC_MESSAGES
+        and transport in TRANSPORTS
         and read_environment_value(API_TRAILING_TURN_CONTEXT_FLAG, "1") != "0"
     )
 
@@ -241,6 +255,7 @@ def restore_turn_context_row(
 
 __all__ = [
     "API_TRAILING_TURN_CONTEXT_FLAG",
+    "CHATGPT_TRAILING_TURN_CONTEXT_FLAG",
     "LEADING_CONTEXT_BLOCK_KINDS",
     "TRAILING_RUNTIME_HEADINGS",
     "TRAILING_TURN_CONTEXT_FLAG",

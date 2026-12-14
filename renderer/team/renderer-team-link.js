@@ -35,7 +35,7 @@
 
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
-    || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+    || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
   const MSG = 'msg_[0-9A-HJKMNP-TV-Z]{26}';
   const TOKEN = new RegExp('jenny-team:(team_[A-Za-z0-9_-]{1,64})/(chan_[A-Za-z0-9_-]{1,140})/([0-9]{1,16})/(' + MSG + ')(?:/(' + MSG + '))?(?![A-Za-z0-9_/-])', 'g');
   const CHANNEL_ID = /^(chan_team|chan_project_[A-Za-z0-9_-]{1,128}|chan_dm_[a-f0-9]{64}|chan_c_[a-z2-7]{16})$/;

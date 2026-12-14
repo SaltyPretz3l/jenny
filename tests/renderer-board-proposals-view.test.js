@@ -10,7 +10,7 @@ const { JSDOM } = require('jsdom');
 const actionButton = require('../renderer/inventory/action-button');
 const { createProposalsView } = require('../renderer/features/board/board-proposals-view');
 const text = require('../renderer/features/board/board-proposal-text');
-const { createMemoryBoardSource } = require('../renderer/features/board/board-source-memory');
+const { createMemoryBoardSource } = require('./helpers/board-source-memory');
 const { createBoardPage } = require('../renderer/features/board/board-page');
 const cardKinds = require('../renderer/features/board/board-card-kinds');
 const model = require('../services/boards/board-model');
@@ -510,7 +510,7 @@ function pageHarness(t) {
   const toasts = [];
   cardKinds.register('proposals', createProposalsView);
   const page = createBoardPage({
-    container: window.document.getElementById('boardView'), windowRef: window, storage: window.localStorage, allowMemorySource: true,
+    container: window.document.getElementById('boardView'), windowRef: window, storage: window.localStorage,
     getProjectSwitcher: async () => switcher, showToast: (message) => toasts.push(message),
   });
   t.after(() => { page.dispose(); window.close(); });

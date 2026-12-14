@@ -224,7 +224,7 @@ test('fitState exclusively controls the card bar tone', () => {
 });
 
 test('localized installed models missing from the catalog keep the localized unknown-fit label', () => {
-  const i18n = require('../renderer/shared/i18n-utils').createI18n();
+  const i18n = require('../shared/i18n-utils').createI18n();
   i18n.load({ tag: 'qps-ploc', strings: {
     'models.library.merge.notInCatalog': '[Nøţ ïñ çåţåļøğ]',
   } });

@@ -10,6 +10,8 @@ const DEFAULT_TIMEOUT_MS = 5_000;
 const MAX_TIMEOUT_MS = 30_000;
 const MAX_CATALOG_BYTES = 1024 * 1024;
 const MAX_HEALTH_BYTES = 64 * 1024;
+const MAX_CATALOG_MODELS = 50;
+const MAX_MODEL_ID_CHARS = 200;
 const LOCAL_ENDPOINT_SUFFIXES = Object.freeze([
   '.localhost', '.local', '.lan', '.internal', '.home.arpa',
 ]);
@@ -144,6 +146,33 @@ function catalogHasModels(engineType, catalog) {
     && normalizeString(engineType === 'ollama' ? model.name || model.model : model.id).length > 0);
 }
 
+// The server's model names, for the first-run picker. The catalog is untrusted:
+// every id is cleaned, bounded and de-duplicated before it leaves this file.
+function cleanModelId(value) {
+  if (typeof value !== 'string') return '';
+  // Control characters, and the invisible ones that reorder or hide text (bidi overrides and isolates,
+  // zero-width marks), so a server cannot make one model's name look like another's.
+  // eslint-disable-next-line no-control-regex
+  return value.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, '').trim().slice(0, MAX_MODEL_ID_CHARS).trim();
+}
+
+function catalogModels(engineType, catalog) {
+  const source = engineType === 'ollama' ? catalog?.models : catalog?.data;
+  if (!Array.isArray(source)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const entry of source) {
+    if (out.length >= MAX_CATALOG_MODELS) break;
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const id = cleanModelId(engineType === 'ollama' ? entry.name || entry.model : entry.id);
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    const size = engineType === 'ollama' ? entry.size : null;
+    out.push({ id, sizeBytes: typeof size === 'number' && Number.isFinite(size) && size >= 0 ? size : null });
+  }
+  return out;
+}
+
 function persistencePayload(engineType, checkedUrl) {
   const url = new URL(checkedUrl);
   const port = Number(url.port || (url.protocol === 'https:' ? 443 : 80));
@@ -268,7 +297,11 @@ class SetupEndpointService {
         }
         return publicFailure('empty_catalog', 'Endpoint returned no usable models.', engineType, status);
       }
-  return { ok: true, engineType, checkedUrl, status, code: 'ok', error_code: '', message: t('main.setup.endpointReady', 'Endpoint is ready.'), retryable: false };
+      return {
+        ok: true, engineType, checkedUrl, status, code: 'ok', error_code: '',
+        message: t('main.setup.endpointReady', 'Endpoint is ready.'), retryable: false,
+        models: catalogModels(engineType, catalog),
+      };
     } catch (error) {
       if (error?.name === 'AbortError' || controller?.signal?.aborted) {
         return publicFailure('request_timeout', 'Endpoint validation timed out.', engineType);

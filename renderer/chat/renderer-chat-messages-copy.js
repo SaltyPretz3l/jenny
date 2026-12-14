@@ -37,7 +37,7 @@
 
   // The shared escaper; renderer/shared/string-utils.js loads before this module in index.html.
   const escapeHtml = (globalThis.stringUtils && globalThis.stringUtils.escapeHtml)
-    || (typeof require === 'function' ? require('../shared/string-utils').escapeHtml : null);
+    || (typeof require === 'function' ? require('../../shared/string-utils').escapeHtml : null);
 
   function byteLength(text) {
     const value = String(text == null ? '' : text);

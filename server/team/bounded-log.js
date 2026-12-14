@@ -32,44 +32,28 @@
 // SET_ASIDE_KEEP - 1 others stay; older ones go.
 
 const fs = require('node:fs');
-const path = require('node:path');
 
 const {
   readJson: durableReadJson, writeJson: durableWriteJson, renameDurable,
 } = require('../../services/host/durable-json');
+const {
+  TRANSIENT_FS_ERROR_CODES, setAsideFile, utcStamp,
+} = require('../../services/shared/durable-fs');
 const { hasExactKeys, isPlainObject } = require('./member-schema');
 const { safeLogger } = require('./safe-logger');
 
 const LOG_DOCUMENT_KEYS = Object.freeze(['schema_version', 'floor_seq', 'next_seq', 'entries']);
 
-// Operating-system errors on open, stat or read that a moment's wait can clear.
-// Any other code (ELOOP, EISDIR, ENOTDIR, an unknown one) is refused content.
-const PASSING_READ_CODES = Object.freeze(new Set([
-  'EBUSY', 'EPERM', 'EACCES', 'EMFILE', 'ENFILE', 'EIO', 'EAGAIN', 'EWOULDBLOCK', 'EINTR', 'ENOMEM',
-]));
 // durable-json's refusal of a file whose size or times moved during the read.
 const CHANGED_DURING_READ = 'metadata_changed_during_read';
 // durable-json's refusal of a file that is not one regular file inside the cap.
 const INVALID_FILE = 'invalid_metadata_file';
 const SET_ASIDE_KEEP = 3;
 const SET_ASIDE_MARK = '.unreadable-';
-// The digits of an ISO time: YYYYMMDDHHMMSSmmm. A name of another width is not ours.
-const KEPT_STAMP = /^[0-9]{17}$/u;
-
-// The UTC stamp of a kept or trashed name: `new Date(ms).toISOString()` with everything but the
-// digits dropped (YYYYMMDDHHMMSSmmm), or null for a time that gives no such stamp.
-function utcStamp(ms) {
-  try {
-    const stamp = new Date(ms).toISOString().replace(/[^0-9]/gu, '');
-    return KEPT_STAMP.test(stamp) ? stamp : null;
-  } catch {
-    return null;
-  }
-}
 
 function isPassingReadError(error) {
   if (!(error instanceof Error)) return false;
-  if (typeof error.code === 'string') return PASSING_READ_CODES.has(error.code);
+  if (typeof error.code === 'string') return TRANSIENT_FS_ERROR_CODES.has(error.code);
   return error.code === undefined && error.message === CHANGED_DURING_READ;
 }
 
@@ -104,22 +88,6 @@ function readRefusal(error, filePath, readCapBytes) {
 
 function errorCode(error) {
   return typeof error?.code === 'string' ? error.code : null;
-}
-
-// True when a rename that threw had moved the file: its own path is gone and
-// the kept name is a regular file (a directory sync that failed after it).
-function renameLanded(fromPath, toPath) {
-  try {
-    fs.lstatSync(fromPath);
-    return false;
-  } catch (error) {
-    if (error?.code !== 'ENOENT') return false;
-  }
-  try {
-    return fs.lstatSync(toPath).isFile();
-  } catch {
-    return false;
-  }
 }
 
 function emptyLogDocument(schemaVersion) {
@@ -289,63 +257,23 @@ class BoundedLogFile {
   // with everything as it was: `passing` when the refusal may clear in a moment.
   setAside({ now }) {
     if (this._refusal !== 'content') return { ok: false, passing: false };
-    const directory = path.dirname(this.filePath);
-    const prefix = `${path.basename(this.filePath)}${SET_ASIDE_MARK}`;
-    let keptName = null;
-    let target = null;
-    let syncFailed = false;
-    try {
-      const stamp = utcStamp(now);
-      if (stamp === null) throw new Error('set_aside_bad_clock');
-      keptName = `${prefix}${stamp}`;
-      target = path.join(directory, keptName);
-      if (this._assertSafePath) {
-        this._assertSafePath(this.filePath);
-        this._assertSafePath(target);
-      }
-      this._renameFile(this.filePath, target);
-    } catch (error) {
-      if (target === null || !renameLanded(this.filePath, target)) {
-        this._log('ERROR', this._readEvents.setAsideFailed, { code: errorCode(error) });
-        return { ok: false, passing: PASSING_READ_CODES.has(errorCode(error)) };
-      }
-      syncFailed = true;
+    const result = setAsideFile(this.filePath, {
+      suffix: SET_ASIDE_MARK,
+      now,
+      maxKeep: SET_ASIDE_KEEP,
+      assertSafePath: this._assertSafePath,
+      renameFile: this._renameFile,
+    });
+    if (!result.ok) {
+      this._log('ERROR', this._readEvents.setAsideFailed, { code: errorCode(result.error) });
+      return { ok: false, passing: result.passing };
     }
-    const kept = this._pruneSetAside(directory, prefix, keptName);
     this._refusal = null;
     this._doc = this._emptyDocument();
     this._absent = false;
-    this._log('ERROR', this._readEvents.setAside, syncFailed ? { kept, directory_sync_failed: true } : { kept });
-    return { ok: true, keptName };
-  }
-
-  // Deletes kept files beyond the newest SET_ASIDE_KEEP - 1 others (the
-  // fixed-width digits sort by time); the file just set aside is never a
-  // candidate. Only regular files of exactly that name shape that pass the path
-  // guard go. Answers how many stay, or null when the directory cannot be listed.
-  _pruneSetAside(directory, prefix, keptName) {
-    let others;
-    try {
-      others = fs.readdirSync(directory)
-        .filter((name) => name !== keptName && name.startsWith(prefix) && KEPT_STAMP.test(name.slice(prefix.length)))
-        .sort();
-    } catch {
-      return null;
-    }
-    let kept = others.length + 1;
-    for (const name of others.slice(0, Math.max(0, others.length - (SET_ASIDE_KEEP - 1)))) {
-      try {
-        const file = path.join(directory, name);
-        if (this._assertSafePath) this._assertSafePath(file);
-        if (fs.lstatSync(file).isFile()) {
-          fs.rmSync(file);
-          kept -= 1;
-        }
-      } catch {
-        // A file that cannot go, or that the guard refuses, stays and is counted.
-      }
-    }
-    return kept;
+    this._log('ERROR', this._readEvents.setAside,
+      result.syncFailed ? { kept: result.kept, directory_sync_failed: true } : { kept: result.kept });
+    return { ok: true, keptName: result.keptName };
   }
 
   // Writes the candidate durably and holds it. Answers false when the log is

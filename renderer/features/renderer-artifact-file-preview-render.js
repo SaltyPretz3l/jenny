@@ -73,7 +73,7 @@
     ? inventoryActionButton
     : function unavailableActionButton() { return ''; };
 
-  const defaultEscapeHtml = (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+  const defaultEscapeHtml = (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
   function escaperFrom(options) {
     return typeof options?.escapeHtml === 'function' ? options.escapeHtml : defaultEscapeHtml;

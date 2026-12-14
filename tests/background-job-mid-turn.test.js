@@ -38,8 +38,18 @@ function makeService({ sent = true, flags } = {}) {
       return this.sendResult;
     },
   };
+  service.appended = [];
+  service.chatEvents = [];
+  service.appendResult = true;
   service.openStream = (streamId, turnId = `turn_${streamId}`) => {
-    const ctx = { service, resolvedSessionId: CHAT, streamId, turnId };
+    const ctx = { service, resolvedSessionId: CHAT, streamId, turnId, segmentCloses: 0 };
+    ctx.persistCurrentTextSegment = () => { ctx.segmentCloses += 1; };
+    ctx.adapter = { appendMessage: (row, options) => {
+      if (service.appendResult instanceof Error) throw service.appendResult;
+      service.appended.push({ row, options });
+      return service.appendResult ? { ...row } : null;
+    } };
+    ctx.emitChatStream = (payload, options) => service.chatEvents.push({ payload, options });
     attachMidTurnMail(ctx);
     service.sessionStore.active.set(CHAT, { stream_id: streamId, turn_id: turnId });
     service.activeStreams.set(streamId, {});
@@ -163,4 +173,65 @@ test('promptCommand keeps a command on one line without backticks and clips it t
 test('the router table covers every mid-turn acknowledgement', () => {
   assert.deepEqual([...MID_TURN_ACKS.keys()], ['session.mail_consumed', 'session.job_notice_consumed', 'session.user_steer_consumed']);
   assert.equal(MID_TURN_ACKS.get('session.job_notice_consumed'), acceptJobNoticeConsumedNotification);
+});
+
+test('a consumed notice leaves one quiet receipt row and a live event, from the jobs the stream pushed', () => {
+  const service = makeService();
+  const ctx = service.openStream('s1');
+  const long = `npm run ${'x'.repeat(200)}`;
+  pushMidTurnJobNotices(service, { sessionId: CHAT, jobs: [snapshot({ command: long }), snapshot({ jobId: 'aaaaaaaaaaaa', state: 'completed', exitCode: 0 })] });
+  assert.equal(acceptJobNoticeConsumedNotification(ctx, { job_ids: [JOB, 'aaaaaaaaaaaa'] }), 2);
+  assert.equal(service.appended.length, 1, 'one message per notification');
+  const { row, options } = service.appended[0];
+  assert.deepEqual(options, { updatePreview: false });
+  assert.deepEqual({ ...row, id: undefined, timestamp: undefined, background_job_notice: undefined }, {
+    id: undefined, role: 'system', kind: 'system_notice', system_notice_kind: 'background_job_notice',
+    turn_id: 'turn_s1', content: '', status: 'complete', timestamp: undefined, background_job_notice: undefined,
+  });
+  assert.match(row.id, /^job_notice_s1_[0-9a-f]{12}$/u);
+  assert.deepEqual(row.background_job_notice.jobs.map((job) => [job.job_id, job.state, job.exit_code]),
+    [[JOB, 'failed', 1], ['aaaaaaaaaaaa', 'completed', 0]]);
+  assert.ok(row.background_job_notice.jobs[0].command.length <= 120, 'the command label is bounded');
+  assert.equal(ctx.segmentCloses, 1, 'the text before the notice is closed first');
+  assert.equal(service.chatEvents.length, 1);
+  assert.deepEqual(service.chatEvents[0].payload, { type: 'background_job_notice', streamId: 's1', sessionId: CHAT, turnId: 'turn_s1', message: row });
+  assert.deepEqual(service.chatEvents[0].options, { channel: 'control', phase: null });
+  assert.doesNotMatch(JSON.stringify(service.logs), /npm|xxx/u, 'logs carry counts, never a command');
+});
+
+test('a job gets one receipt per stream, an unknown id gets none, and at most eight jobs ride one row', () => {
+  const service = makeService();
+  const ctx = service.openStream('s1');
+  const ids = Array.from({ length: 12 }, (_unused, index) => `00000000000${index.toString(16)}`);
+  pushMidTurnJobNotices(service, { sessionId: CHAT, jobs: ids.map((jobId) => snapshot({ jobId })) });
+  acceptJobNoticeConsumedNotification(ctx, { job_ids: ['bbbbbbbbbbbb'] });
+  assert.equal(service.appended.length, 0, 'a job the stream never pushed has no snapshot and no receipt');
+  acceptJobNoticeConsumedNotification(ctx, { job_ids: ids });
+  assert.equal(service.appended[0].row.background_job_notice.jobs.length, 8);
+  acceptJobNoticeConsumedNotification(ctx, { job_ids: ids.slice(0, 8) });
+  assert.equal(service.appended.length, 1, 'a repeated acknowledgement adds no second receipt');
+  service.openStream('s2');
+  const next = service.openStream('s3');
+  pushMidTurnJobNotices(service, { sessionId: CHAT, jobs: [snapshot()] });
+  acceptJobNoticeConsumedNotification(next, { job_ids: [JOB] });
+  assert.equal(service.appended.length, 2, 'a newer stream receipts the same job again');
+  assert.notEqual(service.appended[1].row.id, service.appended[0].row.id);
+});
+
+test('a refused or throwing persist is logged, emits nothing and never breaks the acknowledgement', () => {
+  const service = makeService();
+  const ctx = service.openStream('s1');
+  const reads = [];
+  service.on('background-job-read', (info) => reads.push(info.jobId));
+  pushMidTurnJobNotices(service, { sessionId: CHAT, jobs: [snapshot()] });
+  service.appendResult = null;
+  assert.equal(acceptJobNoticeConsumedNotification(ctx, { job_ids: [JOB] }), 1);
+  service.appendResult = new Error('disk full');
+  pushMidTurnJobNotices(service, { sessionId: CHAT, jobs: [snapshot({ jobId: 'cccccccccccc' })] });
+  assert.equal(acceptJobNoticeConsumedNotification(ctx, { job_ids: ['cccccccccccc'] }), 1);
+  assert.deepEqual(reads, [JOB, 'cccccccccccc'], 'the jobs are still marked read');
+  assert.equal(service.chatEvents.length, 0);
+  assert.equal(service.logs.filter((entry) => entry.event === 'chat.background_job_receipt_failed').length, 2);
+  const bare = { service: makeService(), resolvedSessionId: CHAT, streamId: 's9', turnId: 't9' }; // no adapter at all
+  assert.equal(acceptJobNoticeConsumedNotification(bare, { job_ids: [JOB] }), 1);
 });

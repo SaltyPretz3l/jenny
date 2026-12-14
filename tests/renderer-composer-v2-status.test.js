@@ -266,3 +266,17 @@ test('notice action callbacks are registered by id and run once per click', () =
   assert.equal(status.runComposerNoticeAction('test-action'), false);
   assert.equal(runs, 1);
 });
+
+// Gate run 2026-12-12 (row 143 S3): a picked video (stills, no text) was skipped at Send as "content is empty".
+test('the attachment budget passes image, audio and video entries whole and still skips an empty text entry', () => {
+  const state = { currentSessionId: 'session-1', attachments: {}, ui: {}, pendingToolApprovals: new Map(), activeStreamId: '', activeStreamSessionId: '', sendPreflight: null };
+  const controller = createComposerV2StatusController({ state, callbacks: { appendClientLog() {}, getRendererElapsedMs() { return 0; } } });
+  const { accepted, skipped } = controller.buildAttachmentBudget([
+    { id: 'v', kind: 'video', name: 'clip.mp4' },
+    { id: 'i', kind: 'image', name: 'a.png' },
+    { id: 'a', kind: 'audio', name: 'a.wav' },
+    { id: 't', kind: 'text', name: 'empty.txt', text: '' },
+  ]);
+  assert.deepEqual(accepted.map((entry) => entry.id), ['v', 'i', 'a']);
+  assert.deepEqual(skipped.map((entry) => entry.id), ['t']);
+});

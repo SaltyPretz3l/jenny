@@ -17,7 +17,7 @@ from sidecar.ai.context.builder import normalize_learned_lessons
 from sidecar.ai.context.messages import sanitize_semantic_message
 from sidecar.ai.context.prompt_cache import resolve_current_date
 from sidecar.ai.context.runtime_overlays import build_dynamic_system_messages  # noqa: F401
-from sidecar.ai.engines.vision_input import VisionImage
+from sidecar.ai.engines.vision_input import MAX_VISION_AGGREGATE_BYTES, VisionImage
 from sidecar.ai.routing import vision_turn as _vision_turn
 from sidecar.ai.routing.iteration_limits import (
     effective_sub_agent_concurrency_budget,
@@ -85,7 +85,8 @@ from sidecar.runtime.multiplexer import TurnCancellationHandle
 from sidecar.runtime.plan_usage_snapshot import attach_plan_usage, bind_live_plan_usage
 
 if TYPE_CHECKING:
-    from sidecar.ai.engines.media_input import AudioClip
+    from sidecar.ai.engines.base import VideoNote
+    from sidecar.ai.engines.media_input import AudioClip, VideoStills
 
 logger = logging.getLogger(__name__)
 SKILL_INVOCATION_ID_PATTERN = re.compile(
@@ -206,14 +207,23 @@ def _maybe_run_post_response_tasks(
 def _vision_inputs(
     image_attachments: list[dict[str, object]],
     audio_clips: tuple[AudioClip, ...],
+    videos: tuple[VideoStills, ...],
     latest_user_content: str,
     refuse: Callable[[str], ChatRequestError],
-) -> tuple[tuple[VisionImage, ...], str]:
-    """Pick the turn's images and their anchor text; images or audio with no anchor are refused."""
-    vision_images: tuple[VisionImage, ...] = tuple(
+) -> tuple[tuple[VisionImage, ...], str, VideoNote | None]:
+    """Pick the turn's images (hand-attached, then a video's stills), their anchor text and
+    the video's note; media with no anchor is refused."""
+    hand_images: tuple[VisionImage, ...] = tuple(
         image for attachment in image_attachments
         if isinstance(image := attachment.get("_vision_image"), VisionImage)
     )
+    video_stills = tuple(still for video in videos for still in video.stills)
+    video_note = videos[0].note() if videos else None
+    vision_images = hand_images + video_stills
+    # Each set is capped on its own; together they must still fit one request's image budget.
+    total_bytes = sum(image.decoded_bytes for image in vision_images)
+    if video_stills and total_bytes > MAX_VISION_AGGREGATE_BYTES:
+        raise refuse(_vision_turn.VIDEO_TOTAL_MESSAGE)
     vision_anchor_text = str(
         (sanitize_semantic_message({"role": "user", "content": latest_user_content}) or {}).get(
             "content", ""
@@ -221,11 +231,12 @@ def _vision_inputs(
     ) if vision_images or audio_clips else ""
     if (vision_images or audio_clips) and not vision_anchor_text:
         anchor_message = (
-            _vision_turn.VISION_ANCHOR_MESSAGE if vision_images
+            _vision_turn.VISION_ANCHOR_MESSAGE if hand_images
+            else _vision_turn.VIDEO_ANCHOR_MESSAGE if video_stills
             else _vision_turn.AUDIO_ANCHOR_MESSAGE
         )
         raise refuse(anchor_message)
-    return vision_images, vision_anchor_text
+    return vision_images, vision_anchor_text, video_note
 
 
 def _build_request_context(
@@ -253,8 +264,9 @@ def _build_request_context(
     tool_preferences = normalize_tool_preferences(raw_tool_preferences)
     debug_options = normalize_debug_options(params.get("debug_options"))
     turn_diagnostics = getattr(stack, "turn_diagnostics", None)
-    vision_images, vision_anchor_text = _vision_inputs(
-        inputs.image_attachments, inputs.audio_clips, inputs.latest_user_content, refuse
+    vision_images, vision_anchor_text, video_note = _vision_inputs(
+        inputs.image_attachments, inputs.audio_clips, inputs.videos,
+        inputs.latest_user_content, refuse,
     )
     agent = _agent_identity_from_params(params, request_id)
     raw_interrupted_receipts = params.get("interrupted_turn_receipts")
@@ -339,6 +351,7 @@ def _build_request_context(
         skill_invocation=skill_invocation,
         vision_images=vision_images,
         audio_clips=inputs.audio_clips,
+        video_note=video_note,
         vision_anchor_text=vision_anchor_text,
         vision_token_surcharge=(
             _vision_turn.vision_token_surcharge(vision_images)
@@ -371,6 +384,8 @@ def _refuse_unservable_request(
         and normalize_interactive_response(params) is None
     ):
         raise refuse("interactive_response payload is invalid.")
+    if request_context.video_note is not None and not engine_supports_vision(stack.engine):
+        raise refuse(_vision_turn.VIDEO_REFUSAL_MESSAGE)
     if request_context.vision_images and not engine_supports_vision(stack.engine):
         raise refuse(_vision_turn.VISION_REFUSAL_MESSAGE)
     if request_context.audio_clips and not _vision_turn.engine_supports_audio(stack.engine):

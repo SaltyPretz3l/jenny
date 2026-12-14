@@ -1,0 +1,155 @@
+/* styles/model-memory-meter.css - the graphics-memory meter (.mm-*, buildMemoryMeter in
+ * renderer/shell/model-library/model-library-section-render.js). Settings > Models > Running now and the
+ * health pill's popover (renderer/shell/renderer-health-pill-gpu.js) both draw it, so it loads at boot; moved
+ * verbatim from styles/settings-models-page.css (row 236 W1.6b) to just after that sheet, where it ended. */
+
+.mm-head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-6);
+  min-width: 0;
+  padding-block: var(--space-3) var(--space-4);
+}
+
+.mm-name {
+  flex: none;
+  max-width: 46%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--font-size-heading);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.mm-name--idle {
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+
+.mm-meta {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  color: var(--text-muted);
+  font-size: var(--font-size-footnote);
+}
+
+.mm-actions {
+  flex: none;
+  display: inline-flex;
+  gap: var(--space-1);
+  align-self: center;
+}
+
+.mm-bar {
+  position: relative;
+  height: var(--space-5);
+  border-radius: var(--space-2);
+  background: color-mix(in srgb, var(--text-muted) 16%, transparent);
+}
+
+.mm-fill {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  border-radius: var(--space-2);
+  background: var(--state-success);
+  transition: width var(--motion-duration-emphasis) var(--motion-ease-emphasis);
+}
+
+.mm--loading .mm-fill {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--state-success) 55%, transparent) 0 40%, var(--state-success) 50%, color-mix(in srgb, var(--state-success) 55%, transparent) 60% 100%);
+  background-size: 220% 100%;
+  animation: mm-sweep var(--motion-duration-sheen) linear infinite;
+}
+
+@keyframes mm-sweep {
+  from { background-position: 100% 0; }
+  to { background-position: -120% 0; }
+}
+
+.mm-ghost {
+  position: absolute;
+  inset-block: calc(var(--space-1) * -1.5);
+  inset-inline-start: 0;
+  border-inline-end: 2px solid var(--text-primary);
+  border-radius: var(--space-2) 0 0 var(--space-2);
+  background: color-mix(in srgb, var(--text-primary) 14%, transparent);
+  transition: width var(--motion-duration-fast) var(--motion-ease-standard);
+  pointer-events: none;
+}
+
+.mm-ghost--over {
+  border-color: var(--state-danger);
+  background: color-mix(in srgb, var(--state-danger) 22%, transparent);
+}
+
+.mm-tick {
+  position: absolute;
+  top: 100%;
+  width: 1px;
+  height: var(--space-2);
+  background: var(--border-default);
+}
+
+.mm-tick span {
+  position: absolute;
+  top: 100%;
+  inset-inline: -2em; /* centred on the tick in either direction */
+  text-align: center;
+  font-style: normal;
+  font-size: var(--font-size-caption);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.mm-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-9);
+  padding-block-start: var(--space-12);
+  color: var(--text-secondary);
+  font-size: var(--font-size-footnote);
+  font-variant-numeric: tabular-nums;
+}
+
+/* No bar (hardware unknown, or a hosted model): no tick numbers to clear. */
+.mm-head + .mm-legend {
+  padding-block-start: var(--space-2);
+}
+
+.mm-legend b {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.mm-free,
+.mm-gpu {
+  color: var(--text-muted);
+}
+
+.mm-gpu {
+  margin-inline-start: auto;
+}
+
+.mm-preview {
+  color: var(--text-primary);
+}
+
+.mm-preview--over,
+.mm-preview--over b {
+  color: var(--state-danger);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mm-fill,
+  .mm-ghost,
+  .settings-card .settings-group.mstage::before { transition: none; }
+  .mm--loading .mm-fill { animation: none; }
+}

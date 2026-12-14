@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "companion-sidecar"
-version = "1.11.3"
+version = "1.12.0"
 description = "Python AI sidecar for the Companion desktop app"
 requires-python = ">=3.11"
 license = { text = "MIT" }
@@ -51,6 +51,7 @@ dev = [
     "openpyxl==3.1.5",
     "pandas==3.0.1",
     "numpy==2.4.3",
+    "duckdb==2.0.1",
     "pytest>=8.0",
     "pytest-cov>=5.0",
     "pytest-mock>=3.14",
@@ -73,6 +74,7 @@ all = [
     "openpyxl==3.1.5",
     "pandas==3.0.1",
     "numpy==2.4.3",
+    "duckdb==2.0.1",
     "rapidocr==3.9.2",
     "onnxruntime==1.30.0",
     "onnx-asr==0.12.0",
@@ -274,7 +276,8 @@ warn_unused_configs = true
 # from the checking environment. (transformers is the tokenizer backend;
 # rapidocr is the optional scanned-PDF OCR engine from the external media site;
 # onnxruntime is its CPU runtime, also used by the dictation speech engine;
-# onnx_asr is the dictation engine from the same media site.)
+# onnx_asr is the dictation engine from the same media site; duckdb lives in
+# the managed Python runtime, where the dataset worker script imports it.)
 [[tool.mypy.overrides]]
-module = ["transformers", "transformers.*", "rapidocr", "onnxruntime", "onnx_asr"]
+module = ["transformers", "transformers.*", "rapidocr", "onnxruntime", "onnx_asr", "duckdb"]
 ignore_missing_imports = true

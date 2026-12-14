@@ -7,6 +7,7 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
+  const jtn = (globalThis.jennyI18n && globalThis.jennyI18n.tn) || function (k, count, params, one, other) { return jt.call(null, k, count === 1 ? one : other, params); };
 
   // Mid-turn phase → SR-only kicker label. Only commentary/intermediate get a
   // label; final_answer keeps full emphasis and no kicker.
@@ -19,13 +20,13 @@
       return globalThis.stringUtils;
     }
     if (typeof require === 'function') {
-      try { return require('../shared/string-utils'); } catch (_error) { /* not available */ }
+      try { return require('../../shared/string-utils'); } catch (_error) { /* not available */ }
     }
     return null;
   })();
   const defaultEscapeHtml = stringUtils && typeof stringUtils.escapeHtml === 'function'
     ? stringUtils.escapeHtml
-    : (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+    : (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
   function resolveTurnRowModule(globalName, modulePath) {
     if (typeof globalThis !== 'undefined' && globalThis[globalName]) return globalThis[globalName];
     if (typeof require === 'function') {
@@ -60,6 +61,8 @@
     const escapeHtml = typeof settings.escapeHtml === 'function'
       ? settings.escapeHtml
       : defaultEscapeHtml;
+    // An injected markup renderer, or one that draws nothing (headless / unit contexts).
+    const pickRenderer = (name) => (typeof settings[name] === 'function' ? settings[name] : () => '');
     // WS3: renderer feature flags reach markup builders via this accessor;
     // absent (tests, timeline-replay corpus) -> {} -> flag-gated markup off.
     const getFeatureFlags = typeof settings.getFeatureFlags === 'function'
@@ -79,45 +82,22 @@
           changedStartIndex: -1,
         };
       };
-    const renderThinkingWidget = typeof settings.renderThinkingWidget === 'function'
-      ? settings.renderThinkingWidget
-      : function noopRenderThinkingWidget() { return ''; };
-    const renderToolCallBlock = typeof settings.renderToolCallBlock === 'function'
-      ? settings.renderToolCallBlock
-      : function noopRenderToolCallBlock() { return ''; };
-    const renderAgentStatusWidget = typeof settings.renderAgentStatusWidget === 'function'
-      ? settings.renderAgentStatusWidget
-      : function noopRenderAgentStatusWidget() { return ''; };
-    const renderAgentProgressRow = typeof settings.renderAgentProgressRow === 'function'
-      ? settings.renderAgentProgressRow
-      : function noopRenderAgentProgressRow() { return ''; };
-    const renderAssistantFailureNotice = typeof settings.renderAssistantFailureNotice === 'function'
-      ? settings.renderAssistantFailureNotice
-      : function noopRenderAssistantFailureNotice() { return ''; };
-    const renderContextCompactedNotice = typeof settings.renderContextCompactedNotice === 'function'
-      ? settings.renderContextCompactedNotice
-      : function noopRenderContextCompactedNotice() { return ''; };
-    const renderMessageAttachments = typeof settings.renderMessageAttachments === 'function'
-      ? settings.renderMessageAttachments
-      : function noopRenderMessageAttachments() { return ''; };
-    const renderInteractiveRoundRecap = typeof settings.renderInteractiveRoundRecap === 'function'
-      ? settings.renderInteractiveRoundRecap
-      : function noopRenderInteractiveRoundRecap() { return ''; };
-    const renderProactiveSuggestionBlock = typeof settings.renderProactiveSuggestionBlock === 'function'
-      ? settings.renderProactiveSuggestionBlock
-      : function noopRenderProactiveSuggestionBlock() { return ''; };
-    const renderSlashCommandOutput = typeof settings.renderSlashCommandOutput === 'function'
-      ? settings.renderSlashCommandOutput
-      : function noopRenderSlashCommandOutput() { return ''; };
+    const renderThinkingWidget = pickRenderer('renderThinkingWidget');
+    const renderToolCallBlock = pickRenderer('renderToolCallBlock');
+    const renderAgentStatusWidget = pickRenderer('renderAgentStatusWidget');
+    const renderAgentProgressRow = pickRenderer('renderAgentProgressRow');
+    const renderAssistantFailureNotice = pickRenderer('renderAssistantFailureNotice');
+    const renderContextCompactedNotice = pickRenderer('renderContextCompactedNotice');
+    const renderMessageAttachments = pickRenderer('renderMessageAttachments');
+    const renderInteractiveRoundRecap = pickRenderer('renderInteractiveRoundRecap');
+    const renderProactiveSuggestionBlock = pickRenderer('renderProactiveSuggestionBlock');
+    const renderSlashCommandOutput = pickRenderer('renderSlashCommandOutput');
     // B7a: live/inert interactive batch row markup. Resolved at the render-pipeline
     // layer (it needs the session's pending batch + draft + question-state
     // helpers); absent in headless/unit contexts -> '' (inert, as before B7a).
     const buildInteractiveBatchRowMarkup = typeof settings.buildInteractiveBatchRowMarkup === 'function'
       ? settings.buildInteractiveBatchRowMarkup
       : function noopBuildInteractiveBatchRowMarkup() { return ''; };
-    const isAgentProgressDurableEnabled = typeof settings.isAgentProgressDurableEnabled === 'function'
-      ? settings.isAgentProgressDurableEnabled
-      : function defaultIsAgentProgressDurableEnabled() { return false; };
     const artifactPresentationModule = (function resolveArtifactPresentation() {
       if (settings.artifactPresentation && typeof settings.artifactPresentation.buildArtifactPresentation === 'function') {
         return settings.artifactPresentation;
@@ -178,9 +158,15 @@
         }
         // W1-5: the title button routes straight to the review panel (studio
         // retired), so the extra ⤢ affordance is redundant here.
+        const actionBtn = (typeof globalThis !== 'undefined' && globalThis.inventoryActionButton)
+          || (typeof require === 'function' ? require('../inventory/action-button') : null);
         return `
           <div class="inv-artifact-card" data-artifact-id="${escapeHtml(artifactId)}" data-artifact-kind="${escapeHtml(kindAttr)}">
-            <button type="button" data-inv-artifact-action="panel" data-artifact-id="${escapeHtml(artifactId)}">${escapeHtml(title)}</button>
+            ${actionBtn({
+              plain: true,
+              label: title,
+              dataset: { 'inv-artifact-action': 'panel', 'artifact-id': artifactId },
+            })}
           </div>
         `;
       };
@@ -302,6 +288,7 @@
     const { buildInteractiveCardMarkup } = interactiveCards.createInteractiveCards({
       escapeHtml, normalizeId, renderUserQuestionsBlock, renderUserQuestionsReceipt, getFeatureFlags, isPrimarySession: settings.isPrimarySession,
     });
+    const isUntrustedCompact = (renderOptions) => renderOptions?.mode === 'untrusted-compact' || settings.mode === 'untrusted-compact';
     const {
       buildApprovalGapMarkup,
       buildToolCallRowMarkup: buildDefaultToolCallRowMarkup,
@@ -315,6 +302,9 @@
       renderApprovalBlock,
       getFeatureFlags,
       getApprovalCardState: settings.getApprovalCardState, isApprovalDocked: settings.isApprovalDocked,
+      mode: settings.mode,
+      allowPathChips: settings.allowPathChips,
+      skipLazyDetailRegistration: settings.skipLazyDetailRegistration,
     });
 
     const {
@@ -343,7 +333,7 @@
     // Row 154: the turn's source index for a settled row with sources, else null (plain strip path). The list waits for
     // the whole turn to settle so it never shows under an earlier segment and then moves.
     function resolveSourceIndex(row, options) {
-      const chips = options?.isStreaming !== true && getFeatureFlags()?.source_citations === true
+      const chips = options?.isStreaming !== true
         ? resolveTurnRowModule('rendererCitationChipsUtils', './renderer-citation-chips-utils') : null;
       if (!chips?.buildTurnSourceIndex) return null;
       const rows = [options?.turnRows, options?.siblingRows].find((list) => Array.isArray(list) && list.length) || [row];
@@ -364,6 +354,7 @@
       }
       const text = String(payload.text || '');
       const isStreaming = renderOptions.isStreaming === true;
+      const untrustedCompact = isUntrustedCompact(renderOptions);
       const sources = resolveSourceIndex(row, renderOptions);
       const rowId = normalizeId(row && row.row_id);
       // Mid-turn phase kicker: a preserved commentary/intermediate slice gets
@@ -383,7 +374,7 @@
               : sources
                 ? sources.chips.renderTextWithReferences(text, { rowId, index: sources.index, renderMarkdown, escapeHtml })
                 : renderMarkdown(stripCitationMarkersForDisplay(text));
-            const imageReferences = resolveTurnRowModule('rendererArtifactImageReferences', './renderer-artifact-image-references');
+            const imageReferences = untrustedCompact ? null : resolveTurnRowModule('rendererArtifactImageReferences', './renderer-artifact-image-references');
             const bubbleBodyHtml = imageReferences?.createRewriter(messages, sourceMessage, renderOptions.sessionId, globalThis.document)(renderedHtml) ?? renderedHtml;
             const streamingAttrs = isStreaming
               ? ` data-streaming-bubble="true" role="status" aria-live="polite" aria-atomic="false" aria-label="${escapeHtml(jt('chat.turnRow.streamingAssistantResponse', 'Assistant response (streaming)'))}"`
@@ -393,11 +384,12 @@
         : '';
       const sourceListMarkup = sources?.turnSettled && bubbleMarkup && rowId && rowId === sources.index.finalAnswerRowId
         ? sources.chips.renderSourceList(sources.index, { turnId: normalizeId(row.turn_id), escapeHtml }) : '';
-      const attachmentsMarkup = sourceMessage && shouldRenderMessageAttachments(row, renderOptions)
+      const attachmentsMarkup = !untrustedCompact && sourceMessage && shouldRenderMessageAttachments(row, renderOptions)
         ? buildRowAttachmentsMarkup(sourceMessage)
         : '';
       const resumeKind = sourceMessage && sourceMessage.resumable_stop;
-      const resumeMarkup = resumeTurnAffordance
+      const resumeMarkup = !untrustedCompact
+        && resumeTurnAffordance
         && resumeTurnAffordance.RESUMABLE_STOP_KINDS.includes(resumeKind)
         && row.assistant_phase === 'final_answer'
         && normalizeId(sourceMessage.id) === normalizeId(renderOptions.resumeTailMessageId)
@@ -559,6 +551,7 @@
     // after a reload); it renders the subagent summary so the inspector's
     // "Open" trigger survives. No terminal report -> the default row below.
     function buildSubagentSummaryRowMarkup(toolCallMessage, row, messages, renderOptions) {
+      if (isUntrustedCompact(renderOptions)) return '';
       const payload = row && row.payload && typeof row.payload === 'object' ? row.payload : {};
       if (!SUBAGENT_TOOL_NAME_PATTERN.test(normalizeId(payload.tool_name))) return '';
       const markup = renderToolCallBlock(toolCallMessage, Array.isArray(messages) ? messages : [],
@@ -605,6 +598,21 @@
       return `<div class="chat-system-notice">${escapeHtml(text)}</div>`;
     }
 
+    // Row 237: the quiet receipt of a mid-turn background-job notice the model read. Ids, states and exit
+    // codes only; the saved command label and any output stay out of the line.
+    function buildBackgroundJobNoticeMarkup(payload) {
+      const jobs = Array.isArray(payload.background_job_notice && payload.background_job_notice.jobs) ? payload.background_job_notice.jobs : [];
+      if (!jobs.length) return '';
+      const id = normalizeId(jobs[0].job_id);
+      const code = jobs[0].exit_code;
+      const text = jobs.length > 1
+        ? jtn('chat.backgroundJobReceipt.many', jobs.length, { count: jobs.length }, '{count} background job finished', '{count} background jobs finished')
+        : normalizeId(jobs[0].state) === 'stopped' ? jt('chat.backgroundJobReceipt.stopped', 'Background job {id} stopped', { id })
+          : Number.isInteger(code) ? jt('chat.backgroundJobReceipt.exit', 'Background job {id} finished (exit {code})', { id, code })
+            : jt('chat.backgroundJobReceipt.done', 'Background job {id} finished', { id });
+      return `<div class="chat-system-notice chat-job-receipt">${escapeHtml(text)}</div>`;
+    }
+
     function buildSystemNoticeMessage(row, messages, options) {
       const payload = row && row.payload && typeof row.payload === 'object' ? row.payload : {};
       const sourceMessage = getSourceMessage(row, messages, options);
@@ -631,9 +639,6 @@
         stream_error: String(payload.stream_error || payload.message || sourceMessage && sourceMessage.stream_error || ''),
       };
       copyAssistantErrorRecoveryFields(base, payload, sourceMessage);
-      if (isAgentProgressDurableEnabled() && Array.isArray(payload.agent_status_steps) && payload.agent_status_steps.length) {
-        base.agent_status_steps = payload.agent_status_steps.map((step) => ({ ...step }));
-      }
       return base;
     }
 
@@ -698,7 +703,8 @@
         || payload.summary
         || ''
       ).trim();
-      const cardMarkup = renderTimelineErrorCardMarkup({
+      const untrustedCompact = isUntrustedCompact(options);
+      const cardMarkup = untrustedCompact ? '' : renderTimelineErrorCardMarkup({
         error_code: errorCode,
         stream_error: message,
         id: renderMessage && renderMessage.id,
@@ -714,7 +720,7 @@
       const messageHtml = message
         ? `<span class="chat-error-message">${escapeHtml(message)}</span>`
         : '';
-      const codeLinkAttrs = streamId
+      const codeLinkAttrs = !untrustedCompact && streamId
         ? ` role="link" tabindex="0" data-inv-error-action="open_logs" data-stream-id="${escapeHtml(streamId)}"`
           + ` title="${escapeHtml(LOGS_DEEP_LINK_TITLE)}"`
         : '';
@@ -727,6 +733,7 @@
         if (subkind === 'orphan_carry') {
           return buildOrphanCarryNoticeMarkup(payload);
         }
+        if (subkind === 'background_job_notice') return buildBackgroundJobNoticeMarkup(payload);
         if (subkind === 'source_citations') {
         // Sources list lives under the final answer; a turn with no answer text shows it on its last notice row.
         const sources = resolveSourceIndex(row, options);

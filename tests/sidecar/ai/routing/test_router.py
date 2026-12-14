@@ -30,7 +30,6 @@ from sidecar.ai.error_codes import (
 )
 from sidecar.ai.feature_flags import (
     FEATURE_CONTEXT_COMPACTION,
-    FEATURE_PHASE_EVENTS,
     FEATURE_PROMPT_CACHE,
     FEATURE_SHELL_SECURITY,
     FEATURE_TOKEN_BUDGET,
@@ -50,7 +49,7 @@ from sidecar.ai.routing.loop_events import (
     TokenDeltaEvent,
 )
 from sidecar.ai.routing.loop_runtime import LoopRuntime
-from sidecar.ai.routing.router import ChatRouter
+from sidecar.ai.routing.router import AgentKernel
 from sidecar.ai.tools.contracts import ToolExecutionFailure, ToolHandlerResult
 from sidecar.ai.tools.models import (
     GenerationResult,
@@ -278,7 +277,7 @@ def _build_router(
     engine: _StubEngine,
     mcp_client: _StubMCPClient,
     memory_store: Any | None = None,
-) -> ChatRouter:
+) -> AgentKernel:
     if not config.tools_workspace_root and not config.agent_workspace_root:
         config = replace(
             config,
@@ -286,7 +285,7 @@ def _build_router(
         )
     if config.mode == "chat":
         config = replace(config, mode="assist")
-    return ChatRouter(
+    return AgentKernel(
         config=config,
         engine=engine,
         mcp_client=mcp_client,
@@ -788,7 +787,6 @@ def test_router_streaming_runtime_times_out_when_next_chunk_blocks() -> None:
             engine_type="mock",
             model="mock-v1",
             chunk_inactivity_seconds=0.05,
-            feature_flags={FEATURE_PHASE_EVENTS: True},
         ),
         engine=engine,
         mcp_client=_StubMCPClient({}),
@@ -2955,6 +2953,102 @@ def test_tool_search_internal_rollback_exposes_the_full_tool_contract() -> None:
         assert "parameters" in schemas[name], f"rollback hid {name}"
 
 
+_API_ANTHROPIC_DESCRIPTOR = {"transport": "anthropic_messages_v1"}
+
+
+def _fixed_tool_list_call(
+    *,
+    engine_type: str,
+    history_turns: int,
+    descriptor: dict[str, Any] | None = None,
+) -> tuple[list[dict[str, Any]], str]:
+    """First engine call of one request: its ``tools`` array and every system-visible text."""
+    engine = _StubEngine(plans=[])
+    router = _build_router(
+        config=RuntimeConfig(
+            engine_type=engine_type,
+            model="claude-sonnet-5-5" if engine_type == "api-provider" else "mock-v1",
+            feature_flags={FEATURE_TOOL_SEARCH: True},
+            tool_search_mode="tst",
+            api_provider_descriptor=descriptor,
+        ),
+        engine=engine,
+        mcp_client=_StubMCPClient(_budget_tool_descriptors(4)),
+    )
+    history: list[dict[str, Any]] = []
+    for index in range(history_turns):
+        history.append({"role": "user", "content": f"question {index}"})
+        history.append({"role": "assistant", "content": f"answer {index}"})
+    history.append({"role": "user", "content": "Use the available tools."})
+    router.build_chat_decision(
+        request_id="req_fixed_tool_list",
+        messages=history,
+        latest_user_content="Use the available tools.",
+        mode="assist",
+        approvals_pre_granted=True,
+    )
+    call = engine.calls[0]
+    visible = "\n".join(
+        [str(call.get("system") or "")] + [str(row.get("content") or "") for row in call["messages"]]
+    )
+    return list(call["tools"]), visible
+
+
+def test_claude_api_route_sends_one_fixed_full_tool_list_whatever_the_history() -> None:
+    short_tools, short_text = _fixed_tool_list_call(
+        engine_type="api-provider", history_turns=1, descriptor=_API_ANTHROPIC_DESCRIPTOR
+    )
+    long_tools, long_text = _fixed_tool_list_call(
+        engine_type="api-provider", history_turns=6, descriptor=_API_ANTHROPIC_DESCRIPTOR
+    )
+
+    assert short_tools == long_tools
+    by_name = {schema["name"]: schema for schema in short_tools}
+    for name in _budget_tool_descriptors(4):
+        assert "parameters" in by_name[name], f"{name} was not sent in full"
+        assert "defer_loading" not in by_name[name]
+    assert "tool_search" not in by_name
+    assert "Not loaded this turn" not in short_text
+    assert "Not loaded this turn" not in long_text
+
+
+def test_claude_api_route_fixed_tool_list_kill_switch_restores_deferral(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("JENNY_ENABLE_API_FIXED_TOOL_LIST", "0")
+
+    tools, visible = _fixed_tool_list_call(
+        engine_type="api-provider", history_turns=1, descriptor=_API_ANTHROPIC_DESCRIPTOR
+    )
+
+    by_name = {schema["name"]: schema for schema in tools}
+    assert by_name["mcp__budget__tool_00"]["defer_loading"] is True
+    assert "parameters" not in by_name["mcp__budget__tool_00"]
+    assert "tool_search" in by_name
+    assert "Not loaded this turn" in visible
+
+
+@pytest.mark.parametrize(
+    ("engine_type", "descriptor"),
+    [
+        ("mock", None),
+        ("api-provider", {"transport": "openai_chat_completions_v1"}),
+        ("api-provider", {"transport": "openai_responses_v1"}),
+    ],
+)
+def test_other_engines_and_routes_still_defer_their_rarely_used_tools(
+    engine_type: str, descriptor: dict[str, Any] | None
+) -> None:
+    tools, visible = _fixed_tool_list_call(
+        engine_type=engine_type, history_turns=1, descriptor=descriptor
+    )
+
+    by_name = {schema["name"]: schema for schema in tools}
+    assert by_name["mcp__budget__tool_00"]["defer_loading"] is True
+    assert "tool_search" in by_name
+    assert "Not loaded this turn" in visible
+
+
 def test_router_unavailable_tool_search_reports_plain_unavailable_result() -> None:
     engine = _StubEngine(
         plans=[
@@ -3350,7 +3444,7 @@ def test_router_uses_engine_window_for_auto_deferral_when_config_is_unset(
         return original(*args, **kwargs)
 
     monkeypatch.setattr(
-        "sidecar.ai.routing.chat_decision.compute_deferral_set",
+        "sidecar.runtime.chat_decision_support.compute_deferral_set",
         _capture_window,
     )
     engine = _NativeWindowEngine(
@@ -4647,7 +4741,7 @@ class TestShouldNudgeToolUse:
     def test_garbled_response_triggers_nudge(self) -> None:
         """Empty sanitized text from non-empty raw text → nudge."""
         assert (
-            ChatRouter._should_nudge_tool_use(
+            AgentKernel._should_nudge_tool_use(
                 sanitized_text="",
                 raw_text="<|tool_response><eos><eos>",
                 tool_payload=self.TOOL_PAYLOAD,
@@ -4658,7 +4752,7 @@ class TestShouldNudgeToolUse:
     def test_raw_text_with_control_tokens_triggers_nudge(self) -> None:
         """Control tokens in raw text trigger nudge even if sanitized text is non-empty."""
         assert (
-            ChatRouter._should_nudge_tool_use(
+            AgentKernel._should_nudge_tool_use(
                 sanitized_text="OK",
                 raw_text="OK<|tool_response>some junk",
                 tool_payload=self.TOOL_PAYLOAD,
@@ -4669,7 +4763,7 @@ class TestShouldNudgeToolUse:
     def test_prose_tool_mention_triggers_nudge(self) -> None:
         """Model describes tool usage instead of calling it."""
         assert (
-            ChatRouter._should_nudge_tool_use(
+            AgentKernel._should_nudge_tool_use(
                 sanitized_text="Let me use the glob_files tool to list the files for you.",
                 raw_text="Let me use the glob_files tool to list the files for you.",
                 tool_payload=self.TOOL_PAYLOAD,
@@ -4680,7 +4774,7 @@ class TestShouldNudgeToolUse:
     def test_unavailable_tool_alias_triggers_nudge(self) -> None:
         """Unavailable tool mentions still count as fake tool execution prose."""
         assert (
-            ChatRouter._should_nudge_tool_use(
+            AgentKernel._should_nudge_tool_use(
                 sanitized_text="Let me use web search to check the latest weather.",
                 raw_text="Let me use web search to check the latest weather.",
                 tool_payload=self.TOOL_PAYLOAD,
@@ -4699,7 +4793,7 @@ class TestShouldNudgeToolUse:
     def test_clean_response_without_tool_mention_no_nudge(self) -> None:
         """Normal conversational response → no nudge."""
         assert (
-            ChatRouter._should_nudge_tool_use(
+            AgentKernel._should_nudge_tool_use(
                 sanitized_text="Hello! How can I help you today?",
                 raw_text="Hello! How can I help you today?",
                 tool_payload=self.TOOL_PAYLOAD,
@@ -4710,7 +4804,7 @@ class TestShouldNudgeToolUse:
     def test_incidental_tool_name_no_nudge(self) -> None:
         """Tool name appears but not in a descriptive context → no nudge."""
         assert (
-            ChatRouter._should_nudge_tool_use(
+            AgentKernel._should_nudge_tool_use(
                 sanitized_text="The glob_files results showed 3 Python files.",
                 raw_text="The glob_files results showed 3 Python files.",
                 tool_payload=self.TOOL_PAYLOAD,
@@ -4720,7 +4814,7 @@ class TestShouldNudgeToolUse:
 
     def test_short_tool_alias_embedded_inside_word_no_nudge(self) -> None:
         assert (
-            ChatRouter._should_nudge_tool_use(
+            AgentKernel._should_nudge_tool_use(
                 sanitized_text="I will digitize the notes and send a summary.",
                 raw_text="I will digitize the notes and send a summary.",
                 tool_payload=[],
@@ -4738,7 +4832,7 @@ class TestShouldNudgeToolUse:
 
     def test_empty_tool_payload_no_nudge(self) -> None:
         assert (
-            ChatRouter._should_nudge_tool_use(
+            AgentKernel._should_nudge_tool_use(
                 sanitized_text="",
                 raw_text="<eos>",
                 tool_payload=[],
@@ -4749,7 +4843,7 @@ class TestShouldNudgeToolUse:
     def test_short_clean_response_no_nudge(self) -> None:
         """A legitimately short answer that survives sanitization intact must NOT nudge."""
         assert (
-            ChatRouter._should_nudge_tool_use(
+            AgentKernel._should_nudge_tool_use(
                 sanitized_text="Ready.",
                 raw_text="Ready.",
                 tool_payload=self.TOOL_PAYLOAD,
@@ -4760,7 +4854,7 @@ class TestShouldNudgeToolUse:
     def test_short_response_identical_lengths_no_nudge(self) -> None:
         """Even a 1-char answer must not nudge when raw == sanitized."""
         assert (
-            ChatRouter._should_nudge_tool_use(
+            AgentKernel._should_nudge_tool_use(
                 sanitized_text="K",
                 raw_text="K",
                 tool_payload=self.TOOL_PAYLOAD,
@@ -4773,7 +4867,7 @@ class TestShouldNudgeToolUse:
         long_raw = "a" * 50_000
         truncated = "a" * 16_000  # post-truncation
         assert (
-            ChatRouter._should_nudge_tool_use(
+            AgentKernel._should_nudge_tool_use(
                 sanitized_text=truncated,
                 raw_text=long_raw,
                 tool_payload=self.TOOL_PAYLOAD,
@@ -4842,7 +4936,7 @@ class TestShouldNudgeToolUse:
     def test_conversational_dev_mode_reply_no_nudge(self) -> None:
         """The real iter-1 incident text must not be classified as tool narration."""
         assert (
-            ChatRouter._should_nudge_tool_use(
+            AgentKernel._should_nudge_tool_use(
                 sanitized_text=self.ITER1_TEXT,
                 raw_text=self.ITER1_TEXT,
                 tool_payload=self.ITER1_TOOL_PAYLOAD,
@@ -4862,7 +4956,7 @@ class TestShouldNudgeToolUse:
         """A single-word tool id used as an English word must not nudge."""
         text = "I'll be home around six, want me to bring anything?"
         assert (
-            ChatRouter._should_nudge_tool_use(
+            AgentKernel._should_nudge_tool_use(
                 sanitized_text=text,
                 raw_text=text,
                 tool_payload=[{"name": "home"}, {"name": "read_file"}],
@@ -4874,7 +4968,7 @@ class TestShouldNudgeToolUse:
         """Family aliases like 'calendar' are plain English and must not nudge."""
         text = "I can't find my calendar invite, did you get it?"
         assert (
-            ChatRouter._should_nudge_tool_use(
+            AgentKernel._should_nudge_tool_use(
                 sanitized_text=text,
                 raw_text=text,
                 tool_payload=[{"name": "home"}, {"name": "read_file"}],
@@ -4894,7 +4988,7 @@ class TestShouldNudgeToolUse:
         """The descriptive phrase must share a sentence with the tool mention."""
         text = "I'll handle that. The glob_files tool returned nothing."
         assert (
-            ChatRouter._should_nudge_tool_use(
+            AgentKernel._should_nudge_tool_use(
                 sanitized_text=text,
                 raw_text=text,
                 tool_payload=self.TOOL_PAYLOAD,
@@ -4906,7 +5000,7 @@ class TestShouldNudgeToolUse:
         """A single-word tool id quoted as a code token is still narration."""
         text = "Let me use the `home` tool to check today's agenda."
         assert (
-            ChatRouter._should_nudge_tool_use(
+            AgentKernel._should_nudge_tool_use(
                 sanitized_text=text,
                 raw_text=text,
                 tool_payload=[{"name": "home"}, {"name": "read_file"}],
@@ -4921,7 +5015,7 @@ class TestShouldNudgeToolUse:
         descriptive phrase, and the narration would go unnoticed."""
         text = "I would use e.g. glob_files here."
         assert (
-            ChatRouter._should_nudge_tool_use(
+            AgentKernel._should_nudge_tool_use(
                 sanitized_text=text,
                 raw_text=text,
                 tool_payload=self.TOOL_PAYLOAD,
@@ -4934,7 +5028,7 @@ class TestShouldNudgeToolUse:
         sentence AFTER it and must still be seen."""
         text = "Use v1.2 of it. I'll run grep_search now."
         assert (
-            ChatRouter._should_nudge_tool_use(
+            AgentKernel._should_nudge_tool_use(
                 sanitized_text=text,
                 raw_text=text,
                 tool_payload=[*self.TOOL_PAYLOAD, {"name": "grep_search"}],
@@ -4949,7 +5043,7 @@ class TestShouldNudgeToolUse:
         ]
         prompt = "Use `delegate` once for these independent investigations."
 
-        selected = ChatRouter._explicitly_requested_tool_payload(prompt, payload)
+        selected = AgentKernel._explicitly_requested_tool_payload(prompt, payload)
 
         assert [tool["name"] for tool in selected] == ["delegate"]
 
@@ -4977,7 +5071,7 @@ class TestShouldNudgeToolUse:
             {"name": "read_file"},
         ]
 
-        selected = ChatRouter._explicitly_requested_tool_payload(rule, payload)
+        selected = AgentKernel._explicitly_requested_tool_payload(rule, payload)
 
         assert [tool["name"] for tool in selected] == ["delegate"]
 
@@ -5004,7 +5098,7 @@ class TestShouldNudgeToolUse:
     ) -> None:
         payload = [{"name": "delegate"}]
 
-        selected = ChatRouter._explicitly_requested_tool_payload(rule, payload)
+        selected = AgentKernel._explicitly_requested_tool_payload(rule, payload)
 
         assert selected == []
 
@@ -5030,7 +5124,7 @@ class TestShouldNudgeToolUse:
     ) -> None:
         payload = [{"name": "delegate"}]
 
-        assert ChatRouter._explicitly_requested_tool_payload(prompt, payload) == []
+        assert AgentKernel._explicitly_requested_tool_payload(prompt, payload) == []
 
 
 def test_router_retries_with_nudge_when_model_produces_garbled_output(

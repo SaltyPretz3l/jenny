@@ -28,7 +28,7 @@ const {
   resolvePaneForSession,
   listPaneSessionIds,
   deriveCurrentSessionId,
-} = require('../renderer/shell/renderer-pane-model');
+} = require('../shared/renderer-pane-model');
 
 const { createRendererBootstrap } = require('../renderer/shell/renderer-bootstrap-utils');
 

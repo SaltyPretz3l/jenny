@@ -4,8 +4,6 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const { JSDOM } = require('jsdom');
 
 const inventoryChip = require('../renderer/inventory/chip');
@@ -97,8 +95,17 @@ test('window labels are derived from window_minutes and never hardcoded', (t) =>
   assert.equal(meter.formatWindowLabel(45), '45 min window');
   assert.equal(meter.formatWindowLabel(90), '1.5 hr window');
   assert.equal(meter.formatWindowLabel(0), 'Usage window');
-  const source = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'chat', 'renderer-plan-usage-meter.js'), 'utf8');
-  assert.ok(!/5 hr|7 day|weekly|five-hour/i.test(source), 'no plan-specific window literal in the module');
+  // A provider that reports other window lengths gets labels from those lengths, in the summary, the chip title and the popover.
+  const odd = payload();
+  odd.snapshot.primary.window_minutes = 480;
+  odd.snapshot.secondary.window_minutes = 43200;
+  meter.applyPayload(odd);
+  assert.deepEqual(meter.describePlanUsage(null, NOW).windows.map((w) => w.label), ['8 hr window', '30 day window']);
+  const host = renderInto(new JSDOM('<body></body>'));
+  const shown = host.querySelector('#composerPlanRing').getAttribute('title') + ' ' + host.textContent;
+  assert.match(shown, /8 hr window: 62% used/);
+  assert.match(shown, /30 day window: 18% used/);
+  assert.doesNotMatch(shown, /5 hr|7 day|weekly|five-hour/i, 'no plan-specific window label is shown');
 });
 
 test('reset and updated labels', (t) => {

@@ -40,7 +40,7 @@ const NO_ANSWER = new Set(['team_not_connected', 'team_connection_stopped', 'tea
 const CARD_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/u;
 const isMember = (value) => isId('member', value);
 const isCard = (value) => typeof value === 'string' && CARD_ID.test(value);
-const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+const { isRecord: isObject } = require('../value-utils');
 const byId = (key) => (a, b) => (a[key] < b[key] ? -1 : a[key] > b[key] ? 1 : 0);
 
 // The list when it is at most `max` values that all pass `test`, else null.

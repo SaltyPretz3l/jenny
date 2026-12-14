@@ -16,7 +16,7 @@
   // Split view W0-2: the pane layout the boot state is seeded with. index.html
   // loads bootstrap-dom and pane-model before this file, so both are required.
   const paneModel = globalRoot?.rendererPaneModel
-    || (typeof require === 'function' ? require('./renderer-pane-model') : null);
+    || (typeof require === 'function' ? require('../../shared/renderer-pane-model') : null);
   const { normalizePaneLayout, deriveCurrentSessionId } = paneModel;
   const inventoryActionButton = globalRoot?.inventoryActionButton
     || (typeof require === 'function' ? require('../inventory/action-button') : null);
@@ -26,7 +26,7 @@
     || (typeof require === 'function' ? require('../inventory/text-field') : null);
   const inventoryStateIcon = globalRoot?.inventoryStateIcon
     || (typeof require === 'function' ? require('../inventory/state-icon') : null);
-  const escapeHtml = (globalRoot?.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+  const escapeHtml = (globalRoot?.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
   function renderDiagnosticsControls(documentRef) {
     const put = (id, markup) => { const host = documentRef.getElementById(id); if (host && !host.firstElementChild) host.innerHTML = markup; };

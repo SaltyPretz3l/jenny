@@ -33,7 +33,7 @@ const unavailable = () => hostFailure('unavailable', 'team_board_unavailable', '
 const notViewing = () => hostFailure('forbidden', 'team_board_not_viewing');
 const presenceLimit = () => hostFailure('limit', 'team_board_presence_limit');
 const cardNotFound = () => hostFailure('invalid', 'team_board_card_not_found');
-const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+const { isRecord: isObject } = require('../../../services/value-utils');
 
 // The selected card ids of a cursor, or null when they are not at most 64 card ids.
 function selectedOf(value) {

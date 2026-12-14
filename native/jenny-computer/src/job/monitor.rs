@@ -8,13 +8,13 @@ use std::time::Duration;
 
 use windows_sys::Win32::Storage::FileSystem::ReadFile;
 
-use super::handle::Handle;
 use super::hook::HookThread;
 use super::jobobject::JobEvent;
 use super::run::RunShared;
 use crate::geometry::win::is_window;
 use crate::window_list::win::visible_and_cloaked;
 use crate::window_list::{choose_window, win::enumerate, window_to_switch_to};
+use jenny_win_proc::OwnedHandle as Handle;
 
 /// How often the run's window is looked for while none is chosen.
 const SEEK_MS: u32 = 25;

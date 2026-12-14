@@ -4,34 +4,31 @@
  * process. This service is deliberately standalone: the root coordinator is
  * injected and no renderer, preload, IPC, or sidecar module is imported.
  */
-const crypto = require('node:crypto');
 const fsPromises = require('node:fs/promises');
 const nodePath = require('node:path');
 
 const { WORKSPACE_FS_ERROR_CODES, workspaceFsError } = require('./workspace-ide-errors');
 const {
   DEFAULT_MAX_IMAGE_BYTES,
-  StableFileReadError,
   buildImageMetadata,
   createFileVersion,
   getMatchingImageDescriptor, hasUnpairedSurrogate, imageBytesMatchDescriptor,
-  readStableFileBytes,
-  sameFileIdentity,
 } = require('./versioned-workspace-file-bytes');
 const { UTF8_BOM, decodeWorkspaceText } = require('./versioned-workspace-file-encoding');
-const { assertAdmittedResourceTarget, createVersionedWorkspaceFileResources, markResourceCleanupUncertain } = require('./versioned-workspace-file-resources');
+const { createVersionedWorkspaceFileResources, markResourceCleanupUncertain } = require('./versioned-workspace-file-resources');
 const {
   DEFAULT_MAX_DOCUMENT_BYTES,
   readDocument,
   writeDocument,
 } = require('./versioned-workspace-file-documents');
 const { buildPathHint, replaceFileBytes } = require('./versioned-workspace-file-replace');
+const { installPrototypeMethods } = require('./shared/install-prototype-methods');
+const { stableReadMethods } = require('./versioned-workspace-file-stable-reads');
+const { targetMethods } = require('./versioned-workspace-file-targets');
+const { tempWriteMethods } = require('./versioned-workspace-file-temp-write');
 
 const DEFAULT_MAX_BYTES = 5 * 1024 * 1024;
 const DEFAULT_MAX_PENDING_WRITES = 256;
-const TEMP_CREATE_ATTEMPTS = 8;
-const PARENT_SYNC_UNSUPPORTED = new Set(['EINVAL', 'EISDIR', 'ENOSYS', 'ENOTSUP']);
-const WINDOWS_PARENT_SYNC_UNSUPPORTED = new Set(['EACCES', 'EBADF', 'EPERM']);
 
 const VERSIONED_WORKSPACE_FILE_ERROR_CODES = Object.freeze({
   ROOT_TRANSITIONING: WORKSPACE_FS_ERROR_CODES.ROOT_TRANSITIONING,
@@ -257,281 +254,6 @@ class VersionedWorkspaceFileService {
     this._assertCurrent(lease);
   }
 
-  _normalizeRelPath(value) {
-    if (typeof value !== 'string') {
-      throw workspaceFsError(
-        VERSIONED_WORKSPACE_FILE_ERROR_CODES.PATH_INVALID,
-        'Path must be a workspace-relative string.'
-      );
-    }
-    // Whitespace in a name is identity: the path is never trimmed (typed-input callers trim first).
-    const raw = value.replace(/\\/g, '/');
-    const lead = raw.trimStart();
-    if (!lead || raw.includes('\0') || lead.startsWith('/') || /^[A-Za-z]:/.test(lead)) {
-      throw workspaceFsError(
-        VERSIONED_WORKSPACE_FILE_ERROR_CODES.PATH_INVALID,
-        'Path must be a workspace-relative path.'
-      );
-    }
-    const segments = raw.split('/').filter((segment) => segment && segment !== '.');
-    if (!segments.length || segments.some((segment) => segment === '..')) {
-      throw workspaceFsError(
-        VERSIONED_WORKSPACE_FILE_ERROR_CODES.PATH_INVALID,
-        'Path must stay inside the workspace.'
-      );
-    }
-    if (this._platform === 'win32' && segments.some((segment) => /[. ]$/.test(segment))) {
-      throw workspaceFsError(
-        VERSIONED_WORKSPACE_FILE_ERROR_CODES.PATH_INVALID,
-        'A name can\'t end with a space or a period on Windows.'
-      );
-    }
-    return segments.join('/');
-  }
-
-  _pathComparable(value) {
-    const resolved = this._path.resolve(value);
-    return this._platform === 'win32' ? resolved.toLowerCase() : resolved;
-  }
-
-  _samePath(left, right) {
-    return this._pathComparable(left) === this._pathComparable(right);
-  }
-
-  _isInside(rootPath, targetPath) {
-    const relative = this._path.relative(rootPath, targetPath);
-    if (!relative) return true;
-    return !relative.startsWith(`..${this._path.sep}`)
-      && relative !== '..'
-      && !this._path.isAbsolute(relative);
-  }
-
-  _displayPath(rootPath, targetPath) {
-    const relative = this._path.relative(rootPath, targetPath).replace(/\\/g, '/');
-    if (!relative || relative === '..' || relative.startsWith('../')) {
-      throw workspaceFsError(
-        VERSIONED_WORKSPACE_FILE_ERROR_CODES.PATH_OUTSIDE_ROOT,
-        'Path resolves outside the workspace root.'
-      );
-    }
-    return relative;
-  }
-
-  _pathKey(displayPath) {
-    return this._platform === 'win32' ? displayPath.toLowerCase() : displayPath;
-  }
-
-  async _prepareRoot(lease) {
-    const configuredPath = String(lease.context.rootPath);
-    let realPath;
-    let stats;
-    try {
-      realPath = await this._step(lease, () => this._fs.realpath(configuredPath));
-      stats = await this._step(lease, () => this._fs.stat(realPath));
-    } catch (error) {
-      if (this._structured(error)) throw error;
-      throw this._rootError('root_unavailable');
-    }
-    if (!stats.isDirectory()) throw this._rootError('root_not_directory');
-    return { configuredPath, realPath, stats };
-  }
-
-  async _revalidateRoot(root, lease) {
-    let currentRealPath;
-    let currentStats;
-    try {
-      currentRealPath = await this._step(lease, () => this._fs.realpath(root.configuredPath));
-      currentStats = await this._step(lease, () => this._fs.stat(currentRealPath));
-    } catch (error) {
-      if (this._structured(error)) throw error;
-      throw this._rootError('root_unavailable');
-    }
-    if (!this._samePath(currentRealPath, root.realPath)
-      || !currentStats.isDirectory()
-      || !sameFileIdentity(root.stats, currentStats)) {
-      throw this._rootError('root_identity_changed');
-    }
-  }
-
-  async _resolveTarget(root, relPath, lease) {
-    const candidatePath = this._path.resolve(root.configuredPath, ...relPath.split('/'));
-    if (!this._isInside(root.configuredPath, candidatePath)) {
-      throw workspaceFsError(
-        VERSIONED_WORKSPACE_FILE_ERROR_CODES.PATH_OUTSIDE_ROOT,
-        'Path resolves outside the workspace root.',
-        buildPathHint(relPath)
-      );
-    }
-    let realPath;
-    try {
-      realPath = await this._step(lease, () => this._fs.realpath(candidatePath));
-    } catch (error) {
-      if (this._structured(error)) throw error;
-      if (error?.code === 'ENOENT') {
-        throw workspaceFsError(
-          VERSIONED_WORKSPACE_FILE_ERROR_CODES.NOT_FOUND,
-          'File not found in the workspace.',
-          buildPathHint(relPath)
-        );
-      }
-      throw this._ioError('resolve', relPath, error);
-    }
-    if (!this._isInside(root.realPath, realPath)) {
-      throw workspaceFsError(
-        VERSIONED_WORKSPACE_FILE_ERROR_CODES.PATH_OUTSIDE_ROOT,
-        'Path resolves outside the workspace root.',
-        buildPathHint(relPath)
-      );
-    }
-    const displayPath = this._displayPath(root.realPath, realPath);
-    return {
-      requestedPath: relPath,
-      candidatePath,
-      realPath,
-      displayPath,
-      pathKey: this._pathKey(displayPath),
-    };
-  }
-
-  async _revalidateTarget(root, target, handleStats, lease) {
-    await this._revalidateRoot(root, lease);
-    let currentRealPath;
-    let currentStats;
-    try {
-      currentRealPath = await this._step(lease, () => this._fs.realpath(target.candidatePath));
-      if (!this._isInside(root.realPath, currentRealPath)) {
-        throw workspaceFsError(
-          VERSIONED_WORKSPACE_FILE_ERROR_CODES.PATH_OUTSIDE_ROOT,
-          'Path resolves outside the workspace root.',
-          buildPathHint(target.requestedPath)
-        );
-      }
-      currentStats = await this._step(lease, () => this._fs.stat(currentRealPath));
-    } catch (error) {
-      if (this._structured(error)) throw error;
-      if (error?.code === 'ENOENT') {
-        throw workspaceFsError(
-          VERSIONED_WORKSPACE_FILE_ERROR_CODES.WRITE_CONFLICT,
-          'The file identity changed while it was open.',
-          buildPathHint(target.requestedPath)
-        );
-      }
-      throw this._ioError('revalidate', target.requestedPath, error);
-    }
-    if (!this._samePath(currentRealPath, target.realPath) || !sameFileIdentity(handleStats, currentStats)) {
-      throw workspaceFsError(
-        VERSIONED_WORKSPACE_FILE_ERROR_CODES.WRITE_CONFLICT,
-        'The file identity changed while it was open.',
-        buildPathHint(target.requestedPath)
-      );
-    }
-  }
-
-  async _readHandleBounded(handle, initialStats, relPath, lease, {
-    maxBytes = this._maxReadBytes,
-    tooLargeCode = VERSIONED_WORKSPACE_FILE_ERROR_CODES.TOO_LARGE,
-    tooLargeMessage = 'File is too large to open in the editor.',
-  } = {}) {
-    try {
-      return await readStableFileBytes({
-        initialStats,
-        maxBytes,
-        readAt: (chunk, offset) => this._step(
-          lease,
-          () => handle.read(chunk, 0, chunk.length, offset)
-        ),
-        statAfter: () => this._step(lease, () => handle.stat()),
-      });
-    } catch (error) {
-      if (!(error instanceof StableFileReadError)) throw error;
-      if (error.reason === 'not_regular_file') {
-        throw workspaceFsError(
-          VERSIONED_WORKSPACE_FILE_ERROR_CODES.NOT_A_FILE,
-          'Path is not a regular file.',
-          buildPathHint(relPath)
-        );
-      }
-      if (error.reason === 'too_large') {
-        throw workspaceFsError(
-          tooLargeCode,
-          tooLargeMessage,
-          {
-            ...buildPathHint(relPath),
-            size: error.details.size,
-            max_bytes: error.details.maxBytes,
-          }
-        );
-      }
-      throw workspaceFsError(
-        VERSIONED_WORKSPACE_FILE_ERROR_CODES.WRITE_CONFLICT,
-        'The file changed while it was being read.',
-        buildPathHint(relPath)
-      );
-    }
-  }
-
-  async _openStableBytes(root, target, lease, stage, readOptions = {}) {
-    let handle = null;
-    let state = null;
-    let operationError = null;
-    try {
-      if (stage !== 'write-result') assertAdmittedResourceTarget(target.realPath);
-      handle = await this._openCancellableHandle(lease, () => this._fs.open(target.realPath, 'r'));
-      await this._runHook('afterTargetOpen', {
-        operationId: lease.operationId,
-        stage,
-        path: target.displayPath,
-      }, lease);
-      const initialStats = await this._step(lease, () => handle.stat());
-      if (stage !== 'write-result') assertAdmittedResourceTarget(target.realPath);
-      await this._revalidateTarget(root, target, initialStats, lease);
-      const read = readOptions.statsOnly === true
-        ? { stats: initialStats }
-        : await this._readHandleBounded(
-          handle, initialStats, target.requestedPath, lease, readOptions
-        );
-      await this._revalidateTarget(root, target, read.stats, lease);
-      state = readOptions.statsOnly === true
-        ? { ...target, stats: read.stats }
-        : { ...target, ...read, fileVersion: createFileVersion(read.stats, read.bytes) };
-    } catch (error) {
-      if (this._structured(error)) {
-        operationError = error;
-      } else if (error?.code === 'ENOENT') {
-        operationError = workspaceFsError(
-          VERSIONED_WORKSPACE_FILE_ERROR_CODES.NOT_FOUND,
-          'File not found in the workspace.',
-          buildPathHint(target.requestedPath)
-        );
-      } else {
-        operationError = this._ioError('read', target.requestedPath, error);
-      }
-    }
-    let closeError = null;
-    if (handle) {
-      try {
-        await handle.close();
-      } catch (error) {
-        closeError = markResourceCleanupUncertain(error);
-      }
-    }
-    if (operationError) throw operationError;
-    if (closeError) throw this._ioError('close', target.requestedPath, closeError);
-    this._assertCurrent(lease);
-    return state;
-  }
-
-  async _openStableText(root, target, lease, stage, intent = 'edit', maxBytes = this._maxReadBytes) {
-    const state = await this._openStableBytes(root, target, lease, stage, { maxBytes });
-    return {
-      ...state,
-      ...decodeWorkspaceText(state.bytes, {
-        intent,
-        details: buildPathHint(target.requestedPath),
-      }),
-    };
-  }
-
   _metadata(state, context, includeContent = false) {
     const metadata = {
       path: state.displayPath,
@@ -633,185 +355,6 @@ class VersionedWorkspaceFileService {
       releaseTail();
       this._pendingWrites -= 1;
       if (this._pathWriteTails.get(key) === tail) this._pathWriteTails.delete(key);
-    }
-  }
-
-  async _openParent(root, target, lease) {
-    const parentPath = this._path.dirname(target.realPath);
-    let realPath;
-    let handle = null;
-    try {
-      realPath = await this._step(lease, () => this._fs.realpath(parentPath));
-      if (!this._isInside(root.realPath, realPath)) {
-        throw workspaceFsError(
-          VERSIONED_WORKSPACE_FILE_ERROR_CODES.PATH_OUTSIDE_ROOT,
-          'The target directory resolves outside the workspace root.',
-          buildPathHint(target.requestedPath)
-        );
-      }
-      handle = await this._step(lease, () => this._fs.open(realPath, 'r'));
-      const stats = await this._step(lease, () => handle.stat());
-      if (!stats.isDirectory()) throw this._rootError('parent_not_directory');
-      await this._revalidateParent(root, { realPath, handle, stats }, lease);
-      return { realPath, handle, stats };
-    } catch (error) {
-      if (handle) await handle.close().catch(() => markResourceCleanupUncertain());
-      if (this._structured(error)) throw error;
-      throw this._ioError('open_parent', target.requestedPath, error);
-    }
-  }
-
-  async _revalidateParent(root, parent, lease) {
-    await this._revalidateRoot(root, lease);
-    let currentRealPath;
-    let currentStats;
-    try {
-      currentRealPath = await this._step(lease, () => this._fs.realpath(parent.realPath));
-      currentStats = await this._step(lease, () => this._fs.stat(currentRealPath));
-    } catch (error) {
-      if (this._structured(error)) throw error;
-      throw this._ioError('revalidate_parent', '', error);
-    }
-    if (!this._samePath(currentRealPath, parent.realPath)
-      || !currentStats.isDirectory()
-      || !sameFileIdentity(parent.stats, currentStats)) {
-      throw this._rootError('parent_identity_changed');
-    }
-  }
-
-  async _cleanupTemp(tempPath, relPath) {
-    if (!tempPath) return;
-    try {
-      await this._fs.unlink(tempPath);
-    } catch (error) {
-      if (error?.code === 'ENOENT') return;
-      markResourceCleanupUncertain();
-      this._log('WARN', 'workspace_file.temp_cleanup_failed', {
-        ...buildPathHint(relPath),
-        os_code: String(error?.code || ''),
-      });
-    }
-  }
-
-  async _createTemp(root, parent, target, mode, lease) {
-    for (let attempt = 0; attempt < TEMP_CREATE_ATTEMPTS; attempt += 1) {
-      const suffix = crypto.randomBytes(8).toString('hex');
-      const tempPath = this._path.join(
-        parent.realPath,
-        `.${this._path.basename(target.realPath)}.jenny-vfs-${process.pid}-${suffix}`
-      );
-      let handle = null;
-      try {
-        await this._revalidateParent(root, parent, lease);
-        handle = await this._step(lease, () => this._fs.open(tempPath, 'wx', mode));
-        const stats = await this._step(lease, () => handle.stat());
-        const currentRealPath = await this._step(lease, () => this._fs.realpath(tempPath));
-        const currentStats = await this._step(lease, () => this._fs.stat(currentRealPath));
-        if (!this._isInside(root.realPath, currentRealPath)
-          || !this._samePath(currentRealPath, tempPath)
-          || !sameFileIdentity(stats, currentStats)) {
-          throw workspaceFsError(
-            VERSIONED_WORKSPACE_FILE_ERROR_CODES.PATH_OUTSIDE_ROOT,
-            'Temporary file identity escaped the workspace.',
-            buildPathHint(target.requestedPath)
-          );
-        }
-        await this._revalidateParent(root, parent, lease);
-        return { path: tempPath, handle, stats };
-      } catch (error) {
-        const ownsTemp = Boolean(handle);
-        if (handle) await handle.close().catch(() => markResourceCleanupUncertain());
-        // `wx` can fail because another process already owns this random name.
-        // Never unlink a path unless this attempt successfully created it.
-        if (ownsTemp) await this._cleanupTemp(tempPath, target.requestedPath);
-        if (!ownsTemp && error?.code === 'EEXIST') continue;
-        if (this._structured(error)) throw error;
-        throw this._ioError('create_temp', target.requestedPath, error);
-      }
-    }
-    throw this._ioError('create_temp', target.requestedPath, { code: 'EEXIST' });
-  }
-
-  async _writeAndCloseTemp(temp, bytes, mode, target, lease) {
-    let operationError = null;
-    try {
-      await this._step(lease, () => temp.handle.writeFile(bytes));
-      await this._step(lease, () => temp.handle.chmod(mode));
-      await this._step(lease, () => temp.handle.sync());
-      const stats = await this._step(lease, () => temp.handle.stat());
-      if (stats.size !== bytes.length) {
-        throw this._ioError('write_temp', target.requestedPath, { code: 'SHORT_WRITE' });
-      }
-      temp.stats = stats;
-    } catch (error) {
-      operationError = this._structured(error)
-        ? error
-        : this._ioError('write_temp', target.requestedPath, error);
-    }
-    let closeError = null;
-    try {
-      await temp.handle.close();
-    } catch (error) {
-      closeError = markResourceCleanupUncertain(error);
-    }
-    temp.handle = null;
-    if (operationError) throw operationError;
-    if (closeError) throw this._ioError('close_temp', target.requestedPath, closeError);
-    this._assertCurrent(lease);
-  }
-
-  async _revalidateTemp(root, temp, target, lease) {
-    let currentRealPath;
-    let currentStats;
-    try {
-      currentRealPath = await this._step(lease, () => this._fs.realpath(temp.path));
-      currentStats = await this._step(lease, () => this._fs.stat(currentRealPath));
-    } catch (error) {
-      if (this._structured(error)) throw error;
-      throw this._ioError('revalidate_temp', target.requestedPath, error);
-    }
-    if (!this._isInside(root.realPath, currentRealPath)
-      || !this._samePath(currentRealPath, temp.path)
-      || !sameFileIdentity(temp.stats, currentStats)) {
-      throw workspaceFsError(
-        VERSIONED_WORKSPACE_FILE_ERROR_CODES.PATH_OUTSIDE_ROOT,
-        'Temporary file identity changed before replacement.',
-        buildPathHint(target.requestedPath)
-      );
-    }
-  }
-
-  async _syncParent(parent, target, lease) {
-    try {
-      await this._step(lease, () => parent.handle.sync());
-    } catch (error) {
-      if (this._structured(error)) throw error;
-      this._assertCurrent(lease);
-      const osCode = String(error?.code || '');
-      if (PARENT_SYNC_UNSUPPORTED.has(osCode)
-        || (this._platform === 'win32' && WINDOWS_PARENT_SYNC_UNSUPPORTED.has(osCode))) {
-        this._log('DEBUG', 'workspace_file.parent_sync_unsupported', {
-          ...buildPathHint(target.requestedPath),
-          os_code: osCode,
-        });
-        return;
-      }
-      this._log('WARN', 'workspace_file.parent_sync_failed', {
-        ...buildPathHint(target.requestedPath),
-        os_code: osCode,
-        bytes_replaced: true,
-      });
-      throw workspaceFsError(
-        VERSIONED_WORKSPACE_FILE_ERROR_CODES.IO_FAILED,
-        'File contents were replaced, but durable storage could not be confirmed.',
-        {
-          ...buildPathHint(target.requestedPath),
-          operation: 'sync_parent',
-          os_code: osCode,
-          bytes_replaced: true,
-          durability_uncertain: true,
-        }
-      );
     }
   }
 
@@ -953,6 +496,7 @@ class VersionedWorkspaceFileService {
     return writeDocument(this, payload);
   }
 }
+installPrototypeMethods(VersionedWorkspaceFileService.prototype, targetMethods, stableReadMethods, tempWriteMethods);
 module.exports = {
   DEFAULT_MAX_DOCUMENT_BYTES,
   DEFAULT_MAX_IMAGE_BYTES,

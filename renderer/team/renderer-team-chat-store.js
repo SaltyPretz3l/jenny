@@ -37,11 +37,11 @@
  * - Every bridge call goes through the team store's bounded `call`. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('./renderer-team-store'), require('./renderer-team-chat-reads'));
+    module.exports = factory(require('./renderer-team-store'), require('./renderer-team-chat-reads'), require('./renderer-team-chat-live'));
     return;
   }
-  root.rendererTeamChatStore = factory(root.rendererTeamStore, root.rendererTeamChatReads);
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (teamStore, chatReads) {
+  root.rendererTeamChatStore = factory(root.rendererTeamStore, root.rendererTeamChatReads, root.rendererTeamChatLive);
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (teamStore, chatReads, chatLive) {
   'use strict';
 
   const CHANNEL_TEAM = 'chan_team';
@@ -51,11 +51,8 @@
   const RETRY_MS = 10_000;
   const NOTIFY_LEVELS = new Set(['all', 'mentions', 'none']);
   const CHANNEL_CALLS = new Set(['chatChannelCreate', 'chatChannelUpdate', 'chatChannelArchive', 'chatChannelDelete', 'chatPsubCreate']);
-  const TYPING_MS = 6_000;
   const LANDING_MS = 60_000;
   const SETTLED_KEEP = 100;
-  const JENNY_STATES = new Set(['waiting', 'reading', 'writing', 'done', 'failed']);
-  const JENNY_KEEP = 32;
 
   // A name inside a sentence keeps its own direction (U+2068 FIRST STRONG ISOLATE ... U+2069).
   function isolate(name) { return '\u2068' + String(name ?? '') + '\u2069'; }
@@ -68,15 +65,14 @@
     let unsubscribe = null;
     let holders = 0;
     let generation = 0; // a release from before `dispose` is a no-op
-    let typingTimer = null;
-    // A typing key: the channel, or `channel|root` for a thread (ids hold no '|').
-    const typingKey = (channelId, rootId) => (rootId ? channelId + '|' + rootId : channelId);
 
     function bridge() { const w = typeof window !== 'undefined' ? window : null; return (w && w.jennyShell && w.jennyShell.team) || null; }
     function notify(change) { for (const fn of [...listeners]) { try { fn(change); } catch (_error) { /* one reader must not stop the others */ } } }
     const reads = chatReads.createChatReads({ send, channel: (teamId, channelId) => channel(teamId, channelId),
       stateOf: (teamId) => stateOf(teamId), notify, noAnswer: teamStore.NO_ANSWER });
     const { markRead, markThreadRead, markUnread } = reads;
+    const live = chatLive.createChatLive({ teams, stateOf, notify });
+    const { watchThread, typing, jennyFrame } = live;
 
     // `jenny`: `channel:root` -> the latest stream frame of her answer in that thread (row 223 Phase 3; oldest first, bounded).
     // `partials`: channel records pushed partially while the overview is out, merged over its answer.
@@ -95,83 +91,8 @@
       if (!state) return false;
       reads.stop(state);
       teams.delete(teamId);
-      armTyping();
+      live.armTyping();
       return true;
-    }
-
-    // ---------------------------------------------------------------- typing
-
-    // One timer for every team: it runs at the earliest expiry, drops what expired and tells.
-    function armTyping() {
-      clearTimeout(typingTimer);
-      typingTimer = null;
-      let next = Infinity;
-      for (const state of teams.values()) for (const who of state.typing.values()) for (const at of who.values()) next = Math.min(next, at);
-      if (next === Infinity) return;
-      typingTimer = setTimeout(expireTyping, Math.max(0, next - Date.now()));
-    }
-    function expireTyping() {
-      typingTimer = null;
-      const now = Date.now();
-      for (const [teamId, state] of teams) {
-        for (const [key, who] of state.typing) {
-          let gone = false;
-          for (const [memberId, at] of who) if (at <= now) { who.delete(memberId); gone = true; }
-          if (!who.size) state.typing.delete(key);
-          const [channelId, rootId = null] = key.split('|');
-          if (gone) notify({ team_id: teamId, type: 'typing', channel_id: channelId, thread_root_id: rootId });
-        }
-      }
-      armTyping();
-    }
-    // A member of the team typing in a channel, or in a thread a column watches (never someone not in the
-    // member list). Only for a channel open in this window; a refresh of someone already listed only moves
-    // their expiry.
-    function onTyping(teamId, state, payload) {
-      const { channel_id: channelId, member_id: memberId } = payload;
-      const rootId = typeof payload.thread_root_id === 'string' ? payload.thread_root_id : null;
-      const key = typeof channelId === 'string' ? typingKey(channelId, rootId) : '';
-      if (!key || !state.timelines.has(channelId) || (rootId && !state.threads.has(key))
-        || !(state.members || []).some((m) => m.member_id === memberId)) return;
-      if (!state.typing.has(key)) state.typing.set(key, new Map());
-      const listed = state.typing.get(key);
-      const known = listed.has(memberId);
-      listed.set(memberId, Date.now() + TYPING_MS);
-      armTyping();
-      if (!known) notify({ team_id: teamId, type: 'typing', channel_id: channelId, thread_root_id: rootId });
-    }
-
-    // A thread column shows a thread: its typing is kept until the answer is called.
-    function watchThread(teamId, channelId, rootId) {
-      const state = stateOf(teamId);
-      const key = typingKey(channelId, rootId);
-      if (!state) return () => {};
-      state.threads.add(key);
-      return function unwatch() {
-        state.threads.delete(key);
-        if (state.typing.delete(key)) armTyping();
-        const held = state.jenny.get(channelId + ':' + rootId);
-        if (held && held.state === 'failed') state.jenny.delete(channelId + ':' + rootId); // a failure stays until the thread closes
-      };
-    }
-
-    // ---------------------------------------------------------------- Jenny's stream
-
-    // One frame of her answer (`jenny_stream`): the latest per thread is kept, oldest first and bounded; `done` of the held ask drops
-    // it (the stored reply arrives as a message); a failed one stays until a new ask there or the thread closes.
-    function onJenny(teamId, state, p) {
-      if (typeof p.channel_id !== 'string' || typeof p.root_id !== 'string' || !JENNY_STATES.has(p.state)) return;
-      const key = p.channel_id + ':' + p.root_id;
-      const held = state.jenny.get(key);
-      if (p.state === 'done' && (!held || held.ask_id !== p.ask_id)) return;
-      state.jenny.delete(key);
-      const str = (v) => (typeof v === 'string' ? v : null);
-      if (p.state !== 'done') {
-        state.jenny.set(key, { ask_id: p.ask_id, state: p.state, text: str(p.text) && p.text.slice(0, 20_000), position: Number.isSafeInteger(p.position) ? p.position : null,
-          served_by: str(p.served_by), reason: str(p.reason), message_id: str(p.message_id), at: Date.now() });
-        while (state.jenny.size > JENNY_KEEP) state.jenny.delete(state.jenny.keys().next().value);
-      }
-      notify({ team_id: teamId, type: 'jenny', channel_id: p.channel_id, root_id: p.root_id });
     }
 
     // ---------------------------------------------------------------- outbox
@@ -329,9 +250,7 @@
       const state = stateOf(teamId);
       if (!state) return;
       state.timelines.delete(channelId);
-      let gone = false;
-      for (const key of [...state.typing.keys()]) if (key === channelId || key.startsWith(channelId + '|')) { state.typing.delete(key); gone = true; }
-      if (gone) armTyping();
+      live.dropChannelTyping(state, channelId);
     }
 
     // One older page before the oldest held message; not again for 10 s after a failed one.
@@ -483,10 +402,10 @@
           return;
         }
         case 'typing':
-          onTyping(teamId, state, payload);
+          live.onTyping(teamId, state, payload);
           return;
         case 'jenny_stream':
-          onJenny(teamId, state, payload);
+          live.onJenny(teamId, state, payload);
           return;
         default:
       }
@@ -537,13 +456,6 @@
       const state = stateOf(teamId);
       return (state && state.timelines.get(channelId)) || emptyTimeline();
     }
-    // Who is typing in a channel (or one of its threads) now, in the order they started.
-    function typing(teamId, channelId, rootId = null) {
-      const state = stateOf(teamId);
-      const who = state && state.typing.get(typingKey(channelId, rootId));
-      const now = Date.now();
-      return who ? [...who].filter(([, at]) => at > now).map(([id]) => id) : [];
-    }
     // The posts still to draw: the outbox's entries, then the settled posts whose message is not here yet.
     function pending(teamId) {
       const state = stateOf(teamId);
@@ -554,11 +466,6 @@
     function threadCounts(teamId, channelId) { return reads.threadCounts(channel(teamId, channelId)); }
     // The reactions the host accepts, in its order, per team (the picker's list); null until the overview answers.
     function emoji(teamId) { const state = stateOf(teamId); return state && state.reactionEmoji ? state.reactionEmoji.slice() : null; }
-    // The latest stream frame of her answer in a thread (the root's id), or null.
-    function jennyFrame(teamId, channelId, rootId) {
-      const state = stateOf(teamId);
-      return (state && state.jenny.get(channelId + ':' + rootId)) || null;
-    }
     function settledId(teamId, messageId) { const state = stateOf(teamId); return Boolean(state && state.settled.has(messageId)); }
     function member(teamId, memberId) {
       const state = stateOf(teamId);
@@ -582,8 +489,7 @@
       unsubscribe = null;
       for (const id of [...teams.keys()]) drop(id);
       tracked = new Set();
-      clearTimeout(typingTimer);
-      typingTimer = null;
+      live.stop();
     }
 
     return { use, subscribe, sync, retryOverview, team, channel, timeline, member, typing, pending, emoji, settledId, mentionCount, openChannel,

@@ -950,7 +950,7 @@ test('reconcileTurnRows supports interrupted running-tool hydration', () => {
 // cannot catch a divergence between the reducer's emitted kinds/identity keys
 // and the projector's — this drives both through the real producers.
 test('D1: a live-streamed tool turn reconciles against the trace projection with no stale rows', () => {
-  const { projectTurnRows } = require('../renderer/chat/renderer-turn-row-projector');
+  const { projectTurnRows } = require('../renderer/chat/renderer-stream-rehydrate');
   const state = createTurnReducerState();
 
   applyPayload(state, {

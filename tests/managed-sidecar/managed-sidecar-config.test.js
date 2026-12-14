@@ -31,7 +31,7 @@ test('managed sidecar config keeps tools blocked until a workspace root is expli
     assert.equal(config.tools_workspace_root, null);
     assert.equal(config.tools_shell_enabled, false);
     assert.equal(config.tools_todo_enabled, true);
-    assert.equal(config.tools_workspace_manifest_enabled, false);
+    assert.equal(config.tools_workspace_manifest_enabled, true);
     assert.equal(config.ollama_models_dir, null);
   } finally {
     if (originalWorkspaceRoot == null) {
@@ -142,7 +142,7 @@ test('managed sidecar memory tool follows the memory_v2 kill switch', () => {
   assert.equal(off._buildManagedSidecarConfig().tools_memory_enabled, false);
 });
 
-test('managed sidecar config sends ollama_allow_auto_pull only when the no-silent-pull rule is off', () => {
+test('managed sidecar config always keeps ollama_allow_auto_pull disabled', () => {
   const userDataPath = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-managed-auto-pull-'));
   trackDirectory(userDataPath);
   const config = { getState() { return {}; } };
@@ -151,7 +151,7 @@ test('managed sidecar config sends ollama_allow_auto_pull only when the no-silen
 
   assert.equal(build({}).ollama_allow_auto_pull, false);
   assert.equal(build({ no_silent_model_pull: true }).ollama_allow_auto_pull, false);
-  assert.equal(build({ no_silent_model_pull: false }).ollama_allow_auto_pull, true);
+  assert.equal(build({ no_silent_model_pull: false }).ollama_allow_auto_pull, false);
 });
 
 test('managed sidecar config carries the conversation index and the hybrid recall flag (row 58 W4)', () => {
@@ -357,18 +357,17 @@ test('managed sidecar config derives sidecar feature-flag config from Electron f
   assert.equal(config.feature_flags.repo_delta_resume, true);
 });
 
-for (const enabled of [false, true]) test(`runtime canonical emission is a copied transport requirement (enabled=${enabled})`, () => {
+test('managed sidecar config does not mutate service.featureFlags when merging provider patches', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-runtime-canonical-config-'));
   trackDirectory(root);
   const service = createManagedService(root);
-  const flags = { session_runtime: enabled, canonical_turn_events: false, canonical_bridge: false };
+  const flags = { session_runtime: true, prompt_cache: true };
   service.featureFlags = { ...flags };
   service.providerIntegrationRegistry = { getManagedConfigPatch: () => ({
-    feature_flags: { canonical_turn_events: false } }) };
+    feature_flags: { prompt_cache: false } }) };
   const config = service._buildManagedSidecarConfig();
-  assert.equal(config.feature_flags.canonical_turn_events, enabled);
+  assert.equal(config.feature_flags.prompt_cache, false);
   assert.deepEqual(service.featureFlags, flags);
-  assert.equal(config.feature_flags.canonical_bridge, false);
 });
 
 test('ChatGPT runtime config forwards only the current catalog metadata snapshot', () => {
@@ -407,4 +406,31 @@ test('managed sidecar config turns the computer tool off for every chat when the
   } finally {
     Object.defineProperty(process, 'platform', platform);
   }
+});
+
+test('managed sidecar config sends the dataset tools switch and passes the three data-query limits through (row 238)', () => {
+  const userDataPath = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-managed-config-dataset-'));
+  trackDirectory(userDataPath);
+  const build = (state, featureFlags = { tools_dataset_enabled: true }) => createManagedServiceWithConfig(
+    userDataPath,
+    { getState: () => state },
+    { featureFlags }
+  )._buildManagedSidecarConfig();
+  assert.equal(build({ tools: {} }).tools_dataset_enabled, true, 'a missing value means on');
+  assert.equal(build({}).tools_dataset_enabled, true, 'no stored tools state means on');
+  assert.equal(build({ tools: { dataset: true } }).tools_dataset_enabled, true);
+  assert.equal(build({ tools: { dataset: false } }).tools_dataset_enabled, false, 'the Settings switch turns it off');
+  assert.equal(build({ tools: { dataset: true } }, { tools_dataset_enabled: false }).tools_dataset_enabled, false, 'the kill switch wins over the Settings switch');
+  const unset = build({ tools: {} });
+  assert.equal(unset.tools_dataset_timeout_seconds, null, 'unset leaves the sidecar default (120)');
+  assert.equal(unset.tools_dataset_max_memory_mb, null, 'unset leaves the sidecar default (2048)');
+  assert.equal(unset.tools_dataset_max_spill_gb, null, 'unset leaves the sidecar default (8)');
+  const tuned = build({ tools: {}, tools_dataset_timeout_seconds: 300, tools_dataset_max_memory_mb: 4096, tools_dataset_max_spill_gb: 16 });
+  assert.equal(tuned.tools_dataset_timeout_seconds, 300);
+  assert.equal(tuned.tools_dataset_max_memory_mb, 4096);
+  assert.equal(tuned.tools_dataset_max_spill_gb, 16);
+  const outOfRange = build({ tools: {}, tools_dataset_timeout_seconds: 4, tools_dataset_max_memory_mb: 100, tools_dataset_max_spill_gb: 65 });
+  assert.equal(outOfRange.tools_dataset_timeout_seconds, null, 'out of range is dropped, never clamped');
+  assert.equal(outOfRange.tools_dataset_max_memory_mb, null);
+  assert.equal(outOfRange.tools_dataset_max_spill_gb, null);
 });

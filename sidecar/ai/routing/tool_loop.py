@@ -28,17 +28,16 @@ from sidecar.ai.context.token_budget import BudgetTracker
 from sidecar.ai.error_codes import (
     CMP_LOOP_ENGINE_STALLED,  # noqa: F401
     CMP_LOOP_INVALID_TOOL_CALL,
+    CMP_LOOP_TOOL_INPUT_VALIDATION,  # noqa: F401
     CMP_LOOP_TOOL_INTERRUPTED,  # noqa: F401
+    CMP_TOOL_POLICY_DENIED,  # noqa: F401
 )
 from sidecar.ai.feature_flags import (
-    FEATURE_LOOP_RESULT_AWARE_SIGNATURE,  # noqa: F401
-    FEATURE_PHASE_EVENTS,  # noqa: F401
-    is_default_on_flag_enabled,  # noqa: F401
-    is_feature_flag_enabled,  # noqa: F401
     is_resource_discipline_enabled,  # noqa: F401
 )
 from sidecar.ai.routing import (  # noqa: F401
     background_job_notices,
+    exploration_checkpoint,
     heuristic_fires,
     loop_event_emit,
     mutation_change_set_lifecycle,
@@ -47,10 +46,11 @@ from sidecar.ai.routing import (  # noqa: F401
     promise_nudge,
     propose_presentation,
     thinking_checkpoint,
+    tool_loop_calls_phases,
     tool_loop_compaction,
     tool_loop_cycle_recovery,
     tool_loop_recovery,
-    tool_loop_text_tool_calls,
+    tool_loop_wind_down,
     user_steers,
     verify_after_write,
     write_progress,
@@ -107,6 +107,7 @@ from sidecar.ai.routing.tool_loop_result import (  # noqa: F401
     _emit_deterministic_response_tokens,
     _emit_pending_tool_cancellations,
     _mark_buffer_flushed,
+    emit_degradation_status,
     flush_unflushed_terminal_output,
 )
 from sidecar.ai.routing.tool_loop_run import _ToolLoopRun

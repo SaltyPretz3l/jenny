@@ -1,0 +1,65 @@
+/* styles/components/inventory-fields.css - the inventory text, url and select field primitives
+ * (renderer/inventory/text-field.js, select-field.js), read across Chat, Home, Settings, the IDE and Team.
+ * Moved verbatim from styles/views-home-setup.css (row 236 W1.6b), at that sheet's place in the cascade
+ * (renderer/shared/stylesheet-manifest.js), so every scoped field rule ties with them exactly as before. */
+
+/* Phase 7B inventory primitives — text/url/select fields & action button. */
+.inv-text-field,
+.inv-url-field,
+.inv-select-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.inv-text-field-label,
+.inv-url-field-label,
+.inv-select-field-label {
+  font-size: var(--font-size-body);
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.inv-text-field-control,
+.inv-url-field-control,
+.inv-select-field-control {
+  width: 100%;
+  padding: 8px 10px;
+  border-radius: var(--radius-base);
+  border: 1px solid var(--widget-button-secondary-border);
+  background: color-mix(in srgb, var(--surface-input-background) 92%, transparent);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--font-size-body);
+  line-height: 1.4;
+}
+
+/* A native <select> is intrinsically as wide as its WIDEST option, and grid or
+ * flex items floor at min-content - so any scoped override that drops the
+ * `width: 100%` above (the Home ask panel does exactly that) pushes the select
+ * out of its container instead of ellipsizing inside it. Releasing the floor
+ * here makes every popover-hosted select shrinkable by default; it is inert
+ * wherever the 100% width still applies. */
+.inv-select-field,
+.inv-select-field-control {
+  min-width: 0;
+}
+
+.inv-text-field-control:focus,
+.inv-url-field-control:focus,
+.inv-select-field-control:focus {
+  outline: 2px solid color-mix(in srgb, var(--accent) 65%, transparent);
+  outline-offset: 1px;
+}
+
+.inv-text-field-hint,
+.inv-url-field-hint,
+.inv-select-field-hint {
+  font-size: var(--font-size-caption);
+  color: var(--text-secondary);
+}
+
+.inv-text-field--multiline .inv-text-field-control {
+  min-height: 64px;
+  resize: vertical;
+}

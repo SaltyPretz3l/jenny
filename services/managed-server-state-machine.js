@@ -47,6 +47,8 @@ function createManagedServerStateMachine({
   launchGate = () => '',
   // false: a throwing handle stop reports 'stop_failed' without its message.
   stopFailureDetail = true,
+  states = STATES,
+  downStates = DOWN_STATES,
 } = {}) {
   const eventPrefix = `${String(kind).replace(/_server$/u, '')}.server`;
   const status = { ...initialStatus };
@@ -68,9 +70,9 @@ function createManagedServerStateMachine({
   }
 
   function setState(next, patch = {}) {
-    if (!STATES.includes(next)) throw new Error(`${kind}_manager_invalid_state:${next}`);
+    if (!states.includes(next)) throw new Error(`${kind}_manager_invalid_state:${next}`);
     state = next;
-    const down = DOWN_STATES.includes(next);
+    const down = downStates.includes(next);
     if (down) onDown();
     // `stoppedBy` names who stopped the server until the next start.
     Object.assign(status, next === 'starting' ? { stoppedBy: '' } : {}, patch, { ...(down ? downPatch : {}), changedAt: now() });

@@ -17,6 +17,7 @@ path = "src/main.rs"
 
 [dependencies]
 iroh = { version = "=1.4.1", default-features = false, features = ["tls-ring"] }
+jenny-ndjson = { path = "../jenny-ndjson", features = ["async", "zeroize"] }
 tokio = { version = "~1.54", features = [
     "rt-multi-thread",
     "macros",
@@ -40,10 +41,3 @@ iroh = { version = "=1.4.1", default-features = false, features = ["tls-ring", "
 # A token-checking test relay (`iroh_relay::server::AccessControl`, not re-exported by iroh), tests
 # only; the same package and version the line above already locks.
 iroh-relay = { version = "=1.4.1", default-features = false, features = ["server"] }
-
-[profile.release]
-lto = true
-codegen-units = 1
-panic = "abort"
-strip = true
-opt-level = 3

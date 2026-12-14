@@ -12,6 +12,7 @@ const { ProjectAudit } = require('../../server/team/project-audit');
 const { PROJECT_RULES_FILE, ProjectRulesStore } = require('../../server/team/project-rules-store');
 const { writeJson: durableWrite } = require('../../services/host/durable-json');
 const { BOUNDED, NAMES, STREAM, assertNoNames, frames, reasonOf, setup, startTurn } = require('./helpers/team-approvals-fixture');
+require('./helpers/no-disk-flush').stubForFile();
 
 const SECRET_FOLDER = 'secret-folder-zq';
 const SECRET_REASON = 'Secret reason text zq';

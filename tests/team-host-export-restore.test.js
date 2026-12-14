@@ -9,9 +9,17 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
+// A restore re-derives the key its export derived; the memo keys on password, salt and cost.
+require('./server/helpers/memo-scrypt').stubForFile();
 
 const { HOST_KEY_NAME, HOST_RELAY_TOKEN_NAME } = require('../services/team/host/host-key-store');
-const { createTestHostController, healthyHostScript } = require('./helpers/team-host-fakes');
+const fakes = require('./helpers/team-host-fakes');
+// A fake host that never sends an owner invite makes the controller wait out its whole invite bound
+// before it answers "missing"; the answer is the same at any bound, so those cases use a short one.
+const NO_INVITE_BOUNDS = { ...fakes.BOUNDS, ownerInviteMs: 1 };
+const healthyHostScript = (options = {}) => Object.assign(fakes.healthyHostScript(options), { noInvite: !options.invite });
+const createTestHostController = (t, options = {}) => fakes.createTestHostController(t, {
+  ...(options.script?.noInvite && !options.bounds ? { bounds: NO_INVITE_BOUNDS } : {}), ...options });
 const { createMemorySecureStore, tempProfile } = require('./helpers/team-client-host');
 const { NOW, TEAM_ID, TEAM_NAME, seedOwnership, seedTeamFiles, treeBytes } = require('./helpers/team-host-seed');
 
@@ -287,8 +295,13 @@ test('the readable copy is written a step at a time: main keeps answering while 
   let done = false;
   exporting.then(() => { done = true; });
   const copied = path.join(fs.realpathSync.native(host.outside), `${TEAM_NAME} 2026-11-12`, 'projects', 'jenny-site', 'many');
+  // Listing 1500 names blocks the loop for several ms, so look at the folder at most every 20 ms: the export
+  // runs in the gaps, and it is the part way count that is asserted, not how often it was seen.
+  let lastLook = 0;
   while (!done) {
     await new Promise((resolve) => { setImmediate(resolve); });
+    if (Date.now() - lastLook < 20) continue;
+    lastLook = Date.now();
     try { counts.add(fs.readdirSync(copied).length); } catch { /* not there yet */ }
   }
   assert.equal((await exporting).ok, true);

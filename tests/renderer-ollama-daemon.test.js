@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { JSDOM } = require('jsdom');
-const { createScene } = require('../renderer/features/setup-scenes/ollama-engine-gate');
+const { createModel } = require('../renderer/features/setup-scenes/ollama-setup-model');
 const { createLogRenderer } = require('../renderer/shell/renderer-diagnostics-render-utils');
 const { createLogsEventBindings } = require('../renderer/shell/renderer-diagnostics-event-bindings');
 const { normalizeDetectPayload } = require('../renderer/services/renderer-setup-service');
@@ -19,43 +19,54 @@ test('detection preserves optional daemon and independent occupancy fields', () 
   assert.equal(result.daemon.startTime, '987');
 });
 
-test('external upgrade leads with facts and fallback requires a proven free port plus opt-in', async (t) => {
-  const dom = new JSDOM('<div id="root"></div>');
-  const root = dom.window.document.getElementById('root');
+test('external upgrade keeps the daemon facts and the fallback requires a proven free port plus opt-in', async (t) => {
   let detection = outdated;
   let installed = 0;
-  let stopped;
-  const previous = global.jennyShell;
-  global.jennyShell = { ollamaDaemon: { stopUserProcess: async (payload) => {
-    stopped = payload; return { stopped: false };
-  } } };
-  const scene = createScene({ setupService: {
-    detectOllama: async () => detection,
-    getOllamaInstallPlan: async () => ({ available: true, sizeBytes: 1433825108, url: 'https://example.test/archive' }),
-    installOllama: async () => { installed++; return { status: 'running' }; },
-  } });
-  t.after(() => { scene.dispose(); dom.window.close(); global.jennyShell = previous; });
-  scene.mount(root); await settle();
-  assert.match(root.textContent, /Upgrade this Ollama/);
-  assert.equal(root.querySelector('script'), null);
-  assert.equal(root.querySelector('[data-step-modal-action="install"]'), null);
-  root.querySelector('[data-action="managedFallback"]').click();
-  assert.equal(root.querySelector('#setup-hw-optin').disabled, true);
-  assert.equal(root.querySelector('[data-step-modal-action="install"]').disabled, true);
-  root.querySelector('[data-action="stopUserDaemon"]').click(); await settle();
-  assert.deepEqual(stopped, { pid: 123, startTime: '987', program: daemon.program });
-  assert.match(root.textContent, /could not confirm/);
+  const stopped = [];
+  const model = createModel({
+    windowRef: { jennyShell: { ollamaDaemon: { stopUserProcess: async (payload) => { stopped.push(payload); return { stopped: false }; } } } },
+    setupService: {
+      detectOllama: async () => detection,
+      getOllamaInstallPlan: async () => ({ available: true, sizeBytes: 1433825108, url: 'https://example.test/archive' }),
+      installOllama: async () => { installed++; return { status: 'running' }; },
+    },
+  });
+  model.start();
+  t.after(() => model.dispose());
+  const { view } = model;
+
+  await model.detect();
+  assert.equal(view.phase, 'upgradeRequired');
+  assert.equal(view.ollama.daemon.program, daemon.program, 'the raw program text is kept; the view escapes it');
+  assert.equal(view.managedFallback, false);
+
+  model.useManagedFallback();
+  assert.equal(view.managedFallback, true);
+  assert.equal(view.externalDaemon, view.ollama.daemon);
+  assert.equal(view.optInInstall, false);
+  model.setOptIn(true);
+  await model.install();
+  assert.equal(installed, 0, 'an occupied port blocks the managed install even with the opt-in');
+
+  await model.stopUserDaemon();
+  assert.deepEqual(stopped, [{ pid: 123, startTime: '987', program: daemon.program }]);
+  assert.equal(view.stopFailed, true, 'an unconfirmed stop is recorded');
+  assert.equal(view.stopping, false);
+
   detection = { installed: true, running: false, port: { state: 'unknown' } };
-  root.querySelector('[data-action="recheck"]').click(); await settle();
-  assert.equal(root.querySelector('#setup-hw-optin').disabled, true);
+  await model.detect();
+  assert.equal(view.externalDaemon, null);
+  model.setOptIn(true);
+  await model.install();
+  assert.equal(installed, 0, 'an unproven port blocks the install');
+
   detection = { installed: true, running: false, port: { state: 'free' } };
-  root.querySelector('[data-action="recheck"]').click(); await settle();
-  assert.equal(root.querySelector('[data-action="stopUserDaemon"]'), null);
-  assert.equal(root.querySelector('[data-step-modal-action="install"]').disabled, true);
-  const input = root.querySelector('#setup-hw-optin');
-  input.checked = true;
-  input.dispatchEvent(new dom.window.Event('change', { bubbles: true }));
-  root.querySelector('[data-step-modal-action="install"]').click(); await settle();
+  await model.detect();
+  assert.equal(view.optInInstall, false, 'a re-check clears the opt-in');
+  await model.install();
+  assert.equal(installed, 0, 'a free port alone is not enough');
+  model.setOptIn(true);
+  await model.install();
   assert.equal(installed, 1);
 });
 
@@ -83,19 +94,22 @@ test('Diagnostics shows the outdated daemon and navigates through its callback',
 });
 
 test('re-check in the fallback refreshes a restarted daemon before Stop', async (t) => {
-  const dom = new JSDOM('<div id="root"></div>');
-  const root = dom.window.document.getElementById('root');
   let detection = outdated;
   const sent = [];
-  const previous = global.jennyShell;
-  global.jennyShell = { ollamaDaemon: { stopUserProcess: async (payload) => { sent.push(payload); return { stopped: false }; } } };
-  const scene = createScene({ setupService: { detectOllama: async () => detection,
-    getOllamaInstallPlan: async () => ({ available: true, sizeBytes: 1, url: 'https://example.test/archive' }) } });
-  t.after(() => { scene.dispose(); dom.window.close(); global.jennyShell = previous; });
-  scene.mount(root); await settle();
-  root.querySelector('[data-action="managedFallback"]').click();
+  const model = createModel({
+    windowRef: { jennyShell: { ollamaDaemon: { stopUserProcess: async (payload) => { sent.push(payload); return { stopped: false }; } } } },
+    setupService: {
+      detectOllama: async () => detection,
+      getOllamaInstallPlan: async () => ({ available: true, sizeBytes: 1, url: 'https://example.test/archive' }),
+    },
+  });
+  model.start();
+  t.after(() => model.dispose());
+
+  await model.detect();
+  model.useManagedFallback();
   detection = { ...outdated, daemon: { ...daemon, pid: 456, startTime: '111' } };
-  root.querySelector('[data-action="recheck"]').click(); await settle();
-  root.querySelector('[data-action="stopUserDaemon"]').click(); await settle();
+  await model.detect();
+  await model.stopUserDaemon();
   assert.deepEqual(sent, [{ pid: 456, startTime: '111', program: daemon.program }]);
 });

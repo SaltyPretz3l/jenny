@@ -17,7 +17,7 @@ from sidecar.ai.mcp.builtin_request_scope import (
 )
 from sidecar.ai.mcp.exceptions import MCPError
 from sidecar.ai.tools import command_overlay
-from sidecar.ai.tools.builtins import shell_harness, shell_settings
+from sidecar.ai.tools.builtins import shell_harness
 from sidecar.ai.tools.command_overlay import (
     MAX_OVERLAY_VARS,
     MAX_VALUE_BYTES,
@@ -105,12 +105,9 @@ def test_windows_replaces_another_spelling_of_the_same_name(monkeypatch: pytest.
         assert apply_command_overlay({"APP_ENV": "base", "OTHER": "1"}) == {"App_Env": "project", "OTHER": "1"}
 
 
-@pytest.mark.parametrize("flag", [True, False])
 def test_a_command_gets_the_overlay_and_keeps_the_harness_settings(
-    monkeypatch: pytest.MonkeyPatch, flag: bool,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(shell_settings, "default_on_feature_enabled", lambda _key: flag)
-    monkeypatch.setattr(shell_harness, "default_on_feature_enabled", lambda _key: flag)
     monkeypatch.setenv("JT_BASE_ONLY", "base")
     base_path = os.environ.get("PATH", "")
     with scoped_command_overlay({"JT_PROJECT": "from-env", "JT_BASE_ONLY": "project"}):
@@ -121,8 +118,7 @@ def test_a_command_gets_the_overlay_and_keeps_the_harness_settings(
         assert env["JT_PROJECT"] == "from-env"
         assert env["JT_BASE_ONLY"] == "project"
         assert base_path in env["PATH"]
-        if flag:
-            assert env["GIT_TERMINAL_PROMPT"] == "0"
+        assert env["GIT_TERMINAL_PROMPT"] == "0"
     # Outside the call nothing of it is left.
     after = shell_harness.shell_environment(None)
     assert after is None or "JT_PROJECT" not in after

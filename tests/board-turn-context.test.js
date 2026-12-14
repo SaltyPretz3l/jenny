@@ -19,6 +19,7 @@ const { JENNY_SHELL_BRIDGE_DESCRIPTORS } = require('../services/ipc-contract');
 const { buildPreparedContextHistory, buildPreparedContinuationPrefix } = require('../services/backend/chat-stream-reasoning');
 const { buildCompactPayload } = require('../services/backend/backend-compact-payload');
 const { buildReflectionWindow } = require('../services/backend/memory-reflection-window');
+const { maybeGenerateSessionTitle } = require('../services/backend/session-auto-title');
 const { startManagedSidecarChatStream } = require('../services/backend/managed-sidecar-chat');
 const { createSelectionReport, SETTLE_MS } = require('../renderer/features/board/board-selection-report');
 const { createBridgeBoardSource } = require('../renderer/features/board/board-source-bridge');
@@ -254,13 +255,18 @@ test('a board block in an earlier reply is one fixed line wherever history is re
   assert.deepEqual(resumed, [{ role: 'assistant', content: `I'd add two cards.\n${STUB}\nShall I go on?` }]);
 });
 
-test('the title and memory readers see the fixed line, not the block', () => {
+test('the title and memory readers see the fixed line, not the block', async () => {
   const reply = `Plan.\n${block('note Token theft')}`;
   const window = buildReflectionWindow([{ id: 'u1', role: 'user', content: 'Plan the board' }, { id: 'a1', role: 'assistant', content: reply },
     { id: 'u2', role: 'user', content: 'I prefer short notes' }], null);
   assert.deepEqual(window.messages.find((entry) => entry.role === 'assistant'), { id: 'a1', role: 'assistant', content: `Plan.\n${STUB}` });
-  const source = fs.readFileSync(require.resolve('../services/backend/session-auto-title.js'), 'utf8');
-  assert.match(source, /assistantMessage = stubBoardBlocks\(text\(/);
+  // The auto-title call: what the model is asked to name the chat from carries the fixed line, never the block.
+  const session = { title: 'New Chat', messages: [{ role: 'user', content: 'Plan the board' }, { role: 'assistant', content: reply }] };
+  const service = { sessionStore: { getSession: () => session }, currentStatus: { model_loaded: true }, sidecarClient: {}, sidecarManager: { getStatus: () => ({ phase: 'ready' }) } };
+  const asked = [];
+  await maybeGenerateSessionTitle(service, 's1', { requestInference: async (_service, _method, params) => { asked.push(params); } });
+  assert.equal(asked.length, 1);
+  assert.equal(asked[0].assistant_message, `Plan.\n${STUB}`);
 });
 
 /* ------------------------------------------------------------------ the managed turn */

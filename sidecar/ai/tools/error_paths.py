@@ -34,10 +34,76 @@ _MAX_ARGUMENT_DEPTH = 4
 
 PathKeeper = Callable[[str], bool]
 
+# A root the bare pattern would cut at its whitespace ("...\\Incremental Base2") is
+# found literally instead: what follows it up to the next space, quote or bracket is
+# its tail, and the whole path is still judged by the keeper (session review
+# 2026-12-14, F3). The left guard stops a root matching inside a longer path.
+_ROOT_LEFT_GUARD = r"(?<![\w\\/.~-])"
+# The root ends where a path segment would: not inside "Base22" or "Base2.d".
+_ROOT_RIGHT_GUARD = r"(?![\w~-]|\.\w)"
+_ROOT_TAIL = r"(?P<tail>(?:[\\/][^\s\"'<>|?*()\[\],;:]*)*)"
+
+
+class _Keeper:
+    """A keeper that also names the roots ``redact_error_paths`` must find literally."""
+
+    def __init__(self, keep: PathKeeper, literal_roots: tuple[str, ...]) -> None:
+        self._keep = keep
+        self.literal_roots = literal_roots
+
+    def __call__(self, path: str) -> bool:
+        return self._keep(path)
+
+
+def _literal_roots(keep: PathKeeper | None) -> tuple[str, ...]:
+    roots = getattr(keep, "literal_roots", ())
+    return tuple(root for root in roots if isinstance(root, str) and root)
+
+
+def _root_pattern(root: str) -> str:
+    parts = [part for part in re.split(r"[\\/]+", root) if part]
+    lead = r"[\\/]{2}" if root.startswith(("\\\\", "//")) else (
+        "[\\\\/]" if root.startswith(("/", "\\")) else ""
+    )
+    pattern = lead + r"[\\/]+".join(re.escape(part) for part in parts)
+    return f"(?i:{pattern})" if _is_windows_path(root) else pattern
+
+
+def combine_keepers(*keepers: PathKeeper) -> PathKeeper:
+    """One keeper that allows what any of ``keepers`` allows, with all their literal roots."""
+    roots = tuple(dict.fromkeys(root for keep in keepers for root in _literal_roots(keep)))
+    return _Keeper(lambda path: any(keep(path) for keep in keepers), roots)
+
 
 def redact_error_paths(message: str, *, keep: PathKeeper | None = None) -> str:
     """Replace absolute paths in ``message`` with ``<path>`` unless ``keep`` allows them."""
+    text = str(message)
+    roots = _literal_roots(keep)
+    if keep is None or not roots:
+        return _redact_bare(text, keep)
+    pattern = re.compile(
+        _ROOT_LEFT_GUARD
+        + "(?:"
+        + "|".join(_root_pattern(root) for root in sorted(roots, key=len, reverse=True))
+        + ")"
+        + _ROOT_RIGHT_GUARD
+        + _ROOT_TAIL
+    )
+    parts: list[str] = []
+    last = 0
+    for match in pattern.finditer(text):
+        span = match.group(0)
+        path = span.rstrip(".")
+        cut_at_space = _PATH_CONTINUATION_RE.match(text, match.start() + len(path)) is not None
+        parts.append(_redact_bare(text[last : match.start()], keep))
+        kept = not cut_at_space and keep(path)
+        parts.append(span if kept else PATH_PLACEHOLDER + span[len(path):])
+        last = match.end()
+    parts.append(_redact_bare(text[last:], keep))
+    return "".join(parts)
 
+
+def _redact_bare(message: str, keep: PathKeeper | None) -> str:
     def _replace(match: re.Match[str]) -> str:
         bare = match.group("bare")
         # A bare path's trailing dots end the sentence, not the path.
@@ -56,7 +122,7 @@ def redact_error_paths(message: str, *, keep: PathKeeper | None = None) -> str:
         text = match.group(0)
         return f"{text[0]}{PATH_PLACEHOLDER}{text[-1]}"
 
-    return _ERROR_PATH_RE.sub(_replace, str(message))
+    return _ERROR_PATH_RE.sub(_replace, message)
 
 
 def _is_windows_path(text: str) -> bool:
@@ -118,6 +184,7 @@ def error_path_keeper(*, arguments: object, workspace_root: object) -> PathKeepe
     argument_texts = _argument_strings(arguments)
     folded_texts = [_fold_windows_path(text) for text in argument_texts]
     root_text = str(workspace_root) if workspace_root else ""
+    literal_roots = (root_text,) if re.search(r"\s", root_text) else ()
 
     def _keep(path: str) -> bool:
         if _is_windows_path(path):
@@ -128,4 +195,4 @@ def error_path_keeper(*, arguments: object, workspace_root: object) -> PathKeepe
             return True
         return bool(root_text) and _within_root(path, root_text)
 
-    return _keep
+    return _Keeper(_keep, literal_roots)

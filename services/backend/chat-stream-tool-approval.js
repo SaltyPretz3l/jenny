@@ -14,10 +14,7 @@ const {
 } = require('./chat-stream-tool-payload-utils');
 const planDocuments = require('./plan-document-events');
 const { computerApprovalFields } = require('./computer-use-chat-fields');
-const { SESSION_STOP_SCOPE, TOOL_NAME: SESSION_STOP_TOOL, sessionStopApprovalFields } = require('./session-stop-approval');
-const { SETTINGS_CHANGE_SCOPE, TOOL_NAME: SETTINGS_CHANGE_TOOL, settingsChangeApprovalFields } = require('./settings-change-approval');
-const { SCHEDULE_CHANGE_SCOPE, TOOL_NAME: SCHEDULE_CHANGE_TOOL, scheduleChangeApprovalFields } = require('./schedule-change-approval');
-const { TOOL_NAME: PROJECT_CREATE_TOOL, projectCreateRefusal } = require('./project-create-approval');
+const { TOOL_APPROVAL_ADAPTERS } = require('./chat-stream-tool-approval-adapters');
 const { appControlCardStep, hasCardStep } = require('./app-control-card-refusals');
 const { actionRuleDenial } = require('./action-rule-gate');
 const { FULL_AUTO_SCOPE, fullAutoApproves } = require('./full-auto-gate');
@@ -38,6 +35,8 @@ const { MID_TOOL_CONSENT_TOOLS } = require('../tools/mid-tool-consent');
 const {
   EXACT_APPROVAL_FIELDS, buildExactApprovalPresentation, commandAlwaysAllowScope, exactInputStillShown,
 } = require('./chat-stream-exact-approval');
+const { hideSensitiveWriteInput } = require('../tools/sensitive-write-input');
+const { getTrustedExecutionBinding } = require('./session-execution-authority');
 const APPROVAL_TIMEOUT_MS = 10 * 60 * 1000;
 const UNATTENDED_PAUSE_APPROVAL_TIMEOUT_MS = 4 * 60 * 60 * 1000;
 // Python's own 600 s wait for this card starts before this side's timer, so a card that may wait is stored this
@@ -81,6 +80,51 @@ const appRefused = (feedback) => ({ approved: false, decision: 'app_refused', fe
 // whose answer is its own consent (a message, a plan, a mid-tool consent) takes a plain Deny (guidedDenyTool, in the gate).
 const GUIDED_DENY_SCOPE = 'guided';
 
+// Precedence-ordered automatic approval/guided-deny resolvers (row 235 W3.3).
+// The first resolver that returns a non-null decision wins and answers without showing a card.
+const AUTO_ANSWER_RESOLVERS = Object.freeze([
+  // Row 229 R5.3: stored Deny with guidance beats every automatic Allow below.
+  (ctx) => (ctx.parkedGuidance ? { kind: 'guided_deny', guidance: ctx.parkedGuidance } : null),
+  // Row 111: Full auto answers without a card using the same settlement as Allow once.
+  (ctx) => (fullAutoApproves(ctx.service, {
+    toolName: ctx.toolName,
+    sessionId: ctx.sessionId,
+    executionAuthority: ctx.executionAuthority,
+  }) ? { kind: 'approve', scope: FULL_AUTO_SCOPE } : null),
+  // Slice 3-12 (E66): on a team host, a project admin's rule answers write_file / edit_file.
+  (ctx) => {
+    const teamRule = teamRuleApproves(ctx.service, {
+      toolName: ctx.toolName,
+      sessionId: ctx.sessionId,
+      input: ctx.rawToolInput,
+      oneOffOnly: ctx.oneOffOnly,
+      executionAuthority: ctx.executionAuthority,
+    });
+    return teamRule !== null ? { kind: 'approve', scope: TEAM_RULE_SCOPE, teamRule } : null;
+  },
+  // D10 (row 166): the next edit of a round the user allowed on its first card.
+  (ctx) => (ctx.roundGranted ? { kind: 'approve', scope: ROUND_SCOPE } : null),
+  // D1: a Python call in a chat whose person pressed "Always for this chat" on an earlier Python card.
+  (ctx) => (ctx.chatGrantable && chatPythonGrantApproves(ctx.service, {
+    toolName: ctx.toolName,
+    input: ctx.input,
+    sessionId: ctx.sessionId,
+    executionAuthority: ctx.executionAuthority,
+    oneOffOnly: ctx.oneOffOnly,
+    controller: ctx.controller,
+  }) ? { kind: 'approve', scope: CHAT_PYTHON_SCOPE } : null),
+  // Row 186: parked Allow grant is last in precedence.
+  (ctx) => (ctx.parkedGrant ? { kind: 'approve', scope: PARKED_GRANT_SCOPE } : null),
+]);
+
+function resolveAutoAnswer(ctx) {
+  for (const resolver of AUTO_ANSWER_RESOLVERS) {
+    const decision = resolver(ctx);
+    if (decision !== null) return decision;
+  }
+  return null;
+}
+
 async function waitForApproval(service, streamId, sessionId, requestId, params, controller,
   turnEventCollector, executionAuthority, persistTerminalApprovalResult) {
   const toolName = String(params.tool_name || '').trim();
@@ -91,10 +135,9 @@ async function waitForApproval(service, streamId, sessionId, requestId, params, 
   const askedReason = controller.unattendedPauseRequested === true
     ? 'Auto paused after keyboard or mouse inactivity. ' + sanitizeApprovalReason(params.reason)
     : sanitizeApprovalReason(params.reason);
+  const adapter = Object.hasOwn(TOOL_APPROVAL_ADAPTERS, toolName) ? TOOL_APPROVAL_ADAPTERS[toolName] : null;
   const presentation = sanitizeApprovalPolicyPresentation(params);
-  const policyScope = toolName === SESSION_STOP_TOOL ? SESSION_STOP_SCOPE
-    : toolName === SETTINGS_CHANGE_TOOL ? SETTINGS_CHANGE_SCOPE
-      : toolName === SCHEDULE_CHANGE_TOOL ? SCHEDULE_CHANGE_SCOPE : presentation.policyScope;
+  const policyScope = adapter?.policyScope || presentation.policyScope;
   const { policyConsequence } = presentation;
   const input = params.tool_input && typeof params.tool_input === 'object' ? params.tool_input : {};
   // Row 186: the owner's stored Allow for this exact call. Read once and spent here, before any refusal
@@ -106,8 +149,7 @@ async function waitForApproval(service, streamId, sessionId, requestId, params, 
   const commandScope = commandAlwaysAllowScope(toolName, input);
   // A settings batch and a scheduled-check change are approved once, never always (rows 88 / 85; also NEVER_PERSIST_ALWAYS_ALLOW),
   // and so is a chained command (row 103).
-  const askedOnce = toolName === 'session_message' || toolName === SETTINGS_CHANGE_TOOL || toolName === SCHEDULE_CHANGE_TOOL
-    || toolName === PROJECT_CREATE_TOOL || hasCardStep(toolName)
+  const askedOnce = adapter?.oneOffOnly === true || hasCardStep(toolName)
     || params.one_off_only === true || commandScope?.kind === 'none';
   // D1 (session review 2026-11-17): Python's Always is a grant for this chat. Where that grant cannot apply
   // (team host, paranoid mode), the card offers Allow once only: it never offers an Always nothing honours.
@@ -115,8 +157,10 @@ async function waitForApproval(service, streamId, sessionId, requestId, params, 
   const chatGrantable = pythonCall && chatPythonGrantEligible(service, { toolName, input, oneOffOnly: askedOnce });
   const oneOffOnly = askedOnce || (pythonCall && !chatGrantable);
   const alwaysAllowScope = commandScope || (chatGrantable ? CHAT_ALWAYS_ALLOW_SCOPE : null);
-  const persistedInputSnapshot = buildPersistedToolInputSnapshot(input);
-  const exactApproval = buildExactApprovalPresentation(toolName, input);
+  // Row 214 Q7: a write of a credential file (a link to one inside the project included) shows and stores no contents.
+  const sensitiveOptions = { rootPath: getTrustedExecutionBinding(executionAuthority)?.authority?.root_path || null };
+  const exactApproval = buildExactApprovalPresentation(toolName, input, sensitiveOptions);
+  const persistedInputSnapshot = buildPersistedToolInputSnapshot(exactApproval?.sensitive ? hideSensitiveWriteInput(input) : input);
   const exactApprovalSha256 = exactApproval?.sha256 || '';
   // D10: read once for every request of the stream, so a request that is not the next call of an allowed round
   // ends that round. The answer is used only after every refusal below has had its say.
@@ -154,7 +198,9 @@ async function waitForApproval(service, streamId, sessionId, requestId, params, 
   }
   // Row 94 P2 / P4: a project, export or terminal command its port refuses ends here with its reason, before any card.
   const cardStep = hasCardStep(toolName) ? await appControlCardStep(service, toolName, sessionId, callId, input) : null;
-  const projectRefusal = toolName === PROJECT_CREATE_TOOL ? await projectCreateRefusal(service, sessionId, callId, input) : cardStep?.refusal || null;
+  const projectRefusal = adapter?.checkRefusal
+    ? await adapter.checkRefusal(service, sessionId, callId, input)
+    : cardStep?.refusal || null;
   // The export's file name or the terminal's folder joins the reason, so the card names where the result lands.
   const reason = cardStep?.cardNote ? `${askedReason} ${sanitizeApprovalReason(cardStep.cardNote)}`.trim() : askedReason;
   if (projectRefusal) {
@@ -167,16 +213,11 @@ async function waitForApproval(service, streamId, sessionId, requestId, params, 
     return appRefused(projectRefusal);
   }
   const messageFields = { ...sessionMessageApprovalFields(params), ...browserApprovalFields(params), ...computerApprovalFields(params) };
-  // Only a stop, a settings change and a scheduled-check change await here (every other approval registers synchronously); read
-  // before the duplicate check below, which stays synchronous with the waiter's registration. The
-  // settings card's rows are the app's own reading (row 88 D3), remembered by the port under this call.
-  const stopFields = toolName === SESSION_STOP_TOOL ? await sessionStopApprovalFields(service, sessionId, input)
-    : toolName === SETTINGS_CHANGE_TOOL ? await settingsChangeApprovalFields(service, sessionId, callId, input)
-      : toolName === SCHEDULE_CHANGE_TOOL ? await scheduleChangeApprovalFields(service, sessionId, input) : {};
+  // Only adapters with prepareFields await here (every other approval registers synchronously); read
+  // before the duplicate check below, which stays synchronous with the waiter's registration.
+  const stopFields = adapter?.prepareFields ? await adapter.prepareFields(service, sessionId, callId, input) : {};
   // Missing exact-content presentation must fail closed; never ask over a clipped preview.
-  if (toolName === 'session_message' && !messageFields.session_message_approval) return false;
-  if (toolName === 'browser' && !messageFields.browser_approval) return false;
-  if (toolName === 'computer' && !messageFields.computer_approval) return false;
+  if (adapter?.requiredMessageField && !messageFields[adapter.requiredMessageField]) return false;
   const rememberOffer = toolName === 'session_message' ? linkedChildrenOffer(service, sessionId, turnEventCollector?.turnId || streamId, messageFields) : '';
 
   if (planDocuments.denyUnrenderablePlan(planApproval, persistTerminalApprovalResult, {
@@ -191,23 +232,16 @@ async function waitForApproval(service, streamId, sessionId, requestId, params, 
     });
     return false;
   }
-  // Row 111: nobody is shown a card, and the same settlement as a person's Allow once runs below.
-  const answeredByFullAuto = !parkedGuidance && fullAutoApproves(service, { toolName, sessionId, executionAuthority });
-  // Slice 3-12 (E66): on a team host, a project admin's rule answers write_file / edit_file the same way.
-  const teamRule = answeredByFullAuto || parkedGuidance ? null
-    : teamRuleApproves(service, { toolName, sessionId, input: params.tool_input, oneOffOnly, executionAuthority });
-  // D10 (row 166): the next edit of a round the user allowed on its first card, asking for exactly what was shown.
-  const answeredByRound = roundGranted && !answeredByFullAuto && teamRule === null && !parkedGuidance;
-  // D1: a Python call in a chat whose person pressed "Always for this chat" on an earlier Python card.
-  const answeredByChatPython = !answeredByFullAuto && teamRule === null && !answeredByRound && !parkedGuidance && chatGrantable
-    && chatPythonGrantApproves(service, { toolName, input, sessionId, executionAuthority, oneOffOnly, controller });
-  // Row 186: last in the precedence. The same settlement as a person's Allow once runs below.
-  const answeredByParkedGrant = parkedGrant && !answeredByFullAuto && teamRule === null && !answeredByRound && !answeredByChatPython;
-  const answeredWithoutCard = answeredByFullAuto || teamRule !== null || answeredByRound || answeredByChatPython
-    || answeredByParkedGrant || Boolean(parkedGuidance);
+  const autoAnswer = resolveAutoAnswer({
+    service, toolName, sessionId, input, rawToolInput: params.tool_input,
+    oneOffOnly, executionAuthority, controller, roundGranted, chatGrantable, parkedGrant, parkedGuidance,
+  });
+  const teamRule = autoAnswer?.teamRule || null;
+  const answeredByRound = autoAnswer?.scope === ROUND_SCOPE;
+  const answeredWithoutCard = autoAnswer !== null;
   // What this card may offer with its own call: the round's later edits, each shown whole.
   const roundOffer = answeredWithoutCard ? []
-    : roundOfferFor(service, { toolName, callId, params, oneOffOnly, exactApproval });
+    : roundOfferFor(service, { toolName, callId, params, oneOffOnly, exactApproval, sensitiveOptions });
 
   const pendingToolCall = buildToolCallPayload({
     callId,
@@ -357,7 +391,7 @@ async function waitForApproval(service, streamId, sessionId, requestId, params, 
       let resolvedState = planDocuments.resolvePlanApprovalState(Boolean(approved), approvalState);
       if (approved && !approvalExecutes(toolName, resolvedState)) resolvedState = 'denied';
       const exactInputDenied = Boolean(approved) && resolvedState !== 'denied' && exactApproval
-        && !exactInputStillShown(toolName, params, exactApprovalSha256);
+        && !exactInputStillShown(toolName, params, exactApprovalSha256, sensitiveOptions);
       if (exactInputDenied) resolvedState = 'denied';
       let normalizedApproved = Boolean(approved) && resolvedState !== 'denied';
       const guided = !normalizedApproved && resolvedState === 'denied' && scope === GUIDED_DENY_SCOPE
@@ -475,14 +509,12 @@ async function waitForApproval(service, streamId, sessionId, requestId, params, 
       finish(false, 'cancelled');
       return;
     }
-    if (parkedGuidance) {
-      finish(false, 'denied', parkedGuidance, null, GUIDED_DENY_SCOPE);
+    if (autoAnswer?.kind === 'guided_deny') {
+      finish(false, 'denied', autoAnswer.guidance, null, GUIDED_DENY_SCOPE);
       return;
     }
-    if (answeredWithoutCard) {
-      finish(true, 'approved', '', null,
-        answeredByFullAuto ? FULL_AUTO_SCOPE : (teamRule !== null ? TEAM_RULE_SCOPE
-          : (answeredByChatPython ? CHAT_PYTHON_SCOPE : (answeredByParkedGrant ? PARKED_GRANT_SCOPE : ROUND_SCOPE))));
+    if (autoAnswer?.kind === 'approve') {
+      finish(true, 'approved', '', null, autoAnswer.scope);
       return;
     }
     controller.signal.addEventListener('abort', handleAbort, { once: true });

@@ -200,7 +200,7 @@
       return globalThis.stringUtils;
     }
     if (typeof require === 'function') {
-      try { return require('../shared/string-utils'); } catch (_error) { /* not available */ }
+      try { return require('../../shared/string-utils'); } catch (_error) { /* not available */ }
     }
     return null;
   })();
@@ -281,17 +281,20 @@
       ? 'inv-artifact-action inv-artifact-primary'
       : 'inv-artifact-action';
     var body = action.name === 'panel' ? escapeHtml(action.label) : iconGlyphForAction(action.name);
-    var disabledAttrs = disabled
-      ? ' disabled title="' + escapeHtml(action.title) + '"'
-      : ' title="' + escapeHtml(action.title) + '"';
-    return '<button class="' + buttonClass + '" type="button"'
-      + ' data-inv-artifact-action="' + escapeHtml(action.name) + '"'
-      + (artifactId ? ' data-artifact-id="' + safeArtifactId + '"' : '')
-      + (sessionId ? ' data-session-id="' + safeSessionId + '"' : '')
-      + ' data-artifact-call-id="' + safeCallId + '"'
-      + ' aria-label="' + escapeHtml(action.ariaLabel) + '"'
-      + disabledAttrs
-      + '>' + body + '</button>';
+    var actionBtn = (typeof globalThis !== 'undefined' && globalThis.inventoryActionButton)
+      || (typeof require === 'function' ? require('../inventory/action-button') : null);
+    var dataset = { 'inv-artifact-action': action.name, 'artifact-call-id': callId };
+    if (artifactId) dataset['artifact-id'] = artifactId;
+    if (sessionId) dataset['session-id'] = sessionId;
+    return actionBtn({
+      plain: true,
+      className: buttonClass,
+      ariaLabel: action.ariaLabel,
+      title: action.title,
+      disabled: Boolean(disabled),
+      dataset: dataset,
+      trustedHtml: body,
+    });
   }
 
   function renderActions(pres, callId) {

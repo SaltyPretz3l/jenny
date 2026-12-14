@@ -356,7 +356,7 @@
           ? `${baseCacheSignature}|det:${deterministicRowId ? 1 : 0}`
           : '';
         let rows;
-        let viewModel = null;
+        let viewModel;
         let cachedTurn = turnCacheSignature ? turnRowCache.get(turnId) : null;
         if (!cachedTurn && turnCacheSignature && turnRowOverflow instanceof Map) {
           cachedTurn = turnRowOverflow.get(turnId) || null;
@@ -367,13 +367,9 @@
           rows = cachedTurn.rows;
           viewModel = cachedTurn.viewModel || null;
         } else {
-          if (typeof projectTurn === 'function') {
-            const projection = projectTurn(turn, { messageById, toolMessageIdsByCallId, deterministicRowId });
-            rows = Array.isArray(projection && projection.rows) ? projection.rows : [];
-            viewModel = projection && projection.viewModel ? projection.viewModel : null;
-          } else {
-            rows = projectTurnRows(Array.isArray(turn && turn.events) ? turn.events : [], { deterministicRowId });
-          }
+          const projection = projectTurn(turn, { messageById, toolMessageIdsByCallId, deterministicRowId });
+          rows = Array.isArray(projection && projection.rows) ? projection.rows : [];
+          viewModel = projection && projection.viewModel ? projection.viewModel : null;
           for (let rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {
             const row = rows[rowIndex];
             if (!row || typeof row !== 'object') {

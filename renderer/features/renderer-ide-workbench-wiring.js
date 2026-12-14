@@ -257,7 +257,7 @@
       else workbench.collapseStackOf('chat');
     }
 
-    const layoutModel = resolveModule('jennyWorkbenchLayoutModel', '../shared/workbench-layout-model');
+    const layoutModel = resolveModule('jennyWorkbenchLayoutModel', '../../shared/workbench-layout-model');
     const layoutOps = resolveModule('jennyWorkbenchLayoutOps', '../shared/workbench-layout-ops');
 
     // Palette "Reset Layout": today's arrangement (the model's default tree).

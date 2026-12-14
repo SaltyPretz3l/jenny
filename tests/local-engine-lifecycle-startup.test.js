@@ -356,9 +356,10 @@ test('vLLM startup failure is logged and swallowed before managed initialization
   )));
 });
 
-test('slow managed llama-server startup overlaps sidecar spawn and joins before initialize', async () => {
+test('slow managed llama-server startup overlaps sidecar spawn and joins before initialize (kill switch off)', async () => {
   const localServerGate = deferred();
   const service = makeService({ engine: 'replay' });
+  service.featureFlags = { decoupled_startup_load: false };
   let settled = false;
 
   const starting = startBackendService(service, {
@@ -542,9 +543,10 @@ test('F10b: ollama_ready is emitted at most once across a finalizeStart-failure 
 // _initializeManagedSidecar against a torn-down client.
 // ---------------------------------------------------------------------------
 
-test('F6: a stop landing during the local-engine join skips managed-sidecar initialization', async () => {
+test('F6: a stop landing during the local-engine join skips managed-sidecar initialization (kill switch off)', async () => {
   const gate = deferred();
   const service = makeService({ engine: 'replay' });
+  service.featureFlags = { decoupled_startup_load: false };
 
   const starting = startBackendService(service, {
     localServerReadyPromise: gate.promise,

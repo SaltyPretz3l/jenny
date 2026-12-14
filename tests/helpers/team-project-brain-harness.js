@@ -5,6 +5,7 @@
 
 const { JSDOM } = require('jsdom');
 
+const { settle } = require('./team-settings-harness');
 const brainModule = require('../../renderer/team/renderer-team-project-brain');
 const words = require('../../renderer/shell/renderer-settings-team-strings');
 
@@ -16,7 +17,7 @@ const CHANNEL = 'chan_project_aaaaaaaaaaaa';
 const SESSION = 'sess_' + 'a'.repeat(32);
 const NAMES = { [MAYA]: 'Maya', [DOT]: 'Dot' };
 const refusal = (reason) => ({ ok: false, error: { code: 'CMP-HOST-0001', reason } });
-const flush = async () => { for (let i = 0; i < 12; i += 1) await new Promise((resolve) => setTimeout(resolve, 0)); };
+const flush = async () => { for (let i = 0; i < 12; i += 1) await settle(); };
 
 const briefIn = (rev, over = {}) => ({ text: 'jenny-site is **Jenny’s** public website.', updated_by: MAYA, updated_at: '2026-12-05T10:00:00.000Z', rev, include_jenny_md: true, ...over });
 const briefAnswer = (rev, over = {}, mdAvailable = true) => ({ ok: true, rev, brief: briefIn(3, over), jenny_md_available: mdAvailable });

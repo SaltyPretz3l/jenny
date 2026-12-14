@@ -138,6 +138,7 @@ test('tty decisions: the request formats, and typed choices and answers parse', 
   assert.equal(parseAnswer('gamma', single), null);
   assert.equal(parseAnswer('', single), null);
   assert.equal(parseAnswer('gamma', { ...single, allow_other: true }), 'gamma');
+  assert.equal(parseAnswer('5', { ...single, allow_other: true }), null, 'a number naming no option is a mistake, not an Other answer');
   assert.deepEqual(parseAnswer('1, beta, 1', { ...single, multi_select: true }), ['alpha', 'beta']);
   assert.equal(parseAnswer('  free text  ', { id: 'f', prompt: 'p' }), 'free text');
 });

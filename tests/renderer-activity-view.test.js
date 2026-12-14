@@ -104,3 +104,22 @@ test('an idle tick rewrites only active durations and formats no Finished row',a
  assert.equal(dates.mock.callCount(),0,'collapsed rows format no dates');
  assert.equal(formats.mock.callCount(),0,'the duration formatter is reused');
 });
+
+test('pauses the 1 s timer when document is hidden and resumes on visibilitychange',async t=>{
+ t.mock.timers.enable({apis:['setInterval']});
+ const dom=new JSDOM('<div id="host"></div>');t.after(()=>{view.dispose();dom.window.close();});
+ let visibility='visible';const listeners=[];
+ const doc={get visibilityState(){return visibility;},addEventListener:(ev,fn)=>{if(ev==='visibilitychange')listeners.push(fn);},removeEventListener:(ev,fn)=>{const i=listeners.indexOf(fn);if(i>=0)listeners.splice(i,1);}};
+ let contextReads=0;
+ const api={onChanged:()=>()=>{},subscribe:async()=>({schema_version:1,available:true,epoch:'e',revision:1,items:[]})};
+ const view=createActivityView({api,document:doc,getMountEl:()=>dom.window.document.getElementById('host'),getContext:()=>{contextReads++;return {workspaceAvailable:true};},defaultScope:'project',isVisible:()=>true});
+ view.bind();await flush();
+ const beforeHide=contextReads;
+ visibility='hidden';for(const fn of [...listeners])fn();
+ t.mock.timers.tick(10_000);await flush();
+ assert.equal(contextReads,beforeHide,'no polling ticks while hidden');
+ visibility='visible';for(const fn of [...listeners])fn();
+ assert.ok(contextReads>beforeHide,'resumes immediately when visible');
+ t.mock.timers.tick(1000);await flush();
+ assert.ok(contextReads>beforeHide+1,'interval resumes after visible');
+});

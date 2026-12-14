@@ -24,7 +24,7 @@
   };
 
   const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
-    || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+    || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
   // Row 53: the rea row's readiness copy (S9) and Installation section (S8b) live beside this file.
   var reaModule = root.rendererMcpServersRea || (typeof require === 'function' ? require('./renderer-mcp-servers-rea') : null);
   var readinessCopy = reaModule.readinessCopy;
@@ -426,7 +426,7 @@
       if (preset && transport === 'stdio') Object.assign(payload, preset.extensions);
       return payload;
     }
-    async function runOperation(name, payload, api, messages, allowConfirmation) {
+    async function runOperation(name, payload, api, messages) {
       if (busy) return null;
       if (typeof api?.[name] !== 'function') {
         reportBridgeFailure(messages.family + 'bridge_method_missing', name, messages.unavailable);
@@ -436,7 +436,8 @@
       var result;
       try {
         result = await api[name](payload);
-        if (result?.ok === false && !(allowConfirmation && result?.confirmation_required === true)) {
+        // A stdio Test the user cancelled in main's own dialog is not a failure to report.
+        if (result?.ok === false && result?.confirmation_declined !== true) {
           reportBridgeFailure(messages.family + 'operation_failed', name, messages.incomplete(result));
         }
       }
@@ -460,7 +461,7 @@
           ? jt('mcp.servers.runtimeApplyPending', 'Saved, but not applied yet. The previous setup may still be running.')
           : jt('mcp.servers.operationIncomplete', 'The MCP operation could not be completed.'); },
         failed: jt('mcp.servers.operationFailed', 'The MCP operation failed.'),
-      }, true);
+      });
     }
     // A saved change whose runtime refresh failed still moved the config:
     // navigate as on success; run() already showed the pending warning.
@@ -474,14 +475,9 @@
       }, false);
     }
     async function testServer(name) {
+      // A stdio server's command is confirmed by main in a native dialog (JB-001).
       var result = await run('testServer', { name: name });
       if (!drawerActiveFor(name)) return;
-      if (result?.confirmation_required) {
-        var exact = [result.command].concat(result.args || []).join(' ');
-        var confirmed = await confirmDanger({ title: jt('mcp.servers.inspectConfirmTitle', 'Inspect MCP connection?'),
-          message: jt('mcp.servers.inspectConfirmMessage', 'Run this one-time MCP inspection?\n\n{command}', { command: exact }), confirmLabel: jt('mcp.servers.runInspection', 'Run inspection'), cancelLabel: jt('common.cancel', 'Cancel') });
-        if (confirmed && drawerActiveFor(name)) result = await run('testServer', { name: name, confirmed: true });
-      }
       if (result?.ok && !disposed) {
         inspections.set(name, { toolCount: Number(result.tool_count) || 0, prompts: Array.isArray(result.prompts) ? result.prompts : [],
           toolsDigest: String(result.tools_digest || ''), tools: Array.isArray(result.tools)

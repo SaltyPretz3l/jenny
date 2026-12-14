@@ -2,7 +2,7 @@
 
 /* services/performance/performance-service.js - the performance.* bridge
  * operations (row 59 checkpoint 6). Owns closed request validation and the
- * snapshot `{ok, settings, inference, gpu}`; it composes the settings store, the
+ * snapshot `{ok, settings, inference, gpu, model_memory_split}`; it composes the settings store, the
  * per-session inference intake and the GPU sampler + warning tracker, and tells
  * the sampler what is demanded.
  *
@@ -16,6 +16,10 @@
  *   active       - a managed NInfer chat stream is live (setActiveGeneration)
  *   identity     - the managed NInfer {pid, createdAt} (setRuntimeIdentity)
  * With none of counter/warnings/subscribers set, or no identity, nothing samples.
+ *
+ * model_memory_split (row 187 W2): the list `modelSplits(gpu)` builds
+ * (model-memory-split-source.js), only while the counter is on (the rail shows it
+ * nowhere else); `[]` otherwise, and when the source fails.
  */
 
 const { createChangeNotifier } = require('../chat-workspace-change-notifier');
@@ -36,7 +40,7 @@ function settingsView(telemetry) {
 }
 
 function createPerformanceService({
-  shellConfig, intake, sampler, tracker, emitChanged = () => {}, now = Date.now,
+  shellConfig, intake, sampler, tracker, emitChanged = () => {}, now = Date.now, modelSplits = null,
   setTimer = setTimeout, clearTimer = clearTimeout,
 } = {}) {
   let active = false;
@@ -96,6 +100,16 @@ function createPerformanceService({
     try { return sampler ? sampler.latest() : null; } catch (_error) { return null; }
   }
 
+  function splits(current, sampled) {
+    if (!current.show_counter || typeof modelSplits !== 'function') return [];
+    try {
+      const list = modelSplits(sampled);
+      return Array.isArray(list) ? list : [];
+    } catch (_error) {
+      return [];
+    }
+  }
+
   function getSnapshot(raw) {
     const request = validateGetSnapshotRequest(raw);
     if (!request.ok) return fail(request.reason);
@@ -110,6 +124,7 @@ function createPerformanceService({
         inference: request.value.session_id === null ? null
           : intake?.snapshotForSession(request.value.session_id, now()) ?? null,
         gpu: sampled,
+        model_memory_split: splits(current, sampled),
       });
     } catch (_error) {
       return fail('collection_unavailable');
@@ -143,11 +158,13 @@ function createPerformanceService({
     }
   }
 
-  // The sampler reports every sample; only a changed state or warning is news.
+  // The sampler reports every sample; only a changed state or warning is news. While the counter is on, every
+  // new sample is (row 187 W2): the rail's GPU use and model totals are read from it, idle too.
   function noteGpuSample() {
     if (disposed) return;
     const sampled = gpu();
-    const signature = JSON.stringify([sampled?.state, sampled?.reason, sampled?.warning]);
+    const fresh = settings().show_counter ? sampled?.sequence : null;
+    const signature = JSON.stringify([sampled?.state, sampled?.reason, sampled?.warning, fresh]);
     if (signature === lastGpuSignature) return;
     const previous = lastGpuSignature ? JSON.parse(lastGpuSignature) : null;
     lastGpuSignature = signature;
@@ -190,6 +207,7 @@ function createPerformanceService({
   return {
     getSnapshot, updateSettings, dismissWarning, setActiveGeneration, setRuntimeIdentity,
     noteGpuSample, refreshDemand: applyDemand, notifySettingsChanged: () => notifier.settingsChanged(), dispose,
+    isCounterOn: () => { try { return settings().show_counter === true; } catch (_error) { return false; } },
   };
 }
 

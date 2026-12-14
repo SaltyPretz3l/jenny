@@ -6,9 +6,11 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { buildSync } = require('esbuild');
-const { SKIP, withBrowser } = require('./helpers/composer-layout-harness');
+const { SKIP, loadLazyStylesheets } = require('./helpers/composer-layout-harness');
+const { withSharedBrowser, closeSharedBrowser } = require('./helpers/layout-shared-browser');
 const { makeState, entry } = require('./helpers/diagnostics-overview-harness');
 const ROOT = path.resolve(__dirname, '..');
+test.after(closeSharedBrowser);
 const bundle = buildSync({
   stdin: { contents: `window.diagnosticsTest = {
     renderer: require('./renderer/shell/renderer-diagnostics-render-utils'),
@@ -31,6 +33,7 @@ async function mount(browser, viewport) {
   page.on('pageerror', (error) => errors.push(error.message));
   await page.route('**/*', (route) => /\.m?js(\?|$)/.test(route.request().url()) ? route.abort() : route.continue());
   await page.goto(pathToFileURL(path.join(ROOT, 'index.html')).href);
+  await loadLazyStylesheets(page); // the Diagnostics sheets load with the view (row 236 W1.1)
   await page.addScriptTag({ content: bundle });
   const state = makeState({ logs: logs(35), ui: { activeView: 'logs', logs: {} } });
   state.phasePercentiles = { loadedAt: 1, payload: { phases: {
@@ -85,7 +88,7 @@ function measure() {
 }
 
 test('overview layout: metrics stay visible across issue growth, widths, text sizes and themes', { skip: SKIP, timeout: 90000 }, async () => {
-  await withBrowser(async (browser) => {
+  await withSharedBrowser(async (browser) => {
     const { page, errors } = await mount(browser, { width: 1455, height: 900 });
     for (const viewport of [{ width: 1455, height: 900 }, { width: 2327, height: 1300 }, { width: 700, height: 900 }, { width: 1455, height: 600 }]) {
       await page.setViewportSize(viewport);
@@ -130,7 +133,7 @@ test('overview layout: metrics stay visible across issue growth, widths, text si
 });
 
 test('overview interactions: resize, navigation, refresh anchoring, empty and prior launch', { skip: SKIP, timeout: 90000 }, async () => {
-  await withBrowser(async (browser) => {
+  await withSharedBrowser(async (browser) => {
     const { page, errors } = await mount(browser, { width: 1455, height: 900 });
     const separator = page.getByRole('separator', { name: 'Resize Runtime and Performance' });
     await separator.focus(); await page.keyboard.press('ArrowDown');

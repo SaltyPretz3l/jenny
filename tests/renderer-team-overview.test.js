@@ -97,8 +97,7 @@ test('a pick the person made is kept: the default applies once per team', async 
   assert.ok(page(h));
   h.view.click('[data-team-channel="chan_team"]');
   await flush();
-  h.listeners.state({ teams: [snapshot()] });
-  await pushed();
+  await pushed(() => h.listeners.state({ teams: [snapshot()] }));
   assert.equal(page(h), null, 'a push does not take the person back to Overview');
 });
 
@@ -205,8 +204,7 @@ test('Invite someone: the options open under Seats, a push keeps the choice and 
   select.dispatchEvent(new h.window.Event('change', { bubbles: true }));
   select.focus();
   const same = fact(h, 'invite');
-  h.listeners.state({ teams: [snapshot({ since: 2 })] });
-  await pushed();
+  await pushed(() => h.listeners.state({ teams: [snapshot({ since: 2 })] }));
   assert.equal(fact(h, 'invite'), same, 'the options row is not rewritten by a push');
   assert.equal(h.window.document.activeElement, select, 'focus stays');
   assert.equal(fact(h, 'invite').querySelector('select').value, '604800000');
@@ -402,8 +400,7 @@ test('a push rewrites only what changed: an untouched fact keeps its element', a
   const h = await open(t);
   const server = fact(h, 'server');
   const people = sec(h, 'people');
-  h.listeners.state({ teams: [snapshot({ since: 9 })] });
-  await pushed();
+  await pushed(() => h.listeners.state({ teams: [snapshot({ since: 9 })] }));
   assert.equal(fact(h, 'server'), server);
   assert.equal(sec(h, 'people'), people);
 });

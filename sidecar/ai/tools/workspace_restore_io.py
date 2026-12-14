@@ -22,12 +22,20 @@ from contextvars import ContextVar
 from pathlib import Path
 from typing import Iterator
 
-from sidecar.ai.error_codes import CMP_TOOL_CAP_EXCEEDED
 from sidecar.ai.tools import workspace_restore_win32 as _win32
 from sidecar.ai.tools.builtins.file_atomic_write import write_bytes_atomic_if_matches
-from sidecar.ai.tools.contracts import ToolExecutionFailure
+from sidecar.ai.tools.contracts import CMP_TOOL_CAP_EXCEEDED, ToolExecutionFailure
 from sidecar.ai.tools.workspace import WorkspaceGuard
 from sidecar.ai.tools.workspace_path_identity import NodeIdentity, is_link_object
+
+
+def fsync_directory(path: Path) -> None:
+    """Best-effort directory fsync so restores never abort on unsupported filesystems."""
+    from sidecar.ai.tools.workspace_durable_io import (
+        fsync_directory as _durable_fsync_directory,
+    )
+
+    _durable_fsync_directory(path, best_effort=True)
 
 # One restored regular file is read whole: cap it at the per-workspace recovery
 # quota (MAX_RECOVERY_OBJECT_BYTES_PER_WORKSPACE), the most a journal can hold.
@@ -401,20 +409,6 @@ def _too_large() -> ToolExecutionFailure:
         code=CMP_TOOL_CAP_EXCEEDED, retryable=False,
         message=f"A file over the {MAX_RESTORE_FILE_BYTES}-byte restore cap was not copied.",
     )
-
-
-def fsync_directory(path: Path) -> None:
-    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
-    try:
-        descriptor = os.open(str(path), flags)
-    except OSError:
-        return
-    try:
-        os.fsync(descriptor)
-    except OSError:
-        pass
-    finally:
-        os.close(descriptor)
 
 
 __all__ = [

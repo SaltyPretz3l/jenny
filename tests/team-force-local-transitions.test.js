@@ -18,7 +18,6 @@ const { createTeamClientHost, createMemorySecureStore, joinAs, readTree, tempPro
 const { BOUNDS, createFakeFork, createTestHostController, healthyHostScript } = require('./helpers/team-host-fakes');
 const { fakeManagers, reasonOf, savedRecord, tick, world } = require('./helpers/team-force-local-world');
 const { createForceLocalHold } = require('../services/team/force-local-hold');
-const { RECHECK_MS } = require('../services/team/team-deleted');
 const { registerTeam } = require('../services/main/team-registration');
 
 const keyName = (teamId) => `team_device_key:${teamId}`;
@@ -98,39 +97,6 @@ test('15. while held: Remove of a needs_repair row whose file now loads starts n
   assert.equal(w.managers.made.length, 0, 'no manager');
   assert.deepEqual(w.service().snapshot().teams.map((row) => [row.team_id, row.state]), [[record.team_id, 'force_local']]);
   assert.equal(loadClientFile(w.dir, record.team_id).ok, true, 'its file stays');
-});
-
-const deletedNotice = (w, i) => { for (const listener of w.managers.made[i].listeners) listener({ event_type: 'team_deleted', owner_name: 'Olive', deleted_at: 5 }); };
-
-test('21. a deleted row whose recheck probe a hold stops stays one row, the deleted one', async (t) => {
-  const w = world(t, { teams: 1, sharingOn: false });
-  await tick(20);
-  const deletedId = w.records[0].team_id;
-  deletedNotice(w, 0);
-  await tick(10);
-  w.state.clock += RECHECK_MS + 1;
-  assert.equal((await w.service().handle('status', {})).ok, true);
-  assert.equal(w.managers.live().length, 1, 'the recheck runs a probe');
-  await w.flip('local_only');
-  assert.equal(w.managers.live().length, 0, 'the hold stops the probe');
-  assert.deepEqual(w.service().snapshot().teams.map((row) => [row.team_id, row.state]), [[deletedId, 'deleted']], 'one row, the deleted one');
-});
-
-test('15. a held launch with a team marked deleted builds no probe and lists it once; the release probes it', async (t) => {
-  const first = world(t, { teams: 2, sharingOn: false });
-  await tick(20);
-  const deletedId = first.records[0].team_id;
-  deletedNotice(first, 0);
-  await tick(10);
-  await first.shutdown[0]();
-  const w = world(t, { dir: first.dir, records: first.records, mode: 'local_only' });
-  await tick(20);
-  assert.equal(w.managers.made.length, 0, 'no probe while held');
-  assert.deepEqual(w.service().snapshot().teams.map((row) => row.team_id).sort(), first.records.map((r) => r.team_id).sort(), 'each team once');
-  await w.flip('disabled');
-  await tick(20);
-  assert.deepEqual(w.managers.made.map((m) => m.teamId).sort(), first.records.map((r) => r.team_id).sort(), 'the marked team probed, the other started');
-  assert.ok(w.managers.made.some((m) => m.teamId === deletedId));
 });
 
 test('15. a chat call for a held team answers as for a detached team and queues nothing', async (t) => {

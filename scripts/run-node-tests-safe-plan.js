@@ -14,6 +14,7 @@ const {
 const { retryInfrastructureFailures } = require('./run-node-tests-safe-reporting');
 const { readHistoryFile, resolveHistoryPath } = require('./run-node-tests-safe-history');
 const { createProgressTracker } = require('./run-node-tests-safe-progress');
+const { partitionPureBatches, runManagedPureBatch } = require('./run-node-tests-safe-pure-batch');
 
 // Orders files by their most recent recorded duration, longest first. Files
 // with no history keep their relative order and go first (an unknown file may
@@ -41,12 +42,35 @@ function orderLongestFirst(files, { cwd = process.cwd(), history } = {}) {
     .map((entry) => entry.file);
 }
 
-async function runManagedPlan(parsed, state, { runManagedFile, runCapturedChild, killActiveChildren }) {
-  const { parallelArgs, sequentialArgs: allSequentialArgs } = selectRunGroups(parsed);
+async function runManagedPlan(parsed, state, { runManagedFile, runCapturedChild, killActiveChildren, reportFileResult, isInfrastructureFailure }) {
+  const { parallelArgs: rawParallelArgs, sequentialArgs: rawSequentialArgs } = selectRunGroups(parsed);
+  let parallelItems = parsed.shard ? rawParallelArgs : orderLongestFirst(rawParallelArgs);
+  let allSequentialArgs = rawSequentialArgs;
+
+  if (parsed.batchPure) {
+    const partitioned = partitionPureBatches(parallelItems, {
+      batchSize: parsed.pureBatchSize,
+      verifyOrder: parsed.verifyOrder,
+    });
+    if (partitioned.batches.length > 0) {
+      const modeNote = parsed.verifyOrder
+        ? `forward+reverse verify-order (${partitioned.batches.length} batches)`
+        : `${partitioned.batches.length} batch(es)`;
+      console.log(
+        `[run-node-tests-safe] --batch-pure: ${partitioned.pureFiles.length} pure-unit file(s) in ${modeNote}` +
+          (parsed.verifyOrderOnly ? '' : `, ${partitioned.remainingArgs.length} isolated parallel file(s)`)
+      );
+      parallelItems = parsed.verifyOrderOnly
+        ? partitioned.batches
+        : [...partitioned.batches, ...partitioned.remainingArgs];
+      if (parsed.verifyOrderOnly) allSequentialArgs = [];
+    }
+  }
+
   // Reserve the post-parallel quiet machine for measured cases (see splitLoadTail).
   const { sequentialArgs, loadArgs } = splitLoadTail(allSequentialArgs);
 
-  state.progress = createProgressTracker(parallelArgs.length + allSequentialArgs.length);
+  state.progress = createProgressTracker(parallelItems.length + allSequentialArgs.length);
   state.progress.announce();
 
   let aborted = false;
@@ -75,16 +99,20 @@ async function runManagedPlan(parsed, state, { runManagedFile, runCapturedChild,
     }
   };
 
-  // One cursor per lane; each drain() call is one worker pulling the next file.
-  const createLane = (files) => {
+  // One cursor per lane; each drain() call is one worker pulling the next file or pure batch.
+  const createLane = (items) => {
     let index = 0;
     return {
-      files,
+      files: items,
       async drain() {
-        while (index < files.length && !aborted) {
-          const file = files[index];
+        while (index < items.length && !aborted) {
+          const item = items[index];
           index += 1;
-          const record = await runManagedFile(file, parsed, state);
+          const record = item && typeof item === 'object' && item.kind === 'pure-batch'
+            ? await runManagedPureBatch(item, parsed, state, {
+              runCapturedChild, reportFileResult, isInfrastructureFailure,
+            })
+            : await runManagedFile(item, parsed, state);
           if (record.terminationFailed && !aborted) {
             await abortRemaining(record.file, 'unconfirmed process tree termination');
           } else if (
@@ -94,16 +122,16 @@ async function runManagedPlan(parsed, state, { runManagedFile, runCapturedChild,
           }
         }
       },
-      remaining: () => files.slice(index),
+      remaining: () => items.slice(index),
     };
   };
   // Longest known files first, so the pool's tail is short files that pack
   // tightly instead of one late-started long file running alone.
-  const parallelLane = createLane(parsed.shard ? parallelArgs : orderLongestFirst(parallelArgs));
+  const parallelLane = createLane(parallelItems);
   const loadLane = createLane(loadArgs);
   let chainLanes;
 
-  if (laneOverlapEnabled(parsed, { parallelArgs, sequentialArgs })) {
+  if (laneOverlapEnabled(parsed, { parallelArgs: parallelItems, sequentialArgs })) {
     // Each chain stays one-at-a-time relative to ITSELF and takes one reserved
     // worker slot, so total child concurrency stays at parsed.parallelWorkers.
     // The resource chain (real sidecars, Electron, packaging) and the heavy
@@ -112,7 +140,7 @@ async function runManagedPlan(parsed, state, { runManagedFile, runCapturedChild,
     const { resourceArgs, jsdomArgs } = splitSequentialChains(sequentialArgs);
     const twoChains = resourceArgs.length > 0 && jsdomArgs.length > 0 && parsed.parallelWorkers >= 3;
     chainLanes = (twoChains ? [resourceArgs, jsdomArgs] : [sequentialArgs]).map(createLane);
-    const poolWidth = Math.min(parsed.parallelWorkers - chainLanes.length, parallelArgs.length);
+    const poolWidth = Math.min(parsed.parallelWorkers - chainLanes.length, parallelItems.length);
     await Promise.all([
       ...Array.from({ length: poolWidth }, () => parallelLane.drain()),
       // A finished chain hands its reserved slot back to the pool.
@@ -121,7 +149,7 @@ async function runManagedPlan(parsed, state, { runManagedFile, runCapturedChild,
     await retryInfrastructureFailuresOrAbort();
   } else {
     chainLanes = [createLane(sequentialArgs)];
-    const workerCount = Math.min(parsed.parallelWorkers, parallelArgs.length);
+    const workerCount = Math.min(parsed.parallelWorkers, parallelItems.length);
     if (workerCount > 0) {
       await Promise.all(Array.from({ length: workerCount }, () => parallelLane.drain()));
     }
@@ -141,7 +169,11 @@ async function runManagedPlan(parsed, state, { runManagedFile, runCapturedChild,
 
   if (aborted) {
     for (const lane of [parallelLane, ...chainLanes, loadLane]) {
-      state.notRun.push(...lane.remaining().map((file) => normalizeChildArgPath(file)));
+      state.notRun.push(...lane.remaining().flatMap((item) => (
+        item && typeof item === 'object' && item.kind === 'pure-batch' && Array.isArray(item.files)
+          ? item.files.map((file) => normalizeChildArgPath(file))
+          : [normalizeChildArgPath(item)]
+      )));
     }
   }
 }

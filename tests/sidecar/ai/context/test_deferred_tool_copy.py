@@ -25,13 +25,10 @@ from sidecar.ai.tools.catalog import MANAGED_SIDECAR_SURFACE, CanonicalToolDescr
 from sidecar.ai.tools.tool_search import ToolResolutionContext, build_search_index
 
 _NOT_A_BLOCKER = (
-    "A tool marked not loaded is not a blocker: load it with `tool_search`; "
-    "do not work around it with `run_command` or `run_temp_script`."
+    "Load not-loaded tools with `tool_search`; do not work around them with "
+    "`run_command` or `run_temp_script`."
 )
-_CONDITIONAL_BLOCKER = (
-    "If a requested tool is unavailable (not merely not loaded), "
-    "state the exact blocker from this block."
-)
+_UNAVAILABLE_FOOTER = "State the exact blocker for unavailable tools; do not simulate them."
 
 
 def _descriptor(name: str, tool_family: str) -> CanonicalToolDescriptor:
@@ -138,12 +135,12 @@ def test_requested_availability_renders_deferred_tool_as_loadable(tmp_path: Path
 
     assert "## Requested Tool Availability" in prompt
     assert (
-        "- `edit_file` is not loaded this turn, but it is available: call `tool_search` "
-        "with `select:edit_file` to load it, then call it directly."
+        "- `edit_file` is not loaded this turn: call `tool_search` "
+        "with `select:edit_file` to load it, then call it."
     ) in prompt
-    assert "`edit_file` is unavailable for this request" not in prompt
-    assert f"{_NOT_A_BLOCKER}\n{_CONDITIONAL_BLOCKER}" in prompt
-    assert "If the requested tool is unavailable, state the exact blocker" not in prompt
+    assert "`edit_file` is unavailable" not in prompt
+    assert _NOT_A_BLOCKER in prompt
+    assert _UNAVAILABLE_FOOTER not in prompt
 
 
 def test_deferred_tools_without_tool_search_keep_blocker_copy(tmp_path: Path) -> None:
@@ -158,12 +155,12 @@ def test_deferred_tools_without_tool_search_keep_blocker_copy(tmp_path: Path) ->
         prompt = _prompt(tmp_path, statuses, "Edit the matcher file to fix the rounding.")
 
         assert (
-            "- `edit_file` is unavailable for this request: "
+            "- `edit_file` is unavailable: "
             "model/runtime does not expose this turn."
         ) in prompt
         assert "not loaded this turn" not in prompt
         assert _NOT_A_BLOCKER not in prompt
-        assert "If the requested tool is unavailable, state the exact blocker" in prompt
+        assert _UNAVAILABLE_FOOTER in prompt
 
 
 def test_mixed_deferred_and_config_disabled_keep_the_blocker_for_the_disabled_one(
@@ -180,9 +177,10 @@ def test_mixed_deferred_and_config_disabled_keep_the_blocker_for_the_disabled_on
     )
 
     assert "`edit_file` is not loaded this turn" in prompt
-    assert "- `write_file` is unavailable for this request: config disabled." in prompt
+    assert "- `write_file` is unavailable: config disabled." in prompt
     assert "select:write_file" not in prompt
-    assert _CONDITIONAL_BLOCKER in prompt
+    assert _NOT_A_BLOCKER in prompt
+    assert _UNAVAILABLE_FOOTER in prompt
 
 
 def test_workspace_source_guidance_points_deferred_filesystem_tools_at_tool_search(
@@ -197,9 +195,22 @@ def test_workspace_source_guidance_points_deferred_filesystem_tools_at_tool_sear
         "## Workspace Source Access\n"
         "Filesystem source tools are not loaded this turn: call `tool_search` with "
         "`select:read_file,grep_search,glob_files,list_dir` to load them, then inspect "
-        "the workspace. Do not substitute `jenny_status` for source-code inspection."
+        "the workspace."
     ) in prompt
+    # jenny_status note is omitted unless jenny_status is actually available.
+    assert "jenny_status" not in prompt
     assert "Filesystem source tools are unavailable" not in prompt
+
+    with_status = _prompt(
+        tmp_path,
+        [
+            *statuses,
+            _TOOL_SEARCH,
+            RuntimeToolStatus(name="jenny_status", display_name="Status", available=True),
+        ],
+        content,
+    )
+    assert "Do not substitute `jenny_status` for source-code inspection." in with_status
 
     blocked = _prompt(tmp_path, statuses, content)
     assert (

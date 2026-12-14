@@ -51,6 +51,17 @@ test('answerUserQuestions resolves and deletes by exact ref or unique question i
   assert.equal(service.pendingUserQuestions.size, 0);
 });
 
+test('answerUserQuestions hands the composer note through with the picks', () => {
+  const entry = pendingEntry();
+  const service = {
+    pendingUserQuestions: new Map([[entry.pending.questionRef, entry.pending]]),
+  };
+  const payload = { answers: [{ id: 'choice', value: 'A' }], note: 'Also check Windows.' };
+
+  assert.equal(answerUserQuestions(service, entry.pending.questionRef, payload), true);
+  assert.deepEqual(entry.resolutions, [payload]);
+});
+
 test('declineUserQuestions resolves as declined and unknown refs return false', () => {
   const entry = pendingEntry();
   const service = {

@@ -65,7 +65,9 @@ function publicExactApproval(toolName, exact, budget) {
   }
   if (bytes > budget.left) return tooLargeExact(bytes, EXACT_LIST_BUDGET);
   budget.left -= bytes;
-  return { schema_version: 1, fields, bytes, sha256: exact.sha256 };
+  // Row 214 Q7: a credential file's card arrives without its contents; the marker lets the card say so.
+  return { schema_version: 1, fields, bytes, sha256: exact.sha256,
+    ...(exact.sensitive === true ? { sensitive: true, hidden: exact.hidden ?? null } : {}) };
 }
 
 // The options for `approveToolCall`: `{ decision: 'approved' }` for a plain approval, the plan decision and its
@@ -85,7 +87,7 @@ function publicQuestions(questions) {
       // ask-user-tool's live shape is an array of strings. Keep accepting the
       // object shape used by older in-process callers at this boundary, while
       // never exposing arbitrary option fields to the browser.
-      const id = typeof option === 'string' ? text(option, 128) : text(option?.id, 128);
+      const id = typeof option === 'string' ? text(option, 240) : text(option?.id, 240);
       const label = typeof option === 'string' ? text(option, 240) : text(option?.label, 240);
       return id && label ? { id, label } : null;
     }).filter(Boolean) : [];
@@ -95,7 +97,8 @@ function publicQuestions(questions) {
       id,
       prompt,
       options,
-      ...(question.allow_other === true ? { allow_other: true } : {}),
+      // Explicit both ways: the card offers Other on a single-choice question unless told false.
+      allow_other: question.allow_other === true,
       ...(question.multi_select === true ? { multi_select: true } : {}),
     } : null;
   }).filter(Boolean) : [];

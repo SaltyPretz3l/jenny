@@ -430,23 +430,55 @@
       }
       block.titles.push(titleOf(entry));
       const created = entry.kind === 'create';
+      const diff = entry.applied.diff && typeof entry.applied.diff === 'object' ? entry.applied.diff : null;
+      const hunks = diff && Array.isArray(diff.hunks) ? diff.hunks : [];
+      let additions = Number.isFinite(Number(diff?.additions)) && Number(diff.additions) > 0 ? Math.floor(Number(diff.additions)) : 0;
+      let deletions = Number.isFinite(Number(diff?.deletions)) && Number(diff.deletions) > 0 ? Math.floor(Number(diff.deletions)) : 0;
+      if (!additions && !deletions && hunks.length) {
+        for (const hunk of hunks) {
+          for (const line of Array.isArray(hunk?.lines) ? hunk.lines : []) {
+            const marker = String(line == null ? '' : line).charAt(0);
+            if (marker === '+') additions += 1;
+            else if (marker === '-') deletions += 1;
+          }
+        }
+      }
+      const afterHash = entry.applied.after_hash || null;
+      const hashKind = String(entry.applied.hash_kind || 'diff_input_text');
+      const change = {
+        changeId: `suggested:${entry.id}`,
+        turnId,
+        fileKey: entry.path,
+        path: entry.path,
+        toolName: 'propose_change',
+        writer: 'edit',
+        status: created ? 'created' : 'modified',
+        additions,
+        deletions,
+        truncated: diff?.truncated === true,
+        truncationReason: diff?.truncation_reason || null,
+        beforeHash: created ? null : entry.applied.before_hash || null,
+        afterHash,
+        hashKind,
+        hunks,
+        workspaceId,
+      };
+      changes.push(change);
       let file = block.files.find((item) => item.path === entry.path);
       if (!file) {
-        file = { path: entry.path, fileKey: entry.path, created, sensitive: false, failedAfter: false, writers: ['edit'], toolCallIds: [], changeIds: [], afterHash: null, hashKind: '', lastToolName: 'propose_change', restorePoint: null };
+        file = {
+          path: entry.path, fileKey: entry.path, created, sensitive: false, failedAfter: false,
+          additions: 0, deletions: 0, edits: [], writers: ['edit'], toolCallIds: [], changeIds: [],
+          afterHash: null, hashKind: '', lastToolName: 'propose_change', restorePoint: null,
+        };
         block.files.push(file);
-        changes.push({
-          changeId: `suggested:${entry.id}`,
-          turnId,
-          fileKey: entry.path,
-          path: entry.path,
-          status: created ? 'created' : 'modified',
-          beforeHash: created ? null : entry.applied.before_hash || null,
-          hunks: entry.applied.diff && Array.isArray(entry.applied.diff.hunks) ? entry.applied.diff.hunks : [],
-          workspaceId,
-        });
       }
-      file.changeIds.push(`suggested:${entry.id}`);
-      file.afterHash = entry.applied.after_hash || file.afterHash;
+      file.additions += additions;
+      file.deletions += deletions;
+      file.edits.push(change);
+      file.changeIds.push(change.changeId);
+      file.afterHash = afterHash || file.afterHash;
+      file.hashKind = hashKind || file.hashKind;
     }
     const turns = [...blocks.values()].reverse().map((block) => ({
       ...block,

@@ -205,3 +205,25 @@ test('render-effects keeps per-row reconciliation active when the turn transitio
   assert.ok(keptRow.querySelector('code .tok-keyword'));
   assert.equal(timeline.querySelector('[data-row-id="r2"]').textContent, 'complete');
 });
+
+// Row 239 F4: a coalesced turn keeps one hidden thread node per extra message
+// (988 of them in a 990-call turn). A repaint walked every one of them.
+test('a repaint does not walk the hidden compat-only thread nodes that already match', () => {
+  const dom = new JSDOM('<!doctype html><body><div id="timeline"></div></body>');
+  const document = dom.window.document;
+  const compat = (id, kind = 'tool') => `<div class="chat-thread-node chat-thread-node-nested" data-thread-message-id="${id}" data-thread-node-kind="${kind}" data-thread-compat-only="true">`
+    + `<div class="chat-thread-node-row"><div class="chat-thread-node-article"><div class="chat-row chat-row-thread-compat" data-row-kind="thread_compat" data-thread-compat-enveloped="true">`
+    + `<span class="thread-compat-anchor" data-message-id="${id}" data-thread-compat-anchor="true" aria-hidden="true"></span></div></div></div></div>`;
+  const root = (kinds) => `<div class="chat-thread-root" data-thread-message-id="u1"><div class="chat-thread-children">${kinds.map((kind, index) => compat(`m${index}`, kind)).join('')}</div></div>`;
+  const kinds = Array.from({ length: 200 }, () => 'tool');
+  document.getElementById('timeline').innerHTML = root(kinds);
+  const element = document.querySelector('.chat-thread-root');
+  const kept = element.querySelector('[data-thread-message-id="m7"]');
+  kinds[150] = 'tool-pending';
+  const result = setOuterHtmlPreservingCodeScroll(element, root(kinds), { collectStats: true });
+  assert.equal(result.outcome, 'morph_applied');
+  assert.equal(element.querySelector('[data-thread-message-id="m150"]').getAttribute('data-thread-node-kind'), 'tool-pending', 'a changed node is still morphed');
+  assert.equal(element.querySelector('[data-thread-message-id="m7"]'), kept, 'an unchanged node keeps its element');
+  // 1 container + 200 nodes + the changed node's four descendants, not 200 x 5.
+  assert.ok(result.stats.reused <= 210, `walked ${result.stats.reused} nodes`);
+});

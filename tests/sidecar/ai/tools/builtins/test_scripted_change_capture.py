@@ -20,6 +20,7 @@ import pytest
 from sidecar.ai.tools.builtins import scripted_change_capture as capture
 from sidecar.ai.tools.builtins import scripted_restore_point as restore_points
 from sidecar.ai.tools.builtins import worktree_change_tracking as tracking
+from sidecar.ai.tools.builtins import worktree_observation
 from sidecar.ai.tools.builtins.git_ops import _run_git_raw
 from sidecar.ai.tools.contracts import ToolHandlerResult
 from sidecar.ai.tools.workspace import WorkspaceGuard
@@ -188,6 +189,35 @@ def test_sensitive_deny_globs_match_basenames_case_insensitively(name: str) -> N
 def test_ordinary_names_are_not_sensitive() -> None:
     for name in ("src/app.py", "keys/readme.md", "env.py", "docs/pem.md", "secrets/config.yaml"):
         assert capture.is_sensitive_path(name) is False
+
+
+# Row 214 S1: the shared list, broad tier on the basename plus sensitive folder
+# names. The fixture is shared with tests/sandbox-change-review.test.js.
+_SENSITIVE_CASES = json.loads(
+    (Path(__file__).resolve().parents[4] / "fixtures" / "sensitive-path-cases.json")
+    .read_text(encoding="utf-8")
+)
+
+
+@pytest.mark.parametrize(
+    "entry", _SENSITIVE_CASES["review_paths"], ids=lambda entry: repr(entry["path"])
+)
+def test_review_paths_match_the_shared_fixture(entry: dict[str, object]) -> None:
+    assert capture.is_sensitive_path(str(entry["path"])) is entry["sensitive"]
+
+
+def test_a_pgpass_and_a_file_under_ssh_are_never_read(tmp_path: Path) -> None:
+    repo, guard = _repo(tmp_path)
+
+    def work() -> None:
+        (repo / ".pgpass").write_text(f"db:{_SECRET}\n", "utf-8")
+        (repo / ".ssh").mkdir()
+        (repo / ".ssh" / "known_hosts").write_text(f"{_SECRET}\n", "utf-8")
+
+    diffs = _diffs(_run_shell(guard, work))
+    for path in (".pgpass", ".ssh/known_hosts"):
+        _assert_summary_only(diffs[path], "sensitive_path")
+    assert _SECRET not in json.dumps(diffs)
 
 
 def _build_untracked(
@@ -378,7 +408,7 @@ def test_the_model_line_keeps_a_json_result_valid(tmp_path: Path) -> None:
     repo, guard = _repo(tmp_path)
     payload = json.dumps({"stdout": "", "exit_code": 0})
 
-    result = tracking.run_with_worktree_observation(
+    result = worktree_observation.run_with_worktree_observation(
         side_effecting=True, tool_name="run_command", arguments={"cwd": "repo"},
         workspace=guard,
         handler=lambda: (

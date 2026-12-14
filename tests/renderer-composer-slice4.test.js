@@ -1,17 +1,10 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const {
-  loadRendererApp,
+  loadRendererTestApp,
   waitForUi,
 } = require('./helpers/renderer-shell-harness');
 
-async function loadRendererTestApp(t, options) {
-  const app = await loadRendererApp(options);
-  t.after(async () => {
-    await app.dispose();
-  });
-  return app;
-}
 
 // Row 63: Commands and Skills live in the + menu, under the files rows.
 async function openFromPlusMenu(window, rowId) {

@@ -5,6 +5,7 @@
 //   chats      sessions, shadow store, turn journal, attachments, todo lists,
 //              the conversation index, and background-memory/ipc-payloads
 //   artifacts  <workspace>/.jenny/{artifacts,tool-results,quarantine}
+//   jenny_other <workspace>/.jenny/* outside Jenny's known stores (size only, never cleared)
 //   logs       logs, diagnostics (and ~/.companion/logs, ~/.companion/sidecar.log)
 //   caches     Chromium caches, compile-cache, image-engine-scratch
 //   leftovers  exports (reset/export copies) and the owned derived files
@@ -23,8 +24,34 @@ const { DERIVED_INDEX_CHILDREN } = require('./derived-indexes');
 const { KNOWN_USER_DATA_CHILDREN, KNOWN_RUNTIME_CHILDREN } = require('./cleanup-service');
 const { STORAGE_ROOT_CHILDREN } = require('./storage-root-paths');
 
-const CATEGORY_IDS = Object.freeze(['chats', 'artifacts', 'logs', 'caches', 'leftovers', 'engines', 'personal']);
+const CATEGORY_IDS = Object.freeze(['chats', 'artifacts', 'jenny_other', 'logs', 'caches', 'leftovers', 'engines', 'personal']);
 const CLEARABLE_IDS = Object.freeze(['chats', 'artifacts', 'logs', 'caches', 'leftovers']);
+
+// Verified workspace `.jenny/` children owned by Jenny across sidecar/ and services/.
+// Anything else inside `<workspace>/.jenny/` is measured under `jenny_other` (size only, never cleared).
+const KNOWN_WORKSPACE_JENNY_CHILDREN = Object.freeze([
+  'artifacts',
+  'backups',
+  'omissions',
+  'omissions.db',
+  'quarantine',
+  'tool-results',
+  'trash',
+  'scratch',
+  'workspace',
+  'workspace-recovery.json',
+  'artifact-manifest.json',
+  '.gitignore',
+  'scheduled_tasks.json',
+  'skills',
+  'models',
+  '.restore-staging',
+]);
+const KNOWN_WORKSPACE_JENNY_SET = new Set(KNOWN_WORKSPACE_JENNY_CHILDREN.map((name) => name.toLowerCase()));
+
+function isKnownWorkspaceJennyChild(name) {
+  return KNOWN_WORKSPACE_JENNY_SET.has(String(name || '').toLowerCase());
+}
 
 const CONVERSATION_INDEX_CHILDREN = Object.freeze(DERIVED_INDEX_CHILDREN.filter((name) => name.startsWith('conversation-index.db')));
 
@@ -125,6 +152,13 @@ function categoryRoots(categoryId, ctx) {
     return ['artifacts', 'tool-results', 'quarantine']
       .map((name) => ({ path: path.join(workspaceRoot, '.jenny', name), exclude: [] }));
   }
+  if (categoryId === 'jenny_other') {
+    if (!workspaceRoot) return [];
+    const entries = Array.isArray(ctx.workspaceJennyEntries) ? ctx.workspaceJennyEntries : [];
+    return entries
+      .filter((name) => !isKnownWorkspaceJennyChild(name))
+      .map((name) => ({ path: path.join(workspaceRoot, '.jenny', name), exclude: [] }));
+  }
   const roots = userDataRootsFor(categoryId, ctx);
   if (runtimePath && (categoryId === 'logs' || categoryId === 'personal')) {
     for (const name of KNOWN_RUNTIME_CHILDREN) {
@@ -141,6 +175,11 @@ function primaryFolderCandidates(categoryId, ctx) {
   if (categoryId === 'artifacts') {
     return workspaceRoot
       ? [{ base: workspaceRoot, segments: ['.jenny', 'artifacts'] }, { base: workspaceRoot, segments: ['.jenny'] }]
+      : [];
+  }
+  if (categoryId === 'jenny_other') {
+    return workspaceRoot
+      ? [{ base: workspaceRoot, segments: ['.jenny'] }]
       : [];
   }
   if (categoryId === 'engines' && storageRoot) {
@@ -175,12 +214,14 @@ module.exports = {
   CATEGORY_IDS,
   COMPILE_CACHE_CHILD,
   IMAGE_SCRATCH_CHILD,
+  KNOWN_WORKSPACE_JENNY_CHILDREN,
   browserCacheRoots,
   categoryForUserDataChild,
   categoryRoots,
   displayLocation,
   isCategoryId,
   isClearableCategory,
+  isKnownWorkspaceJennyChild,
   listClaimedNames,
   primaryFolderCandidates,
 };

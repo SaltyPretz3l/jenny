@@ -5,11 +5,14 @@
 // root cleared on dispose, roving tabindex on the rows with the toolbar reachable from the focused row, and the
 // approval card without its always buttons while the project's rules are paused.
 
+const fs = require('node:fs');
+const path = require('node:path');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const { P1, S1, OTHER, DOT, MAYA, LENA, message, approval, snapshot, flush } = require('./helpers/team-project-renderer-host');
 const { mount } = require('./helpers/team-conversation-mount');
+const { ROOT, assertDeclares, loadCascade } = require('./helpers/css-cascade');
 
 const NAMES = { [DOT]: 'Dot', [MAYA]: 'Maya', [LENA]: 'Lena' };
 const key = (m, el, k, extra = {}) => { el.focus(); el.dispatchEvent(new m.window.KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...extra })); };
@@ -224,4 +227,54 @@ test('row 221: the heading folds and opens a turn\'s step lines; a step opens th
   assert.deepEqual([panel.dataset.turnId, m.q('.team-steps__more').getAttribute('aria-expanded'), m.q('.team-steps__more').textContent], ['turn_1', 'true', 'Hide details'], 'the step opens the panel');
   key(m, m.q('.team-turn-pop__scroll'), 'Escape');
   assert.deepEqual([m.q('[id$="teamTurnPop"]'), m.window.document.activeElement === m.q('.team-steps__more')], [null, true], 'Escape returns the focus to Details');
+});
+
+test('C3/C4: Team CSS unifies column width on --chat-measure-cap, removes 860px hardcodes, and scopes Board drawer', () => {
+  // Every team-* sheet is checked, by name from the styles directory, so a sheet the manifest has not listed is still covered.
+  const names = fs.readdirSync(path.join(ROOT, 'styles')).filter((f) => f.startsWith('team-') && f.endsWith('.css'));
+  assert.ok(names.length > 0, 'the team sheets exist');
+  for (const name of names) {
+    const sheet = loadCascade({ sheets: [`styles/${name}`] });
+    const text = sheet.rules.flatMap((rule) => [rule.selector, ...rule.at, ...rule.declarations.map(([prop, value]) => `${prop}: ${value}`)])
+      .concat(['@keyframes', '@font-face', '@property'].flatMap((block) => sheet.atBlocks(block).map((entry) => `${entry.prelude} ${entry.body}`))).join('\n');
+    assert.doesNotMatch(text, /860px/, `${name} must not hardcode 860px`);
+    assert.doesNotMatch(text, /calc\(100%\s*-\s*60px\s*-\s*var\(--chat-measure-cap\)\)/, `${name} must drop old .team-acts offset`);
+  }
+  const css = loadCascade();
+  assertDeclares(css, '.team-main--chat', { '--team-col-max': 'calc(var(--chat-measure-cap) + 42px)' });
+  assertDeclares(css, '.team-conv--channel:not([data-board="true"]) .team-conv__scroll .team-msg__text', { 'font-size': 'var(--font-size-prose)' });
+  assertDeclares(css, '.team-conv--channel[data-board="true"] .team-msg__text', { 'font-size': 'var(--font-size-body)' });
+});
+
+test('C5: prompt rows carry data-asked-jenny, pre-tool lead-in is wrapped while keeping Copy text, and model tag is removed', async (t) => {
+  const call = { call_id: 'call_lead', tool_name: 'read_file', input_json: JSON.stringify({ path: 'README.md' }), status: 'complete' };
+  const m = mount(t, { open: { ok: true, snapshot: snapshot({ messages: [
+    message('tm1', 'user', 'Hey team', { kind: 'team_message', author: { kind: 'member', member_id: DOT } }),
+    message('u1', 'user', 'Inspect README', { author: { kind: 'member', member_id: DOT }, turn_id: 'turn_lead' }),
+    message('a0', 'assistant', 'Let me dig in a bit.', { kind: undefined, turn_id: 'turn_lead' }),
+    message('t1', 'assistant', 'read_file', { kind: 'tool_use', turn_id: 'turn_lead', tool_call: call }),
+    message('r1', 'tool', '', { kind: 'tool_result', turn_id: 'turn_lead', tool_result: { call_id: 'call_lead', tool_name: 'read_file', output_text: 'ok', is_error: false } }),
+    message('a1', 'assistant', 'Everything looks clean.', { kind: undefined, turn_id: 'turn_lead' }),
+  ] }) } });
+  await flush();
+
+  const teamMsg = m.q('.team-msg[data-message-id="tm1"]');
+  assert.equal(teamMsg.hasAttribute('data-asked-jenny'), false, 'plain teammate chat has no asked-jenny tint');
+
+  const promptRow = m.q('.team-msg[data-message-id="u1"]');
+  assert.equal(promptRow.getAttribute('data-asked-jenny'), 'true');
+  assert.ok(promptRow.querySelector('.team-msg__asked-tag'), 'asked Jenny tag styled with .team-msg__asked-tag');
+
+  const jennyRow = m.q('.team-msg[data-turn-id="turn_lead"]');
+  assert.equal(jennyRow.querySelector('.team-msg__role'), null, 'no raw model tag in Jenny header');
+  const leadIn = jennyRow.querySelector('.team-msg__lead-in');
+  assert.ok(leadIn, 'pre-tool commentary wrapped in .team-msg__lead-in');
+  assert.match(leadIn.textContent, /Let me dig in a bit\./);
+  assert.match(jennyRow.querySelector('.team-msg__text').textContent, /Everything looks clean\./);
+  assert.doesNotMatch(leadIn.textContent, /Everything looks clean\./);
+
+  // Streaming channel Jenny row also omits raw model tag
+  const channelJenny = require('../renderer/team/renderer-team-channel-jenny');
+  const live = channelJenny.liveItem({ ask_id: 'ask_1', state: 'writing', text: 'Working...' }, { author: () => ({ name: 'Jenny', jenny: true }) });
+  assert.doesNotMatch(live.html, /team-msg__role/);
 });

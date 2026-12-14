@@ -3,12 +3,7 @@ const assert = require('node:assert/strict');
 const { createRuntimeShutdownController } = require('../services/main/runtime-shutdown');
 const { stopRuntimeWithDependencies } = require('../services/runtime-stop');
 
-function deferred() {
-  let resolve;
-  let reject;
-  const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
-  return { promise, resolve, reject };
-}
+const { deferred } = require('./helpers/deferred');
 
 function createProbe(pausedStage) {
   const entered = deferred();

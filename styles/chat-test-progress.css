@@ -142,7 +142,6 @@
 }
 
 .tool-test-progress-more {
-  padding-inline-start: calc(6px + var(--space-2));
   font-size: var(--tl-font-meta);
   color: var(--text-muted);
 }

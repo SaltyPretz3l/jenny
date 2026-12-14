@@ -17,7 +17,7 @@
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   const jtn = (globalThis.jennyI18n && globalThis.jennyI18n.tn) || function (k, count, params, one, other) { return jt.call(null, k, count === 1 ? one : other, Object.assign({ count }, params || {})); };
   const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
-    || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+    || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
   // The inventory's button builder: the app's global, or under Node the module at first use (the app's `require` throws).
   let nodeButton;
@@ -285,7 +285,7 @@
   function questionHtml(pending, { prompter = '', mine = false, canAnswer = true, note = '' } = {}) {
     const p = obj(pending);
     const card = questions && questions.renderUserQuestionsBlock
-      ? questions.renderUserQuestionsBlock({ toolCallId: p.call_id, questionRef: p.question_ref, questions: shownQuestions(p.questions) }) : '';
+      ? questions.renderUserQuestionsBlock({ toolCallId: p.call_id, questionRef: p.question_ref, questions: shownQuestions(p.questions), keyboard: false }) : '';
     if (!card) return '';
     return '<div class="team-conv__question" data-question-ref="' + esc(p.question_ref) + '" data-stream-id="' + esc(p.stream_id) + '">' + card
       + '<p class="team-conv__who" dir="auto">' + escapeHtml(whoLine(mine, prompter, canAnswer)) + '</p>'
@@ -335,8 +335,28 @@
 
   // What Jenny said in a turn, in order: its assistant messages that hold words (a turn that works between two
   // answers saves each as its own message).
-  const spokenOf = (messages) => (Array.isArray(messages) ? messages : []).filter((m) => m && m.role === 'assistant' && !TOOL_KINDS.has(m.kind) && typeof m.content === 'string' && m.content.trim());
+  const isSpoken = (m) => Boolean(m && m.role === 'assistant' && !TOOL_KINDS.has(m.kind) && typeof m.content === 'string' && m.content.trim());
+  const spokenOf = (messages) => (Array.isArray(messages) ? messages : []).filter(isSpoken);
   const SEGMENT_GAP = '\n\n';
+  /** Splits pre-tool lead-in commentary from the post-tool answer only when a tool sits between spoken segments. */
+  function spokenSegments(messages) {
+    const list = Array.isArray(messages) ? messages : [];
+    let lastTool = -1;
+    for (let i = list.length - 1; i >= 0; i -= 1) {
+      if (list[i] && TOOL_KINDS.has(list[i].kind)) { lastTool = i; break; }
+    }
+    if (lastTool >= 0) {
+      const before = list.slice(0, lastTool).filter(isSpoken);
+      const after = list.slice(lastTool + 1).filter(isSpoken);
+      if (before.length && after.length) {
+        return {
+          leadIn: before.map((m) => m.content.trim()).join(SEGMENT_GAP),
+          finalText: after.map((m) => m.content.trim()).join(SEGMENT_GAP),
+        };
+      }
+    }
+    return { leadIn: '', finalText: spokenOf(list).map((m) => m.content.trim()).join(SEGMENT_GAP) };
+  }
   /** A running turn's words: what is saved (`saved`, the item's text), then the stream's words no saved message holds yet. */
   function liveWords(saved, streamText, messages) {
     const words = str(streamText);
@@ -348,11 +368,12 @@
     const ms = g.messages;
     const said = ms.filter((m) => m.role === 'assistant' && !TOOL_KINDS.has(m.kind));
     const text = spokenOf(ms).map((m) => m.content.trim()).join(SEGMENT_GAP);
+    const segs = spokenSegments(ms);
     const last = said[said.length - 1];
     const status = running ? 'running' : last && FAILED.has(last.status) ? 'failed' : last && STOPPED.has(last.status) ? 'stopped' : 'done';
     const named = ms.findLast((m) => m.role === 'assistant' && str(m.model_used));
     const end = obj(ms[ms.length - 1]).finalized_at;
-    return { kind: 'turn', id: g.id, prompt: g.prompt || null, messages: ms.slice(), text, tools: ms.filter((m) => m.kind === 'tool_use').length, status,
+    return { kind: 'turn', id: g.id, prompt: g.prompt || null, messages: ms.slice(), text, leadIn: segs.leadIn, finalText: segs.finalText, tools: ms.filter((m) => m.kind === 'tool_use').length, status,
       reason: status === 'failed' ? failureReason(last) : '', compactions: compactionCount(ms),
       startedAt: stamp(g.prompt || ms[0]), finishedAt: typeof end === 'string' || typeof end === 'number' ? end : '', model: named ? named.model_used : '', headless };
   }
@@ -407,13 +428,30 @@
   }
 
   // What a saved tool call works on, for the turn's line: its input's path, else a summary, else ''.
-  function toolSubject(message) {
+  function callInput(message) {
     const call = obj(obj(message).tool_call);
-    let input = obj(call.input_json);
     if (typeof call.input_json === 'string' && call.input_json.length <= 65536) {
-      try { input = obj(JSON.parse(call.input_json)); } catch (_error) { input = {}; }
+      try { return obj(JSON.parse(call.input_json)); } catch (_error) { return {}; }
     }
-    return clean(str(input.path) || str(input.file_path) || str(call.summary) || str(input.summary), 64);
+    return obj(call.input_json);
+  }
+  function toolSubject(message) {
+    const input = callInput(message);
+    return clean(str(input.path) || str(input.file_path) || str(obj(obj(message).tool_call).summary) || str(input.summary), 64);
+  }
+
+  // Row 145 C6: the command a run_command call runs, as one line of text ('' when it is not one or says none).
+  const commandOf = (message) => (obj(obj(message).tool_call).tool_name === 'run_command' ? clean(str(callInput(message).command), 200) : '');
+  // The command a stopped turn was running: its last saved call, when that is a command no result answered ('' otherwise).
+  function stoppedCommand(messages) {
+    const list = (Array.isArray(messages) ? messages : []).filter((m) => obj(m).kind === 'tool_use' || obj(m).kind === 'tool_result');
+    const last = list.findLast((m) => obj(m).kind === 'tool_use');
+    const id = last ? str(obj(last.tool_call).call_id) : '';
+    return last && !list.some((m) => obj(obj(m).tool_result).call_id === id) ? commandOf(last) : '';
+  }
+  function runningWords(command, mode) {
+    if (mode === 'copy') return jt('team.turn.runningCopy', 'Running {command} · isolated copy', { command });
+    return mode === 'synced' ? jt('team.turn.runningSynced', 'Running {command} · synced', { command }) : jt('team.turn.running', 'Running {command}', { command });
   }
 
   // A tool call in words, for the turn's line and for a receipt: "write_file · README.md", or the name alone.
@@ -432,7 +470,9 @@
   // The working line's words: { state ('live' | 'asks' | 'done' | 'failed' | 'stopped'), label, elapsed }. `turn` is a
   // groupTurns item, `stream` the running turn (applyStream's), `thoughtMs` the client's memory of how long a finished
   // turn took when the host's times do not say.
-  function chipState({ turn, stream, question = false, approval = false, now = 0, thoughtMs } = {}) {
+  // Row 145 C6: `execMode(call id)` is the mode a command's approval named ('copy' | 'synced' | ''); `stoppedBy` the name of who
+  // stopped the turn here ('' when this window did not).
+  function chipState({ turn, stream, question = false, approval = false, now = 0, thoughtMs, execMode, stoppedBy = '' } = {}) {
     const t = obj(turn);
     if (t.status === 'running') {
       const s = obj(stream);
@@ -442,6 +482,8 @@
       const tool = (Array.isArray(s.tools) ? s.tools : []).findLast((x) => obj(x).state === 'running');
       if (tool) {
         const call = str(tool.id) ? (Array.isArray(t.messages) ? t.messages : []).findLast((m) => obj(obj(m).tool_call).call_id === tool.id) : null;
+        const command = call && (str(tool.name) || 'run_command') === 'run_command' ? commandOf(call) : '';
+        if (command) return { state: 'live', label: runningWords(command, typeof execMode === 'function' ? str(execMode(str(tool.id))) : ''), elapsed, exec: { callId: str(tool.id), command } };
         const label = toolWhat(str(tool.name) || obj(obj(call).tool_call).tool_name, call);
         if (label) return { state: 'live', label, elapsed };
       }
@@ -451,6 +493,8 @@
     }
     if (t.status === 'failed') return failedChip(t);
     if (t.status === 'stopped') {
+      const command = stoppedCommand(t.messages);
+      if (command) return { state: 'stopped', label: stoppedBy ? jt('team.turn.stoppedCommandBy', 'Stopped by {name} · {command}', { name: stoppedBy, command }) : jt('team.turn.stoppedCommand', 'Stopped · {command}', { command }), elapsed: '' };
       const words = str(t.text) || str(obj(stream).text); // T1: a stop after some words was not before an answer
       return { state: 'stopped', label: words ? jt('team.turn.stoppedPartly', 'Stopped before Jenny finished') : jt('team.turn.stopped', 'Stopped before Jenny answered'), elapsed: '' };
     }
@@ -496,6 +540,6 @@
   }
 
   return { LIMITS, ENDS, clean, elapsedText, reasoningText, applyReasoning, startStream, applyStream, projectStream, streamAfter, savedTextEnd, savedReasoningIds, savedCursors,
-    questionHtml, collectAnswers, lockQuestion, syncQuestion, earlierHtml, heroHtml, mergeMessages, groupTurns, spokenOf, liveWords, chipState, toolWhat, turnLineHtml, sendAgainHtml, reasonHtml,
+    questionHtml, collectAnswers, lockQuestion, syncQuestion, earlierHtml, heroHtml, mergeMessages, groupTurns, spokenOf, spokenSegments, liveWords, chipState, toolWhat, turnLineHtml, sendAgainHtml, reasonHtml,
     failureReason, reasonText, compactionCount, compactionLinesHtml };
 });

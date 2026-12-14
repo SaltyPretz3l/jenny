@@ -4,15 +4,8 @@ const {
   AUTOTITLE_MAX_LENGTH,
   deriveTitleFromFirstMessage,
 } = require('../renderer/shell/renderer-session-autotitle');
-const { loadRendererApp, waitForUi } = require('./helpers/renderer-shell-harness');
+const { loadRendererTestApp, waitForUi } = require('./helpers/renderer-shell-harness');
 
-async function loadRendererTestApp(t, options) {
-  const app = await loadRendererApp(options);
-  t.after(async () => {
-    await app.dispose();
-  });
-  return app;
-}
 
 function buildSidebarSession(id, title, updatedAt, extra = {}) {
   return {

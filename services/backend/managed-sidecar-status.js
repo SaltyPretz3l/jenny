@@ -215,6 +215,19 @@ function enrichToolsStatusWithSummary(
 }
 
 function enrichWorktreeToolsStatus(service, toolsStatus = {}) {
+  const worktreeBlocked = service?.hostMode === 'server'
+    || service?.commandSandbox?.enabled === true
+    || service?.configService?.getState?.()?.commandSandbox?.enabled === true
+    || !service?.worktreeService;
+  if (worktreeBlocked) {
+    const next = { ...toolsStatus };
+    for (const toolName of WORKTREE_TOOL_STATUS_NAMES) {
+      if (next[toolName] && next[toolName].available === true) {
+        next[toolName] = { ...next[toolName], available: false, reason: 'unavailable' };
+      }
+    }
+    return next;
+  }
   return enrichToolsStatusWithSummary(
     service,
     toolsStatus,

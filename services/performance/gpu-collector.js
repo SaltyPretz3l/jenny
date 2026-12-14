@@ -45,9 +45,14 @@ function processRow(row) {
   if (!Number.isSafeInteger(row.pid) || row.pid <= 0) throw new Error('invalid_process');
   const dedicated_bytes = bytes(row.dedicated_bytes); const shared_bytes = bytes(row.shared_bytes);
   if ([dedicated_bytes, shared_bytes].some(Number.isNaN)) throw new Error('invalid_process_bytes');
+  // Untrusted helper output: a number from 0 to 100, and a short plain engine name only beside a reading above 0;
+  // anything else is null (an older helper sends neither).
+  const engine_percent = typeof row.engine_percent === 'number' && Number.isFinite(row.engine_percent) && row.engine_percent >= 0 && row.engine_percent <= 100 ? row.engine_percent : null;
   return { pid: row.pid, created_at: creation(row.created_at),
     basename: typeof row.basename === 'string' ? [...path.win32.basename(row.basename)].filter(c => c.charCodeAt(0) >= 32).join('').slice(0, 260) : null,
-    dedicated_bytes, shared_bytes };
+    dedicated_bytes, shared_bytes,
+    engine_percent,
+    engine_type: engine_percent > 0 && typeof row.engine_type === 'string' && row.engine_type.length <= 32 && /^[A-Za-z0-9_ ]+$/.test(row.engine_type) ? row.engine_type : null };
 }
 function project(raw, devices, identity) {
   if (raw?.ok !== true || !Array.isArray(raw.adapters) || !Array.isArray(raw.processes)) throw new Error('helper_unavailable');
@@ -94,7 +99,7 @@ function createGpuCollector({ platform = process.platform, spawn = childProcess.
   // A helper that cannot start is not respawned every sample: environment failures latch for the process
   // lifetime, other startup failures back off 30 s doubling to 10 min (reset by a successful start).
   let retryAt = 0; let backoffMs = 0;
-  const unavailable = reason => ({ schema_version: 1, sequence: ++sequence, sampled_at: now(), cadence_ms: null,
+  const unavailable = reason => ({ schema_version: 2, sequence: ++sequence, sampled_at: now(), cadence_ms: null,
     state: 'unavailable', reason, adapter: null, managed_process: null, external_processes: [], other_process_count: 0, truncated: false });
   function stop(reason) {
     if (readyResolve && reason !== 'disposed' && reason !== 'released') {
@@ -171,7 +176,7 @@ function createGpuCollector({ platform = process.platform, spawn = childProcess.
         child.stdin.write(JSON.stringify({ pid: identity?.pid ?? null, createdAt: creation(identity?.createdAt) }) + '\n');
         const [raw, devices] = await Promise.all([response, framebuffer()]);
         if (!raw) return unavailable(failure);
-        return { schema_version: 1, sequence: ++sequence, sampled_at: now(), cadence_ms: null, ...project(raw, devices, identity) };
+        return { schema_version: 2, sequence: ++sequence, sampled_at: now(), cadence_ms: null, ...project(raw, devices, identity) };
       } catch (error) {
         if (pending) stop('helper_unavailable');
         const allowed = ['invalid_framebuffer', 'framebuffer_unavailable', 'ambiguous_identity', 'adapter_mapping_unavailable', 'invalid_adapter_bytes', 'invalid_process', 'invalid_process_bytes', 'helper_unavailable'];

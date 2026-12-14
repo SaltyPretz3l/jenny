@@ -122,6 +122,63 @@ def test_git_show_path_supports_nested_cwd_and_rejects_unsafe_or_binary_paths(
         git_show_tool({"cwd": "repo", "ref": "HEAD:root.txt", "path": "root.txt"}, _guard(tmp_path))
 
 
+def _repo_with_long_file(tmp_path: Path, line_count: int) -> None:
+    repo = tmp_path / "repo"
+    _init_real_repo(repo)
+    lines = "".join(f"line {index:04d} {'x' * 60}\n" for index in range(line_count))
+    (repo / "long.py").write_text(lines, encoding="utf-8", newline="")
+    _commit_all(repo, "long file")
+
+
+def test_git_show_path_pages_a_long_file_in_whole_lines(tmp_path: Path) -> None:
+    # 2026-12-10 session: the router cut the middle out of a 21 KB file and the
+    # model had no range to ask for, so it dumped the file through the shell.
+    _repo_with_long_file(tmp_path, 300)
+
+    first = git_show_tool({"cwd": "repo", "path": "long.py"}, _guard(tmp_path))
+
+    assert len(first) < git_ops_module.BLOB_WINDOW_CHARS + 300
+    assert first.startswith("path: long.py at HEAD\nreturned: lines 1-")
+    shown = int(first.split("returned: lines 1-", 1)[1].split(" ", 1)[0])
+    assert f"line {shown - 1:04d}" in first and f"line {shown:04d}" not in first
+    assert first.endswith(f"and offset={shown}]")
+
+    rest = git_show_tool({"cwd": "repo", "path": "long.py", "offset": shown}, _guard(tmp_path))
+
+    assert f"returned: lines {shown + 1}-300 of 300" in rest
+    assert rest.rstrip().endswith(f"line 0299 {'x' * 60}")
+    assert "more lines follow" not in rest
+
+
+def test_git_show_path_offset_and_limit_select_a_window(tmp_path: Path) -> None:
+    _repo_with_long_file(tmp_path, 50)
+    guard = _guard(tmp_path)
+
+    window = git_show_tool({"cwd": "repo", "path": "long.py", "offset": 10, "limit": 3}, guard)
+    past_end = git_show_tool({"cwd": "repo", "path": "long.py", "offset": 99}, guard)
+
+    assert window.splitlines()[:3] == [
+        "path: long.py at HEAD", "returned: lines 11-13 of 50 (offset is 0-based)", "",
+    ]
+    assert window.splitlines()[3] == f"line 0010 {'x' * 60}"
+    assert window.endswith("and offset=13]")
+    assert past_end == "path: long.py at HEAD\noffset 99 is past the end (50 lines)\n"
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [{"offset": 5}, {"path": "long.py", "offset": -1}, {"path": "long.py", "limit": 0},
+     {"path": "long.py", "limit": "many"}, {"path": "long.py", "offset": True}],
+)
+def test_git_show_rejects_a_window_without_path_or_out_of_range(
+    tmp_path: Path, arguments: dict[str, object],
+) -> None:
+    _repo_with_long_file(tmp_path, 5)
+
+    with pytest.raises(ToolExecutionFailure):
+        git_show_tool({"cwd": "repo", **arguments}, _guard(tmp_path))
+
+
 def test_git_diff_builds_staged_command(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     repo = tmp_path / "repo"
     _init_minimal_repo(repo)
@@ -170,7 +227,7 @@ def test_git_log_disables_signature_display(
         "log",
         "--no-show-signature",
         "--max-count=3",
-        "--oneline",
+        "--format=%h %cs %s",
     ]
 
 

@@ -9,6 +9,7 @@ const { createFixture } = require('./helpers/team-store-fixture');
 const {
   PROJECT_AUDIT_FILE, PROJECT_AUDIT_KIND_RULES, PROJECT_AUDIT_ENTRY_KINDS, PROJECT_AUDIT_LIMITS, ProjectAudit,
 } = require('../../server/team/project-audit');
+require('./helpers/no-disk-flush').stubForFile();
 
 const P1 = 'project_p1';
 const P2 = 'project_p2';
@@ -93,8 +94,8 @@ const dead = () => { throw Object.assign(new Error('disk gone'), { code: 'EIO' }
 // ------------------------------------------------------------- kinds and keys
 
 test('the kind list is closed and every kind has a key rule', () => {
-  assert.deepEqual([...PROJECT_AUDIT_ENTRY_KINDS].sort(), [...KINDS, ...BOARD_KINDS, 'review_policy_changed', 'approval_target_changed', 'file_reverted', 'file_edited_inline', 'conversation_resolved', 'conversation_reopened'].sort());
-  assert.deepEqual(Object.keys(PROJECT_AUDIT_KIND_RULES).sort(), [...KINDS, ...BOARD_KINDS, 'review_policy_changed', 'approval_target_changed', 'file_reverted', 'file_edited_inline', 'conversation_resolved', 'conversation_reopened'].sort());
+  assert.deepEqual([...PROJECT_AUDIT_ENTRY_KINDS].sort(), [...KINDS, ...BOARD_KINDS, 'review_policy_changed', 'approval_target_changed', 'file_reverted', 'file_edited_inline', 'conversation_resolved', 'conversation_reopened', 'execution_mode_changed', 'env_prepare_started', 'env_prepare_finished'].sort());
+  assert.deepEqual(Object.keys(PROJECT_AUDIT_KIND_RULES).sort(), [...KINDS, ...BOARD_KINDS, 'review_policy_changed', 'approval_target_changed', 'file_reverted', 'file_edited_inline', 'conversation_resolved', 'conversation_reopened', 'execution_mode_changed', 'env_prepare_started', 'env_prepare_finished'].sort());
   assert.equal(PROJECT_AUDIT_FILE, 'team-project-audit.json');
   assert.equal(PROJECT_AUDIT_LIMITS.MAX_ENTRIES, 10_000);
   assert.equal(PROJECT_AUDIT_LIMITS.MAX_BYTES, 4 * 1024 * 1024);
@@ -112,7 +113,7 @@ test('each kind accepts its valid entry, durable with exactly the documented key
   }
   const disk = JSON.parse(fs.readFileSync(auditFile(fx), 'utf8'));
   assert.deepEqual(Object.keys(disk), ['schema_version', 'floor_seq', 'next_seq', 'entries', 'project_floors']);
-  assert.equal(disk.schema_version, 4);
+  assert.equal(disk.schema_version, 5);
   const saved = openAudit(fx).read({ projectId: P1 }).entries;
   assert.equal(saved.length, KINDS.length);
   for (const entry of saved) {
@@ -417,7 +418,7 @@ test('corrupt, unknown-key, unknown-kind and newer-schema files leave the file b
     corrupt: Buffer.from([0x00, 0xff, 0x80]),
     truncated: '{"schema_version":1,"floor_seq":1,',
     array: '[]',
-    newer_schema: JSON.stringify({ schema_version: 5, floor_seq: 1, next_seq: 1, entries: [], project_floors: {} }),
+    newer_schema: JSON.stringify({ schema_version: 6, floor_seq: 1, next_seq: 1, entries: [], project_floors: {} }),
     older_schema: JSON.stringify({ schema_version: 0, floor_seq: 1, next_seq: 1, entries: [] }),
     unknown_document_key: doc([], { extra: true }),
     unknown_entry_key: doc([{ ...storedEntry(1), path: 'src/login.js' }]),
@@ -458,7 +459,7 @@ test('a file over the read cap is refused and left alone', (t) => {
 
 test('a file from a newer schema is refused and the rejected line says so', (t) => {
   const fx = createFixture(t);
-  fs.writeFileSync(auditFile(fx), JSON.stringify({ schema_version: 5, floor_seq: 1, next_seq: 1, entries: [] }));
+  fs.writeFileSync(auditFile(fx), JSON.stringify({ schema_version: 6, floor_seq: 1, next_seq: 1, entries: [] }));
   assert.equal(openAudit(fx).floorSeq(), null);
   assert.ok(fx.logs.some((log) => log.event === 'team_project_audit.rejected' && log.fields.cause === 'newer_schema'));
 });

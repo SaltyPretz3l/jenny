@@ -12,6 +12,7 @@ const test = require('node:test');
 const { streamIdentity } = require('../../server/team/authorize');
 const { chatFrames, connectMember: connect, createTeamHttpFixture, pause, waitUntil } = require('./helpers/team-http-fixture');
 const { createTeamChatCommandsFixture } = require('./helpers/team-chat-commands-fixture');
+require('./helpers/no-disk-flush').stubForFile();
 
 const DM_BUCKET = `teamchat:chan_dm_${'b'.repeat(64)}`;
 

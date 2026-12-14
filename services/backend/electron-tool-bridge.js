@@ -9,6 +9,7 @@ const { getTrustedExecutionBinding } = require('./session-execution-authority');
 const { withQuestionWithdrawal } = require('./runtime-decision-control');
 const { emitToolProgress } = require('./chat-stream-tool-progress');
 const { MID_TOOL_CONSENT_TOOLS } = require('../tools/mid-tool-consent');
+const { MANIFEST_TOOLS } = require('../tools/tool-manifest-index');
 const {
   resolveTurnImagePrompt, claimPinnedRender, releasePinnedRender,
 } = require('./image-prompt-pin');
@@ -18,35 +19,9 @@ const MAX_BRIDGE_METADATA_ITEMS = 100;
 const MAX_BRIDGE_METADATA_STRING_LENGTH = 20_000;
 const SENSITIVE_METADATA_VALUE_PATTERN = /\b(?:bearer\s+[a-z0-9._~+/=-]{12,}|sk-[a-z0-9_-]{12,}|gh[pousr]_[a-z0-9_]{20,})\b/i;
 
-const ELECTRON_BRIDGE_TOOL_NAMES = new Set([
-  'jenny_status',
-  'session_spawn',
-  'session_wait',
-  'session_result',
-  'worktree_list',
-  'worktree_create',
-  'worktree_select',
-  'worktree_delete',
-  'automation_list',
-  'workspace_present',
-  'list_build_targets', 'lsp',
-  'preview_test',
-  'verify',
-  'image_generate',
-  'home',
-  'task_board',
-  'project_notes', 'conversations_recent', 'conversation_open', 'conversations_search',
-  'exit_plan_mode',
-  'ask_user',
-  'suggest_next_step',
-  'propose_git_action',
-  'propose_command',
-  'propose_session',
-  'complete_session_handoff',
-  'session_message', 'sessions_list', 'session_status', 'session_transcript', 'session_stop', 'session_prioritize', 'jenny_help',
-  'settings_get', 'settings_change', 'chat_organize', 'chat_configure', 'project_create', 'projects_list', 'app_view', 'schedule_list', 'schedule_change', 'away_digest',
-  'session_export', 'terminal_read', 'terminal_run', 'browser', 'run_view_look', 'run_view_restart', 'computer',
-]);
+const ELECTRON_BRIDGE_TOOL_NAMES = new Set(
+  MANIFEST_TOOLS.filter((entry) => entry.owner === 'electron').map((entry) => entry.name),
+);
 
 function normalizeBridgeArguments(value) {
   return value && typeof value === 'object' && !Array.isArray(value) ? { ...value } : {};
@@ -212,6 +187,7 @@ function sanitizeBridgeMetadataValue(value, depth = 0) {
 // The stored-metadata prototype keys plus payloads the bridge never forwards.
 const FORBIDDEN_BRIDGE_METADATA_KEYS = new Set([
   ...FORBIDDEN_STORAGE_KEYS, 'preview_image', 'previewImage', 'data_base64', 'trusted_attachments',
+  'worktree_root_transition', 'worktreeRootTransition',
 ]);
 
 function isForbiddenMetadataKey(key) {
@@ -551,6 +527,11 @@ async function executeElectronToolRequest(
   const carriesPreviewImage = toolName === 'image_generate' || toolName === 'run_view_look' || toolName === 'computer'
     || (toolName === 'browser' && (input.action === 'screenshot' || input.action === 'wait'))
     || (toolName === 'preview_test' && input.screenshot === true);
+  const carriesWorktreeTransition = (toolName === 'worktree_select' || toolName === 'worktree_delete')
+    && result.isError === false
+    && result.worktreeRootTransition?.call_id === callId
+    && result.worktreeRootTransition?.execution_context
+    && typeof result.worktreeRootTransition.execution_context === 'object';
 
   return {
     tool_name: toolName,
@@ -570,6 +551,12 @@ async function executeElectronToolRequest(
           width: result.previewImage.width, height: result.previewImage.height,
         },
       } : {}),
+    ...(carriesWorktreeTransition ? {
+      worktree_root_transition: {
+        call_id: callId,
+        execution_context: result.worktreeRootTransition.execution_context,
+      },
+    } : {}),
   };
 }
 

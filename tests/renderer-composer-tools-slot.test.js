@@ -528,3 +528,46 @@ test('every render tells the browser panel whether this chat has the Browser row
   tools.render();
   assert.equal(synced.at(-1).enabled, false, 'a blocked row is off');
 });
+
+test('blocked knowledge row explains missing folders and deep-links to Knowledge folders in Settings > Tools', async (t) => {
+  const opened = [];
+  const { dom, controller, slot, tools } = setup(t);
+  controller.setAvailableTools([
+    { name: 'knowledge_search', surfaceFamily: 'knowledge', available: false, reason: 'config disabled', lockdownAvailable: true },
+  ]);
+  tools.render();
+  bindPanel(dom, slot, tools, (section, opts) => opened.push({ section, opts }));
+  const knowledgeRow = row(slot, 'knowledge');
+  assert.equal(knowledgeRow.dataset.blocked, 'true');
+  assert.match(knowledgeRow.textContent, /No knowledge folders/);
+  const fixLink = knowledgeRow.querySelector('[data-tool-fix="knowledge"]');
+  assert.ok(fixLink, 'renders the Add folder deep link');
+  assert.equal(fixLink.textContent.trim(), 'Add folder');
+  fixLink.click();
+  assert.deepEqual(opened, [{ section: 'tools', opts: { source: 'composer_chat_panel', focusId: 'knowledgeFoldersGroup' } }]);
+});
+
+test('refresh sends active session/project scope to tools.list and re-fetches when switching projects', async (t) => {
+  const calls = [];
+  const { dom, state, slot, tools } = setup(t);
+  state.sessions = [
+    { id: 'a', project_id: 'project_alpha', tool_category_overrides: {}, tool_connection_overrides: {} },
+    { id: 'b', project_id: 'project_beta', tool_category_overrides: {}, tool_connection_overrides: {} },
+  ];
+  dom.window.jennyShell.tools.list = async (payload) => {
+    calls.push(payload);
+    const enabled = payload?.projectId === 'project_beta';
+    return [
+      { name: 'knowledge_search', surfaceFamily: 'knowledge', available: enabled, reason: enabled ? '' : 'config disabled', lockdownAvailable: true },
+    ];
+  };
+  await tools.refresh();
+  assert.deepEqual(calls[0], { sessionId: 'a', projectId: 'project_alpha' });
+  assert.equal(row(slot, 'knowledge').dataset.blocked, 'true');
+
+  state.currentSessionId = 'b';
+  tools.render();
+  await flush();
+  assert.deepEqual(calls[1], { sessionId: 'b', projectId: 'project_beta' });
+  assert.equal(row(slot, 'knowledge').dataset.blocked, 'false');
+});

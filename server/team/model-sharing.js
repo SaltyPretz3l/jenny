@@ -41,6 +41,7 @@ const { createModelRelay } = require('./model-relay');
 const { LIVE } = require('./model-relay-core');
 const { createModelRoutes } = require('./model-routes');
 const { safeLogger } = require('./safe-logger');
+const { startSweeps } = require('./sweep-timer');
 // The #team channel's id, as services/host/team-chat-host.js creates it.
 const TEAM_CHANNEL = 'chan_team';
 
@@ -110,9 +111,8 @@ function createTeamModelSharing({
 
   function start(n) {
     relay = createRelay({ clock, randomBytes, limits: { ...limits, flowingPerHost: n }, logger, onEvents: sink });
-    sweepTimer = timers.setInterval(() => { try { relay?.sweep(); } catch { say('WARN', 'team_model.sweep_failed'); } },
-      sweepPeriodMs(limits));
-    sweepTimer?.unref?.();
+    sweepTimer = startSweeps({ tasks: [['team_model.sweep_failed', () => relay?.sweep()]], intervalMs: sweepPeriodMs(limits),
+      timers, immediate: false, warn: (event) => say('WARN', event) });
     say('INFO', 'team_model.sharing_on', { flowing: n });
   }
 

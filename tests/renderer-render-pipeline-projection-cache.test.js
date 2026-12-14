@@ -207,7 +207,7 @@ test('getRowModelMeta also enforces the LRU cap', () => {
 const {
   resolveRetainedSessionIds,
 } = require('../renderer/chat/renderer-render-pipeline-projection-cache');
-const { normalizePaneLayout } = require('../renderer/shell/renderer-pane-model');
+const { normalizePaneLayout } = require('../shared/renderer-pane-model');
 
 function fillProjectionCache(pipeline, count, prefix) {
   for (let index = 0; index < count; index += 1) {

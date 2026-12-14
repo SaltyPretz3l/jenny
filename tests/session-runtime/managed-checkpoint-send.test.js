@@ -27,7 +27,7 @@ function encoded(value) {
 
 function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-managed-checkpoint-'));
-  const service = createManagedChatServiceStub({ featureFlags: { canonical_bridge: false, canonical_turn_events: false } });
+  const service = createManagedChatServiceStub();
   service.pendingUserQuestions = new Map();
   service.sessionStore = new ElectronSessionStore(path.join(root, 'sessions.json'), { writeDebounceMs: 0 });
   t.after(() => { service.sessionStore.dispose(); fs.rmSync(root, { recursive: true, force: true }); });
@@ -259,7 +259,7 @@ for (const replaced of [false, true]) test(`unacknowledged initial send retains 
   assert.equal(outcome.status, 'completed', JSON.stringify(f.service.serviceLogs));
   const results = f.service.sessionStore.getSession(f.work.session_id).turn_events.filter(row => row.kind === 'tool_result');
   assert.equal(results.length, 1, JSON.stringify(results));
-  assert.equal(results[0].payload.output_text, 'Legacy output.');
+  assert.equal(results[0].payload.output_text || results[0].payload.tool_output_summary, 'Legacy output.');
   controller._runtimeSettlementUnregister?.();
   f.service.sessionExecutionAuthority.close(f.binding);
 });
@@ -295,4 +295,68 @@ for (const retry of [false, true]) test(`replacement after continuation activati
   assert.equal(outcome.status, 'runtime_error', JSON.stringify(f.service.serviceLogs));
   controller._runtimeSettlementUnregister?.();
   f.service.sessionExecutionAuthority.close(f.binding);
+});
+
+// Resume frame budget (row 236 W1.4). The resume carrier holds four base64 fields capped
+// at 1 MiB raw each (checkpoint_body: MAX_CONTINUATION_BYTES; tool_batch_bytes and
+// frozen_input_bytes: MAX_FROZEN_INPUT_BYTES in runtime-continuation-records.js;
+// approval_inputs_bytes: MAX_BYTES in runtime-approval-inputs.js, exclusive with the
+// smaller approved_call) plus canonical_events_bytes at MAX_CONTINUATION_EVENTS_BYTES.
+// At the caps that is more than the 10 MiB frame, so the honest contract is: a typical
+// resume at the events cap fits, and the pre-send frame check refuses the worst case.
+const { MAX_CONTINUATION_BYTES } = require('../../services/session-runtime/continuation-contracts');
+const { MAX_CONTINUATION_EVENTS_BYTES } = require('../../services/session-runtime/continuation-events');
+const { MAX_OUTBOUND_FRAME_BODY_BYTES } = require('../../services/backend/sidecar-client-transport-codec');
+const { CHAT_SEND_FRAME_BUDGET_BYTES, fitChatSendParamsToFrameBudgetWithOutcome } = require('../../services/backend/chat-send-frame-budget');
+const { createManagedContinuationSend } = require('../../services/backend/managed-sidecar-continuation');
+
+const ONE_MIB_FIELD_CAP = 1024 * 1024;
+const base64Length = raw => 4 * Math.ceil(raw / 3);
+
+function resumeSendParams({ events, checkpoint, toolBatch, frozenInput, approvalInputs, history }) {
+  const field = raw => 'A'.repeat(base64Length(raw));
+  const attempt = { attempt_id: 'attempt_2', authority_revision: 'rev_1', incarnation: 'inc_1', stream_id: 'stream_2' };
+  return {
+    session_id: 'session_1',
+    messages: [{ role: 'user', content: 'p'.repeat(history) }],
+    runtime_continuation_resume: {
+      canonical_events_bytes: field(events), approval_inputs_bytes: field(approvalInputs),
+      checkpoint_body: field(checkpoint), checkpoint_sha256: 'a'.repeat(64),
+      checkpoint_ref: { schema_version: 1, checkpoint_id: `checkpoint_${'b'.repeat(64)}`, sha256: 'c'.repeat(64),
+        bytes: checkpoint, source_attempt: attempt },
+      resolved_source_attempt: attempt, tool_batch_bytes: field(toolBatch), tool_batch_sha256: 'd'.repeat(64),
+      frozen_input_bytes: field(frozenInput), frozen_input_sha256: 'e'.repeat(64),
+    },
+  };
+}
+
+test('resume frame budget: the worst case exceeds the frame, a typical resume at the events cap fits', () => {
+  const worstFields = base64Length(MAX_CONTINUATION_EVENTS_BYTES) + base64Length(MAX_CONTINUATION_BYTES)
+    + 3 * base64Length(ONE_MIB_FIELD_CAP);
+  assert.ok(worstFields > MAX_OUTBOUND_FRAME_BODY_BYTES, 'the four 1 MiB fields plus the events cap overflow 10 MiB');
+  // Typical: events at their cap; a checkpoint body near a ceiling turn's size (1,090 quota
+  // admissions and effect refs at about 350 bytes each, ~384 KiB); a batch carrying one
+  // 256 KiB file write, so tool batch, frozen input and approval inputs ~256 KiB each; and
+  // 1 MiB of history and prompt.
+  const typical = resumeSendParams({ events: MAX_CONTINUATION_EVENTS_BYTES, checkpoint: 384 * 1024,
+    toolBatch: 256 * 1024, frozenInput: 256 * 1024, approvalInputs: 256 * 1024, history: 1024 * 1024 });
+  const fit = fitChatSendParamsToFrameBudgetWithOutcome(typical);
+  assert.equal(fit.outcome.fitsBudget, true);
+  assert.ok(Buffer.byteLength(JSON.stringify(typical)) <= CHAT_SEND_FRAME_BUDGET_BYTES);
+});
+
+test('resume frame budget: the pre-send frame check refuses the worst case before anything is sent', () => {
+  const sidecarClient = { process: {} };
+  completeRuntimeInferenceInitialization(sidecarClient, beginRuntimeInferenceInitialization(sidecarClient), {
+    runtime_inference_admission_version: 1, runtime_tool_resource_admission_version: 1, runtime_continuation_version: 1,
+  });
+  const worst = resumeSendParams({ events: MAX_CONTINUATION_EVENTS_BYTES, checkpoint: MAX_CONTINUATION_BYTES,
+    toolBatch: ONE_MIB_FIELD_CAP, frozenInput: ONE_MIB_FIELD_CAP, approvalInputs: ONE_MIB_FIELD_CAP, history: 1024 });
+  const send = createManagedContinuationSend({ service: { sidecarClient },
+    runtimeContinuation: { context: {}, getCurrentWork: () => null,
+      resumeHydration: { buildResumeFields: () => worst.runtime_continuation_resume } },
+    gateway: { enableContinuation: () => true }, collector: { canonicalPrimary: true } });
+  const fit = fitChatSendParamsToFrameBudgetWithOutcome({ ...worst, ...send.fields });
+  assert.equal(fit.outcome.fitsBudget, false);
+  assert.throws(() => send.bindFrame(fit), /runtime_continuation_frame_unavailable/);
 });

@@ -1,5 +1,6 @@
 'use strict';
 
+const { jpegStill } = require('../helpers/jpeg-still');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -268,4 +269,75 @@ test('an image and an audio clip reach chat.send as image then audio entries wit
   const summary = service.serviceLogs.find((entry) => entry.event === 'chat.performance_turn_summary');
   assert.equal(summary.details.audio_attachment_count, 1);
   assert.equal(summary.details.image_attachment_count, 1);
+});
+
+// Row 143 S3: a video goes to the sidecar as its stills, listed by main from the stored group.
+const JPEG_STILL = jpegStill();
+function saveVideo(store, name) {
+  return store.saveVideoDerivatives({
+    stills: Array.from({ length: 8 }, (_, index) => Buffer.concat([JPEG_STILL, Buffer.from(`${name}-${index}`)])),
+    wav: wavBytes(name), displayName: `${name}.mp4`, durationMs: 8000, width: 64, height: 36,
+  });
+}
+
+test('preflight admits an image, a clip and a video in one authority call', () => {
+  const { store, image, audio } = mediaStore();
+  const { service, authority, admissions } = preflightService(store);
+  const picture = image('trio'); const clip = audio('trio'); const video = saveVideo(store, 'trio');
+  authority.registerImportedAssets(authority.captureImportScope(), [picture, clip, video]);
+  const prepared = prepareManagedSession(service, preflightArgs([picture, clip, video]));
+  assert.deepEqual(admissions, [['image', 'audio', 'video']]);
+  assert.deepEqual(prepared.videoAttachments.map((entry) => entry.id), [video.id]);
+  assert.equal(prepared.videoAttachments[0].stillPaths.length, 8);
+});
+
+test('preflight refuses a video with the flag off, two videos, or a group that is not one', () => {
+  const { store } = mediaStore();
+  const { service, authority, admissions, created } = preflightService(store);
+  const first = saveVideo(store, 'one'); const second = saveVideo(store, 'two');
+  authority.registerImportedAssets(authority.captureImportScope(), [first, second]);
+  const before = created.length;
+  // Flag off, the entry is refused, never persisted unchecked (deleting it later acts on its group).
+  assert.throws(() => prepareManagedSession({ ...service, featureFlags: { media_attachments: false } }, preflightArgs([first])),
+    /Video attachments are turned off/);
+  assert.deepEqual(admissions, []);
+  assert.throws(() => prepareManagedSession(service, preflightArgs([first, second])), /One video per message/);
+  const sound = store.resolveVideoGroup(first.assetPath).soundPath;
+  assert.throws(() => prepareManagedSession(service, preflightArgs([{ ...first, assetPath: sound }])),
+    /Video attachments must come from the app-managed local asset store/);
+  assert.equal(created.length, before, 'a refused send creates no session');
+});
+
+test('a video reaches chat.send as its eight stills in order, without its soundtrack', async () => {
+  const service = createManagedChatServiceStub();
+  const { store } = mediaStore();
+  service.attachmentAssetStore = store;
+  service.featureFlags = { ...service.featureFlags, media_attachments: true };
+  const sessionId = 'session_video_wire';
+  service.sessionStore.createSessionWithId(sessionId, {
+    project_id: 'project_general', created_at: '2026-12-12T00:00:00.000Z', session_incarnation: 'inc_video_wire',
+  });
+  const video = saveVideo(store, 'wire');
+  const authority = ensureSessionAttachmentAuthority(service);
+  authority.registerImportedAssets(authority.captureImportScope(sessionId), [video]);
+  service._resolveModel = async () => 'gpt-5.2';
+  let chatSendParams = null;
+  service.sidecarClient = {
+    async chatSend(params, options = {}) {
+      chatSendParams = params;
+      options.onNotification({ method: 'chat.done', params: {} });
+      return { status: 'completed' };
+    },
+  };
+  const stream = await startManagedSidecarChatStream(service, buildManagedChatRequest({
+    sessionId, prompt: 'What happens?', runtimePreferredModel: 'gpt-5.2', attachments: [{ ...video, stillPaths: ['C:/forged.jpg'] }],
+  }));
+  await service.activeStreams.get(stream.streamId)._pendingPromise;
+  const group = store.resolveVideoGroup(video.assetPath);
+  assert.deepEqual(chatSendParams.attachments, [{
+    id: video.id, kind: 'video', displayName: 'wire.mp4', durationMs: 8000, sourceKind: 'file',
+    stills: group.stills.map((assetPath) => ({ assetPath, mimeType: 'image/jpeg' })),
+  }]);
+  const summary = service.serviceLogs.find((entry) => entry.event === 'chat.performance_turn_summary');
+  assert.equal(summary.details.video_attachment_count, 1);
 });

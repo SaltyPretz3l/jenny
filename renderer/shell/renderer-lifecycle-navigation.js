@@ -73,6 +73,7 @@
         fwd.renderSettings();
       }
 
+      globalThis.stylesheetLoaderUtils?.holdViewUntilStyled?.(viewId); // a lazy view shows once its sheets load (row 236 W1.1)
       if (typeof document !== 'undefined' && document.documentElement?.dataset) {
         document.documentElement.dataset.activeView = String(viewId || '').trim() || 'chat';
       }
@@ -152,10 +153,9 @@
       // without forcing a setActiveView() (which would fire premature backend
       // refreshes at cold boot). Fresh profiles read nothing here and keep the
       // 'chat' default until first-run setup completion persists 'home'.
-      const restoredActiveView = readPersistedActiveView();
-      if (restoredActiveView) {
-        state.ui.activeView = restoredActiveView;
-      }
+      state.ui.activeView = readPersistedActiveView() || state.ui.activeView;
+      const bootStyles = globalThis.stylesheetLoaderUtils?.whenBootStyled?.(state.ui.appearance?.paletteId, state.ui.activeView);
+      if (bootStyles) await bootStyles; // the curtain stays until the palette and the restored view are styled
       if (typeof document !== 'undefined' && document.documentElement?.dataset) {
         document.documentElement.dataset.activeView = String(state.ui?.activeView || '').trim() || 'chat';
       }
@@ -182,9 +182,14 @@
           window.jennyShell.auth.getState(),
           window.jennyShell.system.getStats(),
         ]);
+        const runtimeReadyOf = (status) => {
+          const mod = globalThis.jennyModelLoadFailure
+            || (typeof require === 'function' ? require('../shared/model-load-failure') : null);
+          return mod?.isBackendRuntimeReady ? mod.isBackendRuntimeReady(status) : status?.phase === 'ready';
+        };
         const currentBackendPhase = String(state.backend?.phase || '').trim().toLowerCase();
         const nextBackendPhase = String(backendStatus?.phase || '').trim().toLowerCase();
-        const currentBackendSettled = currentBackendPhase === 'ready' || currentBackendPhase === 'failed';
+        const currentBackendSettled = runtimeReadyOf(state.backend) || currentBackendPhase === 'failed';
         const nextBackendTransient = !nextBackendPhase
           || nextBackendPhase === 'starting'
           || nextBackendPhase === 'retrying';
@@ -193,7 +198,7 @@
         }
         state.auth = authState;
         state.systemStats = systemStats;
-        if (backendStatus && backendStatus.phase === 'ready') {
+        if (backendStatus && (runtimeReadyOf(backendStatus) || backendStatus.phase === 'ready')) {
           appendClientLog('INFO', 'renderer.backend_ready', {
             elapsedMs: getRendererElapsedMs(),
             startupStage: backendStatus.startupStage || '',
@@ -226,7 +231,13 @@
       // (model_unavailable keeps the chat surface usable: send retries the
       // model load); the ready transition reloads both (backendReadyLoadHandled).
       if (state.auth.authenticated) {
-        const backendUsable = state.backend.phase === 'ready' || state.backend.phase === 'model_unavailable';
+        const runtimeHelper = globalThis.jennyModelLoadFailure
+          || (typeof require === 'function' ? require('../shared/model-load-failure') : null);
+        const backendUsable = Boolean(
+          runtimeHelper?.isBackendRuntimeReady?.(state.backend)
+          || state.backend.phase === 'ready'
+          || state.backend.phase === 'model_unavailable'
+        );
         const storedActiveSessionId = await storedWorkspaceActiveSessionIdPromise;
         const operations = backendUsable ? ['sessions', 'snapshots'] : ['sessions'];
         const results = await Promise.allSettled(backendUsable

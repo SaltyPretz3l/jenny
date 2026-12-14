@@ -9,7 +9,8 @@ def test_cache_aware_prompt_includes_requested_tool_availability() -> None:
         RuntimeToolStatus(
             name="worktree_list",
             display_name="Worktree List",
-            available=True,
+            available=False,
+            reason="config disabled",
             tool_family="git",
         )
     ]
@@ -59,5 +60,27 @@ def test_cache_aware_prompt_includes_delegation_after_tool_loop_guidance() -> No
     guidance_index = section_names.index("tool_loop_guidance")
     assert section_names[guidance_index + 1] == "subagent_selection_guidance"
     delegation_section = structured.sections[guidance_index + 1]
-    assert delegation_section.cacheable is False
+    assert delegation_section.cacheable is True
     assert "## Read-only Delegation" in delegation_section.content
+
+
+def test_read_batching_guidance_appears_only_when_multiple_read_tools_available() -> None:
+    builder = ContextBuilder(None)
+    single = [
+        RuntimeToolStatus(
+            name="read_file", display_name="Read File", available=True, tool_family="filesystem"
+        )
+    ]
+    multiple = [
+        *single,
+        RuntimeToolStatus(
+            name="grep_search", display_name="Grep Search", available=True, tool_family="filesystem"
+        ),
+    ]
+
+    assert "Batch independent read-only tool calls" not in builder.build_system_prompt(
+        "Base", tool_statuses=single
+    )
+    assert "Batch independent read-only tool calls" in builder.build_system_prompt(
+        "Base", tool_statuses=multiple
+    )

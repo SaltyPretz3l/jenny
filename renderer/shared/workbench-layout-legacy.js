@@ -7,7 +7,7 @@
  */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('./workbench-layout-model'));
+    module.exports = factory(require('../../shared/workbench-layout-model'));
     return;
   }
   root.jennyWorkbenchLayoutLegacy = factory(root.jennyWorkbenchLayoutModel);

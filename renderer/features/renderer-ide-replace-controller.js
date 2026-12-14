@@ -41,73 +41,19 @@
 
   const textUtils = resolveModule('rendererIdeReplaceTextUtils', './renderer-ide-replace-text-utils');
   const journalUtils = resolveModule('rendererIdeReplaceJournal', './renderer-ide-replace-journal');
-  const searchFilters = resolveModule('rendererIdeSearchFilters', './renderer-ide-search-filters');
+  const searchFilters = resolveModule('rendererIdeSearchFilters', '../../shared/renderer-ide-search-filters');
+  const evaluatorsUtils = resolveModule('rendererIdeReplaceRegexEvaluators', './renderer-ide-replace-regex-evaluators');
+  const { regexErrorText } = evaluatorsUtils;
+  const regexFindUtils = resolveModule('rendererIdeReplaceRegexFind', './renderer-ide-replace-regex-find');
+  const filePipelineUtils = resolveModule('rendererIdeReplaceFilePipeline', './renderer-ide-replace-file-pipeline');
   // Whole word folds into a regex query (the replacement text stays literal for a literal find).
   const effectiveFind = (opts) => (typeof searchFilters.resolveEffectiveFind === 'function'
     ? searchFilters.resolveEffectiveFind(opts)
     : { query: String(opts.query ?? ''), replaceText: String(opts.replaceText ?? ''), useRegex: opts.useRegex === true });
-  let regexClientModulePromise = null;
-
-  async function loadRegexClientModule() {
-    const resolved = resolveModule(
-      'rendererIdeRegexWorkerClient',
-      './renderer-ide-regex-worker-client'
-    );
-    if (typeof resolved.createRegexWorkerEvaluator === 'function') return resolved;
-    if (!regexClientModulePromise) {
-      regexClientModulePromise = import('./renderer-ide-regex-worker-client.js').then(() => (
-        globalRef.rendererIdeRegexWorkerClient || {}
-      ));
-    }
-    return regexClientModulePromise;
-  }
-
-  // Cap regex find work so a runaway pattern over a large tree cannot stall the
-  // renderer: at most this many match rows, and at most this many bytes read.
-  const MAX_REGEX_RESULTS = 500;
-  const MAX_REGEX_BYTES = 8 * 1024 * 1024;
-  const MAX_REGEX_FILES = 2_000;
-  const MAX_REGEX_DURATION_MS = 2_000;
-  const REGEX_FIND_DEADLINE_MS = 750;
-  const REGEX_REPLACE_DEADLINE_MS = 1_500;
-
-  // Extensions we never attempt to scan/replace — treated as binary and
-  // skipped (returns null content). Keeps the regex find off image/font/binary
-  // blobs that would never contain meaningful text matches.
-  const BINARY_EXTENSIONS = new Set([
-    'png', 'jpg', 'jpeg', 'gif', 'webp', 'ico', 'pdf', 'zip', 'gz', 'exe',
-    'dll', 'wasm', 'woff', 'woff2', 'ttf', 'otf', 'mp4', 'mp3', 'wav',
-  ]);
 
   function unique(arr) {
     return [...new Set(arr)];
   }
-
-  const byteLengthOf = (text) => (typeof textUtils.byteLengthUtf8 === 'function' ? textUtils.byteLengthUtf8(text) : String(text || '').length); // JCA-010: MAX_REGEX_BYTES is declared in encoded bytes; canonical counter in text-utils
-
-  function regexError(message, code) {
-    const error = new Error(message);
-    error.code = code;
-    return error;
-  }
-
-  const cancelledError = () => regexError(jt('ide.regexWorker.cancelled', 'Regex evaluation was cancelled.'), 'REGEX_CANCELLED');
-
-  function regexErrorText(reason) {
-    return reason === 'regex_timeout'
-      ? jt('ide.replace.regexTimedOut', 'Regular expression timed out.')
-      : jt('ide.replace.regexEvaluationUnavailable', 'Regex evaluation is unavailable.');
-  }
-
-  function extensionOf(path) {
-    const name = String(path || '');
-    const dot = name.lastIndexOf('.');
-    if (dot === -1 || dot === name.length - 1) {
-      return '';
-    }
-    return name.slice(dot + 1).toLowerCase();
-  }
-
   function createIdeReplaceController(deps) {
     const getIde = typeof deps?.getIde === 'function' ? deps.getIde : () => ({});
     const getWorkspaceFsApi = typeof deps?.getWorkspaceFsApi === 'function'
@@ -127,34 +73,7 @@
       showToast: callbacks.showShellErrorToast,
     }) || { open: noop, markApplied: noop, close: noop, checkRecovery: noop };
     const now = typeof deps?.now === 'function' ? deps.now : () => Date.now();
-    const loadRegexClient = typeof deps?.loadRegexClientModule === 'function'
-      ? deps.loadRegexClientModule
-      : loadRegexClientModule;
-    let regexFindEvaluator = deps?.regexFindEvaluator || null;
-    let regexReplaceEvaluator = deps?.regexReplaceEvaluator || null;
 
-    async function getRegexEvaluator(kind) {
-      if (disposed) throw cancelledError();
-      const current = kind === 'find' ? regexFindEvaluator : regexReplaceEvaluator;
-      if (current && typeof current.evaluate === 'function') return current;
-      const clientModule = await loadRegexClient();
-      if (disposed) throw cancelledError();
-      const loadedWhileWaiting = kind === 'find' ? regexFindEvaluator : regexReplaceEvaluator;
-      if (loadedWhileWaiting && typeof loadedWhileWaiting.evaluate === 'function') {
-        return loadedWhileWaiting;
-      }
-      if (typeof clientModule.createRegexWorkerEvaluator !== 'function') {
-        throw regexError('Regex worker is unavailable.', 'REGEX_UNAVAILABLE');
-      }
-      const created = clientModule.createRegexWorkerEvaluator();
-      if (kind === 'find') regexFindEvaluator = created;
-      else regexReplaceEvaluator = created;
-      return created;
-    }
-
-    // Monotonic find sequence: stale awaits compare seq !== findSeq and bail so
-    // a slow listing/read from an old query never clobbers newer results.
-    let findSeq = 0;
     // Module-local mirror of s.replacing so isReplacing() is a cheap field read
     // and re-entrant apply calls can be rejected without touching the slice.
     let replacingFlag = false;
@@ -162,12 +81,31 @@
     // root reset invalidates only work already in flight; the controller remains
     // usable for the newly committed root.
     let applyEpoch = 1;
-    let findAbortController = null;
     let applyAbortController = null;
     // Set once the owning search panel is torn down: makes any in-flight
     // replace/undo loop stop writing further files at its next iteration.
     let disposed = false;
-    let noBridgeToastShown = false;
+    const evaluators = evaluatorsUtils.createIdeReplaceRegexEvaluators({
+      loadRegexClientModule: deps?.loadRegexClientModule,
+      regexFindEvaluator: deps?.regexFindEvaluator,
+      regexReplaceEvaluator: deps?.regexReplaceEvaluator,
+      isDisposed: () => disposed,
+    });
+    const { getRegexEvaluator } = evaluators;
+    const regexFind = regexFindUtils.createIdeReplaceRegexFind({
+      getReplaceState, getWorkspaceFsApi, getFileOperations, editorHost, appendClientLog, renderSearchPanel, now,
+      getRegexEvaluator, cancelFindEvaluator: () => evaluators.cancelFind(),
+    });
+    const { runRegexFind, bumpFindSeq, cancelFindEvaluation } = regexFind;
+    const filePipeline = filePipelineUtils.createIdeReplaceFilePipeline({
+      getIde, getWorkspaceFsApi, getFileOperations, editorHost, callbacks, renderTabs, appendClientLog,
+      getRegexEvaluator,
+      getApplySignal: () => applyAbortController?.signal,
+      isCancelled: (epoch) => disposed || epoch !== applyEpoch,
+    });
+    const {
+      readFileForReplace, writeReplacedFile, refreshOpenDocument, transformFile, replaceWholeFile, resetNoBridgeToast,
+    } = filePipeline;
 
     /* ------------------------------------------------------------------ */
     /* State helpers                                                         */
@@ -193,16 +131,10 @@
       return replacingFlag;
     }
 
-    function cancelFindEvaluation() {
-      findAbortController?.abort();
-      findAbortController = null;
-      regexFindEvaluator?.cancel?.();
-    }
-
     function cancelApplyEvaluation() {
       applyAbortController?.abort();
       applyAbortController = null;
-      regexReplaceEvaluator?.cancel?.();
+      evaluators.cancelApply();
     }
 
     // Bumps the find sequence so any in-flight runRegexFind is invalidated
@@ -210,7 +142,7 @@
     // on EVERY new search (literal or regex) so a mode switch mid-find can't let
     // an old regex scan clobber newer results — runRegexFind guards on findSeq.
     function invalidateFind() {
-      findSeq += 1;
+      bumpFindSeq();
       cancelFindEvaluation();
     }
 
@@ -219,12 +151,11 @@
     // in-flight regex find, so a torn-down panel can never write another file.
     function dispose() {
       disposed = true;
-      findSeq += 1;
+      bumpFindSeq();
       applyEpoch += 1;
       cancelFindEvaluation();
       cancelApplyEvaluation();
-      regexFindEvaluator?.dispose?.();
-      regexReplaceEvaluator?.dispose?.();
+      evaluators.dispose();
       replacingFlag = false;
     }
 
@@ -248,184 +179,11 @@
     }
 
     /* ------------------------------------------------------------------ */
-    /* Regex find                                                           */
-    /* ------------------------------------------------------------------ */
-
-    // Read a file's text for the find scan: prefer the live (possibly unsaved)
-    // editor buffer when the file is open, else read from disk. Binary
-    // extensions and read failures return null (caller skips them).
-    async function getFileContentForScan(path, api) {
-      if (BINARY_EXTENSIONS.has(extensionOf(path))) {
-        return null;
-      }
-      if (editorHost?.hasDocument?.(path) && editorHost.getDocumentKind?.(path) === 'file') {
-        return editorHost.getValue?.(path);
-      }
-      try {
-        const operations = getFileOperations();
-        return operations
-          ? (await operations.readForMutation(path))?.content ?? null
-          : (await api.readFile({ path }))?.content ?? null;
-      } catch (_error) {
-        return null;
-      }
-    }
-
-    async function runRegexFind({ query, caseSensitive, scope, wholeWord, include, exclude } = {}) {
-      const s = getReplaceState();
-      const q = String(query || '');
-      if (q === '') {
-        s.results = []; s.error = ''; s.fileCount = 0; s.limitHit = false; s.ranQuery = ''; s.busy = false;
-        renderSearchPanel();
-        return { results: [], fileCount: 0, limitHit: false };
-      }
-
-      try {
-        textUtils.buildFindRegex(q, { caseSensitive, multiline: true, global: true });
-      } catch (_error) {
-        s.results = [];
-        s.busy = false;
-        s.error = jt('ide.replace.invalidRegularExpression', 'Invalid regular expression');
-        renderSearchPanel();
-        return { results: [], fileCount: 0, limitHit: false };
-      }
-
-      const api = getWorkspaceFsApi();
-      if (!api?.listAllFiles || (!getFileOperations() && !api?.readFile)) {
-        s.error = jt('ide.replace.searchUnavailable', 'Workspace search is unavailable in this shell mode.');
-        renderSearchPanel();
-        return { results: [], fileCount: 0, limitHit: false };
-      }
-
-      cancelFindEvaluation();
-      const seq = ++findSeq;
-      const abortController = new AbortController();
-      findAbortController = abortController;
-      s.busy = true;
-      s.error = '';
-      renderSearchPanel();
-
-      try {
-        const listing = await api.listAllFiles();
-        if (seq !== findSeq) return { results: [], fileCount: 0, limitHit: false };
-        const allFiles = listing?.files || [];
-        // Find-in-Folder scope: keep only paths under the scoped dir. listAllFiles
-        // returns forward-slash, root-relative paths. Strip any trailing slash first
-        // so a scope like 'src/' matches the backend's literal filter (searchWorkspaceFiles
-        // strips identically); the exact-or-prefix compare then needs no other
-        // normalization. Empty scope = whole workspace.
-        const scopeDir = String(scope || '').replace(/\/+$/, '');
-        const scoped = scopeDir ? allFiles.filter((f) => f === scopeDir || f.startsWith(`${scopeDir}/`)) : allFiles;
-        // Include/exclude globs test the root-relative path (same rules as the main-side literal search).
-        const pathFilter = searchFilters.createSearchPathFilter?.({
-          include: searchFilters.sanitizeGlobList(include), exclude: searchFilters.sanitizeGlobList(exclude),
-        });
-        const files = pathFilter?.active ? scoped.filter((f) => pathFilter.acceptsFile(f)) : scoped;
-        // s.ranQuery stays the user's text (the panel compares it to the query); only the worker sees the wrapped source.
-        const findQuery = wholeWord === true && searchFilters.wholeWordSource ? searchFilters.wholeWordSource(q) : q;
-        const results = [];
-        const matched = new Set();
-        let bytes = 0;
-        let limitHit = listing?.truncated === true;
-        let filesEvaluated = 0;
-        let partialReason = '';
-        const startedAt = now();
-
-        for (const file of files) {
-          if (results.length >= MAX_REGEX_RESULTS || bytes >= MAX_REGEX_BYTES
-            || filesEvaluated >= MAX_REGEX_FILES) {
-            limitHit = true;
-            partialReason = 'regex_budget';
-            break;
-          }
-          if (now() - startedAt >= MAX_REGEX_DURATION_MS) {
-            limitHit = true;
-            partialReason = 'regex_budget';
-            break;
-          }
-          const content = await getFileContentForScan(file, api);
-          if (seq !== findSeq) return { results: [], fileCount: 0, limitHit: false };
-          if (content === null) continue;
-          // Refuse a file whose UTF-8 size would exceed the remaining budget before sending it to the regex worker.
-          const contentBytes = byteLengthOf(content);
-          if (bytes + contentBytes > MAX_REGEX_BYTES) { limitHit = true; partialReason = 'regex_budget'; break; }
-          bytes += contentBytes;
-          let evaluated;
-          try {
-            const evaluator = await getRegexEvaluator('find');
-            evaluated = await evaluator.evaluate({
-              op: 'find',
-              path: file,
-              text: content,
-              query: findQuery,
-              caseSensitive: caseSensitive === true,
-              maxResults: MAX_REGEX_RESULTS - results.length,
-            }, {
-              signal: abortController.signal,
-              deadlineMs: REGEX_FIND_DEADLINE_MS,
-            });
-          } catch (error) {
-            if (seq !== findSeq || error?.code === 'REGEX_CANCELLED') {
-              return { results: [], fileCount: 0, limitHit: false };
-            }
-            partialReason = error?.code === 'REGEX_TIMEOUT'
-              ? 'regex_timeout'
-              : 'regex_unavailable';
-            s.error = partialReason === 'regex_timeout'
-              ? jt('ide.replace.regexTimedOutPartial', 'Regular expression timed out; partial results shown.')
-              : jt('ide.replace.regexEvaluationUnavailable', 'Regex evaluation is unavailable.');
-            limitHit = true;
-            appendClientLog('WARN', 'ide.replace_regex_evaluation_failed', {
-              reason: String(error?.code || 'REGEX_EVALUATION_FAILED').slice(0, 64),
-            });
-            break;
-          }
-          filesEvaluated += 1;
-          const fileResults = Array.isArray(evaluated?.results) ? evaluated.results : [];
-          results.push(...fileResults.slice(0, MAX_REGEX_RESULTS - results.length));
-          if (evaluated?.matched === true || fileResults.length > 0) matched.add(file);
-          if (evaluated?.limitHit === true || results.length >= MAX_REGEX_RESULTS) {
-            limitHit = true;
-            partialReason = 'regex_budget';
-          }
-        }
-
-        if (seq !== findSeq) return { results: [], fileCount: 0, limitHit: false };
-        s.results = results;
-        s.fileCount = matched.size;
-        s.limitHit = limitHit || results.length >= MAX_REGEX_RESULTS;
-        s.ranQuery = q;
-        if (!partialReason) s.error = '';
-        return {
-          results: s.results,
-          fileCount: s.fileCount,
-          limitHit: s.limitHit,
-          partial: partialReason !== '',
-          reason: partialReason || undefined,
-        };
-      } catch (err) {
-        if (seq !== findSeq) return { results: [], fileCount: 0, limitHit: false };
-        s.results = [];
-        s.error = jt('ide.replace.searchFailed', 'Search failed.');
-        appendClientLog('WARN', 'ide.replace_find_failed', {
-          message: String(err?.message || err || ''),
-        });
-        return { results: [], fileCount: 0, limitHit: false };
-      } finally {
-        if (findAbortController === abortController) findAbortController = null;
-        if (seq === findSeq) {
-          s.busy = false;
-          renderSearchPanel();
-        }
-      }
-    }
-
-    /* ------------------------------------------------------------------ */
     /* Preview "after" text                                                 */
     /* ------------------------------------------------------------------ */
 
     function resetForRoot() {
-      findSeq += 1;
+      bumpFindSeq();
       applyEpoch += 1;
       cancelFindEvaluation();
       cancelApplyEvaluation();
@@ -452,108 +210,6 @@
         replaceText: effective.replaceText,
         caseSensitive,
       });
-    }
-
-    /* ------------------------------------------------------------------ */
-    /* Read / write helpers                                                  */
-    /* ------------------------------------------------------------------ */
-
-    // Read the current raw bytes for a path plus its EOL style and mtime.
-    // Prefers the live editor buffer when the file is open (so replaces apply
-    // to unsaved edits); else reads from disk. May throw if the file vanished
-    // — callers catch.
-    async function readFileForReplace(path) {
-      const operations = getFileOperations();
-      if (editorHost?.hasDocument?.(path) && editorHost.getDocumentKind?.(path) === 'file') {
-        const raw = editorHost.getValue?.(path);
-        const snapshot = operations?.captureSave(path, {
-          content: raw,
-          savedVersionId: editorHost.getAltVersionId?.(path),
-        });
-        if (operations && !snapshot) throw new Error('The open document is no longer current.');
-        return {
-          raw,
-          eol: textUtils.detectEol(raw),
-          mtime: editorHost.getMtime?.(path),
-          open: true,
-          snapshot,
-        };
-      }
-      const api = getWorkspaceFsApi();
-      const p = operations ? await operations.readForMutation(path) : await api.readFile({ path });
-      const raw = p?.content;
-      return {
-        // Sniff EOL from content, NOT the payload's eol field — the test
-        // harness stub always reports 'lf' even for CRLF buffers.
-        raw,
-        eol: textUtils.detectEol(raw),
-        mtime: p?.mtimeMs,
-        open: false,
-        snapshot: operations ? p : null,
-      };
-    }
-
-    // Write new bytes back to disk with optimistic mtime concurrency. Maps the
-    // shell's "changed on disk" / *0020 conflict signal to conflict:true so
-    // callers can report skipped-on-conflict without clobbering.
-    async function writeReplacedFile(path, newRaw, fileState) {
-      const operations = getFileOperations();
-      if (!operations) {
-        if (!noBridgeToastShown) {
-          noBridgeToastShown = true;
-          callbacks.showShellErrorToast?.(jt('ide.replace.saveUnavailable', 'Workspace file access is unavailable; the file was not saved.'), { title: jt('ide.replace.saveFailedTitle', 'Save Failed'), dedupeKey: 'ide:replace:no-bridge' });
-        }
-        appendClientLog('WARN', 'ide.replace_write_failed', { path, reason: 'no_bridge' });
-        return { ok: false, conflict: false };
-      }
-      try {
-        if (fileState.open) {
-          const snapshot = operations.captureSave(path, {
-            content: newRaw,
-            savedVersionId: editorHost.getAltVersionId?.(path),
-          });
-          if (!snapshot
-            || snapshot.documentId !== fileState.snapshot?.documentId
-            || snapshot.editVersion !== fileState.snapshot?.editVersion) {
-            return { ok: false, conflict: true };
-          }
-          const result = await operations.write(snapshot);
-          // The write landed, so it is applied (journal + undo) even when the
-          // tab closed meanwhile; `current: false` only skips the doc refresh.
-          const accepted = operations.acceptWrite(snapshot, result);
-          return { ok: true, current: accepted.current, mtimeMs: result.mtimeMs, result, snapshot, exactEdit: accepted.exactEdit };
-        }
-        const result = await operations.writeMutation(fileState.snapshot, newRaw);
-        return { ok: true, mtimeMs: result.mtimeMs, result, snapshot: fileState.snapshot, exactEdit: true };
-      } catch (err) {
-        const msg = String(err?.message || '');
-        const code = String(err?.code || '');
-        const conflict = msg.includes('changed on disk') || code.endsWith('0020');
-        appendClientLog('WARN', 'ide.replace_write_failed', { path, conflict, message: msg });
-        return { ok: false, conflict, error: err };
-      }
-    }
-
-    // After a successful write to an OPEN file, refresh the live editor buffer
-    // so the in-memory document matches what was just written (mtime + eol).
-    // A write whose document is no longer current (tab closed) is not refreshed.
-    async function refreshOpenDocument(path, newRaw, write, eol) {
-      if (write.current === false || !editorHost?.openDocument) return write.current !== false;
-      const operations = getFileOperations();
-      const markStale = () => {
-        resolveModule('rendererIdeState', './renderer-ide-state').setTabStale?.(getIde(), path, true);
-        renderTabs();
-        return false;
-      };
-      if (operations && !write.exactEdit) return markStale();
-      const applied = await editorHost.openDocument({
-        path, content: newRaw, mtimeMs: write.mtimeMs, eol,
-        shouldApply: operations ? () => operations.canApplyWrite(write.snapshot) : null,
-        onApplied: operations ? () => operations.noteDirty(path, false) : null,
-      });
-      if (operations && !applied) return markStale();
-      renderTabs();
-      return true;
     }
 
     /* ------------------------------------------------------------------ */
@@ -599,7 +255,7 @@
       const epoch = applyEpoch;
       cancelApplyEvaluation();
       applyAbortController = new AbortController();
-      noBridgeToastShown = false;
+      resetNoBridgeToast();
       replacingFlag = true;
       const s = getReplaceState();
       s.replacing = true;
@@ -630,73 +286,6 @@
         return { result: { error: message } };
       }
       return { resolved };
-    }
-
-    // Regex work runs in the deadline-bounded worker, literal work inline.
-    // `position` ({ line, column, expectedPreview }) replaces one occurrence.
-    // Resolves { transformed } or { failure: 'cancelled' | 'regex_timeout' | 'regex_unavailable' }.
-    async function transformFile(f, resolved, position = null) {
-      const task = {
-        rawText: f.raw, query: resolved.query, replaceText: resolved.replaceText,
-        caseSensitive: resolved.caseSensitive, eol: f.eol, ...(position || {}),
-      };
-      if (!resolved.useRegex) {
-        const literal = { ...task, useRegex: false };
-        return { transformed: position ? textUtils.applyReplaceAtPosition(f.raw, literal) : textUtils.applyReplaceToText(f.raw, literal) };
-      }
-      try {
-        const evaluator = await getRegexEvaluator('replace');
-        return {
-          transformed: await evaluator.evaluate({ op: position ? 'replaceAt' : 'replaceAll', ...task }, {
-            signal: applyAbortController?.signal,
-            deadlineMs: REGEX_REPLACE_DEADLINE_MS,
-          }),
-        };
-      } catch (error) {
-        if (error?.code === 'REGEX_CANCELLED') return { failure: 'cancelled' };
-        return { failure: error?.code === 'REGEX_TIMEOUT' ? 'regex_timeout' : 'regex_unavailable' };
-      }
-    }
-
-    // Read -> transform -> write -> refresh ONE whole file. Returns a
-    // disposition the caller aggregates: 'replaced' (with record + count),
-    // 'none' (no occurrence / no-op), 'read_failed' (with the caught error to
-    // log), 'conflict', or 'write_failed'. This is the single per-file pipeline
-    // shared by replaceInFile and replaceAll so the two cannot drift.
-    async function replaceWholeFile(path, resolved, epoch) {
-      let f;
-      try {
-        f = await readFileForReplace(path);
-      } catch (error) {
-        return { outcome: 'read_failed', error };
-      }
-      if (disposed || epoch !== applyEpoch) return { outcome: 'cancelled' };
-      const { transformed, failure } = await transformFile(f, resolved);
-      if (failure) return { outcome: failure };
-      if (disposed || epoch !== applyEpoch) return { outcome: 'cancelled' };
-      const { newRaw, count } = transformed || { newRaw: f.raw, count: 0 };
-      if (count === 0 || newRaw === f.raw) {
-        return { outcome: 'none' };
-      }
-      const record = {
-        path,
-        beforeContent: f.raw,
-        afterContent: newRaw,
-      };
-      const w = await writeReplacedFile(path, newRaw, f);
-      if (!w.ok) {
-        return { outcome: w.conflict ? 'conflict' : 'write_failed' };
-      }
-      if (disposed || epoch !== applyEpoch) return { outcome: 'cancelled', committed: true, count, record };
-      if (f.open) {
-        await refreshOpenDocument(path, newRaw, w, f.eol);
-        if (disposed || epoch !== applyEpoch) return { outcome: 'cancelled', committed: true, count, record };
-      }
-      return {
-        outcome: 'replaced',
-        count,
-        record,
-      };
     }
 
     // `opts.expectedPreview` (the result row's preview) pins the occurrence:

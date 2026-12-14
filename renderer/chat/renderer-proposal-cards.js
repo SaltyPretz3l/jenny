@@ -41,7 +41,7 @@
     const codeModule = inv.codeBlock || requireOptional('../inventory/codeblock');
     return {
       escapeHtml: typeof d.escapeHtml === 'function' ? d.escapeHtml
-        : ((globalThis.stringUtils || requireOptional('../shared/string-utils') || {}).escapeHtml),
+        : ((globalThis.stringUtils || requireOptional('../../shared/string-utils') || {}).escapeHtml),
       actionButton: d.actionButton || globalThis.inventoryActionButton || inv.actionButton || requireOptional('../inventory/action-button'),
       checkbox: d.checkbox || (typeof checkboxModule === 'function' ? checkboxModule : checkboxModule && checkboxModule.checkbox),
       codeblock: d.codeblock || (codeModule && codeModule.codeblock),

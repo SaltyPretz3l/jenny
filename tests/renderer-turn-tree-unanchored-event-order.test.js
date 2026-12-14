@@ -3,8 +3,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { normalizeChatMessages } = require('../renderer/chat/chat-message-utils');
-const { projectTurnTree } = require('../renderer/chat/renderer-turn-tree-projector');
-const { projectTurnRows } = require('../renderer/chat/renderer-turn-row-projector');
+const { projectTurnTree } = require('../shared/renderer-turn-tree-projector');
+const { projectTurnRows } = require('../renderer/chat/renderer-stream-rehydrate');
 const { projectPersistedEventsWithReducer } = require('../renderer/chat/renderer-stream-rehydrate');
 
 // A chat with an earlier exchange, then a tool turn. `extra` events name no
@@ -117,7 +117,7 @@ test('a later event of the same message still follows an event that has no messa
 // them. Rows sort by sort_key (message first), so the paused leg stays first,
 // and the call the resumed leg ran is no longer waiting for approval.
 function projectResumedTurn() {
-  const { projectTurn } = require('../renderer/chat/renderer-turn-row-projector');
+  const { projectTurn } = require('../renderer/chat/renderer-stream-rehydrate');
   const messages = normalizeChatMessages([
     { id: 'user_x', role: 'user', content: 'write it', parent_stream_id: 'stream_a', turn_id: 'turn_x' },
     { id: 'assistant_stream_a_seg0', role: 'assistant', content: 'First I check.', parent_stream_id: 'stream_a', turn_id: 'turn_x' },

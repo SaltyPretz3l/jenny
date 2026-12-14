@@ -32,15 +32,16 @@ KNOWN_DYNAMIC_ENTRYPOINT_IMPORTS: Dict[str, Set[str]] = {
     "sidecar.ai.tools.builtins.python_runtime.sandbox": {
         "sidecar.ai.tools.builtins.python_runtime._exec_wrapper"
     },
+    # Launched as a script in the managed runtime, never imported (row 238).
+    "sidecar.ai.tools.builtins.dataset.launch": {"sidecar.ai.tools.builtins.dataset.worker"},
     # provider_registry.__getattr__ resolves each concrete engine on first
     # attribute access so importing the registry does not load every provider.
     "sidecar.ai.engines.provider_registry": {
-        "sidecar.ai.engines.chatgpt_provider_descriptor",
+        "sidecar.ai.engines.chatgpt_subscription",
         "sidecar.ai.engines.codex_cli",
         "sidecar.ai.engines.ollama",
         "sidecar.ai.engines.openai_compatible",
         "sidecar.ai.engines.replay",
-        "sidecar.ai.engines.responses_descriptor",
         "sidecar.ai.engines.vllm_engine",
     },
     # registry._lazy_tool_handler resolves each builtin tool handler on first

@@ -94,7 +94,13 @@
     const getPaneTranscriptView = asFn(callbacks.getPaneTranscriptView, () => 'thinking');
     // Split view W3-1: selection chrome renders only in the pane that owns the mode.
     const isPaneSelecting = asFn(callbacks.isPaneSelecting, () => state?.ui?.selectionModePaneId === 0);
-    const noteStreamRender = (kind, reason) => streamClientMetrics?.noteRenderForSession(getPaneSessionId(), kind, reason);
+    // Row 239 F4: a render that wrote the timeline (patch or full) reports its wall time.
+    let wroteTimeline = false;
+    const noteStreamRender = (kind, reason) => {
+      if (kind === 'patch' || kind === 'full') wroteTimeline = true;
+      return streamClientMetrics?.noteRenderForSession(getPaneSessionId(), kind, reason);
+    };
+    const nowMs = () => (typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : Date.now());
 
     // The source-structure and ambient-UI render signatures live in
     // renderer-render-pipeline-render-signatures.js (split at the line cap).
@@ -701,7 +707,17 @@
       });
     }
 
-    return { renderMessages };
+    function renderMessagesTimed(options) {
+      wroteTimeline = false;
+      const startedAt = nowMs();
+      try {
+        return renderMessages(options);
+      } finally {
+        if (wroteTimeline) streamClientMetrics?.noteRenderDuration?.(getPaneSessionId(), nowMs() - startedAt);
+      }
+    }
+
+    return { renderMessages: renderMessagesTimed };
   }
 
   return {

@@ -434,3 +434,65 @@ test('T2: Send again while the team is offline or reconnecting, or the picked mo
   assert.match(box(gone), /Cannot send again yet\. gone-model is offline\. Pick another model or use the team default\./);
   assert.equal(gone.sent('conversationSend').length, 0);
 });
+
+test('C1: drawn diagram node survives later log and live writes without re-hydrating', async (t) => {
+  const m = mount(t, { open: { ok: true, snapshot: snapshot({
+    messages: [ask('u1', 'Draw it', 'turn_1'), said('a1', '```mermaid\ngraph TD\n  A --> B\n```', 'turn_1')],
+  }) } });
+  const hydrateCalls = [];
+  const origRender = m.window.markdownUtils.renderInlineMermaidBlocks;
+  m.window.markdownUtils.renderInlineMermaidBlocks = (el, opts) => {
+    hydrateCalls.push({ el, opts });
+    for (const blk of el.querySelectorAll('.markdown-mermaid-block[data-mermaid-source]:not([data-mermaid-rendered])')) {
+      blk.setAttribute('data-mermaid-rendered', 'true');
+      blk.querySelector('.markdown-mermaid-preview').innerHTML = '<svg data-fake="1"></svg>';
+    }
+  };
+  t.after(() => { m.window.markdownUtils.renderInlineMermaidBlocks = origRender; });
+
+  await flush();
+  const firstDiagram = m.q('[data-conv-region="log"] .markdown-mermaid-block');
+  assert.ok(firstDiagram, 'diagram rendered in log');
+  assert.equal(firstDiagram.getAttribute('data-mermaid-rendered'), 'true');
+  const firstSvg = firstDiagram.querySelector('svg[data-fake="1"]');
+  assert.ok(firstSvg);
+  const callsAfterFirst = hydrateCalls.length;
+  assert.ok(callsAfterFirst >= 1);
+
+  // Settling a second turn must preserve the first row's exact drawn node and not re-hydrate it
+  snap(m, { messages: [
+    ask('u1', 'Draw it', 'turn_1'),
+    said('a1', '```mermaid\ngraph TD\n  A --> B\n```', 'turn_1'),
+    ask('u2', 'Next question', 'turn_2'),
+    said('a2', 'Plain reply', 'turn_2'),
+  ] });
+  await flush();
+  assert.equal(m.q('[data-conv-region="log"] .markdown-mermaid-block'), firstDiagram, 'same diagram node object kept');
+  assert.equal(m.q('[data-conv-region="log"] svg[data-fake="1"]'), firstSvg, 'same SVG node object kept');
+  assert.equal(hydrateCalls.length, callsAfterFirst, 'hydrator not called again when new row has no diagrams');
+
+  // A live write that updates the running turn's timer/tool state keeps a hydrated live diagram intact
+  snap(m, {
+    messages: [
+      ask('u1', 'Draw it', 'turn_1'),
+      said('a1', '```mermaid\ngraph TD\n  A --> B\n```', 'turn_1'),
+      ask('u3', 'Draw another', 'turn_3'),
+      said('a3', '```mermaid\ngraph LR\n  X --> Y\n```', 'turn_3'),
+    ],
+    active_turn: running('turn_3', 'u3'),
+  });
+  await flush();
+  const liveDiagram = m.q('[data-conv-region="live"] .markdown-mermaid-block');
+  assert.ok(liveDiagram, 'diagram hydrated in live region');
+  const liveSvg = liveDiagram.querySelector('svg[data-fake="1"]');
+  const callsBeforeLivePatch = hydrateCalls.length;
+  // Tool progress + tick update live region's after-line without changing the diagram body
+  stream(m, 'started');
+  stream(m, 'tool_start', { call_id: 'c_live', tool_name: 'read_file' });
+  m.advance(1000);
+  m.frame();
+  assert.equal(m.q('[data-conv-region="live"] .markdown-mermaid-block'), liveDiagram, 'live diagram node preserved across live patch');
+  assert.equal(m.q('[data-conv-region="live"] svg[data-fake="1"]'), liveSvg, 'live SVG preserved across live patch');
+  assert.equal(m.q('[data-conv-region="log"] .markdown-mermaid-block'), firstDiagram, 'settled log diagram still preserved');
+  assert.equal(hydrateCalls.length, callsBeforeLivePatch, 'hydrator not re-run for unchanged live diagram');
+});

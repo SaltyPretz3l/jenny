@@ -6,14 +6,17 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const nodePath = require('node:path');
 
-const { buildSyncedChangeReview, hostRunPath } = require('../services/execution/sandbox-change-review');
+const { buildSyncedChangeReview, hostRunPath, isSensitivePath } = require('../services/execution/sandbox-change-review');
 const { normalizePersistedToolResultMetadata } = require('../services/backend/tool-result-diff-metadata');
 const { normalizeRestorePoint } = require('../services/backend/scripted-change-review-metadata');
 const { buildJennyChangeLedgerFromTurnViewModels } = require('../renderer/chat/renderer-jenny-change-ledger');
 
 const SANDBOX_POINT = { kind: 'git_checkpoint', ref: 'refs/jenny/sandbox/session_1/4', created_at: '2026-11-03T10:00:00.000Z' };
 const WORKSPACE_ID = 'root_0123456789abcdef01234567';
+const SENSITIVE_CASES = JSON.parse(fs.readFileSync(nodePath.join(__dirname, 'fixtures', 'sensitive-path-cases.json'), 'utf8'));
 
 const buf = (text) => Buffer.from(text, 'utf8');
 function modified(path, before, after) {
@@ -123,6 +126,20 @@ test('a sensitive path is summary-only and its contents never appear', () => {
   assert.doesNotMatch(text, /very-secret|API_KEY|PRIVATE/);
   assert.equal(result.scripted_change_review.state, 'partial');
   assert.equal(result.scripted_change_review.summary_only_count, 2);
+});
+
+// Row 214 S1: the shared list (services/tools/sensitive-paths.json), broad tier on the basename plus
+// sensitive folder names. The fixture is shared with test_scripted_change_capture.py.
+for (const entry of SENSITIVE_CASES.review_paths) {
+  test(`isSensitivePath ${JSON.stringify(entry.path)} is ${entry.sensitive}`, () => {
+    assert.equal(isSensitivePath(entry.path), entry.sensitive);
+  });
+}
+
+test('a .pgpass and a file under .ssh/ are summary-only', () => {
+  const result = build({ applied: [modified('.pgpass', 'db:old', 'db:hunter2'), added('.ssh/known_hosts', 'host-key-text')] });
+  assert.deepEqual(result.diffs.map((diff) => diff.truncation_reason), ['sensitive_path', 'sensitive_path']);
+  assert.doesNotMatch(JSON.stringify(sanitized(result)), /hunter2|host-key-text/);
 });
 
 test('host-run files are flagged: package.json scripts, task files and scripts at any depth', () => {

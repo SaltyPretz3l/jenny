@@ -18,7 +18,7 @@ const {
   migrateStoredAppearancePreferences,
   normalizeAppearancePreferences,
   saveAppearancePreferences,
-} = require('../renderer/shared/appearance-utils');
+} = require('../shared/appearance-utils');
 
 function memoryStorage(entries) {
   const values = new Map(entries);

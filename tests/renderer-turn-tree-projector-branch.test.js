@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const { normalizeChatMessages } = require('../renderer/chat/chat-message-utils');
-const { projectTurnTree } = require('../renderer/chat/renderer-turn-tree-projector');
+const { projectTurnTree } = require('../shared/renderer-turn-tree-projector');
 
 // Open WebUI 0.13.4 review (2026-12-07): a looping saved history froze their tab. Duplicate
 // message ids can give a two-step parent loop; branch resolution must stop, not spin.

@@ -1,0 +1,4 @@
+/* Boot core, part 6: its place in the cascade is renderer/shared/stylesheet-manifest.js. */
+@import url("./markdown.css");
+@import url("./composer-workspace-nudge.css");
+@import url("./chat-send-outbox.css");

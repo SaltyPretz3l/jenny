@@ -27,7 +27,10 @@ pause, plan freeze) and the real resume validation against it.
 
 from __future__ import annotations
 
+import logging
+import sys
 from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -124,6 +127,9 @@ def _pause_on_gated_read(
     *first_batch: tuple[str, str, dict[str, Any]],
     history: list[dict[str, Any]] | None = None,
     turn_start_compaction: bool = False,
+    workspace_root: Path | None = None,
+    extra_tools: tuple[str, ...] = (),
+    config_overrides: dict[str, Any] | None = None,
 ) -> tuple[Any, Any, _StubMCPClient]:
     """Run a turn: ``first_batch`` executes, then an ask-gated read pauses."""
     plans = [
@@ -135,6 +141,8 @@ def _pause_on_gated_read(
         model="mock-v1",
         feature_flags={FEATURE_TOOL_SEARCH: True},
         tool_search_mode="tst",
+        **({"tools_workspace_root": str(workspace_root)} if workspace_root else {}),
+        **(config_overrides or {}),
     )
     engine: _StubEngine = _StubEngine(plans=plans)
     if turn_start_compaction:
@@ -153,8 +161,11 @@ def _pause_on_gated_read(
                 FEATURE_CONTEXT_COMPACTION: True,
             },
         )
+    descriptors = _descriptors()
+    for name in extra_tools:
+        descriptors[name] = _descriptor(name, name, server_name="tools")
     client = _StubMCPClient(
-        _descriptors(),
+        descriptors,
         results={
             "list_dir": MCPToolResult(tool_name="list_dir", output="notes.md", success=True),
         },
@@ -289,6 +300,8 @@ def test_a_changed_base_prompt_still_refuses_after_a_mid_turn_discovery() -> Non
         _validate(router, plan)
 
     assert "system_prompt" in exc_info.value.diagnostic_components
+    # The warning names where the prompt moved (section names, never text).
+    assert exc_info.value.diagnostic_sections
 
 
 def test_a_tool_removed_during_the_pause_still_refuses() -> None:
@@ -332,3 +345,147 @@ def test_turn_states_replay_the_turns_own_discoveries_in_order() -> None:
     # Turn start, then after the first search; the final state is the live
     # one, which the caller already rendered.
     assert [_available(statuses) for statuses in states] == [set(), {"mcp__ops__board"}]
+
+
+# --- Session review 2026-12-14 (F1): a precondition the turn itself satisfies ---
+# Chat sess_1797256955683_e9ba2eec357c ran ``git init`` mid-turn; its next approval
+# died 26 ms after Allow with mismatch_components ["message_history", "system_prompt"].
+# The turn-start prompt listed the git tools under "will fail until fixed"; the
+# resume rebuild re-probed the now-git workspace and could not reproduce it.
+
+_GIT_BLOCKED_LINE = "requires a git repository; workspace_root is not one."
+
+
+def _workspace(tmp_path: Path) -> Path:
+    root = tmp_path / "Incremental Base2"
+    root.mkdir()
+    (root / "notes.md").write_text("notes", encoding="utf-8")
+    return root
+
+
+def test_a_repo_the_turn_itself_creates_does_not_preempt_its_approval(tmp_path: Path) -> None:
+    root = _workspace(tmp_path)
+    router, plan, _client = _pause_on_gated_read(
+        ("list_dir", "call_list", {"path": "."}),
+        workspace_root=root,
+        extra_tools=("git_status",),
+    )
+    assert _GIT_BLOCKED_LINE in str(plan.system_prompt)
+
+    (root / ".git").mkdir()  # what the turn's own ``git init`` leaves behind
+
+    # Pre-fix: InnerRetryableTurnError with ["message_history", "system_prompt"].
+    _validate(router, plan)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="python_execute is offered on win32 only")
+def test_a_runtime_the_turn_itself_builds_does_not_preempt_its_approval(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Same class: the first ``python_execute`` builds the runtime mid-turn."""
+    from sidecar.ai.tools import preconditions
+
+    runtime_ready = {"value": False}
+    monkeypatch.setitem(
+        preconditions.PRECONDITION_PROBES,
+        "python_runtime_ready",
+        lambda _context: runtime_ready["value"],
+    )
+    router, plan, _client = _pause_on_gated_read(
+        ("list_dir", "call_list", {"path": "."}),
+        workspace_root=_workspace(tmp_path),
+        extra_tools=("python_execute",),
+        config_overrides={"tools_python_runtime_enabled": True},
+    )
+    assert "managed runtime not built." in str(plan.system_prompt)
+
+    runtime_ready["value"] = True
+
+    _validate(router, plan)
+
+
+def test_the_next_turn_probes_preconditions_afresh(tmp_path: Path) -> None:
+    """The memo lives on one turn's request: a repo made last turn shows this turn."""
+    root = _workspace(tmp_path)
+    router, plan, _client = _pause_on_gated_read(
+        ("list_dir", "call_list", {"path": "."}),
+        workspace_root=root,
+        extra_tools=("git_status",),
+    )
+    assert _GIT_BLOCKED_LINE in str(plan.system_prompt)
+    (root / ".git").mkdir()
+    router._engine._plans.append(
+        _ToolPlan(result=GenerationResult(content="done", finish_reason="stop"))
+    )
+
+    decision = router.build_chat_decision(
+        request_id="req_next_turn",
+        messages=list(_USER_TURN),
+        latest_user_content=_USER_TURN[-1]["content"],
+        mode="assist",
+        approvals_pre_granted=False,
+    )
+
+    rendered = str(router._engine.calls[-1]["messages"][0]["content"])
+    assert decision.response_text == "done"
+    assert _GIT_BLOCKED_LINE not in rendered
+
+
+def test_an_external_change_still_refuses_with_the_probes_frozen(tmp_path: Path) -> None:
+    root = _workspace(tmp_path)
+    router, plan, _client = _pause_on_gated_read(
+        ("list_dir", "call_list", {"path": "."}),
+        workspace_root=root,
+        extra_tools=("git_status",),
+    )
+    (root / ".git").mkdir()
+    router._config = replace(router._config, system_prompt="You are a different assistant.")
+
+    with pytest.raises(InnerRetryableTurnError) as exc_info:
+        _validate(router, plan)
+
+    assert "system_prompt" in exc_info.value.diagnostic_components
+    assert exc_info.value.retryable is False
+
+
+def test_changed_prompt_sections_names_sections_never_text() -> None:
+    from sidecar.ai.context.prompt_cache import CacheSection, StructuredSystemPrompt
+    from sidecar.runtime.chat_resume_prompt_states import changed_prompt_sections
+
+    frozen = StructuredSystemPrompt(sections=(
+        CacheSection(name="base", content="You are Jenny."),
+        CacheSection(name="executable_tools", content="- git_status: blocked"),
+    ))
+    live = StructuredSystemPrompt(sections=(
+        CacheSection(name="base", content="You are Jenny."),
+        CacheSection(name="executable_tools", content="- git_status: ready"),
+    ))
+
+    assert changed_prompt_sections(frozen, live) == ("executable_tools",)
+    assert changed_prompt_sections("plain frozen", live) == ("unsectioned",)
+
+
+def test_environment_drift_log_says_it_was_not_retried(caplog: pytest.LogCaptureFixture) -> None:
+    from sidecar.runtime.chat_resume import _approval_resume_exhausted_factory
+
+    _router, plan, _client = _pause_on_gated_read(("list_dir", "call_list", {"path": "."}))
+    error = InnerRetryableTurnError(
+        reason="drift",
+        retry_prompt="",
+        terminal_subcode="approval_plan_drift",
+        diagnostic_components=("message_history", "system_prompt"),
+        diagnostic_sections=("executable_tools",),
+        retryable=False,
+    )
+
+    with caplog.at_level(logging.WARNING):
+        response = _approval_resume_exhausted_factory(plan)(error, 1)
+
+    record = next(
+        item for item in caplog.records
+        if getattr(item, "event", "") == "sidecar.runtime.chat_send.approval_plan_drift"
+    )
+    assert record.getMessage() == "Approval plan drifted; environment drift is not retried."
+    assert record.data["prompt_sections_changed"] == ["executable_tools"]
+    assert record.data["attempt_count"] == 1
+    assert response.result["status"] == "preempted"

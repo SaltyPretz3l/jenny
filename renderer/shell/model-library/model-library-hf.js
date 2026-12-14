@@ -25,7 +25,7 @@
     throw new Error('model-library-hf: missing required dependencies');
   }
   var escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
-    || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
+    || (typeof require === 'function' ? require('../../../shared/string-utils') : null)).escapeHtml;
 
   var NAME = /^[A-Za-z0-9._-]{1,96}$/; // one repo segment, as main's listing checks it
   var VERSION_ID = /^[A-Za-z0-9._-]{1,96}$/; // a quant label, as main's download checks it

@@ -97,7 +97,7 @@ test('renderMarkdown leaves rel untouched on links without target', () => {
 
 test('renderMarkdown keeps dropping javascript: and data:text/html hrefs (regression pin)', () => {
   /* The pin is on the parsed DOM, not on the output string. Since the raw-HTML
-   * policy (markdown-raw-html-policy.js) escapes a whole block that carries a
+   * policy (shared/safe-markdown.js) escapes a whole block that carries a
    * raw-text tag instead of handing it to DOMPurify, a hostile URL can survive
    * as inert *text* — which is safe, but no longer absent from the markup. What
    * must never survive is a navigable attribute. */

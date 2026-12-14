@@ -20,11 +20,17 @@ from functools import lru_cache
 from typing import Any
 
 from sidecar.ai.engines.base import EngineMessage
-from sidecar.ai.engines.local_server_props import ThinkingControl, cap_thinking_budget
+from sidecar.ai.engines.local_server_props import (
+    ThinkingControl,
+    cap_thinking_budget,
+    resolve_native_effort,
+    thinking_budget_ceiling,
+)
 from sidecar.ai.engines.model_name import (
     is_bonsai2_model,
     is_inkling_model,
     is_ornith15_model,
+    is_qwen4_model,
     uses_qwen38_chat_contract,
 )
 from sidecar.ai.engines.request_model_profile import bounded_context_length, named_model
@@ -112,8 +118,11 @@ _THINKING_LEVEL_ALIASES = {
     "max": "high",
 }
 _THINKING_LEVEL_BUDGET_TOKENS = {"low": 1_024, "medium": 4_096, "high": 8_192}
-# When /props did not answer: Ornith 1.5's template reads only enable_thinking.
+# When /props did not answer: known template controls for local families.
 _ORNITH15_THINKING_CONTROL = ThinkingControl(native_effort=False, toggle=True)
+_QWEN4_THINKING_CONTROL = ThinkingControl(
+    native_effort=True, toggle=True, effort_levels=("low", "high", "xhigh")
+)
 
 
 class OpenAICompatibleEngine(VLLMEngine):
@@ -220,6 +229,7 @@ class OpenAICompatibleEngine(VLLMEngine):
         return (
             VLLMEngine._detect_thinking(model_name)
             or uses_qwen38_chat_contract(model_name)
+            or is_qwen4_model(model_name)
             or is_ornith15_model(model_name)
             or is_inkling_model(model_name)
         )
@@ -329,9 +339,27 @@ class OpenAICompatibleEngine(VLLMEngine):
 
     def _thinking_control(self) -> ThinkingControl | None:
         control = self._served_thinking_control
-        if control is None and is_ornith15_model(self._contract_model_name()):
+        if control is not None:
+            return control
+        contract_name = self._contract_model_name()
+        if is_ornith15_model(contract_name):
             return _ORNITH15_THINKING_CONTROL
-        return control
+        if is_qwen4_model(contract_name):
+            return _QWEN4_THINKING_CONTROL
+        return None
+
+    def _native_off_effort(self, control: ThinkingControl | None) -> str | None:
+        if control is None or control.toggle or not control.native_effort:
+            return None
+        return control.effort_levels[0] if control.effort_levels else "low"
+
+    def _apply_served_thinking_ceiling(
+        self, payload: dict[str, Any], control: ThinkingControl, max_tokens: int
+    ) -> None:
+        if not (self._served_props_ok and control.offers_levels):
+            return
+        payload["thinking_budget_tokens"] = thinking_budget_ceiling(max_tokens)
+        cap_thinking_budget(payload, max_tokens, off_effort=self._native_off_effort(control))
 
     def _apply_thinking_control(
         self, payload: dict[str, Any], requested: str, max_tokens: int
@@ -340,10 +368,14 @@ class OpenAICompatibleEngine(VLLMEngine):
 
         None turns a toggle template's thinking off: the top-level effort alone
         left Ornith 1.5 (and the wind-down legs that send None) thinking at full
-        length. Automatic keeps the template default.
+        length. Automatic keeps the template default, capped under Jenny's char
+        guard on llama.cpp-style servers so long thinks close cleanly server-side.
         """
         control = self._thinking_control()
-        if control is None or requested == "default":
+        if control is None:
+            return
+        if requested == "default":
+            self._apply_served_thinking_ceiling(payload, control, max_tokens)
             return
         if requested == "none":
             if control.toggle:
@@ -351,15 +383,21 @@ class OpenAICompatibleEngine(VLLMEngine):
             elif control.native_effort:
                 # A native-only template takes no None: the wind-down and
                 # recovery legs that send it get the lowest level it has.
-                payload["reasoning_effort"] = "low"
-            return
-        level = _THINKING_LEVEL_ALIASES.get(requested)
-        if level is None:
+                payload["reasoning_effort"] = (
+                    control.effort_levels[0] if control.effort_levels else "low"
+                )
             return
         if control.native_effort:
+            level = resolve_native_effort(requested, control.effort_levels)
+            if level is None:
+                return
             payload["reasoning_effort"] = level
             if control.toggle:
                 payload["chat_template_kwargs"] = {"enable_thinking": True}
+            self._apply_served_thinking_ceiling(payload, control, max_tokens)
+            return
+        level = _THINKING_LEVEL_ALIASES.get(requested)
+        if level is None:
             return
         if control.toggle:
             payload["chat_template_kwargs"] = {"enable_thinking": True}
@@ -386,7 +424,11 @@ class OpenAICompatibleEngine(VLLMEngine):
         fitted = min(requested, max(room, _MIN_OUTPUT_ROOM_TOKENS), window)
         payload["max_tokens"] = fitted
         # The budget follows the fitted output, not the requested one.
-        off_effort = "none" if is_inkling_model(self._contract_model_name()) else None
+        off_effort = (
+            "none"
+            if is_inkling_model(self._contract_model_name())
+            else self._native_off_effort(self._thinking_control())
+        )
         cap_thinking_budget(payload, fitted, off_effort=off_effort)
         return fitted
 

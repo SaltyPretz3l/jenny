@@ -12,6 +12,7 @@
 const { createWorkspaceViewStore } = require('./backend/session-coordination-records');
 const { ChatWorkspaceService } = require('./chat-workspace-service');
 const { previewContext } = require('./backend/context-preview');
+const { isSessionBusy } = require('./projects/application-execution-composition');
 
 function resolveExecutionEnvironment(backendService) {
   if (backendService.hostMode === 'server') return 'hosted';
@@ -46,6 +47,9 @@ function createChatWorkspaceService({ backendService, emit = () => {}, log = () 
     getProject: (projectId) => backendService.projectService?.get?.(projectId) || null,
     // The registry is the worktree service's own persisted list of Jenny-created worktrees.
     getWorktreeEntries: () => backendService.worktreeService?._registryService?.listAll?.() || [],
+    getWorktreeService: () => backendService.worktreeService || null,
+    isSessionBusy: (sessionId) => isSessionBusy(backendService, sessionId),
+    captureProject: (projectId) => backendService.projectAuthority?.captureProject?.(projectId) || null,
     getExecutionEnvironment: () => resolveExecutionEnvironment(backendService),
     getWorkspaceTestSource: () => backendService.workspaceTestRunnerService || null,
     // Backgrounded run_command jobs, running and finished (the tracker owns them).

@@ -1,7 +1,7 @@
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
     module.exports = factory(
-      require('./renderer-turn-normalization-utils'),
+      require('../../shared/renderer-turn-normalization-utils'),
       require('./renderer-reasoning-entry-merge-utils'),
       require('./renderer-turn-reducer-stream-event-utils'),
       require('./renderer-turn-reducer-approval-gap'),
@@ -266,6 +266,7 @@
       // tail (via deriveDeterministicRowId). Default false => row_id stays
       // `row:${event_id}` and every downstream projection is byte-identical.
       deterministic_row_id: Boolean(options && options.deterministicRowId === true),
+      replaying: Boolean(options && options.replaying === true),
     };
   }
 
@@ -662,9 +663,8 @@
       turn.last_ignored_terminal_reason = eventId && turn.seen_event_ids.has(eventId) ? 'duplicate' : 'late';
       return state;
     }
-    if (eventId && turn.seen_event_ids.has(eventId)) {
-      return state;
-    }
+    // A repeat compaction on one segment shares its id (it matches the finalized notice) and refreshes the row.
+    if (eventId && turn.seen_event_ids.has(eventId) && normalizeId(event.payload?.subkind) !== 'context_compacted') return state;
     if (eventId) {
       turn.seen_event_ids.add(eventId);
     }
@@ -903,7 +903,7 @@
           // only actually holds if the attribution splits too.
           ensureRowEvent(callRow, event, { attributeSourceIds: false });
           const wasApproved = normalizeToolStatus(callRow.payload && callRow.payload.state) === 'approved';
-          updateToolRowState(callRow, event);
+          updateToolRowState(callRow, event, { replaying: state.replaying === true });
           const isApproved = normalizeToolStatus(callRow.payload && callRow.payload.state) === 'approved';
           if (wasApproved !== isApproved) {
             turn.approved_tool_row_count = Math.max(0, (turn.approved_tool_row_count || 0) + (isApproved ? 1 : -1));
@@ -921,7 +921,7 @@
       const row = getToolCallRow(turn, event);
       ensureRowEvent(row, event);
       const wasApproved = normalizeToolStatus(row.payload && row.payload.state) === 'approved';
-      updateToolRowState(row, event);
+      updateToolRowState(row, event, { replaying: state.replaying === true });
       if (event.kind === 'user_questions_requested') {
         const body = event.payload && typeof event.payload === 'object' ? event.payload : {};
         row.payload.state = 'pending_user_input';

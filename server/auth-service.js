@@ -2,6 +2,12 @@
 
 const crypto = require('node:crypto');
 const { requireBoundedInteger } = require('./resource-limits');
+const {
+  createRateLimiter,
+  hmacCsrf,
+  timingSafeHexEqual,
+  timingSafeStringEqual,
+} = require('../services/host/http-primitives');
 
 const {
   AuthStore,
@@ -42,7 +48,7 @@ function opaqueToken(bytes = TOKEN_BYTES) {
 // separation gives each session a stable CSRF token without storing raw tokens
 // or allowing the browser to recover the HttpOnly authentication credential.
 function sessionCsrfToken(token) {
-  return crypto.createHmac('sha256', token).update('jenny-host-csrf-v1').digest('base64url');
+  return hmacCsrf(token, 'jenny-host-csrf-v1');
 }
 
 function safeNow(now) {
@@ -50,17 +56,8 @@ function safeNow(now) {
   return Number.isSafeInteger(value) && value >= 0 ? value : Date.now();
 }
 
-function constantTimeStringEqual(left, right) {
-  const a = Buffer.from(String(left || ''), 'utf8');
-  const b = Buffer.from(String(right || ''), 'utf8');
-  return a.length === b.length && crypto.timingSafeEqual(a, b);
-}
-
-function constantTimeHashEqual(left, right) {
-  if (typeof left !== 'string' || typeof right !== 'string'
-    || !/^[a-f0-9]{64}$/.test(left) || !/^[a-f0-9]{64}$/.test(right)) return false;
-  return crypto.timingSafeEqual(Buffer.from(left, 'hex'), Buffer.from(right, 'hex'));
-}
+const constantTimeStringEqual = timingSafeStringEqual;
+const constantTimeHashEqual = timingSafeHexEqual;
 
 async function scryptHash(password, salt = crypto.randomBytes(16)) {
   return new Promise((resolve, reject) => {
@@ -129,7 +126,14 @@ class AuthService {
     this._maxVerifyAttempts = requireBoundedInteger(maxVerifyAttempts, VERIFY_ATTEMPTS_PER_WINDOW);
     this._verifyWindowMs = requireBoundedInteger(verifyWindowMs, VERIFY_WINDOW_MS);
     this._verifyBusy = false;
-    this._rate = new Map();
+    this._rateLimiter = createRateLimiter({
+      mode: 'fixed',
+      limit: this._maxVerifyAttempts,
+      windowMs: this._verifyWindowMs,
+      maxKeys: MAX_RATE_KEYS,
+      onFull: 'evict',
+      now: () => this._timestamp(),
+    });
     this._revoked = new Set();
   }
 
@@ -196,19 +200,8 @@ class AuthService {
   }
 
   _allowVerify(key) {
-    const now = this._timestamp();
-    let entry = this._rate.get(key);
-    if (!entry || now - entry.startedAt >= this._verifyWindowMs) {
-      entry = { startedAt: now, attempts: 0 };
-      this._rate.set(key, entry);
-    }
-    if (this._rate.size > MAX_RATE_KEYS) {
-      const oldest = this._rate.keys().next().value;
-      if (oldest !== undefined && oldest !== key) this._rate.delete(oldest);
-    }
-    if (entry.attempts >= this._maxVerifyAttempts || this._verifyBusy) return false;
-    entry.attempts += 1;
-    return true;
+    if (this._verifyBusy) return false;
+    return this._rateLimiter.take(key);
   }
 
   async _verify(password, record, rateKey) {

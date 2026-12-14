@@ -11,7 +11,10 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from sidecar.ai.error_codes import CMP_TOOL_EXECUTION_FAILED
+from sidecar.ai.error_codes import (
+    CMP_LOOP_TOOL_INTERRUPTED,  # noqa: F401 - hub seam for tool_execution
+    CMP_TOOL_EXECUTION_FAILED,
+)
 from sidecar.ai.routing import tool_execution_results as _results
 from sidecar.ai.routing import tool_observation as _tool_observation
 from sidecar.ai.tools import sanitization as _sanitization
@@ -27,25 +30,34 @@ from sidecar.runtime.tool_execution_support import (
     ToolExecutionFailure,
 )
 
+KIND_TOOL_EXECUTION_FAILED = _tool_observation.KIND_TOOL_EXECUTION_FAILED
+KIND_TOOL_EXECUTION_OBSERVED = _tool_observation.KIND_TOOL_EXECUTION_OBSERVED
+KIND_TOOL_EXECUTION_STARTED = _tool_observation.KIND_TOOL_EXECUTION_STARTED
+
 # The hub's logger: these records keep the ``sidecar.ai.routing.tool_execution`` name.
 logger = logging.getLogger("sidecar.ai.routing.tool_execution")
 
 
-def audit_tool_event(
+def audit_tool_event(  # noqa: PLR0913 - keyword-only
     runtime: Any | None,
     kind: str,
     call: ToolCallRequest,
     *,
     tool_name: str | None = None,
     error_code: str | None = None,
+    output: str | None = None,
 ) -> None:
     """Record one KIND_TOOL_EXECUTION_* audit event for *call* (no-op without a runtime)."""
     if runtime is None:
         return
     name = str(tool_name or call.tool_id or "")
+    extra: dict[str, Any] = {}
+    if output is not None:
+        extra["_result_digest"] = _tool_observation.result_digest(output)
+        extra["_pending_result"] = _tool_observation.is_pending_tool_output(output)
     runtime.audit(
         kind, tool_call_id=str(call.call_id or ""), tool_name=name,
-        error_code=error_code, summary=f"{kind} {name}",
+        error_code=error_code, summary=f"{kind} {name}", **extra,
     )
 
 
@@ -177,6 +189,7 @@ def finalize_tool_outcome(  # noqa: PLR0913 - keyword-only
         call,
         tool_name=result_tool_name,
         error_code=None if result.success else (str(result.error_code or "") or None),
+        output=sanitized_output,
     )
     return outcome_type(
         tool_name=result.tool_name,

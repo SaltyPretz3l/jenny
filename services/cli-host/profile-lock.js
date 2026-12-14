@@ -12,11 +12,13 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { randomBytes } = require('node:crypto');
-const { spawnSync } = require('node:child_process');
 const { CLI_ERROR_CODES } = require('../backend/error-codes');
 const { claimCliProfile } = require('../host/profile-ownership');
 const { acquirePipeLock: acquireSharedPipeLock, pipeLockName } = require('../host/profile-pipe-lock');
+const {
+  DEFAULT_LOCK_HELPER,
+  acquireFlockLock: acquireSharedFlockLock,
+} = require('../host/profile-flock-lock');
 
 const CLI_PROFILE_ERROR_CODES = Object.freeze({
   BUSY: CLI_ERROR_CODES.PROFILE_BUSY,
@@ -25,7 +27,6 @@ const CLI_PROFILE_ERROR_CODES = Object.freeze({
 });
 
 const LOCK_FILE = '.cli.lock';
-const DEFAULT_LOCK_HELPER = path.join(__dirname, '..', 'host', 'profile_lock.py');
 const PIPE_PREFIX = '\\\\.\\pipe\\jenny-cli-';
 
 function lockError(code, reason, message) {
@@ -69,30 +70,24 @@ function acquireFlockLock(directory, pythonExecutable, helperPath = DEFAULT_LOCK
     throw lockError(CLI_PROFILE_ERROR_CODES.LOCK_UNAVAILABLE, 'lock_unavailable',
       `The profile lock helper was not found at ${helperPath || '(no path)'}.`);
   }
-  const fd = fs.openSync(path.join(directory, LOCK_FILE),
-    fs.constants.O_CREAT | fs.constants.O_RDWR | fs.constants.O_NOFOLLOW, 0o600);
-  let retained = false;
   try {
-    const stat = fs.fstatSync(fd);
-    if (!stat.isFile() || stat.nlink !== 1) {
+    return acquireSharedFlockLock({
+      lockPath: path.join(directory, LOCK_FILE),
+      pythonExecutable,
+      helperPath,
+    });
+  } catch (error) {
+    if (error?.reason === 'invalid_lock') {
       throw lockError(CLI_PROFILE_ERROR_CODES.LOCK_UNAVAILABLE, 'lock_unavailable', 'The profile lock file is not a plain file.');
     }
-    const challenge = randomBytes(32).toString('hex');
-    const result = spawnSync(pythonExecutable, [helperPath, challenge], {
-      stdio: ['ignore', 'pipe', 'pipe', fd], timeout: 10_000, maxBuffer: 1024, windowsHide: true,
-    });
-    if (result.status === 2) {
+    if (error?.reason === 'busy') {
       throw lockError(CLI_PROFILE_ERROR_CODES.BUSY, 'profile_busy', 'Another Jenny CLI holds this profile.');
     }
-    if (result.error || result.status !== 0 || result.stdout?.toString('utf8') !== `locked:${challenge}`) {
+    if (error?.reason === 'unavailable') {
       throw lockError(CLI_PROFILE_ERROR_CODES.LOCK_UNAVAILABLE, 'lock_unavailable',
         'The profile lock helper did not acknowledge acquisition.');
     }
-    retained = true;
-    let released = false;
-    return { kind: 'flock', release() { if (!released) { released = true; fs.closeSync(fd); } } };
-  } finally {
-    if (!retained) fs.closeSync(fd);
+    throw error;
   }
 }
 

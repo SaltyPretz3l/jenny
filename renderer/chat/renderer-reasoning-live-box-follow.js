@@ -25,11 +25,28 @@
   const INTENT_EVENTS = ['wheel', 'keydown'];
   const HOLD_START_EVENTS = ['pointerdown', 'touchstart'];
   const HOLD_END_EVENTS = ['pointerup', 'pointercancel', 'touchend', 'touchcancel'];
+  const HOVER_START_EVENTS = ['pointerenter', 'mouseenter'];
+  const HOVER_END_EVENTS = ['pointerleave', 'mouseleave'];
   const isNowWindow = (body) => body.classList.contains('now-window');
 
   // Module-level so the static patch helpers can see per-body state.
   const states = new WeakMap();
   const releasedBodies = new Set();
+  const hoveredBodies = new Set();
+
+  function matchesHover(body) {
+    try { return Boolean(body && typeof body.matches === 'function' && body.matches(':hover')); }
+    catch (_error) { return false; }
+  }
+
+  function isHovered(body, state) {
+    return Boolean(state && isNowWindow(body) && (state.hovering || matchesHover(body)));
+  }
+
+  function setHovering(body, state, hovering) {
+    state.hovering = Boolean(hovering);
+    hoveredBodies[state.hovering ? 'add' : 'delete'](body);
+  }
 
   // Row 206 C4: in the Thinking view the live thought is read in the open window under the
   // steady line (renderer-steady-line.js); it is chased like a live box while its turn runs.
@@ -90,6 +107,19 @@
     return releasedBodies.size > 0;
   }
 
+  function isAnyBodyPaused() {
+    if (isAnyReaderAway()) return true;
+    hoveredBodies.forEach((body) => { if (!body.isConnected) hoveredBodies.delete(body); });
+    return hoveredBodies.size > 0;
+  }
+
+  function isBodyPaused(body) {
+    if (!body) return false;
+    const state = states.get(body);
+    if (state) return !state.following || isHovered(body, state);
+    return isNowWindow(body) && matchesHover(body);
+  }
+
   // Thinking row pace C6: the steady line asks the follow to chase a body after it appended text.
   // A body nobody holds, a released body and a hovered body are no-ops.
   function requestChase(body) {
@@ -138,7 +168,7 @@
     }
 
     function stepBody(body, state, dt) {
-      if (state.hovering) return false; // hover pause (now-window only); leaving reschedules
+      if (isHovered(body, state)) return false; // hover pause (now-window only); leaving reschedules
       const target = maxTop(body);
       state.lastProgrammaticTop = Math.min(state.lastProgrammaticTop, target);
       if (reducedMotionQuery && reducedMotionQuery.matches) {
@@ -207,7 +237,7 @@
         owner, following: true, hasScrolled: false, intentAt: -Infinity, holding: false, lastProgrammaticTop: 0,
         readerTop: 0, identity: identityOf(body), recheck: null, hovering: false,
       };
-      state.requestChase = () => { if (state.following && !state.hovering && body.isConnected) scheduleChase(body); };
+      state.requestChase = () => { if (state.following && !isHovered(body, state) && body.isConnected) scheduleChase(body); };
       const doc = body.ownerDocument;
       state.onIntent = () => { state.intentAt = now(); };
       // A pressed scrollbar thumb or a touch pan holds until it lifts, wherever it lifts.
@@ -226,23 +256,40 @@
       body.addEventListener('scroll', state.onScroll, { passive: true });
       if (isNowWindow(body)) {
         // Thinking row pace C7: hovering the window pauses the chase; a hover is never reader intent and never releases follow.
-        state.onHoverStart = () => { state.hovering = true; };
+        state.onHoverStart = () => {
+          setHovering(body, state, true);
+          pending.delete(body);
+          if (pending.size === 0 && frameHandle !== null) {
+            cancelFrame(frameHandle);
+            frameHandle = null;
+            lastFrameTs = 0;
+          }
+        };
         state.onHoverEnd = () => {
-          state.hovering = false;
-          if (state.following) scheduleChase(body);
+          setHovering(body, state, false);
+          if (state.following && !matchesHover(body)) scheduleChase(body);
         };
         // A window re-attached under a resting pointer gets no pointerenter: start from the live hover state.
-        try { state.hovering = body.matches(':hover'); } catch (_error) { /* no :hover support */ }
-        body.addEventListener('pointerenter', state.onHoverStart, { passive: true });
-        body.addEventListener('pointerleave', state.onHoverEnd, { passive: true });
+        setHovering(body, state, matchesHover(body));
+        HOVER_START_EVENTS.forEach((type) => body.addEventListener(type, state.onHoverStart, { passive: true }));
+        HOVER_END_EVENTS.forEach((type) => body.addEventListener(type, state.onHoverEnd, { passive: true }));
       }
       states.set(body, state);
       held.add(body);
-      const readerTop = state.identity ? identityRecords.get(state.identity) : undefined;
-      if (readerTop !== undefined) {
+      const saved = state.identity ? identityRecords.get(state.identity) : undefined;
+      if (saved !== undefined) {
         identityRecords.delete(state.identity);
-        writeTop(body, state, Math.min(readerTop, maxTop(body)));
-        setReleased(body, state, true);
+        if (saved.released) {
+          writeTop(body, state, Math.min(saved.top, maxTop(body)));
+          setReleased(body, state, true);
+        } else if (isHovered(body, state)) {
+          writeTop(body, state, Math.min(saved.top, maxTop(body)));
+        } else {
+          writeTop(body, state, maxTop(body));
+        }
+      } else if (isHovered(body, state)) {
+        state.lastProgrammaticTop = readTop(body);
+        applyScrolledClass(body, state, state.lastProgrammaticTop);
       } else {
         writeTop(body, state, maxTop(body));
       }
@@ -258,9 +305,11 @@
     // Removes listeners, timers and state; `writeDom` false leaves a
     // disconnected node's attributes untouched.
     function release(body, state, writeDom) {
-      if (!state.following && state.identity) {
+      if (state.identity && (!state.following || isHovered(body, state))) {
         identityRecords.delete(state.identity);
-        identityRecords.set(state.identity, state.readerTop);
+        identityRecords.set(state.identity, state.following
+          ? { top: readTop(body), released: false }
+          : { top: state.readerTop, released: true });
         while (identityRecords.size > IDENTITY_RECORD_LIMIT) identityRecords.delete(identityRecords.keys().next().value);
       }
       INTENT_EVENTS.forEach((type) => body.removeEventListener(type, state.onIntent, { passive: true }));
@@ -268,12 +317,13 @@
       HOLD_END_EVENTS.forEach((type) => body.ownerDocument.removeEventListener(type, state.onHoldEnd, true));
       body.removeEventListener('scroll', state.onScroll, { passive: true });
       if (state.onHoverStart) {
-        body.removeEventListener('pointerenter', state.onHoverStart, { passive: true });
-        body.removeEventListener('pointerleave', state.onHoverEnd, { passive: true });
+        HOVER_START_EVENTS.forEach((type) => body.removeEventListener(type, state.onHoverStart, { passive: true }));
+        HOVER_END_EVENTS.forEach((type) => body.removeEventListener(type, state.onHoverEnd, { passive: true }));
       }
       disarmRecheck(state);
       pending.delete(body);
       releasedBodies.delete(body);
+      hoveredBodies.delete(body);
       held.delete(body);
       states.delete(body);
       if (writeDom) {
@@ -349,7 +399,7 @@
         disarmRecheck(state);
         stamp(body, state.hasScrolled);
         // A settled body is static: attach already showed its end.
-        if (state.following && isStreamingBody(body)) scheduleChase(body);
+        if (state.following && !isHovered(body, state) && isStreamingBody(body)) scheduleChase(body);
       });
     }
 
@@ -371,6 +421,8 @@
     capturePatchState,
     restorePatchState,
     isAnyReaderAway,
+    isAnyBodyPaused,
+    isBodyPaused,
     requestChase,
   };
 });

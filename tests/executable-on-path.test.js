@@ -9,7 +9,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const { findOnPath, pathLookupCommand } = require('../services/backend/executable-on-path');
-const { DockerLauncher } = require('../services/execution/docker-launcher');
+const { DockerLauncher, dockerInstalled } = require('../services/execution/docker-launcher');
 const { OllamaProcessManager } = require('../services/backend/ollama-process-manager');
 
 const OWNER_ID = 'a'.repeat(32);
@@ -71,6 +71,22 @@ test('DockerLauncher on Windows resolves docker on PATH, never a cwd copy', asyn
     fs.writeFileSync(path.join(binDir, 'docker.exe'), '');
     const found = new DockerLauncher({ ownerId: OWNER_ID, platform: 'win32', env, spawnImpl });
     assert.equal(found.command, path.win32.join(binDir, 'docker.exe'));
+  });
+});
+
+// Row 214 Q3: the one-time sandbox offer asks only whether a docker CLI is on disk; nothing is started.
+test('dockerInstalled reads the disk only: Program Files or PATH, never a cwd copy', async () => {
+  await withTempDirs(async ({ root, cwdDir, binDir }) => {
+    fs.writeFileSync(path.join(cwdDir, 'docker.exe'), '');
+    const env = { ProgramFiles: path.join(root, 'program-files'), PATH: binDir };
+    assert.equal(dockerInstalled({ env, platform: 'win32' }), false);
+    fs.writeFileSync(path.join(binDir, 'docker.exe'), '');
+    assert.equal(dockerInstalled({ env, platform: 'win32' }), true);
+    fs.rmSync(path.join(binDir, 'docker.exe'));
+    const desktop = path.join(env.ProgramFiles, 'Docker', 'Docker', 'resources', 'bin');
+    fs.mkdirSync(desktop, { recursive: true });
+    fs.writeFileSync(path.join(desktop, 'docker.exe'), '');
+    assert.equal(dockerInstalled({ env, platform: 'win32' }), true);
   });
 });
 

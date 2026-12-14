@@ -69,7 +69,7 @@ test('every scenario builder is deterministic for a seed', () => {
 test('scenario shape: name, seed messages, turn events and typed steps', () => {
   assert.deepEqual(SCENARIO_NAMES, [
     'proposal_turn_end', 'tool_heavy_short_chat', 'switch_into_long_chat', 'tool_heavy_long_chat',
-    'reader_send_scrolled_up', 'reader_away_tool_run',
+    'reader_send_scrolled_up', 'reader_away_tool_run', 'file_write_edit',
   ]);
   for (const name of SCENARIO_NAMES) {
     const scenario = buildScenario(name, { seed: 1 });
@@ -145,6 +145,22 @@ test('switch_into_long_chat: A has 3 turns, B has more than 80, nothing streams'
   assert.deepEqual(scenario.landing, { sessionId: b });
   // The persisted event log carries the turns so the renderer hydrates the real way.
   assert.ok(scenario.turnEvents[b].length > 200);
+});
+
+test('file_write_edit: a long chat, file calls whose arguments stream first, one reply with two edits, follow checked after each', () => {
+  const scenario = buildScenario('file_write_edit', { seed: 1 });
+  assert.ok(countTurns(scenario.seedMessages[scenario.initialSessionId]) > 80, 'long enough for the timeline to virtualize');
+  const emits = scenario.steps.filter((step) => step.type === 'emit').map((step) => step.payload);
+  const deltas = emits.filter((payload) => payload.type === 'tool_input_delta');
+  assert.ok(deltas.length > 10, 'the file content arrives in pieces');
+  assert.deepEqual([...new Set(deltas.map((payload) => payload.toolName))].sort(), ['edit_file', 'write_file']);
+  const firstUse = emits.findIndex((payload) => payload.type === 'tool_use');
+  assert.ok(emits.findIndex((payload) => payload.type === 'tool_input_delta') < firstUse, 'the arguments stream before the call starts');
+  const calls = new Set(emits.filter((payload) => payload.type === 'tool_result').map((payload) => payload.callId));
+  assert.equal(calls.size, 4, 'three replies, the last with two edits');
+  const expects = scenario.steps.filter((step) => step.type === 'expect');
+  assert.ok(expects.length >= 5 && expects.every((step) => step.follow === true && step.nearBottom === true));
+  assert.equal(expects[0].fileTail, true, 'the first check sees the file arriving under the activity row');
 });
 
 test('classifier flags a 4 px anchor drop and ignores a 3 px one', () => {

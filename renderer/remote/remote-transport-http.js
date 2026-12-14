@@ -106,6 +106,10 @@ function createHttpTransport({
     return body.data;
   }
 
+  function sessionAssetUrl(sessionId, attachmentId) {
+    return `${baseUrl}${API}/sessions/${encodeURIComponent(String(sessionId || ''))}/assets/${encodeURIComponent(String(attachmentId || ''))}`;
+  }
+
   function parseFrame(message) {
     let data;
     try { data = JSON.parse(message.data); } catch { return null; }
@@ -155,6 +159,15 @@ function createHttpTransport({
         const delay = Math.min(RETRY_MAX_MS, RETRY_BASE_MS * (2 ** attempts));
         attempts += 1;
         timer = setTimer(() => { timer = null; if (!closed) connect(); }, delay);
+        // Probe /session once on the first closed stream so a revoked phone returns to Pairing instead of looping forever.
+        if (attempts === 1 && typeof fetchImpl === 'function') {
+          void session().catch((err) => {
+            if (err && err.reason === 'unauthorized') {
+              closed = true;
+              if (timer !== null) { clearTimer(timer); timer = null; }
+            }
+          });
+        }
       };
     }
 
@@ -175,7 +188,7 @@ function createHttpTransport({
     return () => { signedOutListeners.delete(listener); };
   }
 
-  return Object.freeze({ pair, session, command, upload, openEvents, onSignedOut });
+  return Object.freeze({ pair, session, command, upload, sessionAssetUrl, openEvents, onSignedOut });
 }
 
 module.exports = {

@@ -30,9 +30,8 @@ from sidecar.ai.context.compaction_breaker import (
 from sidecar.ai.context.compaction_micro import _MICRO_PRESERVE_TAIL as _MICRO_PRESERVE_TAIL
 from sidecar.ai.context.compaction_micro import (
     MICRO_TARGET,
-    collect_touched_files,
     microcompact,
-    touched_files_block,
+    session_files_block,
 )
 from sidecar.ai.context.compaction_micro import CompactionPolicy as CompactionPolicy
 from sidecar.ai.context.compaction_micro import MicrocompactionResult as MicrocompactionResult
@@ -86,7 +85,9 @@ logger = logging.getLogger(__name__)
 COMPACTED_SUMMARY_HEADING = "## Compacted Conversation Summary"
 MAX_COMPACTION_RESPONSE_BYTES = 256 * 1024
 MAX_COMPACTION_SUMMARY_BYTES = 64 * 1024
-_SUMMARY_RE = re.compile(r"<summary>(.*?)</summary>", re.DOTALL)
+# The innermost closed block: a reply that first quotes the request's last line ("Write the
+# <summary> block with all five sections.") must not start the summary at that echoed tag.
+_SUMMARY_RE = re.compile(r"<summary>((?:(?!<summary>).)*?)</summary>", re.DOTALL)
 _RETRY_REMINDER_MESSAGE = {"role": "system", "content": COMPACTION_SUMMARY_RETRY_REMINDER}
 
 
@@ -471,7 +472,7 @@ def compact_context(  # noqa: C901, PLR0912, PLR0915  # orchestrator
                     _words_the_user_wrote(summary_source, task_row)
                 )
                 if policy is not None and policy.touched_files:
-                    system_content += touched_files_block(collect_touched_files(messages))
+                    system_content += session_files_block(messages)
                 if mid_turn_window is not None:
                     task_message = mid_turn_window.task_message
                     # An oversized task still needs a user anchor, or the next

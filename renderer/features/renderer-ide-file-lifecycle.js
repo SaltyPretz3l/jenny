@@ -97,7 +97,7 @@
     // Lifecycle state that moved out of the controller with these functions.
     let savingToken = null;
     let savingSettled = null; // resolves when the save holding savingToken ends
-    let gitDiscardPath = '';
+    const gitDiscardPaths = new Set(); // paths prepared for one Discard All / Discard
     let lifecycleEpoch = 1;
     let bypassReopenPush = false;
     // The most recent openFile failure, so a failed reopen can tell a vanished
@@ -527,7 +527,7 @@
       const requestedPath = targetPath || ide.activeTabPath;
       const path = resolveDocumentPath(requestedPath);
       if (!path || !editorHost?.hasDocument(path) || savingToken
-        || gitDiscardPath === path || searchPanel?.isReplacing?.()) {
+        || gitDiscardPaths.has(path) || searchPanel?.isReplacing?.()) {
         return false;
       }
       if (ideStateUtils.isDiffTabId?.(path)) {
@@ -686,14 +686,14 @@
 
     function captureGitDiscard(path) {
       const resolved = resolveDocumentPath(path);
-      if (!resolved || savingToken || gitDiscardPath) return null;
+      if (!resolved || savingToken || gitDiscardPaths.has(resolved)) return null;
       const snapshot = fileOperations?.captureReload(resolved, { allowDirty: true }) || null;
-      if (snapshot) gitDiscardPath = snapshot.path;
+      if (snapshot) gitDiscardPaths.add(String(snapshot.path || ''));
       return snapshot;
     }
 
     function releaseGitDiscard(snapshot) {
-      if (snapshot && gitDiscardPath === String(snapshot.path || '')) gitDiscardPath = '';
+      if (snapshot) gitDiscardPaths.delete(String(snapshot.path || ''));
     }
 
     // A Source Control discard is the one reload path where a dirty editor may
@@ -767,7 +767,7 @@
     function resetForRoot(context) {
       lifecycleEpoch += 1;
       savingToken = null;
-      gitDiscardPath = '';
+      gitDiscardPaths.clear();
       editorconfig?.reset();
       outsideFiles?.reset();
       for (const tab of [...(getIde().openTabs || [])]) editorHost?.closeDocument(tab.path);

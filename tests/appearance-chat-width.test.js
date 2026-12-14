@@ -15,7 +15,7 @@ const {
   loadAppearancePreferences,
   normalizeAppearancePreferences,
   saveAppearancePreferences,
-} = require('../renderer/shared/appearance-utils');
+} = require('../shared/appearance-utils');
 
 function createStorage(initialValue) {
   const values = new Map();

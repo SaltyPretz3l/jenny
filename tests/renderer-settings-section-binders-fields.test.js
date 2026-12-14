@@ -13,12 +13,7 @@ const { createSettingsSectionBinders } = require('../renderer/shell/renderer-set
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-function deferred() {
-  let resolve;
-  let reject;
-  const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
-  return { promise, resolve, reject };
-}
+const { deferred } = require('./helpers/deferred');
 
 function harness(sectionId, switches, { state, callbacks }) {
   const dom = new JSDOM('<!doctype html><body><div id="host">'

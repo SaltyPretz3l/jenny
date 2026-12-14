@@ -8,9 +8,10 @@ const { createRequestSecurity } = require('./request-security');
 const { ERROR_CODES, hostFailure } = require('./api-contract');
 const { DEFAULT_RESOURCE_LIMITS } = require('./config');
 const { requireBoundedInteger } = require('./resource-limits');
-const { SUPPORTED_TAGS } = require('../renderer/shared/i18n-utils');
+const { SUPPORTED_TAGS } = require('../shared/i18n-utils');
 const { singleOwnerActor } = require('./team/authorize');
 const { createSingleOwnerGuard } = require('./team/route-guard');
+const { STATIC_INVALID, createOnDemandStaticFiles, readBodyBytes, readStaticFile } = require('../services/host/http-primitives');
 
 const RESPONSE_WRITE_TIMEOUT_MS = 60_000;
 
@@ -69,16 +70,9 @@ async function readJson(request, security, maximum = security.maxBodyBytes) {
   if (String(request.headers['content-type'] || '').split(';', 1)[0].trim().toLowerCase() !== 'application/json') {
     throw new Error('json_required');
   }
-  const declared = request.headers['content-length'];
-  if (declared !== undefined && (!/^\d+$/.test(declared) || Number(declared) > maximum)) throw new Error('body_limit');
-  const chunks = [];
-  let length = 0;
-  for await (const chunk of request) {
-    length += chunk.length;
-    if (length > maximum) throw new Error('body_limit');
-    chunks.push(chunk);
-  }
-  const body = Buffer.concat(chunks);
+  const body = await readBodyBytes(request, maximum, {
+    onTooLarge: () => new Error('body_limit'),
+  });
   const parsed = security.parseJsonBody(body);
   if (!parsed.ok) throw new Error('invalid_json');
   return { body, value: parsed.value };
@@ -99,25 +93,23 @@ function publicAuth(result) {
 }
 
 function readStaticAssets(staticRoot) {
+  const root = path.resolve(staticRoot);
   const assets = new Map();
   for (const [url, [name, contentType]] of Object.entries(STATIC_FILES)) {
-    const file = path.join(staticRoot, name);
-    const stat = fs.lstatSync(file);
-    if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 8 * 1024 * 1024) throw new Error('invalid_browser_build');
-    assets.set(url, { contentType, body: fs.readFileSync(file) });
-  }
-  const catalogRoot = path.join(staticRoot, 'locales');
-  if (fs.existsSync(catalogRoot)) {
-    const stat = fs.lstatSync(catalogRoot);
-    if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('invalid_browser_build');
-    for (const tag of [...SUPPORTED_TAGS, 'qps-ploc']) {
-      const file = path.join(catalogRoot, `${tag}.json`);
-      const stat = fs.lstatSync(file);
-      if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 2 * 1024 * 1024) throw new Error('invalid_browser_build');
-      assets.set(`/locales/${tag}.json`, { contentType: 'application/json; charset=utf-8', body: fs.readFileSync(file) });
-    }
+    const body = readStaticFile(fs, root, [name], 8 * 1024 * 1024);
+    if (!body || body === STATIC_INVALID) throw new Error('invalid_browser_build');
+    assets.set(url, { contentType, body });
   }
   return assets;
+}
+
+// The locale catalogs are read on demand behind a small cache: all 20 held in memory cost about 26 MB.
+function openLocaleCatalog(staticRoot) {
+  const catalog = createOnDemandStaticFiles({ fsImpl: fs, root: path.resolve(staticRoot), directory: 'locales',
+    extension: '.json', names: new Set([...SUPPORTED_TAGS, 'qps-ploc']),
+    contentType: 'application/json; charset=utf-8', maxBytes: 2 * 1024 * 1024, capacity: 4 });
+  if (!catalog.ok) throw new Error('invalid_browser_build');
+  return catalog;
 }
 
 // Attaches an authorized client's event stream; a client's newer stream replaces its older one.
@@ -201,6 +193,7 @@ function createHttpServer({ canonicalOrigin, staticRoot, auth, clients, events, 
   const security = createRequestSecurity({ canonicalOrigin, browserAccessMode,
     maxBodyBytes: limits.maxBodyBytes });
   const assets = readStaticAssets(staticRoot);
+  const catalog = openLocaleCatalog(staticRoot);
   const streams = new Map();
   let active = 0;
   let disposed = false;
@@ -224,8 +217,8 @@ function createHttpServer({ canonicalOrigin, staticRoot, auth, clients, events, 
       const url = new URL(request.url, canonicalOrigin);
       if (url.search) { failure(response, 'invalid', 'query_not_supported', requestId); return; }
       const route = `${request.method} ${url.pathname}`;
-      if (request.method === 'GET' && assets.has(url.pathname)) {
-        const asset = assets.get(url.pathname);
+      const asset = request.method === 'GET' ? assets.get(url.pathname) || catalog.get(url.pathname) : null;
+      if (asset) {
         response.writeHead(200, { 'Content-Type': asset.contentType });
         response.end(asset.body); return;
       }

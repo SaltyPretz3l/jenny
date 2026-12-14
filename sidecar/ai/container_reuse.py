@@ -28,10 +28,13 @@ from __future__ import annotations
 
 import logging
 import threading
+from dataclasses import replace
 from typing import Any
 
+from sidecar.ai.config import RuntimeConfig
 from sidecar.ai.container_mcp_connect import MCPConnectPlan
 from sidecar.ai.engines.load_cancel import bound_load_cancel_handle
+from sidecar.ai.model_profile_resolution import _apply_context_length_override
 from sidecar.runtime.diagnostics import log_event
 
 # The container's own logger name, so its INFO line stays on the container channel.
@@ -142,3 +145,28 @@ class ReusePlan:
             data={"reused": list(self._reused), "rebuilt": list(self._rebuilt)},
         )
         return keys
+
+
+def _with_ollama_load_context_length(config: RuntimeConfig) -> RuntimeConfig:
+    """Resolve the context window an Ollama load must warm up with.
+
+    ``load_model`` warms up at once and Ollama keys the runner on ``n_ctx``: a
+    default-clamp engine loaded 32K though the user tuned 8K (OOM on an 8 GiB
+    host, Linux QA 2026-10-05). Ollama loads the model as named, so the app
+    profile and per-model override resolve before the engine exists.
+    """
+    model = str(config.model or "").strip()
+    if str(config.engine_type or "").strip().lower() != "ollama" or not model:
+        return config
+    from sidecar.ai.app_profiles import apply_overrides, resolve_profile, resolve_variant
+
+    resolved = config
+    profile = resolve_profile(model, config.app_profile or None)
+    if profile is not None:
+        resolved = apply_overrides(resolved, profile, resolve_variant(profile, model))
+    resolved = _apply_context_length_override(
+        resolved,
+        selected_engine_type="ollama",
+        selected_model=model,
+    )
+    return replace(config, context_length=resolved.context_length)

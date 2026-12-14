@@ -220,40 +220,6 @@
   cursor: not-allowed;
 }
 
-.artifacts-meta-section {
-  padding-bottom: 22px;
-  margin-bottom: 22px;
-  border-bottom: 1px solid color-mix(in srgb, var(--artifact-studio-divider) 84%, transparent);
-}
-
-.artifacts-meta-section:last-child {
-  border-bottom: none;
-  margin-bottom: 0;
-}
-
-.artifacts-meta-section .section-header {
-  margin-bottom: 12px;
-}
-
-.artifacts-meta-section .section-header-label {
-  font-size: var(--font-size-caption);
-  font-weight: 500;
-  color: var(--artifact-pane-kicker-color);
-}
-
-.dirty-badge {
-  font-size: var(--font-size-caption);
-  font-weight: 500;
-  padding: var(--space-2) var(--space-4);
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--accent-amber) 16%, transparent);
-  color: var(--accent-amber);
-}
-
-.dirty-badge.hidden {
-  display: none;
-}
-
 .provenance-entry {
   position: relative;
   display: grid;

@@ -43,9 +43,7 @@ function normalizeEndpointTimeoutMs(value) {
   return Math.min(Math.max(Math.round(parsed), 1), MAX_ENDPOINT_TIMEOUT_MS);
 }
 
-function isPlainObject(value) {
-  return value && typeof value === 'object' && !Array.isArray(value);
-}
+const { isRecord: isPlainObject } = require('./value-utils');
 
 function normalizeBaseUrl(value, fallback) {
   const raw = normalizeString(value) || fallback;
@@ -109,6 +107,7 @@ class SetupService extends EventEmitter {
     killProcessTreeImpl = null,
     getLlamaServerManager = () => null, getManagedServerManagers = () => [], // keyed servers: Setup's endpoint check
     getOwnedOllamaPid = () => 0, getBackendService = () => null, // the backend is built after this: resolved per pull
+    isLocalOnly = () => false, // "Local only": a pull is refused and a running one stopped
   } = {}) {
     super();
     this.getOwnedOllamaPid = getOwnedOllamaPid;
@@ -148,6 +147,7 @@ class SetupService extends EventEmitter {
       env: this.env,
       fileExists: this.fileExists,
       logger: this.logger,
+      isLocalOnly,
       ensureDaemon: (options) => (getBackendService() ? ensureOllamaStarted(getBackendService(), { soft: true, ...options }) : null),
       ...(typeof killProcessTreeImpl === 'function' ? { killProcessTreeImpl } : {}),
     });

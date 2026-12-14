@@ -1,0 +1,21 @@
+[package]
+name = "jenny-ndjson"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.91"
+description = "Bounded newline-delimited frame readers and splitters for Jenny's native helpers"
+license = "MIT"
+publish = false
+
+[lib]
+name = "jenny_ndjson"
+path = "src/lib.rs"
+
+[features]
+default = []
+async = ["dep:tokio"]
+zeroize = ["dep:zeroize"]
+
+[dependencies]
+tokio = { version = "~1.54", features = ["io-util"], optional = true }
+zeroize = { version = "~1.9", optional = true }

@@ -20,7 +20,7 @@
  */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(root, require('../shared/string-utils'));
+    module.exports = factory(root, require('../../shared/string-utils'));
     return;
   }
   root.inventorySelectionActionBar = factory(root, root.stringUtils);

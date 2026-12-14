@@ -14,6 +14,7 @@ const { normalizeHandoffPreparation } = require('./session-handoff-context');
 const grants = require('./read-only-command-grant');
 const { normalizeKnowledgeRoots } = require('./execution-config-snapshot');
 const { HelperWorktreeAuthority } = require('./helper-worktree-authority');
+const { prepareSessionWorktreeTransition } = require('./worktree-transition-authority');
 const { grantedOperation } = require('./command-overlay');
 
 const EXECUTION_CONTEXT_SCHEMA_VERSION = 1;
@@ -38,11 +39,7 @@ const SKILLS_CONFIG_KEYS = Object.freeze(Object.keys(EMPTY_SKILLS_CONFIG).sort()
 
 const bindingStates = new WeakMap();
 
-function isPlainRecord(value) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
-}
+const { isPlainObject: isPlainRecord } = require('../value-utils');
 
 function cloneJson(value, label, maxBytes) {
   let serialized;
@@ -293,30 +290,17 @@ class SessionExecutionAuthority {
     const authorityRevision = boundedToken(this._createUUID(), MAX_CORRELATION_CHARS);
     if (!authorityRevision) throw new Error('Execution authority revision is invalid.');
     const policySnapshot = deepFreeze(cloneJson(
-      this._permissionStore.getSnapshot(authority),
-      'Tool policy snapshot',
-      MAX_POLICY_SNAPSHOT_BYTES
+      this._permissionStore.getSnapshot(authority), 'Tool policy snapshot', MAX_POLICY_SNAPSHOT_BYTES
     ));
-    const knowledgeConfig = this._knowledgeService.getSidecarConfig({
-      projectId: authority.project_id,
-    });
-    const knowledgeRoots = deepFreeze(authority.root_path
-      ? normalizeKnowledgeRoots(knowledgeConfig) : []);
-    const normalizedSkills = normalizeSkillsConfig(
-      this._skillsService?.getSidecarConfig?.({ authority })
-    );
+    const knowledgeConfig = this._knowledgeService.getSidecarConfig({ projectId: authority.project_id });
+    const knowledgeRoots = deepFreeze(authority.root_path ? normalizeKnowledgeRoots(knowledgeConfig) : []);
+    const normalizedSkills = normalizeSkillsConfig(this._skillsService?.getSidecarConfig?.({ authority }));
     if (!authority.root_path) {
       normalizedSkills.skills_project_root = null;
       normalizedSkills.skills_project_enabled = false;
     }
-    const skillsConfig = deepFreeze(cloneJson(
-      normalizedSkills,
-      'Skills configuration',
-      256 * 1024
-    ));
-    const services = this._resolveProjectWorkspaceServices(authority, {
-      sessionId: normalizedSessionId,
-    });
+    const skillsConfig = deepFreeze(cloneJson(normalizedSkills, 'Skills configuration', 256 * 1024));
+    const services = this._resolveProjectWorkspaceServices(authority, { sessionId: normalizedSessionId });
     if (!services || typeof services !== 'object' || Array.isArray(services)) {
       throw new Error('Scoped project workspace services are unavailable.');
     }
@@ -339,12 +323,13 @@ class SessionExecutionAuthority {
       throw new Error('Execution context exceeds its encoded size limit.');
     }
     const binding = Object.freeze({});
+    const frozenServices = Object.freeze({ ...services });
     const trustedContext = Object.freeze({
-      authority,
-      services: Object.freeze({ ...services }),
+      get authority() { return bindingStates.get(binding)?.authority || authority; },
+      get services() { return bindingStates.get(binding)?.services || frozenServices; },
       sessionId: normalizedSessionId,
       requestId: normalizedRequestId,
-      authorityRevision,
+      get authorityRevision() { return bindingStates.get(binding)?.authorityRevision || authorityRevision; },
       handoffPreparation: preparation
         ? Object.freeze({ proposalId: preparation.proposal_id, attemptId: preparation.attempt_id }) : null,
       get mode() { return bindingStates.get(binding)?.mode || capturedMode; },
@@ -360,6 +345,7 @@ class SessionExecutionAuthority {
     });
     bindingStates.set(binding, {
       authority,
+      services: frozenServices,
       approved: new Map(),
       autoRun: approvalMode === 'auto_run',
       capturedRunMode: runState?.runMode || '',
@@ -413,16 +399,7 @@ class SessionExecutionAuthority {
     return state.executionContext;
   }
 
-  requireCurrent(binding) {
-    const state = bindingStates.get(binding);
-    if (!state || state.closed || state.signal?.aborted) {
-      throw new Error('Execution authority is cancelled or unavailable.');
-    }
-    const sessionAuthority = this._projectAuthority.captureSession(state.sessionId);
-    if (!authoritiesMatch(sessionAuthority, state.authority)) {
-      throw new Error('Session project authority changed during the request.');
-    }
-    this._projectAuthority.requireCurrent(state.authority);
+  _assertRunStateCurrent(state) {
     const currentRunState = resolveCurrentRunState(this._projectAuthority, state.sessionId,
       state.nonPlanMode, state.nonPlanReadOnly);
     if (currentRunState && (currentRunState.mode !== state.mode
@@ -440,9 +417,23 @@ class SessionExecutionAuthority {
     // captured while already Auto keeps its prompt approvals (2026-10-31 session review).
     const flippedToAuto = currentRunState?.runMode === 'auto' && state.capturedRunMode !== 'auto';
     if (flippedToAuto && !state.autoRun && !state.readOnly) state.autoRun = true;
+  }
+
+  requireCurrent(binding) {
+    const state = bindingStates.get(binding);
+    if (!state || state.closed || state.signal?.aborted) {
+      throw new Error('Execution authority is cancelled or unavailable.');
+    }
+    const sessionAuthority = this._projectAuthority.captureSession(state.sessionId);
+    if (!authoritiesMatch(sessionAuthority, state.authority)) {
+      throw new Error('Session project authority changed during the request.');
+    }
+    this._projectAuthority.requireCurrent(state.authority, { captured: sessionAuthority });
+    this._assertRunStateCurrent(state);
     return state.authority;
   }
 
+  currentRootPath(binding) { return String(bindingStates.get(binding)?.authority?.root_path || ''); } // no IO; follows a worktree switch
   noteApproved(binding, { operationId, toolName, arguments: args, decision } = {}) {
     const state = bindingStates.get(binding);
     this.requireCurrent(binding);
@@ -480,6 +471,19 @@ class SessionExecutionAuthority {
       }
       state.planApprovals.delete(operationId);
     };
+  }
+
+  // Row 237: per-chat worktree root switch on this live binding (worktree-transition-authority.js).
+  prepareWorktreeTransition(binding, options) {
+    const state = bindingStates.get(binding);
+    return prepareSessionWorktreeTransition(this, state, options, {
+      requireCurrent: () => this.requireCurrent(binding),
+      assertRunStateCurrent: () => this._assertRunStateCurrent(state),
+      operationSignature, normalizeCapturedAuthority,
+      cloneJson, deepFreeze, normalizeSkillsConfig, boundedToken,
+      limits: { schemaVersion: EXECUTION_CONTEXT_SCHEMA_VERSION, maxPolicySnapshotBytes: MAX_POLICY_SNAPSHOT_BYTES,
+        maxExecutionContextBytes: MAX_EXECUTION_CONTEXT_BYTES, maxCorrelationChars: MAX_CORRELATION_CHARS },
+    });
   }
 
   // Row 184 W3: issue or settle a writing helper's worktree on this binding (helper-worktree-authority.js).

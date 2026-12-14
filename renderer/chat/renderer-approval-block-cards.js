@@ -16,7 +16,7 @@
   if (!textUtils || typeof textUtils.boundedText !== 'function') {
     throw new Error('renderer-approval-text must load before renderer/chat/renderer-approval-block-cards.js');
   }
-  const { boundedText, quotedArgumentMarkup } = textUtils;
+  const { boundedText, quotedArgumentMarkup, HIDDEN_CONTENT_FIELDS, normalizeHidden, renderExactApproval } = textUtils;
 
   // Commands and writes are approved against the exact arguments that decide what runs
   // (`exact_approval`, built by services/backend/chat-stream-tool-approval.js, whose
@@ -35,18 +35,11 @@
       .filter((field) => field && typeof field.name === 'string' && field.name && typeof field.text === 'string')
       .map((field) => ({ name: field.name, text: field.text }));
     if (fields.length !== value.fields.length) return null;
-    const chars = fields.reduce((total, field) => total + field.name.length + field.text.length, 0);
-    return { tooLarge: chars > EXACT_APPROVAL_MAX_CHARS, fields };
-  }
-
-  // Each decisive argument whole, in its own scrollable block; a lone field needs no label.
-  function renderExactApproval(exact, escapeHtml) {
-    const labelled = exact.fields.length > 1;
-    return `<div class="tool-approval-exact" data-approval-exact-input>`
-      + exact.fields.map((field) => (labelled ? `<div class="tool-approval-exact-name">${escapeHtml(field.name)}</div>` : '')
-        + `<pre class="tool-approval-command" data-approval-exact-field="${escapeHtml(field.name)}">`
-        + `<code>${quotedArgumentMarkup(field.text, escapeHtml)}</code></pre>`).join('')
-      + `</div>`;
+    const sensitive = value.sensitive === true;
+    const shown = sensitive ? fields.filter((field) => !HIDDEN_CONTENT_FIELDS.has(field.name)) : fields;
+    const chars = shown.reduce((total, field) => total + field.name.length + field.text.length, 0);
+    const tooLarge = chars > EXACT_APPROVAL_MAX_CHARS;
+    return sensitive ? { tooLarge, fields: shown, sensitive, hidden: normalizeHidden(value.hidden) } : { tooLarge, fields };
   }
 
   function renderExactUnavailable(reason, escapeHtml) {

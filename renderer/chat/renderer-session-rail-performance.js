@@ -1,8 +1,8 @@
 /* renderer/chat/renderer-session-rail-performance.js - the rail's Performance section (UMD).
 
    Row 59 checkpoint 6, reshaped by row 204 (Session hub, decision D7). One controller per pane rail. Data:
-   window.jennyShell.performance.getSnapshot (frozen W4 shape {ok, settings, inference, gpu}) fetched on
-   mount, on a session change and on performance.onChanged for this session (or a host-wide event),
+   window.jennyShell.performance.getSnapshot (frozen W4 shape {ok, settings, inference, gpu}, plus row 187's
+   model_memory_split array) fetched on mount, on a session change and on performance.onChanged for this session (or a host-wide event),
    coalesced to one request in flight. An absent bridge means nothing renders.
 
    - The section is NOT one of the five summary sections (not in SECTION_KEYS, never persisted): it is
@@ -18,11 +18,14 @@
      also show. In order: an active calibrated warning (amber alert, details, Dismiss), else the engine's
      shared-memory spill cue, else (healthy) a quiet line, or a closed "Hardware memory" disclosure while the
      title bar already shows the load.
+   - Row 187 W2, counter on only: under the GPU cue, one closed line per loaded model ("Qwen4 28.1 GB") that
+     opens to its memory split (weights, context, other), then "Using the GPU now": the programs that keep the
+     GPU busy, busiest first. A reading that is missing or bad is "not available", never 0.
    Pure builders (buildPerformanceView, bodyHtml) take the snapshot and a clock; the controller owns the
    bridge, the timers and the DOM. Every dynamic string goes through escapeHtml. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('../shared/string-utils'), require('../inventory/action-button'), require('./renderer-session-rail-render'));
+    module.exports = factory(require('../../shared/string-utils'), require('../inventory/action-button'), require('./renderer-session-rail-render'));
     return;
   }
   root.rendererSessionRailPerformance = factory(root.stringUtils, root.inventoryActionButton, root.rendererSessionRailRender);
@@ -30,6 +33,8 @@
   'use strict';
 
   const escapeHtml = stringUtils.escapeHtml;
+  // Row 187 W2: the model lines and "Using the GPU now" are built in renderer-session-rail-render.js.
+  const { formatGigabytes, describeModels, describeGpuUse, modelHtml, useHtml } = railRender.performanceGpu;
   const SCHEMA_VERSION = 1;
   const LOCAL_STALE_MS = 3000; // a live reading older than this (renderer clock) is aged to stale
   const SAFETY_REFETCH_MS = 2600; // the service marks a rate stale 2.5 s after its last measurement
@@ -64,10 +69,6 @@
   }
 
   const formatPercent = (fraction) => (finite(fraction) && fraction >= 0 ? `${Math.round(Math.min(fraction, 1) * 100)}%` : '');
-
-  function formatGigabytes(bytes, jt = fallbackJt) {
-    return finite(bytes) && bytes >= 0 ? jt('chat.sessionRail.performance.gigabytes', '{value} GB', { value: (bytes / GB).toFixed(1) }) : '';
-  }
 
   // ── Metric states ────────────────────────────────────────────────────────
   function engineName(inference, jt) {
@@ -157,7 +158,7 @@
     return { ...none, kind: 'line', text };
   }
 
-  /* snapshot: {settings, inference, gpu} from performance.getSnapshot (or null before the first answer).
+  /* snapshot: {settings, inference, gpu, model_memory_split} from performance.getSnapshot (or null before the first answer).
      ageMs: how long ago it was fetched, on the renderer clock. titlebarLoadOn: the title bar already shows the
      machine load (appearance.titlebarLoad). nowMs: the clock a warning's dismissal is compared with. */
   function buildPerformanceView({ snapshot = null, ageMs = 0, jt = fallbackJt, titlebarLoadOn = false, nowMs = Date.now() } = {}) {
@@ -168,6 +169,9 @@
     const terminal = Boolean(observation && TERMINAL_PHASES.includes(observation.phase));
     const live = inference || {};
     const gpu = describeGpuCue(isObject(snapshot) ? snapshot.gpu : null, settings, { counterOn, titlebarLoadOn, nowMs, jt });
+    // Both GPU read-outs belong to the counter: off, nothing new renders.
+    const models = counterOn ? describeModels(isObject(snapshot) ? snapshot.model_memory_split : null, jt) : [];
+    const use = counterOn ? describeGpuUse(isObject(snapshot) ? snapshot.gpu : null, models, jt) : null;
     let rows = [];
     let header = '';
     let decode = null;
@@ -194,6 +198,8 @@
       rows,
       idle: jt('chat.sessionRail.performance.idle', 'Speed and cache numbers show after your next reply.'),
       gpu,
+      models,
+      use,
       attention: gpu.kind === 'warning' || gpu.kind === 'spill' ? 'warn' : '',
       live: counterOn && !terminal && isObject(decode) && (decode.state === 'available' || decode.state === 'warming'),
     };
@@ -219,7 +225,17 @@
       + lines.map((line) => `<p class="session-rail-perf-detail-line">${escapeHtml(line)}</p>`).join('') + '</details>';
   }
 
-  function gpuHtml(cue, options) {
+  // The GPU side as one string: the cue, the model lines and "Using the GPU now". render() compares it to skip repaints.
+  function gpuHtml(view, options) {
+    const { openDetails } = options;
+    const models = view.models.map((model) => modelHtml(model, openDetails)).join('');
+    const quiet = view.gpu.kind === 'line';
+    const cue = cueHtml(view.gpu, options, quiet ? models : '');
+    const own = models && !quiet ? `<div class="session-rail-perf-note" data-gpu-cue="models">${models}</div>` : '';
+    return cue + own + useHtml(view.use);
+  }
+
+  function cueHtml(cue, options, inside) {
     const { actionButton, openDetails, jt = fallbackJt } = options;
     const details = jt('chat.sessionRail.performance.details', 'Details');
     if (cue.kind === 'warning') {
@@ -236,18 +252,26 @@
     if (cue.kind === 'hardware') {
       return `<div class="session-rail-perf-note" data-gpu-cue="hardware">${detailsHtml('hardware', jt('chat.sessionRail.performance.hardwareMemory', 'Hardware memory'), cue.lines, openDetails)}</div>`;
     }
-    if (cue.kind === 'line') return `<div class="session-rail-perf-note" data-gpu-cue="line"><p class="session-rail-perf-note-text">${escapeHtml(cue.text)}</p></div>`;
+    if (cue.kind === 'line') return `<div class="session-rail-perf-note" data-gpu-cue="line"><p class="session-rail-perf-note-text">${escapeHtml(cue.text)}</p>${inside}</div>`;
     return '';
   }
 
-  // options: {actionButton (the Dismiss button's primitive), openDetails (Set), jt}
-  function bodyHtml(view, options) {
+  // The body in two parts: the turn's figures and the GPU side, which sits in a display: contents wrapper so a new
+  // GPU sample replaces only its own markup (row 187 W2). options: {actionButton, openDetails (Set), jt}
+  function bodyParts(view, options) {
     const o = options || {};
     const settings = { actionButton: o.actionButton || defaultActionButton, openDetails: o.openDetails || null, jt: o.jt || fallbackJt };
     const turn = !view.counterOn ? ''
       : view.rows.length ? `<div class="session-rail-perf-grid">${view.rows.map(cellHtml).join('')}</div>`
         : `<p class="session-rail-perf-quiet" data-row-key="idle">${escapeHtml(view.idle)}</p>`;
-    return turn + gpuHtml(view.gpu, settings);
+    return { turn, gpu: gpuHtml(view, settings) };
+  }
+
+  const wrapGpu = (gpu) => `<div class="session-rail-perf-gpu" data-rail-perf-gpu>${gpu}</div>`;
+
+  function bodyHtml(view, options) {
+    const { turn, gpu } = bodyParts(view, options);
+    return turn + wrapGpu(gpu);
   }
 
   // ── Controller ───────────────────────────────────────────────────────────
@@ -281,7 +305,7 @@
     let open = false;
     let choice = null;
     let built = false;
-    let lastBody = '';
+    let lastTurn = '';
     let lastGpu = '';
     const lastCellValues = new Map();
     const openDetails = new Set(); // details disclosures the reader opened: kept across re-renders
@@ -327,6 +351,18 @@
       return true;
     }
 
+    // A new GPU sample replaces the GPU side only; a focused model line keeps its focus.
+    function replaceGpu(gpuNode, markup) {
+      const active = doc.activeElement;
+      const focusedKey = active && gpuNode.contains(active) && active.closest('[data-rail-perf-details]')
+        ? active.closest('[data-rail-perf-details]').getAttribute('data-rail-perf-details') : null;
+      gpuNode.innerHTML = markup;
+      if (focusedKey === null) return;
+      const again = [...gpuNode.querySelectorAll('[data-rail-perf-details]')].find((node) => node.getAttribute('data-rail-perf-details') === focusedKey);
+      const summary = again && again.querySelector('summary');
+      if (summary && typeof summary.focus === 'function') summary.focus();
+    }
+
     function render() {
       if (disposed) return;
       view = buildPerformanceView({ snapshot, ageMs: fetchedAt ? Math.max(0, now() - fetchedAt) : 0, jt, titlebarLoadOn: titlebarLoadOn(), nowMs: now() });
@@ -342,16 +378,19 @@
         if (headNode && headNode.getAttribute('aria-expanded') !== expanded) headNode.setAttribute('aria-expanded', expanded);
         const valueNode = host.querySelector('[data-rail-perf-value]');
         const bodyNode = host.querySelector('[data-rail-perf-body]');
-        const gpuMarkup = gpuHtml(view.gpu, { actionButton: makeButton, openDetails, jt });
-        const body = bodyHtml(view, { actionButton: makeButton, openDetails, jt });
+        const { turn, gpu: gpuMarkup } = bodyParts(view, { actionButton: makeButton, openDetails, jt });
         if (valueNode && lastValue !== view.header) { valueNode.textContent = view.header; lastValue = view.header; }
-        if (bodyNode && lastBody !== body) {
-          if (!(view.counterOn && view.rows.length && gpuMarkup === lastGpu && patchGridCells(bodyNode, view.rows))) {
-            bodyNode.innerHTML = body;
+        if (bodyNode && (lastTurn !== turn || lastGpu !== gpuMarkup)) {
+          const gpuNode = bodyNode.querySelector('[data-rail-perf-gpu]');
+          const turnKept = lastTurn === turn || (view.counterOn && view.rows.length && patchGridCells(bodyNode, view.rows));
+          if (turnKept && gpuNode) {
+            if (lastGpu !== gpuMarkup) replaceGpu(gpuNode, gpuMarkup);
+          } else {
+            bodyNode.innerHTML = turn + wrapGpu(gpuMarkup);
             lastCellValues.clear();
             for (const row of view.rows) lastCellValues.set(row.key, cellValueHtml(row));
           }
-          lastBody = body;
+          lastTurn = turn;
           lastGpu = gpuMarkup;
         }
         const nextState = view.rows.length ? view.rows[0].state : 'idle';
@@ -382,7 +421,7 @@
       if (disposed) return;
       if (sid === sessionId) {
         if (isObject(response) && response.ok === true) {
-          snapshot = { settings: response.settings, inference: response.inference, gpu: response.gpu };
+          snapshot = { settings: response.settings, inference: response.inference, gpu: response.gpu, model_memory_split: response.model_memory_split };
           fetchedAt = now();
         } else if (snapshot) {
           // A failed refresh keeps the last reading, every live rate demoted to stale.

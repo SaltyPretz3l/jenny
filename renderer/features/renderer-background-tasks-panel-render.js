@@ -7,7 +7,7 @@
    markup stays the same between ticks. Loaded lazily with the owner. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('../shared/string-utils'), require('../inventory/action-button'), require('../inventory/segmented-control'),
+    module.exports = factory(require('../../shared/string-utils'), require('../inventory/action-button'), require('../inventory/segmented-control'),
       require('../chat/renderer-session-rail-model'), require('../chat/renderer-session-rail-render'));
     return;
   }

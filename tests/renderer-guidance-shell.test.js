@@ -424,7 +424,7 @@ test('tools card keeps authority and internal guardrail controls out of Settings
 
   const groups = card.querySelectorAll('#toolsConfigFieldList > .settings-group');
   assert.deepEqual(Array.from(groups, (group) => group.getAttribute('aria-labelledby')), [
-    'toolsFilesHeading', 'toolsWebHeading', 'toolsComputerHeading', 'toolsCodeHeading',
+    'toolsFilesHeading', 'knowledgeFoldersHeading', 'toolsWebHeading', 'toolsComputerHeading', 'toolsCodeHeading',
   ]);
   for (const group of groups) {
     assert.equal(group.getAttribute('role'), 'group');

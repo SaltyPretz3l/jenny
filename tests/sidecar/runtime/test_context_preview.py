@@ -452,6 +452,26 @@ def test_nested_breakdown_adds_up_to_used_tokens_and_matches_the_flat_one(previe
     assert result["auto_compact_model"] is None
 
 
+def test_a_long_non_ascii_history_is_measured_as_compact_utf8_like_the_node_trim(preview):
+    # About 5 MiB of UTF-8 CJK text is 6 bytes a character as \uXXXX-escaped JSON (over 8 MiB),
+    # but the Node side trims by compact UTF-8, so the sidecar must accept it.
+    _kernel, run, _root = preview
+    text = "中" * (5 * 1024 * 1024 // 3)
+    response = run(canonical_session_messages=[{"role": "user", "content": text}])
+    assert "error" not in response
+    assert response["result"]["status"] in {"estimated", "unavailable"}
+    over = run(canonical_session_messages=[{"role": "user", "content": "中" * (3 * 1024 * 1024)}])
+    assert over["error"]["code"] == -32602
+
+
+def test_a_lone_surrogate_from_a_cut_emoji_is_measured_not_refused(preview):
+    # Review of JB-009: JSON.stringify passes a lone surrogate through as an escape, which
+    # json.loads turns back into one; a strict UTF-8 encode would refuse the whole preview.
+    _kernel, run, _root = preview
+    response = run(canonical_session_messages=[{"role": "user", "content": "cut \ud83d here"}])
+    assert "error" not in response
+
+
 def _big_tool_history():
     return [
         {"role": "user", "content": "Read the file."},
@@ -486,3 +506,61 @@ def test_preview_never_moves_the_mark_and_ignores_an_unknown_one(preview):
     assert run(messages=history, tool_trim_mark="compacted-away")["result"]["used_tokens"] == plain["used_tokens"]
     assert run(messages=history, tool_trim_mark=None)["result"]["used_tokens"] == plain["used_tokens"]
     assert "error" in run(messages=history, tool_trim_mark="call_big", idle_seconds=99_999)
+
+
+def test_preview_drops_redundant_codebase_block_on_leading_layout_when_grep_callable(
+    preview, monkeypatch
+):
+    """Row 234: preview matches live send by filtering redundant codebase blocks
+    even on leading-layout engines (e.g. mock / trailing kill switch OFF)."""
+    kernel, run, root = preview
+    monkeypatch.setenv("JENNY_ENABLE_TRAILING_TURN_CONTEXT", "0")
+    big_codebase = {
+        "kind": "codebase",
+        "content": "[Codebase grounding]\n" + ("app.py:1 x = 1\n" * 400),
+    }
+    rooted = _payload(root.resolve())
+    # When grep_search is disabled, keep the codebase block.
+    kernel._config = replace(
+        kernel._config,
+        tools_enabled=True,
+        tools_grep_enabled=False,
+        tools_workspace_root=str(root.resolve()),
+    )
+    without_cb_off = run(execution_context=rooted, messages=[{"role": "user", "content": "hi"}])[
+        "result"
+    ]
+    with_cb_off = run(
+        execution_context=rooted,
+        messages=[{"role": "user", "content": "hi"}],
+        context_blocks=[big_codebase],
+    )["result"]
+    assert with_cb_off["used_tokens"] > without_cb_off["used_tokens"]
+
+    # When grep_search is callable, drop the redundant block.
+    from sidecar.ai.mcp.client import MCPToolDescriptor
+
+    kernel._mcp_client._tools_by_name["grep_search"] = MCPToolDescriptor(
+        name="grep_search",
+        description="Search workspace files.",
+        input_schema={"type": "object", "properties": {"query": {"type": "string"}}},
+        side_effecting=False,
+        server_name="jenny_local_tools",
+        source_kind="builtin",
+        tool_family="filesystem",
+    )
+    kernel._config = replace(
+        kernel._config,
+        tools_enabled=True,
+        tools_grep_enabled=True,
+        tools_workspace_root=str(root.resolve()),
+    )
+    without_cb_on = run(execution_context=rooted, messages=[{"role": "user", "content": "hi"}])[
+        "result"
+    ]
+    with_cb_on = run(
+        execution_context=rooted,
+        messages=[{"role": "user", "content": "hi"}],
+        context_blocks=[big_codebase],
+    )["result"]
+    assert with_cb_on["used_tokens"] == without_cb_on["used_tokens"]

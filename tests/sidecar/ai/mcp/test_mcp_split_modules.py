@@ -9,6 +9,7 @@ from sidecar.ai.mcp import (
     builtin_server_cli,
     builtin_server_outcome,
     builtin_server_protocol,
+    builtin_server_responses,
     builtin_server_startup,
     client,
     client_reconnect,
@@ -31,13 +32,17 @@ def test_builtin_server_hub_aliases_are_the_carved_out_objects() -> None:
         "_write_response",
     ):
         assert getattr(builtin_server, name) is getattr(builtin_server_protocol, name)
+    assert (
+        builtin_server._workspace_changed_evidence
+        is builtin_server_outcome._workspace_changed_evidence
+    )
+    # The tools/call responses carved into builtin_server_responses resolve the rest.
     for name in (
         "_add_success_trace_metadata",
         "_traced_failure_data",
         "_unpack_tool_output",
-        "_workspace_changed_evidence",
     ):
-        assert getattr(builtin_server, name) is getattr(builtin_server_outcome, name)
+        assert getattr(builtin_server_responses, name) is getattr(builtin_server_outcome, name)
     for name in ("_build_workspace_guard", "_configure_logging"):
         assert getattr(builtin_server, name) is getattr(builtin_server_startup, name)
 

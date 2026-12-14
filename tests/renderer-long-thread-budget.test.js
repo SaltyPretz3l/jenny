@@ -11,8 +11,8 @@ const {
   touchMapEntry,
 } = require('../renderer/chat/renderer-render-pipeline-projection-cache');
 const { createHydrationPipeline } = require('../renderer/chat/renderer-render-pipeline-hydration');
-const { projectTurnTree } = require('../renderer/chat/renderer-turn-tree-projector');
-const { projectTurn } = require('../renderer/chat/renderer-turn-row-projector');
+const { projectTurnTree } = require('../shared/renderer-turn-tree-projector');
+const { projectTurn } = require('../renderer/chat/renderer-stream-rehydrate');
 const {
   buildMessageProjectionFingerprint,
   computeMessageFingerprintList,

@@ -44,6 +44,15 @@
       order: -1,
       label: jt('settings.sections.readiness.title', 'Readiness'),
     },
+    // Row 202: every setting that differs from its default, with their count in the rail.
+    {
+      id: 'changes',
+      group: 'overview',
+      order: -0.5,
+      label: jt('settings.sections.changes.title', 'Changed settings'),
+      keywords: [jt('settings.sections.changes.keywords.modified', 'modified'), jt('settings.sections.changes.keywords.defaults', 'defaults'),
+        jt('settings.sections.changes.keywords.reset', 'reset all')],
+    },
     // Runs moved to Diagnostics › Runs (owner, 2026-10-03); a stored `runs`
     // section falls back to the default like any unknown id.
     // --- Jenny: what the model is, can use and remembers ---

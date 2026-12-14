@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from sidecar.ai.routing.propose_live_suggestions import live_suggestion_arguments
+from sidecar.ai.tools import plan_artifact_policy as _plan_artifact_policy
 from sidecar.ai.tools.contracts import canonicalize_tool_arguments
 from sidecar.ai.tools.plan_artifact_policy import (
     PLAN_ARTIFACT_WRITE_ARG,
@@ -73,6 +74,12 @@ def update_read_snapshot_cache(  # noqa: PLR0913
     execution_context: Any | None = None,
 ) -> None:
     if not metadata:
+        return
+    if success and (
+        (tool_name == "worktree_select" and metadata.get("active_root_changed") is True)
+        or (tool_name == "worktree_delete" and metadata.get("active_root_cleared") is True)
+    ):
+        cache.clear()
         return
     if tool_name == "read_file":
         if success:
@@ -408,3 +415,57 @@ def freeze_effective_execution_inputs(  # noqa: PLR0913
         effective_args_fingerprint=stable_hash(effective_tool_arguments),
         execution_context_payload=execution_context_payload,
     )
+
+
+def resolve_execution_inputs(  # noqa: PLR0913 - mirrors execute_tool arguments
+    kernel: Any,
+    call: ToolCallRequest,
+    *,
+    session_id: str | None,
+    logical_turn_id: str,
+    read_snapshot_cache: dict[str, dict[str, object]],
+    tool_contract: Any | None,
+    trusted_plan_artifact_write: bool | None,
+    request_context: Any | None,
+    execution_context: Any | None,
+    restored_inputs: Any | None,
+    request_outcomes: tuple[Any, ...] | None,
+) -> FrozenExecutionInputs:
+    if restored_inputs is not None:
+        from sidecar.ai.routing import tool_restored_inputs as _tool_restored_inputs
+
+        frozen_inputs = restored_inputs.bind_for_attempt(
+            call=call,
+            session_id=session_id,
+            logical_turn_id=logical_turn_id,
+            execution_context=execution_context,
+        )
+        _tool_restored_inputs.refuse_restored_mode_drift(
+            frozen_inputs,
+            read_only=bool(getattr(request_context, "read_only", False)),
+            approved_plan=getattr(request_context, "approved_plan", None),
+            trusted_plan_artifact_write=bool(trusted_plan_artifact_write),
+        )
+        return frozen_inputs
+    return freeze_effective_execution_inputs(
+        kernel,
+        call,
+        session_id=session_id,
+        read_snapshot_cache=read_snapshot_cache,
+        tool_contract=tool_contract,
+        plan_mode=bool(getattr(request_context, "plan_mode", False)),
+        read_only=bool(getattr(request_context, "read_only", False)),
+        approved_plan=getattr(request_context, "approved_plan", None),
+        trusted_plan_artifact_write=trusted_plan_artifact_write,
+        turn_id=logical_turn_id,
+        execution_context=execution_context,
+        request_context=request_context,
+        request_outcomes=request_outcomes,
+    )
+
+
+def strip_internal_execution_args(effective_tool_arguments: dict[str, Any]) -> dict[str, Any]:
+    tool_arguments = dict(effective_tool_arguments)
+    # The reserved plan-artifact marker never reaches a handler.
+    tool_arguments.pop(_plan_artifact_policy.PLAN_ARTIFACT_WRITE_ARG, None)
+    return tool_arguments

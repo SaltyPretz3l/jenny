@@ -167,3 +167,13 @@ test('removing a membership leaves the host relay token', () => {
   assert.equal(store.values.get(HOST_RELAY_TOKEN_NAME), 'owner-relay-token');
   assert.equal(store.deletes.includes(HOST_RELAY_TOKEN_NAME), false);
 });
+
+test('a ready store on basic_text is refused for the host key too with nothing written', () => {
+  const lenient = lenientStore(true);
+  lenient.getStatus = () => ({ ready: true, storageBackend: 'basic_text' });
+  const keys = createHostKeyStore({ getSecureStore: () => lenient });
+  for (const call of [() => keys.load(), () => keys.create(), () => keys.remove(), () => keys.restore(crypto.randomBytes(32))]) {
+    assertUnavailable(call);
+  }
+  assert.deepEqual(lenient.sets, []);
+});

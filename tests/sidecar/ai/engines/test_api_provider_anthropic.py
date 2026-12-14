@@ -31,6 +31,7 @@ from sidecar.ai.engines.api_provider_anthropic_wire import (
     system_parts,
     thinking_plan,
 )
+from sidecar.ai.engines.base import VideoNote
 from sidecar.ai.engines.media_input import AudioClip
 from sidecar.ai.engines.provider_descriptor_v6 import ProviderDescriptorError
 from sidecar.ai.engines.provider_http import ProviderHttpError, is_retryable_http_status
@@ -896,6 +897,52 @@ def test_the_audio_key_is_ignored() -> None:
 
     assert build_messages(
         "", [{**row, "audio": [clip]}], vision=True, replay={}
+    ) == build_messages("", [row], vision=True, replay={})
+
+
+def _jpeg(data: bytes) -> VisionImage:
+    return VisionImage(mime_type="image/jpeg", width=1, height=1, frame_count=1, data=data)
+
+
+def _image_block(image: VisionImage) -> dict[str, Any]:
+    return {
+        "type": "image",
+        "source": {"type": "base64", "media_type": image.mime_type, "data": image.as_base64()},
+    }
+
+
+def test_a_video_note_sits_between_the_hand_images_and_the_stills() -> None:
+    hand, still_a, still_b = _jpeg(b"hand"), _jpeg(b"a"), _jpeg(b"b")
+    row = {
+        "role": "user",
+        "content": "what happens",
+        "images": [hand, still_a, still_b],
+        "video_note": VideoNote("NOTE", 2),
+    }
+
+    assert build_messages("", [row], vision=True, replay={}) == [
+        {
+            "role": "user",
+            "content": [
+                _image_block(hand),
+                {"type": "text", "text": "NOTE"},
+                _image_block(still_a),
+                _image_block(still_b),
+                {"type": "text", "text": "what happens"},
+            ],
+        }
+    ]
+
+
+def test_a_video_note_is_dropped_without_vision_and_when_it_cannot_split() -> None:
+    hand, still = _jpeg(b"hand"), _jpeg(b"a")
+    row = {"role": "user", "content": "look", "images": [hand, still]}
+
+    assert build_messages(
+        "", [{**row, "video_note": VideoNote("NOTE", 2)}], vision=False, replay={}
+    ) == [{"role": "user", "content": [{"type": "text", "text": "look"}]}]
+    assert build_messages(
+        "", [{**row, "video_note": VideoNote("NOTE", 3)}], vision=True, replay={}
     ) == build_messages("", [row], vision=True, replay={})
 
 

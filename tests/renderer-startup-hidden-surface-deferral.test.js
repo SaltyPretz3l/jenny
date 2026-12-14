@@ -11,6 +11,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const vm = require('node:vm');
+const { JSDOM } = require('jsdom');
 
 const ROOT = path.resolve(__dirname, '..');
 
@@ -18,19 +19,13 @@ function readIndexHtml() {
   return fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
 }
 
-/* Matches <script ...src="..."...></script> tags, capturing the full opening
- * tag attributes so we can distinguish eager (no `defer`) from lazy loads. */
+/* Every <script src> of index.html in document order, with whether it is
+ * `defer`red, so we can distinguish eager from lazy loads. */
 function extractScriptTags(html) {
-  const pattern = /<script\s+([^>]*)src="([^"]+)"([^>]*)><\/script>/gi;
-  const tags = [];
-  let match;
-  while ((match = pattern.exec(html)) !== null) {
-    const attrs = `${match[1]} ${match[3]}`;
-    tags.push({
-      src: match[2],
-      deferred: /\bdefer\b/.test(attrs),
-    });
-  }
+  const dom = new JSDOM(html);
+  const tags = [...dom.window.document.querySelectorAll('script[src]')]
+    .map((node) => ({ src: node.getAttribute('src'), deferred: node.hasAttribute('defer') }));
+  dom.window.close();
   return tags;
 }
 
@@ -91,17 +86,35 @@ test('script-loader-utils.js and renderer-ide-xterm-loader.js form a real, Commo
   assert.equal(typeof browserContext.rendererIdeXtermLoader?.isXtermRuntimeReady, 'function');
 });
 
-test('the pty terminal panel only awaits the xterm loader when a real (non-injected) terminal factory is in play', () => {
+test('the pty terminal panel only awaits the xterm loader when a real (non-injected) terminal factory is in play', async () => {
   const { createIdePtyTerminalPanel } = require('../renderer/features/renderer-ide-pty-terminal-panel');
   assert.equal(typeof createIdePtyTerminalPanel, 'function');
-  // Structural guard: the source must reference the lazy loader module name,
-  // not a bare `new globalRef.Terminal` with no runtime-load gate.
-  const source = fs.readFileSync(
-    path.join(ROOT, 'renderer/features/renderer-ide-pty-terminal-panel.js'),
-    'utf8'
-  );
-  assert.ok(
-    source.includes("resolveModule('rendererIdeXtermLoader', './renderer-ide-xterm-loader')"),
-    'the panel must resolve the lazy xterm loader module rather than assuming the vendor globals are already present'
-  );
+  // The panel resolves the lazy loader through the browser global the boot script registers (the same name the
+  // renderer manifest uses): a recording loader that reports the vendor runtime absent and then fails to load it.
+  const calls = [];
+  const spawns = [];
+  const previous = globalThis.rendererIdeXtermLoader;
+  globalThis.rendererIdeXtermLoader = {
+    isXtermRuntimeReady: () => { calls.push('isReady'); return false; },
+    ensureXtermRuntime: () => { calls.push('ensure'); return Promise.resolve(false); },
+  };
+  try {
+    const baseDeps = {
+      getWorkspacePtyApi: () => ({ spawn: async (dims) => { spawns.push(dims); return { ok: true, sessionId: 'pty-1' }; }, onData: () => () => {}, onExit: () => () => {} }),
+      markStartupAudit: () => {},
+    };
+    const real = createIdePtyTerminalPanel(baseDeps);
+    assert.equal(await real.startSession(), false, 'a failed runtime load fails the start');
+    assert.ok(calls.includes('ensure'), 'a real terminal factory has the panel load the xterm runtime through the lazy loader first');
+    assert.deepEqual(spawns, [], 'and nothing is spawned while the runtime is missing');
+    real.dispose?.();
+
+    calls.length = 0;
+    const injected = createIdePtyTerminalPanel({ ...baseDeps, createTerminal: () => ({}), createFitAddon: () => ({}) });
+    await injected.startSession().catch(() => {});
+    assert.equal(calls.includes('ensure'), false, 'an injected terminal factory never touches the vendor loader');
+    injected.dispose?.();
+  } finally {
+    if (previous === undefined) delete globalThis.rendererIdeXtermLoader; else globalThis.rendererIdeXtermLoader = previous;
+  }
 });

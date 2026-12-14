@@ -12,14 +12,13 @@ import re
 from dataclasses import dataclass
 
 from sidecar.ai.error_codes import CMP_TOOL_CAP_EXCEEDED, CMP_TOOL_EXECUTION_FAILED
-from sidecar.ai.tools.builtins import shell_settings
 from sidecar.ai.tools.builtins.edit_fallbacks import (
     FallbackAmbiguity,
     FallbackMatch,
     find_fallback,
 )
 from sidecar.ai.tools.builtins.file_state import build_no_match_message
-from sidecar.ai.tools.builtins.filesystem import failure_result
+from sidecar.ai.tools.builtins.filesystem_common import failure_result
 from sidecar.ai.tools.contracts import ToolHandlerResult
 
 EditSpec = tuple[str, str, bool]
@@ -116,10 +115,7 @@ def _prepare_match(
     old, new = normalize_newlines(old), normalize_newlines(new)
     occurrences = content.count(old)
     fallback = None
-    if (
-        occurrences == 0 and not replace_all
-        and shell_settings.default_on_feature_enabled("edit_match_fallbacks")
-    ):
+    if occurrences == 0 and not replace_all:
         fallback = find_fallback(content, old, new)
         if isinstance(fallback, FallbackMatch):
             return (

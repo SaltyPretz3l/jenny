@@ -23,8 +23,10 @@ const { channelAudience } = require('../../server/team/project-visibility');
 const { removeTreeSync } = require('../../services/fs-remove-no-follow');
 const { isScopeNote } = require('../../services/host/team-chat-extras');
 const { createCollabCast } = require('./helpers/team-collab-cast');
+const { pollUntil } = require('./helpers/poll-wait');
 const { createChatFixture } = require('./helpers/team-chat-fixture');
 const { batch, must, note } = require('./helpers/team-board-kit');
+require('./helpers/no-disk-flush').stubForFile();
 
 const [ALPHA, ASK_TEXT, CANARY, CANARY_2, CANARY_BETA] = ['chan_project_alpha', '<@jenny> what is on the board?',
   'zebra-quartz-71', 'otter-basalt-42', 'heron-cobalt-93'];
@@ -33,7 +35,7 @@ const sse = (frames) => frames.map((frame) => `data: ${typeof frame === 'string'
 const textAnswer = (text) => sse([{ choices: [{ delta: { content: text } }] }, '[DONE]']);
 const PROPOSING = textAnswer('Here is a change for the board.\n```board\nnote A new idea from Jenny\n```\n');
 async function settle(jenny) {
-  for (let i = 0; i < 200 && jenny.inFlight() > 0; i += 1) await new Promise((resolve) => { setTimeout(resolve, 2); });
+  await pollUntil(() => jenny.inFlight() === 0, { timeoutMs: 3000, stepMs: 2 });
 }
 
 function scriptedScheduler(answers) {

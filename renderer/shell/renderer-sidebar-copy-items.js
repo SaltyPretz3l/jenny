@@ -21,7 +21,7 @@
   'use strict';
 
   var jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
-  var stringUtils = globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : {});
+  var stringUtils = globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : {});
   var GENERAL_PROJECT_ID = 'project_general';
 
   /** The title the sidebar row shows (whitespace collapsed, the default title for an untitled chat). */

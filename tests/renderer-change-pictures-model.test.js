@@ -13,11 +13,7 @@ function change(overrides) {
   }, overrides);
 }
 
-function deferred() {
-  let resolve;
-  const promise = new Promise((r) => { resolve = r; });
-  return { promise, resolve };
-}
+const { deferred } = require('./helpers/deferred');
 
 const flush = () => new Promise((r) => setImmediate(r));
 

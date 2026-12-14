@@ -104,24 +104,39 @@ function withAdmissionWait(runtime, summary) {
   return { ...summary, admission_wait: admissionWait };
 }
 
+// One record read per paused row, still no prompt: only a paused row needs its
+// resume and start facts. Every other row stays index-only, so a long queue
+// costs no disk reads per snapshot.
+function readRecord(runtime, summary, record) {
+  if (record) return record;
+  if (summary.status !== 'paused' || typeof runtime.store?.get !== 'function') return null;
+  try { return runtime.store.get(summary.work_id) || null; } catch (_error) { return null; }
+}
+
 // A paused row says whether Resume can move it, by the scheduler's own rule
 // (restart-paused work with no checkpoint for its attempt cannot continue).
-// One record read per paused row, still no prompt; every other status, and a
-// runtime whose scheduler cannot answer, carries null.
-function withResumable(runtime, summary, record = null) {
+// Every other status, and a runtime whose scheduler cannot answer, carries null.
+function withResumable(runtime, summary, work) {
   if (summary.status !== 'paused' || typeof runtime.scheduler?.canResume !== 'function') {
     return { ...summary, resumable: null };
   }
   let resumable;
-  try {
-    const work = record || runtime.store.get(summary.work_id);
-    resumable = Boolean(work) && runtime.scheduler.canResume(work) === true;
-  } catch (_error) { resumable = false; }
+  try { resumable = Boolean(work) && runtime.scheduler.canResume(work) === true; }
+  catch (_error) { resumable = false; }
   return { ...summary, resumable };
 }
 
+// F2 (2026-12-14 review): a reply a restart interrupted already ran (it has an
+// attempt), so the renderer must not draw its delivered prompt as a queued
+// message. Null when the record was not read.
+function withStartFacts(summary, work) {
+  return { ...summary, started: work ? Boolean(work.attempt) : null,
+    recovery_kind: work?.recovery?.kind || null };
+}
+
 function decorateSummary(runtime, summary, record = null) {
-  return withResumable(runtime, withAdmissionWait(runtime, summary), record);
+  const work = readRecord(runtime, summary, record);
+  return withStartFacts(withResumable(runtime, withAdmissionWait(runtime, summary), work), work);
 }
 
 class RuntimeApplicationService {

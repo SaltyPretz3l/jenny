@@ -53,7 +53,7 @@ const {
 const PROJECT_AUDIT_FILE = 'team-project-audit.json';
 // Schema 1 (no `project_floors`), schema 2 (no `board_id` on an entry) and schema 3 (no `approval_id`, `call_id` or
 // `plan_decision`) are read and upgraded in memory; the next append writes schema 4.
-const PROJECT_AUDIT_SCHEMA_VERSION = 4;
+const PROJECT_AUDIT_SCHEMA_VERSION = 5;
 const PROJECT_AUDIT_LIMITS = Object.freeze({
   MAX_ENTRIES: 10_000,
   MAX_BYTES: 4 * 1024 * 1024,
@@ -187,7 +187,26 @@ const PROJECT_AUDIT_KIND_RULES = Object.freeze({
   // the status changes. The member and the conversation: no title is in any key.
   conversation_resolved: lifecycleKind(),
   conversation_reopened: lifecycleKind(),
+  // Row 145 E1 (schema 5): a project admin changed the project's execution mode (project-settings.js), the mode as a
+  // number (0 off, 1 copy, 2 synced); a dependency prepare started and finished (execution/dep-prepare.js), the outcome
+  // (1 ready, 0 not), its length and the count of package lists. No path, command or package name is in any key.
+  execution_mode_changed: Object.freeze({
+    session_id: false, board_id: false, actor_member_id: true, prompter_member_id: false, tool_name: false, decision: false,
+    detail: Object.freeze(['mode']),
+  }),
+  env_prepare_started: Object.freeze({
+    session_id: false, board_id: false, actor_member_id: true, prompter_member_id: false, tool_name: false, decision: false,
+    detail: null,
+  }),
+  env_prepare_finished: Object.freeze({
+    session_id: false, board_id: false, actor_member_id: true, prompter_member_id: false, tool_name: false, decision: false,
+    detail: Object.freeze(['ok', 'duration_ms', 'manifests']),
+  }),
 });
+// The schema that added a kind: a file of an older schema holding it is not of its schema, so it is refused.
+const KIND_SINCE = Object.freeze({ execution_mode_changed: 5, env_prepare_started: 5, env_prepare_finished: 5 });
+// The detail keys bounded below a count's own range: the mode's three values and the outcome's two.
+const DETAIL_MAX = Object.freeze({ mode: 2, ok: 1 });
 // Not the membership log's `PROJECT_AUDIT_KINDS` (audit-log.js), a different list.
 const PROJECT_AUDIT_ENTRY_KINDS = Object.freeze(Object.keys(PROJECT_AUDIT_KIND_RULES));
 const DECISIONS = Object.freeze(['approved', 'denied']);
@@ -234,6 +253,7 @@ function validDetail(entry, keys, optional = false) {
   if (!isPlainObject(detail) || !hasExactKeys(detail, keys) || !keys.every((key) => isCount(detail[key]))) return false;
   // `ref_seq` names an earlier entry of this log.
   if (keys.includes('guidance_chars') && detail.guidance_chars < 1) return false;
+  if (keys.some((key) => Object.hasOwn(DETAIL_MAX, key) && detail[key] > DETAIL_MAX[key])) return false;
   return !keys.includes('ref_seq') || (detail.ref_seq >= 1 && detail.ref_seq < entry.seq);
 }
 
@@ -250,7 +270,8 @@ function validEntry(entry) {
 }
 
 const validBase = (doc, schemaVersion) => validLogDocument(doc, {
-  schemaVersion, maxEntries: PROJECT_AUDIT_LIMITS.MAX_ENTRIES, validEntry,
+  schemaVersion, maxEntries: PROJECT_AUDIT_LIMITS.MAX_ENTRIES,
+  validEntry: (entry) => validEntry(entry) && (KIND_SINCE[entry.kind] ?? 0) <= schemaVersion,
 });
 
 // Each floor is above the log's own and at most `next_seq`, and no kept entry of its project lies below it.
@@ -275,7 +296,8 @@ function liftEntries(entries, version) {
 }
 
 // The document to hold, or null to refuse the file. A schema 1 file is upgraded with no project floors, and a
-// schema 1, 2 or 3 file with each key a later schema added null on every entry. A newer schema is refused.
+// schema 1, 2 or 3 file with each key a later schema added null on every entry; a schema 4 file needs no new key (schema
+// 5 added kinds only). A newer schema is refused.
 function parseDocument(stored) {
   if (!isPlainObject(stored)) return null;
   const version = stored.schema_version;
@@ -285,7 +307,7 @@ function parseDocument(stored) {
   }
   if (!Object.hasOwn(stored, 'project_floors')) return null;
   const { project_floors: floors, ...rest } = stored;
-  const older = version === 2 || version === 3;
+  const older = version === 2 || version === 3 || version === 4;
   const base = older ? { ...rest, entries: liftEntries(rest.entries, version) } : rest;
   if (!validBase(base, older ? version : PROJECT_AUDIT_SCHEMA_VERSION) || !validFloors(floors, base)) return null;
   return older ? { ...base, schema_version: PROJECT_AUDIT_SCHEMA_VERSION, project_floors: floors } : stored;

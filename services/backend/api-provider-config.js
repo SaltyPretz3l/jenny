@@ -38,7 +38,7 @@ const API_PROVIDER_MODEL_PREFIX = 'api-provider/';
 const CONTROL_RE = /[\u0000-\u001f\u007f]/;
 const ERROR_CODE_RE = /^[a-z][a-z_]{0,39}$/;
 
-const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+const { isRecord: isObject } = require('../value-utils');
 
 function positiveLimit(value) {
   return Number.isInteger(value) && value > 0 && value <= MAX_LIMIT_TOKENS ? value : undefined;

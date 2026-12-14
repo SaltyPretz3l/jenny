@@ -13,21 +13,20 @@ from sidecar.ai.config import resolve_effective_max_tokens  # noqa: F401 - phase
 from sidecar.ai.container import BrainContainer
 from sidecar.ai.context.builder import (
     ContextBuilder,
-    diagram_guidance_kwargs,
     normalize_learned_lessons,
-    request_workspace_root_kwargs,
 )
 from sidecar.ai.context.prompt_cache import resolve_current_date
-from sidecar.ai.context.turn_context import trailing_turn_context_enabled
+from sidecar.ai.error_codes import CMP_CHAT_LIMITS_CHANGED
 from sidecar.ai.routing.auto_checkpoint import (  # noqa: F401 - phase hub
     prepare_resume_restore_point,
 )
 from sidecar.ai.routing.iteration_limits import (  # noqa: F401 - phase hub
     effective_max_loop_wall_seconds,
     effective_max_tools_per_turn,
+    is_sub_agent_surface,
 )
 from sidecar.ai.routing.router import ChatDecision
-from sidecar.ai.tools.assembly import engine_receives_native_tool_schemas
+from sidecar.ai.routing.turn_prompt import TurnPromptInput, build_system_prompt_for_statuses
 from sidecar.ai.tools.plan_artifact_policy import PLAN_ARTIFACT_WRITE_ARG
 from sidecar.runtime.approval_plan import (  # noqa: F401 - phase hub
     ApprovalPlan,
@@ -43,7 +42,7 @@ from sidecar.runtime.approval_resume_window import (  # noqa: F401 - re-exported
     approved_call,
 )
 from sidecar.runtime.chat_decision_render import _chat_response_from_decision
-from sidecar.runtime.chat_models import ChatResponse
+from sidecar.runtime.chat_models import ChatRequestError, ChatResponse
 from sidecar.runtime.chat_response_builders import _terminal_chat_response
 from sidecar.runtime.chat_resume_prefix import (  # noqa: F401 - re-exported by chat.py
     _build_live_approval_working_messages,
@@ -85,6 +84,58 @@ _APPROVAL_PLAN_DRIFT_DIAGNOSTIC_COMPONENTS = frozenset(
 # reinitialize) differs from the frozen plan on every attempt.
 _APPROVAL_ENVIRONMENT_DRIFT_COMPONENTS = frozenset({"message_history", "system_prompt"})
 
+# Drift that means the turn's limits changed while it was paused, for example after an
+# upgrade raised a budget or after the owner changed a limit. The turn cannot resume;
+# sending the message again starts it under the new limits.
+_LIMITS_DRIFT_COMPONENTS = frozenset({"tool_budget"})
+LIMITS_DRIFT_ERRORS = frozenset({"quota_policy_changed"})
+LIMITS_CHANGED_MESSAGE = (
+    "Your limits changed while this turn was paused. Send your message again."
+)
+
+
+def limits_changed_request_error(
+    *, request_id: str, trace_id: str | None, session_id: str | None,
+) -> ChatRequestError:
+    """The readable refusal for a resume whose limits drifted since it paused."""
+    return ChatRequestError(
+        request_id=request_id,
+        trace_id=trace_id,
+        session_id=session_id,
+        code=CMP_CHAT_LIMITS_CHANGED,
+        message=LIMITS_CHANGED_MESSAGE,
+        rpc_code=-32000,
+        retryable=False,
+    )
+
+
+def is_limits_drift(error: BaseException) -> bool:
+    """True for a resume refusal that only says the limits changed."""
+    if isinstance(error, InnerRetryableTurnError):
+        return bool(_LIMITS_DRIFT_COMPONENTS.intersection(error.diagnostic_components))
+    return isinstance(error, ValueError) and str(error) in LIMITS_DRIFT_ERRORS
+
+
+def restore_quota_or_refuse(
+    runtime: Any, config: Any, value: Any, *, request_ids: tuple[str, str | None, str | None],
+) -> None:
+    """Restore a paused turn's quota owner (approval plan or checkpoint continuation).
+
+    A quota policy changed since the pause is the readable limits-changed refusal;
+    every other restore failure propagates unchanged.
+    """
+    from sidecar.ai.routing.quota_runtime import restore_runtime_quota
+
+    try:
+        restore_runtime_quota(runtime, config, value)
+    except ValueError as error:
+        if not is_limits_drift(error):
+            raise
+        request_id, trace_id, session_id = request_ids
+        raise limits_changed_request_error(
+            request_id=request_id, trace_id=trace_id, session_id=session_id,
+        ) from error
+
 
 def _approval_resume_deadline(plan: Any, *, max_loop_wall_seconds: float) -> float:
     existing = getattr(plan, "wall_clock_deadline", None)
@@ -115,7 +166,11 @@ def _approval_resume_exhausted_factory(
                 logging.WARNING,
                 component="runtime.chat_resume",
                 event="sidecar.runtime.chat_send.approval_plan_drift",
-                message="Approval plan drifted after resume retries were exhausted.",
+                message=(
+                    "Approval plan drifted after resume retries were exhausted."
+                    if error.retryable
+                    else "Approval plan drifted; environment drift is not retried."
+                ),
                 status=TURN_STATE_PREEMPTED,
                 trace_id=plan.trace_id,
                 request_id=plan.request_id,
@@ -124,8 +179,19 @@ def _approval_resume_exhausted_factory(
                     "terminal_subcode": TERMINAL_SUBCODE_PREEMPTED_PLAN_DRIFT,
                     "attempt_count": attempts,
                     "mismatch_components": mismatch_components,
+                    # Additive: present only when the prompt itself drifted.
+                    **(
+                        {"prompt_sections_changed": list(error.diagnostic_sections)}
+                        if error.diagnostic_sections
+                        else {}
+                    ),
                 },
             )
+            if is_limits_drift(error):
+                raise limits_changed_request_error(
+                    request_id=plan.request_id, trace_id=plan.trace_id,
+                    session_id=plan.session_id,
+                ) from error
             return _terminal_chat_response(
                 request_id=plan.request_id,
                 status=TURN_STATE_PREEMPTED,
@@ -213,35 +279,18 @@ def _build_live_approval_system_prompt(
     pinned_current_date = str(
         plan.request_context.current_date or resolve_current_date()
     ).strip()
-    kwargs: dict[str, Any] = {
-        "learned_lessons": learned_lessons,
-        "subagent_routing": plan.request_context.subagent_routing,
-        "session_start_date": session_start_date,
-        "current_date": pinned_current_date,
-        "tool_statuses": list(tool_statuses),
-        "latest_user_content": plan.latest_user_content,
-        "engine_type": stack.config.engine_type,
-        "native_tool_schemas": engine_receives_native_tool_schemas(
-            getattr(stack, "engine", None)
-        ),
-        "include_skills": False,
-        "workspace_manifest_enabled": getattr(
-            stack.config, "tools_workspace_manifest_enabled", False
-        ),
-        # The frozen tail already carries the turn's trailing turn-context row.
-        "defer_turn_context": trailing_turn_context_enabled(stack.config),
-    }
-    # Resume keeps the original request authority's root (None = unbound).
-    kwargs.update(request_workspace_root_kwargs(
-        stack.config, getattr(plan.request_context, "execution_context", None),
-    ))
-    # The same diagram language as the original turn (the prompt hash must match).
-    kwargs.update(diagram_guidance_kwargs(stack.config))
-    if plan.prompt_cache_enabled:
-        kwargs["cache_aware"] = True
-    return stack.router._context_builder.build_system_prompt(
-        stack.config.system_prompt, **kwargs
+    turn_input = TurnPromptInput(
+        config=stack.config,
+        engine=getattr(stack, "engine", None),
+        context_builder=stack.router._context_builder,
+        request_context=plan.request_context,
+        learned_lessons=learned_lessons,
+        prompt_cache_enabled=bool(plan.prompt_cache_enabled),
+        pinned_current_date=pinned_current_date,
+        latest_user_content=plan.latest_user_content,
+        session_start_date=session_start_date,
     )
+    return build_system_prompt_for_statuses(turn_input, tuple(tool_statuses))
 
 
 def _build_live_dynamic_system_messages(
@@ -263,6 +312,7 @@ def _build_live_dynamic_system_messages(
         # A plan whose request carried a personality block already holds that
         # ``## Personality`` row; a second bare one would read as drift here.
         personality_rendered=plan_personality_block_present(plan),
+        is_sub_agent=is_sub_agent_surface(request_context),
         execution_context=execution_context,
     )
     if plan is not None:

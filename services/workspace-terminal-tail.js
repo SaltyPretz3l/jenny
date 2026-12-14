@@ -16,7 +16,7 @@
 
 'use strict';
 
-const { createAnsiStreamStripper } = require('../renderer/shared/ansi-stream-utils');
+const { createAnsiStreamStripper } = require('../shared/ansi-stream-utils');
 
 const DEFAULT_MAX_CHARS = 65536;
 const DEFAULT_READ_LINES = 80;

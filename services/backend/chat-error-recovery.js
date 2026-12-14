@@ -51,6 +51,13 @@ const RECOVERY_ACTIONS = Object.freeze({
     label: 'Run again',
     priority: 10,
   }),
+  // Sends a continue message into the same session: the turn's earlier tools already ran, so no replay.
+  continue_turn: Object.freeze({
+    id: 'continue_turn',
+    kind: 'continue',
+    label: 'Continue',
+    priority: 10,
+  }),
   // Out of credit (CMP-CLOUD-1005): the fix is on the provider's Console billing page.
   open_console: Object.freeze({
     id: 'open_console',
@@ -104,6 +111,10 @@ const RECOVERY_COPY = Object.freeze({
   input_changed: Object.freeze({
     title: 'Changed while it waited',
     hint: 'Something this step depended on changed after it asked, so it did not run. Retry to have Jenny look again.',
+  }),
+  approval_preempted: Object.freeze({
+    title: 'Approved step did not run',
+    hint: 'The approved step did not run: the session changed while it waited for you. Work done before it is kept.',
   }),
   sidecar_transport: Object.freeze({
     title: 'Sidecar connection issue',
@@ -299,6 +310,11 @@ function classifyAssistantError(errorPayload, {
   if (/: decision_frozen_input_changed$/u.test(String(payload.message || '').trim())) {
     return 'input_changed';
   }
+  // An approved step the sidecar preempted because the session's plan changed while it waited: it did not
+  // run, and earlier tools of the turn already did, so a Retry would replay them.
+  if (status === 'preempted' && subcode === 'plan_drift') {
+    return 'approval_preempted';
+  }
   if (subcode === 'thinking_budget') {
     return 'thinking_budget';
   }
@@ -378,6 +394,8 @@ function recoveryActionIdsForClass(recoveryClass, errorPayload) {
       return ['resume_paused_reply'];
     case 'app_restart_rerun':
       return ['rerun_interrupted_reply'];
+    case 'approval_preempted':
+      return ['continue_turn', 'open_diagnostics'];
     case 'run_mode_changed':
     case 'input_changed':
       return ['retry_turn'];

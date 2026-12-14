@@ -16,7 +16,7 @@ const { normalizeToolCategoryOverrides } = require('../services/backend/session-
 const { SessionExecutionAuthority, getTrustedExecutionBinding } = require('../services/backend/session-execution-authority');
 const { TOOL_NETWORK_CLASSIFICATION, applySessionLockdownToToolPreferences, isToolAvailableDuringSessionLockdown } = require('../services/backend/session-lockdown-gate');
 const { evaluatePolicy, normalizePolicySnapshot } = require('../services/tools/tool-policy-evaluator');
-const { buildFeatureFlags, INTERNAL_FEATURE_FLAG_KEYS, FEATURE_OVERRIDE_KEYS, normalizeFeatureOverrides } = require('../services/feature-flags');
+const { buildFeatureFlags, FEATURE_OVERRIDE_KEYS, normalizeFeatureOverrides } = require('../services/feature-flags');
 const { buildManagedSidecarConfig } = require('../services/backend/managed-sidecar-config');
 const { createDefaultRegistry } = require('../services/tools');
 const { ELECTRON_BRIDGE_TOOL_NAMES } = require('../services/backend/electron-tool-bridge');
@@ -140,7 +140,7 @@ test('the flag is declared on by default, internal, and rolled back by its env s
   assert.equal(buildFeatureFlags({}).tools_browser_use_enabled, true);
   assert.equal(buildFeatureFlags({ JENNY_ENABLE_TOOLS_BROWSER_USE: '1' }).tools_browser_use_enabled, true);
   assert.equal(buildFeatureFlags({ JENNY_ENABLE_TOOLS_BROWSER_USE: '0' }).tools_browser_use_enabled, false);
-  assert.ok(INTERNAL_FEATURE_FLAG_KEYS.includes('tools_browser_use_enabled'));
+  assert.equal(FEATURE_OVERRIDE_KEYS.includes('tools_browser_use_enabled'), false);
   assert.ok(!FEATURE_OVERRIDE_KEYS.includes('tools_browser_use_enabled'));
   assert.deepEqual(normalizeFeatureOverrides({ tools_browser_use_enabled: false }), {});
 });

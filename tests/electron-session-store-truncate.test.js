@@ -12,9 +12,6 @@ const {
   ElectronSessionStore,
 } = require('../services/backend/electron-session-store');
 const {
-  SessionShadowStore,
-} = require('../services/backend/session-shadow-store');
-const {
   TurnEventJournal,
 } = require('../services/backend/turn-event-journal');
 const {
@@ -211,49 +208,6 @@ test('truncateAfterMessage with empty content patches to empty string but keeps 
   assert.equal(session.messages[2].content, '');
 });
 
-test('SessionShadowStore.truncateAfterMessage mirrors the primary contract', () => {
-  const userDataPath = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-truncate-shadow-'));
-  trackDirectory(userDataPath);
-  const shadow = new SessionShadowStore(path.join(userDataPath, 'shadow-sessions.json'));
-  shadow.upsertSession('sess_shadow', {
-    title: 'Shadow',
-    messages: [
-      { id: 'msg_user_1', role: 'user', content: 'one', timestamp: '2026-01-01T00:00:00.000Z' },
-      { id: 'msg_ai_1', role: 'assistant', content: 'reply one', timestamp: '2026-01-01T00:00:01.000Z' },
-      { id: 'msg_user_2', role: 'user', content: 'two', timestamp: '2026-01-01T00:00:02.000Z' },
-    ],
-    turn_events: [
-      {
-        event_id: 'e1', turn_id: 'turn_1', kind: 'user_bubble',
-        primary_message_id: 'msg_user_1', source_message_ids: ['msg_user_1'], payload: {},
-      },
-      {
-        event_id: 'e2', turn_id: 'turn_1', kind: 'assistant_text_segment',
-        primary_message_id: 'msg_ai_1', source_message_ids: ['msg_user_1'], payload: {},
-      },
-      {
-        event_id: 'e3', turn_id: 'turn_2', kind: 'user_bubble',
-        primary_message_id: 'msg_user_2', source_message_ids: ['msg_user_2'], payload: {},
-      },
-    ],
-  });
-  // Refuses non-user.
-  assert.equal(shadow.truncateAfterMessage('sess_shadow', 'msg_ai_1', {}), null);
-  // Refuses unknown session/message.
-  assert.equal(shadow.truncateAfterMessage('nope', 'msg_user_1', {}), null);
-  assert.equal(shadow.truncateAfterMessage('sess_shadow', 'nope', {}), null);
-  // Happy path: editing the first prompt makes turn_1 the target turn — its
-  // stale events are discarded whole, and later turn_2 goes with it (CTL-001).
-  const summary = shadow.truncateAfterMessage('sess_shadow', 'msg_user_1', {
-    replaceMessageContent: 'edited one',
-  });
-  assert.ok(summary);
-  const session = shadow.getSession('sess_shadow');
-  assert.equal(session.messages.length, 1);
-  assert.equal(session.messages[0].content, 'edited one');
-  assert.deepEqual(session.turn_events, [], 'target turn and later turns are discarded whole');
-});
-
 test('TurnEventJournal.purgeTurnsAfter drops only non-surviving turn ids', () => {
   const userDataPath = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-truncate-journal-'));
   trackDirectory(userDataPath);
@@ -293,26 +247,17 @@ test('TurnEventJournal.purgeTurnsAfter accepts an array argument', () => {
   assert.equal(purged, 1);
 });
 
-test('editUserMessageAndTruncate via backendService composes store + shadow + journal', async () => {
+test('editUserMessageAndTruncate via backendService composes store + journal', async () => {
   const { editUserMessageAndTruncate } = require('../services/backend/backend-sessions');
   const { store, userDataPath } = freshStore();
   const { id: sessionId } = store.createSession({ title: 'Composed' });
   seedConversation(store, sessionId);
-  const shadowPath = path.join(userDataPath, 'shadow-sessions.json');
-  const shadowStore = new SessionShadowStore(shadowPath);
-  // Mirror the seeded session into the shadow store.
-  shadowStore.upsertSession(sessionId, {
-    title: 'Composed',
-    messages: store.getSession(sessionId).messages,
-    turn_events: store.getSession(sessionId).turn_events,
-  });
   const journal = new TurnEventJournal(path.join(userDataPath, 'journal.json'));
   journal.append(sessionId, 'turn_1', [{ event_id: 'j1' }]);
   journal.append(sessionId, 'turn_2', [{ event_id: 'j2' }]);
 
   const service = {
     sessionStore: store,
-    shadowStore,
     turnEventJournal: journal,
   };
 
@@ -323,10 +268,6 @@ test('editUserMessageAndTruncate via backendService composes store + shadow + jo
   const after = store.getSession(sessionId);
   assert.equal(after.messages.length, 1);
   assert.equal(after.messages[0].content, 'edited first prompt');
-  // Shadow mirrored.
-  const shadowAfter = shadowStore.getSession(sessionId);
-  assert.equal(shadowAfter.messages.length, 1);
-  assert.equal(shadowAfter.messages[0].content, 'edited first prompt');
   // Editing the first prompt makes turn_1 the target turn, so the journal is
   // purged in lockstep with the store: BOTH turns go (CTL-001).
   assert.equal(journal.list(sessionId, 'turn_1').length, 0);
@@ -335,17 +276,13 @@ test('editUserMessageAndTruncate via backendService composes store + shadow + jo
 
 test('editUserMessageAndTruncate durably rolls canonical history back when journal purge fails', async () => {
   const { editUserMessageAndTruncate } = require('../services/backend/backend-sessions');
-  const { store, userDataPath } = freshStore();
+  const { store } = freshStore();
   const { id: sessionId } = store.createSession({ title: 'Rollback' });
   seedConversation(store, sessionId);
   const before = store.getSession(sessionId);
-  const shadowStore = new SessionShadowStore(path.join(userDataPath, 'shadow-rollback.json'));
-  shadowStore.upsertSession(sessionId, before);
-  const shadowBefore = shadowStore.getSession(sessionId);
   const logs = [];
   const result = await editUserMessageAndTruncate({
     sessionStore: store,
-    shadowStore,
     turnEventJournal: {
       purgeTurnsAfter() {
         return { ok: false, purged: 0, durable: false, reason: 'disk_failed' };
@@ -355,7 +292,6 @@ test('editUserMessageAndTruncate durably rolls canonical history back when journ
   }, sessionId, 'msg_user_1', { content: 'must roll back' });
   assert.equal(result, null);
   assert.deepEqual(store.getSession(sessionId), before);
-  assert.deepEqual(shadowStore.getSession(sessionId), shadowBefore);
   assert.equal(logs.some((entry) => entry.event === 'session.truncate_rolled_back' && entry.data.ok), true);
 });
 
@@ -366,15 +302,12 @@ test('editUserMessageAndTruncate restores cache and disk when truncate durabilit
   seedConversation(store, sessionId);
   assert.equal(store.flushSession(sessionId), true);
   const before = store.getSession(sessionId);
-  const shadowStore = new SessionShadowStore(path.join(userDataPath, 'shadow-durability.json'));
-  shadowStore.upsertSession(sessionId, before);
   let journalCalls = 0;
   const logs = [];
   store.flushSession = () => false;
 
   const result = await editUserMessageAndTruncate({
     sessionStore: store,
-    shadowStore,
     turnEventJournal: {
       purgeTurnsAfter() {
         journalCalls += 1;

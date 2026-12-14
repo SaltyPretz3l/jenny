@@ -2,8 +2,6 @@
 
 const { describe, test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const { JSDOM } = require('jsdom');
 
 const { createArtifactPanelV2 } = require('../renderer/features/renderer-artifact-panel-v2-render');
@@ -14,10 +12,10 @@ const { buildDownloadPayload, createArtifactPanelActions } = require('../rendere
 const { resolveArtifactViewCapabilities } = require('../renderer/features/renderer-artifact-view-capabilities');
 const prefs = require('../renderer/features/renderer-artifact-review-prefs');
 const artifactsUtils = require('../renderer/features/renderer-artifacts-utils');
+const { assertDeclares, loadCascade } = require('./helpers/css-cascade');
 
-const ARTIFACT_PANEL_CSS = fs.readFileSync(path.join(__dirname, '..', 'styles', 'artifact-panel.css'), 'utf8');
-const ANCHORED_LISTBOX_CSS = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'inventory', 'inventory-anchored-listbox.css'), 'utf8');
-const INVENTORY_CSS = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'inventory', 'inventory.css'), 'utf8');
+const CSS = loadCascade();
+const gutter = /^var\(--side-panel-gutter\)/;
 
 function artifact(kind, id = kind, timestamp = '2026-08-17T12:00:00.000Z') {
   if (kind === 'image') return { id, sessionId: 's1', artifactType: 'image', timestamp, title: id };
@@ -61,8 +59,8 @@ function makePanelHarness(t, initialArtifacts = []) {
 
 describe('Artifact Panel V3 view capabilities and segmented control', () => {
   test('Canvas chrome owns the renamed icon and text button presentation', () => {
-    assert.match(ARTIFACT_PANEL_CSS, /\.artifact-panel-icon-btn \{[\s\S]*?width: 22px;[\s\S]*?height: 22px;/);
-    assert.match(ARTIFACT_PANEL_CSS, /\.artifact-panel-text-btn \{/);
+    assertDeclares(CSS, '.artifact-panel-icon-btn', { width: '22px', height: '22px' });
+    assert.ok(CSS.rulesFor('.artifact-panel-text-btn').length > 0, 'the text button has its own rule');
   });
 
   test('the five dual-view kinds expose Preview and Code; code/image/text stay single-view', () => {
@@ -350,8 +348,10 @@ describe('Artifact Panel V3 switcher', () => {
   });
 
   test('managed listbox uses the overlay tier and viewport-bounded height', () => {
-    assert.match(ANCHORED_LISTBOX_CSS, /z-index:\s*calc\(var\(--z-overlay\) \+ 6\)/);
-    assert.match(ANCHORED_LISTBOX_CSS, /max-height:\s*min\(320px, calc\(100vh - 8px\)\)/);
+    assertDeclares(CSS, '.inv-anchored-listbox', {
+      'z-index': 'calc(var(--z-overlay) + 6)',
+      'max-height': 'min(320px, calc(100vh - 8px))',
+    });
   });
 });
 
@@ -480,24 +480,28 @@ describe('Artifact Panel V3 layout', () => {
   // fill) and the wrapping content padding are gone; only the toolbar's
   // bottom hairline survives.
   test('tool output renders full bleed with the semantic diff token contract', () => {
-    assert.match(ARTIFACT_PANEL_CSS, /\.artifact-output-viewer \{[\s\S]*?grid-template-rows: minmax\(0, 1fr\);[\s\S]*?border: 0;[\s\S]*?border-radius: 0;[\s\S]*?background: transparent;/);
-    const viewerBlock = ARTIFACT_PANEL_CSS.match(/\.artifact-output-viewer \{[^}]*\}/);
-    assert.ok(viewerBlock, 'the viewer rule must exist');
-    assert.doesNotMatch(viewerBlock[0], /border-radius: var\(--radius-sm\)|border: 1px|background: color-mix/, 'no frame, no inset fill');
-    assert.match(
-      ARTIFACT_PANEL_CSS,
-      /\.artifact-panel-v3 \.artifact-panel-v2-content-host \.artifact-preview-content:has\(\.artifact-output-viewer\) \{[\s\S]*?padding: 0;/,
-      'the wrapping content padding is removed for the output viewer case'
+    assertDeclares(CSS, '.artifact-output-viewer', {
+      'grid-template-rows': 'minmax(0, 1fr)', border: '0', 'border-radius': '0', background: 'transparent',
+    });
+    const viewerFrame = CSS.rulesFor('.artifact-output-viewer').flatMap((rule) => rule.declarations)
+      .filter(([prop, value]) => (prop === 'border-radius' && /var\(--radius-sm\)/.test(value))
+        || (prop === 'border' && /^1px/.test(value))
+        || (prop === 'background' && /^color-mix/.test(value)));
+    assert.deepEqual(viewerFrame, [], 'no frame, no inset fill');
+    assertDeclares(
+      CSS,
+      '.artifact-panel-v3 .artifact-panel-v2-content-host .artifact-preview-content:has(.artifact-output-viewer)',
+      { padding: '0' },
     );
-    assert.doesNotMatch(ARTIFACT_PANEL_CSS, /\.artifact-output-toolbar/, 'no fake "Output" toolbar row');
-    assert.match(ARTIFACT_PANEL_CSS, /\.artifact-output-body \{[\s\S]*?overflow: auto;/, 'scrolling stays on the body');
-    assert.match(ARTIFACT_PANEL_CSS, /\.artifact-output-line--add,[\s\S]*?var\(--widget-tool-success-color\) 9%/);
-    assert.match(ARTIFACT_PANEL_CSS, /\.artifact-output-line--remove,[\s\S]*?var\(--widget-tool-error-color\) 9%/);
-    assert.match(ARTIFACT_PANEL_CSS, /\.artifact-output-line--hunk,[\s\S]*?var\(--accent-cyan\) 7%/);
-    assert.match(ARTIFACT_PANEL_CSS, /\.artifact-output-body \.diff-line-add \.diff-content \{ color: color-mix\(in srgb, var\(--widget-tool-success-color\) 76%/);
-    assert.match(ARTIFACT_PANEL_CSS, /\.artifact-output-body \.diff-line-remove \.diff-content \{ color: color-mix\(in srgb, var\(--widget-tool-error-color\) 76%/);
-    assert.match(ARTIFACT_PANEL_CSS, /\.artifact-review-panel:not\(\.artifact-panel-nowrap\) \.artifact-output-body \.diff-hunk \{ min-width: 0; \}/);
-    assert.match(ARTIFACT_PANEL_CSS, /\.artifact-panel-v3 \.artifact-panel-v2-scroll:has\(\.artifact-output-viewer\) \{ overflow: hidden; \}/);
+    assert.equal(CSS.rulesMatching(/\.artifact-output-toolbar/).length, 0, 'no fake "Output" toolbar row');
+    assertDeclares(CSS, '.artifact-output-body', { overflow: 'auto' }); // scrolling stays on the body
+    assertDeclares(CSS, '.artifact-output-line--add', { background: /var\(--widget-tool-success-color\) 9%/ });
+    assertDeclares(CSS, '.artifact-output-line--remove', { background: /var\(--widget-tool-error-color\) 9%/ });
+    assertDeclares(CSS, '.artifact-output-line--hunk', { background: /var\(--accent-cyan\) 7%/ });
+    assertDeclares(CSS, '.artifact-output-body .diff-line-add .diff-content', { color: /^color-mix\(in srgb, var\(--widget-tool-success-color\) 76%/ });
+    assertDeclares(CSS, '.artifact-output-body .diff-line-remove .diff-content', { color: /^color-mix\(in srgb, var\(--widget-tool-error-color\) 76%/ });
+    assertDeclares(CSS, '.artifact-review-panel:not(.artifact-panel-nowrap) .artifact-output-body .diff-hunk', { 'min-width': '0' });
+    assertDeclares(CSS, '.artifact-panel-v3 .artifact-panel-v2-scroll:has(.artifact-output-viewer)', { overflow: 'hidden' });
   });
 
   // Owner report 2026-08-20 follow-up: the OTHER artifact body shells (code
@@ -506,28 +510,23 @@ describe('Artifact Panel V3 layout', () => {
   // they are the body, not a card. The legacy Artifacts view keeps its look —
   // the override is panel-scoped, never global.
   test('every artifact body shell renders full bleed inside the panel', () => {
-    const flatBlock = ARTIFACT_PANEL_CSS.match(
-      /\.artifact-review-panel \.artifact-editor-shell,[\s\S]*?\.artifact-review-panel \.artifact-preview-mermaid-shell \{[^}]*\}/
-    );
-    assert.ok(flatBlock, 'the panel-scoped shell flattening block exists');
-    assert.match(flatBlock[0], /border-radius: 0;/);
-    assert.match(flatBlock[0], /border: 0;/);
-    assert.match(flatBlock[0], /background: transparent;/);
-    assert.match(flatBlock[0], /box-shadow: none;/);
-    for (const shell of [
-      'artifact-preview-pre', 'artifact-preview-web-shell', 'artifact-preview-chart-host',
-    ]) {
-      assert.ok(flatBlock[0].includes(`.artifact-review-panel .${shell}`), `${shell} is covered`);
+    // One rule flattens every shell; each must be on its selector list.
+    const shells = ['artifact-editor-shell', 'artifact-preview-pre', 'artifact-preview-web-shell', 'artifact-preview-chart-host', 'artifact-preview-mermaid-shell'];
+    const flatRules = CSS.rulesFor('.artifact-review-panel .artifact-editor-shell');
+    assert.ok(flatRules.length > 0, 'the panel-scoped shell flattening block exists');
+    for (const shell of shells) {
+      assertDeclares(CSS, `.artifact-review-panel .${shell}`, {
+        'border-radius': '0', border: '0', background: 'transparent', 'box-shadow': 'none',
+      });
+      assert.ok(flatRules.some((rule) => rule.selectors.includes(`.artifact-review-panel .${shell}`)), `${shell} is covered`);
     }
-    assert.match(
-      ARTIFACT_PANEL_CSS,
-      /\.artifact-review-panel \.artifact-preview-mermaid-host \.mermaid-viewport svg \{ border-radius: 0; \}/,
-      'the mermaid diagram squares off but keeps its own fill'
-    );
-    assert.match(
-      ARTIFACT_PANEL_CSS,
-      /\.artifact-panel-v3 \.artifact-panel-v2-content-host \.artifact-preview-content:has\(\.artifact-preview-pre\) \{[\s\S]*?padding: 0;/,
-      'text-like bodies drop the wrapping padding like the output viewer'
+    // the mermaid diagram squares off but keeps its own fill
+    assertDeclares(CSS, '.artifact-review-panel .artifact-preview-mermaid-host .mermaid-viewport svg', { 'border-radius': '0' });
+    // text-like bodies drop the wrapping padding like the output viewer
+    assertDeclares(
+      CSS,
+      '.artifact-panel-v3 .artifact-panel-v2-content-host .artifact-preview-content:has(.artifact-preview-pre)',
+      { padding: '0' },
     );
   });
 
@@ -535,73 +534,71 @@ describe('Artifact Panel V3 layout', () => {
   // the tool-output viewer's inline control). Non-editor bodies flip through
   // the panel-level class; Monaco flips through setWordWrap.
   test('the panel-level nowrap class flips every non-editor text body', () => {
-    assert.match(
-      ARTIFACT_PANEL_CSS,
-      /\.artifact-file-preview-row > code \{[\s\S]*?white-space: pre-wrap;[\s\S]*?overflow-wrap: anywhere;/,
-      'the file-preview list wraps by default, matching the other text bodies'
-    );
-    assert.match(
-      ARTIFACT_PANEL_CSS,
-      /\.artifact-review-panel\.artifact-panel-nowrap \.artifact-file-preview-row > code \{[\s\S]*?white-space: pre;/,
-      'nowrap flips the file-preview list'
-    );
-    assert.match(
-      ARTIFACT_PANEL_CSS,
-      /\.artifact-review-panel\.artifact-panel-nowrap \.artifact-preview-pre \{[\s\S]*?white-space: pre;[\s\S]*?overflow-x: auto;/,
-      'nowrap flips the read-only source pre and scrolls horizontally'
-    );
+    // the file-preview list wraps by default, matching the other text bodies
+    assertDeclares(CSS, '.artifact-file-preview-row > code', { 'white-space': 'pre-wrap', 'overflow-wrap': 'anywhere' });
+    // nowrap flips the file-preview list
+    assertDeclares(CSS, '.artifact-review-panel.artifact-panel-nowrap .artifact-file-preview-row > code', { 'white-space': 'pre' });
+    // nowrap flips the read-only source pre and scrolls horizontally
+    assertDeclares(CSS, '.artifact-review-panel.artifact-panel-nowrap .artifact-preview-pre', { 'white-space': 'pre', 'overflow-x': 'auto' });
   });
 
   test('the danger styling lives in the inventory', () => {
-    assert.doesNotMatch(ARTIFACT_PANEL_CSS, /\.inv-context-menu-item--danger/);
-    assert.match(INVENTORY_CSS, /\.inv-context-menu-item--danger\s*\{/);
+    // Which sheet holds the rule is the point of this test, so both lookups name their sheet.
+    assert.equal(CSS.rulesMatching(/\.inv-context-menu-item--danger/, { sheet: 'artifact-panel.css' }).length, 0);
+    assert.ok(CSS.rulesFor('.inv-context-menu-item--danger', { sheet: 'renderer/inventory/inventory.css' }).length > 0);
   });
 });
 
 describe('Artifact Panel V3 cohesion pass (shared gutter, flat surface, single header row)', () => {
-  function block(css, selector) {
-    const start = css.indexOf(selector + ' {');
-    assert.notEqual(start, -1, selector + ' rule exists');
-    return css.slice(start, css.indexOf('}', start));
-  }
-
   test('header is 36px and header/controls/footer/note/code body all use the shared gutter', () => {
-    assert.match(block(ARTIFACT_PANEL_CSS, '.artifact-panel-header'), /height: 36px;[\s\S]*?padding-inline: var\(--side-panel-gutter\)/);
-    assert.match(block(ARTIFACT_PANEL_CSS, '.artifact-panel-controls'), /padding-inline: var\(--side-panel-gutter\)/);
-    assert.match(block(ARTIFACT_PANEL_CSS, '.artifact-panel-status'), /padding-inline: var\(--side-panel-gutter\)/);
-    assert.match(block(ARTIFACT_PANEL_CSS, '.artifact-output-line'), /padding-inline-start: var\(--side-panel-gutter\)/);
-    assert.match(block(ARTIFACT_PANEL_CSS, '.artifact-panel-v3 #artifactReviewDetailNote'), /padding: var\(--space-4\) var\(--side-panel-gutter\)[\s\S]*?font-size: var\(--font-size-footnote\);[\s\S]*?font-weight: 400;/);
-    assert.match(ARTIFACT_PANEL_CSS, /#artifactReviewDetailNote\.detail-note-error \{ color: var\(--widget-stop-color\); \}/);
+    assertDeclares(CSS, '.artifact-panel-header', { height: '36px', 'padding-inline': gutter });
+    assertDeclares(CSS, '.artifact-panel-controls', { 'padding-inline': gutter });
+    assertDeclares(CSS, '.artifact-panel-status', { 'padding-inline': gutter });
+    assertDeclares(CSS, '.artifact-output-line', { 'padding-inline-start': 'var(--side-panel-gutter)' });
+    assertDeclares(CSS, '.artifact-panel-v3 #artifactReviewDetailNote', {
+      padding: /^var\(--space-4\) var\(--side-panel-gutter\)/, 'font-size': 'var(--font-size-footnote)', 'font-weight': '400',
+    });
+    assertDeclares(CSS, '.artifact-panel-v3 #artifactReviewDetailNote.detail-note-error', { color: 'var(--widget-stop-color)' });
   });
 
   test('only the header and footer carry hairlines; the controls row has none', () => {
-    assert.match(block(ARTIFACT_PANEL_CSS, '.artifact-panel-header'), /border-bottom: 1px solid var\(--border-default\)/);
-    assert.match(block(ARTIFACT_PANEL_CSS, '.artifact-panel-status'), /border-top: 1px solid var\(--border-default\)/);
-    assert.doesNotMatch(block(ARTIFACT_PANEL_CSS, '.artifact-panel-controls'), /border/);
+    assertDeclares(CSS, '.artifact-panel-header', { 'border-bottom': /^1px solid var\(--border-default\)/ });
+    assertDeclares(CSS, '.artifact-panel-status', { 'border-top': /^1px solid var\(--border-default\)/ });
+    const controlsBorders = CSS.rulesFor('.artifact-panel-controls').flatMap((rule) => rule.declarations)
+      .filter(([prop, value]) => /border/.test(prop) || /border/.test(value));
+    assert.deepEqual(controlsBorders, [], 'the controls row carries no border');
   });
 
   test('the controls row collapses unless it holds a real control', () => {
-    assert.match(
-      ARTIFACT_PANEL_CSS,
-      /\.artifact-panel-controls:not\(:has\(\s*\[data-artifact-panel-view-slot\] > \*,\s*\[data-artifact-panel-v2-stepper-slot\] > \*,\s*\.artifact-panel-text-btn:not\(\.hidden\)\s*\)\) \{ display: none; \}/
+    assertDeclares(
+      CSS,
+      '.artifact-panel-controls:not(:has([data-artifact-panel-view-slot] > *, [data-artifact-panel-v2-stepper-slot] > *, .artifact-panel-text-btn:not(.hidden)))',
+      { display: 'none' },
     );
   });
 
   test('the kind caption is neutral: muted caption text, no accent tint', () => {
-    const caption = block(ARTIFACT_PANEL_CSS, '.artifact-panel-kind-caption');
-    assert.match(caption, /color: var\(--text-muted\);/);
-    assert.doesNotMatch(caption, /--accent|--holo|text-transform/);
+    assertDeclares(CSS, '.artifact-panel-kind-caption', { color: 'var(--text-muted)' });
+    const tinted = CSS.rulesFor('.artifact-panel-kind-caption').flatMap((rule) => rule.declarations)
+      .filter(([prop, value]) => /--accent|--holo|text-transform/.test(`${prop}: ${value}`));
+    assert.deepEqual(tinted, [], 'no accent tint, no text-transform');
   });
 
   test('wrapped output lines hang-indent their continuation rows', () => {
-    assert.match(ARTIFACT_PANEL_CSS, /\.artifact-review-panel:not\(\.artifact-panel-nowrap\) \.artifact-output-line-content \{ padding-inline-start: calc\(4px \+ 2ch\); text-indent: -2ch; \}/);
+    assertDeclares(CSS, '.artifact-review-panel:not(.artifact-panel-nowrap) .artifact-output-line-content', {
+      'padding-inline-start': 'calc(4px + 2ch)', 'text-indent': '-2ch',
+    });
   });
 
   test('legacy V2 header/toolbar/footer rules are gone while the live stepper and footer action stay', () => {
-    for (const dead of ['.artifact-panel-v2-header', '.artifact-panel-v2-title', '.artifact-panel-v2-toolbar', '.artifact-panel-v2-text-btn', '.artifact-panel-v2-footer {', '.artifact-panel-v2-footer-meta', '.artifact-panel-v2-delete-btn']) {
-      assert.equal(ARTIFACT_PANEL_CSS.includes(dead), false, dead);
+    const mentions = (name) => CSS.rulesMatching((rule) => rule.selectors.some((selector) => selector.includes(name)));
+    for (const dead of ['.artifact-panel-v2-header', '.artifact-panel-v2-title', '.artifact-panel-v2-toolbar', '.artifact-panel-v2-text-btn', '.artifact-panel-v2-footer-meta', '.artifact-panel-v2-delete-btn']) {
+      assert.equal(mentions(dead).length, 0, dead);
     }
-    assert.equal(ARTIFACT_PANEL_CSS.includes('.artifact-panel-v2-footer-action'), true);
-    assert.equal(ARTIFACT_PANEL_CSS.includes('.artifact-panel-v2-stepper'), true);
+    // `.artifact-panel-v2-footer` itself, not the live `-footer-action`
+    const footerRules = CSS.rulesMatching((rule) => rule.selectors.some((selector) => selector.endsWith('.artifact-panel-v2-footer')));
+    assert.equal(footerRules.length, 0, '.artifact-panel-v2-footer');
+    assert.ok(mentions('.artifact-panel-v2-footer-action').length > 0);
+    assert.ok(mentions('.artifact-panel-v2-stepper').length > 0);
   });
 });

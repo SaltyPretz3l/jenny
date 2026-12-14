@@ -14,6 +14,9 @@
    rerun, an answer for a previous session dropped), pauses while the document or the chat view is hidden, and never polls.
    It stays hidden until its own session's first answer and for a chat without a folder or a Git repo. The
    Session rail need not be showing.
+   The rail also tells the bar when this chat's worktree state changes (window `jenny:session-worktree-changed`,
+   { sessionId, status }): `missing` drops the stale branch and hides the control at once (spec C8); any other
+   change re-reads once, so the bar follows a worktree that comes back or a chat that moves.
    Returns { sync, dispose }. sync() re-reads the session. It re-syncs on the events the session rail uses:
    `jenny:focused-chat-changed` (window) and `transcript-view-rendered` (the pane's timeline); the pane
    composition's header sync calls syncAll(). A pane hosted in the IDE dock gets no bar and reads nothing.
@@ -30,8 +33,8 @@
   const DIFF_SELECTOR = '[data-session-bar-diff]';
   const SCHEMA_VERSION = 1;
   const REFETCH_DELAY_MS = 120;
-  // An unavailable answer with one of these reasons (or state not_applicable) means "no folder / no repo".
-  const NO_REPO_REASONS = new Set(['no_workspace', 'not_applicable', 'not_a_git_repository']);
+  // An unavailable answer with one of these reasons (or state not_applicable) means "no folder / no repo / missing worktree".
+  const NO_REPO_REASONS = new Set(['no_workspace', 'not_applicable', 'not_a_git_repository', 'session_worktree_missing']);
   const BRANCH_GLYPH = '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="5" cy="3.75" r="1.5"/><circle cx="5" cy="12.25" r="1.5"/><circle cx="11" cy="6" r="1.5"/><path d="M5 5.25v5.5M11 7.5c0 2.5-6 1.5-6 3.5"/></svg>';
   const mounted = new Set(); // every live bar's sync, for a rename (syncAll)
   const mountedByCluster = new WeakMap(); // cluster -> dispose of its live bar; a remount retires it
@@ -214,6 +217,19 @@
       void readChanges();
     }
 
+    // The rail read this chat's summary and its worktree state changed (see the header).
+    function onWorktreeChanged(event) {
+      const detail = event && event.detail;
+      if (disposed || !button || !detail || detail.sessionId !== diffSession) return;
+      if (detail.status === 'missing') {
+        generation += 1; // a read in flight started before the folder went; its answer is dropped
+        diff = null;
+        paintDiff();
+        return;
+      }
+      scheduleRead();
+    }
+
     function onVisibility() {
       if (disposed || viewHidden() || !owed) return;
       owed = false;
@@ -263,6 +279,7 @@
     }
     listen(win, 'jenny:focused-chat-changed', sync);
     listen(o.chatTimeline, 'transcript-view-rendered', sync);
+    listen(win, 'jenny:session-worktree-changed', onWorktreeChanged);
 
     function dispose() {
       if (disposed) return;

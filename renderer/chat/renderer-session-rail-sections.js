@@ -75,11 +75,48 @@
       gearOff: settings ? '' : jt('sessionRail.settingsMissing', 'Settings is not available here.'),
     }];
     const displayPath = text(data.display_path);
-    if (displayPath) rows.push({ kind: 'folder', key: 'path', icon: 'folder', name: baseName(displayPath) || displayPath, text: displayPath, title: displayPath, copyPath: displayPath });
+    const worktreeMissing = text(data.worktree_status).toLowerCase() === 'missing';
+    const missingFolder = text(data.worktree_folder_name);
+    if (displayPath) {
+      rows.push({ kind: 'folder', key: 'path', icon: 'folder', name: baseName(displayPath) || displayPath, text: displayPath, title: displayPath, copyPath: displayPath });
+    } else if (worktreeMissing && missingFolder) {
+      rows.push({
+        kind: 'folder', key: 'path', icon: 'folder', name: missingFolder,
+        text: jt('sessionRail.worktree.missingFolder', 'missing'), missing: true,
+        title: jt('sessionRail.worktree.missingFolderTitle', 'Worktree folder is no longer on disk'),
+      });
+    }
     const branch = text(data.branch);
-    if (branch) {
-      const worktree = text(data.worktree_id) ? jt('chat.sessionRail.environment.worktree', 'worktree') : '';
-      rows.push({ kind: 'fact', key: 'branch', icon: 'branch', text: branch, meta: worktree, title: branch });
+    const detached = data.detached === true;
+    const head = text(data.head);
+    const worktreeId = text(data.worktree_id);
+    const hasBranchRow = Boolean(branch || detached || worktreeMissing || (worktreeId && displayPath));
+    let branchLabel = '';
+    if (hasBranchRow) {
+      const sandbox = text(data.execution_environment).toLowerCase() === 'sandbox';
+      const switchOff = hosted ? hostedOff
+        : (sandbox ? jt('sessionRail.worktree.sandboxOff', 'Not available in sandbox mode.')
+          : (seams.worktreeSwitch !== true ? jt('sessionRail.worktree.seamMissing', 'Switching worktrees is not available here.')
+            : (hub.streaming === true ? jt('workspace.rootNudge.waitIdle', 'Wait for this chat to finish first.') : '')));
+      branchLabel = worktreeMissing ? jt('sessionRail.worktree.missing', 'Worktree missing')
+        : (branch || (detached
+          ? (head ? jt('sessionRail.worktree.detachedHead', 'HEAD ({sha})', { sha: head.slice(0, 7) }) : jt('sessionRail.worktree.detached', 'Detached HEAD'))
+          : (data.git_checking === true ? jt('chat.sessionRail.state.checking', 'Checking…') : jt('sessionRail.worktree.unnamed', 'Worktree'))));
+      const tag = worktreeMissing ? jt('sessionRail.worktree.switch', 'Switch')
+        : (worktreeId ? jt('chat.sessionRail.environment.worktree', 'worktree') : '');
+      rows.push({
+        kind: 'branch', key: 'branch', icon: worktreeMissing ? '' : 'branch',
+        ...(worktreeMissing ? { dot: { tone: 'warn', pulse: false } } : {}),
+        text: branchLabel, meta: tag, tag, missing: worktreeMissing,
+        disabled: Boolean(switchOff), reason: switchOff,
+        showNote: Boolean(switchOff && (hosted || sandbox || (seams.worktreeSwitch === true && hub.streaming === true))),
+        title: switchOff || (worktreeMissing
+          ? jt('sessionRail.worktree.missingTitle', 'Worktree folder was removed. Click to return to main or pick another worktree.')
+          : jt('sessionRail.worktree.switchTitle', "Switch this chat's Git worktree")),
+        ariaLabel: worktreeMissing
+          ? jt('sessionRail.worktree.missingAria', 'Worktree missing, switch worktree')
+          : `${jt('sessionRail.worktree.branchLabel', 'Branch')}: ${branchLabel}${tag ? `, ${tag}` : ''}`,
+      });
     }
     /* Row 211 Wave B (D5 A): one row for the dialog that holds both. Its value is the two counts the dialog lists
        ("3 · 5", or "3 · Off" while Memory is off for the chat; one side alone while the other is not known); the
@@ -96,8 +133,16 @@
     rows.push({ kind: 'runmode', key: 'runmode', label: jt('composer.runMode.title', 'Run mode'), fullAuto, value: fullAuto ? '' : token, disabled: Boolean(modeOff), reason: modeOff,
       pillText: model.runModeLabel('full_auto', jt, true), turnOffLabel: jt('sessionRail.hub.turnOff', 'Turn off'),
       options: ['ask', 'auto', 'plan'].concat(token === 'propose' ? ['propose'] : []).map((mode) => ({ value: mode, label: model.runModeLabel(mode, jt, false) })) }); // Propose joins only while the chat is in it
-    const folded = [text(data.project_name), branch, model.runModeLabel(fullAuto ? 'full_auto' : token, jt, fullAuto)].filter(Boolean).join(SEP);
-    return { valueText: '', foldedValue: folded, parts: null, dot: null, rows, defaultOpen: true };
+    const folded = worktreeMissing
+      ? jt('sessionRail.worktree.missing', 'Worktree missing')
+      : (worktreeId && branchLabel
+        ? [text(data.project_name), branchLabel].filter(Boolean).join(SEP)
+        : [text(data.project_name), branchLabel, model.runModeLabel(fullAuto ? 'full_auto' : token, jt, fullAuto)].filter(Boolean).join(SEP));
+    return {
+      valueText: '', foldedValue: folded, parts: null, dot: null, rows, defaultOpen: true,
+      ...(worktreeMissing ? { foldedDot: { tone: 'warn', pulse: false }, foldedMissing: true } : {}),
+      ...(!worktreeMissing && worktreeId && branchLabel ? { foldedTag: jt('chat.sessionRail.environment.worktree', 'worktree') } : {}),
+    };
   }
 
   /* ── Outputs and Changes (C21) ───────────────────────────────────────── */

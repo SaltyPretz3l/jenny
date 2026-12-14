@@ -1,7 +1,7 @@
 /* Home dashboard "While you were away" reader + widget (UMD). */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('../shell/renderer-away-digest-model'), require('../shared/log-view-utils'));
+    module.exports = factory(require('../../shared/renderer-away-digest-model'), require('../shared/log-view-utils'));
     return;
   }
   // Both globals load AFTER this script in index.html; resolve them at first

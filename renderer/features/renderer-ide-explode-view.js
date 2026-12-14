@@ -52,7 +52,7 @@
   const { createOverlaySvg, appendArrowMarker, viewBoxFor } = globalRef.rendererIdeMapAtlasView
     || require('./renderer-ide-map-atlas-view');
 
-  const defaultEscapeHtml = (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+  const defaultEscapeHtml = (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
   const SVG_NS = 'http://www.w3.org/2000/svg';
 

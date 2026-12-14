@@ -9,11 +9,7 @@ const assert = require('node:assert/strict');
 
 const { startBackendService } = require('../services/backend/local-engine-lifecycle');
 
-function deferred() {
-  let resolve;
-  const promise = new Promise((resolvePromise) => { resolve = resolvePromise; });
-  return { promise, resolve };
-}
+const { deferred } = require('./helpers/deferred');
 
 function makeService({ engine, openaiCompatible = { port: 8033, apiUrl: '' } }) {
   const calls = [];
@@ -75,12 +71,13 @@ for (const [label, engine] of [
   assert.equal(progress.includes('ollama_start'), false);
 });
 
-for (const [label, engine, openaiCompatible] of [
-  ['the Ollama engine', 'ollama', undefined],
-  ['an openai-compatible endpoint on Ollama /v1', 'openai-compatible', { port: 8033, apiUrl: 'http://localhost:11434/v1' }],
+for (const [label, engine, openaiCompatible, decoupled] of [
+  ['the Ollama engine (coupled kill switch)', 'ollama', undefined, false],
+  ['an openai-compatible endpoint on Ollama /v1', 'openai-compatible', { port: 8033, apiUrl: 'http://localhost:11434/v1' }, true],
 ]) {
   test(`${label} still joins the Ollama start before initialize`, async () => {
     const service = makeService({ engine, openaiCompatible });
+    service.featureFlags = { decoupled_startup_load: decoupled };
     service.defaultModel = 'qwen3:8b';
     const progress = [];
     const starting = startBackendService(service, { onProgress: (phase) => progress.push(phase) });
@@ -94,6 +91,21 @@ for (const [label, engine, openaiCompatible] of [
     assert.ok(progress.includes('ollama_ready'));
   });
 }
+
+test('the Ollama engine with decoupled startup runs sidecar initialize before Ollama finishes starting', async () => {
+  const service = makeService({ engine: 'ollama' });
+  service.defaultModel = 'qwen3:8b';
+  const progress = [];
+  const starting = startBackendService(service, { onProgress: (phase) => progress.push(phase) });
+  await starting;
+  assert.ok(service.calls.includes('sidecar:initialize'), 'sidecar initializes before Ollama settles');
+  assert.equal(service.calls.includes('ollama:settled'), false, 'Ollama start still in flight');
+  assert.deepEqual(service.ollamaManager.startOptions, { optional: false });
+  service.ollamaGate.resolve();
+  await new Promise((resolve) => setImmediate(resolve));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.ok(progress.includes('ollama_ready'));
+});
 
 // D2 (owner, final): Ollama is fully lazy at boot unless it is the boot load target.
 function withLocalEngines(service, localEngines) {

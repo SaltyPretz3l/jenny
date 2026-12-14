@@ -20,6 +20,7 @@ const { createTeamBoardHost } = require('../../server/team/boards/team-board-hos
 const { batch, must, tree } = require('./helpers/team-board-kit');
 const { gif, jpeg, png, sha, webp } = require('./helpers/team-board-pictures');
 const { createTeamProjectFixture } = require('./helpers/team-project-fixture');
+require('./helpers/no-disk-flush').stubForFile();
 
 const UNKNOWN_BOARD = 'board_00000000-0000-4000-8000-00000000dead';
 const START = Date.UTC(2026, 10, 15, 9, 0, 0);

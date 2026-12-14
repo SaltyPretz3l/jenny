@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { normalizeSubagentRouting, applySubagentRoutingPatch } = require('../services/subagent-routing-settings');
+const { normalizeSubagentRouting, applySubagentRoutingPatch, LOCAL_SUBAGENT_ALIAS } = require('../services/subagent-routing-settings');
 const { ShellConfigService } = require('../services/shell-config-service');
 const { applyFeatureSettingsPatch, buildFeatureStatePayload } = require('../services/feature-settings-service');
 const { buildManagedSidecarConfig } = require('../services/backend/managed-sidecar-config');
@@ -133,4 +133,27 @@ test('row 194: a one-field patch (the Model roles helper row, a limits row) keep
   assert.equal(limit.chatgpt.defaultModel, 'astra');
   assert.equal(limit.chatgpt.maxEffort, 'low');
   assert.deepEqual(limit['codex-cli'], normalizeSubagentRouting()['codex-cli']);
+});
+
+test('row 179 P5: the fixed alias local is a default and an allowed entry for every provider, never an api-provider preference', () => {
+  const api = applySubagentRoutingPatch({}, { 'api-provider': { defaultModel: 'local', allowedModels: ['local'] } })['api-provider'];
+  assert.equal(LOCAL_SUBAGENT_ALIAS, 'local');
+  assert.equal(api.defaultModel, 'local');
+  assert.deepEqual(api.allowedModels, ['local']);
+  for (const provider of ['chatgpt', 'codex-cli', 'api-provider']) {
+    const row = applySubagentRoutingPatch({}, { [provider]: { defaultModel: 'local', allowedModels: ['local'] } })[provider];
+    assert.equal(row.defaultModel, 'local', provider);
+    assert.deepEqual(row.allowedModels, ['local'], provider);
+    const read = normalizeSubagentRouting({ [provider]: { defaultModel: 'local', allowedModels: ['local'] } })[provider];
+    assert.equal(read.defaultModel, 'local', provider);
+    assert.deepEqual(read.allowedModels, ['local'], provider);
+  }
+  assert.throws(() => applySubagentRoutingPatch({}, { 'api-provider': { preferredModels: ['local'] } }), /invalid/);
+  assert.deepEqual(normalizeSubagentRouting({ 'api-provider': { preferredModels: ['local'] } })['api-provider'].preferredModels, []);
+  const full = 'api-provider/anthropic-api/claude-haiku-4-5';
+  assert.deepEqual(applySubagentRoutingPatch({}, { 'api-provider': { allowedModels: ['local', full] } })['api-provider'].allowedModels, ['local', full]);
+  for (const bad of ['Local', 'local ', 'locale/x', 'api-provider/local', 'local/model']) {
+    assert.throws(() => applySubagentRoutingPatch({}, { 'api-provider': { defaultModel: bad } }), /invalid/, bad);
+    assert.throws(() => applySubagentRoutingPatch({}, { 'api-provider': { allowedModels: [bad] } }), /invalid/, bad);
+  }
 });

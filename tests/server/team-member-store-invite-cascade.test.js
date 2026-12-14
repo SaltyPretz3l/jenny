@@ -14,6 +14,7 @@ const test = require('node:test');
 const { createFixture } = require('./helpers/team-store-fixture');
 const { LOCAL_COMMAND } = require('../../server/team/member-schema');
 const { writeJson: durableWriteJson } = require('../../services/host/durable-json');
+require('./helpers/no-disk-flush').stubForFile();
 
 function reasonOf(result) {
   assert.equal(result.ok, false, 'expected a failure');

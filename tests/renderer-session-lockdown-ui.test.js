@@ -24,7 +24,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { loadRendererApp, waitForUi } = require('./helpers/renderer-shell-harness');
+const { loadRendererTestApp, waitForUi } = require('./helpers/renderer-shell-harness');
 const ToggleSwitch = require('../renderer/inventory/toggle-switch');
 const Chip = require('../renderer/inventory/chip');
 const Popover = require('../renderer/inventory/popover');
@@ -37,13 +37,6 @@ const errorRecoveryUtils = require('../renderer/chat/renderer-error-recovery-uti
 // calls createShellStub(settings.shell)) -- top-level keys are silently ignored.
 const LOCKDOWN_FLAG_ON = { shell: { features: { state: { featureFlags: { session_offline_lockdown: true } } } } };
 
-async function loadRendererTestApp(t, options = {}) {
-  const app = await loadRendererApp(options);
-  t.after(async () => {
-    await app.dispose();
-  });
-  return app;
-}
 
 function buildSidebarSession(id, title, updatedAt, extra = {}) {
   return {

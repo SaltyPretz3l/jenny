@@ -11,16 +11,13 @@ from sidecar.ai.tools.builtins import filesystem_content
 from sidecar.ai.tools.builtins.rich_files.base import (
     RichFileSource,
     RichInspectResult,
-    build_unsupported_result,
-    rich_inspect_result_to_tool_result,
-    source_bytes,
-    string_argument,
+    parse_integer_caps,
+    run_rich_inspect,
     validate_rich_file_source,
 )
 from sidecar.ai.tools.builtins.rich_files.ooxml import (
     bounded_excerpt,
     collapse_whitespace,
-    integer_cap,
 )
 from sidecar.ai.tools.contracts import ToolHandlerResult
 from sidecar.ai.tools.workspace import WorkspaceGuard
@@ -39,49 +36,41 @@ DATA_URI_RE = re.compile(r"data:[^\s\"'<>)}\]]+", re.IGNORECASE)
 MAX_METADATA_NAME_CHARS = 64
 
 
+_NOTEBOOK_CAP_SPECS = {
+    "max_cells": (DEFAULT_MAX_CELLS, MAX_CELLS),
+    "max_source_chars_per_cell": (DEFAULT_MAX_SOURCE_CHARS, MAX_SOURCE_CHARS),
+}
+
+
 def notebook_inspect_tool(
     arguments: dict[str, object],
     workspace: WorkspaceGuard,
 ) -> ToolHandlerResult:
-    requested_path = string_argument(arguments, "path", required=True)
-    source = validate_rich_file_source(
-        requested_path=requested_path,
+    state: dict[str, Any] = {}
+
+    def prepare(_source: RichFileSource) -> RichInspectResult | None:
+        # read_file's dispatcher forwards only path/pages/cursor: caps stay at their defaults.
+        state["caps"] = parse_integer_caps(
+            arguments, _NOTEBOOK_CAP_SPECS, tool_name="notebook inspect"
+        )
+        return None
+
+    def inspect_raw(source: RichFileSource, raw_notebook: bytes) -> RichInspectResult:
+        notebook = json.loads(raw_notebook.decode("utf-8"))
+        if not isinstance(notebook, dict):
+            raise ValueError("notebook root must be an object")
+        return _inspect_notebook(source=source, notebook=notebook, caps=state["caps"])
+
+    return run_rich_inspect(
+        arguments=arguments,
         workspace=workspace,
         adapter="notebook",
         max_bytes=filesystem_content.MAX_MEDIA_FILE_BYTES,
         supported_suffixes=SUPPORTED_NOTEBOOK_EXTENSIONS,
+        prepare=prepare,
+        validate_fn=validate_rich_file_source,
+        inspect_fn=inspect_raw,
     )
-    if source.absolute_path.suffix.lower() not in SUPPORTED_NOTEBOOK_EXTENSIONS:
-        return rich_inspect_result_to_tool_result(
-            build_unsupported_result(
-                adapter="notebook",
-                source=source,
-                reason="notebook_format_unsupported",
-            )
-        )
-
-    # read_file's dispatcher forwards only path/pages/cursor: caps stay at their defaults.
-    caps = _inspect_caps(arguments)
-    raw_notebook = source_bytes(
-        source,
-        workspace=workspace,
-        max_bytes=filesystem_content.MAX_MEDIA_FILE_BYTES,
-        message="notebook source changed beyond rich-file size limit",
-    )
-    try:
-        notebook = json.loads(raw_notebook.decode("utf-8"))
-        if not isinstance(notebook, dict):
-            raise ValueError("notebook root must be an object")
-        result = _inspect_notebook(source=source, notebook=notebook, caps=caps)
-    except Exception:  # noqa: BLE001
-        return rich_inspect_result_to_tool_result(
-            build_unsupported_result(
-                adapter="notebook",
-                source=source,
-                reason="notebook_parse_failed",
-            )
-        )
-    return rich_inspect_result_to_tool_result(result)
 
 
 def _inspect_notebook(
@@ -194,25 +183,6 @@ def _cell_payload(
     payload["source_excerpt"] = excerpt
     payload["source_truncated"] = truncated
     return payload
-
-
-def _inspect_caps(arguments: dict[str, object]) -> dict[str, int]:
-    return {
-        "max_cells": integer_cap(
-            arguments,
-            "max_cells",
-            default=DEFAULT_MAX_CELLS,
-            maximum=MAX_CELLS,
-            tool_name="notebook inspect",
-        ),
-        "max_source_chars_per_cell": integer_cap(
-            arguments,
-            "max_source_chars_per_cell",
-            default=DEFAULT_MAX_SOURCE_CHARS,
-            maximum=MAX_SOURCE_CHARS,
-            tool_name="notebook inspect",
-        ),
-    }
 
 
 def _source_to_text(value: object) -> str:

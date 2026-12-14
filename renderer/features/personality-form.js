@@ -82,7 +82,7 @@
   };
 
   const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
-    || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+    || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
   function fieldId(prefix, suffix) {
     var safePrefix = String(prefix || 'settings-personality').replace(/[^A-Za-z0-9_-]/g, '');

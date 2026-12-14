@@ -4,14 +4,14 @@
    What shapes Jenny's answers in this chat, as a two-pane dialog built on the shared master-detail primitive (reached through
    `dialogFactory`). The list and every row come from renderer-instructions-sources.js. A file, a BOOTSTRAP file and the
    personality show their text read-only; the workspace manifest and each skill show name, source and size only (D14 A). Only
-   agentj.md is edited here (D18 B): the text becomes a field with Save and Cancel, and Esc with no change leaves the field. A
+   agentj.md is edited here (D18 B; AGENTS.md, which Jenny reads when the folder has no agentj.md, is read-only): the text becomes a field with Save and Cancel, and Esc with no change leaves the field. A
    changed draft is never dropped silently: every way out (the close button, Esc, a click outside, a link to Settings, Open in
    Workspace on another row) first shows one bar, `Unsaved changes in agentj.md`, with Save, Discard and Keep editing, and goes
    ahead after a Save that succeeds or a Discard. Another row keeps the draft and the agentj.md row reads `Unsaved`. A write
    that finds the file changed keeps the draft and offers Reload. Every text drawn here is a file's or a model's: it is set as text, never as markup. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('../shared/string-utils'), require('../inventory/action-button'), require('../inventory/text-field'));
+    module.exports = factory(require('../../shared/string-utils'), require('../inventory/action-button'), require('../inventory/text-field'));
     return;
   }
   root.rendererInstructionsDialog = factory(root.stringUtils, root.inventoryActionButton, root.inventoryTextField);
@@ -20,6 +20,7 @@
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   const esc = stringUtils.escapeHtml;
   const AGENTJ_ID = 'file:agentj';
+  const AGENTS_ID = 'file:agents_md';
   const AGENTJ_MAX_BYTES = 8192;
   const SKILL_SOURCE = Object.freeze({
     bundled: () => jt('chat.instructions.sourceBundled', 'Bundled'),
@@ -96,7 +97,7 @@
       const d = row.data || {};
       const parts = [];
       if (row.kind === 'file') {
-        parts.push(row.file === 'agentj' ? jt('chat.instructions.kindWorkspace', 'Workspace instructions') : jt('chat.instructions.kindBootstrap', 'Workspace bootstrap'), tokensWord(row.tokens));
+        parts.push(row.file === 'agentj' || row.file === 'agents_md' ? jt('chat.instructions.kindWorkspace', 'Workspace instructions') : jt('chat.instructions.kindBootstrap', 'Workspace bootstrap'), tokensWord(row.tokens));
         const when = relativeTime(d.modified_at, nowMs(), doc.documentElement?.lang);
         if (when) parts.push(jt('chat.instructions.edited', 'edited {when}', { when }));
       } else if (row.kind === 'personality') parts.push(jt('chat.instructions.kindPersonality', 'Personality'), tokensWord(row.tokens));
@@ -159,12 +160,13 @@
       }
       if (!row.missing) actions.push(btn('open', jt('chat.instructions.openInWorkspace', 'Open in Workspace')));
       const missing = row.missing ? `<p class="instr-detail-note">${esc(jt('chat.instructions.noAgentjHere', 'No agentj.md in this folder.'))}</p>` : '';
+      const fallback = row.file === 'agents_md' ? `<p class="instr-detail-note">${esc(jt('chat.instructions.agentsFallbackNote', 'Jenny reads this file because this folder has no agentj.md. Create agentj.md to replace it.'))}</p>` : '';
       const empty = !row.missing && !d.text ? fine(jt('chat.instructions.emptyFile', 'This file is empty.')) : '';
       const text = !row.missing && d.text ? `<pre class="instr-detail-text" data-instr-text tabindex="0" role="region" dir="auto" aria-label="${esc(row.name)}"></pre>` : '';
-      const size = row.file === 'agentj' ? '8 KB' : '24 KB';
+      const size = row.file === 'agentj' || row.file === 'agents_md' ? '8 KB' : '24 KB';
       const cut = d.truncated ? fine(jt('chat.instructions.truncated', 'Jenny reads only the first {size} of this file.', { size })) : '';
       const filter = row.missing ? '' : filteredNote();
-      return `<div class="instr-detail-actions">${actions.join('')}</div><p class="instr-detail-note${openNote ? ' instr-detail-note--error' : ''}" data-instr-note role="status">${esc(openNote)}</p>${missing}${text}${empty}${filter}${cut}`;
+      return `<div class="instr-detail-actions">${actions.join('')}</div><p class="instr-detail-note${openNote ? ' instr-detail-note--error' : ''}" data-instr-note role="status">${esc(openNote)}</p>${missing}${fallback}${text}${empty}${filter}${cut}`;
     }
 
     function editViewHtml() {
@@ -313,6 +315,7 @@
       if (mine !== seq || !edit) return;
       if (result?.ok === true) {
         replaceRow(sources.withSavedText(byId.get(AGENTJ_ID), text, result));
+        if (byId.has(AGENTS_ID)) { rows = rows.filter((row) => row.id !== AGENTS_ID); byId = new Map(rows.map((row) => [row.id, row])); } // agentj.md exists now: Jenny stops reading AGENTS.md
         const go = leaving;
         edit = null;
         leaving = null;

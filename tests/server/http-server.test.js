@@ -6,8 +6,10 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
+const { createOnDemandStaticFiles } = require('../../services/host/http-primitives');
 const { createHttpServer } = require('../../server/http-server');
 const { AuthService } = require('../../server/auth-service');
+const { cachedPasswordHasher } = require('./helpers/cached-password-hasher');
 const { ClientRegistry } = require('../../server/client-registry');
 const { ControlLeases } = require('../../server/control-leases');
 const { CommandReceipts } = require('../../server/command-receipts');
@@ -15,6 +17,7 @@ const { BackendEvents } = require('../../server/backend-events');
 const { createCommandRouter } = require('../../server/command-router');
 const { FileSecretStore } = require('../../server/file-secret-store');
 const { createHostedBackend } = require('../../services/host/service-composition');
+require('./helpers/memo-scrypt').stubForFile();
 
 const canonicalOrigin = 'https://jenny.test';
 
@@ -25,7 +28,7 @@ async function fixture(t, isReady = () => true, routerOverride = null, execution
   fs.mkdirSync(staticRoot);
   for (const file of ['index.html', 'app.js', 'styles.css']) fs.writeFileSync(path.join(staticRoot, file), 'test build');
   fs.mkdirSync(path.join(staticRoot, 'locales'));
-  for (const tag of [...require('../../renderer/shared/i18n-utils').SUPPORTED_TAGS, 'qps-ploc']) {
+  for (const tag of [...require('../../shared/i18n-utils').SUPPORTED_TAGS, 'qps-ploc']) {
     fs.writeFileSync(path.join(staticRoot, 'locales', `${tag}.json`), JSON.stringify({ 'common.save': tag === 'es' ? 'Guardar' : 'Save' }));
   }
   const userDataPath = path.join(root, 'profile');
@@ -37,7 +40,7 @@ async function fixture(t, isReady = () => true, routerOverride = null, execution
   const leases = new ControlLeases();
   const bootEpoch = 'boot';
   const events = new BackendEvents({ backend: composition.backend, bootEpoch });
-  const auth = new AuthService({ filePath: path.join(userDataPath, 'auth.json'), onInvalidate: (id) => {
+  const auth = new AuthService({ filePath: path.join(userDataPath, 'auth.json'), passwordHasher: cachedPasswordHasher, onInvalidate: (id) => {
     clients.revokeDevice(id); leases.revokeDevice(id); events.revokeDevice(id);
   } });
   assert.equal((await auth.initializePassword('test-password-strong')).ok, true);
@@ -66,7 +69,7 @@ async function fixture(t, isReady = () => true, routerOverride = null, execution
     req.on('error', reject);
     req.end(payload);
   });
-  return { request, auth, clients, leases, router, composition, events, port };
+  return { request, auth, clients, leases, router, composition, events, port, staticRoot };
 }
 
 test('catalog routes serve only fixed shipped assets before login', async (t) => {
@@ -78,6 +81,74 @@ test('catalog routes serve only fixed shipped assets before login', async (t) =>
   for (const url of ['/locales/unknown.json', '/locales/../auth.json', '/locales/%2e%2e/auth.json']) {
     assert.notEqual((await f.request('GET', url)).status, 200, url);
   }
+});
+
+const localeFile = (f, tag) => path.join(f.staticRoot, 'locales', `${tag}.json`);
+const writeLocale = (f, tag, value) => fs.writeFileSync(localeFile(f, tag), JSON.stringify({ 'common.save': value }));
+
+test('locale catalogs are read on demand, not held in the startup asset map', async (t) => {
+  const f = await fixture(t);
+  // Changed after startup and before the first request: a startup read would still serve the old bytes.
+  writeLocale(f, 'es', 'Cambiado');
+  const response = await f.request('GET', '/locales/es.json');
+  assert.equal(response.status, 200);
+  assert.equal(response.body['common.save'], 'Cambiado');
+  assert.equal(response.headers['content-type'], 'application/json; charset=utf-8');
+  assert.equal(response.headers['cache-control'], 'no-store');
+  assert.equal(response.headers['x-content-type-options'], 'nosniff');
+});
+
+test('locale catalogs sit behind a four-entry least-recently-used cache', async (t) => {
+  const f = await fixture(t);
+  const tags = ['es', 'fr', 'de', 'it', 'nl'];
+  for (const tag of tags) writeLocale(f, tag, `old-${tag}`);
+  for (const tag of tags.slice(0, 4)) assert.equal((await f.request('GET', `/locales/${tag}.json`)).body['common.save'], `old-${tag}`);
+  assert.equal((await f.request('GET', '/locales/es.json')).status, 200); // es is now the newest, fr the oldest
+  assert.equal((await f.request('GET', '/locales/nl.json')).status, 200); // evicts fr
+  for (const tag of tags) writeLocale(f, tag, `new-${tag}`);
+  assert.equal((await f.request('GET', '/locales/es.json')).body['common.save'], 'old-es');
+  assert.equal((await f.request('GET', '/locales/nl.json')).body['common.save'], 'old-nl');
+  assert.equal((await f.request('GET', '/locales/fr.json')).body['common.save'], 'new-fr');
+});
+
+test('an oversize, symlinked or missing locale file is refused like an unknown asset', async (t) => {
+  const f = await fixture(t);
+  const unknown = (await f.request('GET', '/locales/unknown.json')).status;
+  fs.writeFileSync(localeFile(f, 'es'), Buffer.alloc(2 * 1024 * 1024 + 1, 0x20));
+  assert.equal((await f.request('GET', '/locales/es.json')).status, unknown);
+  fs.rmSync(localeFile(f, 'fr'));
+  assert.equal((await f.request('GET', '/locales/fr.json')).status, unknown);
+  const outside = path.join(path.dirname(f.staticRoot), 'outside.json');
+  fs.writeFileSync(outside, '{"common.save":"outside"}');
+  fs.rmSync(localeFile(f, 'de'));
+  try { fs.symlinkSync(outside, localeFile(f, 'de')); } catch (error) {
+    if (error.code === 'EPERM') return; // Windows without symlink rights: the other refusals above stand
+    throw error;
+  }
+  assert.equal((await f.request('GET', '/locales/de.json')).status, unknown);
+});
+
+test('the on-demand file loader refuses a symlinked directory or file whatever the platform allows', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-ondemand-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(root, 'locales'));
+  fs.writeFileSync(path.join(root, 'locales', 'de.json'), '{}');
+  fs.writeFileSync(path.join(root, 'locales', 'es.json'), '{}');
+  const linked = (suffix) => ({ ...fs, lstatSync: (file, ...rest) => {
+    const stat = fs.lstatSync(file, ...rest);
+    return String(file).endsWith(suffix) ? Object.assign(Object.create(stat), { isSymbolicLink: () => true }) : stat;
+  } });
+  const open = (fsImpl) => createOnDemandStaticFiles({ fsImpl, root, directory: 'locales', extension: '.json',
+    names: new Set(['de', 'es']), contentType: 'application/json; charset=utf-8', maxBytes: 1024 });
+  assert.deepEqual(open(linked('locales')), { ok: false, reason: 'invalid' });
+  const files = open(linked('de.json'));
+  assert.equal(files.ok, true);
+  assert.equal(files.get('/locales/de.json'), null);
+  assert.equal(files.get('/locales/es.json').body.toString(), '{}');
+  assert.equal(files.get('/locales/../de.json'), null);
+  assert.equal(open(fs).get('/locales/other.json'), null);
+  fs.rmSync(path.join(root, 'locales'), { recursive: true });
+  assert.equal(open(fs).get('/locales/es.json'), null);
 });
 
 test('real HTTP login, two clients, canonical sessions and logout fencing', async (t) => {
@@ -215,4 +286,18 @@ test('SSE capacity rejects before 200 and replacing a client releases its slot s
   f.events.dispose();
   const unavailable = await f.request('GET', '/api/v1/events', undefined, streamHeaders(b));
   assert.equal(unavailable.status, 503);
+});
+
+test('readBodyBytes destroys the request stream immediately when an unframed body exceeds maxBytes', async () => {
+  const { EventEmitter } = require('node:events');
+  const { readBodyBytes } = require('../../services/host/http-primitives');
+  const req = new EventEmitter();
+  let destroyed = false;
+  req.destroy = () => { destroyed = true; };
+  const promise = readBodyBytes(req, 16);
+  req.emit('data', Buffer.alloc(10, 0x61));
+  assert.equal(destroyed, false);
+  req.emit('data', Buffer.alloc(10, 0x62));
+  await assert.rejects(promise, (err) => err && err.message === 'body_limit');
+  assert.equal(destroyed, true, 'oversized chunked stream must be destroyed immediately');
 });

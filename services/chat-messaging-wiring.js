@@ -67,7 +67,7 @@ function createLazyWakeOps(backendService, mailStore, { getSessionSummary, getAc
   const submitTurn = async (request, options) => (typeof runtime()?.submitApplicationTurn === 'function'
     ? runtime().submitApplicationTurn(request, options) : RUNTIME_ABSENT);
   const wakeOps = createWakeOps({
-    enabled: () => backendService.featureFlags?.session_message_wake !== false,
+    enabled: () => true,
     storeReadOnly: () => backendService.sessionStore?.hasNewerSchema?.() === true,
     paused: (sessionId) => backendService.primaryChatControls?.isPaused?.(sessionId) === true, // row 76: the Jenny chat's Pause
     // A working destination gets the mail inside its live turn (W2a) before any settle wake.
@@ -96,8 +96,7 @@ function createLazyWakeOps(backendService, mailStore, { getSessionSummary, getAc
     log,
   });
   const autoResume = createAutoResumeOps({
-    enabled: () => backendService.featureFlags?.child_auto_resume !== false
-      && backendService.featureFlags?.session_message_wake !== false,
+    enabled: () => true,
     paused: (sessionId) => backendService.primaryChatControls?.isPaused?.(sessionId) === true,
     storeReadOnly: () => backendService.sessionStore?.hasNewerSchema?.() === true,
     getSessionSummary,

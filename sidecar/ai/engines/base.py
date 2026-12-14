@@ -16,6 +16,7 @@ Chat-mode support:
 
 import time
 from abc import ABC, abstractmethod
+from dataclasses import dataclass
 from enum import Enum, auto
 from typing import TYPE_CHECKING, Any, Dict, Generator, List, Optional, Set, TypedDict
 
@@ -51,11 +52,50 @@ class EngineMessage(TypedDict, total=False):
     content: Any
     images: list["VisionImage"]
     audio: list["AudioClip"]
+    # Row 143 S3: the last ``still_count`` of ``images`` are stills from one video.
+    video_note: "VideoNote"
     tool_calls: list[EngineToolCall]
     tool_call_id: str
     name: str
     # A tool row whose call failed; engines whose wire has no such flag ignore it.
     is_error: bool
+
+
+@dataclass(frozen=True)
+class VideoNote:
+    """The one-line note sent just before a video's stills (row 143 S3).
+
+    ``still_count`` names how many of the row's images, counted from the end, are
+    the video's stills; every serializer puts ``text`` immediately before them.
+    """
+
+    text: str
+    still_count: int
+
+
+def split_video_stills(
+    entry: "EngineMessage", images: list[Any]
+) -> tuple[list[Any], str, list[Any]]:
+    """Split a row's *images* into ``(hand_attached, note_text, stills)``.
+
+    Without a well-formed note, or a still count the images cannot hold, every image is
+    hand-attached and the note text is empty: the row serializes exactly as before.
+    """
+
+    note = entry.get("video_note")
+    text = getattr(note, "text", "")
+    count = getattr(note, "still_count", 0)
+    if (
+        not isinstance(text, str)
+        or not text
+        or not isinstance(count, int)
+        or isinstance(count, bool)
+        or count <= 0
+        or count > len(images)
+    ):
+        return list(images), "", []
+    split = len(images) - count
+    return list(images[:split]), text, list(images[split:])
 
 
 def clamp_timeout_to_deadline(

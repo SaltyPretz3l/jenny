@@ -79,7 +79,7 @@ const OVERLAY_INSTALL_SCRIPT = `(() => {
   caption.id = 'demoCaption';
   doc.body.appendChild(cursor);
   doc.body.appendChild(caption);
-  const state = { x: 0, y: 0, raf: 0 };
+  const state = { x: 0, y: 0, raf: 0, clean: false };
   function place(x, y) {
     state.x = x; state.y = y;
     cursor.style.transform = 'translate3d(' + x + 'px, ' + y + 'px, 0)';
@@ -112,9 +112,11 @@ const OVERLAY_INSTALL_SCRIPT = `(() => {
   }
   function show(x, y) {
     place(x, y);
+    if (state.clean) { cursor.classList.remove('demo-cursor-visible'); return; }
     requestAnimationFrame(() => cursor.classList.add('demo-cursor-visible'));
   }
   function press() {
+    if (state.clean) return;
     const pulse = doc.createElement('div');
     pulse.className = 'demo-click-pulse';
     pulse.style.left = state.x + 'px';
@@ -125,10 +127,17 @@ const OVERLAY_INSTALL_SCRIPT = `(() => {
     setTimeout(() => { pulse.remove(); }, 500);
   }
   function setCaption(text) {
-    const value = String(text || '');
+    const value = state.clean ? '' : String(text || '');
     if (!value) { caption.classList.remove('demo-caption-visible'); return; }
     caption.textContent = value;
     caption.classList.add('demo-caption-visible');
+  }
+  function setCleanMode(enabled) {
+    state.clean = enabled === true;
+    if (state.clean) {
+      cursor.classList.remove('demo-cursor-visible');
+      caption.classList.remove('demo-caption-visible');
+    }
   }
   function setCrossfade(enabled) {
     doc.documentElement.classList.toggle(${JSON.stringify(CROSSFADE_CLASS)}, enabled === true);
@@ -193,7 +202,7 @@ const OVERLAY_INSTALL_SCRIPT = `(() => {
     return true;
   }
   window.__demoPresentation = {
-    show, moveTo, press, setCaption, setCrossfade, pinMetrics, pinModelLabel,
+    show, moveTo, press, setCaption, setCleanMode, setCrossfade, pinMetrics, pinModelLabel,
     position: () => ({ x: state.x, y: state.y }),
   };
   return true;

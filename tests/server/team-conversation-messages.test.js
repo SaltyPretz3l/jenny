@@ -12,6 +12,7 @@ const { validateCommand } = require('../../server/api-contract');
 const { command, createFixture, createSession } = require('../helpers/command-router-fixture');
 const { dataFrames } = require('./helpers/session-scope-fixture');
 const { BOUNDED, reasonOf, setup } = require('./helpers/team-approvals-fixture');
+require('./helpers/no-disk-flush').stubForFile();
 
 const POST = 'team.project.message.post';
 const EDIT = 'team.project.message.edit';
@@ -70,16 +71,13 @@ test('a writer posts: the row is a team message by them, the revision stays, the
   assert.deepEqual([frames(streams.carl, 'teammate_asked'), frames(streams.bob, 'teammate_asked')], [[], []]);
 });
 
-test('posting works while a turn runs and holds no lease', BOUNDED, async (t) => {
+test('posting works while a turn runs with no control lease', BOUNDED, async (t) => {
   const s = await setup(t);
   const now = new Date().toISOString();
   s.h.backend.sessionStore.setActiveTurn(s.sP, { request_id: 'stream_x', stream_id: 'stream_x', user_message_id: 'message_x',
     started_at: now, last_event_at: now, status: 'awaiting_assistant' });
-  const taken = await s.send('alice', 'control.acquire', {}, { session_id: s.sP });
-  assert.equal(taken.ok, true, JSON.stringify(taken));
   const answer = await post(s, 'carl', 'while Jenny works');
   assert.equal(answer.ok, true, JSON.stringify(answer));
-  assert.equal(s.h.leases.get(s.sP).member_id, s.member('alice'), 'the driver keeps the seat');
   assert.ok(s.h.backend.sessionStore.peekActiveTurn(s.sP), 'the turn runs on');
   assert.equal((await rowOf(s, answer.message_id)).content, 'while Jenny works');
 });

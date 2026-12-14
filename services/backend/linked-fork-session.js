@@ -69,7 +69,6 @@ async function createLinkedForkSession(service, spec = {}) {
     summary = await forkSessionWithArtifacts(store, forkOfSessionId, source.message_id, {
       title,
       branchSessionId: childSessionId,
-      shadowStore: service.shadowStore,
       artifactService: service.artifactService,
       sessionFields: childFields(spec, provenance, source.lockdown,
         inheritedToolCategoryOverrides(store, provenance.parent_session_id)),

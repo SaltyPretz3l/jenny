@@ -59,7 +59,7 @@ describe('ToolPermissionStore', () => {
     store.setPolicy('Bash', 'ask');
 
     const persisted = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-    assert.equal(persisted.schema_version, 2);
+    assert.equal(persisted.schema_version, 3);
     assert.ok(persisted.migration.migrated_at);
     assert.deepEqual(persisted.legacy_policies, { write_file: 'deny', run_command: 'ask' });
     const reopened = new ToolPermissionStore(filePath);
@@ -88,7 +88,7 @@ describe('ToolPermissionStore', () => {
     assert.equal(store.getReviewState().pending_count, 1);
     assert.equal(store.getReviewState().pending[0].tool_name, 'read_file');
     const persisted = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-    assert.equal(persisted.schema_version, 2);
+    assert.equal(persisted.schema_version, 3);
     assert.equal(persisted.migration.source_format, 'legacy_flatmap');
   });
 

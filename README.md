@@ -1,336 +1,255 @@
 # Jenny
 
-**Jenny is an AI coding harness that keeps you in the loop.** It is built for local models and works with cloud ones. Jenny shows every step it takes, asks before it acts, and puts a real editor beside the chat, so you stay the one who understands the code.
+**The local-first AI coding workstation that keeps you in the driver's seat.**
 
-Jenny is a desktop app. She can help you write code, edit files, run commands, and make charts and diagrams. You choose the model, the project folder, and the permissions for her tools. You can also change her name and personality.
+[![Release](https://img.shields.io/badge/release-v1.12.0-blue)](https://github.com/SaltyPretz3l/jenny/releases/tag/v1.12.0)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![Platforms](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20(exp)%20%7C%20macOS%20(exp)-informational)](#install)
+[![Zero Telemetry](https://img.shields.io/badge/telemetry-none-brightgreen)](#privacy-and-local-first-guarantees)
 
-With a local model, Jenny processes your prompts locally; no cloud account is needed. You can use [Ollama](https://ollama.com/), managed llama-server, [vLLM](https://docs.vllm.ai/), or an existing OpenAI-compatible server on this computer or your private network. Ollama is optional. Optional ChatGPT sign-in, the Codex CLI route and your own API keys for cloud providers use cloud inference. Either way, conversations are saved on your computer.
+Built for local models first—[Ollama](https://ollama.com/), managed `llama-server` (release-day Hugging Face pulls and direct I/O), [vLLM](https://docs.vllm.ai/), and Strata—while working cleanly with optional cloud API keys, ChatGPT sign-in, and Codex CLI. Jenny pairs a real Monaco IDE (language servers, debugger, build targets, dev containers) with zero-cloud multiplayer Teams and GPU pooling, phone Remote Control, live app/browser verification, and co-authored project boards. Conversations stay on your machine, every step stays visible, and nothing runs without your permission.
 
-Jenny is built around smaller models, roughly 9B–35B parameters. How well she handles a task depends on the model you choose and the hardware you have. Expect mistakes, especially on complicated tasks, and review code and commands before relying on them.
+**[Download for Windows (`Jenny-Setup-x64.exe`)](https://github.com/SaltyPretz3l/jenny/releases/latest/download/Jenny-Setup-x64.exe)** · **[All Releases & SHA-256 Checksums](https://github.com/SaltyPretz3l/jenny/releases)** · **[Run from Source](#run-from-source)** · **[Release Notes](RELEASE_NOTES.md)**
 
-## Jenny 1.11.3
+<!-- HERO_SCREENSHOT_SLOT: After running `npm run demo:record`, commit `docs/media/hero-workbench.png` and embed it here. -->
 
-**[Jenny 1.11.3 is available](https://github.com/SaltyPretz3l/jenny/releases/tag/v1.11.3)**.
-New in 1.11.3: security updates for shipped and build dependencies (`dompurify`, `fast-uri`, `anyio`, `certifi`, `filelock`, `setuptools` and build tooling), shell-config v62 cleanup for stale work-budget overrides, unresponsive-window recovery and large-turn stall fixes, and phone Multi-Picture JPEG support for vision models.
-1.11.2 made Team a place to work together: a Project Chat is a room
-where members talk and call Jenny in with `@Jenny`, with side-threads, a shared
-queue, a project Brief and Decisions, approvals a teammate can review, a
-Changes tab with safe Revert, `@Jenny` and daily briefs in channels, and joining
-by a short pairing code or a QR picture. The Workspace gets real toolchains:
-a project environment, build targets, language servers, a debugger and dev
-containers, all found on your PC. Remote Control lets your own phone use the
-Jenny on your PC (off until you turn it on). Context compaction is rebuilt,
-work budgets are much higher, and approvals wait for you across restarts.
-1.9.1 polished Team: one Allow on the approval card, a summary-first project
-admin page and a cancellable host export.
-1.9.0 brought computer use on Windows: a local vision model can use a desktop program you
-grant with the `computer` tool, and a chat's Live tab runs your project's own
-program beside the chat. Strata joins the local engines. Chat joins the
-Workspace and the Board on one layout, with Chats on the left, the chat panes in the centre and one right-hand panel of four
-fixed tabs plus a Runs tab for everything running. A turn reads as one steps
-heading and then the answer, Settings and Models follow one standard, first
-run needs only a model, and cloud routes compact near 90% of the window.
-1.8.7 brought a Read view for Word documents. 1.8.6 brought Team chats that work like the local chat: a project
-conversation reads like a channel, with Jenny's work one click away, approvals
-that show the exact change, plan mode, find, export, a file explorer and a
-message menu, and a Windows team host can now turn project files on. The local
-chat gains a Terminal side panel, messages you send while Jenny works are taken
-at her next step, and the session rail lists the servers a chat started.
-1.8.0 brought Team: one Jenny hosts and up to eight people join from their own
-Jenny by invite, with a team channel, shared projects and boards and pooled
-GPUs. The host can read team data, and the app says so.
-It retains the Workspace PDF/DOCX editor, the optional PDF reading add-on, 19
-interface languages, Arabic RTL, and explicit update controls. See the
-[release notes](RELEASE_NOTES.md).
+---
 
-Windows is the supported desktop platform. This release also provides
-experimental Linux x64 AppImage/deb packages and an experimental Apple Silicon
-DMG that has not been tested on real hardware. Translations are model-authored and newer copy may fall
-back to English.
+## Why Jenny?
 
-## Demo
+Most local LLM apps stop at a chat box. Most cloud coding agents hide what they are doing behind a subscription wall. Jenny is built as a complete, transparent desktop workstation for developers running models on their own hardware—solo or with a small team.
 
-![Jenny streaming a reply with real tool calls](docs/media/demo-streaming-tools.gif)
+### 1. A real IDE and toolchains—wired directly to the agent
 
-*Streaming with tool calls: the thinking row, a streamed reply, `list_dir` and `read_file` running for real, then the summary.*
+Chat sits on the same unified workbench as the Workspace IDE and Project Boards: Chats on the left, quiet turn timelines in the center, and one compact right-hand drawer. Inside the Workspace:
 
-![A code change that waits for approval, then shows its diff](docs/media/demo-assistant-edit.gif)
+- **Real Language Servers (LSP):** hover, completion, go-to-definition, references, cross-file rename with undo, and Outline—discovered on your `PATH` or project (never silently downloaded). The agent queries the same language servers via the `lsp` tool, and every `edit_file` / `write_file` call feeds resulting diagnostics straight back to the model.
+- **Built-in Debugger:** breakpoints (`F9`), stepping, call stack, variables, watches, and debug console across Node (built-in adapter), Python (`debugpy`), C/C++, and Rust (`lldb-dap` / `gdb`).
+- **Build Targets, Environments & Dev Containers:** auto-detects CMake presets/File API, Cargo, npm workspaces, `pyproject`, justfiles, and `.vscode/tasks.json`; captures `.env`/venv/`vcvarsall` once after trust; opens `devcontainer.json` projects inside Docker.
 
-*Changes wait for you: `edit_file` stops at the approval block, then the diff card shows exactly what changed.*
+<!-- DEMO_VIDEO_SLOT: demo-ide-toolchains.mp4
+Upload `docs/media/demo-ide-toolchains.mp4` via GitHub drag-and-drop and paste the https://github.com/user-attachments/assets/... URL on its own line below.
+-->
+*Demo — Workspace IDE: LSP diagnostics, build targets, built-in debugger stepping, and Jenny fixing the bug from the docked chat with a docked approval card and diff.*
 
-![Calendar and reminders from chat, ending on the Home agenda](docs/media/demo-calendar-week.gif)
+### 2. Zero-cloud multiplayer Teams & pooled GPUs
 
-*Home from chat: add an event and a reminder, get the week summarized, and see it on the Home agenda.*
+One Jenny hosts and up to **eight teammates** join from their own PC over a local or private network using a short pairing code or QR picture—no cloud servers, no SaaS accounts, no per-seat billing.
 
-![The built-in Workspace IDE with the terminal and chat dock](docs/media/demo-ide-tour.gif)
+- **Pooled local GPUs:** teammates opt in to share their idle local models across the team; Jenny shows clearly which PC served each turn.
+- **Multiplayer Project Chats:** plain `Enter` talks to teammates; `@Jenny`, Ask Jenny, or `Ctrl+Enter` brings Jenny into the room with a shared **Next up** queue, side-threads, and a shared **Project Brief & Decisions** brain.
+- **Peer-reviewed safety:** configure **Second Eyes** (a second writer must approve edits), protected paths, Deny with guidance, `@Jenny` and daily briefs in channels, and a **Changes** tab with one-click pre-edit **Revert**. *(The host PC can read team data, and the UI states this plainly.)*
 
-*The Workspace IDE: explorer, Monaco with the git gutter, the terminal running the project's tests, and Jenny docked beside the editor.*
+<!-- DEMO_VIDEO_SLOT: demo-team-collab.mp4
+Upload `docs/media/demo-team-collab.mp4` via GitHub drag-and-drop and paste the https://github.com/user-attachments/assets/... URL on its own line below.
+-->
+*Demo — Multiplayer Team: human conversation beside `@Jenny` in a Project Chat, Second Eyes peer approval, Changes/Revert history, and pooled team GPUs.*
 
-![A project board that Jenny adds to on request](docs/media/demo-board-map.gif)
+### 3. Human-in-the-loop control—even from your phone
 
-*Boards: a project on one canvas. Ask in the docked chat, Jenny proposes cards and arrows, you accept, and Tidy lays it out.*
+Every tool call folds cleanly under one readable steps heading, and mutations stop at a docked approval card right above the composer showing the exact diff. Unanswered approvals wait for you **up to 7 days across restarts** instead of timing out.
 
-![Palettes and background effects switched live over a sketch](docs/media/demo-palette-reel.gif)
+- **Phone Remote Control (opt-in, off by default):** pair up to 5 phones with a single-use QR code or 8-character code over Tailscale, your own private HTTPS proxy, or home Wi-Fi.
+- **Approve and steer from anywhere:** browse chats and Team rooms, send or steer active turns, attach photos or voice notes, switch models and safe run modes (`Ask`, `Plan`, `Plan Plus`), and answer live or parked approvals with digest verification.
+- **Fail-closed authority:** chats, files, and keys never leave your PC. A paired phone can never create `Always allow` rules, enter `Auto`, start Computer Use, edit Settings, or see locked chats.
 
-*A sketch drawn in chat, then built-in palettes and animated background effects switched live.*
+<!-- DEMO_VIDEO_SLOT: demo-remote-control.mp4
+Upload `docs/media/demo-remote-control.mp4` via GitHub drag-and-drop and paste the https://github.com/user-attachments/assets/... URL on its own line below.
+-->
+*Demo — Phone Remote Control: approving a parked edit and steering an active turn from the mobile PWA while Desktop Jenny executes immediately.*
 
-The clips are recorded from the real app driving a scripted replay engine (no live model); the history, calendar, board, and titlebar figures in frame are seeded for the recording. MP4 versions sit next to the GIFs in `docs/media/`; see `docs/media/README.md` for how they are made.
+### 4. Visual feedback loop & co-authored Project Boards
 
-## One-command installation (pending publication)
+- **Live App & Browser Use:** run your project's own app beside chat in the **Live** tab (`run_view_look`, `run_view_restart`), or let Jenny drive the built-in **Browser** panel with a visible gliding cursor and amber approval spotlight so you watch every step before approving. On Windows, opt-in **Computer Use** (`computer` tool) lets a local vision model operate desktop apps you explicitly grant—pausing immediately the moment you move your mouse or press a key.
 
-For packaged installation commands, supported platforms and qualification
-status, see [one-command installation](docs/BUILDING.md#one-command-packaged-installation).
-The commands remain pending public export and desktop qualification.
+<!-- DEMO_VIDEO_SLOT: demo-live-browser-loop.mp4
+Upload `docs/media/demo-live-browser-loop.mp4` via GitHub drag-and-drop and paste the https://github.com/user-attachments/assets/... URL on its own line below.
+-->
+*Demo — Visual verification: Jenny inspects the live page with the gliding cursor and amber approval spotlight, edits the source file, and verifies the rendered change in place.*
 
-## Install on Windows (direct download)
+- **Interactive Project Boards (`.canvas`):** map architecture, tasks, and notes on a visual canvas. Ask Jenny from the docked chat and she proposes new cards and arrows as ghost previews until you accept; **Tidy** organizes the layout automatically, and boards import/export standard **JSON Canvas (`.canvas`)** files.
 
-Download **[Jenny-Setup-x64.exe](https://github.com/SaltyPretz3l/jenny/releases/latest/download/Jenny-Setup-x64.exe)** and run it. There are no wizard pages to work through. The installer creates a **Jenny** desktop shortcut.
+<!-- DEMO_VIDEO_SLOT: demo-board-map.mp4
+Upload `docs/media/demo-board-map.mp4` via GitHub drag-and-drop and paste the https://github.com/user-attachments/assets/... URL on its own line below.
+-->
+*Demo — Project Boards: Jenny proposes cards and connections as ghosts on the canvas, you accept, and Tidy lays out the graph.*
 
-**Windows may show a SmartScreen warning.** Jenny's installer isn't code-signed. If you see *"Windows protected your PC"*:
+*Demo note: the showcase clips are recorded from the real desktop app running a scripted replay engine so they stay deterministic and reproducible; file edits, diffs, debugger runs, approvals, and board mutations are real. See [docs/media/README.md](docs/media/README.md) for how they are produced and re-recorded.*
 
-1. Click **More info**.
-2. Click **Run anyway**.
+---
 
-You can check a download against the SHA-256 file hashes in [RELEASE_NOTES.md](RELEASE_NOTES.md). Updates are checked only when requested in Settings; downloads are validated against the release's SHA512 metadata over HTTPS before explicit installation.
+## Built for local models first—works with cloud too
 
-### First launch
+| Route | Inference | Conversation storage | Setup |
+|---|---|---|---|
+| **Local desktop (default)** | Ollama, managed `llama-server`, vLLM, Strata, or any OpenAI-compatible local/LAN endpoint | Desktop profile on your machine | Install or connect a local server; no account or API key required |
+| **Optional cloud desktop** | Your own API keys (Anthropic Claude, OpenAI, custom), ChatGPT sign-in, or installed Codex CLI | Desktop profile; turn payloads go to the provider you choose | Configure under **Settings → Models → Cloud models** |
+| **Zero-cloud Team host** | Shared local engines & pooled member GPUs (no cloud keys on host) | Dedicated host profile on your PC | Host from Jenny; teammates join by pairing code or QR |
+| **Browser host (experimental)** | Your configured model endpoint | Dedicated host profile | Docker setup + owner login ([quick start](docs/operations/HOSTED_QUICKSTART.md)) |
 
-Choose a project folder and one model route: **Use Ollama on this computer** or **Connect an existing server**. The existing-server route needs no Ollama installation or model download. If you choose Ollama, Jenny checks its download against its SHA-256 hash and recommends a model based on your hardware; model downloads can be several gigabytes.
+Highlights built specifically for local hardware:
 
-- **Project folder:** choose the folder Jenny will work in, called the *workspace root* in the app. Her tools stay blocked until you choose one.
-- **Model:** select or download an Ollama model, or open **Connect an existing server**, select your provider, enter its URL, validate, and save. Local/private-network vLLM and OpenAI-compatible endpoints are supported; endpoint availability and model readiness still need to pass validation.
-- **Personality:** choose balanced, concise, creative, or mentor, or write your own instructions. The default name is Jenny; you can change it.
-- **Other setup steps:** check the connection to your model and review the available skills.
+- **Release-day model support:** pull new GGUFs directly from Hugging Face in the Library, run managed `llama-server` with direct I/O for faster model switching, tune launch flags before first load, and scale context ceilings up to **1,048,576 tokens**.
+- **Honest GPU & context visibility:** live title-bar Health Popover names which Windows processes hold VRAM on each GPU card, paired with single-path context compaction and a dedicated Context inspector.
+- **Cloud cost discipline when you opt in:** Anthropic API support includes a 1-hour prompt cache, 200k compaction, estimated spend tracking, and running credit-left warnings.
+- **Storage off your system drive:** move Jenny's profile (`JENNY_PROFILE_DIR`) and your model/engine library onto secondary drives.
 
-The setup tiles disappear when you're done. You can run setup again from **Settings → Account**.
+---
 
-### macOS: experimental; installer untested
+## Also built in
 
-The 1.11.3 release attaches `Jenny-arm64.dmg` and `Jenny-arm64.zip` for Apple Silicon. They are built by CI and have not been installed or launched on a real Mac; source setup remains the tested route. **Windows is the supported platform; macOS remains experimental and has not been tested by the maintainer on real hardware.**
+- **`jenny` CLI & stdio MCP server:** run local-only print mode, interactive terminal sessions, or expose Jenny read-only over MCP (`jenny mcp serve`).
+- **Skills & MCP servers:** extend Jenny cleanly with skill folders and MCP servers.
+- **Optional Docker command sandbox:** isolate foreground commands offline in disposable workspace copies (desktop or team host).
+- **Documents & multimodal input:** Workspace PDF and Word (`.docx`) reader/editor (optional PyMuPDF add-on for model PDF reading), vision with phone HDR/MPO JPEG support, and audio attachments for models that hear.
+- **Personal touch & visual craft:** customizable agent name and personality, curated dark/light/XJ-9 palettes with optional background effects (Reactive Grid, Circuit Trace), Home calendar and reminders, and **19 interface languages** (including Arabic RTL).
 
-- Future experimental installers may be unsigned; check the signing status in that release's notes and follow macOS's standard **Privacy & Security → Open Anyway** flow if you trust the download.
-- **Automatic updates are disabled on macOS** because they require a signed and notarized build. Download the new dmg from the [releases page](https://github.com/SaltyPretz3l/jenny/releases) to update.
-- For the Ollama route, install it from [ollama.com/download/mac](https://ollama.com/download/mac). Existing-server users do not need it.
+---
 
-### Linux (experimental)
+## Install
 
-Jenny 1.11.3 includes experimental **`Jenny-x86_64.AppImage`** and
-**`Jenny-amd64.deb`** packages on the
-[release page](https://github.com/SaltyPretz3l/jenny/releases/tag/v1.11.3).
-Native CI verified the glibc floor and packaged-app startup. Installed-format,
-upgrade and bare-metal qualification remain outstanding.
-These x64 packages target Ubuntu 22.04+, Debian 12+, and compatible
-distributions with glibc 2.35 or newer.
+### Windows (supported desktop platform)
 
-For the AppImage:
+Download **[Jenny-Setup-x64.exe](https://github.com/SaltyPretz3l/jenny/releases/latest/download/Jenny-Setup-x64.exe)** and run it. There are no installer wizard pages; it installs cleanly and adds a **Jenny** desktop shortcut.
+
+> **SmartScreen notice:** Jenny is a free, MIT-licensed solo project and the Windows installer is not code-signed yet. If Windows shows *"Windows protected your PC"*, click **More info → Run anyway**. Every release publishes SHA-256 checksums in [RELEASE_NOTES.md](RELEASE_NOTES.md), and in-app updates verify SHA-512 metadata over HTTPS before you explicitly click install.
+
+#### First launch
+
+Choose a local model route—**Use Ollama on this computer** or **Connect an existing server** (Ollama, `llama-server`, vLLM, Strata, or OpenAI-compatible)—and pick a workspace folder whenever you're ready for file/shell tools (tools stay fail-closed until a project root is bound). You can re-run setup any time from **Settings → Profile, data & updates**.
+
+<details>
+<summary><strong>Linux (experimental x64 <code>.deb</code> &amp; AppImage)</strong></summary>
+
+Jenny `1.12.0` publishes experimental **`Jenny-amd64.deb`** and **`Jenny-x86_64.AppImage`** packages on the [release page](https://github.com/SaltyPretz3l/jenny/releases/tag/v1.12.0), targeting Ubuntu 22.04+, Debian 12+, and glibc 2.35+ distributions. Native CI verifies packaged startup; bare-metal qualification remains ongoing.
 
 ```sh
+# Debian / Ubuntu (.deb — recommended on Ubuntu 24.04 to keep Chromium sandbox on)
+sudo apt install ./Jenny-amd64.deb
+jenny
+
+# AppImage (keep in a writable folder for self-updates)
 chmod +x Jenny-x86_64.AppImage
 ./Jenny-x86_64.AppImage
 ```
 
-Keep the AppImage in a folder you can write to so Jenny can replace it during
-an update.
+Saved secrets require an unlocked Secret Service keyring (`gnome-keyring` or `KWallet`); local chat works without one.
 
-For the `.deb`:
+</details>
 
-```sh
-sudo apt install ./Jenny-amd64.deb
-jenny
-```
+<details>
+<summary><strong>macOS Apple Silicon (experimental; untested on real hardware)</strong></summary>
 
-You can also launch the `.deb` install from the app menu. On Ubuntu 24.04, the
-AppImage runs without the Chromium sandbox and shows a one-time notice; prefer
-the `.deb` there to keep the sandbox on. Saved secrets require an installed and
-unlocked Secret Service keyring such as gnome-keyring or KWallet. Local chat
-still works with the automatic local profile when no protected keyring is
-available.
+CI builds **`Jenny-arm64.dmg`** and **`Jenny-arm64.zip`** for Apple Silicon on the [releases page](https://github.com/SaltyPretz3l/jenny/releases/tag/v1.12.0). They have not yet been installed or launched on real Mac hardware; [running from source](#run-from-source) remains the recommended path on macOS for now.
 
-Linux build and WSL/container evidence does not qualify a new installer.
-Installed-package and bare-metal acceptance remain release gates. Windows remains the
-supported platform; please [report problems](https://github.com/SaltyPretz3l/jenny/issues).
+- Unsigned builds use macOS **System Settings → Privacy & Security → Open Anyway**.
+- Auto-update stays disabled on unsigned macOS builds; download new DMGs manually from Releases.
 
-## Docker localhost and browser hosting (experimental)
+</details>
 
-Use the [guided Docker quick start](docs/operations/HOSTED_QUICKSTART.md): run
-`bash docker-setup.sh` or `.\docker-setup.ps1` from a source checkout. Docker
-builds the runtime and a terminal wizard configures your existing model server
-and owner login. Open `http://127.0.0.1:8080` on that computer; Tailscale is not
-required. Optional private HTTPS connects other devices to the same durable host.
+<details>
+<summary><strong>One-command packaged installers &amp; Docker hosting</strong></summary>
 
-The browser host provides chat, typed file tools and one-off-approved commands
-in a separate offline disposable sandbox. Command file changes are discarded.
-Desktop IDE and terminal parity remain outside this MVP. See
-[hosting operations](docs/operations/HOSTED_JENNY.md) for qualification and recovery.
+- **Packaged install scripts:** see [docs/BUILDING.md](docs/BUILDING.md#one-command-packaged-installation) for platform commands and qualification status.
+- **Docker browser host (experimental):** run `bash docker-setup.sh` or `.\docker-setup.ps1` from a source checkout, then open `http://127.0.0.1:8080`. See [HOSTED_QUICKSTART.md](docs/operations/HOSTED_QUICKSTART.md) and [HOSTED_JENNY.md](docs/operations/HOSTED_JENNY.md).
+- **Optional desktop command sandbox:** enable under **Settings → Tools** to run foreground commands offline inside disposable Docker workspace copies. See [DESKTOP_COMMAND_SANDBOX.md](docs/operations/DESKTOP_COMMAND_SANDBOX.md).
 
-### Optional desktop command sandbox
+</details>
 
-The desktop app can also use a Docker command sandbox without becoming a
-browser host. It defaults off and requires a running Linux Docker engine.
-Commands operate on disposable workspace copies and discard their file changes;
-this mode does not provide terminal or MCP parity. See
-[desktop sandbox setup and qualification](docs/operations/DESKTOP_COMMAND_SANDBOX.md).
+---
 
-## Running from source
+## Run from source
 
-Use this optional section if you want to work on Jenny's code or run from source on any platform. Otherwise, use the Windows installer or an experimental Linux package above.
+Use this route if you want to inspect or hack on Jenny, or run on macOS/Linux from source.
 
-Download or clone this repository, then open a terminal in the project folder.
+### Prerequisites
 
-### What you need
-
-- **Node.js 22.23.2+ (22.x) or 24.19.0+ (24.x)** and npm 10+
-- **Python 3.11 or newer**
-- **Ollama or an existing supported model server**
-- Roughly **8–10 GB of free disk space** if downloading the default model
+- **Node.js** `22.23.2+` (22.x LTS) or `24.19.0+` (24.x LTS), and `npm 10+`
+- **Python** `3.11+`
+- **A local model server** ([Ollama](https://ollama.com/), `llama-server`, vLLM, or any OpenAI-compatible server) — or use `--existing-server` if you already run one.
 
 ### Guided setup
 
-The setup script checks what is installed, installs dependencies, creates a Python environment in `.venv`, checks that Ollama is running, downloads a model, and offers to launch Jenny. You can run it again later; completed steps are skipped.
-
-**Already have a model server?** Run `npm run setup -- --existing-server`. With the platform wrappers, use `./setup.sh --existing-server` or `./setup.ps1 -ExistingServer`. This installs Jenny's application dependencies but skips all Ollama operations and model downloads. Configure the URL with **Connect an existing server** after launch. `--existing-server` cannot be combined with `--model`; `--skip-model` alone only skips the model download.
-
-Setup forwards this choice when launching Jenny, suppressing automatic Ollama daemon startup for that app process. To launch later with the same behavior, run `npm run dev -- --existing-server`. This launch flag does not alter saved settings or bypass endpoint validation.
-
-**Windows:** run this in PowerShell:
-
 ```powershell
+# Windows (PowerShell)
 npm run setup
 ```
 
-If Node isn't installed yet, start with `setup.ps1`. It can install missing prerequisites through `winget` with your consent. Expect Windows administrator (UAC) prompts during those installs. If SmartScreen blocks Jenny, use the steps under **Install on Windows** above. Setup supports either the `py -3` launcher or `python`.
-
-**macOS:** double-click **`setup.command`** in Finder. Setup uses [Homebrew](https://brew.sh/) to install missing prerequisites if Homebrew is available.
-
-If macOS flags the script as coming from an unidentified developer, use right-click → **Open** on macOS 13 (Ventura) and earlier. On macOS 14 (Sonoma) and later, open **System Settings → Privacy & Security**, click **Open Anyway**, and retry. If double-clicking does nothing after downloading a ZIP, run `chmod +x setup.command` once. You can also start setup from a terminal:
-
 ```sh
+# macOS / Linux
 bash ./setup.sh
 ```
 
-**Linux:** install the prerequisites yourself, then run setup. The script won't install them for you.
+Already running your own model server? Pass `--existing-server` (`npm run setup -- --existing-server`, `./setup.sh --existing-server`, or `./setup.ps1 -ExistingServer`) to install dependencies without touching Ollama or downloading a model. Useful flags: `--skip-model`, `--no-launch`, `--model <tag>`, `--yes` (`node scripts/setup/setup.js --help`).
 
-```sh
-# Node 22.23.2+ (22.x) or 24.19.0+ (24.x) — nvm: https://github.com/nvm-sh/nvm
-nvm install 22
-# Python 3.11   — e.g. Debian/Ubuntu:
-sudo apt install python3.11 python3.11-venv
-# Ollama        — see https://ollama.com/download/linux
-curl -fsSL https://ollama.com/install.sh | sh
+The default guided-setup model is **Ornith 1.5 9B** (`hf.co/ornith-ai/Ornith-1.5-9B-GGUF:Q4_K_M`, ~5.6 GB, comfortable on a 12 GB GPU), with **Gemma 4 E4B** available in the picker for vision—and you can swap to any local model you prefer (such as larger MoE or 27B–35B coding models) straight from the Library.
 
-bash ./setup.sh
-```
+<details>
+<summary><strong>Manual setup, starting later, tests &amp; uninstalling</strong></summary>
 
-Setup options:
-
-- `--skip-model`: skip the model download.
-- `--no-launch`: finish setup without starting Jenny.
-- `--model <tag>`: download a different model.
-- `--yes`: run without interactive prompts.
-
-Run `node scripts/setup/setup.js --help` for the full list.
-
-### The default model
-
-Source setup downloads **Ornith 1.5 9B**, using the model name `hf.co/ornith-ai/Ornith-1.5-9B-GGUF:Q4_K_M`. Ollama downloads it from the publisher's Hugging Face repository. The download is about **5.6 GB**; model files aren't included in this repository.
-
-Ornith is a coding model that works with text. It runs comfortably on a **12 GB GPU**, or more slowly on a CPU. For image input, **Gemma 4 E4B** is also available in the model picker.
-
-### Starting Jenny later
-
-On **Windows**, use the **Jenny (Dev)** desktop shortcut for this checkout, or double-click **`launch-jenny.cmd`** in the project folder. The packaged app maintains its separate **Jenny** shortcut. The shortcut starts Jenny without a console window.
-
-On **macOS or Linux**, run:
-
-```sh
-npm run dev
-```
-
-That command also works on Windows. It keeps logs visible in a terminal, which can help when troubleshooting. Use `npm run setup` to repeat guided setup.
-
-### Manual setup
-
-If you prefer to install the dependencies yourself, create a Python environment called `.venv` in the project folder. Jenny needs it to find and start its Python backend. Installing there also avoids the `error: externally-managed-environment` message that a bare `pip install` can produce on recent macOS and Linux systems.
-
-**macOS / Linux**
-
-```sh
-npm install
-python3 -m venv .venv
-./.venv/bin/python -m pip install -e .
-npm run dev
-```
-
-**Windows (PowerShell)**
+**Manual setup:**
 
 ```powershell
+# Windows (PowerShell)
 npm install
 py -3 -m venv .venv
 .\.venv\Scripts\python -m pip install -e .
 npm run dev
 ```
 
-If the Windows `py` launcher is unavailable, use `python -m venv .venv` instead.
+```sh
+# macOS / Linux
+npm install
+python3 -m venv .venv
+./.venv/bin/python -m pip install -e .
+npm run dev
+```
 
-## Removing Jenny
+**Starting later:** On Windows, use the **Jenny (Dev)** desktop shortcut or `launch-jenny.cmd`, or run `npm run dev` on any OS (`npm run dev -- --existing-server` suppresses automatic Ollama startup).
 
-For a source install, run `npm run uninstall` or the platform's uninstall wrapper from the project folder.
-
-The uninstaller can back up your data and check the backup, remove the app while keeping your data, or permanently remove Jenny's data after you confirm. Removing downloaded dependencies and deleting the project copy are separate choices. It leaves shared models, external knowledge files, system-wide runtimes, and your ordinary project files alone.
-
-## Running the tests
-
-After source setup, run:
+**Running tests:**
 
 ```sh
 npm run test:dist
 ```
 
-This checks the release information, upgrades to saved conversation and memory data, communication between the app and its Python backend, conversation storage, and tool execution. The public repository includes the unit and integration tests needed for these checks. GUI automation, tests using a real Ollama model, and load tests are kept in the development repository.
+**Removing Jenny:** Use **Settings → Profile, data & updates → Data & removal** in the app, or `npm run uninstall` from a source clone. You can create a verified encrypted or plain backup archive, remove only the app while keeping chats, or purge Jenny data without ever touching shared models or ordinary project files. See [UNINSTALL_AND_DATA_RECOVERY.md](docs/operations/UNINSTALL_AND_DATA_RECOVERY.md).
 
-The first run may install Python test dependencies into `.venv` using `pip install -e .[dev]`. This is expected and only happens once. If you're offline, the check will stop and show the install command. Run that command when you're back online, then retry `npm run test:dist`.
+</details>
 
-## How it's built
+---
 
-Jenny has two parts:
+## Privacy and local-first guarantees
 
-- **Electron** provides the desktop interface, saves conversations, stores secrets through `safeStorage`, and handles tool approvals. Its code is in `main.js`, `preload.js`, `services/`, and `renderer/`.
-- **Python** connects to models, prepares prompts, runs tools, manages memory, and records diagnostic information. Its code is in `sidecar/`.
+- **Zero telemetry and no analytics.** Crash reporting is opt-in and off by default.
+- **Explicit network boundaries.** With a local model, inference and desktop conversation storage stay on your machine. **Settings → Offline → Force local** blocks cloud inference routes, Remote Control listeners, and push/webhook alerts.
+- **No silent background updates.** Jenny checks GitHub for updates only when you click **Check for Updates** in Settings; download and restart are separate explicit actions.
+- **OS-backed secret storage.** API keys, ChatGPT tokens, and Remote Control device credentials live in Electron `safeStorage` (never plaintext config or environment variables). Conversation files are local JSON—protect your profile with OS disk encryption and use encrypted archives when exporting sensitive data.
 
-The two processes exchange JSON-RPC messages over standard input and output. The message definitions are in `sidecar/protocol.py`.
+---
 
-## Help and bug reports
+## What's new in 1.12.0
 
-- **A tool is blocked:** check that you've chosen a workspace root. See **First launch** above.
-- **A model won't load:** check that Ollama is running with `ollama list`, and that you have enough disk space and graphics memory for the model.
-- **More help:** [troubleshooting](docs/support/TROUBLESHOOTING.md), [frequently asked questions](docs/support/FAQ.md), and [tutorials](docs/tutorials/).
-- **Found a bug?** [Open an issue](https://github.com/SaltyPretz3l/jenny/issues) with your operating system, model runtime, and steps to reproduce it. Relevant diagnostics are stored in `<userData>/diagnostics/`; review them before attaching them.
-- **Security issue:** follow the private reporting instructions in [SECURITY.md](SECURITY.md).
+- **Faster start, data and video (`1.12.0`):** chats and Settings ready in about a second and a half while the model loads, a first-run sheet that picks where replies come from, SQL queries over large CSV/Parquet/JSON-lines files, video sent as stills, per-chat Git worktrees, redone question cards, a Changed settings page, and credentials and key files kept out of the model's reach.
+- **Multiplayer Team collaboration (`1.11.2`):** Project Chats with human messaging + `@Jenny`, side-threads, shared Next-up queue, Project Brief & Decisions, Second Eyes peer approval, Changes/Revert history, daily channel briefs, folder import, and QR/pairing-code LAN join.
+- **Real Workspace toolchains (`1.11.2`):** project environments, CMake/Cargo/npm/pyproject build targets, editor + agent Language Servers (LSP), built-in Debugger, and Dev Containers.
+- **Phone Remote Control (`1.11.2`):** opt-in QR-paired mobile PWA over Tailscale, private HTTPS, or home Wi-Fi with strict fail-closed authority.
+- **Context, reliability & security (`1.11.2`–`1.11.3`):** rebuilt single-path compaction, 7-day durable approvals across restarts, release-day Hugging Face models + direct I/O `llama-server`, phone MPO HDR JPEG vision support, large-turn stall fixes, and dependency security updates clearing open alerts.
 
-## Contributing
+Full history and SHA-256 download manifests live in [RELEASE_NOTES.md](RELEASE_NOTES.md).
 
-Small, focused pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) for setup and the checks to run. Open an issue before starting a large change.
+---
 
-Development happens in a private repository. Accepted changes are copied there by hand, so your pull request may be closed with credit once the change is included, rather than merged directly.
+## Honest expectations & architecture
 
-## Project status
+- **Local model reality:** Jenny is designed to get strong, disciplined work out of local 9B–35B models, but output quality still depends on your chosen model and hardware. Review diffs and commands before relying on them, and do not leave `Auto` mode running unattended.
+- **How it's built:** Two processes over stdio JSON-RPC ([`sidecar/protocol.py`](sidecar/protocol.py))—an **Electron** desktop shell (`main.js`, `preload.js`, `services/`, `renderer/`) owning UI, persistence, `safeStorage`, and approvals; an in-repo **Python sidecar** (`sidecar/`) owning engine routing, prompt assembly, tool execution, and MCP; plus small native **Rust** helpers under `native/` for confined file access, toolchains, computer use, and team transport bridging.
+- **Project status:** Jenny is an independent, free hobby project maintained by one person. Bug reports and feedback from real daily use are hugely appreciated and directly shape `2.0`. Development happens in a private repository and syncs to this public repo; accepted PRs are credited cleanly. See [CONTRIBUTING.md](CONTRIBUTING.md), [FAQ](docs/support/FAQ.md), [Troubleshooting](docs/support/TROUBLESHOOTING.md), and [SECURITY.md](SECURITY.md).
 
-Jenny is a hobby project maintained by one person. Bug reports are read, but replies, reviews, and releases happen as time allows. Security reports take priority through the [private advisory process](SECURITY.md).
+### Source version 1.12.0
 
-### Source version 1.11.3
-
-This source tree includes guided setup, local coding tools with live command output, and experimental platform and Docker workflows. Downloadable installers are listed separately on the [releases page](https://github.com/SaltyPretz3l/jenny/releases); a source version does not establish that its installers have been published. Crash reporting is optional and off by default.
-
-See [RELEASE_NOTES.md](RELEASE_NOTES.md) for release details, earlier changes, and SHA-256 download hashes.
+Downloadable installers are published separately on the [releases page](https://github.com/SaltyPretz3l/jenny/releases); a source version alone does not guarantee matching installers have been cut.
 
 ## License
 
-Jenny is free to use under the [MIT License](LICENSE), without warranty. Third-party credits are in [NOTICE](NOTICE).
-
-### Updates
-
-Use Settings → About & Updates → Check for Updates. This contacts GitHub and
-requires internet access; there is no startup polling. Only published stable
-releases count. Download and Restart and Install are separate explicit actions.
-Manual-install formats can discover versions and open GitHub Releases. Unsigned
-installer integrity relies on SHA512 over HTTPS, not independent publisher signing.
+MIT License — see [LICENSE](LICENSE) and third-party attributions in [NOTICE](NOTICE).

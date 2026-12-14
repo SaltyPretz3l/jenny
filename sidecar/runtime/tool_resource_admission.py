@@ -2,27 +2,32 @@
 
 from __future__ import annotations
 
-import itertools
-import json
 import math
 import re
 import threading
-import time
-from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Any, Callable, Iterator, Mapping
+from typing import Any, Callable
 
-from sidecar.ai.error_codes import CMP_RESOURCE_EXCEEDED, CMP_TOOL_EXECUTION_FAILED
+from sidecar.ai.error_codes import (
+    CMP_RESOURCE_EXCEEDED,
+    CMP_TOOL_EXECUTION_FAILED,
+    CMP_TOOL_RESOURCE_ADMISSION,
+)
 from sidecar.ai.routing.tool_resource_deferral import (
     ToolResourceDeferred,
     ToolResourceWait,
     resource_busy_message,
 )
 from sidecar.ai.tools.contracts import ToolExecutionFailure
-from sidecar.protocol import API_VERSION, JSONRPC_VERSION, RUNTIME_OPERATION_METHOD
-from sidecar.runtime.multiplexer import ApprovalResponseCancelledError
+from sidecar.protocol import API_VERSION
+from sidecar.runtime.reverse_rpc import (
+    ReverseRpcError,
+    is_exact_schema_version,
+    response_error_reason,
+    runtime_operation_exchange,
+)
+from sidecar.runtime.reverse_rpc import normalize_reason as _reason
 
-_RPC_IDS = itertools.count(50_000_000)
 _MAX_REQUEST_BYTES = 1024 * 1024
 _MAX_REQUEST_TOKEN_CHARS = 128
 _MAX_OPERATION_TOKEN_CHARS = 256
@@ -64,6 +69,20 @@ _REJECTIONS = {
 }
 
 
+# Any admission fault that is neither a busy wait nor a named refusal: the harness could not admit
+# the call, so it never started and changed nothing (CMP-TOOL-0050, kept apart from a command's own
+# non-zero exit). Named refusals keep CMP-TOOL-0008 so a model repeating one still meets cycle
+# detection, which skips 0050.
+_ADMISSION_FAULT_DETAILS = {
+    "failure_class": "unavailable",
+    "effects": "none",
+    "remediation": (
+        "This call did not start due to a harness resource-admission error. Check "
+        "jenny_status or verify the active worktree binding before retrying."
+    ),
+}
+
+
 class _UnansweredExchange(ToolExecutionFailure):
     """The request was written but never answered: the host may still act on it."""
 
@@ -75,18 +94,21 @@ def _failure(
     cls: type[ToolExecutionFailure] = ToolExecutionFailure,
 ) -> ToolExecutionFailure:
     normalized = _reason(reason, "tool_resource_rejected")
+    code = CMP_RESOURCE_EXCEEDED if waiting else CMP_TOOL_RESOURCE_ADMISSION
     if waiting:
         message = resource_busy_message(normalized)
         details: dict[str, Any] | None = {"failure_class": "transient"}
     elif normalized in _REJECTIONS:
+        code = CMP_TOOL_EXECUTION_FAILED
         happened, fix = _REJECTIONS[normalized]
         message = f"{happened} {fix}"
         # The call never started: "unknown" effects sent a model checking for a write.
         details = {"failure_class": "unavailable", "remediation": fix, "effects": "none"}
     else:
-        message, details = f"Tool resource admission failed: {normalized}", None
+        message = f"Tool resource admission failed: {normalized}"
+        details = dict(_ADMISSION_FAULT_DETAILS)
     return cls(
-        code=CMP_RESOURCE_EXCEEDED if waiting else CMP_TOOL_EXECUTION_FAILED,
+        code=code,
         message=message,
         retryable=waiting,
         error_details=details,
@@ -121,11 +143,6 @@ def _token(value: Any, field: str, limit: int) -> str:
     return token
 
 
-def _reason(value: Any, fallback: str) -> str:
-    reason = value if isinstance(value, str) else ""
-    return str(reason or fallback)[:_MAX_REASON_CHARS]
-
-
 def _timeout(value: Any, maximum: float) -> float:
     try:
         timeout = float(value)
@@ -136,27 +153,20 @@ def _timeout(value: Any, maximum: float) -> float:
     return min(max(timeout, 0.1), maximum)
 
 
-@contextmanager
-def _closing(reader: Callable[[float], dict[str, Any]]) -> Iterator[None]:
-    try:
-        yield
-    finally:
-        close = getattr(reader, "close", None)
-        if callable(close):
-            close()
+_EXCHANGE_ERRORS = {
+    "bridge_unavailable": ("tool_resource_authority_bridge_unavailable", ToolExecutionFailure),
+    "not_serializable": ("tool_resource_request_not_serializable", ToolExecutionFailure),
+    "too_large": ("tool_resource_request_too_large", ToolExecutionFailure),
+    "reader_unavailable": ("tool_resource_response_bridge_unavailable", ToolExecutionFailure),
+    "write_failed": ("tool_resource_request_write_failed", ToolExecutionFailure),
+    "cancelled": ("tool_resource_admission_cancelled", _UnansweredExchange),
+    "timeout": ("tool_resource_authority_timeout", _UnansweredExchange),
+    "incomplete": ("tool_resource_authority_incomplete", _UnansweredExchange),
+    "read_failed": ("tool_resource_response_read_failed", ToolExecutionFailure),
+}
 
 
-def _response_error_reason(response: Mapping[str, Any]) -> str | None:
-    error = response.get("error")
-    if not isinstance(error, Mapping):
-        return None
-    data = error.get("data")
-    if isinstance(data, Mapping):
-        return _reason(data.get("reason") or data.get("message"), "tool_resource_rejected")
-    return _reason(error.get("message"), "tool_resource_rejected")
-
-
-def _exchange(  # noqa: C901, PLR0912, PLR0913
+def _exchange(  # noqa: PLR0913
     *,
     params: dict[str, Any],
     operation_id: str,
@@ -169,89 +179,54 @@ def _exchange(  # noqa: C901, PLR0912, PLR0913
 ) -> dict[str, Any]:
     if not isinstance(continuation_enabled, bool):
         raise _failure("tool_resource_continuation_enabled_invalid")
-    if not callable(write_message) or not callable(response_reader_factory):
-        raise _failure("tool_resource_authority_bridge_unavailable")
     bounded_timeout = _timeout(timeout_seconds, 30.0)
-    rpc_id = next(_RPC_IDS)
-    message = {
-        "jsonrpc": JSONRPC_VERSION,
-        "api_version": API_VERSION,
-        "id": rpc_id,
-        "method": RUNTIME_OPERATION_METHOD,
-        "params": params,
-    }
     try:
-        encoded_size = len(
-            json.dumps(message, ensure_ascii=False, separators=(",", ":")).encode()
+        response = runtime_operation_exchange(
+            params=params,
+            write_message=write_message,
+            response_reader_factory=response_reader_factory,
+            cancel_handle=cancel_handle,
+            timeout_seconds=bounded_timeout,
+            max_request_bytes=_MAX_REQUEST_BYTES,
         )
-    except (TypeError, ValueError, OverflowError) as error:
-        raise _failure("tool_resource_request_not_serializable") from error
-    if encoded_size > _MAX_REQUEST_BYTES:
-        raise _failure("tool_resource_request_too_large")
-    try:
-        reader = response_reader_factory(rpc_id, cancel_handle=cancel_handle)
-    except Exception as error:
-        raise _failure(
-            "tool_resource_response_bridge_unavailable"
-        ) from error
-    with _closing(reader):
-        try:
-            write_message(message)
-        except Exception as error:
-            raise _failure("tool_resource_request_write_failed") from error
-        deadline = time.monotonic() + bounded_timeout
-        while True:
-            if cancel_handle is not None and bool(getattr(cancel_handle, "cancelled", False)):
-                raise _failure("tool_resource_admission_cancelled", cls=_UnansweredExchange)
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise _failure("tool_resource_authority_timeout", cls=_UnansweredExchange)
-            try:
-                response = reader(remaining)
-            except (TimeoutError, ApprovalResponseCancelledError) as error:
-                raise _failure(
-                    "tool_resource_authority_incomplete", cls=_UnansweredExchange
-                ) from error
-            except Exception as error:
-                raise _failure("tool_resource_response_read_failed") from error
-            if not isinstance(response, Mapping) or response.get("id") != rpc_id:
-                continue
-            response_error = _response_error_reason(response)
-            if response_error is not None:
-                raise _failure(response_error)
-            result = response.get("result")
-            result_fields = set(result) if isinstance(result, dict) else set()
-            wait_fields = result_fields & _WAIT_RESULT_FIELDS
-            if (
-                not isinstance(result, dict)
-                or not _REQUIRED_RESULT_FIELDS.issubset(result)
-                or set(result) - _RESULT_FIELDS
-                or isinstance(result.get("schema_version"), bool)
-                or result.get("schema_version") != 1
-                or result.get("operation_id") != operation_id
-                or result.get("status") not in expected_statuses
-                or (wait_fields and wait_fields != _WAIT_RESULT_FIELDS)
-                or (
-                    wait_fields == _WAIT_RESULT_FIELDS
-                    and (
-                        not continuation_enabled
-                        or result.get("status") != "waiting"
-                        or result.get("dependency_id") is not None
-                        or not isinstance(result.get("resource_class"), str)
-                    )
-                )
-                or (
-                    "reason" in result
-                    and (
-                        not isinstance(result["reason"], str)
-                        or len(result["reason"]) > _MAX_REASON_CHARS
-                    )
-                )
-            ):
-                raise _failure(
-                    "tool_resource_authority_response_malformed"
-                )
-            return result
+    except ReverseRpcError as error:
+        reason, err_cls = _EXCHANGE_ERRORS.get(
+            error.stage, ("tool_resource_rejected", ToolExecutionFailure)
+        )
+        raise _failure(reason, cls=err_cls) from error
+    response_error = response_error_reason(response, "tool_resource_rejected")
+    if response_error is not None:
+        raise _failure(response_error)
+    result = response.get("result")
+    result_fields = set(result) if isinstance(result, dict) else set()
+    wait_fields = result_fields & _WAIT_RESULT_FIELDS
+    if (
+        not isinstance(result, dict)
+        or not _REQUIRED_RESULT_FIELDS.issubset(result)
+        or set(result) - _RESULT_FIELDS
+        or not is_exact_schema_version(result.get("schema_version"))
+        or result.get("operation_id") != operation_id
+        or result.get("status") not in expected_statuses
+        or (wait_fields and wait_fields != _WAIT_RESULT_FIELDS)
+        or (
+            wait_fields == _WAIT_RESULT_FIELDS
+            and (
+                not continuation_enabled
+                or result.get("status") != "waiting"
+                or result.get("dependency_id") is not None
+                or not isinstance(result.get("resource_class"), str)
+            )
+        )
+        or (
+            "reason" in result
+            and (
+                not isinstance(result["reason"], str)
+                or len(result["reason"]) > _MAX_REASON_CHARS
+            )
+        )
+    ):
+        raise _failure("tool_resource_authority_response_malformed")
+    return result
 
 
 class RuntimeToolResourceLease:

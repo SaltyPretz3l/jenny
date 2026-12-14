@@ -1,9 +1,4 @@
-/**
- * message-normalization.js
- *
- * Shared message and metadata normalization functions used by both
- * SessionShadowStore and ElectronSessionStore.
- */
+// Shared message and metadata normalization functions for ElectronSessionStore.
 const { normalizeAttachmentMetadataList } = require('../attachment-service');
 const { normalizeGeneratedArtifactMetadataList } = require('../artifact-metadata-utils');
 const { normalizeString, normalizeId } = require('../shared/normalize');
@@ -872,29 +867,20 @@ function normalizeMessageFields(rawInput, fallbackModel = '') {
   });
 }
 
+function isPlainUserAssistantMessage(message) {
+  if (!message || typeof message !== 'object' || Array.isArray(message)) return false;
+  const role = String(message.role || '').trim();
+  return (role === 'user' || role === 'assistant') && !String(message.kind || '').trim();
+}
+
 module.exports = {
-  nowIso,
-  cloneJsonValue,
-  normalizeConversationMode,
-  normalizeInteractiveSequenceState,
-  normalizeInteractiveRoundCount,
-  normalizePlanMode,
-  normalizeQuestionBatchContinuationToken,
-  normalizePendingQuestionBatch,
-  normalizePendingPlanProposal,
-  normalizeInteractiveRoundRecap,
-  normalizeToolCallMetadata,
-  normalizeToolResultMetadata,
-  normalizeMessageRole,
-  normalizeMessageReactions,
-  normalizeTranscriptPhase,
-  normalizeVisibleSegment,
-  buildVisibleSegmentContent,
-  normalizeToolStep,
-  normalizeContextCompaction,
-  normalizeTurnEvent,
-  flattenReasoningEntriesFromPhases,
-  normalizeProactiveSuggestionMetadata,
-  normalizeSkillInvocationMetadata,
-  normalizeMessageFields,
+  nowIso, cloneJsonValue, isPlainUserAssistantMessage,
+  normalizeConversationMode, normalizeInteractiveSequenceState, normalizeInteractiveRoundCount,
+  normalizePlanMode, normalizeQuestionBatchContinuationToken, normalizePendingQuestionBatch,
+  normalizePendingPlanProposal, normalizeInteractiveRoundRecap, normalizeToolCallMetadata,
+  normalizeToolResultMetadata, normalizeMessageRole, normalizeMessageReactions,
+  normalizeTranscriptPhase, normalizeVisibleSegment, buildVisibleSegmentContent,
+  normalizeToolStep, normalizeContextCompaction, normalizeTurnEvent,
+  flattenReasoningEntriesFromPhases, normalizeProactiveSuggestionMetadata,
+  normalizeSkillInvocationMetadata, normalizeMessageFields,
 };

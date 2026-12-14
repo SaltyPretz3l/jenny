@@ -1,5 +1,7 @@
 const SETTINGS_SCRIPTS = require('../../renderer/shell/renderer-settings-script-manifest').map(([src]) => src);
 const IDE_SCRIPTS = require('../../renderer/shell/renderer-ide-script-manifest').map(([src]) => src);
+const FEATURE_MANIFEST = require('../../renderer/shell/renderer-feature-script-manifest');
+const FEATURE_GROUPS = ['setup', 'dashboard', 'surfaceEffects', 'modelTuning'];
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -32,9 +34,15 @@ function extractRendererScriptOrder(html) {
 }
 
 // CommonJS evaluates and caches this module once per process, so index.html is read once.
-const SCRIPT_ORDER = extractRendererScriptOrder(
+const BOOT_SCRIPT_ORDER = extractRendererScriptOrder(
   fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8')
 );
+// The harness also runs the first-use feature groups (Setup scenes, Home dashboard, background effects, Tune
+// drawer) right after the boot scripts,
+// the order production loads them in, so a test that opens Setup or Home finds them ready, as it did when they were
+// boot tags. Their lazy loading is covered in tests/renderer-feature-script-manifests.test.js.
+const FEATURE_SCRIPTS = FEATURE_GROUPS.flatMap((group) => FEATURE_MANIFEST[group].map(([src]) => src));
+const SCRIPT_ORDER = [...BOOT_SCRIPT_ORDER, ...FEATURE_SCRIPTS];
 
 const IDE_SCRIPT_ORDER = [...SCRIPT_ORDER, ...IDE_SCRIPTS];
 
@@ -160,7 +168,7 @@ function createUpdatesStub(options, state, addListener, emitUpdatesChanged) {
 }
 
 module.exports = {
-  SCRIPT_ORDER, IDE_SCRIPT_ORDER, SETTINGS_SCRIPTS,
+  SCRIPT_ORDER, BOOT_SCRIPT_ORDER, FEATURE_SCRIPTS, IDE_SCRIPT_ORDER, SETTINGS_SCRIPTS,
   createCanvasContext,
   createPretextLayoutMock,
   createSchedulerStub,

@@ -511,3 +511,35 @@ test('rebuildChatDoneUsage carries the three prompt-cache counters from raw_usag
   assert.equal(plain.cache_creation_input_tokens, 0);
   assert.equal(plain.cache_creation_1h_input_tokens, 0);
 });
+
+test('a compaction threshold past the window is stored at the window, never above it', () => {
+  // Gate 2026-12-12 (Qwen4, 32,768 window): readings of 33,848 and 35,187 were stored and drew the
+  // ring's compaction line beyond a window that was already full.
+  const over = terminalRecord({ context_window: 32768, compact_threshold_tokens: 33848 });
+  assert.equal(over.context_window, 32768);
+  assert.equal(over.compact_threshold_tokens, 32768);
+  assert.equal(
+    normalizeSessionContextUsage({ ...over, compact_threshold_tokens: 35187 }).compact_threshold_tokens,
+    32768,
+    'a stored record loads clamped as well',
+  );
+  assert.equal(
+    terminalRecord({ context_window: 32768, compact_threshold_tokens: 22937 }).compact_threshold_tokens,
+    22937,
+    'a threshold inside the window is untouched',
+  );
+  assert.equal(
+    terminalRecord({ context_window: 0, compact_threshold_tokens: 33848 }).compact_threshold_tokens,
+    33848,
+    'with no window known there is nothing to clamp against',
+  );
+});
+
+test('a mid-turn reading_source is kept on a stored record and any other value is dropped', () => {
+  assert.equal(normalizeSessionContextUsage({ ...terminalRecord(), reading_source: 'mid_turn' }).reading_source, 'mid_turn');
+  for (const other of ['provider', 'terminal', '', 5, null, {}]) {
+    assert.equal(Object.hasOwn(normalizeSessionContextUsage({ ...terminalRecord(), reading_source: other }), 'reading_source'), false);
+  }
+  assert.equal(Object.hasOwn(terminalRecord(), 'reading_source'), false, 'a chat.done record has none');
+  assert.equal(normalizeSessionContextUsage({ ...terminalRecord(), reading_source: 'mid_turn' }).usage_source, 'estimate');
+});

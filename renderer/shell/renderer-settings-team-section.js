@@ -14,12 +14,12 @@
   if (typeof module === 'object' && module.exports) {
     module.exports = factory(require('./renderer-settings-team-strings'), require('./renderer-settings-team-view'),
       require('./renderer-settings-team-owner-view'), require('../team/renderer-team-store'), require('./renderer-settings-team-gpu'),
-      require('./renderer-settings-team-network'), require('./renderer-settings-team-lifecycle'), require('./renderer-settings-team-models'), require('../team/renderer-team-server'), require('./renderer-settings-team-files'), require('./renderer-settings-team-pairing'));
+      require('./renderer-settings-team-network'), require('./renderer-settings-team-lifecycle'), require('./renderer-settings-team-models'), require('../team/renderer-team-server'), require('./renderer-settings-team-execution'), require('./renderer-settings-team-pairing'));
     return;
   }
   root.rendererSettingsTeamSection = factory(root.rendererSettingsTeamStrings, root.rendererSettingsTeamView, root.rendererSettingsTeamOwnerView,
-    root.rendererTeamStore, root.rendererSettingsTeamGpu, root.rendererSettingsTeamNetwork, root.rendererSettingsTeamLifecycle, root.rendererSettingsTeamModels, root.rendererTeamServer, root.rendererSettingsTeamFiles, root.rendererSettingsTeamPairing);
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (words, view, ownerView, teamStore, gpu, network, lifecycle, models, serverRows, files, pairing) {
+    root.rendererTeamStore, root.rendererSettingsTeamGpu, root.rendererSettingsTeamNetwork, root.rendererSettingsTeamLifecycle, root.rendererSettingsTeamModels, root.rendererTeamServer, root.rendererSettingsTeamExecution, root.rendererSettingsTeamPairing);
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (words, view, ownerView, teamStore, gpu, network, lifecycle, models, serverRows, projectGroups, pairing) {
   'use strict';
 
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
@@ -165,12 +165,12 @@
     if (vm.needNames) html += view.youGroup(vm);
     html += lifecycle.lostKeyGroup(vm, data()) + server.groupHtml(vm) + server.profileHtml(vm, data());
     if (vm.hosting && vm.online) {
-      html += ownerView.hostedGroups(vm, vm.hosted, net + share + (owner ? view.foldLast('use', gpu.ownerGroups(vm, data(), vm.hosted), isOpen) + models.hostGroup(vm, data(), vm.hosted) + files.hostGroup(vm, data(), vm.hosted) : ''), fold);
+      html += ownerView.hostedGroups(vm, vm.hosted, net + share + (owner ? view.foldLast('use', gpu.ownerGroups(vm, data(), vm.hosted), isOpen) + models.hostGroup(vm, data(), vm.hosted) + projectGroups.hostGroup(vm, data(), vm.hosted) : ''), fold);
     } else if ((vm.hosting || vm.stoppedHere) && !lost && !vm.revokedHostedId) {
       html += view.group('people', jt('settings.team.people.heading', 'People'), {
         copy: vm.hosting ? jt('settings.team.people.connecting', 'People are listed once this Jenny is connected to the server.')
           : jt('settings.team.people.whileRunning', 'Members and invites are listed while the server runs.') });
-      if (vm.stoppedHere) html += network.networkGroup(vm, data(), store().hostedTeam()) + files.hostGroup(vm, data(), vm.host.owner === true ? { stopped: true } : null);
+      if (vm.stoppedHere) html += network.networkGroup(vm, data(), store().hostedTeam()) + projectGroups.hostGroup(vm, data(), vm.host.owner === true ? { stopped: true } : null);
     }
     vm.restoreHtml = vm.showHost ? lifecycle.restoreRow(vm, data()) : '';
     vm.exportRowHtml = owner ? lifecycle.exportRow(vm, data()) : '';
@@ -189,7 +189,7 @@
     if (!target) return;
     const html = pageHtml(viewModel());
     gpu.after(gpuContext);
-    models.after(gpuContext);
+    models.after(gpuContext); projectGroups.after(gpuContext); // Project files and Project commands (renderer-settings-team-execution.js)
     server.ensure(render);
     if (html !== lastHtml) {
       const doc = target.ownerDocument;
@@ -407,7 +407,7 @@
   function onKeydown(event) {
     if (view.submitOnEnter(event)) return;
     if (event.key !== 'Escape' || !event.target.closest) return;
-    if (lifecycle.onEscape(event, gpuContext)) { event.stopPropagation(); return; }
+    if (lifecycle.onEscape(event, gpuContext) || projectGroups.onEscape(event, gpuContext)) { event.stopPropagation(); return; }
     if (!live.confirm || !event.target.closest('.team-set-confirm')) return;
     event.stopPropagation();
     cancelConfirm();
@@ -451,7 +451,7 @@
   function onClick(event) {
     const jump = event.target.closest && event.target.closest('[data-team-jump]');
     if (jump) { event.preventDefault(); const opened = view.revealGroup(body(), jump.getAttribute('data-team-jump')); if (opened) live.folds.add(opened); return; }
-    if (gpu.onClick(event, gpuContext) || models.onClick(event, gpuContext) || files.onClick(event, gpuContext) || network.onClick(event, gpuContext) || lifecycle.onClick(event, gpuContext) || pairing.onClick(event, gpuContext)) return;
+    if (gpu.onClick(event, gpuContext) || models.onClick(event, gpuContext) || projectGroups.onClick(event, gpuContext) || network.onClick(event, gpuContext) || lifecycle.onClick(event, gpuContext) || pairing.onClick(event, gpuContext)) return;
     const segment = event.target.closest && event.target.closest('[data-inv-segmented="teamInviteRole"] [data-value]');
     if (segment) { live.drafts.inviteRole = segment.getAttribute('data-value') === 'read_only' ? 'read_only' : 'member'; render(); return; }
     const button = event.target.closest && event.target.closest('[data-team-action]');
@@ -580,7 +580,7 @@
     copyTimer = null;
     gpu.reset();
     models.reset();
-    files.reset();
+    projectGroups.reset();
     network.reset();
     lifecycle.reset();
     server.reset();

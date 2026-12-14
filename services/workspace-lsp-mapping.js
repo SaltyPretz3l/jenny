@@ -29,7 +29,7 @@ const MAX_EDITS = 5000;
 const MAX_ACTIONS = 100;
 const MAX_POSITION = 10_000_000;
 
-const isPlainObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+const { isRecord: isPlainObject } = require('./value-utils');
 // eslint-disable-next-line no-control-regex
 const hasControl = (text) => /[\u0000-\u001f]/.test(text);
 const short = (value, max = MAX_SHORT_CHARS) => (typeof value === 'string' ? value.slice(0, max) : '');

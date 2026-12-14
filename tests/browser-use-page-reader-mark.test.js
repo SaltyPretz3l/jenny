@@ -308,6 +308,17 @@ test('scan, matches, shutter and the waits draw their pieces and take them away'
   assert.equal(inRoot(page, '.wp').length, 0);
 });
 
+test('row 227: the Opening pill goes once the navigation settles, and an end with no overlay draws nothing', () => {
+  const bare = makePage();
+  bare.run('cueAction', { kind: 'openingEnd' });
+  assert.ok(!bare.cue().host, 'nothing to clear: no overlay is built for it');
+  const page = makePage();
+  page.run('cueAction', { kind: 'opening', label: 'Opening shop.example…' });
+  assert.equal(inRoot(page, '.col .pill').length, 1);
+  page.run('cueAction', { kind: 'openingEnd' });
+  assert.equal(inRoot(page, '.col .pill').length, 0, 'gone without waiting out its 8 s timer');
+});
+
 test('the approval pill stays until it ends, is cleared, or the cursor moves on', () => {
   const page = makePage();
   const { ref } = page.target('Add to cart');

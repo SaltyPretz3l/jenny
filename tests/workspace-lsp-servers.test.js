@@ -8,7 +8,7 @@ const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 
-const { LANGUAGES, LIMITS, languageOfId, resolveLanguageServer } = require('../services/workspace-lsp-servers');
+const { LANGUAGES, LIMITS, createProbeMemo, languageOfId, resolveLanguageServer } = require('../services/workspace-lsp-servers');
 
 const WIN = process.platform === 'win32';
 const exe = (name) => (WIN ? `${name}.exe` : name);
@@ -40,7 +40,7 @@ function layout(t, { node = true } = {}) {
   fs.mkdirSync(root);
   fs.mkdirSync(tools);
   const nodePath = node ? writeFile(path.join(tools, exe('node'))) : null;
-  const find = (language, extra = {}) => resolveLanguageServer({ root, language, env: { PATH: tools }, ...extra });
+  const find = (language, extra = {}) => resolveLanguageServer({ root, language, env: { PATH: tools }, refresh: true, ...extra });
   return { root, tools, nodePath, find };
 }
 
@@ -164,7 +164,7 @@ test('every language has its document ids', () => {
 test('a server the agent starts is never the project\'s own copy (owner decision, 2026-12-08)', (t) => {
   const { root, tools, nodePath, find } = layout(t);
   const local = npmPackage(path.join(root, 'node_modules'), 'pyright', '1.1.414', ['langserver.index.js']);
-  const agent = (language, extra = {}) => resolveLanguageServer({ root, language, env: { PATH: tools }, projectLocal: false, ...extra });
+  const agent = (language, extra = {}) => resolveLanguageServer({ root, language, env: { PATH: tools }, projectLocal: false, refresh: true, ...extra });
   assert.equal(find('python').server.source, 'project');
   assert.deepEqual(agent('python'), { ok: false, code: 'not_found' }, 'the project copy is not searched');
   // A program on PATH that lives inside the project (a venv, node_modules/.bin) is refused too.
@@ -177,4 +177,62 @@ test('a server the agent starts is never the project\'s own copy (owner decision
     { ok: false, code: 'project_local_server' });
   const outside = writeFile(path.join(tools, exe('pyright-langserver')));
   assert.equal(agent('python').server.program, outside);
+});
+
+// Row 236 W3.1: an answer is kept for 60 s per platform, PATH, project folder, language and override.
+test('a second resolve inside the memo window answers from memory; refresh searches again', (t) => {
+  const { root, tools } = layout(t);
+  const clangd = writeFile(path.join(tools, exe('clangd')));
+  const ask = (extra = {}) => resolveLanguageServer({ root, language: 'cpp', env: { PATH: tools }, ...extra });
+  assert.equal(ask().server.program, clangd);
+  fs.rmSync(clangd);
+  assert.equal(ask().server.program, clangd, 'kept: no file check ran');
+  assert.deepEqual(ask({ refresh: true }), { ok: false, code: 'not_found' });
+  assert.deepEqual(ask(), { ok: false, code: 'not_found' }, 'the refreshed answer is the one kept');
+});
+
+test('the memo is keyed by PATH, project folder, language and override, and hands out copies', (t) => {
+  const { root, tools } = layout(t);
+  const clangd = writeFile(path.join(tools, exe('clangd')));
+  const other = tempDir(t);
+  const ask = (extra = {}) => resolveLanguageServer({ root, language: 'cpp', env: { PATH: tools }, ...extra });
+  const first = ask();
+  first.server.args.push('--mutated');
+  assert.deepEqual(ask().server.args, [], 'a caller cannot change what is kept');
+  fs.rmSync(clangd);
+  assert.deepEqual(ask({ env: { PATH: other } }), { ok: false, code: 'not_found' }, 'another PATH');
+  assert.deepEqual(resolveLanguageServer({ root: other, language: 'cpp', env: { PATH: tools } }), { ok: false, code: 'not_found' }, 'another folder');
+  assert.deepEqual(ask({ overrides: { cpp: { program: path.join(tools, exe('missing')) } } }), { ok: false, code: 'not_found' }, 'an override');
+  assert.equal(ask().ok, true);
+});
+
+test('the probe memo expires after 60 s, forgets a finder that throws or rejects and stays bounded', async () => {
+  const clock = { at: 0 };
+  const memo = createProbeMemo({ now: () => clock.at });
+  const scope = () => {};
+  let runs = 0;
+  const compute = () => { runs += 1; return { n: runs }; };
+  assert.deepEqual(memo.run(scope, ['k'], compute), { n: 1 });
+  clock.at = 59_999;
+  assert.deepEqual(memo.run(scope, ['k'], compute), { n: 1 });
+  clock.at = 60_000;
+  assert.deepEqual(memo.run(scope, ['k'], compute), { n: 2 });
+  assert.throws(() => memo.run(scope, ['bad'], () => { throw new Error('boom'); }), /boom/u);
+  assert.equal(memo.run(scope, ['bad'], () => 'recovered'), 'recovered');
+  await assert.rejects(memo.run(scope, ['async'], () => Promise.reject(new Error('late'))), /late/u);
+  assert.equal(await memo.run(scope, ['async'], () => Promise.resolve('fine')), 'fine');
+  let asyncRuns = 0;
+  const later = () => { asyncRuns += 1; return Promise.resolve({ ok: true }); };
+  await memo.run(scope, ['kept'], later);
+  await memo.run(scope, ['kept'], later);
+  assert.equal(asyncRuns, 1);
+  const uncopyable = () => { runs += 1; return { run() {} }; };
+  const before = runs;
+  memo.run(scope, ['fn'], uncopyable);
+  memo.run(scope, ['fn'], uncopyable);
+  assert.equal(runs, before + 2, 'an answer that cannot be copied is never stored');
+  for (let i = 0; i < 300; i += 1) memo.run(scope, ['bulk', i], () => i);
+  const bulkRuns = { n: 0 };
+  memo.run(scope, ['bulk', 0], () => { bulkRuns.n += 1; return 0; });
+  assert.equal(bulkRuns.n, 1, 'the oldest entries were dropped');
 });

@@ -21,7 +21,7 @@ const WORD = /^[a-z][a-z0-9_]{0,79}$/u;
 const KEY = /^[a-z][A-Za-z0-9_]{0,39}$/u;
 
 const invalid = () => teamFailure('CONNECTION_FAILED', 'team_response_invalid');
-const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+const { isRecord: isObject } = require('../value-utils');
 const isCount = (value) => Number.isSafeInteger(value) && value >= 0;
 const isText = (value, max = TEXT_MAX) => typeof value === 'string' && value.length <= max;
 const isWord = (value) => typeof value === 'string' && WORD.test(value);

@@ -1,7 +1,10 @@
 'use strict';
 
 const { buildCapturedTurnEventForStorage } = require('./canonical-turn-event-collector-normalize');
-const { MAX_CONTINUATION_TURN_EVENTS, isContinuationEvent, isContinuationTextProjection } = require('../session-runtime/continuation-events');
+const {
+  MAX_CONTINUATION_EVENTS_BYTES, MAX_CONTINUATION_PARK_EVENTS_BYTES, MAX_CONTINUATION_TURN_EVENTS,
+  isContinuationEvent, isContinuationTextProjection,
+} = require('../session-runtime/continuation-events');
 const { approvedPendingDecision, decisionProjection } = require('./runtime-continuation-effects');
 const { stableJson } = require('../session-runtime/contracts');
 const { hasDurableProof } = require('./conversation-store-port');
@@ -40,7 +43,12 @@ function persistRuntimeContinuationPrefix({ collector, conversationStore, sessio
     }
   }
   const events = captured.map(buildCapturedTurnEventForStorage);
-  if (Buffer.byteLength(JSON.stringify(events)) > 8 * 1024 * 1024) fail('runtime_continuation_prefix_capacity');
+  // A dependency proof (dependency checkpoint) or a decision proof (decision or resource
+  // checkpoint) marks the kinds whose resume carries these events whole: refuse them here
+  // above the resume cap, not later at resume. A plain park keeps the larger park cap.
+  const carriesEvents = typeof validateDependency === 'function' || typeof validateDecision === 'function';
+  const cap = carriesEvents ? MAX_CONTINUATION_EVENTS_BYTES : MAX_CONTINUATION_PARK_EVENTS_BYTES;
+  if (Buffer.byteLength(JSON.stringify(events)) > cap) fail('runtime_continuation_prefix_capacity');
   // A tools-only generation legitimately has an empty canonical event prefix.
   // The durable append still flushes the existing user message/active turn.
   const throughSeq = events.reduce((max, event) => Math.max(max, event.payload.canonical_seq || 0), 0);

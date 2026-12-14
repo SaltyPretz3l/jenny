@@ -12,6 +12,7 @@ const { createPoolGateway, fitThinking, POOL_MODEL_ALIAS, ROUTE_TOKEN_HEADER } =
 const {
   DONE_LINE, activeLease, createLoggerSpy, createScheduler, model, registerNode, sseData,
 } = require('./helpers/team-pool-fixture');
+const { pollUntil } = require('./helpers/poll-wait');
 
 const BOOT_KEY = 'boot-key-0123456789abcdefghijklmnopqrstuvwxyz';
 const PROMPT_MARKER = 'PROMPT_MARKER_7f3a';
@@ -97,11 +98,7 @@ function chatBody(extra = {}) {
 }
 
 async function waitFor(predicate, label) {
-  const deadline = Date.now() + 5000;
-  while (!predicate()) {
-    if (Date.now() > deadline) throw new Error(`timed out waiting for ${label}`);
-    await new Promise((resolve) => { setTimeout(resolve, 2); });
-  }
+  if (!(await pollUntil(predicate, { timeoutMs: 5000, stepMs: 2 }))) throw new Error(`timed out waiting for ${label}`);
 }
 
 // The fake node: waits for the lease's queued job and claims it.

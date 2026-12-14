@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const {
   DIFF_GUARD_CELLS, describeExactApproval, diffLines, parseEditsField, renderExactPayload,
 } = require('../renderer/chat/renderer-approval-edit-diff');
-const { escapeHtml } = require('../renderer/shared/string-utils');
+const { escapeHtml } = require('../shared/string-utils');
 
 function parseFragment(html) {
   const { JSDOM } = require('jsdom');
@@ -215,4 +215,101 @@ test('a presentation with a repeated field name is shown whole, never laid out',
   ] }, 'run_command', escapeHtml));
   assert.equal(root.querySelector('.tool-approval-payload').getAttribute('data-approval-payload-kind'), 'fields');
   assert.deepEqual([...root.querySelectorAll('pre[data-approval-exact-field="command"]')].map((pre) => pre.textContent), ['echo one', 'rm -rf /']);
+});
+
+// A sensitive file's write or edit: the path and a count, never the contents (row 214 Q7).
+const { normalizeExactApproval } = require('../renderer/chat/renderer-approval-block-cards');
+const { renderApprovalBlock } = require('../renderer/chat/renderer-approval-block');
+
+function sensitiveCard(pairs, toolName, extra) {
+  const payload = { schema_version: 1, fields: pairs.map(([name, text]) => ({ name, text })), sha256: 'b'.repeat(64), sensitive: true, ...extra };
+  const exact = normalizeExactApproval(payload);
+  return { exact, root: parseFragment(renderExactPayload(exact, toolName, escapeHtml)) };
+}
+
+function hiddenNote(root) {
+  return root.querySelector('[data-approval-hidden-contents]').textContent;
+}
+
+test('a sensitive write shows the path and a line count, and no content', () => {
+  const { root } = sensitiveCard([['path', '.env']], 'write_file', { hidden: { kind: 'write', lines: 12 } });
+  const payload = root.querySelector('.tool-approval-payload');
+  assert.equal(payload.getAttribute('data-approval-payload-kind'), 'hidden');
+  assert.ok(payload.hasAttribute('data-approval-exact-input'));
+  assert.equal(root.querySelector('.tool-approval-file[data-approval-exact-field="path"]').textContent, '.env');
+  assert.equal(hiddenNote(root), 'Contents hidden (sensitive file): 12 lines');
+  assert.equal(root.querySelector('pre'), null);
+  assert.equal(root.querySelector('.tool-approval-diff'), null);
+});
+
+test('a sensitive edit shows the path and the edit and line counts, and no diff', () => {
+  const { root } = sensitiveCard([['file_path', 'deploy/id_rsa'], ['replace_all', 'false']], 'edit_file',
+    { hidden: { kind: 'edit', edits: 2, removed_lines: 3, added_lines: 5 } });
+  assert.equal(root.querySelector('.tool-approval-payload').getAttribute('data-approval-payload-kind'), 'hidden');
+  assert.equal(hiddenNote(root), 'Contents hidden (sensitive file): 2 edits, 3 lines removed, 5 lines added');
+  assert.equal(root.querySelector('.tool-approval-file[data-approval-exact-field="file_path"]').textContent, 'deploy/id_rsa');
+  assert.equal(root.querySelector('.tool-approval-extra-value[data-approval-exact-field="replace_all"]').textContent, 'false', 'a small field is still listed');
+  assert.equal(root.querySelector('.tool-approval-diff'), null);
+});
+
+test('a sensitive payload with a missing or malformed hidden still says the contents are hidden', () => {
+  const bad = [undefined, null, 'x', { kind: 'write' }, { kind: 'write', lines: -1 }, { kind: 'write', lines: 1.5 },
+    { kind: 'edit', edits: 1, removed_lines: 2 }, { kind: 'edit', edits: '1', removed_lines: 2, added_lines: 3 }, { kind: 'other', lines: 4 }];
+  for (const hidden of bad) {
+    for (const toolName of ['write_file', 'edit_file']) {
+      const { exact, root } = sensitiveCard([['path', '.env']], toolName, { hidden });
+      assert.equal(exact.sensitive, true);
+      assert.equal(exact.hidden, null, JSON.stringify(hidden));
+      assert.equal(hiddenNote(root), 'Contents hidden (sensitive file)', JSON.stringify(hidden));
+    }
+  }
+});
+
+test('a sensitive payload that wrongly carries content never draws it', () => {
+  const secret = 'API_KEY=hunter2';
+  const pairs = [['path', '.env'], ['content', secret], ['file_content', secret], ['old_string', secret], ['new_string', secret],
+    ['edits', JSON.stringify([{ old_string: secret, new_string: secret }], null, 2)]];
+  for (const toolName of ['write_file', 'edit_file']) {
+    const { exact, root } = sensitiveCard(pairs, toolName, { hidden: { kind: 'write', lines: 1 } });
+    assert.deepEqual(exact.fields, [{ name: 'path', text: '.env' }]);
+    assert.equal(root.textContent.includes(secret), false);
+    // The layout also holds when it is handed the raw presentation, not the normalized one.
+    const raw = parseFragment(renderExactPayload({ ...exactOf(pairs), sensitive: true, hidden: { kind: 'write', lines: 1 } }, toolName, escapeHtml));
+    assert.equal(raw.textContent.includes(secret), false);
+    assert.equal(raw.querySelector('.tool-approval-payload').getAttribute('data-approval-payload-kind'), 'hidden');
+    assert.equal(raw.querySelector('.tool-approval-diff'), null);
+  }
+});
+
+test('markup in a sensitive file path is text', () => {
+  const { root } = sensitiveCard([['path', '<img src=x onerror=1>.env']], 'write_file', { hidden: { kind: 'write', lines: 1 } });
+  assert.equal(root.querySelector('img'), null);
+  assert.equal(root.querySelector('.tool-approval-file').textContent, '<img src=x onerror=1>.env');
+});
+
+test('without the sensitive mark a write and an edit are drawn whole, as before', () => {
+  const write = render([['path', '.env'], ['content', 'A=1\n']], 'write_file');
+  assert.equal(write.querySelector('.tool-approval-payload').getAttribute('data-approval-payload-kind'), 'write');
+  assert.equal(write.querySelector('[data-approval-hidden-contents]'), null);
+  const edit = render([['file_path', '.env'], ['old_string', 'A=1'], ['new_string', 'A=2']], 'edit_file');
+  assert.equal(edit.querySelector('.tool-approval-payload').getAttribute('data-approval-payload-kind'), 'edit');
+  assert.ok(edit.querySelector('.tool-approval-diff'));
+  const payload = { schema_version: 1, fields: [{ name: 'path', text: '.env' }], sha256: 'b'.repeat(64) };
+  assert.deepEqual(normalizeExactApproval(payload), { tooLarge: false, fields: [{ name: 'path', text: '.env' }] });
+  assert.deepEqual(normalizeExactApproval({ ...payload, sensitive: false, hidden: { kind: 'write', lines: 1 } }), { tooLarge: false, fields: [{ name: 'path', text: '.env' }] });
+});
+
+test('a sensitive payload still needs its hash, and has the Allow button when it has one', () => {
+  const base = { schema_version: 1, fields: [{ name: 'path', text: '.env' }], sensitive: true, hidden: { kind: 'write', lines: 3 } };
+  assert.equal(normalizeExactApproval(base), null);
+  assert.equal(normalizeExactApproval({ ...base, sha256: 'b'.repeat(64), fields: [{ name: 'path' }] }), null);
+  const card = (exactApproval) => parseFragment(renderApprovalBlock({
+    toolCallId: 'call_env', toolName: 'write_file', prompt: 'Approve Write?', mode: 'card', exactApproval,
+  }));
+  const allowed = card({ ...base, sha256: 'b'.repeat(64) });
+  assert.ok(allowed.querySelector('.tool-approve-btn[data-approval-scope="once"]'));
+  assert.equal(allowed.querySelector('[data-approval-hidden-contents]').textContent, 'Contents hidden (sensitive file): 3 lines');
+  assert.equal(allowed.textContent.includes('undefined'), false);
+  assert.equal(card(base).querySelector('.tool-approve-btn'), null, 'a payload without its hash has no Allow');
+  assert.deepEqual(describeExactApproval({ fields: [{ name: 'path', text: '.env' }], sensitive: true, hidden: null }, 'write_file'), { kind: 'write', fileName: '.env' });
 });

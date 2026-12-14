@@ -40,10 +40,22 @@ def audit_settled(
     succeeded: bool,
     error_code: str | None = None,
     summary: str | None = None,
+    output: str | None = None,
+    pending_result: bool | None = None,
 ) -> None:
     """Record one synthetic tool's observed/failed audit event (no-op without a runtime)."""
     if runtime is None:
         return
+    extra: dict[str, Any] = {}
+    if output is not None:
+        extra["_result_digest"] = _tool_observation.result_digest(output)
+        extra["_pending_result"] = (
+            _tool_observation.is_pending_tool_output(output)
+            if pending_result is None
+            else bool(pending_result)
+        )
+    elif pending_result is not None:
+        extra["_pending_result"] = bool(pending_result)
     runtime.audit(
         KIND_TOOL_EXECUTION_OBSERVED if succeeded else KIND_TOOL_EXECUTION_FAILED,
         tool_call_id=str(call.call_id or ""),
@@ -55,6 +67,7 @@ def audit_settled(
             if succeeded
             else f"tool_execution_failed {tool_name}"
         ),
+        **extra,
     )
 
 
@@ -111,14 +124,15 @@ def _execute_monitor_tool(
         notification_writer=getattr(runtime, "notification_writer", None),
     )
     metadata = _results.merge_result_metadata(result.metadata, audit_metadata)
-    audit_settled(runtime, call, "monitor", succeeded=True)
+    sanitized_output = sanitize_tool_output(
+        result.output,
+        max_chars=MAX_RESPONSE_CHARS,
+        tool_name="monitor",
+    )
+    audit_settled(runtime, call, "monitor", succeeded=True, output=sanitized_output)
     return outcome_type(
         tool_name="monitor",
-        output=sanitize_tool_output(
-            result.output,
-            max_chars=MAX_RESPONSE_CHARS,
-            tool_name="monitor",
-        ),
+        output=sanitized_output,
         success=True,
         tool_input=visible_tool_arguments,
         metadata=metadata,
@@ -188,14 +202,22 @@ def _execute_check_monitor_tool(
     metadata = _results.merge_result_metadata(
         {"monitor": digest, "effects": "none"}, audit_metadata
     )
-    audit_settled(runtime, call, "check_monitor", succeeded=True)
+    sanitized_output = sanitize_tool_output(
+        _format_monitor_digest(digest),
+        max_chars=MAX_RESPONSE_CHARS,
+        tool_name="check_monitor",
+    )
+    audit_settled(
+        runtime,
+        call,
+        "check_monitor",
+        succeeded=True,
+        output=sanitized_output,
+        pending_result=not bool(digest.get("terminal")),
+    )
     return outcome_type(
         tool_name="check_monitor",
-        output=sanitize_tool_output(
-            _format_monitor_digest(digest),
-            max_chars=MAX_RESPONSE_CHARS,
-            tool_name="check_monitor",
-        ),
+        output=sanitized_output,
         success=True,
         tool_input=visible_tool_arguments,
         metadata=metadata,
@@ -236,6 +258,7 @@ def _execute_delegate_synthetic_tool(  # mirrors synthetic tool dispatch.
         "delegate",
         succeeded=bool(outcome.success),
         error_code=str(outcome.error_code or ""),
+        output=str(outcome.output or ""),
     )
     return outcome_type(
         tool_name=outcome.tool_name,

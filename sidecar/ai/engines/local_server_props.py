@@ -159,6 +159,66 @@ def context_length_from_props(props: dict[str, Any] | None) -> int | None:
     return None
 
 
+def parallel_tool_calls_from_props(props: dict[str, Any] | None) -> bool | None:
+    """Whether ``/props`` advertises ``chat_template_caps.supports_parallel_tool_calls``."""
+    if not isinstance(props, dict):
+        return None
+    caps = props.get("chat_template_caps")
+    if not isinstance(caps, dict):
+        return None
+    value = caps.get("supports_parallel_tool_calls")
+    return value if isinstance(value, bool) else None
+
+
+_KNOWN_EFFORT_ORDER = ("minimal", "low", "medium", "high", "xhigh", "max")
+_FALLBACK_EFFORT_ALIASES = {
+    "minimal": "low",
+    "low": "low",
+    "medium": "medium",
+    "high": "high",
+    "xhigh": "high",
+    "max": "high",
+}
+
+
+def _parse_effort_levels(caps: dict[str, Any]) -> tuple[str, ...]:
+    raw = caps.get("reasoning_effort_levels")
+    if not isinstance(raw, list):
+        return ()
+    seen: list[str] = []
+    for item in raw:
+        if not isinstance(item, str):
+            continue
+        token = item.strip().lower()
+        if token in _KNOWN_EFFORT_ORDER and token not in seen:
+            seen.append(token)
+    return tuple(seen)
+
+
+def resolve_native_effort(requested: str, effort_levels: tuple[str, ...]) -> str | None:
+    """Map a requested effort onto the template's supported native levels."""
+    if not effort_levels:
+        return _FALLBACK_EFFORT_ALIASES.get(requested)
+    if requested in effort_levels:
+        return requested
+    if requested not in _KNOWN_EFFORT_ORDER:
+        return None
+    target_rank = _KNOWN_EFFORT_ORDER.index(requested)
+    ranked = sorted(
+        (
+            (_KNOWN_EFFORT_ORDER.index(lvl), lvl)
+            for lvl in effort_levels
+            if lvl in _KNOWN_EFFORT_ORDER
+        ),
+    )
+    if not ranked:
+        return None
+    for rank, lvl in ranked:
+        if rank >= target_rank:
+            return lvl
+    return ranked[-1][1]
+
+
 @dataclass(frozen=True)
 class ThinkingControl:
     """How the served chat template takes a thinking level (FG-010).
@@ -167,10 +227,13 @@ class ThinkingControl:
     (``chat_template_caps.supports_reasoning_effort``). ``toggle``: it reads
     ``enable_thinking``, so None can turn thinking off and, without a native
     effort, a level becomes a per-request thinking token budget.
+    ``effort_levels``: explicit supported levels advertised by ``/props``
+    (e.g. ``("low", "high", "xhigh")`` for Qwen4), empty when unspecified.
     """
 
     native_effort: bool
     toggle: bool
+    effort_levels: tuple[str, ...] = ()
 
     @property
     def offers_levels(self) -> bool:
@@ -186,8 +249,13 @@ def thinking_control_from_props(props: dict[str, Any] | None) -> ThinkingControl
     if not isinstance(caps, dict) and not isinstance(template, str):
         return None
     native_effort = isinstance(caps, dict) and caps.get("supports_reasoning_effort") is True
+    effort_levels = _parse_effort_levels(caps) if native_effort and isinstance(caps, dict) else ()
     toggle = isinstance(template, str) and _template_reads_variable(template, "enable_thinking")
-    return ThinkingControl(native_effort=native_effort, toggle=toggle)
+    return ThinkingControl(
+        native_effort=native_effort,
+        toggle=toggle,
+        effort_levels=effort_levels,
+    )
 
 
 _TEMPLATE_COMMENT_RE = re.compile(r"\{#.*?#\}", re.DOTALL)
@@ -212,16 +280,31 @@ def _template_reads_variable(template: str, name: str) -> bool:
 def thinking_ladder(control: ThinkingControl) -> dict[str, Any] | None:
     """The effort ladder a detected control offers, or None when it offers none.
 
-    Automatic stays the template's own default; Low, Medium and High are the
-    graded levels (native efforts, or token budgets for a toggle-only template).
+    Automatic stays the template's own default; otherwise the server's advertised
+    native levels (or Low, Medium, High when unspecified) are offered.
     """
     if not control.offers_levels:
         return None
+    levels = (
+        list(control.effort_levels)
+        if control.native_effort and control.effort_levels
+        else ["low", "medium", "high"]
+    )
+    prefix = ["none"] if control.toggle and "none" not in levels else []
     return {
         "reasoning_effort": True,
-        "reasoning_efforts": (["none"] if control.toggle else []) + ["low", "medium", "high"],
+        "reasoning_efforts": prefix + levels,
         "default_reasoning_effort": "default",
     }
+
+
+def thinking_budget_ceiling(output_tokens: int) -> int:
+    """Maximum server-side thinking tokens that stay under Jenny's char guard."""
+    return int(
+        max(int(output_tokens), 0)
+        * THINKING_BUDGET_NUM_PREDICT_FRACTION
+        * _THINKING_BUDGET_GUARD_SHARE
+    )
 
 
 def cap_thinking_budget(
@@ -237,11 +320,7 @@ def cap_thinking_budget(
     budget = payload.get("thinking_budget_tokens")
     if not isinstance(budget, int) or isinstance(budget, bool):
         return
-    ceiling = int(
-        max(int(output_tokens), 0)
-        * THINKING_BUDGET_NUM_PREDICT_FRACTION
-        * _THINKING_BUDGET_GUARD_SHARE
-    )
+    ceiling = thinking_budget_ceiling(output_tokens)
     capped = min(budget, ceiling)
     if capped >= _MIN_THINKING_BUDGET_TOKENS:
         payload["thinking_budget_tokens"] = capped
@@ -258,8 +337,11 @@ __all__ = [
     "ThinkingControl",
     "context_length_from_props",
     "modality_from_props",
+    "parallel_tool_calls_from_props",
     "probe_server_modalities",
     "props_base_url",
+    "resolve_native_effort",
+    "thinking_budget_ceiling",
     "thinking_control_from_props",
     "thinking_ladder",
     "vision_from_props",

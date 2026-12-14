@@ -4,6 +4,7 @@ const path = require('node:path');
 
 const { FileJsonStore } = require('./backend/file-json-store');
 const { workspaceRootId } = require('./workspace-root-identity');
+const { isBackendRuntimeReady } = require('./backend/backend-observed-status');
 
 const STORE_KEY = 'workspaceActiveUseSecondsByWorkspace';
 const STORE_FILE = 'workspace-active-use.json';
@@ -91,7 +92,7 @@ class WorkspaceActiveUseTracker {
     this.started = true;
     this._bind(this.backendEvents, 'backend-status', (status) => {
       this._settle();
-      this.backendReady = status?.phase === 'ready';
+      this.backendReady = isBackendRuntimeReady(status);
       this._refreshWindow();
     });
     this._bind(this.configEvents, 'changed', () => {
@@ -106,7 +107,7 @@ class WorkspaceActiveUseTracker {
     });
     this._bind(this.appEvents, 'before-quit', () => this.flush());
     this._refreshWorkspace();
-    this.backendReady = this.getBackendStatus()?.phase === 'ready';
+    this.backendReady = isBackendRuntimeReady(this.getBackendStatus());
     this._attachWindow(this.getWindow());
     this.intervalHandle = this.setIntervalImpl(() => this.flush(), this.flushIntervalMs);
     this.intervalHandle?.unref?.();

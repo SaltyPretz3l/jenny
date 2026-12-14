@@ -297,14 +297,34 @@
     }
     var preferred = String((source.offline && source.offline.preferredLocalModel) || '').trim();
     if (isTeamModel(preferred)) preferred = ''; // row 201: a saved team id is no default on this PC; it reads as unset
-    // No default under a cloud engine: the backend names the local model it takes (owner 2026-11-26).
+    var unloaded = !loaded || loadedEngine === 'mock' || /^mock/i.test(loaded);
+    // No default under a cloud engine (owner 2026-11-26) or before a local model loads:
+    // use the backend fallback or the configured managed boot target so the composer
+    // pill and effort selector know which model will load on the first message.
     var fallback = String(modelList.default_local_fallback || '').trim();
-    if (!preferred && fallback && CLOUD_ENGINES[loadedEngine] === 1) preferred = fallback;
+    if (!preferred && fallback && (CLOUD_ENGINES[loadedEngine] === 1 || unloaded)) preferred = fallback;
+    var models = Array.isArray(modelList.data) ? modelList.data : [];
+    if (!preferred && unloaded && source.localEngines && typeof source.localEngines === 'object') {
+      var engines = source.localEngines;
+      if (engines.strata && engines.strata.lastUsed === true) {
+        var strataRow = models.find(function (m) { return m && m.managed === 'strata'; });
+        if (strataRow && strataRow.id) preferred = String(strataRow.id).trim();
+      } else if (engines.ninfer && String(engines.ninfer.lastUsedArtifactId || '').trim()) {
+        var ninferRow = models.find(function (m) { return m && m.managed === 'ninfer'; });
+        if (ninferRow && ninferRow.id) preferred = String(ninferRow.id).trim();
+      } else if (engines.openaiCompatible && engines.openaiCompatible.managed && engines.openaiCompatible.managed.enabled === true) {
+        var managed = engines.openaiCompatible.managed;
+        var lastKey = String(managed.lastUsedTag || '').trim();
+        var lastEntry = lastKey && managed.perModel ? managed.perModel[lastKey] : null;
+        if (lastEntry && lastEntry.engine === 'llama-server') preferred = String(lastEntry.tag || lastKey).trim();
+      }
+    }
     if (!preferred) return { model: loaded, engineType: loadedEngine };
     // The catalog lists one engine family at a time, so an unlisted default (NInfer while Ollama
     // runs) is still the default; its engine is known only when listed.
-    var models = Array.isArray(modelList.data) ? modelList.data : [];
-    var entry = models.find(function (model) { return String((model && (model.id || model.name)) || '') === preferred; });
+    var lowerPreferred = preferred.toLowerCase();
+    var entry = models.find(function (model) { return String((model && (model.id || model.name)) || '') === preferred; })
+      || models.find(function (model) { return String((model && (model.id || model.name)) || '').toLowerCase() === lowerPreferred; });
     return { model: preferred, engineType: String((entry && (entry.engine_type || entry.engineType)) || '').trim().toLowerCase() };
   }
 

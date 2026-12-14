@@ -350,3 +350,22 @@ test('prototype keys are not task board actions and reads stay per call', async 
   assert.equal(writes, 2);
   assert.equal(reads - writes, 1, 'one snapshot read; mutators return the next state');
 });
+
+// Merged from tests/task-board-tool-description.test.js (row 235 W4.6)
+(() => {
+  const test = require('node:test');
+  const assert = require('node:assert/strict');
+
+  const manifest = require('../services/tools/tool-manifest.json');
+  const taskBoardTool = require('../services/tools/builtin/task-board-tool');
+
+  test('task board description requires task completion and stays identical across owners', () => {
+    const descriptor = manifest.tools.find((entry) => entry.name === 'task_board');
+
+    assert.ok(descriptor);
+    assert.match(descriptor.description, /complete/);
+    assert.match(descriptor.description, /task id/i);
+    assert.match(descriptor.description, /scoped to the current chat's project/);
+    assert.equal(taskBoardTool.description, descriptor.description);
+  });
+})();

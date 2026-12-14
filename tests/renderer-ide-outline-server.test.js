@@ -8,13 +8,9 @@ const assert = require('node:assert/strict');
 
 const { createOutlineSymbolLoader } = require('../renderer/features/renderer-ide-outline-server');
 
-function deferred() {
-  let resolve;
-  const promise = new Promise((done) => { resolve = done; });
-  return { promise, resolve };
-}
+const { deferred } = require('./helpers/deferred');
 
-function setup({ ready = ['python'], providerFor = () => null, answer = null } = {}) {
+function setup({ ready = ['python'], providerFor = () => null, answer = null, getSymbolNav = () => null } = {}) {
   const log = { docs: [], settled: 0, modelChanges: 0, serverStatus: 0, unsubscribed: 0, errors: [] };
   let doc = { path: '', version: null, status: 'none', symbols: [], truncated: '' };
   let version = 1;
@@ -42,7 +38,7 @@ function setup({ ready = ['python'], providerFor = () => null, answer = null } =
       outlineFromText: () => ({ symbols: [{ key: '>t', name: 'scanned', children: [] }], truncated: '' }),
     },
     lspSymbols: () => lsp,
-    getSymbolNav: () => null,
+    getSymbolNav,
     activePath: () => 'a.py',
     logError: (site, error) => log.errors.push([site, String(error?.message || error)]),
     getDoc: () => doc,
@@ -143,4 +139,14 @@ test('watchers: model edits and server status call back; dispose releases them',
   assert.equal(ctx.listeners.size, 0);
   ctx.loader.dispose();
   assert.equal(ctx.log.unsubscribed, 1);
+});
+
+test('row 236 W3.2: the symbol navigation answers for the server when it offers the shared per-version request', async () => {
+  const asked = [];
+  const ctx = setup({ getSymbolNav: () => ({ serverDocumentSymbols: async (model, path, id) => { asked.push([model.getVersionId(), path, id]); return { name: 'Shared' }; } }) });
+  ctx.loader.load('a.py', ctx.model);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(asked, [[1, 'a.py', 'python']]);
+  assert.equal(ctx.requests.length, 0, 'the Outline sends no request of its own');
+  assert.deepEqual([ctx.doc().status, ctx.doc().server, ctx.doc().symbols[0].name], ['ready', true, 'Shared']);
 });

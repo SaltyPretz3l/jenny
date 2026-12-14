@@ -46,7 +46,7 @@ const PROPOSAL_ID_MAX = 500;
 // Room kept under the store's byte bound for the one field this module adds to a proposal.
 const PROMPTER_ROOM = 256;
 
-const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+const { isRecord: isObject } = require('../../../services/value-utils');
 const closed = () => hostFailure('conflict', 'team_board_proposal_closed');
 const auditUnavailable = () => hostFailure('unavailable', 'team_audit_unavailable');
 

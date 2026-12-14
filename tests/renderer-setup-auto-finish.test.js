@@ -16,7 +16,6 @@ const { JSDOM } = require('jsdom');
 
 const { normalizeSetupPayload } = require('../renderer/services/renderer-setup-service');
 const { createSetupController } = require('../renderer/features/renderer-setup-controller');
-const { createSetupHub } = require('../renderer/features/renderer-setup-hub');
 
 const READY_READINESS = {
   workspace_root: { ready: true, configured: true, status: 'ready' },
@@ -90,7 +89,6 @@ function harness(t, { steps, readiness, setupComplete = false, scenes = {} } = {
     setupService,
     dom: { homeSetupModalRoot: null },
     modules: {
-      setupHub: { createSetupHub },
       scenes,
     },
     callbacks: {
@@ -256,7 +254,7 @@ test('Run-setup-again re-opens the flow instead of being auto-finished out from 
     controller, state, calls,
   } = harness(t, {
     setupComplete: true,
-    scenes: { setupHub: scene },
+    scenes: { firstRunSheet: scene },
   });
 
   controller.bind();
@@ -283,7 +281,7 @@ test('an active flow stands the auto-finish down, and Settings can still re-open
   const {
     controller, state, calls, views,
   } = harness(t, {
-    scenes: { setupHub: mockScene },
+    scenes: { firstRunSheet: mockScene },
   });
 
   controller.bind();
@@ -295,12 +293,12 @@ test('an active flow stands the auto-finish down, and Settings can still re-open
   controller.showFromSettings();
   assert.deepEqual(views, []);
 
-  // ...and "Run setup again" still mounts the guided flow even though setup now
-  // reports complete -- resumeSetup gates on the STEPS, never on setupComplete.
-  const before = mounted.length;
+  // ...it still opens the sheet even though setup now reports complete, and a
+  // later Resume keeps that one sheet.
+  assert.equal(mounted.length, 1, 'Settings opened the sheet');
   const flow = controller.resumeSetup();
-  assert.ok(flow, 'a flow was constructed');
-  assert.ok(mounted.length > before, 'the flow mounted a scene');
+  assert.ok(flow, 'Resume returns the open sheet');
+  assert.equal(mounted.length, 1, 'and does not open a second one');
 
   // And the auto-finish does not fire again behind the open flow.
   const completesBefore = completeCalls(calls).length;

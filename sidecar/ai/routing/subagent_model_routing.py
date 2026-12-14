@@ -104,12 +104,20 @@ def _instance_preferences(
     """
     prefix = f"{_API_PROVIDER_PREFIX}{instance}/"
     scoped = dict(preferences)
+    # The local helper's alias belongs to every instance.
     for field in ("allowedModels", "preferredModels"):
         if field in preferences:
-            scoped[field] = [item for item in preferences[field] if item.startswith(prefix)]
-    if preferences.get("allowedModels") and not scoped["allowedModels"]:
-        scoped["allowedModels"] = [_model_id("api-provider", parent_model, instance)]
-    if scoped.get("defaultModel") and not scoped["defaultModel"].startswith(prefix):
+            scoped[field] = [item for item in preferences[field]
+                             if item == LOCAL_SUBAGENT_ALIAS or item.startswith(prefix)]
+    # Only other instances' models (the alias aside): the parent's own model stays allowed.
+    if preferences.get("allowedModels") and all(
+        item == LOCAL_SUBAGENT_ALIAS for item in scoped["allowedModels"]
+    ) and scoped["allowedModels"] != preferences["allowedModels"]:
+        scoped["allowedModels"] = [
+            _model_id("api-provider", parent_model, instance), *scoped["allowedModels"]
+        ]
+    default = scoped.get("defaultModel")
+    if default and default != LOCAL_SUBAGENT_ALIAS and not default.startswith(prefix):
         scoped["defaultModel"] = ""
         scoped["defaultEffort"] = ""
     return scoped
@@ -171,13 +179,16 @@ def resolve_subagent_model_route(
     engine = getattr(router, "_engine", None)
     current_model = _current_model(router, provider)
     inherited_effort = _inherited_effort(parent_context, config)
-    if task.model == LOCAL_SUBAGENT_ALIAS and provider in _CLOUD_PROVIDERS:
-        return _helper_route(config, task)
     if provider not in _CLOUD_PROVIDERS:
         return _local_route(engine, provider, current_model, inherited_effort, task)
     preferences = normalize_subagent_routing(
         getattr(parent_context, "subagent_routing", None)
     ).get(provider, {})
+    if task.model == LOCAL_SUBAGENT_ALIAS or (
+        task.model is None and preferences.get("defaultModel") == LOCAL_SUBAGENT_ALIAS
+    ):
+        # Never falls back to the paid parent: a helper that is not ready fails the task.
+        return _helper_route(config, task, preferences)
     instance = _api_provider_instance(config) if provider == "api-provider" else ""
     if instance:
         preferences = _instance_preferences(preferences, instance, current_model)
@@ -204,39 +215,62 @@ def resolve_subagent_model_route(
             # that engine; its provider resolves the automatic effort.
             profile = {"id": model, "reasoning_efforts": [], "default_reasoning_effort": None}
     allowed = {
-        _model_id(provider, item, instance) for item in preferences.get("allowedModels", [])
+        item if item == LOCAL_SUBAGENT_ALIAS else _model_id(provider, item, instance)
+        for item in preferences.get("allowedModels", [])
     }
     if allowed and model not in allowed:
-        if task.model:
-            raise _route_failure(
-                "Requested subagent model is outside the allowed models in Settings"
-            )
-        profile = next((row for row in catalog if row["id"] in allowed), None)
+        profile = _allowed_profile(task, catalog, allowed)
         if profile is None:
-            raise _route_failure(
-                "No allowed subagent model is available in the active provider catalog"
-            )
+            # Only the helper is allowed: it runs the task, never the paid parent.
+            return _helper_route(config, task, preferences)
         model = profile["id"]
-        _soft_fallback("allowed_model")
     effort = _resolve_effort(
         task, preferences, profile, current_model, inherited_effort=inherited_effort
     )
     return SubagentModelRoute(provider, model, effort, profile.get("context_length"))
 
 
+
+def _allowed_profile(task: DelegateTask, catalog: Any, allowed: set[str]) -> Any:
+    """The first allowed catalog row for a task without a model whose default is not allowed.
+
+    None when no catalog row is allowed but the local helper is.
+    """
+    if task.model:
+        raise _route_failure("Requested subagent model is outside the allowed models in Settings")
+    profile = next((row for row in catalog if row["id"] in allowed), None)
+    if profile is None and LOCAL_SUBAGENT_ALIAS not in allowed:
+        raise _route_failure(
+            "No allowed subagent model is available in the active provider catalog"
+        )
+    if profile is not None:
+        _soft_fallback("allowed_model")
+    return profile
+
 def _inherited_effort(parent_context: Any, config: Any) -> Any:
     effort = getattr(parent_context, "reasoning_effort", None)
     return getattr(config, "reasoning_effort", None) if effort is None else effort
 
 
-def _helper_route(config: Any, task: DelegateTask) -> SubagentModelRoute:
+def _helper_route(
+    config: Any, task: DelegateTask, preferences: dict[str, Any]
+) -> SubagentModelRoute:
     helper = getattr(config, "local_subagent_engine", None)
     if helper is None:
-        raise _route_failure(
-            'The local subagent engine is not ready; pick it in Settings or omit model "local"'
-        )
-    if task.reasoning_effort is not None and task.reasoning_effort not in _LOCAL_EFFORTS:
+        raise _route_failure(_HELPER_NOT_READY)
+    allowed = preferences.get("allowedModels") or []
+    if allowed and LOCAL_SUBAGENT_ALIAS not in allowed:
+        raise _route_failure("The local helper is not in the allowed models in Settings")
+    effort = task.reasoning_effort
+    if effort is not None and effort not in _LOCAL_EFFORTS:
         raise _route_failure("Requested reasoning effort is unavailable for the local model")
+    maximum = preferences.get("maxEffort")
+    if effort is not None and maximum and (
+        _EFFORT_ORDER.index(effort) > _EFFORT_ORDER.index(maximum)
+    ):
+        raise _route_failure(
+            "Requested subagent reasoning effort exceeds the maximum in Settings"
+        )
     # The cloud parent's effort is not inherited: the local model keeps its own default.
     return SubagentModelRoute(
         helper.provider_kind, helper.model, task.reasoning_effort, helper.context_length,
@@ -371,7 +405,7 @@ def _helper_router(router: Any, config: Any, route: SubagentModelRoute) -> Itera
     helper = getattr(config, "local_subagent_engine", None)
     creator = getattr(router, "create_subagent_router", None)
     if config is None or helper is None or not callable(creator):
-        raise _route_failure("The local subagent engine is not ready")
+        raise _route_failure(_HELPER_NOT_READY)
     child_config = replace(
         local_child_config(config, helper), reasoning_effort=route.reasoning_effort or ""
     )
@@ -379,7 +413,7 @@ def _helper_router(router: Any, config: Any, route: SubagentModelRoute) -> Itera
         child_router = creator(child_config)
     except Exception as error:  # noqa: BLE001 - the reason is logged; the task fails visibly.
         logger.info("subagent.routing.local_engine_unavailable error=%s", type(error).__name__)
-        raise _route_failure("The local subagent engine could not start") from None
+        raise _route_failure("The local helper could not start") from None
     try:
         yield child_router
     finally:
@@ -402,13 +436,29 @@ def render_subagent_model_guidance(
     guidance = _render_catalog_guidance(config, engine, subagent_routing)
     helper = getattr(config, "local_subagent_engine", None)
     provider = str(getattr(config, "engine_type", "") or "").lower()
-    if helper is None or provider not in _CLOUD_PROVIDERS:
+    if provider not in _CLOUD_PROVIDERS:
         return guidance
+    local_default = normalize_subagent_routing(subagent_routing).get(provider, {}).get(
+        "defaultModel") == LOCAL_SUBAGENT_ALIAS
+    if helper is None:
+        if not local_default:
+            return guidance
+        return (
+            f"{guidance}\nThe Settings default for a task without a model is the local "
+            "helper, which is not ready now: such tasks fail. Name a catalog model for each task."
+        )
+    when = (
+        "Settings make it the default: a task without a model runs there; "
+        "name a catalog model to use the cloud instead"
+        if local_default else "Use it only when the user asks for the local model"
+    )
     return (
         f'{guidance}\nLocal engine: a task with model "{LOCAL_SUBAGENT_ALIAS}" runs on '
         f"{helper.model} on this computer: read-only, no API cost; "
         "local tasks wait their turn for it. "
-        "Use it only when the user asks for the local model; omit reasoning_effort for it."
+        f"{when}; omit reasoning_effort for it."
+        + (" A writing helper cannot run on the local helper: name a catalog model for it."
+           if local_default else "")
     )
 
 
@@ -459,6 +509,11 @@ def _render_catalog_guidance(
         f"Active provider: {provider}\nCatalog: {json.dumps(rows, separators=(',', ':'))}\n"
         f"Subagent preferences: {json.dumps(preferences, separators=(',', ':'))}"
     )
+
+
+_HELPER_NOT_READY = (
+    "The local helper is not ready. Its state is shown in Settings > Models > Model roles"
+)
 
 
 def _route_failure(message: str) -> ToolExecutionFailure:

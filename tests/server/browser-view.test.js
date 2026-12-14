@@ -367,3 +367,36 @@ test('browser explains disposable command files only when the host advertises ex
     assert.match(root.querySelector('.browser-composer-hint').textContent, /sandbox is disabled/);
   } finally { delete global.window; delete global.document; instance.window.close(); }
 });
+
+test('browser markdown escapes raw-text tags and unclosed comments without swallowing trailing prose (Drift Bug #5c)', () => {
+  const instance = dom();
+  const root = instance.window.document.getElementById('root');
+  try {
+    view.mount(root, state({
+      snapshot: {
+        ...state().snapshot,
+        messages: [
+          {
+            id: 'raw_tag_msg',
+            role: 'assistant',
+            content: 'before <script>alert(1)\n\n**after**',
+            streamId: 'stream_a',
+            visible_segments: [{ segment_id: 'seg_raw', text: 'before <script>alert(1)\n\n**after**' }],
+          },
+          {
+            id: 'comment_msg',
+            role: 'assistant',
+            content: 'lead <!-- unclosed comment\n\n**still visible**',
+            streamId: 'stream_a',
+            visible_segments: [{ segment_id: 'seg_comment', text: 'lead <!-- unclosed comment\n\n**still visible**' }],
+          },
+        ],
+      },
+    }));
+    const transcript = root.querySelector('[data-transcript]');
+    assert.equal(transcript.querySelector('script'), null);
+    assert.match(transcript.innerHTML, /<strong>after<\/strong>/);
+    assert.match(transcript.innerHTML, /<strong>still visible<\/strong>/);
+    assert.match(transcript.textContent, /<script>alert\(1\)/);
+  } finally { delete global.window; delete global.document; instance.window.close(); }
+});

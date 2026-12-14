@@ -59,7 +59,7 @@ test('a separate storage root: the engines row measures the root folders, not th
   assert.equal(row(usage, 'engines').clearable, false);
   assert.equal(row(usage, 'chats').bytes, 40, 'profile categories are measured as before');
   assert.deepEqual(usage.categories.map((entry) => entry.id), [
-    'chats', 'artifacts', 'logs', 'caches', 'leftovers', 'engines', 'personal',
+    'chats', 'artifacts', 'jenny_other', 'logs', 'caches', 'leftovers', 'engines', 'personal',
   ], 'no row is added');
   // Nothing under the root lands in another category.
   assert.equal(row(usage, 'personal').bytes < 100, true);

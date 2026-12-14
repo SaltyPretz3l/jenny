@@ -171,7 +171,7 @@ test('tool config fields fall back to the legacy tool toggles when metadata is a
   assert.deepEqual(
     fields.map((field) => field.key),
     [
-      'fileTools', 'richFiles', 'imageRead', 'web', 'bash',
+      'fileTools', 'richFiles', 'dataset', 'imageRead', 'web', 'bash',
       'pythonRuntime', 'computer', 'lsp', 'worktree', 'subagents',
     ]
   );
@@ -231,6 +231,15 @@ test('a tool row help line is the base help plus the add-on and runtime notes th
   assert.equal(composeToolHelp(rich, { blocked: true }), 'Open files. Currently blocked by runtime availability.');
   assert.equal(composeToolHelp(rich, { pdfAddonNeeded: true, blocked: true }), 'Open files. Needs the PDF reading add-on. Currently blocked by runtime availability.');
   assert.equal(composeToolHelp({ key: 'web', helpText: 'Search.' }, { pdfAddonNeeded: true }), 'Search.', 'only the PDF rows need the add-on');
+  // A known cause names what is missing instead of the general sentence (live gate 2026-12-12, row 238).
+  assert.equal(composeToolHelp(rich, { blocked: true, blockedBy: 'workspace_root' }), 'Open files. Needs a project folder.');
+  assert.equal(composeToolHelp(rich, { blocked: true, blockedBy: 'platform' }), 'Open files. Not available on this system.');
+  assert.equal(composeToolHelp(rich, { blocked: false, blockedBy: 'platform' }), 'Open files.');
+  const markup = supportExports.buildToolConfigFieldListMarkup({ fields: getToolConfigFieldsForRender({}), toggleSwitch,
+    availability: { dataset: { enabled: false, blockedBy: 'workspace_root' } } });
+  const row = new JSDOM(markup).window.document.querySelector('[data-settings-field="settings-tool-config-dataset"]');
+  assert.equal(row.dataset.toolBlockedBy, 'workspace_root', 'the PDF add-on rewrite reads the cause back from the row');
+  assert.ok(row.querySelector('.settings-field-help').textContent.endsWith('Needs a project folder.'));
 });
 
 test('Tools rows show the copy their descriptors hold; a tool the renderer does not know shows the manifest copy', () => {
@@ -511,4 +520,21 @@ test('the dependent sync leaves a write lock in place and the release reads the 
 
   binding.setRowBusy(root, descriptor, false);
   assert.equal(track.disabled, false, 'the release enables the switch under an on parent');
+});
+
+test('the data file queries toggle (row 238) is on by default, wired to its kill-switch flag and both dataset tools', () => {
+  const descriptors = require('../renderer/shell/renderer-settings-field-descriptors');
+  const dataset = supportExports.DEFAULT_TOOL_CONFIG_FIELDS.find((field) => field.key === 'dataset');
+  assert.ok(dataset, 'the fallback field list carries dataset');
+  assert.equal(dataset.fieldType, 'toggle');
+  assert.equal(dataset.storage, 'config');
+  assert.equal(dataset.default, true);
+  assert.equal(dataset.configFlag, 'tools_dataset_enabled');
+  assert.deepEqual([...dataset.toolIds], ['dataset_inspect', 'dataset_query']);
+  assert.equal(dataset.label, 'Data file queries');
+  assert.match(dataset.detail, /^Windows only\./);
+  assert.equal(descriptors.getSettingDescriptor('settings-tool-config-dataset').default, true);
+  assert.equal(Object.hasOwn(supportExports.TOOL_DEPENDENTS, 'dataset'), false, 'it does not follow file tools or Python execution');
+  const fromManifest = getToolConfigFieldsForRender(normalizeFeatureState({ tools: {} })).find((field) => field.key === 'dataset');
+  assert.equal(fromManifest.default, true);
 });

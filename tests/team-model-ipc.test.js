@@ -128,6 +128,13 @@ test('the first model root is the models folder of the base main passes: the sto
   assert.equal(teamModelRoots({ userDataPath: '/mnt/models', platform: 'linux', libraryRoots: [] })[0].path, '/mnt/models/models');
 });
 
+test('a received model defaults to the models folder even when a library root comes first or repeats it; library roots follow as choices', () => {
+  const win = teamModelRoots({ userDataPath: 'D:\\JennyModels', platform: 'win32', libraryRoots: ['E:\\gguf', 'd:\\jennymodels\\MODELS', 'F:\\more'] });
+  assert.deepEqual(win.map((root) => root.path), ['D:\\JennyModels\\models', 'E:\\gguf', 'F:\\more']);
+  const posix = teamModelRoots({ userDataPath: '/mnt/jenny', platform: 'linux', libraryRoots: ['/srv/gguf', '/mnt/jenny/models'] });
+  assert.deepEqual(posix.map((root) => root.path), ['/mnt/jenny/models', '/srv/gguf']);
+});
+
 test('host answers are rebuilt field by field: a missing key or a wrong type drops the row, an extra field is dropped', () => {
   const summary = { offer_id: OFFER, sender_member_id: MEMBER, audience: 'team', display_name: 'Qwen', files: 2, total_bytes: 10, state: 'open' };
   const view = { transfer_id: TRANSFER, offer_id: OFFER, sender_member_id: MEMBER, receiver_member_id: MEMBER, state: 'flowing',
@@ -161,7 +168,7 @@ test('host answers are rebuilt field by field: a missing key or a wrong type dro
 
 test('the kill switch: default on, =0 off; off answers team_model_sharing_off and loads, builds and reads nothing', async (t) => {
   const row = FEATURE_FLAG_TABLE.find((entry) => entry.key === 'team_model_sharing');
-  assert.deepEqual(row, { key: 'team_model_sharing', env: 'TEAM_MODEL_SHARING', default: true, internal: true });
+  assert.deepEqual(row, { key: 'team_model_sharing', env: 'TEAM_MODEL_SHARING', default: true });
   assert.equal(buildFeatureFlags({}).team_model_sharing, true);
   assert.equal(buildFeatureFlags({ JENNY_ENABLE_TEAM_MODEL_SHARING: '0' }).team_model_sharing, false);
   const heavy = /services[\\/]team[\\/](team-models|model-team|model-send|model-send-[a-z]+|model-incoming|model-transport|model-hash|model-receive|model-offers-file)\.js$/u;

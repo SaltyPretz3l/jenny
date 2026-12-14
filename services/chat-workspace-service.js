@@ -28,6 +28,7 @@ const {
 const changeReads = require('./chat-workspace-change-reads');
 const { getLinkedChatDetail } = require('./chat-workspace-linked-detail');
 const instructions = require('./chat-workspace-instructions');
+const worktrees = require('./chat-workspace-worktrees');
 const { ChangesCache, boundedSet } = require('./chat-workspace-changes-cache');
 const { createChangeNotifier } = require('./chat-workspace-change-notifier');
 const {
@@ -64,6 +65,9 @@ class ChatWorkspaceService {
     resolveGitService,
     getProject = () => null,
     getWorktreeEntries = () => [],
+    getWorktreeService = () => null,
+    isSessionBusy = null,
+    captureProject = null,
     getExecutionEnvironment = () => 'local',
     getWorkspaceTestSource = () => null,
     getBackgroundJobTracker = () => null,
@@ -90,6 +94,9 @@ class ChatWorkspaceService {
     this._resolveGitService = resolveGitService;
     this._getProject = getProject;
     this._getWorktreeEntries = getWorktreeEntries;
+    this._getWorktreeService = getWorktreeService;
+    this._isSessionBusy = isSessionBusy;
+    this._captureProject = captureProject;
     this._getExecutionEnvironment = getExecutionEnvironment;
     this._getWorkspaceTestSource = getWorkspaceTestSource;
     this._getBackgroundJobTracker = getBackgroundJobTracker;
@@ -143,15 +150,16 @@ class ChatWorkspaceService {
       this._previewForSummary(sessionId),
     ]);
     const hasWorkspace = Boolean(authority?.root_path);
+    const changesData = changes?.state === 'available' || changes?.state === 'stale' ? changes.data : null;
     const environment = captured.ok ? this._safeSection('environment', () => buildEnvironmentSection({
-      sampledAt,
-      session,
-      authority,
-      project: this._getProject(authority.project_id),
-      branch: changes?.state === 'available' || changes?.state === 'stale' ? changes.data?.branch ?? null : null,
-      worktreeEntries: this._worktreeEntries(),
-      executionEnvironment: this._getExecutionEnvironment(),
-    })) : section('unavailable', { reason: captured.reason });
+      sampledAt, session, authority, project: this._getProject(authority.project_id),
+      branch: changesData?.branch ?? null, ref: changesData?.ref ?? null, head: changesData?.head ?? null,
+      detached: Boolean(changesData && !changesData.branch && (changesData.head || changesData.ref)),
+      gitChecking: changes?.state === 'checking',
+      worktreeEntries: this._worktreeEntries(), executionEnvironment: this._getExecutionEnvironment(),
+    })) : (captured.reason === 'session_worktree_missing'
+      ? this._safeSection('environment', () => worktrees.buildMissingWorktreeEnvironment(this, { sampledAt, session, sessionId }))
+      : section('unavailable', { reason: captured.reason }));
     const summary = {
       session_id: sessionId,
       session_incarnation: view.session_incarnation,
@@ -225,6 +233,11 @@ class ChatWorkspaceService {
 
   writeInstructionFile(raw) { return instructions.writeInstructionFile(this, raw); }
 
+  // Desktop-only per-chat Git worktree list and idle-session switcher (chat-workspace-worktrees.js).
+  listWorktrees(raw) { return worktrees.listWorktrees(this, raw); }
+
+  selectWorktree(raw) { return worktrees.selectWorktree(this, raw); }
+
   // ---- invalidation sources (existing main-process hooks only) -------------
 
   // backendService 'chat-stream' events. Hot path: one set lookup per event.
@@ -248,6 +261,13 @@ class ChatWorkspaceService {
   // A coordination record other than the rail view changed (inline proposals,
   // row 59 checkpoint 3): the revision moved, so the rail refetches.
   notifyCoordinationChanged(sessionId) {
+    this._notifier.notify(sessionId);
+  }
+
+  // Row 237: switching a chat's bound worktree invalidates cached git diffs & worktree list.
+  notifyWorktreeChanged(sessionId) {
+    this._expireChanges(sessionId);
+    this._worktrees = { at: 0, entries: [] };
     this._notifier.notify(sessionId);
   }
 
@@ -309,7 +329,10 @@ class ChatWorkspaceService {
       return authority && typeof authority === 'object'
         ? { ok: true, authority } : { ok: false, reason: 'project_unavailable' };
     } catch (error) {
-      return { ok: false, reason: error?.reason === 'session_not_found' ? 'not_found' : 'project_unavailable' };
+      const reason = error?.reason === 'session_not_found'
+        ? 'not_found'
+        : (error?.reason === 'session_worktree_missing' ? 'session_worktree_missing' : 'project_unavailable');
+      return { ok: false, reason };
     }
   }
 

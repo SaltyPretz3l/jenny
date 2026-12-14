@@ -1,4 +1,4 @@
-"""Dark-path tests for AgentKernel / ChatRouter in router.py.
+"""Dark-path tests for AgentKernel / AgentKernel in router.py.
 
 Targets uncovered behavior in the router and its owner modules.
 
@@ -18,7 +18,7 @@ from sidecar.ai.context.prompt_cache import StructuredSystemPrompt
 from sidecar.ai.error_codes import CMP_TSRCH_DEFERRED_TOOL
 from sidecar.ai.mcp.models import MCPToolDescriptor, MCPToolResult
 from sidecar.ai.routing import tool_execution, tool_execution_snapshots
-from sidecar.ai.routing.router import AgentKernel, ChatRouter
+from sidecar.ai.routing.router import AgentKernel
 from sidecar.ai.tools.catalog import tool_display_name
 from sidecar.ai.tools.models import GenerationResult, ToolCallRequest
 from sidecar.ai.tools.schema_examples import (
@@ -99,7 +99,7 @@ def _make_kernel(
     results: dict[str, MCPToolResult] | None = None,
     config: RuntimeConfig | None = None,
     engine: _StubEngine | None = None,
-) -> ChatRouter:
+) -> AgentKernel:
     _config = config or RuntimeConfig(
         engine_type="mock",
         model="mock-v1",
@@ -107,7 +107,7 @@ def _make_kernel(
     )
     _engine = engine or _StubEngine()
     _client = _StubMCPClient(descriptors or [], results or {})
-    return ChatRouter(
+    return AgentKernel(
         config=_config,
         engine=_engine,
         mcp_client=_client,

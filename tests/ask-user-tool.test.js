@@ -34,7 +34,7 @@ test('normalizeQuestions clamps counts, lengths, options, and duplicate ids', ()
       id: index < 2 ? 'duplicate' : `question_${index}`,
       prompt: `Prompt ${index} ${'p'.repeat(600)}`,
       options: Array.from({ length: 10 }, (__, optionIndex) => (
-        `Option ${optionIndex} ${'o'.repeat(150)}`
+        `Option ${optionIndex} ${'o'.repeat(100)}`
       )),
       allow_other: index === 0,
       multi_select: index === 1,
@@ -290,4 +290,241 @@ test('an option that cannot be read as text fails the call and names the questio
 test('a blank text option is still dropped and the question without options is fine', () => {
   const [question] = tool.normalizeQuestions({ questions: [{ prompt: 'Proceed?', options: ['  ', 'Yes'] }] });
   assert.deepEqual(question.options, ['Yes']);
+});
+
+test('an option over the limit fails the call with its length instead of being clipped', async () => {
+  const { context, backendService, events } = buildContext();
+  const long = `Full bootstrap: compiling skeleton plus lints, the content linter, ${'and more '.repeat(26)}verified green`;
+  assert.ok(long.length > tool.LIMITS.option);
+  for (const option of [long, { label: long }]) {
+    const result = await tool.execute({
+      questions: [{ id: 'scope', prompt: 'How deep?', options: ['Shallow', option] }],
+    }, context);
+    assert.equal(result.isError, true);
+    assert.match(result.content, /option 2 of question "scope" is \d+ characters/);
+    assert.match(result.content, new RegExp(`at most ${tool.LIMITS.option}`));
+  }
+  const exact = 'x'.repeat(tool.LIMITS.option);
+  const [question] = tool.normalizeQuestions({ questions: [{ prompt: 'Fits?', options: [`  ${exact}  `] }] });
+  assert.deepEqual(question.options, [exact], 'an option at the limit is kept whole');
+  assert.equal(backendService.pendingUserQuestions.size, 0, 'nothing was left waiting');
+  assert.equal(events.length, 0, 'no question card was shown');
+});
+
+test('the manifest schema states the option limit the tool enforces', () => {
+  const manifest = require('../services/tools/tool-manifest.json');
+  const entry = manifest.tools.find((candidate) => candidate.name === 'ask_user');
+  const properties = entry.parameters.properties.questions.items.properties;
+  const [text, object] = properties.options.items.anyOf;
+  assert.equal(text.maxLength, tool.LIMITS.option);
+  assert.equal(object.properties.label.maxLength, tool.LIMITS.option);
+  assert.equal(object.properties.description.maxLength, tool.LIMITS.description);
+  assert.equal(object.properties.tag.maxLength, undefined, 'a long tag is dropped by the tool, not refused by the schema');
+  assert.equal(object.properties.recommended.type, 'boolean');
+  assert.deepEqual(object.required, ['label']);
+  assert.equal(object.additionalProperties, false);
+  assert.equal(properties.header.maxLength, undefined, 'a long header is dropped by the tool, not refused by the schema');
+  assert.equal(properties.optional.type, 'boolean');
+  assert.match(entry.description, new RegExp(`at most ${tool.LIMITS.option} characters`));
+});
+
+test('a 200-character string option is accepted and emitted whole', async () => {
+  const { context, backendService, events } = buildContext();
+  const long = `Full bootstrap: ${'and more '.repeat(21)}`.trim().slice(0, 200).trim();
+  assert.ok(long.length > 120 && long.length <= 200);
+  const pending = tool.execute({
+    questions: [{ id: 'scope', prompt: 'How deep?', options: ['Shallow', long] }],
+  }, context);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(events.length, 1, 'the question card was shown');
+  assert.deepEqual(events[0].payload.questions[0].options, ['Shallow', long]);
+  const [questionRef] = backendService.pendingUserQuestions.keys();
+  answerUserQuestions(backendService, questionRef, { answers: [{ id: 'scope', value: long }] });
+  const result = await pending;
+  assert.equal(result.isError, false);
+  assert.deepEqual(result.metadata.answers, [{ id: 'scope', value: long }]);
+});
+
+test('an option of 240 characters is kept whole and 241 refuses the call', async () => {
+  const { context, backendService, events } = buildContext();
+  assert.equal(tool.LIMITS.option, 240);
+  const [fits] = tool.normalizeQuestions({ questions: [{ prompt: 'Fits?', options: ['y'.repeat(240)] }] });
+  assert.equal(fits.options[0].length, 240);
+  const result = await tool.execute({
+    questions: [{ id: 'big', prompt: 'Fits?', options: ['No', 'y'.repeat(241)] }],
+  }, context);
+  assert.equal(result.isError, true);
+  assert.match(result.content, /option 2 of question "big" is 241 characters; options are at most 240/);
+  assert.equal(backendService.pendingUserQuestions.size, 0);
+  assert.equal(events.length, 0);
+});
+
+test('object options carry description, tag and recommended in option_details aligned with options', () => {
+  const [question] = tool.normalizeQuestions({
+    questions: [{
+      prompt: 'Which?',
+      options: [
+        'Plain',
+        { label: 'Fast', description: '  Skips the lint pass.  ', tag: ' 2 min ', recommended: true },
+        { label: 'Slow', tag: '10 min' },
+        { label: 'Bare', description: '   ', tag: '', recommended: false },
+        { label: 'Odd', recommended: 'yes' },
+      ],
+    }],
+  });
+  assert.deepEqual(question.options, ['Plain', 'Fast', 'Slow', 'Bare', 'Odd']);
+  assert.deepEqual(question.option_details, [
+    null,
+    { description: 'Skips the lint pass.', tag: '2 min', recommended: true },
+    { tag: '10 min' },
+    null,
+    null,
+  ]);
+  assert.equal(question.option_details.length, question.options.length);
+});
+
+test('option_details stays aligned when a blank option is dropped', () => {
+  const [question] = tool.normalizeQuestions({
+    questions: [{ prompt: 'Which?', options: ['  ', { label: 'Kept', description: 'Why' }, { label: ' ' }] }],
+  });
+  assert.deepEqual(question.options, ['Kept']);
+  assert.deepEqual(question.option_details, [{ description: 'Why' }]);
+});
+
+test('a question with no option detail has no option_details key', () => {
+  const [question] = tool.normalizeQuestions({
+    questions: [{ prompt: 'Which?', options: ['A', { label: 'B' }, { label: 'C', description: '', tag: '  ' }] }],
+  });
+  assert.equal('option_details' in question, false);
+  assert.equal('header' in question, false);
+  assert.equal('optional' in question, false);
+});
+
+test('a description over 300 characters refuses the call and names the description', async () => {
+  const { context, backendService, events } = buildContext();
+  const [fits] = tool.normalizeQuestions({
+    questions: [{ prompt: 'Which?', options: [{ label: 'A', description: 'd'.repeat(300) }] }],
+  });
+  assert.equal(fits.option_details[0].description.length, 300);
+  for (const option of [{ label: 'B', description: 'd'.repeat(301) }, { text: 'B', description: 'd'.repeat(301) }]) {
+    const result = await tool.execute({
+      questions: [{ id: 'why', prompt: 'Which?', options: ['A', option] }],
+    }, context);
+    assert.equal(result.isError, true);
+    assert.match(result.content, /option 2 of question "why" has a description of 301 characters; descriptions are at most 300/);
+  }
+  assert.equal(backendService.pendingUserQuestions.size, 0);
+  assert.equal(events.length, 0);
+});
+
+test('a tag over 32 characters is dropped and a header over 24 characters is dropped, not refused', () => {
+  const [question] = tool.normalizeQuestions({
+    questions: [{
+      prompt: 'Which?',
+      header: 'h'.repeat(25),
+      options: [{ label: 'A', tag: 't'.repeat(33), description: 'kept' }, { label: 'B', tag: 't'.repeat(32) }],
+    }],
+  });
+  assert.equal('header' in question, false);
+  assert.deepEqual(question.option_details, [{ description: 'kept' }, { tag: 't'.repeat(32) }]);
+  const [kept] = tool.normalizeQuestions({
+    questions: [{ prompt: 'Which?', header: '  Scope  ', optional: true }, { prompt: 'Next?', header: 'h'.repeat(24), optional: false }],
+  });
+  assert.equal(kept.header, 'Scope');
+  assert.equal(kept.optional, true);
+  const [, second] = tool.normalizeQuestions({
+    questions: [{ prompt: 'Which?' }, { prompt: 'Next?', header: 'h'.repeat(24), optional: false }],
+  });
+  assert.equal(second.header.length, 24);
+  assert.equal('optional' in second, false, 'optional is present only when true');
+});
+
+test('allow_other defaults on for single-choice questions with options and off elsewhere', () => {
+  const options = ['A', 'B'];
+  const allowOther = (...questions) => (
+    tool.normalizeQuestions({ questions }).map((question) => question.allow_other)
+  );
+  assert.deepEqual(allowOther(
+    { prompt: 'One?', options },
+    { prompt: 'One?', options, allow_other: false },
+    { prompt: 'One?', options, allow_other: true },
+    { prompt: 'Many?', options, multi_select: true },
+  ), [true, false, true, false]);
+  assert.deepEqual(allowOther(
+    { prompt: 'Many?', options, multi_select: true, allow_other: true },
+    { prompt: 'Many?', options, multi_select: true, allow_other: false },
+    { prompt: 'Why?' },
+    { prompt: 'Why?', allow_other: true },
+  ), [true, false, false, false]);
+  assert.deepEqual(allowOther({ prompt: 'Why?', options: ['  '] }), [false],
+    'a question whose options were all blank is free text');
+});
+
+test('the emitted event keeps options as strings and carries the optional fields', async () => {
+  const { context, backendService, events } = buildContext();
+  const pending = tool.execute({
+    questions: [{
+      id: 'scope', prompt: 'How deep?', header: 'Depth', optional: true,
+      options: [{ label: 'Shallow', description: 'Quick', recommended: true }, 'Deep'],
+    }],
+  }, context);
+  await new Promise((resolve) => setImmediate(resolve));
+  const [question] = events[0].payload.questions;
+  assert.deepEqual(question.options, ['Shallow', 'Deep']);
+  assert.equal(question.header, 'Depth');
+  assert.equal(question.optional, true);
+  assert.deepEqual(question.option_details, [{ description: 'Quick', recommended: true }, null]);
+  assert.deepEqual(events[0].payload.input.questions, events[0].payload.questions);
+  const [questionRef] = backendService.pendingUserQuestions.keys();
+  answerUserQuestions(backendService, questionRef, { declined: true });
+  await pending;
+});
+
+test('picks plus a composer note give the model both and keep the note in the metadata', async () => {
+  const { context, backendService } = buildContext();
+  const pending = tool.execute({
+    questions: [{ id: 'scope', prompt: 'How deep?', options: ['Shallow', 'Deep'] }],
+  }, context);
+  await new Promise((resolve) => setImmediate(resolve));
+  const [questionRef] = backendService.pendingUserQuestions.keys();
+  assert.equal(answerUserQuestions(backendService, questionRef, {
+    answers: [{ id: 'scope', value: 'Deep' }],
+    note: `  Also check the Windows build.${'x'.repeat(2100)}  `,
+  }), true);
+  const result = await pending;
+  assert.equal(result.isError, false);
+  assert.ok(result.content.startsWith('Q: How deep?\nA: Deep'));
+  const note = result.metadata.note;
+  assert.equal(note.length, tool.LIMITS.note);
+  assert.ok(note.startsWith('Also check the Windows build.'));
+  assert.ok(result.content.endsWith(`\n\nAdditional note from user:\n${note}`));
+  assert.deepEqual(result.metadata.answers, [{ id: 'scope', value: 'Deep' }]);
+});
+
+test('a blank note is omitted from the transcript and the metadata', async () => {
+  const { context, backendService } = buildContext();
+  const pending = tool.execute({
+    questions: [{ id: 'scope', prompt: 'How deep?', options: ['Shallow', 'Deep'] }],
+  }, context);
+  await new Promise((resolve) => setImmediate(resolve));
+  const [questionRef] = backendService.pendingUserQuestions.keys();
+  answerUserQuestions(backendService, questionRef, { answers: [{ id: 'scope', value: 'Deep' }], note: '   ' });
+  const result = await pending;
+  assert.equal(result.content, 'Q: How deep?\nA: Deep');
+  assert.equal('note' in result.metadata, false);
+});
+
+test('a reply wins over picks and a note', async () => {
+  const { context, backendService } = buildContext();
+  const pending = tool.execute({
+    questions: [{ id: 'scope', prompt: 'How deep?', options: ['Shallow', 'Deep'] }],
+  }, context);
+  await new Promise((resolve) => setImmediate(resolve));
+  const [questionRef] = backendService.pendingUserQuestions.keys();
+  answerUserQuestions(backendService, questionRef, {
+    reply: 'Neither', answers: [{ id: 'scope', value: 'Deep' }], note: 'ignored',
+  });
+  const result = await pending;
+  assert.match(result.content, /replied in their own words/);
+  assert.deepEqual(result.metadata, { result_kind: 'user_questions_answered', answers: [], reply: 'Neither' });
 });

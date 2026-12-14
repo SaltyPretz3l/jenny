@@ -14,6 +14,7 @@ const { readTeamLifecycle, writeTeamLifecycle } = require('../../services/backen
 const { command, createFixture, createSession } = require('../helpers/command-router-fixture');
 const { dataFrames } = require('./helpers/session-scope-fixture');
 const { BOUNDED, assertNoNames, reasonOf, setup } = require('./helpers/team-approvals-fixture');
+require('./helpers/no-disk-flush').stubForFile();
 
 const STATUS = 'team.project.conversation.status';
 

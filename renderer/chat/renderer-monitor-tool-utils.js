@@ -12,7 +12,7 @@
     return String(value || '').trim();
   }
 
-  const fallbackEscapeHtml = (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+  const fallbackEscapeHtml = (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
   function normalizeMonitorMetadata(value, normalizeStringImpl) {
     const normalizeString = typeof normalizeStringImpl === 'function'

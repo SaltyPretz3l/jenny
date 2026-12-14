@@ -20,6 +20,7 @@ public sealed class JennyGpuMemory : IDisposable {
     [StructLayout(LayoutKind.Explicit, Size=16)] struct CounterValue {
         [FieldOffset(0)] public uint Status;
         [FieldOffset(8)] public long Value;
+        [FieldOffset(8)] public double Real;
     }
     [StructLayout(LayoutKind.Sequential)] struct CounterItem { public IntPtr Name; public CounterValue Data; }
     [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
@@ -40,22 +41,29 @@ public sealed class JennyGpuMemory : IDisposable {
     public sealed class ProcessRow {
         public uint pid; public string created_at; public string basename; public string luid; public int physical_index;
         public long? dedicated_bytes; public long? shared_bytes;
+        public double? engine_percent; public string engine_type;
     }
+    sealed class EngineTally { public Dictionary<string,double> sums = new Dictionary<string,double>(); public bool bad; }
     public sealed class Result {
-        public bool ok=true; public bool partial; public bool truncated; public int scanned_instances;
+        public bool ok=true; public bool partial; public bool truncated; public int scanned_instances; public int engine_scanned_instances;
         public List<Adapter> adapters = new List<Adapter>();
         public List<ProcessRow> processes = new List<ProcessRow>();
     }
     IntPtr query;
     IntPtr[] counters = new IntPtr[4];
+    IntPtr engineCounter; bool hasEngine; bool engineWarm;
     static readonly Regex Instance = new Regex(@"^(?:pid_(\d+)_)?luid_0x([0-9a-fA-F]+)_0x([0-9a-fA-F]+)_phys_(\d+)$");
+    static readonly Regex EngineInstance = new Regex(@"^pid_(\d+)_luid_0x([0-9a-fA-F]+)_0x([0-9a-fA-F]+)_phys_(\d+)_eng_\d+_engtype_(.*)$");
+    static readonly Regex EngineName = new Regex(@"^[A-Za-z0-9_ ]{1,32}$");
     public JennyGpuMemory() {
         if (PdhOpenQuery(null, IntPtr.Zero, out query) != 0) throw new Exception("pdh_unavailable");
         string[] paths = { @"\GPU Adapter Memory(*)\Dedicated Usage", @"\GPU Adapter Memory(*)\Shared Usage",
             @"\GPU Process Memory(*)\Dedicated Usage", @"\GPU Process Memory(*)\Shared Usage" };
         try {
             for (int i=0; i<4; i++) if (PdhAddEnglishCounterW(query, paths[i], IntPtr.Zero, out counters[i]) != 0) throw new Exception("pdh_unavailable");
-            // These are absolute byte gauges, not interval/rate counters.
+            // Engine use is optional: without the counter, memory sampling is unchanged and engine fields stay null.
+            hasEngine = PdhAddEnglishCounterW(query, @"\GPU Engine(*)\Utilization Percentage", IntPtr.Zero, out engineCounter) == 0;
+            // The memory counters are absolute byte gauges, not interval/rate counters.
             PdhCollectQueryData(query);
         } catch { Dispose(); throw; }
     }
@@ -84,9 +92,52 @@ public sealed class JennyGpuMemory : IDisposable {
             if (QueryFullProcessImageName(handle, 0, name, ref length)) row.basename = Path.GetFileName(name.ToString());
         } finally { CloseHandle(handle); }
     }
+    // Sum each process's engine instances per engine type; a process-adapter row without memory is ignored. A failed
+    // read leaves the engine fields null and does not make the memory reading partial.
+    void ReadEngine(Dictionary<string,ProcessRow> processes, Result result) {
+        uint size=0, count;
+        PdhGetFormattedCounterArrayW(engineCounter, 0x200, ref size, out count, IntPtr.Zero);
+        if (size == 0) return;
+        // Past either limit a sum would be understated, so engine use stays null; the memory reading is not marked truncated.
+        if (size > 16*1024*1024 || count > 4096) { result.engine_scanned_instances=4096; return; }
+        IntPtr buffer=Marshal.AllocHGlobal((int)size);
+        try {
+            if (PdhGetFormattedCounterArrayW(engineCounter, 0x200, ref size, out count, buffer) != 0) return;
+            int stride=Marshal.SizeOf(typeof(CounterItem));
+            if (count>4096) { result.engine_scanned_instances=4096; return; }
+            Dictionary<string,EngineTally> tallies = new Dictionary<string,EngineTally>();
+            for (uint i=0; i<count; i++) {
+                result.engine_scanned_instances++;
+                CounterItem item=(CounterItem)Marshal.PtrToStructure(IntPtr.Add(buffer, checked((int)i*stride)), typeof(CounterItem));
+                Match match=EngineInstance.Match(Marshal.PtrToStringUni(item.Name) ?? "");
+                if (!match.Success) continue;
+                string luid="0x"+match.Groups[2].Value.ToLowerInvariant()+"_0x"+match.Groups[3].Value.ToLowerInvariant();
+                string key=UInt32.Parse(match.Groups[1].Value)+":"+luid+":"+Int32.Parse(match.Groups[4].Value);
+                if (!processes.ContainsKey(key)) continue;
+                EngineTally tally;
+                if (!tallies.TryGetValue(key,out tally)) { tally=new EngineTally(); tallies.Add(key,tally); }
+                double value=item.Data.Real;
+                if (item.Data.Status>1 || Double.IsNaN(value) || Double.IsInfinity(value) || value<0) { tally.bad=true; continue; }
+                string type=match.Groups[5].Value; double sum;
+                tally.sums.TryGetValue(type,out sum); tally.sums[type]=sum+value;
+            }
+            foreach (KeyValuePair<string,EngineTally> entry in tallies) {
+                // One unreadable instance leaves the process's total unknown, so it stays null rather than understated.
+                if (entry.Value.bad || entry.Value.sums.Count==0) continue;
+                string bestType=null; double best=-1;
+                foreach (KeyValuePair<string,double> sum in entry.Value.sums) if (sum.Value>best) { best=sum.Value; bestType=sum.Key; }
+                ProcessRow row=processes[entry.Key];
+                row.engine_percent=Math.Round(Math.Min(best,100.0),1,MidpointRounding.AwayFromZero);
+                // At 0 every engine type ties, so none is named.
+                row.engine_type=row.engine_percent>0 && EngineName.IsMatch(bestType) ? bestType : null;
+            }
+        } finally { Marshal.FreeHGlobal(buffer); }
+    }
     public Result Sample(uint managedPid) {
         Result result = new Result();
         if (PdhCollectQueryData(query) != 0) throw new Exception("pdh_unavailable");
+        // A rate counter has no value before its second collection: the first sample reports engine use as null.
+        bool engineReady = hasEngine && engineWarm; engineWarm = true;
         Dictionary<string,Adapter> adapters = new Dictionary<string,Adapter>();
         Dictionary<string,ProcessRow> processes = new Dictionary<string,ProcessRow>();
         for (int counter=0; counter<4; counter++) {
@@ -129,6 +180,11 @@ public sealed class JennyGpuMemory : IDisposable {
                     }
                 }
             } finally { Marshal.FreeHGlobal(buffer); }
+        }
+        // Engine use is optional: any failure reading it leaves it null and keeps the memory reading.
+        if (engineReady) {
+            try { ReadEngine(processes, result); }
+            catch { foreach (ProcessRow stale in processes.Values) { stale.engine_percent=null; stale.engine_type=null; } }
         }
         foreach (Adapter adapter in adapters.Values) result.adapters.Add(adapter);
         foreach (ProcessRow row in processes.Values) { Identify(row); result.processes.Add(row); }

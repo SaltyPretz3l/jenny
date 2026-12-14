@@ -2,7 +2,8 @@
 *
 !package.json
 !package-lock.json
-!reasoning-effort-profiles.js
+!shared
+!shared/**
 !renderer
 !renderer/browser
 !renderer/browser/**

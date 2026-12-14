@@ -13,7 +13,7 @@ import logging
 from typing import Any, Callable
 
 from sidecar.ai.container import BrainContainer
-from sidecar.ai.error_codes import CMP_MEMORY_FAILED, CMP_PROTO_VERSION_MISMATCH
+from sidecar.ai.error_codes import CMP_MEMORY_FAILED
 from sidecar.exceptions import MemoryStoreError
 from sidecar.protocol import MEMORY_REFLECT_METHOD
 from sidecar.runtime.inference_admission import (
@@ -28,12 +28,16 @@ from sidecar.runtime.memory_reflection import (
     reflect_memories,
 )
 from sidecar.runtime.outcomes import ProcessOutcome
+from sidecar.runtime.request_dispatch_common import (
+    INTERNAL_ERROR_CODE,
+    INVALID_PARAMS_CODE,
+    NOT_INITIALIZED_CODE,
+    NOT_INITIALIZED_MESSAGE,
+    PROTOCOL_VERSION_MISMATCH,
+    outcome,
+)
 from sidecar.runtime.request_dispatch_memory import _require_memory_service, emit_log_event
 from sidecar.runtime.rpc import error_response, result_response, validate_accept_version
-
-INVALID_PARAMS_CODE = -32602
-INTERNAL_ERROR_CODE = -32000
-NOT_INITIALIZED_CODE = -32002
 
 
 def _prepare(
@@ -46,7 +50,7 @@ def _prepare(
         message_id=message_id,
         params=params,
         invalid_params_code=INVALID_PARAMS_CODE,
-        version_mismatch_code=CMP_PROTO_VERSION_MISMATCH,
+        version_mismatch_code=PROTOCOL_VERSION_MISMATCH,
     )
     if version_error is not None:
         return version_error, None, None
@@ -64,7 +68,7 @@ def _prepare(
         return error_response(
             message_id,
             code=NOT_INITIALIZED_CODE,
-            message="Sidecar not initialized — engine unavailable.",
+            message=NOT_INITIALIZED_MESSAGE,
         ), None, None
     return None, inference_context, request
 
@@ -148,6 +152,4 @@ def process_memory_reflect_method(  # noqa: PLR0913 - uniform request-dispatch h
                     response_reader_factory=response_reader_factory,
                 ),
             )
-    return ProcessOutcome(
-        initialized=initialized, shutdown_requested=False, response=response, notifications=[]
-    )
+    return outcome(initialized, response)

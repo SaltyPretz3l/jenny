@@ -61,6 +61,7 @@
     const noteProgrammaticWrite = typeof settings.noteProgrammaticWrite === 'function'
       ? settings.noteProgrammaticWrite : null;
     const onFollowWrite = typeof settings.onFollowWrite === 'function' ? settings.onFollowWrite : null;
+    const appendClientLog = typeof settings.appendClientLog === 'function' ? settings.appendClientLog : null;
     const isLiveReasoningTail = typeof settings.isLiveReasoningTail === 'function'
       ? settings.isLiveReasoningTail : null;
     const requestViewportFrame = typeof settings.requestViewportFrame === 'function'
@@ -184,10 +185,29 @@
     // gates on followLatest) would still read true and call
     // startLiveStreamingFollow() again, re-anchoring to the user's scrolled-
     // away position and reproducing the latch bug one call later.
-    function releaseFollowForUserScrollAway() {
+    function releaseFollowForUserScrollAway(why) {
+      const wasFollowing = followState.get() !== false;
+      const intent = { readerIntentPending: liveFollowRuntime.readerIntentPending, baselineTop: liveFollowRuntime.lastProgrammaticScrollTop };
       cancelLiveStreamingFollow();
       followState.set(false);
       liveFollowRuntime.releasedSessionId = String(getSessionId() || '');
+      if (wasFollowing) noteFollowReleased({ why: why || 'reader_away', ...intent });
+    }
+
+    // One INFO line each time follow turns off by itself (not by an explicit jump), with what decided it,
+    // so a follow that "breaks" can be traced to its rule from shell.log (2026-12-14).
+    function noteFollowReleased(details) {
+      if (!appendClientLog || !chatThreadScroll) return;
+      try {
+        appendClientLog('INFO', 'chat.follow_released', {
+          sessionId: String(getSessionId() || ''),
+          scrollTop: Math.round(Number(chatThreadScroll.scrollTop) || 0),
+          scrollHeight: Math.round(Number(chatThreadScroll.scrollHeight) || 0),
+          clientHeight: Math.round(Number(chatThreadScroll.clientHeight) || 0),
+          intentAgeMs: liveFollowRuntime.lastUserIntentAt ? Date.now() - liveFollowRuntime.lastUserIntentAt : null,
+          ...details,
+        });
+      } catch (_error) { /* logging never blocks */ }
     }
 
     function isReaderReleaseHeld() {
@@ -269,7 +289,7 @@
          the viewport back toward the bottom and re-anchoring the baseline
          from that programmatic move (which would mask the scroll-away). */
       if (isReaderAwayFromFollow(currentScrollTop, targetScrollTop)) {
-        releaseFollowForUserScrollAway();
+        releaseFollowForUserScrollAway('animator_reader_away');
         return;
       }
       // A reader gesture still inside the tolerance (the first frames of a
@@ -329,7 +349,7 @@
       if (!chatThreadScroll || !hasPendingReaderIntent()) return false;
       if ((Number(chatThreadScroll.scrollTop) || 0)
         >= getLiveFollowTargetScrollTop() - LIVE_FOLLOW_USER_OVERRIDE_PX) return false;
-      releaseFollowForUserScrollAway();
+      releaseFollowForUserScrollAway('no_baseline_reader_away');
       return true;
     }
 
@@ -349,7 +369,7 @@
            lastProgrammaticScrollTop from that just-moved position, closing
            the gap the tolerance check relies on to detect the scroll-away. */
         if (isReaderAwayFromFollow(currentScrollTop, targetScrollTop)) {
-          releaseFollowForUserScrollAway();
+          releaseFollowForUserScrollAway('stream_sync_reader_away');
           return;
         }
         // Otherwise, never regress the baseline upward toward the user's
@@ -403,6 +423,7 @@
       clearReaderRelease,
       relatchFollowAtBottom,
       releaseFollowForUserScrollAway,
+      noteFollowReleased,
       getLiveFollowTargetScrollTop,
       cancelLiveStreamingFollow,
       startLiveStreamingFollow,

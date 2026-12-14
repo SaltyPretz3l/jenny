@@ -9,7 +9,7 @@ const { JSDOM } = require('jsdom');
 
 const outputLinks = require('../renderer/features/renderer-ide-output-links');
 const actionButton = require('../renderer/inventory/action-button');
-const { escapeHtml } = require('../renderer/shared/string-utils');
+const { escapeHtml } = require('../shared/string-utils');
 const { createBoundedScrollbackPainter } = require('../renderer/shared/terminal-stream-utils');
 
 const OPTS = { rootPath: 'C:/ws', actionButton, escapeHtml };

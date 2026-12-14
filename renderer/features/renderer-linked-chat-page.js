@@ -11,7 +11,7 @@
    another chat's text: it is drawn escaped, and the draft is only ever set by property. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('../shared/string-utils'), require('../inventory/action-button'), require('../inventory/text-field'));
+    module.exports = factory(require('../../shared/string-utils'), require('../inventory/action-button'), require('../inventory/text-field'));
     return;
   }
   root.rendererLinkedChatPage = factory(root.stringUtils, root.inventoryActionButton, root.inventoryTextField);

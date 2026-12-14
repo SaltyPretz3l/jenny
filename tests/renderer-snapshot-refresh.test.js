@@ -4,11 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createSnapshotRefresh } = require('../renderer/shell/renderer-snapshot-refresh');
 
-function deferred() {
-  let resolve;
-  const promise = new Promise((done) => { resolve = done; });
-  return { promise, resolve };
-}
+const { deferred } = require('./helpers/deferred');
 
 test('opening a healthy ChatGPT picker refreshes discovery without changing selection', async (t) => {
   const state = { backend: { phase: 'ready' }, auth: { authenticated: true },
@@ -423,4 +419,21 @@ test('row 123: with the Team feature on a picker open re-reads an available list
   assert.equal(await refresher.refreshModelsIfUnavailable(), false, 'Team off: an available list is not re-read');
   assert.equal(calls.list, 3);
   refresher.dispose();
+});
+
+test('row 233: refreshSnapshots populates status and models while model is loading if runtime_phase is ready', async (t) => {
+  const timers = fakeTimers();
+  const { shell, calls } = sidecarShell([READY]);
+  const state = {
+    backend: { phase: 'model_loading', runtime_phase: 'ready', model_state: 'loading' },
+    auth: { authenticated: true },
+  };
+  const refresher = createSnapshotRefresh({
+    state, getShell: () => shell, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout,
+  });
+  t.after(() => refresher.dispose());
+
+  await refresher.refreshSnapshots();
+  assert.equal(calls.list, 1);
+  assert.deepEqual(state.modelList, READY);
 });

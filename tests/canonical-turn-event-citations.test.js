@@ -126,29 +126,6 @@ test("flag ON: a web_search tool_result with citations derives a source_citation
   assert.equal(citation.payload.refs[0].n, 1, "the persisted ref keeps its web:N number");
 });
 
-test("flag OFF (default): no source_citations event is derived - byte-identical", () => {
-  const withFlagOff = new CanonicalTurnEventCollector({
-    store: makeStore(),
-    turnId: "web",
-    sessionId: "sess-web",
-  });
-  noteWebSearchPair(withFlagOff, WEB_CITATION_PAYLOAD);
-  const flagOffEvents = withFlagOff.buildFinalizedTurnEvents("web", webSearchMessages());
-  assert.equal(flagOffEvents.some((event) => event.kind === "source_citations"), false);
-
-  const baseline = new CanonicalTurnEventCollector({
-    store: makeStore(),
-    turnId: "web",
-    sessionId: "sess-web",
-  });
-  noteWebSearchPair(baseline, WEB_CITATION_PAYLOAD);
-  assert.deepEqual(
-    JSON.parse(JSON.stringify(flagOffEvents)),
-    JSON.parse(JSON.stringify(baseline.buildFinalizedTurnEvents("web", webSearchMessages()))),
-    "flag-off output identical to a collector that never saw the flag"
-  );
-});
-
 test("flag ON: a tool_result without citations derives nothing", () => {
   const collector = new CanonicalTurnEventCollector({
     store: makeStore(),
@@ -302,54 +279,4 @@ test("e2e: the ACTUAL tool.result handler drives a real collector and the derive
   const events = collector.buildFinalizedTurnEvents("web", sessionStore.getSessionMessages("sess-e2e"));
   const persisted = events.find((event) => event.kind === "source_citations");
   assert.ok(persisted, "derived event survives finalize/merge into turn_events[]");
-});
-
-test("e2e flag OFF: same handler drive derives nothing", () => {
-  const { handleToolNotification } = require("../services/backend/chat-stream-tool-handling");
-  const os = require("node:os");
-  const messagesBySession = new Map([["sess-e2e-off", [
-    { id: "user_web", role: "user", content: "search the web" },
-  ]]]);
-  const sessionStore = {
-    getSessionMessages(sessionId) {
-      return messagesBySession.get(sessionId) || [];
-    },
-    appendMessage(sessionId, message) {
-      const messages = messagesBySession.get(sessionId) || [];
-      messages.push(message);
-      messagesBySession.set(sessionId, messages);
-    },
-    updateMessage() {},
-  };
-  const service = {
-    sessionStore,
-    emit() {},
-    pendingToolApprovals: new Map(),
-    currentModel: "mock-model",
-    options: { userDataPath: os.tmpdir() },
-  };
-  const collector = new CanonicalTurnEventCollector({
-    store: makeStore(),
-    turnId: "web",
-    sessionId: "sess-e2e-off",
-  });
-  handleToolNotification(service, {
-    seenToolCalls: new Set(),
-    toolSummaries: new Map(),
-    model: "mock-model",
-    resolvedSessionId: "sess-e2e-off",
-    streamId: "web",
-    eventBase: { sessionId: "sess-e2e-off", streamId: "web", model: "mock-model" },
-    turnEventCollector: collector,
-  }, {
-    method: "tool.result",
-    params: {
-      request_id: "web",
-      tool_call_id: "call_web",
-      tool_name: "web_search",
-      success: true,
-      output: LIVE_WEB_TOOL_OUTPUT,
-    },
-  });
-  assert.equal(collector.capturedEvents.some((event) => event.kind === "source_citations"), false);
 });

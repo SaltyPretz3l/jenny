@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const appearance = require('../renderer/shared/appearance-utils');
+const appearance = require('../shared/appearance-utils');
 const { normalizePortablePreferences } = require('../services/data-lifecycle/portable-preferences-store');
 const { loadRendererApp, waitForUi, openSettingsView } = require('./helpers/renderer-shell-harness');
 

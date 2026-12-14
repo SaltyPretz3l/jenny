@@ -37,8 +37,7 @@ test('2a-6c: the Leave confirm offers an export first; Leave waits while it runs
   assert.match(h.text(), /Exported 1 messages from 1 conversations to D:\\Lab\.md\./);
   assert.equal(h.q('[data-team-action="confirm-leave"]').disabled, false);
   assert.equal(h.sent('leave').length, 0, 'exporting never leaves');
-  h.listeners.state({ teams: [snapshot({ team_id: OTHER, team_name: 'Lab', role: 'member', state: 'offline' })] });
-  await pushed();
+  await pushed(() => h.listeners.state({ teams: [snapshot({ team_id: OTHER, team_name: 'Lab', role: 'member', state: 'offline' })] }));
   assert.match(h.text(), /Lab is offline, so its messages cannot be exported now\./);
   assert.equal(h.q('[data-team-action="leave-export"]').disabled, true);
   assert.equal(h.logged.some((line) => line.includes('hello')), false, 'no message text in a log');

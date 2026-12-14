@@ -25,6 +25,27 @@ test('renderStepModal exposes a focus fallback and associates its summary', () =
   assert.match(renderStepModal({ id: 'paused', title: 'Paused', status: 'Paused' }), /<span class="inv-step-modal-status">Paused<\/span>/);
 });
 
+test('renderStepModal keeps only safe className tokens and renders footerLeadHtml before the actions', () => {
+  const plain = renderStepModal({ id: 'plain', title: 'Plain', actions: [{ id: 'go', label: 'Go' }] });
+  assert.equal(plain, renderStepModal({ id: 'plain', title: 'Plain', className: '', footerLeadHtml: '', actions: [{ id: 'go', label: 'Go' }] }),
+    'empty options leave existing callers byte-for-byte the same');
+
+  const html = renderStepModal({
+    id: 'sheet',
+    title: 'Sheet',
+    className: 'first-run-sheet Bad_Token first-run-sheet--single "x 9lives',
+    footerLeadHtml: '<p class="lead">Why</p>',
+    actions: [{ id: 'go', label: 'Go', variant: 'primary' }],
+  });
+  assert.match(html, /<section class="inv-step-modal inv-step-modal--default first-run-sheet first-run-sheet--single"/);
+  assert.doesNotMatch(html, /Bad_Token|9lives|&quot;x/);
+  assert.match(html, /<footer class="inv-step-modal-actions"><p class="lead">Why<\/p><button/, 'the lead is the footer\'s first child');
+
+  const leadOnly = renderStepModal({ id: 'lead', title: 'Lead', footerLeadHtml: '<p>Only</p>' });
+  assert.match(leadOnly, /<footer class="inv-step-modal-actions"><p>Only<\/p><\/footer>/, 'a lead alone still renders the footer');
+  assert.doesNotMatch(renderStepModal({ id: 'none', title: 'None' }), /<footer/);
+});
+
 test('managed lifecycle traps ownership in the overlay manager and restores background/focus', async () => {
   const { dom, documentRef } = buildDom();
   const trigger = documentRef.getElementById('trigger');

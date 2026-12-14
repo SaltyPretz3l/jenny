@@ -6,32 +6,33 @@
 // timeline together.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
+const { loadCascade } = require('./helpers/css-cascade');
 
-const STYLES = path.join(__dirname, '..', 'styles');
-const read = (file) => fs.readFileSync(path.join(STYLES, file), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+const sheetOf = (file) => `styles/${file}`;
 
 const ROLE_PX = { caption: 12, footnote: 13, code: 13, body: 14, prose: 16, heading: 16, title: 20 };
 
 function customProperties() {
+  const tokenSheets = ['foundation.css', 'chat-timeline-tokens.css'].map(sheetOf);
+  const cascade = loadCascade({ sheets: tokenSheets });
   const map = new Map();
-  for (const file of ['foundation.css', 'chat-timeline-tokens.css']) {
-    for (const match of read(file).matchAll(/(--(?:font-size|tl-font)-[\w-]+)\s*:\s*([^;]+);/g)) {
-      if (!map.has(match[1])) map.set(match[1], match[2].trim());
+  for (const sheet of tokenSheets) {
+    for (const rule of cascade.rules.filter((candidate) => candidate.sheet === sheet)) {
+      for (const [prop, value] of rule.declarations) {
+        if (/^--(?:font-size|tl-font)-[\w-]+$/.test(prop) && !map.has(prop)) map.set(prop, value);
+      }
     }
   }
   return map;
 }
 
 function declaredFontSize(file, selector) {
-  const css = read(file);
-  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const rule = new RegExp(`(?:^|[}\\s,])${escaped}\\s*\\{([^}]*)\\}`, 'm').exec(css);
-  assert.ok(rule, `${file}: rule ${selector} exists`);
-  const decl = /(?:^|[;{\s])font-size\s*:\s*([^;]+);/.exec(rule[1]);
-  assert.ok(decl, `${file}: ${selector} declares font-size`);
-  return decl[1].trim();
+  const sheet = sheetOf(file);
+  const cascade = loadCascade({ sheets: [sheet] });
+  assert.ok(cascade.rulesFor(selector, { sheet }).length > 0, `${file}: rule ${selector} exists`);
+  const [value] = cascade.values(selector, 'font-size', { sheet });
+  assert.ok(value, `${file}: ${selector} declares font-size`);
+  return value;
 }
 
 function resolveRole(value, props) {

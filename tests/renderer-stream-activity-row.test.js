@@ -6,9 +6,9 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const { JSDOM } = require('jsdom');
+const { SHEET_ORDER } = require('../renderer/shared/stylesheet-manifest');
+const { assertDeclares, loadCascade } = require('./helpers/css-cascade');
 
 const {
   createStreamActivityRow,
@@ -376,13 +376,9 @@ test('dispose removes the node and stops tracking', (t) => {
 });
 
 test('file-operation motion is disabled under prefers-reduced-motion', () => {
-  const css = fs.readFileSync(path.join(__dirname, '..', 'styles', 'chat-machinery.css'), 'utf8');
-  const reducedMotionBlocks = [...css.matchAll(/@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{([\s\S]*?)\n\}/g)]
-    .map((match) => match[1])
-    .join('\n');
-
-  assert.match(reducedMotionBlocks, /\.tool-call-file-operation[\s\S]*?transition:\s*none/);
-  assert.match(reducedMotionBlocks, /\.tool-call-file-composing \.tool-call-file-icon[\s\S]*?animation:\s*none/);
+  const css = loadCascade();
+  assertDeclares(css, '.tool-call-file-operation', { transition: 'none' }, { at: 'prefers-reduced-motion: reduce' });
+  assertDeclares(css, '.tool-call-file-composing .tool-call-file-icon', { animation: 'none' }, { at: 'prefers-reduced-motion: reduce' });
   // The settled state has no keyframe (the composing->settled class flip is a
   // transition, covered by the first assertion), so nothing to disable here.
 });
@@ -531,18 +527,14 @@ test('the default display-name resolver reads toolCallUtils at render time', (t)
 });
 
 test('the checklist glyph replaces the dot and stills under reduced motion', () => {
-  const css = fs.readFileSync(path.join(__dirname, '..', 'styles', 'chat-activity-row.css'), 'utf8');
-  const entry = fs.readFileSync(path.join(__dirname, '..', 'styles.css'), 'utf8');
-  assert.match(entry, /@import url\("\.\/styles\/chat-machinery\.css"\);\n@import url\("\.\/styles\/chat-activity-row\.css"\);/,
+  const css = loadCascade();
+  assert.equal(SHEET_ORDER.indexOf('styles/chat-activity-row.css'), SHEET_ORDER.indexOf('styles/chat-machinery.css') + 1,
     'the activity-row sheet loads right after the machinery grammar it extends');
-  assert.match(css, /\[data-turn-activity-kind="checklist"\] > \.status-dot \{ display: none; \}/);
-  assert.match(css, /\.turn-activity-glyph-row::after \{[^}]*animation: turn-activity-checklist-draw var\(--motion-duration-pulse-slow\)/);
-  const reducedMotionBlocks = [...css.matchAll(/@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{([\s\S]*?)\n\}/g)]
-    .map((match) => match[1])
-    .join('\n');
-  assert.match(reducedMotionBlocks, /\.turn-activity-glyph-row::after,[\s\S]*?animation:\s*none/);
-  const animations = fs.readFileSync(path.join(__dirname, '..', 'styles', 'chat-activity-row.css'), 'utf8');
-  assert.match(animations, /@keyframes turn-activity-checklist-draw/);
+  assert.ok(css.rulesMatching((rule) => rule.selectors.some((selector) => /\[data-turn-activity-kind="checklist"\] > \.status-dot$/.test(selector))
+    && rule.declarations.some(([prop, value]) => prop === 'display' && value === 'none')).length > 0);
+  assertDeclares(css, '.turn-activity-glyph-row::after', { animation: /^turn-activity-checklist-draw var\(--motion-duration-pulse-slow\)/ }, { at: null });
+  assertDeclares(css, '.turn-activity-glyph-row::after', { animation: 'none' }, { at: 'prefers-reduced-motion: reduce' });
+  assert.ok(css.atBlocks('@keyframes').some((block) => block.prelude === '@keyframes turn-activity-checklist-draw'));
 });
 
 test('a manual compaction wears the compaction row with no stream until the coordinator settles it', (t) => {

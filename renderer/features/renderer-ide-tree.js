@@ -44,7 +44,7 @@
       : () => getIde().railPanel === 'explorer';
     const escapeHtml = typeof deps?.escapeHtml === 'function'
       ? deps.escapeHtml
-      : (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+      : (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
     const onOpenFile = typeof deps?.onOpenFile === 'function' ? deps.onOpenFile : noop;
     const onEntryDeleted = typeof deps?.onEntryDeleted === 'function' ? deps.onEntryDeleted : noop;
     const onEntryRenamed = typeof deps?.onEntryRenamed === 'function' ? deps.onEntryRenamed : noop;
@@ -81,6 +81,9 @@
     const treeClipboard = resolveModule('rendererIdeTreeClipboard', './renderer-ide-tree-clipboard');
     const treeFilterMod = resolveModule('rendererIdeTreeFilter', './renderer-ide-tree-filter');
     const treeBadgesMod = resolveModule('rendererIdeTreeBadges', './renderer-ide-tree-badges');
+    const treeListingUtils = resolveModule('rendererIdeTreeListing', './renderer-ide-tree-listing');
+    const treeContextMenuUtils = resolveModule('rendererIdeTreeContextMenu', './renderer-ide-tree-context-menu');
+    const treeEventsUtils = resolveModule('rendererIdeTreeEvents', './renderer-ide-tree-events');
     const { findRow } = resolveModule('rendererIdeTreeDnd', './renderer-ide-tree-dnd');
     const confirmDeleteMany = typeof deps?.confirmDeleteMany === 'function' ? deps.confirmDeleteMany : null;
     const selection = selectionUtils.createIdeTreeSelection();
@@ -89,11 +92,8 @@
     const loadingDirs = new Set();
     const refreshQueuedDirs = new Set(); // UIUX-012: refresh-while-loading queue, not drop
     const truncatedDirs = new Set();
-    let rootError = '';
-    let rootNeedsChoose = false;
     let pendingEdit = null; // { mode, dirPath, targetPath?, kind?, originalName }
     let committingEdit = null;
-    let rootEpoch = 1;
     let boundHosts = [];
     // This view's own scroll offset. The host is shared with Search, so the host's
     // scrollTop is only ours while the tree is what the host currently shows.
@@ -110,19 +110,27 @@
     // Filter + problem/ignored badges live in their own modules; the tree only
     // forwards render, listing, root and watcher signals to them.
     const treeBadges = treeBadgesMod.createIdeTreeBadges?.({
-      getEditorHost: deps?.getEditorHost, getRootEpoch: () => rootEpoch, requestRepaint: () => render(), checkIgnored: deps?.checkIgnored,
+      getEditorHost: deps?.getEditorHost, getRootEpoch: () => treeListing.getRootEpoch(), requestRepaint: () => render(), checkIgnored: deps?.checkIgnored,
       getMarkers: deps?.getMarkers, getTaskProblems: deps?.getTaskProblems, subscribeGitStatus: deps?.subscribeGitStatus, isDirectoryExpanded: deps?.isDirectoryExpanded,
     });
     const treeFilter = treeFilterMod.createIdeTreeFilter?.({
       getIde, escapeHtml, childrenByDir, getMountEl, selection, render,
       getFocusedPath: () => focusedPath, setFocusedPath: (value) => { focusedPath = value; },
     });
+    const treeListing = treeListingUtils.createIdeTreeListing({
+      getIde, getApi, selection, childrenByDir, errorByDir, loadingDirs, refreshQueuedDirs, truncatedDirs,
+      treeBadges, render, renderExplorer, schedulePersist, appendClientLog, parentDirOf: treeMarkup.parentDirOf,
+    });
+    const {
+      loadDirectory, refreshDirectory, refreshLoadedDirectories, pruneStaleDirState, handleExternalChanges,
+      getRootEpoch, getRootError, getRootNeedsChoose, bumpRootEpoch, clearRootState,
+    } = treeListing;
     const { parentDirOf, nameOf } = treeMarkup; const { buildTreeMarkup, buildProjectNudge } = treeMarkup.createIdeTreeMarkup({
       // Tier-2 git slice: (relPath, kind) -> git state string | null. Defaults to
       // no decoration so the tree renders exactly as before when git is off.
       getIde, escapeHtml, getGitDecoration: typeof deps?.getGitDecoration === 'function' ? deps.getGitDecoration : () => null,
       childrenByDir, errorByDir, truncatedDirs, loadingDirs,
-      getPendingEdit: () => pendingEdit, getRootError: () => rootError, getRootNeedsChoose: () => rootNeedsChoose,
+      getPendingEdit: () => pendingEdit, getRootError, getRootNeedsChoose,
       hasChooseRoot: () => Boolean(onChooseWorkspaceRoot), onLazyLoad: loadDirectory,
       isSelected: (path) => selection.has(path),
       isCut: (path) => clipboard?.isCut(path) === true,
@@ -147,14 +155,14 @@
         selection.dropPath(path);
         return onEntryDeleted(path, kind, meta);
       },
-      getRootEpoch: () => rootEpoch, getPendingEdit: () => pendingEdit, setPendingEdit: (value) => { pendingEdit = value; },
+      getRootEpoch, getPendingEdit: () => pendingEdit, setPendingEdit: (value) => { pendingEdit = value; },
       getCommittingEdit: () => committingEdit, setCommittingEdit: (value) => { committingEdit = value; },
       // Directory renames prune their old cache before the callback can remap
       // selection; successful rename/delete wrappers settle membership below.
       cancelEdit, pruneStaleDirState: (path) => pruneStaleDirState(path, { dropSelection: false }),
       refreshDirectory, render, editSession });
     clipboard = treeClipboard.createIdeTreeClipboard({
-      selection, getFocusedPath: () => focusedPath, getRootEpoch: () => rootEpoch,
+      selection, getFocusedPath: () => focusedPath, getRootEpoch,
       getRenderedRows: renderedRows, moveEntry, deleteEntry, copyEntry, getApi,
       refreshDirectory, render, showError,
       onNotify: (message) => showError(message, {
@@ -180,92 +188,6 @@
       onClipboardDuplicate: clipboard.duplicate,
       commitEdit, cancelEdit, editSession,
     });
-    // `deferRender`: a batch caller renders once after all its listings land.
-    async function loadDirectory(dirPath, { deferRender = false } = {}) {
-      const epoch = rootEpoch;
-      if (loadingDirs.has(dirPath)) {
-        return;
-      }
-      const api = getApi();
-      if (typeof api?.listDirectory !== 'function') {
-        rootError = jt('ide.tree.fileAccessUnavailable', 'Workspace file access is unavailable in this shell mode.');
-        render();
-        return;
-      }
-      loadingDirs.add(dirPath);
-      try {
-        // A child listing implies a root was listed; only the root asks first.
-        if (dirPath === '' && typeof api.getRootState === 'function') {
-          const rootState = await api.getRootState();
-          if (epoch !== rootEpoch) return;
-          if (!rootState?.workspaceRoot) {
-            showRootless();
-            return;
-          }
-        }
-        const result = await api.listDirectory({
-          path: dirPath,
-          showGenerated: getIde().showGenerated === true,
-        });
-        if (epoch !== rootEpoch) return;
-        childrenByDir.set(dirPath, Array.isArray(result?.entries) ? result.entries : []);
-        treeBadges?.noteListedDirectory(dirPath, childrenByDir.get(dirPath));
-        if (result?.truncated) {
-          truncatedDirs.add(dirPath);
-        } else {
-          truncatedDirs.delete(dirPath);
-        }
-        errorByDir.delete(dirPath);
-        if (dirPath === '') {
-          rootError = '';
-          rootNeedsChoose = false;
-        }
-      } catch (error) {
-        if (epoch !== rootEpoch) return;
-        const noRoot = String(error?.code || '') === 'CMP-WORKSPACEFS-0001'
-          || String(error?.message || error || '').includes('CMP-WORKSPACEFS-0001');
-        if (noRoot) {
-          showRootless();
-          return;
-        }
-        const message = jt('ide.tree.listFolderFailed', 'Could not list this folder.');
-        if (dirPath === '') {
-          rootError = message;
-          rootNeedsChoose = noRoot;
-        } else {
-          // A failed re-list drops the old listing so the error row shows.
-          childrenByDir.delete(dirPath);
-          errorByDir.set(dirPath, message);
-        }
-        appendClientLog('WARN', 'ide.tree_list_failed', {
-          message: String(error?.message || error || ''),
-        });
-      } finally {
-        if (epoch === rootEpoch) {
-          loadingDirs.delete(dirPath);
-          if (!deferRender) render();
-          if (!rootNeedsChoose && refreshQueuedDirs.delete(dirPath)) refreshDirectory(dirPath);
-        }
-      }
-    }
-
-    function showRootless() {
-      rootNeedsChoose = true;
-      rootError = jt('ide.tree.noFolderOpen', 'No folder open');
-      childrenByDir.clear();
-      errorByDir.clear();
-      truncatedDirs.clear();
-      refreshQueuedDirs.clear();
-    }
-
-    // The old listing stays painted until the new one replaces it (no
-    // "Loading…" flash; loadDirectory updates the truncated flag on success).
-    async function refreshDirectory(dirPath, options) {
-      // A load for this dir is already in flight: queue instead of dropping.
-      if (loadingDirs.has(dirPath)) { refreshQueuedDirs.add(dirPath); return; }
-      errorByDir.delete(dirPath);
-      await loadDirectory(dirPath, options);
-    }
 
     function collapseAllDirs() {
       const ide = getIde();
@@ -277,52 +199,6 @@
       render();
     }
 
-    // Re-lists the root and the expanded cached directories, then renders once.
-    // Collapsed cached listings are dropped and re-list on their next expand,
-    // so a refresh never walks lazily-loaded depth.
-    async function refreshLoadedDirectories() {
-      treeBadges?.invalidateIgnored();
-      if (!childrenByDir.size) {
-        await loadDirectory('');
-        return;
-      }
-      const epoch = rootEpoch;
-      const expandedDirs = getIde().expandedDirs;
-      const dirs = [];
-      for (const dir of [...childrenByDir.keys()]) {
-        if (dir === '' || expandedDirs?.has(dir)) {
-          dirs.push(dir);
-        } else {
-          childrenByDir.delete(dir);
-          truncatedDirs.delete(dir);
-        }
-      }
-      await Promise.all(dirs.map((dir) => refreshDirectory(dir, { deferRender: true })));
-      if (epoch === rootEpoch) render();
-    }
-
-    // Drops cached listings + persisted expansion for a deleted/renamed dir
-    // subtree so stale paths never resurrect on the next render.
-    function pruneStaleDirState(path, { dropSelection = true } = {}) {
-      if (dropSelection) selection.dropPath(path);
-      const prefix = `${path}/`;
-      for (const key of [...childrenByDir.keys()]) {
-        if (key === path || key.startsWith(prefix)) {
-          childrenByDir.delete(key);
-        }
-      }
-      const ide = getIde();
-      let removed = false;
-      for (const dir of [...(ide.expandedDirs || [])]) {
-        if (dir === path || dir.startsWith(prefix)) {
-          ide.expandedDirs.delete(dir);
-          removed = true;
-        }
-      }
-      if (removed) {
-        schedulePersist();
-      }
-    }
 
     function toggleGeneratedDirectories() {
       getIde().showGenerated = getIde().showGenerated !== true;
@@ -482,7 +358,7 @@
     }
 
     async function deleteSelection() {
-      const rootEpochAtEntry = rootEpoch;
+      const rootEpochAtEntry = getRootEpoch();
       const targets = renderedTargets();
       if (!targets.length && selection.size() > 0) {
         showError(jt('ide.tree.selectedItemsNotVisible', 'The selected items are no longer visible in the tree.'), {
@@ -503,20 +379,12 @@
       const skipConfirm = Boolean(confirmDeleteMany);
       if (skipConfirm) {
         const confirmed = await confirmDeleteMany(targets.length);
-        if (!confirmed || rootEpochAtEntry !== rootEpoch) return;
+        if (!confirmed || rootEpochAtEntry !== getRootEpoch()) return;
       }
       for (const target of targets) {
-        if (rootEpochAtEntry !== rootEpoch) return;
+        if (rootEpochAtEntry !== getRootEpoch()) return;
         await deleteEntry(target.path, target.kind, { skipConfirm });
       }
-    }
-
-    function createMenuItems(dirPath) {
-      return [
-        { label: jt('ide.tree.newFile', 'New File'), action: () => beginCreate(dirPath, 'create-file') },
-        { label: jt('ide.tree.newFolder', 'New Folder'), action: () => beginCreate(dirPath, 'create-directory') },
-        { separator: true },
-      ];
     }
 
     function cancelEdit() {
@@ -530,195 +398,23 @@
       render();
     }
 
-    function showMenu(event, items) {
-      if (typeof contextMenu?.show !== 'function') {
-        return;
-      }
-      contextMenu.show({
-        rootEl: getMountEl() || null,
-        anchorX: event.clientX,
-        anchorY: event.clientY,
-        items,
-        onActionError: (error) => {
-      showError(toMessage(error, jt('ide.treeMutations.operationFailed', 'The file operation failed.')), {
-            title: jt('ide.explorer.workspace', 'Workspace'),
-            dedupeKey: 'ide:tree:op',
-          });
-        },
-      });
-    }
 
-    function handleClick(event) {
-      if (event.target?.closest?.('.ide-tree-row--edit')) {
-        return;
-      }
-      if (event.target?.closest?.('[data-ide-tree-choose-root]')) {
-        onChooseWorkspaceRoot?.();
-        return;
-      }
-      const headerAction = event.target?.closest?.('[data-ide-tree-action]');
-      if (headerAction) {
-        const action = headerAction.dataset.ideTreeAction;
-        if (action === 'new-file') {
-          beginCreate(resolveTargetDir(), 'create-file');
-        } else if (action === 'new-folder') {
-          beginCreate(resolveTargetDir(), 'create-directory');
-        } else if (action === 'collapse-all') {
-          collapseAllDirs();
-        } else if (action === 'refresh') {
-          refreshLoadedDirectories();
-        } else if (action === 'toggle-generated') {
-          toggleGeneratedDirectories();
-        } else if (action === 'cycle-sort') {
-          cycleSortMode();
-        } else if (action === 'toggle-filter') {
-          treeFilter?.toggle();
-        } else if (action === 'project-menu') {
-          onOpenProjectMenu(headerAction);
-        } else if (action === 'project-nudge') {
-          onOpenProjectNudge(headerAction.dataset.ideProjectId || '');
-        }
-        return;
-      }
-      const row = event.target?.closest?.('[data-ide-tree-path]');
-      if (!row) {
-        return;
-      }
-      focusedPath = row.dataset.ideTreePath;
-      focusAfterRender = true;
-      if (event.ctrlKey || event.metaKey) {
-        selection.toggle(row.dataset.ideTreePath);
-        render();
-        return;
-      }
-      if (event.shiftKey) {
-        selection.extendRange(renderedRows().map((rendered) => rendered.path), row.dataset.ideTreePath);
-        render();
-        return;
-      }
-      selection.replace([row.dataset.ideTreePath], row.dataset.ideTreePath);
-      if (row.dataset.ideTreeKind === 'directory') {
-        toggleDir(row.dataset.ideTreePath);
-        return;
-      }
-      render();
-      onOpenFile(row.dataset.ideTreePath, { preview: event.detail < 2 });
-    }
-
-    function handleContextMenu(event) {
-      // The tree binds BOTH the rail + secondary hosts (it may live on either
-      // side); only act when explorer is the active panel AND the event is in
-      // explorer's current host - never preventDefault over the other host.
-      if (!isActivePanel() || rootNeedsChoose) {
-        return;
-      }
-      const host = getMountEl();
-      if (!host || !host.contains(event.target)) {
-        return;
-      }
-      event.preventDefault();
-      const row = event.target?.closest?.('[data-ide-tree-path]');
-      if (row) {
-        const path = row.dataset.ideTreePath;
-        const kind = row.dataset.ideTreeKind;
-        const items = createMenuItems(kind === 'directory' ? path : parentDirOf(path));
-        const deleteItem = { label: jt('common.delete', 'Delete'), action: () => deleteEntry(path, kind) };
-        items.push(
-          { label: jt('common.rename', 'Rename'), action: () => beginRename(path, kind) },
-          deleteItem
-        );
-        const utilityItems = kind === 'directory'
-          ? buildDirectoryContextMenuItems(path)
-          : buildFileContextMenuItems(path);
-        deleteItem.danger = true;
-        const seedClipboardTarget = () => {
-          if (!selection.has(path)) {
-            selection.replace([path], path);
-            render();
-          }
-        };
-        items.push(
-          { separator: true },
-          {
-            label: jt('ide.tree.cut', 'Cut'), shortcutHint: 'Ctrl+X', action: () => {
-              seedClipboardTarget(); clipboard.cut();
-            },
-          },
-          {
-            label: jt('common.copy', 'Copy'), shortcutHint: 'Ctrl+C', action: () => {
-              seedClipboardTarget(); clipboard.copy();
-            },
-          },
-          {
-            label: jt('ide.tree.duplicate', 'Duplicate'), shortcutHint: 'Ctrl+D', action: () => {
-              seedClipboardTarget(); return clipboard.duplicate();
-            },
-          }
-        );
-        if (clipboard.hasContent()) {
-          items.push({
-            label: jt('ide.tree.paste', 'Paste'), shortcutHint: 'Ctrl+V',
-            action: () => clipboard.paste(kind === 'directory' ? path : parentDirOf(path)),
-          });
-        }
-        if (kind !== 'directory') {
-          utilityItems.unshift(...buildDirectoryContextMenuItems(parentDirOf(path), {
-            includePathUtilities: false, includeTerminal: false,
-          }));
-        }
-        if (utilityItems.length) items.push({ separator: true });
-        items.push(...utilityItems);
-        showMenu(event, items);
-        return;
-      }
-      if (rootError) {
-        return;
-      }
-      const items = createMenuItems('');
-      if (clipboard.hasContent()) {
-        items.push(
-          { label: jt('ide.tree.paste', 'Paste'), shortcutHint: 'Ctrl+V', action: () => clipboard.paste('') },
-          { separator: true }
-        );
-      }
-      items.push(
-        { label: jt('common.refresh', 'Refresh'), action: () => refreshLoadedDirectories() },
-        { label: jt('ide.tree.collapseAll', 'Collapse All'), action: () => collapseAllDirs() },
-        ...buildRootContextMenuItems()
-      );
-      showMenu(event, items);
-    }
-
-    function handleFocusOut(event) {
-      if (!pendingEdit || committingEdit) {
-        return;
-      }
-      const target = event.target;
-      // Re-renders disconnect the input first; only a live blur cancels.
-      if (!target?.closest?.('[data-ide-tree-edit-control]') || !target.isConnected) {
-        return;
-      }
-      const value = String(target.value == null ? '' : target.value);
-      if ((pendingEdit.mode === 'rename' && value === pendingEdit.originalName)
-        || (pendingEdit.mode !== 'rename' && value.trim() === '')) {
-        cancelEdit();
-        return;
-      }
-      const result = editSession.onInput(target);
-      if (!result.ok) {
-        return;
-      }
-      const edit = pendingEdit;
-      committingEdit = edit;
-      editSession.queueBlurCommit(() => commitEdit(value, { edit }));
-    }
-
-    function handleInput(event) {
-      const control = event.target?.closest?.('[data-ide-tree-edit-control]');
-      if (control) {
-        editSession.onInput(control);
-      }
-    }
+    const { handleContextMenu } = treeContextMenuUtils.createIdeTreeContextMenu({
+      contextMenu, getMountEl, isActivePanel, getRootNeedsChoose, getRootError, selection, clipboard, render,
+      showError, toMessage, deleteEntry, beginRename, beginCreate, parentDirOf, buildFileContextMenuItems,
+      buildDirectoryContextMenuItems, buildRootContextMenuItems, refreshLoadedDirectories, collapseAllDirs,
+    });
+    const { handleClick, handleFocusOut, handleInput } = treeEventsUtils.createIdeTreeEvents({
+      selection, treeFilter, editSession, render, onOpenFile, onChooseWorkspaceRoot, onOpenProjectMenu,
+      onOpenProjectNudge, beginCreate, resolveTargetDir, collapseAllDirs, refreshLoadedDirectories,
+      toggleGeneratedDirectories, cycleSortMode, toggleDir, renderedRows,
+      setFocusedPath: (value) => { focusedPath = value; },
+      setFocusAfterRender: (value) => { focusAfterRender = value; },
+      getPendingEdit: () => pendingEdit,
+      getCommittingEdit: () => committingEdit,
+      setCommittingEdit: (value) => { committingEdit = value; },
+      cancelEdit, commitEdit,
+    });
 
     // Bind the panel's own persistent view host once (row 40 W3: the workbench
     // re-parents the host when the view moves, so delegation stays live with no
@@ -767,7 +463,7 @@
     }
 
     function renderExplorer() {
-      if (!childrenByDir.has('') && !loadingDirs.has('') && !rootError) {
+      if (!childrenByDir.has('') && !loadingDirs.has('') && !getRootError()) {
         loadDirectory('');
       }
       render();
@@ -780,7 +476,7 @@
     // survives those re-renders.
     async function revealPath(path, { expandSelf = false, focus = true } = {}) {
       if (isOutsideKey(path)) return;
-      const epoch = rootEpoch;
+      const epoch = getRootEpoch();
       const segments = String(path || '').split('/').filter(Boolean);
       if (!segments.length) {
         return;
@@ -803,7 +499,7 @@
         // (and overwrites focusedPath) when the target row isn't rendered.
         await Promise.all(pendingLoads);
       }
-      if (epoch !== rootEpoch) return;
+      if (epoch !== getRootEpoch()) return;
       focusedPath = segments.join('/');
       focusAfterRender = focus;
       const panel = getMountEl() || null;
@@ -823,7 +519,7 @@
     function refreshRoot() {
       selection.clear();
       clipboard.clear();
-      rootEpoch += 1;
+      bumpRootEpoch();
       treeBadges?.reset();
       treeFilter?.reset();
       childrenByDir.clear();
@@ -831,8 +527,7 @@
       refreshQueuedDirs.clear();
       truncatedDirs.clear();
       errorByDir.clear();
-      rootError = '';
-      rootNeedsChoose = false;
+      clearRootState();
       editSession.clear();
       pendingEdit = null;
       committingEdit = null;
@@ -842,52 +537,6 @@
       renderExplorer();
     }
 
-    // Watcher batch reconciliation: refresh every cached directory that
-    // gained/lost/changed an entry, and prune state under externally deleted
-    // directories. A truncated batch means "too much changed" - drop every
-    // cached listing and let expanded dirs lazily re-list on render.
-    async function handleExternalChanges(changes, { truncated = false } = {}) {
-      treeBadges?.noteExternalChanges(changes);
-      if (truncated) {
-        childrenByDir.clear();
-        truncatedDirs.clear();
-        errorByDir.clear();
-        selection.clear();
-        renderExplorer();
-        return;
-      }
-      const dirsToRefresh = new Set();
-      for (const change of Array.isArray(changes) ? changes : []) {
-        const relPath = String(change?.relPath || '');
-        if (!relPath) {
-          continue;
-        }
-        if (change.kind === 'deleted' && childrenByDir.has(relPath)) {
-          pruneStaleDirState(relPath);
-        }
-        const parent = parentDirOf(relPath);
-        // loadingDirs: a first listing still in flight has no cache entry yet,
-        // so a batch mid-load must still see the dir as refresh-worthy
-        // (refreshDirectory queues it - see UIUX-012).
-        if (childrenByDir.has(parent) || loadingDirs.has(parent) || parent === '') {
-          dirsToRefresh.add(parent);
-        }
-      }
-      const epoch = rootEpoch;
-      await Promise.all([...dirsToRefresh].map((dir) => refreshDirectory(dir, { deferRender: true })));
-      if (epoch !== rootEpoch) return;
-      for (const dir of dirsToRefresh) {
-        const entries = childrenByDir.get(dir);
-        if (!entries) continue;
-        const presentPaths = new Set(entries.map((entry) => entry.relPath));
-        for (const selectedPath of selection.getPaths()) {
-          if (parentDirOf(selectedPath) === dir && !presentPaths.has(selectedPath)) {
-            selection.dropPath(selectedPath);
-          }
-        }
-      }
-      render();
-    }
 
     return {
       applyGitDecorations: render,
@@ -898,7 +547,7 @@
       deleteEntry,
       dispose,
       expandDirForDrag,
-      getRootEpoch: () => rootEpoch,
+      getRootEpoch,
       handleExternalChanges,
       refreshDirectory,
       refreshRoot,

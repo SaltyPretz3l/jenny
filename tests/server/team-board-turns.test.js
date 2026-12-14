@@ -20,12 +20,11 @@ const { buildBoardContextBlock } = require('../../services/boards/board-turn-con
 const { resolveBoardStamp } = require('../../services/boards/board-turn-stamp');
 const { batch, must, note } = require('./helpers/team-board-kit');
 const { UNKNOWN_BOARD, block, setupBoards, until } = require('./helpers/team-board-live-kit');
+require('./helpers/no-disk-flush').stubForFile();
 
-// One `chat.send` as a member's client sends it: the lease, the revision, then the turn.
+// One `chat.send` as a member's client sends it (no lease on team hosts since row 223 C4).
 async function chat(s, who, sessionId, params) {
-  const lease = (await s.h.ok(s.h.send(who, 'control.acquire', { takeover: true }, { session_id: sessionId }), 'lease')).lease;
-  return s.h.send(who, 'chat.send', params, { session_id: sessionId, control_generation: lease.generation,
-    expected_revision: s.h.core.router.snapshot(sessionId).session.revision });
+  return s.h.send(who, 'chat.send', params, { session_id: sessionId });
 }
 
 // A completed turn `who` sent from beside X's board, whose reply holds a `board` block: stored as the backend

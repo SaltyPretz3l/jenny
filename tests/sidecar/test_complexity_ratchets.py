@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import subprocess
 from pathlib import Path
 from types import ModuleType
 
@@ -145,6 +146,57 @@ def test_script_count_ignores_https_sources(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(module, "ROOT", repo)
 
     assert module.measure_metrics()["index_html_scripts"] == 1
+
+
+def test_slow_lane_and_stylesheet_text_reads_are_counted(tmp_path, monkeypatch) -> None:
+    module = _load_script_module()
+    repo = _make_repo(tmp_path)
+    monkeypatch.setattr(module, "ROOT", repo)
+    assert module.measure_metrics()["slow_lane_files"] == 0
+
+    (repo / "tests" / ".slow-lane.json").write_text(
+        json.dumps({"version": 1, "files": ["tests/a.test.js", "tests/b.test.js"]}), encoding="utf-8"
+    )
+    tests = repo / "tests"
+    (tests / "named.test.js").write_text(
+        "const css = fs.readFileSync(path.join(__dirname, '..', 'styles', 'chat.css'), 'utf8');\n", encoding="utf-8"
+    )
+    (tests / "wrapped.test.js").write_text(
+        "const css = fs.readFileSync(\n  path.join(root, 'styles', 'chat.css'),\n  'utf8',\n);\n", encoding="utf-8"
+    )
+    (tests / "parsed.test.js").write_text(
+        "const { loadCascade } = require('./helpers/css-cascade');\n"
+        "const css = loadCascade({ sheets: ['styles/chat.css'] });\nfs.readFileSync(file, 'utf8');\n",
+        encoding="utf-8",
+    )
+    (tests / "indirect.test.js").write_text(
+        "const read = (name) => fs.readFileSync(path.join(dir, name), 'utf8');\nread('chat.css');\n", encoding="utf-8"
+    )
+    (tests / "helper.js").write_text("fs.readFileSync('styles/chat.css', 'utf8');\n", encoding="utf-8")
+
+    metrics = module.measure_metrics()
+
+    assert metrics["slow_lane_files"] == 2
+    assert metrics["test_files_reading_stylesheet_text"] == 3
+
+
+def test_stylesheet_text_ratchet_excludes_gitignored_tests(tmp_path, monkeypatch) -> None:
+    module = _load_script_module()
+    repo = _make_repo(tmp_path)
+    subprocess.run(["git", "init"], cwd=repo, check=True, capture_output=True)
+    (repo / ".gitignore").write_text("tests/local-ignored-*.test.js\n", encoding="utf-8")
+    tests = repo / "tests"
+    (tests / "tracked.test.js").write_text(
+        "const css = fs.readFileSync(path.join(root, 'styles', 'chat.css'), 'utf8');\n",
+        encoding="utf-8",
+    )
+    (tests / "local-ignored-one.test.js").write_text(
+        "const css = fs.readFileSync(path.join(root, 'styles', 'chat.css'), 'utf8');\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(module, "ROOT", repo)
+
+    assert module.measure_metrics()["test_files_reading_stylesheet_text"] == 1
 
 
 def test_real_repo_matches_committed_baselines(capsys) -> None:

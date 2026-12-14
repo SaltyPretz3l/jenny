@@ -136,6 +136,46 @@
     };
   }
 
+  // The server check's model names: at most 50 { id, sizeBytes }, anything malformed dropped.
+  function normalizeEndpointModels(value) {
+    var out = [];
+    if (!Array.isArray(value)) return out;
+    for (var i = 0; i < value.length && out.length < 50; i += 1) {
+      var entry = value[i];
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+      var id = typeof entry.id === 'string' ? entry.id.trim().slice(0, 200) : '';
+      if (!id) continue;
+      var size = entry.sizeBytes;
+      out.push({ id: id, sizeBytes: typeof size === 'number' && isFinite(size) && size >= 0 ? size : null });
+    }
+    return out;
+  }
+
+  // Jenny's built-in engine offer (row 191): one picked model, or why there is none.
+  function normalizeBuiltinOffer(payload) {
+    var source = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload : {};
+    var raw = source.pick && typeof source.pick === 'object' && !Array.isArray(source.pick) ? source.pick : null;
+    var pick = null;
+    if (raw && typeof raw.id === 'string' && raw.id && typeof raw.hfAddress === 'string' && raw.hfAddress) {
+      pick = {
+        id: raw.id,
+        label: String(raw.label || ''),
+        hfAddress: raw.hfAddress,
+        versionId: String(raw.versionId || ''),
+        downloadBytes: nonNegNumber(raw.downloadBytes),
+        fit: raw.fit === 'fits' || raw.fit === 'small_card' ? raw.fit : 'unknown_card',
+      };
+      if (pick.fit !== 'unknown_card') pick.vramBytes = nonNegNumber(raw.vramBytes);
+    }
+    return {
+      ok: source.ok === true,
+      code: String(source.code || ''),
+      available: source.ok === true && source.available === true,
+      pick: source.ok === true && source.available === true ? pick : null,
+      reason: String(source.reason || ''),
+    };
+  }
+
   function normalizeValidationResult(result) {
     var source = result && typeof result === 'object' && !Array.isArray(result) ? result : {};
     return {
@@ -147,6 +187,7 @@
       message: String(source.message || ''),
       errorCode: String(source.error_code || source.errorCode || ''),
       retryable: source.retryable === true,
+      models: normalizeEndpointModels(source.models),
     };
   }
 
@@ -431,6 +472,20 @@
       }
     }
 
+    async function getBuiltinOffer() {
+      var b = bridge();
+      var fallback = { ok: false, code: 'bridge_unavailable', available: false, pick: null, reason: '' };
+      if (!b || typeof b.getBuiltinOffer !== 'function') {
+        return fallback;
+      }
+      try {
+        return normalizeBuiltinOffer(await b.getBuiltinOffer());
+      } catch (error) {
+        appendClientLog('WARN', 'setup.get_builtin_offer_failed', { message: toErrorMessage(error) });
+        return { ok: false, code: 'request_failed', available: false, pick: null, reason: '' };
+      }
+    }
+
     async function getOllamaInstallPlan() {
       var b = bridge();
       var fallback = {
@@ -512,6 +567,7 @@
       cancelOllamaPull,
       subscribePullProgress,
       detectOllama,
+      getBuiltinOffer,
       getOllamaInstallPlan,
       installOllama,
       cancelOllamaInstall,
@@ -527,5 +583,6 @@
     normalizeInstallPayload: normalizeInstallPayload,
     normalizeDetectPayload: normalizeDetectPayload,
     normalizeInstallPlan: normalizeInstallPlan,
+    normalizeBuiltinOffer: normalizeBuiltinOffer,
   };
 });

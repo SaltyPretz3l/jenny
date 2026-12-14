@@ -14,7 +14,8 @@ const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
 
 const { WorkspaceGitService } = require('../services/workspace-git-service');
-const { cleanupTrackedResources, createTrackedTempDir } = require('./helpers/resource-cleanup');
+const { cleanupTrackedResources } = require('./helpers/resource-cleanup');
+const { buildCommittedRepo, createGitTemplates } = require('./helpers/git-template-repo');
 const { posixOnly } = require('./helpers/platform-skips');
 
 const execFileAsync = promisify(execFile);
@@ -24,18 +25,12 @@ async function git(cwd, args) {
   return stdout;
 }
 
+// Each starting repository is built once per file and copied per case (see helpers/git-template-repo.js).
+const templates = createGitTemplates();
+test.after(() => templates.dispose());
+
 async function createRepo() {
-  const root = createTrackedTempDir('jenny-git-literal-');
-  await git(root, ['init']);
-  await git(root, ['symbolic-ref', 'HEAD', 'refs/heads/main']);
-  await git(root, ['config', 'user.email', 'jenny@example.invalid']);
-  await git(root, ['config', 'user.name', 'Jenny Tests']);
-  await git(root, ['config', 'commit.gpgsign', 'false']);
-  await git(root, ['config', 'core.autocrlf', 'false']);
-  await fs.writeFile(path.join(root, 'README.md'), 'readme\n', 'utf8');
-  await git(root, ['add', 'README.md']);
-  await git(root, ['commit', '-m', 'initial']);
-  return root;
+  return templates.copy('standard', (dir) => buildCommittedRepo(dir, { 'README.md': 'readme\n' }), 'jenny-git-literal-');
 }
 
 function createService(root) {

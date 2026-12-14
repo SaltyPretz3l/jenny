@@ -110,7 +110,7 @@
   }
 
   function isPrimarySession(sessions, sessionId) {
-    var utils = globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null);
+    var utils = globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null);
     return Boolean(utils && typeof utils.isPrimarySessionId === 'function' && utils.isPrimarySessionId(sessions, sessionId));
   }
 

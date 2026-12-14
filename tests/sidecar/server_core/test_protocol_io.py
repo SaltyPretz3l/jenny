@@ -256,7 +256,6 @@ def test_main_exits_when_shutdown_acknowledgement_hits_backpressure(monkeypatch,
     )
     monkeypatch.setattr(server, "process_message", dispatch)
     monkeypatch.setattr(server, "_write_outcome_direct", lambda _outcome: None)
-    monkeypatch.setattr(server, "_batch4_transport_enabled", lambda: True)
     monkeypatch.setattr(server, "StdioTransportMultiplexer", lambda **_kwargs: FakeMultiplexer())
     monkeypatch.setattr(server, "_send_outcome", reject_shutdown_acknowledgement)
     monkeypatch.setattr(server, "shutdown_server_runtime", record_shutdown)

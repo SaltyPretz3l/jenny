@@ -92,11 +92,13 @@
       script.src = 'renderer/shell/renderer-surface-gallery-utils.js';
       script.dataset.jennySurfaceGallery = 'true';
       script.addEventListener('load', function installSurfaceGallery() {
-        windowRef.rendererSurfaceGalleryUtils?.installSurfaceEffectGallery?.({
+        // The gallery reads the effect globals, which load on first use (feature manifest `surfaceEffects`).
+        const effects = windowRef.rendererFeatureScriptManifest?.sharedLoader?.(windowRef).ensureGroup('surfaceEffects');
+        Promise.resolve(effects).catch(() => false).then(() => windowRef.rendererSurfaceGalleryUtils?.installSurfaceEffectGallery?.({
           windowRef, documentRef, registerCleanup,
           reducedMotionQuery: windowRef.matchMedia?.('(prefers-reduced-motion: reduce)'),
           getEffectRegistry: () => windowRef.appearanceUtils?.getSurfaceEffectPresets?.() || [],
-        });
+        }));
       });
       (documentRef.body || documentRef.documentElement).appendChild(script);
     }

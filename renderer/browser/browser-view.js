@@ -9,11 +9,11 @@
       require('../inventory/checkbox'),
       require('../inventory/segmented-control'),
       require('../chat/chat-message-utils'),
-      require('../chat/renderer-turn-tree-projector'),
-      require('../chat/renderer-turn-row-projector'),
+      require('../../shared/renderer-turn-tree-projector'),
+      require('../chat/renderer-stream-rehydrate'),
       require('marked'),
       require('dompurify'),
-      require('../shared/markdown-sanitize-policy'),
+      require('../../shared/safe-markdown'),
       require('./browser-bridge'),
     );
     return;
@@ -26,10 +26,10 @@
     root.inventorySegmentedControl,
     root.chatMessageUtils,
     root.rendererTurnTreeProjector,
-    root.rendererTurnRowProjector,
+    root.rendererStreamRehydrate,
     root.marked,
     root.DOMPurify,
-    root.markdownSanitizePolicy,
+    root.sharedSafeMarkdown || root.markdownSanitizePolicy,
     root.jennyBrowserBridge,
   );
 })(typeof globalThis !== 'undefined' ? globalThis : this, function (
@@ -40,7 +40,7 @@
   segmentedControl,
   messageUtils,
   turnTreeProjector,
-  turnRowProjector,
+  streamRehydrate,
   markedModule,
   domPurifyModule,
   sanitizePolicy,
@@ -95,25 +95,21 @@
     return typeof selectField === 'function' ? selectField(options) : '';
   }
 
+  const safeMarkdownRenderer = typeof sanitizePolicy?.createSafeMarkdownRenderer === 'function'
+    ? sanitizePolicy.createSafeMarkdownRenderer({
+      marked: markedModule,
+      domPurify: domPurifyModule,
+      policy: sanitizePolicy,
+      rawHtmlMode: 'answer',
+    })
+    : null;
+
   function markdown(value, options = {}) {
     const source = text(value);
     if (!source) return '';
     try {
-      const marked = markedModule?.marked || markedModule;
-      if (typeof marked?.parse === 'function') {
-        const purifier = typeof domPurifyModule?.sanitize === 'function'
-          ? domPurifyModule
-          : (typeof domPurifyModule === 'function' && typeof window !== 'undefined' ? domPurifyModule(window) : null);
-        if (purifier?.sanitize) {
-          const config = sanitizePolicy?.config || { ALLOWED_TAGS: [], ALLOWED_ATTR: [] };
-          const html = marked.parse(source, { gfm: true, breaks: options.breaks === true });
-          if (sanitizePolicy?.hardenAttributes && purifier.addHook && !purifier.__jennyBrowserPolicyHook) {
-            purifier.addHook('afterSanitizeAttributes', sanitizePolicy.hardenAttributes);
-            purifier.__jennyBrowserPolicyHook = true;
-          }
-          return purifier.sanitize(html, config);
-        }
-      }
+      const rendered = safeMarkdownRenderer?.render(source, { breaks: options.breaks === true });
+      if (typeof rendered === 'string') return rendered;
     } catch (_error) {
       // The sanitizer's escaped fallback is the safe last resort for a partial
       // browser bundle or an unavailable optional Markdown dependency.
@@ -251,8 +247,10 @@
     if (!tree || !Array.isArray(tree.turns)) return [];
     const rows = [];
     for (const turn of tree.turns) {
-      const projected = turnRowProjector?.projectTurn?.(turn, { deterministicRowId: true });
-      const turnRows = projected?.rows || turnRowProjector?.projectTurnRows?.(turn.events, { deterministicRowId: true }) || [];
+      const projected = streamRehydrate?.projectTurn?.(turn, { deterministicRowId: true });
+      const turnRows = projected?.rows
+        || streamRehydrate?.projectPersistedEventsWithReducer?.(turn.events, { turnId: turn.turn_id, deterministicRowId: true, sealPendingApprovals: false })?.rows
+        || [];
       rows.push(...turnRows);
     }
     return rows;

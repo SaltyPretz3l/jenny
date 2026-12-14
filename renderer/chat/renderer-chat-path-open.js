@@ -100,10 +100,8 @@
       return String((error && (error.error_code || error.code || error.name)) || 'error').slice(0, 64);
     }
 
-    // absolute_path_links: default ON; only an explicit false turns it off.
     function absoluteLinksOn() {
-      var flags = state && state.features && state.features.featureFlags;
-      return Boolean(pathResolve) && !(flags && flags.absolute_path_links === false);
+      return Boolean(pathResolve);
     }
 
     function workspaceRootPath() {

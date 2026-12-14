@@ -12,7 +12,15 @@ from typing import Any, Iterator
 import pytest
 
 from sidecar.ai.error_codes import CMP_TOOL_PYTHON_NOT_AVAILABLE
-from sidecar.ai.tools.builtins.python_runtime import bundled_runtime, interpreter, sandbox, tool
+from sidecar.ai.tools.builtins.python_runtime import (
+    base_interpreter,
+    bundled_runtime,
+    interpreter,
+    runtime_venv_create,
+    runtime_wheelhouse,
+    sandbox,
+    tool,
+)
 from sidecar.ai.tools.builtins.python_runtime.errors import PythonRuntimeError
 from sidecar.ai.tools.contracts import ToolExecutionFailure
 from sidecar.ai.tools.workspace import WorkspaceGuard
@@ -176,11 +184,11 @@ def test_create_runtime_venv_copies_pbs_tree(
             pytest.fail("PBS bootstrap must not invoke -m venv")
         return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
 
-    monkeypatch.setattr(interpreter, "discover_base_interpreter", lambda _config: python)
-    monkeypatch.setattr(interpreter, "_install_runtime_packages", lambda *_args: "wheelhouse")
+    monkeypatch.setattr(base_interpreter, "discover_base_interpreter", lambda _config: python)
+    monkeypatch.setattr(runtime_wheelhouse, "_install_runtime_packages", lambda *_args: "wheelhouse")
     monkeypatch.setattr(interpreter.bootstrap_subprocess, "run", record_run)
 
-    result = interpreter._create_runtime_venv(
+    result = runtime_venv_create._create_runtime_venv(
         {},
         staging,
         telemetry=telemetry,  # type: ignore[arg-type]

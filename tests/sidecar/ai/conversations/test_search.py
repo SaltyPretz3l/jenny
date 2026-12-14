@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import random
 from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 
+import sidecar.ai.conversations.search as search_module
+import sidecar.ai.semantic.vectors as vectors_module
 from sidecar.ai.conversations.search import embed_step, search_conversations
 from sidecar.ai.conversations.store import ConversationStore
 from tests.sidecar.ai.conversations.helpers import FakeClock, SynonymProvider, handle, session
@@ -189,3 +192,135 @@ def test_embed_step_reports_an_embedder_failure(db: ConversationStore) -> None:
 
     assert result == {"ok": True, "embedded": 0, "remaining": 1,
                       "reason": "embedder_unavailable"}
+
+
+SEEDED_DIM = 24
+
+
+class _FixedProvider(SynonymProvider):
+    """Answers every query with one seeded vector."""
+
+    def __init__(self, vector: list[float]) -> None:
+        super().__init__()
+        self.vector = vector
+
+    def embed_many(self, texts, *, timeout_seconds: float) -> list[list[float]]:
+        return [list(self.vector) for _ in texts]
+
+
+def _seeded(db: ConversationStore) -> list[float]:
+    """30 sessions x 10 messages over two projects, seeded vectors (two tied); the query."""
+    rng = random.Random(236)
+
+    def gaussian() -> list[float]:
+        return [rng.gauss(0.0, 1.0) for _ in range(SEEDED_DIM)]
+
+    for index in range(30):
+        texts = [f"seeded note {index} {ordinal}" for ordinal in range(10)]
+        db.replace_session(session(f"s{index:02d}", texts, project_id=f"p{index % 2 + 1}"))
+    pending = db.messages_missing_vectors("model-a", 1_000)
+    vectors: list[tuple[int, list[float]]] = []
+    for position, message in enumerate(pending):
+        vectors.append((message.rowid, vectors[-1][1] if position == 121 else gaussian()))
+    db.store_vectors("model-a", vectors)
+    anchor = vectors[120][1]
+    return [value + 0.7 * noise for value, noise in zip(anchor, gaussian(), strict=True)]
+
+
+def _seeded_hits(db: ConversationStore, query: list[float], **scope: object) -> list[tuple]:
+    result = _search(db, "zzzz", limit=20, embedder=handle(_FixedProvider(query)), **scope)
+    assert result["mode"] == "hybrid"
+    return [(hit["session_id"], hit["message_id"], hit["score"]) for hit in result["hits"]]
+
+
+# Captured from the pre-change implementation (float32 matmul / fsum loop) on this fixture.
+EXPECTED_P1_EXCLUDED: list[tuple[str, str, float]] = [('s08', 's08-m0', 0.016393), ('s06', 's06-m2', 0.016129), ('s16', 's16-m5', 0.015873),
+ ('s04', 's04-m4', 0.015625), ('s08', 's08-m2', 0.015385), ('s26', 's26-m0', 0.015152),
+ ('s14', 's14-m0', 0.014925), ('s00', 's00-m9', 0.014706), ('s06', 's06-m4', 0.014493),
+ ('s10', 's10-m7', 0.014286), ('s28', 's28-m2', 0.014085), ('s22', 's22-m1', 0.013889),
+ ('s26', 's26-m7', 0.013699), ('s04', 's04-m0', 0.013514)]
+EXPECTED_ALL_PROJECTS: list[tuple[str, str, float]] = [('s12', 's12-m1', 0.016393), ('s12', 's12-m0', 0.016129), ('s08', 's08-m0', 0.015873),
+ ('s06', 's06-m2', 0.015625), ('s11', 's11-m8', 0.015385), ('s16', 's16-m5', 0.015152),
+ ('s19', 's19-m3', 0.014925), ('s07', 's07-m2', 0.014706), ('s04', 's04-m4', 0.014493),
+ ('s01', 's01-m5', 0.014286), ('s08', 's08-m2', 0.014085), ('s26', 's26-m0', 0.013889),
+ ('s17', 's17-m3', 0.013699), ('s14', 's14-m0', 0.013514), ('s00', 's00-m9', 0.013333),
+ ('s06', 's06-m4', 0.013158), ('s13', 's13-m9', 0.012987), ('s10', 's10-m7', 0.012821),
+ ('s15', 's15-m2', 0.012658), ('s21', 's21-m1', 0.0125)]
+
+
+@pytest.mark.parametrize("numpy_available", [True, False])
+def test_vector_ranking_matches_the_pre_change_order(
+    db: ConversationStore, monkeypatch: pytest.MonkeyPatch, numpy_available: bool
+) -> None:
+    query = _seeded(db)
+    if not numpy_available:
+        monkeypatch.setattr(vectors_module, "load_numpy", lambda: None)
+
+    assert _seeded_hits(db, query, project_id="p1", exclude_session_ids=["s12"]) == (
+        EXPECTED_P1_EXCLUDED)
+    assert _seeded_hits(db, query, project_id=None) == EXPECTED_ALL_PROJECTS
+
+
+def _count_vector_reads(db: ConversationStore, monkeypatch: pytest.MonkeyPatch) -> list[tuple]:
+    reads: list[tuple] = []
+    real = db.vector_rows
+
+    def spy(*args, **kwargs):
+        reads.append(args)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(db, "vector_rows", spy)
+    return reads
+
+
+def _uncached(db: ConversationStore, query: list[float], **scope: object) -> list[tuple]:
+    vectors_module.configure_vector_matrix_cache({"vector_matrix_cache": False})
+    try:
+        return _seeded_hits(db, query, **scope)
+    finally:
+        vectors_module.configure_vector_matrix_cache({})
+
+
+def test_switching_the_excluded_chat_reuses_the_cached_matrix(
+    db: ConversationStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    query = _seeded(db)
+    expected = {name: _uncached(db, query, project_id=None, exclude_session_ids=[name])
+                for name in ("s12", "s08")}
+    reads = _count_vector_reads(db, monkeypatch)
+
+    for name in ("s12", "s08", "s12"):
+        assert _seeded_hits(db, query, project_id=None, exclude_session_ids=[name]) == (
+            expected[name])
+    assert len(reads) == 1, "the exclude is a mask, never part of the cache key"
+    db.purge(["s01"])  # a write moves the revision
+    _seeded_hits(db, query, project_id=None)
+    assert len(reads) == 2
+
+
+def test_excluded_chats_past_the_cached_margin_read_sqlite(
+    db: ConversationStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    query = _seeded(db)
+    monkeypatch.setattr(search_module, "MAX_SIMILARITY_SCAN_ROWS", 50)
+    monkeypatch.setattr(search_module, "MAX_MESSAGES_PER_SESSION", 5)
+    scope = {"project_id": None, "exclude_session_ids": ["s29", "s28"]}
+    expected = _uncached(db, query, **scope)
+    reads = _count_vector_reads(db, monkeypatch)
+
+    assert _seeded_hits(db, query, **scope) == expected
+    assert [read[3] for read in reads] == [(), ["s29", "s28"]], "cached window, then SQLite"
+
+
+def test_one_excluded_chat_inside_the_margin_keeps_the_sql_window(
+    db: ConversationStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    query = _seeded(db)
+    monkeypatch.setattr(search_module, "MAX_SIMILARITY_SCAN_ROWS", 50)
+    monkeypatch.setattr(search_module, "MAX_MESSAGES_PER_SESSION", 10)
+    scope = {"project_id": None, "exclude_session_ids": ["s29"]}
+    expected = _uncached(db, query, **scope)
+    reads = _count_vector_reads(db, monkeypatch)
+
+    assert _seeded_hits(db, query, **scope) == expected
+    assert [read[3] for read in reads] == [()], "scored from the truncated cached window"

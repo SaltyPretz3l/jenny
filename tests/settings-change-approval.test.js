@@ -6,7 +6,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { SETTINGS_CHANGE_SCOPE, TOOL_NAME, settingsChangeApprovalFields } = require('../services/backend/settings-change-approval');
+const { SETTINGS_CHANGE_SCOPE, SETTINGS_CHANGE_TOOL: TOOL_NAME, settingsChangeApprovalFields } = require('../services/backend/chat-stream-tool-approval-adapters');
 
 const ROW = {
   key: 'time_format_24h', label: '24-hour time', label_key: 'primarySettings.key.time_format_24h', kind: 'boolean',

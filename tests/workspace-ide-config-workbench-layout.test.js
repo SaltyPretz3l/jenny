@@ -12,7 +12,7 @@ const {
   normalizeWorkspaceIdeStore,
   workspaceIdePreferencePatch,
 } = require('../services/workspace-ide-config-schema');
-const model = require('../renderer/shared/workbench-layout-model');
+const model = require('../shared/workbench-layout-model');
 const ops = require('../renderer/shared/workbench-layout-ops');
 
 test('an absent workbenchLayout normalizes to null', () => {

@@ -15,6 +15,7 @@ const test = require('node:test');
 
 const { ALICE, ALICE_DEVICE, BOB, createChatFixture, assertFailure } = require('./helpers/team-chat-fixture');
 const { LIMITS } = require('../../services/host/team-chat-schema');
+require('./helpers/no-disk-flush').stubForFile();
 
 const FORBIDDEN = 'CMP-HOST-0003';
 const APOLLO = 'chan_project_apollo';

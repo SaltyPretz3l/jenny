@@ -17,6 +17,7 @@ const {
   CALL_OUTCOMES, MAX_HOST_RUN_PATHS, MAX_PATHS: MAX_REVIEW_PATHS, MAX_REFUSED_PATHS, REFUSED_REASONS, normalizeRestorePoint,
 } = require('../backend/scripted-change-review-metadata');
 const { MAX_DIFFS, MAX_DIFF_ID_SEGMENT_CHARS, WORKSPACE_ID_PATTERN } = require('../backend/tool-result-diff-metadata');
+const { isSensitiveBasenameBroad, isSensitiveDirectoryName } = require('../tools/sensitive-paths');
 
 // Caps shared with the sidecar producer (scripted_change_capture.py).
 const MAX_DIFF_METADATA_BYTES = 256 * 1024;
@@ -24,11 +25,6 @@ const CONTEXT_LINES = 3;
 const NO_NEWLINE_MARKER = '\\ No newline at end of file';
 const SOURCE_SUFFIXES = new Set(['.py', '.pyi', '.js', '.mjs', '.cjs', '.ts', '.tsx', '.jsx', '.json',
   '.toml', '.cfg', '.ini', '.yaml', '.yml', '.md', '.rst', '.txt']);
-// Mirrors SENSITIVE_BASENAME_GLOBS: matched case-insensitively against the basename.
-const SENSITIVE_BASENAME_GLOBS = ['.env*', '*.pem', '*.key', '*.p12', '*.pfx', 'id_rsa*', 'id_ed25519*',
-  '.npmrc', '.pypirc', '.netrc', '*credentials*', '*secret*', '*.kdbx'];
-const SENSITIVE_PATTERNS = SENSITIVE_BASENAME_GLOBS.map((glob) => new RegExp(
-  '^' + glob.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.') + '$', 's'));
 // Files a build tool, editor, CI runner or shell executes later on the host.
 const HOST_RUN_BASENAMES = new Set(['makefile', 'gnumakefile', 'pyproject.toml', 'setup.py', 'tox.ini', 'noxfile.py',
   'justfile', 'taskfile.yml', 'taskfile.yaml', '.pre-commit-config.yaml', '.envrc']);
@@ -42,9 +38,11 @@ function suffix(path) {
   return dot > 0 ? name.slice(dot).toLowerCase() : '';
 }
 
+// The shared list (services/tools/sensitive-paths.json), as is_sensitive_path reads it: the broad tier on
+// the basename, or any sensitive folder name. Both separators split, so `a\.ssh\x` is caught too.
 function isSensitivePath(path) {
-  const name = basename(String(path || '')).toLowerCase();
-  return SENSITIVE_PATTERNS.some((pattern) => pattern.test(name));
+  const segments = String(path || '').split(/[\\/]+/).filter(Boolean);
+  return isSensitiveBasenameBroad(segments.at(-1)) || segments.some((segment) => isSensitiveDirectoryName(segment));
 }
 
 // Source-like paths first, then by path (order_paths).

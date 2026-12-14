@@ -168,7 +168,7 @@ test('revoke, sign-out and forget-all end sessions at once and move the epoch', 
   assert.equal(store.authenticate(b.token, HTTPS), null);
   assert.equal(store.isEpochCurrent(b.device.device_id, epochB), false);
   assert.deepEqual(store.listDevices(), []);
-  assert.deepEqual(events, ['paired', 'paired', 'paired', 'revoked', 'revoked', 'forgot_all']);
+  assert.deepEqual(events, ['paired', 'paired', 'paired', 'signed_out', 'revoked', 'forgot_all']);
 });
 
 test('a session rolls forward while used and expires after 30 idle days', (t) => {
@@ -257,8 +257,86 @@ test('a failed store write still cuts the device off, and never signs a valid se
 
   secureStore.set = realSet;
   secureStore.delete = realDelete;
-  assert.equal(store.revokeDevice(paired.device.device_id), true);
+  // JB-011: the failed revoke still holds in memory, and the next write makes it stick.
   assert.equal(store.authenticate(paired.token, HTTPS), null);
+  assert.equal(store.revokeDevice(paired.device.device_id), false);
+  assert.equal(parseRecord(secureStore.get(RECORD_KEY)).devices.length, 0);
+});
+
+// A secure store whose next write or delete throws once.
+function failOnce(secureStore) {
+  const real = { set: secureStore.set.bind(secureStore), delete: secureStore.delete.bind(secureStore) };
+  const fail = () => {
+    secureStore.set = real.set;
+    secureStore.delete = real.delete;
+    throw new Error('file locked');
+  };
+  secureStore.set = fail;
+  secureStore.delete = fail;
+}
+
+test('JB-010: pairing an origin again moves the epoch and says the old session was replaced', (t) => {
+  const { store } = setup(t);
+  const events = [];
+  store.onChange((event) => events.push(event));
+  const first = store.addSession({ label: 'Phone', origin: HTTPS, transport: 'loopback_https' });
+  const id = first.device.device_id;
+  const lan = store.addSession({ label: 'Phone', origin: LAN, transport: 'lan_http', forDeviceId: id });
+  const again = store.addSession({ label: 'Phone', origin: HTTPS, transport: 'loopback_https', forDeviceId: id });
+  assert.equal(store.isEpochCurrent(id, lan.epoch), false, 'a request in flight on the old session is refused');
+  assert.equal(store.isEpochCurrent(id, again.epoch), true);
+  assert.equal(store.authenticate(first.token, HTTPS), null);
+  assert.ok(store.authenticate(lan.token, LAN), 'the other origin stays paired');
+  assert.deepEqual(events.map((event) => event.type), ['paired', 'paired', 'replaced', 'paired']);
+  assert.deepEqual(events[2], { type: 'replaced', device_id: id, origin: HTTPS });
+});
+
+test('JB-014: signing out one origin says which, and only the last one revokes the device', (t) => {
+  const { store } = setup(t);
+  const events = [];
+  store.onChange((event) => events.push(event));
+  const a = store.addSession({ label: 'Phone', origin: HTTPS, transport: 'loopback_https' });
+  const id = a.device.device_id;
+  store.addSession({ label: 'Phone', origin: LAN, transport: 'lan_http', forDeviceId: id });
+  events.length = 0;
+  assert.equal(store.signOut(id, LAN), true);
+  assert.deepEqual(events, [{ type: 'signed_out', device_id: id, origin: LAN }]);
+  assert.equal(store.signOut(id, HTTPS), true);
+  assert.deepEqual(events.slice(1), [{ type: 'revoked', device_id: id }]);
+  assert.equal(store.count(), 0);
+});
+
+test('JB-011: a revoke whose write failed is not undone by the next request, and the next write persists it', (t) => {
+  const { store, secureStore } = setup(t);
+  const gone = store.addSession({ label: 'Gone', origin: HTTPS, transport: 'loopback_https' });
+  const kept = store.addSession({ label: 'Kept', origin: HTTPS, transport: 'loopback_https' });
+  failOnce(secureStore);
+  assert.equal(refusal(() => store.revokeDevice(gone.device.device_id)), 'not_reachable/secure_store');
+  // The phone's next request reconnects with the same cookie: refused, and no epoch of it is current.
+  assert.equal(store.authenticate(gone.token, HTTPS), null);
+  assert.equal(store.hasDevice(gone.device.device_id), false);
+  assert.deepEqual(store.listDevices().map((device) => device.label), ['Kept']);
+  assert.deepEqual(parseRecord(secureStore.get(RECORD_KEY)).devices.map((device) => device.label), ['Kept']);
+  // A new store over the same file (a restart) no longer sees it either.
+  const reread = createRemoteDeviceStore({ getSecureStore: () => secureStore });
+  assert.equal(reread.authenticate(gone.token, HTTPS), null);
+  assert.ok(reread.authenticate(kept.token, HTTPS));
+});
+
+test('JB-011: a Forget All whose delete failed signs every phone out; one paired after it is kept', (t) => {
+  const { store, secureStore, clock } = setup(t);
+  const old = store.addSession({ label: 'Old', origin: HTTPS, transport: 'loopback_https' });
+  const oldLan = store.addSession({ label: 'Old', origin: LAN, transport: 'lan_http', forDeviceId: old.device.device_id });
+  failOnce(secureStore);
+  assert.equal(refusal(() => store.forgetAll()), 'not_reachable/secure_store');
+  assert.equal(store.authenticate(old.token, HTTPS), null);
+  assert.equal(store.authenticate(oldLan.token, LAN), null);
+  assert.deepEqual(store.listDevices(), []);
+  assert.equal(parseRecord(secureStore.get(RECORD_KEY)).devices.length, 0);
+  clock.at += 1;
+  const fresh = store.addSession({ label: 'New', origin: HTTPS, transport: 'loopback_https' });
+  assert.equal(store.authenticate(fresh.token, HTTPS).deviceId, fresh.device.device_id);
+  assert.deepEqual(store.listDevices().map((device) => device.label), ['New']);
 });
 
 test('renameDevice cleans the label like pairing does, persists it and tells the listeners', (t) => {

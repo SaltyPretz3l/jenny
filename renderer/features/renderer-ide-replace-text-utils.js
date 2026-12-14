@@ -19,7 +19,7 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   // The one escapeRegExp (renderer/shared/string-utils.js, an eager script).
   const { escapeRegExp } = (typeof module === 'object' && module.exports)
-    ? require('../shared/string-utils')
+    ? require('../../shared/string-utils')
     : globalThis.stringUtils;
 
   /* ------------------------------------------------------------------ */

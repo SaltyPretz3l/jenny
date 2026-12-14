@@ -31,7 +31,7 @@
   var ICON_STOP = '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="4.5" y="4.5" width="7" height="7" rx="1" /></svg>';
   var ICON_ATTACH = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M14 8.5l-5.5 5.5a3.5 3.5 0 01-5-5L9 3.5a2.5 2.5 0 013.5 3.5L7 12.5a1.5 1.5 0 01-2-2L10.5 5"/></svg>';
   var BACKEND_PREPARING = ['sidecar_spawned', 'model_acquiring', 'model_loading', 'starting', 'retrying'];
-  var normalizeId = (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).normalizeId;
+  var normalizeId = (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).normalizeId;
 
   function noop() {}
   // An unchanged render writes nothing (a same-value attribute or text write still mutates the DOM).
@@ -65,7 +65,10 @@
       var streaming = call('isSessionStreaming', sessionId) === true;
       var approvalPending = call('hasPendingToolApproval', sessionId) === true;
       var phase = state.backend && state.backend.phase;
-      var usable = phase === 'ready' || phase === 'model_unavailable';
+      var runtimeHelper = globalThis.jennyModelLoadFailure
+        || (typeof require === 'function' ? require('../shared/model-load-failure') : null);
+      var usable = phase === 'ready' || phase === 'model_unavailable'
+        || Boolean(runtimeHelper && runtimeHelper.isImmediateSendAllowedWhileModelLoads && runtimeHelper.isImmediateSendAllowedWhileModelLoads(state, sessionId));
       var offline = !usable && BACKEND_PREPARING.indexOf(phase) === -1;
       var authenticated = !(state.auth && state.auth.authenticated === false);
       var hasDraft = Boolean(String(pane.dom.chatInput.value || '').trim());
@@ -82,10 +85,12 @@
       }
       // Row 192 C11: the status line in the pane's own mode-chips row (the loading line keeps priority).
       if (v2) {
+        var question = paneQuestionState(pane, sessionId, streaming, hasDraft);
         var modeLabel = pane.root && pane.root.querySelector('[data-inv-chip="composer-run-mode"] .inv-chip-label');
         v2.syncComposerStatusLine(pane.root, v2.describeComposerStatus({
           running: streaming,
           waiting: approvalPending,
+          question: question,
           queueHint: streaming && (hasDraft || hasFiles),
           runModeLabel: (modeLabel && String(modeLabel.textContent || '').trim()) || jt('composer.runMode.ask', 'Ask'),
         }));
@@ -103,6 +108,18 @@
       if (pane.rail) pane.rail.sync({ offline: offline, authenticated: authenticated }); // W2-2a: model, effort, run mode
       syncPaneAttachments(pane);
       if (pane.notices.status) call('renderComposerStatusNotice', { node: pane.notices.status, sessionId: sessionId }); // W3-1
+    }
+
+    // A question card waiting in this pane's live turn: how many picks it holds and whether text is typed, or null.
+    function paneQuestionState(pane, sessionId, streaming, hasText) {
+      var helpers = globalThis.rendererSendFlowHelpers;
+      if (!streaming || !helpers || typeof helpers.findPendingUserQuestionRef !== 'function') return null;
+      var streams = globalThis.rendererMultiStreamController;
+      var questionRef = helpers.findPendingUserQuestionRef(call('getSessionMessages', sessionId) || [],
+        streams && typeof streams.getStreamIdForSession === 'function' ? streams.getStreamIdForSession(sessionId) : '');
+      if (!questionRef) return null;
+      var draft = typeof helpers.readActiveUserQuestionDraft === 'function' ? helpers.readActiveUserQuestionDraft(pane.root, questionRef) : null;
+      return { picks: draft ? draft.pickCount : 0, hasText: hasText };
     }
 
     // Row 192 C11: the pane's shorter Queue is Send's fixed-size round button with the queue icon.

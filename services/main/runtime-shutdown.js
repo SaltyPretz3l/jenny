@@ -21,7 +21,7 @@ const {
   createEndpointBrokering, sweepManagedPidFilesSync, wireManagedServer,
 } = require('./managed-server-wiring');
 const {
-  localSubagentEngineLoadPlan, startLocalSubagentEngine,
+  localSubagentEngineLoadPlan, repaintHelperState, startLocalSubagentEngine,
 } = require('../backend/local-subagent-engine');
 
 const SHUTDOWN_STEP_COUNT = 7;
@@ -153,7 +153,7 @@ function createRuntimeShutdownController({
   function observeEngineState(kind, status) {
     try {
       const backendService = getBackendService();
-      if (backendService && !ownsHelper(backendService, kind)) observeManagedEngineState(backendService, kind, status);
+      if (backendService && !repaintHelperState(backendService, kind)) observeManagedEngineState(backendService, kind, status);
     } catch (_error) { /* the status is advisory; the launch proceeds */ }
   }
   // What the three managed GPU servers share (wireManagedServer).
@@ -172,6 +172,7 @@ function createRuntimeShutdownController({
     pidFileName: llamaServerLifecycle.PID_FILENAME,
     modelOf: (options) => options.modelTag || '',
     createManager: createLlamaServerManager,
+    onStatus: () => getBackendService()?.performance?.refreshRuntime?.(), // row 187 W2: llama-server is a GPU runtime identity too
     managerOptions: {
         processRef,
         rootDir,
@@ -424,13 +425,54 @@ function createRuntimeShutdownController({
     }
   }
 
+  let bootLaunchAborted = false;
+  let activeBootManager = null;
+
+  async function abortBootManagedServer() {
+    bootLaunchAborted = true;
+    const backendService = getBackendService();
+    const primaryManagers = [
+      ['strata', strataEnabled() ? managedStrata : null],
+      ['ninfer', ninferEnabled() ? managedNinfer : null],
+      ['llama-server', managedLlamaServer],
+    ];
+    for (const [kind, manager] of primaryManagers) {
+      if (!manager || typeof manager.getStatus !== 'function') continue;
+      if (ownsHelper(backendService, kind)) continue;
+      const isStarting = String(manager.getStatus()?.state || '') === 'starting';
+      const isActiveBoot = activeBootManager?.kind === kind && activeBootManager?.manager === manager;
+      if (!isStarting && !isActiveBoot) continue;
+      try {
+        await manager.stop({ stoppedBy: 'engine_switch' });
+      } catch (_error) {
+        // Best effort: the manager records any unconfirmed exit on its own state.
+      }
+    }
+  }
+
+  async function runBootStart(kind, manager, engineType) {
+    if (bootLaunchAborted) return null;
+    activeBootManager = { kind, manager };
+    try {
+      return await manager.startFromSettings(engineType ? { engineType } : {});
+    } finally {
+      if (activeBootManager?.manager === manager) activeBootManager = null;
+    }
+  }
+
   async function startLlamaServerBeforeBackend() {
+    bootLaunchAborted = false;
+    activeBootManager = null;
     // An orphan sd-cli from a killed session must be gone before the chat
     // engine takes the GPU, or the model load fails on the VRAM it still holds.
     // Without proof the chat engine stays down: the handoff holds an orphan
     // lease and the Model Library offers Clean up; the next turn relaunches.
     if (!(await reconcileImageEngineOnStartup())) {
       log('WARN', 'runtime.startup_step', { step: 'llama_server_autostart', status: 'skipped', reason: 'image_engine_unconfirmed' });
+      return;
+    }
+    if (bootLaunchAborted) {
+      log('INFO', 'runtime.startup_step', { step: 'llama_server_autostart', status: 'skipped', reason: 'boot_preempted' });
       return;
     }
     // The engine the backend boots with (preferred, else inferred from the
@@ -443,22 +485,25 @@ function createRuntimeShutdownController({
       try {
         strataLifecycleImpl.reapRecordedStrataServer?.({ userDataPath: app.getPath('userData'), logger: log });
       } catch (_error) { /* the next Strata launch reaps it again */ }
-      const strataBoot = await managedStrata.startFromSettings(engineType ? { engineType } : {});
-      if (strataBoot?.autostarted === true) {
-        log('INFO', 'runtime.startup_step', { step: 'llama_server_autostart', status: 'skipped', reason: 'strata_autostarted' });
+      if (bootLaunchAborted) return;
+      const strataBoot = await runBootStart('strata', managedStrata, engineType);
+      if (strataBoot?.autostarted === true || bootLaunchAborted) {
+        log('INFO', 'runtime.startup_step', { step: 'llama_server_autostart', status: 'skipped', reason: bootLaunchAborted ? 'boot_preempted' : 'strata_autostarted' });
         return;
       }
     }
     // NInfer first: when it was the last-used managed server it owns the boot
     // launch and llama-server stays down (one managed server on the GPU).
     if (ninferEnabled()) {
-      const ninferBoot = await managedNinfer.startFromSettings(engineType ? { engineType } : {});
-      if (ninferBoot?.autostarted === true) {
-        log('INFO', 'runtime.startup_step', { step: 'llama_server_autostart', status: 'skipped', reason: 'ninfer_autostarted' });
+      if (bootLaunchAborted) return;
+      const ninferBoot = await runBootStart('ninfer', managedNinfer, engineType);
+      if (ninferBoot?.autostarted === true || bootLaunchAborted) {
+        log('INFO', 'runtime.startup_step', { step: 'llama_server_autostart', status: 'skipped', reason: bootLaunchAborted ? 'boot_preempted' : 'ninfer_autostarted' });
         return;
       }
     }
-    await managedLlamaServer.startFromSettings(engineType ? { engineType } : {});
+    if (bootLaunchAborted) return;
+    await runBootStart('llama-server', managedLlamaServer, engineType);
   }
 
   // Row 179: a cloud boot starts the picked local subagent engine instead of a
@@ -832,7 +877,9 @@ function createRuntimeShutdownController({
   }
 
   return {
+    abortBootManagedServer,
     emitLifecycleProgress,
+    emitStartupAuditMark,
     emitStartupProgress,
     getLlamaServerApiKey,
     getLlamaServerManager,

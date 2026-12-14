@@ -53,7 +53,7 @@
       getArtifactsDom = noopArr,
     } = lazyDom;
     const {
-      escapeHtml = (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml,
+      escapeHtml = (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml,
       getActiveSession = noopNull,
       getSessionMonogram = noop,
       setActiveView = noop,

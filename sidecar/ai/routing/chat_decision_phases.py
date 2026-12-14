@@ -110,19 +110,33 @@ def _is_tool_search_enabled(kernel: Any, feature_flags: dict[str, Any]) -> bool:
 
 
 def _build_context_messages(
-    kernel: Any, *, request_context: ChatRequestContext
+    kernel: Any,
+    *,
+    request_context: ChatRequestContext,
+    tool_statuses: tuple[Any, ...] = (),
 ) -> tuple[list[dict[str, object]], tuple[Any, ...], bool]:
     """Render typed context blocks as system rows: (rows, trailing blocks, personality rendered)."""
-    # With the trailing turn context on, only personality stays a leading row.
-    context_blocks, trailing_context_blocks = _cd_hub.split_context_blocks(
-        kernel._config, getattr(request_context, "context_blocks", ())
+    raw_blocks = _cd_hub._system_messages.filter_redundant_codebase_blocks(
+        getattr(request_context, "context_blocks", ()),
+        tool_statuses,
     )
-    include_personality_block = not _cd_hub.uses_minimal_system_prompt(kernel._config)
+    # With trailing turn context on, only LEADING_CONTEXT_BLOCK_KINDS stay leading.
+    context_blocks, trailing_context_blocks = _cd_hub.split_context_blocks(
+        kernel._config, raw_blocks
+    )
+    is_sub_agent = _cd_hub._turn_prompt.is_sub_agent_surface(request_context)
+    include_personality_block = (
+        not _cd_hub.uses_minimal_system_prompt(kernel._config) and not is_sub_agent
+    )
     # Structural, not textual: the personality row is rendered EITHER from the
     # typed context block below OR by the runtime overlay builder, never both.
     # `resolve_personality_rendered` is the one expression; an approval plan
     # frozen on this turn records its answer for the resume path.
-    personality_rendered = _cd_hub.resolve_personality_rendered(kernel._config, context_blocks)
+    personality_rendered = (
+        False
+        if is_sub_agent
+        else _cd_hub.resolve_personality_rendered(kernel._config, context_blocks)
+    )
     # `## Always-on memories` follows the personality row (else leads the typed rows).
     context_block_messages = _cd_hub._system_messages.with_always_on_message(
         kernel, request_context, _cd_hub.build_context_block_system_messages(

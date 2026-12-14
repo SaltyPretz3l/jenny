@@ -61,6 +61,27 @@ class TestResolveAutoCompactTokens:
         assert resolve_auto_compact_tokens(_cfg(), model_id=None) == 200_000
         assert resolve_auto_compact_tokens(_cfg("ollama"), model_id="  ") is None
 
+    def test_pinned_context_window_beats_the_provider_default(self) -> None:
+        pinned = _cfg(api_provider_model_limits={"context_length": 350_000, "sources": {"context_length": "pin"}})
+        assert resolve_auto_compact_tokens(pinned, model_id="m") is None
+
+    def test_unpinned_or_missing_limits_keep_the_provider_default(self) -> None:
+        for limits in (
+            None,
+            {},
+            {"sources": None},
+            {"context_length": 1_000_000, "sources": {"context_length": "catalog"}},
+        ):
+            cfg = _cfg(api_provider_model_limits=limits)
+            assert resolve_auto_compact_tokens(cfg, model_id="m") == 200_000, limits
+
+    def test_per_model_entry_still_beats_a_pin(self) -> None:
+        cfg = _cfg(
+            api_provider_model_limits={"sources": {"context_length": "pin"}},
+            token_budget_auto_compact_tokens_by_model={"m": 250_000},
+        )
+        assert resolve_auto_compact_tokens(cfg, model_id="m") == 250_000
+
 
 class TestProviderPath:
     def test_default_point_binds_on_a_million_token_window(self) -> None:

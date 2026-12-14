@@ -1,7 +1,7 @@
 const { buildFeatureFlags } = require('./feature-flags');
 const { normalizeSubagentRouting } = require('./subagent-routing-settings');
 const { normalizeMemorySettings } = require('./shell-config-normalizers');
-const { getReasoningEffortProfile } = require('../reasoning-effort-profiles');
+const { getReasoningEffortProfile } = require('../shared/reasoning-effort-profiles');
 const { WEB_SEARCH_PROVIDER_KEY_IDS } = require('./backend/secure-store');
 const { enabledModels, namespacedModelId } = require('./backend/api-provider-config');
 const {
@@ -10,6 +10,10 @@ const {
   resolveSelectionLimits,
 } = require('./backend/api-provider-sidecar-config');
 const { getBridgeChannel, registerIpcInvokeHandlers } = require('./ipc-contract');
+const {
+  getLocalSubagentEngineSettingsState,
+  queueLocalSubagentEngineSync,
+} = require('./backend/local-subagent-engine');
 const {
   TOOL_CONFIG_SCHEMA_VERSION,
   getToolConfigFields,
@@ -87,6 +91,7 @@ const TOOL_AVAILABILITY_OVERRIDES = Object.freeze({
     workspaceRootRequired: true,
   }),
   richFiles: Object.freeze({ workspaceRootRequired: true }),
+  dataset: Object.freeze({ platforms: Object.freeze(['win32']), workspaceRootRequired: true }),
   subagents: Object.freeze({ workspaceRootRequired: true }),
 });
 
@@ -103,13 +108,16 @@ function buildConfiguredToolAvailability(
     const override = TOOL_AVAILABILITY_OVERRIDES[key] || {};
     const requiresWorkspaceRoot = override.workspaceRootRequired === true;
     const electronOnly = override.electronOnly === true;
+    const platformOk = !override.platforms || override.platforms.includes(platform);
+    const rootOk = !requiresWorkspaceRoot || hasWorkspaceRoot;
+    const enabled = (electronOnly || managedSidecarActive) && platformOk && rootOk;
+    // `blockedBy` names the first cause, so Settings can say what is missing instead of a general sentence.
+    const blockedBy = !platformOk ? 'platform' : !rootOk ? 'workspace_root' : 'runtime';
     availability[key] = {
       managedSidecarRequired: true,
       ...override,
-      enabled:
-        (electronOnly || managedSidecarActive)
-        && (!override.platforms || override.platforms.includes(platform))
-        && (!requiresWorkspaceRoot || hasWorkspaceRoot),
+      enabled,
+      ...(enabled ? {} : { blockedBy }),
     };
   }
   return availability;
@@ -139,6 +147,7 @@ function buildFeatureStatePayload({
     tools: resolveConfiguredTools(configState),
     subagentRouting: normalizeSubagentRouting(configState.subagentRouting),
     subagentModelCatalogs: buildSubagentModelCatalogs(backendService),
+    ...getLocalSubagentEngineSettingsState(backendService),
     memory: normalizeMemorySettings(configState.memory),
     webSearch: {
       provider: String(configState.webSearch?.provider || 'duckduckgo'),
@@ -359,10 +368,14 @@ async function runFeatureSettingsTransaction({
       await Promise.resolve(backendService?.setFeatureFlags?.(nextFlags));
       await refreshUntilPublished(backendService, revision);
     }
-    // Row 179: a new local subagent engine pick takes effect now under a cloud primary.
-    if (JSON.stringify(previousConfigState.localSubagentEngine)
+    // Row 179: a new local subagent engine pick takes effect under a cloud primary. The sync loads
+    // a model (tens of seconds), so the save does not wait: the payload reads Starting and is pushed
+    // again when the sync settles.
+    if (typeof backendService?.syncLocalSubagentEngine === 'function' && JSON.stringify(previousConfigState.localSubagentEngine)
       !== JSON.stringify(nextConfigState.localSubagentEngine)) {
-      await backendService?.syncLocalSubagentEngine?.('local_subagent_engine_updated');
+      void queueLocalSubagentEngineSync(backendService, () => backendService.syncLocalSubagentEngine('local_subagent_engine_updated'))
+        .then(() => sendToWindow?.(getBridgeChannel('features.onChanged', 'subscribe'), buildPayload()))
+        .catch(() => {}); // the push is advisory; the sync logged its own failure
     }
     const payload = buildPayload();
     sendToWindow?.(getBridgeChannel('features.onChanged', 'subscribe'), payload);

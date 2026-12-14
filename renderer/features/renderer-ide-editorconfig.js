@@ -38,7 +38,7 @@
   function resolveGlobMatch() {
     if (globalRef.jennyGlobMatch) return globalRef.jennyGlobMatch;
     if (typeof require === 'function') {
-      try { return require('../shared/glob-match'); } catch (_error) { /* unavailable */ }
+      try { return require('../../shared/glob-match'); } catch (_error) { /* unavailable */ }
     }
     return null;
   }

@@ -93,20 +93,31 @@
     }
 
     /** A changed-file row of the history list: the shared path menu (Reveal / Copy) on its workspace-relative path. */
-    function showFileMenu(event) {
-      const row = event.target?.closest?.('.changes-history-file[data-changes-item]');
-      const path = row && typeof deps.getFilePath === 'function' ? deps.getFilePath(row.getAttribute('data-changes-item')) : '';
+    function resolveHistoryRow(node) {
+      const legacy = node?.closest?.('.changes-history-file[data-changes-item]');
+      if (legacy) return { el: legacy, key: legacy.getAttribute('data-changes-item') || '' };
+      const inline = node?.closest?.('.file-diff[data-diff-id^="tc:"]');
+      if (inline && !node?.closest?.('.diff-hunk')) return { el: inline.querySelector('[data-file-diff-toggle]') || inline, key: inline.getAttribute('data-diff-id').slice(3) };
+      return null;
+    }
+
+    function showFileMenu(event, anchorOverride) {
+      const found = resolveHistoryRow(anchorOverride || event?.target);
+      const row = found?.el || null;
+      const key = found?.key || '';
+      const path = key && typeof deps.getFilePath === 'function' ? deps.getFilePath(key) : '';
       const win = row?.ownerDocument?.defaultView;
       const pathMenu = deps.pathMenu || win?.rendererIdePathMenu;
       const base = deps.contextMenu || win?.inventoryContextMenu;
-      const change = path && deps.getFileChange?.(row.getAttribute('data-changes-item'));
+      const change = path && deps.getFileChange?.(key);
       // The path menu has no extra-items option, so the file items ride on its menu's show().
       const contextMenu = change && base
         ? { show: (options) => base.show({ ...options, items: options.items.concat(viewActions.buildFileMenuItems({ path, hunks: change.hunks, windowRef: win })) }) }
         : deps.contextMenu;
+      const rect = anchorOverride && typeof row?.getBoundingClientRect === 'function' ? row.getBoundingClientRect() : null;
       return Boolean(path && pathMenu?.showPathMenu?.({
         path, windowRef: win, contextMenu, appendClientLog: deps.appendClientLog,
-        anchorX: event.clientX, anchorY: event.clientY, anchorEl: row, restoreFocusTo: row,
+        anchorX: rect ? rect.left : event.clientX, anchorY: rect ? rect.bottom : event.clientY, anchorEl: row, restoreFocusTo: row,
       }));
     }
 
@@ -122,18 +133,22 @@
       return fileShown;
     }
 
-    /** The ContextMenu key or Shift+F10 on a focused row. */
+    /** The ContextMenu key or Shift+F10 on a focused suggested or history file row. */
     function handleKeydown(event) {
       const key = event && event.key;
       if (key !== 'ContextMenu' && !(key === 'F10' && event.shiftKey)) return false;
       const hit = rowOf(event.target);
-      if (!hit) return false;
-      const rect = typeof hit.el.getBoundingClientRect === 'function' ? hit.el.getBoundingClientRect() : { left: 0, bottom: 0 };
-      const shown = showMenu(rowMenuItems(hit.row), {
-        anchorX: rect.left, anchorY: rect.bottom, anchorEl: hit.el, restoreFocusTo: hit.el,
-      });
-      if (shown) event.preventDefault();
-      return shown;
+      if (hit) {
+        const rect = typeof hit.el.getBoundingClientRect === 'function' ? hit.el.getBoundingClientRect() : { left: 0, bottom: 0 };
+        const shown = showMenu(rowMenuItems(hit.row), {
+          anchorX: rect.left, anchorY: rect.bottom, anchorEl: hit.el, restoreFocusTo: hit.el,
+        });
+        if (shown) event.preventDefault();
+        return shown;
+      }
+      const fileShown = showFileMenu(event, event.target);
+      if (fileShown) event.preventDefault();
+      return fileShown;
     }
 
     function explanationsHidden() {

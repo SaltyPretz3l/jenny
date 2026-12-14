@@ -31,7 +31,7 @@
   var DAY_LABEL_ROWS = [0, 2, 4];
 
   var escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
-    || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+    || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
   /** 'YYYY-MM-DD' -> local-midnight Date, or null for anything that is not a real calendar date. */
   function parseDateKey(key) {

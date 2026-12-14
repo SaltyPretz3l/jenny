@@ -61,6 +61,13 @@ _TOOL_EVENT_KINDS = frozenset(
         KIND_TOOL_EXECUTION_FAILED,
     }
 )
+_STREAMING_DELTA_KINDS = frozenset(
+    {
+        KIND_MODEL_REASONING_DELTA,
+        KIND_MODEL_VISIBLE_TEXT_DELTA,
+    }
+)
+_MICRO_READ_MAX_LINES = 20
 _VOLATILE_TOOL_ARGUMENT_KEYS = frozenset(
     {
         "session_id",
@@ -96,6 +103,9 @@ class ToolObservationEvent:
     error_code: str | None = None
     sequence: int = 0
     _argument_fingerprint: str = ""
+    _micro_read_target: str = ""
+    _result_digest: str = ""
+    _pending_result: bool = False
 
     def to_payload(self) -> dict[str, Any]:
         """Return the public-payload dict (underscore-prefixed fields stripped)."""
@@ -116,6 +126,7 @@ class _TurnBuffer:
     request_id: str
     turn_id: str | None
     events: Deque[ToolObservationEvent] = field(default_factory=deque)
+    non_delta_events: Deque[ToolObservationEvent] = field(default_factory=deque)
     next_sequence: int = 1
 
 
@@ -168,6 +179,7 @@ class ToolObservationStore:
                 request_id=normalized,
                 turn_id=normalized_turn_id,
                 events=deque(maxlen=self._max_events_per_turn),
+                non_delta_events=deque(maxlen=self._max_events_per_turn),
                 next_sequence=1,
             )
             self._latest_request_id = normalized
@@ -191,6 +203,7 @@ class ToolObservationStore:
                     request_id=normalized,
                     turn_id=event.turn_id,
                     events=deque(maxlen=self._max_events_per_turn),
+                    non_delta_events=deque(maxlen=self._max_events_per_turn),
                     next_sequence=1,
                 )
                 self._turns[normalized] = buffer
@@ -207,6 +220,8 @@ class ToolObservationStore:
             if len(buffer.events) >= self._max_events_per_turn:
                 self._event_eviction_count += 1
             buffer.events.append(stamped)
+            if stamped.kind not in _STREAMING_DELTA_KINDS:
+                buffer.non_delta_events.append(stamped)
             if not newly_created:
                 self._turns.move_to_end(normalized)
             self._latest_request_id = normalized
@@ -216,6 +231,7 @@ class ToolObservationStore:
         *,
         request_id: str,
         limit: int = 50,
+        exclude_deltas: bool = False,
     ) -> tuple[ToolObservationEvent, ...]:
         normalized = str(request_id or "").strip()
         if not normalized:
@@ -227,7 +243,8 @@ class ToolObservationStore:
             buffer = self._turns.get(normalized)
             if buffer is None:
                 return ()
-            events = tuple(buffer.events)
+            source = buffer.non_delta_events if exclude_deltas else buffer.events
+            events = tuple(source)
         if len(events) <= bounded:
             return events
         return events[-bounded:]
@@ -275,6 +292,32 @@ class ToolObservationStore:
                 self._latest_request_id = next(reversed(self._turns), None)
 
 
+def micro_read_target(tool_name: str | None, arguments: Any) -> str:
+    """Return normalized file path when *arguments* is a tiny ``read_file`` slice.
+
+    Returns ``""`` for non-``read_file`` calls, full reads without an explicit
+    ``limit``, or normal paginated reads (``limit > _MICRO_READ_MAX_LINES``).
+    """
+    if str(tool_name or "").strip() != "read_file" or not isinstance(arguments, dict):
+        return ""
+    path = str(arguments.get("path") or "").strip().replace("\\", "/")
+    if not path:
+        return ""
+    raw_limit = arguments.get("limit")
+    if isinstance(raw_limit, bool) or raw_limit is None:
+        return ""
+    parsed_limit: int | None = None
+    if isinstance(raw_limit, int):
+        parsed_limit = raw_limit
+    elif isinstance(raw_limit, float) and raw_limit.is_integer():
+        parsed_limit = int(raw_limit)
+    elif isinstance(raw_limit, str) and raw_limit.strip().isdigit():
+        parsed_limit = int(raw_limit.strip())
+    if parsed_limit is None or not (1 <= parsed_limit <= _MICRO_READ_MAX_LINES):
+        return ""
+    return path
+
+
 def tool_argument_fingerprint(arguments: Any) -> str:
     """Return a stable hash of semantic tool arguments without retaining them."""
 
@@ -314,6 +357,32 @@ def _stable_result_value(value: Any) -> Any:
     return value
 
 
+def is_pending_tool_output(output: str) -> bool:
+    """True when *output* is a JSON wait-state payload (running/queued/pending)."""
+    if not output or not output.lstrip().startswith("{"):
+        return False
+    try:
+        value = json.loads(output)
+    except (ValueError, RecursionError):
+        return False
+    return isinstance(value, dict) and value.get("state") in ("running", "queued", "pending")
+
+
+def is_pending_tool_outcome(outcome: Any) -> bool:
+    """True when *outcome* represents an in-flight wait poll (job or monitor)."""
+    if outcome is None:
+        return False
+    output = str(getattr(outcome, "output", "") or "")
+    if is_pending_tool_output(output):
+        return True
+    metadata = getattr(outcome, "metadata", None)
+    if isinstance(metadata, dict):
+        monitor = metadata.get("monitor")
+        if isinstance(monitor, dict) and monitor.get("terminal") is False:
+            return True
+    return False
+
+
 def result_digest(output: str) -> str:
     """Hash semantic output, ignoring volatile result fields and text timings."""
     if not output:
@@ -343,14 +412,15 @@ def observation_signature(event: ToolObservationEvent) -> str:
             tool_identity = (
                 f"call:{call_id}" if call_id else f"event:{event.sequence}"
             )
-    payload = "|".join(
-        [
-            str(event.kind or ""),
-            str(event.tool_name or ""),
-            str(event.error_code or ""),
-            tool_identity,
-        ]
-    )
+    parts = [
+        str(event.kind or ""),
+        str(event.tool_name or ""),
+        str(event.error_code or ""),
+        tool_identity,
+    ]
+    if event._result_digest:
+        parts.append(str(event._result_digest))
+    payload = "|".join(parts)
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:16]
 
 
@@ -392,6 +462,9 @@ __all__ = [
     "KIND_USER_APPROVAL_REQUESTED",
     "ToolObservationEvent",
     "ToolObservationStore",
+    "is_pending_tool_outcome",
+    "is_pending_tool_output",
+    "micro_read_target",
     "observation_signature",
     "recent_observations_payload",
     "result_digest",

@@ -20,15 +20,14 @@
 
 const { isId } = require('../../server/team/ids');
 const { isRelayToken } = require('../../server/team/invites');
+const { requireReadySecureStore } = require('../backend/secure-store-gate');
 const { TeamError } = require('./team-errors');
 
 const RELAY_TOKEN_PREFIX = 'team_relay_token:';
-const BASIC_TEXT = 'basic_text';
 // Why the secure store is unusable on Linux (SecureStore.getStatus().cause) as the reason word the page shows.
 const KEYRING_REASONS = new Map([['keyring_missing', 'team_keyring_missing'], ['keyring_locked', 'team_keyring_locked']]);
 
-/** The keyring reason word for a secure store status, or undefined when it has no keyring cause. */
-const keyringReason = (status) => KEYRING_REASONS.get(status?.cause);
+const keyringReasonForCause = (cause) => KEYRING_REASONS.get(cause);
 /** The error's reason when it is one of the keyring words, else null. */
 const KEYRING_WORDS = new Set(KEYRING_REASONS.values());
 const keyringReasonOf = (error) => (KEYRING_WORDS.has(error?.reason) ? error.reason : null);
@@ -45,18 +44,14 @@ function unavailable(reason = 'team_relay_token_unavailable') {
 /**
  * The secure store when it is ready and protected; throws `makeError(word)` otherwise, where `word` is the keyring
  * reason (`team_keyring_missing` or `team_keyring_locked`) when the store's status says why, else undefined. Shared
- * with the device key store. The real store already reports basic_text as not ready; the backend is checked
- * here too (defence, kept on purpose).
+ * with the device and host key stores via `requireReadySecureStore`.
  */
-function readySecureStore(getSecureStore, makeError) {
-  let store;
-  try { store = getSecureStore(); } catch { store = null; }
-  if (!store || typeof store.get !== 'function' || typeof store.set !== 'function'
-    || typeof store.delete !== 'function' || typeof store.getStatus !== 'function') throw makeError();
-  let status;
-  try { status = store.getStatus(); } catch { status = null; }
-  if (!status || status.ready !== true || status.storageBackend === BASIC_TEXT) throw makeError(keyringReason(status));
-  return store;
+function readySecureStore(getSecureStore, makeError, options) {
+  return requireReadySecureStore(
+    getSecureStore,
+    (cause) => makeError(keyringReasonForCause(cause)),
+    options,
+  );
 }
 
 const readyTokenStore = (getSecureStore) => readySecureStore(getSecureStore, unavailable);
@@ -99,5 +94,5 @@ function createRelayTokenStore({ getSecureStore }) {
 }
 
 module.exports = {
-  createRelayTokenStore, createTokenStore, keyringReason, keyringReasonOf, readySecureStore, relayTokenName,
+  createRelayTokenStore, createTokenStore, keyringReasonOf, readySecureStore, relayTokenName,
 };

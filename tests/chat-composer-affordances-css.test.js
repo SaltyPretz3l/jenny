@@ -1,145 +1,112 @@
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const test = require('node:test');
 
-const repoRoot = path.join(__dirname, '..');
+const { assertDeclares, loadCascade } = require('./helpers/css-cascade');
 
-function readRepoFile(relativePath) {
-  return fs.readFileSync(path.join(repoRoot, relativePath), 'utf8');
-}
+const css = loadCascade();
+const META = { sheet: 'styles/chat-composer-meta-affordances.css' };
+const V2 = { sheet: 'styles/chat-composer-v2-affordances.css' };
+const COMPOSER = { sheet: 'styles/chat-composer.css' };
+const SHELL = { sheet: 'styles/chat-composer-shell-v2.css' };
 
-function readImports() {
-  return readRepoFile('styles.css')
-    .split(/\r?\n/)
-    .filter((line) => line.startsWith('@import'))
-    .map((line) => line.match(/url\("([^"]+)"\)/)?.[1])
-    .filter(Boolean);
-}
-
-function selectorBlockPattern(selector) {
-  return new RegExp(`(^|\\n)${selector.replaceAll('.', '\\.')}\\s*(?:\\{|,)`);
-}
+const hasRule = (selector, options) => css.rulesFor(selector, options).length > 0;
 
 test('chat composer affordance CSS loads after the base composer stylesheet', () => {
-  const imports = readImports();
-  const composerIndex = imports.indexOf('./styles/chat-composer.css');
+  // The cascade order is the boot import order of styles.css, so adjacency here is the import adjacency.
+  const imports = css.sheets;
+  const composerIndex = imports.indexOf('styles/chat-composer.css');
 
   assert.notEqual(composerIndex, -1);
   // Row 63: the composer menus sit right after the base sheet, where their rules lived before the split.
-  assert.equal(imports[composerIndex + 1], './styles/chat-composer-menus.css');
-  assert.equal(imports[composerIndex + 2], './styles/chat-composer-meta-affordances.css');
-  assert.equal(imports[composerIndex + 3], './styles/chat-composer-v2-affordances.css');
-  assert.equal(imports[composerIndex + 4], './styles/chat-composer-v2.css');
-  assert.equal(imports[composerIndex + 5], './styles/chat-composer-shell-v2.css');
+  assert.equal(imports[composerIndex + 1], 'styles/chat-composer-menus.css');
+  assert.equal(imports[composerIndex + 2], 'styles/chat-composer-meta-affordances.css');
+  assert.equal(imports[composerIndex + 3], 'styles/chat-composer-v2-affordances.css');
+  assert.equal(imports[composerIndex + 4], 'styles/chat-composer-v2.css');
+  assert.equal(imports[composerIndex + 5], 'styles/chat-composer-shell-v2.css');
 });
 
 test('chat composer meta and wayfinder selectors live in their focused stylesheet', () => {
-  const affordanceCss = readRepoFile('styles/chat-composer-meta-affordances.css');
-  const composerCss = readRepoFile('styles/chat-composer.css');
-
   for (const selector of [
     '.composer-meta',
   ]) {
-    assert.match(affordanceCss, selectorBlockPattern(selector));
-    assert.doesNotMatch(composerCss, selectorBlockPattern(selector));
+    assert.ok(hasRule(selector, META), `${selector} should live in chat-composer-meta-affordances.css`);
+    assert.equal(hasRule(selector, COMPOSER), false, `${selector} should not remain in chat-composer.css`);
   }
 });
 
 test('chat composer V2 status and chip selectors live in their focused stylesheet', () => {
-  const affordanceCss = readRepoFile('styles/chat-composer-v2-affordances.css');
-  const composerCss = readRepoFile('styles/chat-composer.css');
-
   for (const selector of [
     '.composer-failed-send-notice',
   ]) {
-    assert.match(affordanceCss, selectorBlockPattern(selector));
-    assert.doesNotMatch(composerCss, selectorBlockPattern(selector));
+    assert.ok(hasRule(selector, V2), `${selector} should live in chat-composer-v2-affordances.css`);
+    assert.equal(hasRule(selector, COMPOSER), false, `${selector} should not remain in chat-composer.css`);
   }
 });
 
 test('failed-send label is a markup chip, not ::after pseudo-content (EH-W6)', () => {
-  const affordanceCss = readRepoFile('styles/chat-composer-v2-affordances.css');
-
-  assert.match(affordanceCss, selectorBlockPattern('.chat-bubble-send-status'), 'chip selector present');
+  assert.ok(hasRule('.chat-bubble-send-status', V2), 'chip selector present');
   assert.ok(
-    affordanceCss.includes('.chat-bubble[data-send-state="failed"]'),
+    css.rulesMatching(/\.chat-bubble\[data-send-state="failed"\]/, V2).length > 0,
     'builder-emitted send-state attribute styled'
   );
   assert.ok(
-    affordanceCss.includes('.chat-bubble[data-message-state="failed"]'),
+    css.rulesMatching(/\.chat-bubble\[data-message-state="failed"\]/, V2).length > 0,
     'legacy V2 mount tag kept as alias for one wave'
   );
-  assert.ok(
-    !affordanceCss.includes('content: "Failed to send"'),
+  assert.equal(
+    css.rules.some((rule) => rule.sheet === V2.sheet && rule.declarations.some(([prop, value]) => prop === 'content' && value === '"Failed to send"')),
+    false,
     '::after pseudo-content removed'
   );
 });
 
 test('context ring CSS keeps its 18px size override, eased thresholds, and reduced-motion guard', () => {
-  const ringCss = readRepoFile('styles/chat-composer-shell-v2.css');
-  const affordanceCss = readRepoFile('styles/chat-composer-meta-affordances.css');
-
-  assert.match(
-    affordanceCss,
-    /\.composer-context-usage-slot\s*\{[^}]*position:\s*relative/,
-    'context slot anchors viewport-clamped popover coordinates'
-  );
-  assert.match(
-    affordanceCss,
-    /\.inv-context-details-popover\s*\{[^}]*overscroll-behavior:\s*contain/,
-    'constrained context details scroll internally'
-  );
+  assertDeclares(css, '.composer-context-usage-slot', { position: 'relative' }, META);
+  assertDeclares(css, '.inv-context-details-popover', { 'overscroll-behavior': 'contain' }, META);
 
   // 18px must be applied via a selector specific enough (0,2,1) to beat the
   // generic `.inv-chip-icon svg { width:14px }` (0,1,1) in the chip stylesheet —
   // this is the guard that would have caught the silent 14px undersize.
-  assert.match(
-    ringCss,
-    /\.inv-chip-icon\s+svg\.inv-context-ring-svg\s*\{[^}]*width:\s*18px;[^}]*height:\s*18px/,
-    'ring-specific 18px rule with winning specificity present'
-  );
+  assertDeclares(css, '.inv-chip-icon svg.inv-context-ring-svg', { width: '18px', height: '18px' }, SHELL);
 
   // The 1.5->2.5 weight + accent->warning/danger color jump is transitioned.
-  assert.match(
-    ringCss,
-    /\.inv-context-ring-track,\s*\.inv-context-ring-arc\s*\{[^}]*transition:[\s\S]*?stroke-width/,
-    'threshold escalation is eased, not a hard pop'
-  );
+  for (const selector of ['.inv-context-ring-track', '.inv-context-ring-arc']) {
+    assertDeclares(css, selector, { transition: /stroke-width/ }, { ...SHELL, at: null });
+  }
 
   // The 80% warning gets its own subtler one-shot cue.
-  assert.match(ringCss, /inv-context-ring--warn-pulse/, 'warning entrance cue class present');
+  assert.ok(css.rulesMatching(/inv-context-ring--warn-pulse/, SHELL).length > 0, 'warning entrance cue class present');
 
   // Reduced-motion nulls both the pulse animations and the threshold transition.
-  const reducedMotion = ringCss.slice(ringCss.indexOf('@media (prefers-reduced-motion'));
-  assert.match(reducedMotion, /inv-context-ring--warn-pulse[\s\S]*?animation:\s*none/, 'warn cue suppressed under reduced-motion');
-  assert.match(reducedMotion, /transition:\s*none/, 'threshold transition suppressed under reduced-motion');
+  const reduced = { ...SHELL, at: '(prefers-reduced-motion' };
+  assertDeclares(css, '.inv-context-ring--warn-pulse .inv-context-ring-svg', { animation: 'none' }, reduced);
+  assertDeclares(css, '.inv-context-ring-track', { transition: 'none' }, reduced);
+  assertDeclares(css, '.inv-context-ring-arc', { transition: 'none' }, reduced);
 });
 
 test('the legacy .token-pill rule was removed but its live .kbd tokens were kept', () => {
-  const affordanceCss = readRepoFile('styles/chat-composer-meta-affordances.css');
-  assert.doesNotMatch(affordanceCss, selectorBlockPattern('.token-pill'), 'dead .token-pill rule removed');
+  assert.equal(hasRule('.token-pill', META), false, 'dead .token-pill rule removed');
 
   // --widget-token-pill-bg/-color stay: they are read by the live .kbd primitive.
-  const foundation = readRepoFile('styles/foundation.css');
-  assert.ok(foundation.includes('var(--widget-token-pill-bg)'), '.kbd still consumes the bg token');
-  assert.ok(foundation.includes('var(--widget-token-pill-color)'), '.kbd still consumes the color token');
+  const readsToken = (token) => css.rules.some((rule) => rule.sheet === 'styles/foundation.css'
+    && rule.declarations.some(([, value]) => value.includes(`var(${token})`)));
+  assert.ok(readsToken('--widget-token-pill-bg'), '.kbd still consumes the bg token');
+  assert.ok(readsToken('--widget-token-pill-color'), '.kbd still consumes the color token');
 
   // The genuinely-orphaned border token is gone everywhere.
-  const widgetTokens = readRepoFile('styles/foundation-widget-tokens.css');
-  assert.ok(!widgetTokens.includes('--widget-token-pill-border'), 'unused border token removed');
+  const mentionsBorderToken = css.rules.some((rule) => rule.sheet === 'styles/foundation-widget-tokens.css'
+    && rule.declarations.some(([prop, value]) => prop === '--widget-token-pill-border' || value.includes('--widget-token-pill-border')));
+  assert.equal(mentionsBorderToken, false, 'unused border token removed');
 });
 
 test('the retired mode-chip CSS and its collapse guard stay gone (run-mode rail chip owns the surface)', () => {
-  const affordanceCss = readRepoFile('styles/chat-composer-v2-affordances.css');
-  const composerCss = readRepoFile('styles/chat-composer.css');
-  const metaRowBlock = affordanceCss.match(/\.composer-mode-chips\s*\{([^}]*)\}/)?.[1] || '';
-  const hintBlock = composerCss.match(/\.composer-run-mode-hint\s*\{([^}]*)\}/)?.[1] || '';
+  const inV2 = css.rules.filter((rule) => rule.sheet === V2.sheet);
 
-  assert.doesNotMatch(affordanceCss, /\.composer-mode-chip\b/);
-  assert.doesNotMatch(affordanceCss, /:not\(:has\(\.composer-mode-chip\)\)/);
-  assert.doesNotMatch(affordanceCss, /\.composer-mode-chips\[data-composer-v2="on"\]/);
-  assert.doesNotMatch(metaRowBlock, /margin-bottom\s*:/);
-  assert.match(metaRowBlock, /margin:\s*var\(--space-2\)\s+0\s+0\s*;/, 'meta row has a top margin and no bottom offset');
-  assert.doesNotMatch(hintBlock, /width:\s*100%/);
+  assert.equal(inV2.some((rule) => /\.composer-mode-chip\b/.test(rule.selector)), false);
+  assert.equal(inV2.some((rule) => /:not\(:has\(\.composer-mode-chip\)\)/.test(rule.selector)), false);
+  assert.equal(inV2.some((rule) => /\.composer-mode-chips\[data-composer-v2="on"\]/.test(rule.selector)), false);
+  assert.ok(hasRule('.composer-mode-chips', V2), 'the meta row rule exists');
+  assert.deepEqual(css.values('.composer-mode-chips', 'margin-bottom', V2), [], 'no bottom offset');
+  assertDeclares(css, '.composer-mode-chips', { margin: 'var(--space-2) 0 0' }, V2); // a top margin and no bottom offset
+  assert.equal(css.values('.composer-run-mode-hint', 'width', COMPOSER).includes('100%'), false);
 });

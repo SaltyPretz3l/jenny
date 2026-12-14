@@ -131,14 +131,14 @@
       // Sensitive paths are listed, never read: path only (no editor link), and say why.
       var sensitive = Boolean(diff && diff.truncation_reason === 'sensitive_path');
       var args = {
-        path: path, diffId: diffId, changeId: sensitive ? '' : changeId, languageId: languageId,
+        path: path, diffId: diffId, changeId: sensitive || model.untrustedCompact ? '' : changeId, languageId: languageId,
         languageDot: codeHighlight.getLanguageDot?.(languageId),
         hunks: Array.isArray(diff && diff.hunks) ? diff.hunks : [],
         additions: diff && diff.additions, deletions: diff && diff.deletions,
         truncated: diff && diff.truncated === true,
         truncationReason: diff && diff.truncation_reason, status: diff && diff.status, openStyle: 'text', bare: bare,
         notes: diff && diff.status === 'created' ? [jt('chat.fileDiff.noteNewFile', 'new file')] : (diff && diff.status === 'deleted' ? [jt('chat.fileDiff.noteDeleted', 'deleted')] : []),
-        note: sensitive ? jt('chat.toolShell.sensitiveContentsHidden', 'contents not shown: looks like a secrets file') : '',
+        note: sensitive ? jt('chat.toolShell.sensitiveContentsHidden', 'contents not shown: looks like a secrets file') : (model.untrustedCompact && diff && diff.truncated === true ? jt('team.turn.changeTooLong', 'Change too long to show here.') : ''),
         expanded: deps.resolveExpanded(diffId) === true,
         highlight: codeHighlight.highlightLine,
         escapeHtml: deps.escapeHtml,
@@ -159,6 +159,7 @@
     switch (reason) {
       case 'conflict': case 'type_changed': return jt('chat.toolShell.notCopiedConflict', 'changed in your folder while it ran');
       case 'protected': return jt('chat.toolShell.notCopiedProtected', 'protected location');
+      case 'sensitive': return jt('chat.toolShell.notCopiedSensitive', 'credentials or key file');
       case 'symlink': case 'special': case 'hardlink': return jt('chat.toolShell.notCopiedLink', 'link or special file');
       case 'path_invalid': case 'path_short_name': case 'path_reserved_name': return jt('chat.toolShell.notCopiedName', 'name not allowed on Windows');
       case 'not_empty': return jt('chat.toolShell.notCopiedNotEmpty', 'folder not empty');

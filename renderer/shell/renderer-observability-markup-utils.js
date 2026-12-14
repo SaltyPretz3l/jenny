@@ -1,6 +1,6 @@
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('../shared/string-utils'), require('../inventory/state-icon'), require('../inventory/action-button'));
+    module.exports = factory(require('../../shared/string-utils'), require('../inventory/state-icon'), require('../inventory/action-button'));
     return;
   }
   root.rendererObservabilityMarkupUtils = factory(root.stringUtils, root.inventoryStateIcon, root.inventoryActionButton);

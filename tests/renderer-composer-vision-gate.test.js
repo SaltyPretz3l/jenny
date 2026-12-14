@@ -377,7 +377,7 @@ test('gate order: image blocks win over audio and video blocks', () => {
   assert.equal(gate.blocked, true);
   assert.equal(gate.notice, "Omni can't see images. Switch to a vision model or remove the image.");
   const audioFirst = evaluateComposerVisionGate({ state: stateWithQueue(['audio', 'video'], status), runtimePreferences: {} });
-  assert.equal(audioFirst.notice, "Omni can't listen to audio. Switch to a model that can or remove the clip.");
+  assert.equal(audioFirst.notice, "Omni can't listen to audio or see video. Switch to a model that can, or remove them.", 'row 143 S4: both kinds blocked read as one sentence');
 });
 
 test('every gate result carries the audio and video ability shapes, including on the noGate and catch paths', () => {
@@ -398,4 +398,73 @@ test('resolveActiveModelVideo ability reads its own status entry and catalog key
   assert.deepEqual(resolveActiveModelAbility(state, {}, 'video'), { supported: true, source: 'server_props', modelLabel: 'Omni' });
   assert.equal(resolveActiveModelAbility(state, {}, 'audio').supported, null);
   assert.equal(resolveActiveModelVision(state, {}).supported, null);
+});
+
+// Row 143 S4: the gate reports every blocked kind (for the tray), whichever notice wins.
+const NO_VISION = { vision: { available: false, source: 'server_props' } };
+const NO_AUDIO = { audio: { available: false, source: 'server_props' } };
+
+test('row 143 S4: both audio and video blocked gives the combined notice and send reason', () => {
+  const gate = evaluateComposerVisionGate({ state: stateWithQueue(['audio', 'video'], loadedStatus({ ...NO_VISION, ...NO_AUDIO })), runtimePreferences: {} });
+  assert.equal(gate.blocked, true);
+  assert.equal(gate.notice, "Omni can't listen to audio or see video. Switch to a model that can, or remove them.");
+  assert.equal(gate.sendReason, 'Remove the audio and the video, or choose a model that can take them, to send.');
+  assert.deepEqual(gate.blockedKinds, ['audio', 'video']);
+  assert.equal(gate.blockedReasons.audio, "Omni can't listen to audio. Switch to a model that can or remove the clip.");
+  assert.equal(gate.blockedReasons.video, "Omni can't see video stills. Switch to a vision model or remove the video.");
+  const audioOnly = evaluateComposerVisionGate({ state: stateWithQueue(['audio', 'video'], loadedStatus({ ...NO_AUDIO, vision: { available: true, source: 'server_props' } })), runtimePreferences: {} });
+  assert.equal(audioOnly.notice, "Omni can't listen to audio. Switch to a model that can or remove the clip.");
+  assert.deepEqual(audioOnly.blockedKinds, ['audio']);
+});
+
+test('row 143 S4: blockedKinds follow the evidence, not the winning notice', async (t) => {
+  await t.test('an image block wins the notice but audio and video are still listed, in order', () => {
+    const gate = evaluateComposerVisionGate({ state: stateWithQueue(['video', 'audio', 'image'], loadedStatus({ ...NO_VISION, ...NO_AUDIO })), runtimePreferences: {} });
+    assert.equal(gate.notice, "Omni can't see images. Switch to a vision model or remove the image.");
+    assert.deepEqual(gate.blockedKinds, ['image', 'audio', 'video']);
+    assert.equal(gate.blockedReasons.image, "Omni can't see images. Switch to a vision model or remove the image.");
+  });
+
+  await t.test('a heuristic vision source adds neither image nor video', () => {
+    const state = stateWithQueue(['image', 'video'], loadedStatus({ vision: { available: false, source: 'model_name' } }));
+    const gate = evaluateComposerVisionGate({ state, runtimePreferences: {} });
+    assert.equal(gate.blocked, false);
+    assert.deepEqual(gate.blockedKinds, []);
+    assert.deepEqual(gate.blockedReasons, {});
+  });
+
+  await t.test('images over the cap are not a blocked kind', () => {
+    const state = stateWithQueue(['image', 'image', 'image', 'image', 'image'], loadedStatus({ vision: { available: true, source: 'server_props' } }));
+    const gate = evaluateComposerVisionGate({ state, runtimePreferences: {} });
+    assert.equal(gate.blocked, true);
+    assert.deepEqual(gate.blockedKinds, []);
+  });
+
+  await t.test('unknown evidence and the noGate and catch paths carry empty fields', () => {
+    assert.deepEqual(evaluateComposerVisionGate({ state: stateWithQueue(['audio', 'video'], loadedStatus({})), runtimePreferences: {} }).blockedKinds, []);
+    const empty = evaluateComposerVisionGate({ state: null });
+    assert.deepEqual([empty.blockedKinds, empty.blockedReasons], [[], {}]);
+    const thrown = evaluateComposerVisionGate({ state: {}, queued: [{ get kind() { throw new Error('boom'); } }] });
+    assert.deepEqual([thrown.blockedKinds, thrown.blockedReasons], [[], {}]);
+  });
+});
+
+test('row 143 S4: syncComposerVisionGate stores the block for the tray and writes only on a change', () => {
+  const state = stateWithQueue(['audio'], loadedStatus(NO_AUDIO));
+  let writes = 0;
+  let held = null;
+  Object.defineProperty(state.ui, 'composerMediaBlock', { get: () => held, set: (value) => { writes += 1; held = value; }, enumerable: true });
+  syncComposerVisionGate({ state });
+  assert.deepEqual(state.ui.composerMediaBlock, { kinds: ['audio'], reasons: { audio: "Omni can't listen to audio. Switch to a model that can or remove the clip." } });
+  assert.equal(writes, 1);
+  syncComposerVisionGate({ state });
+  syncComposerVisionGate({ state });
+  assert.equal(writes, 1, 'an unchanged frame writes nothing');
+  state.status = loadedStatus({ audio: { available: true, source: 'server_props' } });
+  syncComposerVisionGate({ state });
+  assert.equal(state.ui.composerMediaBlock, null);
+  assert.equal(writes, 2);
+  syncComposerVisionGate({ state });
+  assert.equal(writes, 2);
+  assert.doesNotThrow(() => syncComposerVisionGate({ state: { ...state, ui: undefined } }), 'no ui object: nothing stored');
 });

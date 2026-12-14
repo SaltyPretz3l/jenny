@@ -71,6 +71,157 @@
     return raw.replace(/^\./, '').replace(/[^A-Za-z0-9]/g, '').slice(0, 4).toUpperCase();
   }
 
+  // Row 143 S4: a file name as [stem, extension] so a tile can shorten the stem and keep ".mp4".
+  // The extension is the last "." and 1 to 5 letters or digits; a name without one is all stem.
+  function splitAttachmentName(name) {
+    const text = String(name || '');
+    const match = /^(.+?)(\.[A-Za-z0-9]{1,5})$/.exec(text);
+    return match ? [match[1], match[2]] : [text, ''];
+  }
+
+  // Row 143 S4: m:ss from whole seconds (the one clock formatter for audio and video meta lines).
+  function formatClock(seconds) {
+    const total = Math.max(Math.floor(Number(seconds) || 0), 0);
+    return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+  }
+
+  const PLAY_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 3.5v9l7-4.5z"/></svg>';
+  const PAUSE_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3.5h2v9H5zM9 3.5h2v9H9z"/></svg>';
+
+  // The seek line's spoken value: "0:13 of 0:42"; just the elapsed time while the length is unknown.
+  function positionText(elapsed, duration) {
+    return duration > 0 ? jt('chat.attachments.audioPositionText', '{elapsed} of {duration}', { elapsed: formatClock(elapsed), duration: formatClock(duration) }) : formatClock(elapsed);
+  }
+
+  // Row 143 S4 (C6): drives the sent-audio tiles. The transcript bindings own the delegated click and keydown
+  // listeners and hand every event here first; media events are listened to on each clip this controller touched.
+  function createMessageAudioController() {
+    const touched = new Map(); // audio element -> { rest: the stopped meta text, onMedia }
+    const MEDIA_EVENTS = ['timeupdate', 'play', 'pause', 'ended', 'loadedmetadata'];
+
+    function detach(audio) {
+      const record = touched.get(audio);
+      if (!record) return;
+      MEDIA_EVENTS.forEach((name) => audio.removeEventListener(name, record.onMedia));
+      touched.delete(audio);
+    }
+
+    function durationOf(audio, tile) {
+      const max = Number(tile.querySelector('[data-message-audio-seek]')?.getAttribute('aria-valuemax'));
+      if (max > 0) return max;
+      return Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : 0;
+    }
+
+    function sync(audio, stopped) {
+      const record = touched.get(audio);
+      const tile = audio.closest('.message-audio');
+      if (!record || !tile) return;
+      const track = tile.querySelector('[data-message-audio-seek]');
+      const duration = durationOf(audio, tile);
+      if (track && duration && !Number(track.getAttribute('aria-valuemax'))) track.setAttribute('aria-valuemax', String(Math.round(duration)));
+      const playing = !stopped && !audio.paused;
+      const now = stopped ? 0 : Math.min(Math.max(Number(audio.currentTime) || 0, 0), duration || Infinity);
+      const state = playing ? 'playing' : 'paused';
+      if (tile.dataset.audioState !== state) {
+        tile.dataset.audioState = state;
+        const button = tile.querySelector('[data-message-audio-play]');
+        const name = tile.querySelector('.message-file-name')?.getAttribute('title') || '';
+        if (button) {
+          button.innerHTML = playing ? PAUSE_ICON : PLAY_ICON;
+          button.setAttribute('aria-label', playing ? jt('chat.attachments.audioPause', 'Pause {name}', { name }) : jt('chat.attachments.audioPlay', 'Play {name}', { name }));
+        }
+      }
+      const meta = tile.querySelector('[data-message-audio-meta]');
+      if (meta) {
+        meta.textContent = !playing && now <= 0 ? record.rest
+          : duration ? jt('chat.attachments.audioProgress', '{elapsed} / {duration}', { elapsed: formatClock(now), duration: formatClock(duration) }) : formatClock(now);
+      }
+      tile.querySelector('.message-audio-fill')?.style.setProperty('inline-size', `${duration ? (now / duration * 100).toFixed(2) : '0'}%`);
+      if (track) {
+        track.setAttribute('aria-valuenow', String(Math.round(now)));
+        track.setAttribute('aria-valuetext', positionText(now, duration));
+      }
+    }
+
+    function touch(audio, tile) {
+      if (touched.has(audio)) return;
+      const onMedia = (event) => {
+        // A tile that left the page (a re-render, another chat) stops at its clip's next event.
+        if (!audio.isConnected) { audio.pause(); detach(audio); return; }
+        if (event.type === 'ended') { audio.currentTime = 0; sync(audio, true); } else sync(audio);
+      };
+      touched.set(audio, { rest: tile.querySelector('[data-message-audio-meta]')?.textContent || '', onMedia });
+      MEDIA_EVENTS.forEach((name) => audio.addEventListener(name, onMedia));
+    }
+
+    // A tile that left the DOM (a re-render) stops: the next handler to run pauses its clip.
+    function sweep() {
+      [...touched.keys()].forEach((audio) => {
+        if (audio.isConnected) return;
+        audio.pause();
+        detach(audio);
+      });
+    }
+
+    function start(audio) {
+      touched.forEach((_record, other) => {
+        if (other === audio || other.paused) return;
+        other.pause();
+        sync(other);
+      });
+      const started = audio.play();
+      if (started && typeof started.catch === 'function') started.catch(() => sync(audio));
+    }
+
+    function handleClick(event) {
+      sweep();
+      const target = event?.target;
+      const play = target?.closest?.('[data-message-audio-play]');
+      const seek = play ? null : target?.closest?.('[data-message-audio-seek]');
+      const tile = (play || seek)?.closest('.message-audio');
+      const audio = tile?.querySelector('audio');
+      if (!audio) return false;
+      touch(audio, tile);
+      if (play) {
+        if (audio.paused) start(audio); else audio.pause();
+        sync(audio);
+        return true;
+      }
+      const rect = seek.getBoundingClientRect();
+      const duration = durationOf(audio, tile);
+      if (rect.width > 0 && duration > 0) {
+        audio.currentTime = Math.min(Math.max((event.clientX - rect.left) / rect.width, 0), 1) * duration;
+        sync(audio);
+      }
+      return true;
+    }
+
+    function handleKeydown(event) {
+      sweep();
+      const seek = event?.target?.closest?.('[data-message-audio-seek]');
+      const tile = seek?.closest('.message-audio');
+      const audio = tile?.querySelector('audio');
+      if (!audio || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return false;
+      const duration = durationOf(audio, tile);
+      const current = Number(audio.currentTime) || 0;
+      const next = event.key === 'Home' ? 0 : event.key === 'End' ? duration : current + (event.key === 'ArrowRight' ? 5 : -5);
+      touch(audio, tile);
+      event.preventDefault();
+      audio.currentTime = Math.min(Math.max(next, 0), duration || Infinity);
+      sync(audio);
+      return true;
+    }
+
+    function dispose() {
+      [...touched.keys()].forEach((audio) => {
+        audio.pause();
+        detach(audio);
+      });
+    }
+
+    return { handleClick, handleKeydown, dispose };
+  }
+
   function createTranscriptAttachmentsRenderer(deps) {
     const { escapeHtml } = deps || {};
 
@@ -79,7 +230,8 @@
     }
 
     function unavailableMedia(kind) {
-      const label = kind === 'audio' ? jt('chat.attachments.audioUnavailable', 'Audio unavailable') : jt('artifacts.image.unavailable', 'Image unavailable');
+      const label = kind === 'audio' ? jt('chat.attachments.audioUnavailable', 'Audio unavailable')
+        : kind === 'video' ? jt('chat.attachments.videoUnavailable', 'Video unavailable') : jt('artifacts.image.unavailable', 'Image unavailable');
       return `<div class="message-attachment-card message-attachment-unavailable" role="status">${escapeHtml(label)}</div>`;
     }
 
@@ -131,13 +283,58 @@
       if (attachment?.truncated) meta.push(jt('chat.attachments.firstPartOnly', 'first part only'));
       const metaText = meta.length ? meta.join(' · ') : jt('chat.attachments.textAttachment', 'text attachment');
       return `<div class="message-file" title="${escapeHtml(name)}"><svg class="message-file-icon" viewBox="0 0 30 36" aria-hidden="true"><path class="message-file-icon-sheet" d="M4 1.5h15l7.5 7.5v24a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-29.5a2 2 0 0 1 2-2z"/><path class="message-file-icon-fold" d="M19 1.5V9h7.5"/>${type ? `<text x="14.5" y="27" text-anchor="middle" font-size="7.5">${escapeHtml(type)}</text>` : ''}</svg>`
-        + `<span class="message-file-copy"><span class="message-file-name" dir="auto">${escapeHtml(name)}</span><span class="message-file-meta">${escapeHtml(metaText)}</span></span></div>`;
+        + `<span class="message-file-copy">${nameMarkup('message-file-name', name)}<span class="message-file-meta">${escapeHtml(metaText)}</span></span></div>`;
+    }
+
+    // C3: the stem shortens with an ellipsis, the extension never does; the title keeps the full name.
+    function nameMarkup(className, name) {
+      const [stem, ext] = splitAttachmentName(name);
+      return `<span class="${className}" dir="auto" title="${escapeHtml(name)}"><span class="attachment-name-stem">${escapeHtml(stem)}</span>${ext ? `<span class="attachment-name-ext">${escapeHtml(ext)}</span>` : ''}</span>`;
+    }
+
+    // D4 A: a sent audio clip is a file tile with a small player; createMessageAudioController drives it.
+    function renderAudio(attachment, mediaUrl) {
+      const name = attachment.displayName || jt('chat.attachments.audioAttachment', 'Audio attachment');
+      const seconds = Math.max(Math.round(Number(attachment.durationMs || 0) / 1000), 0);
+      const duration = formatClock(seconds);
+      const meta = attachment.sourceKind !== 'file'
+        ? (attachment.transcriptStatus === 'complete' ? jt('chat.attachments.voiceTranscriptReady', 'voice attachment - transcript ready')
+          : attachment.transcriptStatus === 'error' ? jt('chat.attachments.voiceTranscriptFailed', 'voice attachment - transcript failed')
+            : jt('chat.attachments.voiceAttachment', 'voice attachment'))
+        : seconds ? jt('chat.attachments.audioMeta', 'Audio · {duration}', { duration }) : jt('chat.attachments.audioMetaNoDuration', 'Audio');
+      return `<div class="message-file message-audio" data-audio-state="paused" title="${escapeHtml(jt('chat.attachments.audioTitle', '{name} · plays the copy Jenny sent to the model', { name }))}">`
+        + (actionButtonRef()?.({ plain: true, className: 'message-audio-play', dataset: { 'message-audio-play': '' },
+          ariaLabel: jt('chat.attachments.audioPlay', 'Play {name}', { name }), trustedHtml: PLAY_ICON }) || '')
+        + `<span class="message-file-copy">${nameMarkup('message-file-name', name)}<span class="message-file-meta" data-message-audio-meta>${escapeHtml(meta)}</span></span>`
+        + `<span class="message-audio-track" role="slider" tabindex="0" aria-label="${escapeHtml(jt('chat.attachments.audioPosition', 'Position'))}" aria-valuemin="0" aria-valuemax="${seconds}" aria-valuenow="0"`
+        + ` aria-valuetext="${escapeHtml(positionText(0, seconds))}" data-message-audio-seek><span class="message-audio-fill"></span></span>`
+        + `<audio class="message-audio-media" preload="metadata" src="${escapeHtml(mediaUrl)}" hidden></audio></div>`;
+    }
+
+    // D1 A: a sent video is its first still in the sent-image frame; a click opens the viewer on its stills.
+    function renderVideo(attachment, mediaUrl) {
+      const name = String(attachment.displayName || '').trim() || jt('chat.attachments.attachment', 'Attachment');
+      const count = Number.isInteger(attachment.stillCount) && attachment.stillCount > 0 ? attachment.stillCount : 8;
+      const seconds = Math.max(Math.round(Number(attachment.durationMs || 0) / 1000), 0);
+      const meta = seconds
+        ? jt('chat.attachments.videoMetaNoSound', '{duration} · {count} stills, no sound', { duration: formatClock(seconds), count })
+        : jt('chat.attachments.videoMetaNoSoundNoDuration', '{count} stills, no sound', { count });
+      return inventoryArtifactFigure.renderSourceFigure({
+        kind: 'attachment', viewerKind: 'video', id: String(attachment.id || '').trim(), sessionId: '', src: mediaUrl, alt: name, caption: name,
+        captionParts: splitAttachmentName(name), meta, actions: [], className: 'inv-artifact-figure--video',
+        labels: {
+          viewAria: jt('chat.attachments.videoViewAria', 'View the {count} stills from {name}', { count, name }),
+          viewTitle: jt('chat.attachments.videoViewTitle', 'View the {count} stills', { count }),
+          unavailable: jt('chat.attachments.videoUnavailable', 'Video unavailable'),
+        },
+      });
     }
 
     function renderFile(attachment) {
       const isImage = String(attachment?.kind || '').trim() === 'image';
       const isAudio = String(attachment?.kind || '').trim() === 'audio';
-      const mediaUrl = isImage || isAudio ? toFileAssetUrl(attachment?.assetPath) : '';
+      const isVideo = String(attachment?.kind || '').trim() === 'video';
+      const mediaUrl = isImage || isAudio || isVideo ? toFileAssetUrl(attachment?.assetPath) : '';
       if (isImage) {
         if (!mediaUrl) {
           return unavailableMedia('image');
@@ -158,26 +355,10 @@
         if (!mediaUrl) {
           return unavailableMedia('audio');
         }
-        return `
-          <div class="message-attachment-card message-attachment-audio">
-            <audio
-              class="message-attachment-audio-player"
-              controls
-              preload="metadata"
-              src="${escapeHtml(mediaUrl)}"
-            ></audio>
-            <div class="message-attachment-label">${escapeHtml(attachment.displayName || jt('chat.attachments.audioAttachment', 'Audio attachment'))}</div>
-            <div class="message-attachment-meta">${escapeHtml(
-              attachment.transcriptStatus === 'complete'
-                ? jt('chat.attachments.voiceTranscriptReady', 'voice attachment - transcript ready')
-                : attachment.transcriptStatus === 'error'
-                  ? jt('chat.attachments.voiceTranscriptFailed', 'voice attachment - transcript failed')
-                  : attachment.sourceKind === 'file'
-                    ? jt('chat.attachments.audioFileAttachment', 'audio attachment')
-                    : jt('chat.attachments.voiceAttachment', 'voice attachment')
-            )}</div>
-          </div>
-        `;
+        return renderAudio(attachment, mediaUrl);
+      }
+      if (isVideo) {
+        return mediaUrl && inventoryArtifactFigure ? renderVideo(attachment, mediaUrl) : unavailableMedia('video');
       }
       return renderTextFile(attachment);
     }
@@ -200,5 +381,7 @@
   return {
     createTranscriptAttachmentsRenderer,
     toFileAssetUrl,
+    splitAttachmentName,
+    createMessageAudioController,
   };
 });

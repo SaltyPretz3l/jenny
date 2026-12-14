@@ -553,3 +553,22 @@ test('Earlier messages in a project chat never sends an empty cursor: it falls b
   await settle();
   assert.equal(given.calls.at(-1).params.before_message_id, 'm0', 'the server cursor wins when there is one');
 });
+
+test('v1.1: Team rooms disable empty Send, render member and Jenny avatars, and add code Copy on Jenny Markdown', async () => {
+  const r = await mountRoom(PROJECT_ROOM, {
+    handlers: {
+      'team.project.conversation.snapshot': () => snapshot({
+        messages: [
+          msg('m1', 'user', 'check this', { kind: 'team_message', author_name: 'Ana' }),
+          msg('m2', 'assistant', '```ts\nconst ok = true;\n```'),
+        ],
+      }),
+    },
+  });
+  assert.equal(r.q('[data-action="send"]').disabled, true, 'empty Send starts disabled');
+  assert.equal(r.q('.rp-avatar').textContent, 'A');
+  assert.equal(r.q('.rp-avatar--jenny').textContent, 'J');
+  assert.ok(r.q('[data-action="copy-code"]'), 'Jenny fenced code gets Copy button in Team rooms too');
+  r.type('ship it');
+  assert.equal(r.q('[data-action="send"]').disabled, false);
+});

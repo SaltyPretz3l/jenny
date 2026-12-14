@@ -92,7 +92,7 @@ function buildManagedChatSendParams(service, {
   resolvedSessionId, requestId, turnId, requestTraceId, promotionLogger, lockdownRequest,
   sessionSummary, sessionMessages, normalizedPreferences, toolContext, safetyPolicy, activeTurnLease,
   sessionStartDate, effectiveMode, normalizedInteractiveResponse, preparedMessages, canonicalSessionMessages,
-  exchangeTitle, requestedModel, requestedEngine, imageAttachments, audioAttachments, memoryPolicy, contextBlocks,
+  exchangeTitle, requestedModel, requestedEngine, imageAttachments, audioAttachments, videoAttachments, memoryPolicy, contextBlocks,
   requestToolPreferences, sessionHandoffPreparation, requestApprovalMode, engineType, normalizedDebugOptions,
   skillInvocation, executionAuthority,
 }) {
@@ -127,7 +127,7 @@ function buildManagedChatSendParams(service, {
     canonical_session_messages: projectCanonicalSessionMessagesForSend(canonicalSessionMessages), // Wire-only: keep local full for transcript queries, recall, compaction, and telemetry.
     session_title: String(sessionSummary?.title || exchangeTitle || '').trim(),
     ...buildRequestReasoningEffortField(service, normalizedPreferences.reasoning_effort, requestedModel, requestedEngine),
-    ...buildMediaAttachmentSendParams(imageAttachments, audioAttachments),
+    ...buildMediaAttachmentSendParams(imageAttachments, audioAttachments, videoAttachments),
     ...(interruptedTurnReceipts ? { interrupted_turn_receipts: interruptedTurnReceipts } : {}),
     memory_policy: memoryPolicy, ...require('./session-context-usage').contextCalibrationSendField(sessionSummary),
     ...require('./session-context-usage').toolTrimSendFields(sessionSummary),
@@ -163,7 +163,7 @@ async function sendManagedChatTurnRequest(service, {
     return () => { resumeTransport?.(); resumeWatchdog(); };
   }, ...createModelWaitNotice(service, runtime, runtimeOperationGateway) });
   try {
-    const continuationSend = createManagedContinuationSend({ service, runtimeContinuation, controller, activateCanonical: runtime.activateCanonicalContinuation,
+    const continuationSend = createManagedContinuationSend({ service, runtimeContinuation, controller,
       gateway: runtimeOperationGateway, collector: turnEventCollector, executionAuthority, canonicalSessionMessages,
       narrowedHistory, compactedHistory, sessionSummary, traceId: requestTraceId });
     applyRuntimeChildSendFields(chatSendParams, executionAuthority, runtimeOperationGateway, continuationSend, runtimeBudgetRequired);

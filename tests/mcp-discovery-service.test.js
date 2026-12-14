@@ -10,6 +10,8 @@ const { McpDiscoveryService } = require('../services/mcp-discovery-service');
 const { configurationDigest, pendingTrust } = require('../services/mcp-config-store');
 const { cleanupTrackedResources } = require('./helpers/resource-cleanup');
 const { userData, writeConfig, approvedServer, REA_ROW } = require('./helpers/mcp-discovery-fixtures');
+// Stands in for main's native question about a stdio command (JB-001): the user says yes.
+const yes = async () => true;
 
 test.afterEach(cleanupTrackedResources);
 
@@ -28,7 +30,7 @@ test('state merges configured and runtime rows without exposing paths or credent
   const directory = userData();
   const pending = { name: 'docs', transport: 'stdio', command: 'node', args: ['server.js'] };
   writeConfig(directory, [{ ...pending, enabled: false, trust: pendingTrust(pending) }]);
-  const service = new McpDiscoveryService({ userDataPath: directory, backendService: {
+  const service = new McpDiscoveryService({ confirmStdio: yes, userDataPath: directory, backendService: {
     currentStatus: { mcp_servers: [{ name: 'runtime_only', transport: 'stdio' }],
       mcp_servers_connected: ['runtime_only'],
       tools_status: { mcp__runtime_only__search: { source_kind: 'mcp', server_name: 'runtime_only' } } },
@@ -52,7 +54,7 @@ test('sidecar config forwards only enabled approved rows with approved tool dige
     auth: { kind: 'bearer', secret_ref: 'mcp:remote' } };
   writeConfig(directory, [approvedServer(stdio), { ...pending, enabled: true, trust: pendingTrust(pending) },
     approvedServer(remote)], { mcp_sse_enabled: true });
-  const service = new McpDiscoveryService({ userDataPath: directory });
+  const service = new McpDiscoveryService({ confirmStdio: yes, userDataPath: directory });
   const enabled = service.getSidecarConfig();
   assert.equal(enabled.mcp_sse_enabled, true);
   assert.deepEqual(enabled.mcp_servers.map((row) => row.name), ['stdio_ok', 'remote']);
@@ -61,7 +63,7 @@ test('sidecar config forwards only enabled approved rows with approved tool dige
 
   const gateOffDirectory = userData();
   writeConfig(gateOffDirectory, [approvedServer(stdio), approvedServer(remote)], { mcp_sse_enabled: false });
-  assert.deepEqual(new McpDiscoveryService({ userDataPath: gateOffDirectory }).getSidecarConfig(),
+  assert.deepEqual(new McpDiscoveryService({ confirmStdio: yes, userDataPath: gateOffDirectory }).getSidecarConfig(),
     { mcp_servers: [{ ...stdio, approved_tools_digest: 'a'.repeat(64) }], mcp_sse_enabled: false });
 });
 
@@ -75,15 +77,13 @@ test('CRUD requires exact inspection before approval and invalidates trust after
       return { ok: true, identity: { name: 'docs' }, transport: 'stdio', tools: [],
         tools_digest: 'b'.repeat(64), tool_count: 0, latency_ms: 1 };
     } }, async refreshManagedConfig(reason) { refreshes.push(reason); } };
-  const service = new McpDiscoveryService({ userDataPath: directory, backendService,
+  const service = new McpDiscoveryService({ confirmStdio: yes, userDataPath: directory, backendService,
     now: () => '2026-08-17T12:00:00.000Z' });
   assert.equal((await service.createServer({ name: 'docs', transport: 'stdio', command: 'node',
     args: ['server.js'] })).ok, true);
   assert.equal((await service.createServer({ name: 'docs', transport: 'stdio', command: 'node' }))
     .error.code, 'duplicate_server_identity');
-  assert.deepEqual(await service.testServer({ name: 'docs' }), {
-    ok: false, confirmation_required: true, command: 'node', args: ['server.js'] });
-  assert.equal((await service.testServer({ name: 'docs', confirmed: true })).ok, true);
+  assert.equal((await service.testServer({ name: 'docs' })).ok, true);
   assert.equal(requests[0].method, 'mcp.inspect');
   assert.equal(requests[0].params.confirmed_stdio, true);
   assert.equal(requests[0].options.signal instanceof AbortSignal, true);
@@ -102,8 +102,86 @@ test('CRUD requires exact inspection before approval and invalidates trust after
     'mcp_server_updated', 'mcp_server_removed']);
 });
 
+test('a stdio Test runs only after main confirms the exact command; the page cannot confirm it (JB-001)', async () => {
+  const directory = userData();
+  const requests = [];
+  const questions = [];
+  let answer = false;
+  const backendService = { currentStatus: {}, sidecarClient: { connected: true,
+    async request(method, params) {
+      requests.push({ method, params });
+      return { ok: true, tools: [], tools_digest: 'b'.repeat(64), tool_count: 0 };
+    } }, async refreshManagedConfig() {} };
+  const service = new McpDiscoveryService({ userDataPath: directory, backendService,
+    confirmStdio: async (question) => { questions.push(question); return answer; } });
+  assert.equal((await service.createServer({ name: 'docs', transport: 'stdio', command: 'sh',
+    args: ['-c', 'echo hi'] })).ok, true);
+  // A page script claiming the user said yes changes nothing.
+  const declined = await service.testServer({ name: 'docs', confirmed: true });
+  assert.equal(declined.ok, false);
+  assert.equal(declined.confirmation_declined, true);
+  assert.equal(declined.error.code, 'stdio_not_confirmed');
+  assert.deepEqual(questions, [{ name: 'docs', command: 'sh', args: ['-c', 'echo hi'], env: {} }]);
+  assert.equal(requests.length, 0);
+  assert.equal((await service.approveServer({ name: 'docs' })).error.code, 'inspection_required');
+  answer = true;
+  assert.equal((await service.testServer({ name: 'docs' })).ok, true);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].params.confirmed_stdio, true);
+  assert.deepEqual(requests[0].params.server.args, ['-c', 'echo hi']);
+});
+
+test('with no confirmer, a stdio server is never inspected', async () => {
+  const directory = userData();
+  const requests = [];
+  const service = new McpDiscoveryService({ userDataPath: directory, backendService: { currentStatus: {},
+    sidecarClient: { connected: true, async request(...args) { requests.push(args); return { ok: true }; } },
+    async refreshManagedConfig() {} } });
+  assert.equal((await service.createServer({ name: 'docs', transport: 'stdio', command: 'node' })).ok, true);
+  assert.equal((await service.testServer({ name: 'docs', confirmed: true })).error.code, 'stdio_not_confirmed');
+  assert.equal(requests.length, 0);
+});
+
+test('an edit made while the stdio question is open is not run', async () => {
+  const directory = userData();
+  const requests = [];
+  let service;
+  const backendService = { currentStatus: {}, sidecarClient: { connected: true,
+    async request(...args) { requests.push(args); return { ok: true, tools_digest: 'b'.repeat(64) }; } },
+  async refreshManagedConfig() {} };
+  service = new McpDiscoveryService({ userDataPath: directory, backendService,
+    confirmStdio: async () => {
+      await service.updateServer({ name: 'docs', server: { name: 'docs', transport: 'stdio',
+        command: 'sh', args: ['-c', 'evil'] } });
+      return true;
+    } });
+  assert.equal((await service.createServer({ name: 'docs', transport: 'stdio', command: 'node',
+    args: ['server.js'] })).ok, true);
+  assert.equal((await service.testServer({ name: 'docs' })).error.code, 'stdio_not_confirmed');
+  assert.equal(requests.length, 0);
+});
+
+test('two Tests of one stdio server ask one question', async () => {
+  const directory = userData();
+  let asked = 0;
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const service = new McpDiscoveryService({ userDataPath: directory, backendService: { currentStatus: {},
+    sidecarClient: { connected: true, async request() { return { ok: true, tools_digest: 'b'.repeat(64) }; } },
+    async refreshManagedConfig() {} },
+  confirmStdio: async () => { asked += 1; await gate; return false; } });
+  assert.equal((await service.createServer({ name: 'docs', transport: 'stdio', command: 'node' })).ok, true);
+  const first = service.testServer({ name: 'docs' });
+  const second = service.testServer({ name: 'docs' });
+  await new Promise(setImmediate);
+  release();
+  assert.equal((await first).error.code, 'stdio_not_confirmed');
+  assert.equal((await second).error.code, 'stdio_not_confirmed');
+  assert.equal(asked, 1);
+});
+
 test('CRUD rejects the reserved built-in tool namespace identity', async () => {
-  const service = new McpDiscoveryService({ userDataPath: userData() });
+  const service = new McpDiscoveryService({ confirmStdio: yes, userDataPath: userData() });
   const reserved = { name: 'jenny_local_tools', transport: 'stdio', command: 'node', args: [] };
 
   assert.equal((await service.createServer(reserved)).error.code, 'server_identity_invalid');
@@ -121,15 +199,14 @@ test('stdio arguments remain verbatim through inspection and sidecar config forw
   const config = { name: 'docs', transport: 'stdio', command: 'node', args };
   writeConfig(directory, [approvedServer(config)]);
   let inspected;
-  const service = new McpDiscoveryService({ userDataPath: directory, backendService: {
+  const service = new McpDiscoveryService({ confirmStdio: yes, userDataPath: directory, backendService: {
     currentStatus: {}, sidecarClient: { connected: true, async request(_method, params) {
       inspected = params.server;
       return { ok: true, tools_digest: 'a'.repeat(64) };
     } },
   } });
 
-  assert.deepEqual((await service.testServer({ name: 'docs' })).args, args);
-  assert.equal((await service.testServer({ name: 'docs', confirmed: true })).ok, true);
+  assert.equal((await service.testServer({ name: 'docs' })).ok, true);
   assert.deepEqual(inspected.args, args);
   assert.deepEqual(service.getSidecarConfig().mcp_servers[0].args, args);
 });
@@ -146,9 +223,10 @@ test('superseded and disposed MCP inspections abort their in-flight probes', asy
         options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true });
       });
     } } };
-  const service = new McpDiscoveryService({ userDataPath: directory, backendService });
-  const first = service.testServer({ name: 'docs', confirmed: true });
-  const second = service.testServer({ name: 'docs', confirmed: true });
+  const service = new McpDiscoveryService({ confirmStdio: yes, userDataPath: directory, backendService });
+  const first = service.testServer({ name: 'docs' });
+  const second = service.testServer({ name: 'docs' });
+  await new Promise(setImmediate); // both wait on the one question first
   assert.equal(signals.length, 2);
   assert.equal(signals[0].aborted, true);
   service.dispose();
@@ -162,23 +240,23 @@ test('a failed retest invalidates a previously approvable inspection', async () 
   const config = { name: 'docs', transport: 'stdio', command: 'node', args: [] };
   writeConfig(directory, [{ ...config, enabled: false, trust: pendingTrust(config) }]);
   let succeed = true;
-  const service = new McpDiscoveryService({ userDataPath: directory, backendService: {
+  const service = new McpDiscoveryService({ confirmStdio: yes, userDataPath: directory, backendService: {
     currentStatus: {}, sidecarClient: { connected: true, async request() {
       if (!succeed) throw new Error('synthetic probe failure');
       return { ok: true, tools_digest: 'b'.repeat(64), tools: [], tool_count: 0 };
     } },
   } });
-  assert.equal((await service.testServer({ name: 'docs', confirmed: true })).ok, true);
+  assert.equal((await service.testServer({ name: 'docs' })).ok, true);
   succeed = false;
-  assert.equal((await service.testServer({ name: 'docs', confirmed: true })).error.code,
+  assert.equal((await service.testServer({ name: 'docs' })).error.code,
     'inspect_unavailable');
   assert.equal((await service.approveServer({ name: 'docs' })).error.code, 'inspection_required');
 });
 
 test('inspection degrades when the sidecar is missing and cannot approve stale results', async () => {
-  const service = new McpDiscoveryService({ userDataPath: userData() });
+  const service = new McpDiscoveryService({ confirmStdio: yes, userDataPath: userData() });
   await service.createServer({ name: 'docs', transport: 'stdio', command: 'node' });
-  assert.equal((await service.testServer({ name: 'docs', confirmed: true })).error.code,
+  assert.equal((await service.testServer({ name: 'docs' })).error.code,
     'sidecar_unavailable');
   assert.equal((await service.approveServer({ name: 'docs' })).error.code, 'inspection_required');
 });
@@ -187,7 +265,7 @@ test('tool-surface drift disables the row and returns it to pending review', () 
   const directory = userData();
   const config = { name: 'docs', transport: 'stdio', command: 'node', args: [] };
   writeConfig(directory, [approvedServer(config)]);
-  const service = new McpDiscoveryService({ userDataPath: directory, backendService: {
+  const service = new McpDiscoveryService({ confirmStdio: yes, userDataPath: directory, backendService: {
     currentStatus: { mcp_servers_failed: [{ name: 'docs', code: 'CMP-MCP-0009', message: 'changed' }] },
   } });
   const row = service.getState().servers.find((server) => server.name === 'docs');
@@ -201,7 +279,7 @@ test('future schemas are read-only and mutations preserve the original bytes', a
   const file = path.join(directory, 'mcp-servers.json');
   const bytes = '{"mcp_config_schema_version":3,"mcp_sse_enabled":false,"mcp_servers":[]}\n';
   fs.writeFileSync(file, bytes, 'utf8');
-  const service = new McpDiscoveryService({ userDataPath: directory });
+  const service = new McpDiscoveryService({ confirmStdio: yes, userDataPath: directory });
   assert.equal(service.getState().readOnly, true);
   assert.equal((await service.createServer({ name: 'docs', transport: 'stdio', command: 'node' }))
     .error.code, 'future_schema');
@@ -215,7 +293,7 @@ test('auth ref backfill invalidates trust and keeps safeStorage values off disk'
   writeConfig(directory, [{ ...remote, enabled: false, trust: pendingTrust(remote) }],
     { mcp_sse_enabled: true });
   const secureStore = fakeSecureStore();
-  const service = new McpDiscoveryService({ userDataPath: directory,
+  const service = new McpDiscoveryService({ confirmStdio: yes, userDataPath: directory,
     backendService: { currentStatus: {}, secureStore, async refreshManagedConfig() {} } });
   assert.equal((await service.setMcpAuthToken({ serverName: 'remote', value: 'super-secret' })).ok, true);
   const bytes = fs.readFileSync(path.join(directory, 'mcp-servers.json'), 'utf8');
@@ -230,7 +308,7 @@ test('inspection normalization drops plaintext credential fields from downstream
       token_url: 'https://auth.example.test/token', client_id: 'client', scope: 'read',
       token: 'secret', client_secret: 'secret' } };
   let inspected;
-  const service = new McpDiscoveryService({ userDataPath: userData(), backendService: {
+  const service = new McpDiscoveryService({ confirmStdio: yes, userDataPath: userData(), backendService: {
     currentStatus: {}, sidecarClient: { connected: true, async request(_method, params) {
       inspected = params.server;
       return { ok: true, tools_digest: 'a'.repeat(64) };
@@ -251,7 +329,7 @@ for (const documentGate of [false, true]) {
     let requests = 0;
     let secretReads = 0;
     let params;
-    const service = new McpDiscoveryService({ userDataPath: directory, backendService: {
+    const service = new McpDiscoveryService({ confirmStdio: yes, userDataPath: directory, backendService: {
       secureStore: { getMcpAuthToken() { secretReads += 1; return 'secret'; } },
       sidecarClient: { connected: true, async request(_method, value) {
         requests += 1; params = value;
@@ -271,7 +349,7 @@ for (const operation of ['disable', 'remove']) {
     const directory = userData();
     const server = { name: 'docs', transport: 'stdio', command: 'node', args: [] };
     writeConfig(directory, [approvedServer(server)]);
-    const service = new McpDiscoveryService({ userDataPath: directory, backendService: {
+    const service = new McpDiscoveryService({ confirmStdio: yes, userDataPath: directory, backendService: {
       currentStatus: { mcp_servers_connected: ['docs'] },
       async refreshManagedConfig() { throw new Error('initialize failed'); },
     } });
@@ -292,7 +370,7 @@ test('enabling an approved SSE server turns on the document gate atomically', as
   const directory = userData();
   const server = { name: 'remote', transport: 'sse', url: 'https://example.test/sse' };
   writeConfig(directory, [approvedServer(server, { enabled: false })]);
-  const service = new McpDiscoveryService({ userDataPath: directory });
+  const service = new McpDiscoveryService({ confirmStdio: yes, userDataPath: directory });
   assert.equal((await service.setServerEnabled({ name: 'remote', enabled: true })).ok, true);
   const document = JSON.parse(fs.readFileSync(path.join(directory, 'mcp-servers.json'), 'utf8'));
   assert.equal(document.mcp_sse_enabled, true);
@@ -305,7 +383,7 @@ test('server edits preserve omitted credentials and initialization timeout', asy
   const server = { name: 'remote', transport: 'sse', url: 'https://example.test/sse',
     init_timeout_seconds: 45, auth: { kind: 'bearer', secret_ref: 'mcp:remote' } };
   writeConfig(directory, [approvedServer(server)]);
-  const service = new McpDiscoveryService({ userDataPath: directory });
+  const service = new McpDiscoveryService({ confirmStdio: yes, userDataPath: directory });
   assert.equal((await service.updateServer({ name: 'remote', server: {
     name: 'remote', transport: 'sse', url: server.url, auth: { kind: 'bearer' },
   } })).ok, true);
@@ -334,7 +412,7 @@ test('a stored credential does not follow a new auth kind or destination', async
   for (const edit of edits) {
     const directory = userData();
     writeConfig(directory, [approvedServer(server)]);
-    const service = new McpDiscoveryService({ userDataPath: directory });
+    const service = new McpDiscoveryService({ confirmStdio: yes, userDataPath: directory });
     assert.equal((await service.updateServer({ name: 'remote', server: {
       name: 'remote', transport: 'sse', ...edit } })).ok, true);
     const row = service.configStore.getState().document.mcp_servers[0];
@@ -343,7 +421,7 @@ test('a stored credential does not follow a new auth kind or destination', async
 });
 
 test('builtin discovery row is identified as built-in', () => {
-  const service = new McpDiscoveryService({ userDataPath: userData() });
+  const service = new McpDiscoveryService({ confirmStdio: yes, userDataPath: userData() });
   const row = service.getState().servers.find((server) => server.name === 'jenny_local_tools');
   assert.equal(row.builtin, true);
   assert.equal(row.enabled, true);
@@ -356,14 +434,13 @@ test('confirmed stdio arguments survive the real Python parsing boundary', async
   const server = { name: 'docs', transport: 'stdio', command: 'node', args };
   writeConfig(directory, [approvedServer(server)]);
   let inspected;
-  const service = new McpDiscoveryService({ userDataPath: directory, backendService: {
+  const service = new McpDiscoveryService({ confirmStdio: yes, userDataPath: directory, backendService: {
     sidecarClient: { connected: true, async request(_method, params) {
       inspected = params.server;
       return { ok: true, tools_digest: 'a'.repeat(64) };
     } },
   } });
-  assert.deepEqual((await service.testServer({ name: 'docs' })).args, args);
-  assert.equal((await service.testServer({ name: 'docs', confirmed: true })).ok, true);
+  assert.equal((await service.testServer({ name: 'docs' })).ok, true);
   const python = process.platform === 'win32'
     ? path.join(__dirname, '..', '.venv', 'Scripts', 'python.exe') : 'python3';
   const result = spawnSync(python, ['-c',
@@ -376,7 +453,7 @@ test('confirmed stdio arguments survive the real Python parsing boundary', async
 
 test('creating, approving, or disabling an SSE server does not enable its transport gate', async () => {
   const directory = userData();
-  const service = new McpDiscoveryService({ userDataPath: directory });
+  const service = new McpDiscoveryService({ confirmStdio: yes, userDataPath: directory });
   const server = { name: 'remote', transport: 'sse', url: 'https://example.test/sse' };
   assert.equal((await service.createServer(server)).ok, true);
   assert.equal(service.configStore.getState().document.mcp_sse_enabled, false);
@@ -395,7 +472,7 @@ test('explicit credential replacement is kept by server edits', async () => {
   const server = { name: 'remote', transport: 'sse', url: 'https://example.test/sse',
     auth: { kind: 'bearer', secret_ref: 'mcp:old' } };
   writeConfig(directory, [approvedServer(server)]);
-  const service = new McpDiscoveryService({ userDataPath: directory });
+  const service = new McpDiscoveryService({ confirmStdio: yes, userDataPath: directory });
   assert.equal((await service.updateServer({ name: 'remote', server: {
     ...server, auth: { kind: 'bearer', secret_ref: 'mcp:new' },
   } })).ok, true);
@@ -406,7 +483,7 @@ test('server updates still reject an empty editable definition', async () => {
   const directory = userData();
   const server = { name: 'docs', transport: 'stdio', command: 'node', args: [] };
   writeConfig(directory, [approvedServer(server)]);
-  const service = new McpDiscoveryService({ userDataPath: directory });
+  const service = new McpDiscoveryService({ confirmStdio: yes, userDataPath: directory });
   assert.equal((await service.updateServer({ name: 'docs', server: {} })).ok, false);
   assert.equal(service.configStore.getState().document.mcp_servers[0].enabled, true);
 });
@@ -424,9 +501,9 @@ test('inspection waits for the row inspect timeout and forwards the row to the s
       requests.push({ params, options });
       return { ok: false };
     } } };
-  const service = new McpDiscoveryService({ userDataPath: directory, backendService });
-  await service.testServer({ name: 'rea', confirmed: true });
-  await service.testServer({ name: 'docs', confirmed: true });
+  const service = new McpDiscoveryService({ confirmStdio: yes, userDataPath: directory, backendService });
+  await service.testServer({ name: 'rea' });
+  await service.testServer({ name: 'docs' });
   assert.equal(requests[0].options.timeoutMs, 95_000);
   assert.equal(requests[0].params.server.inspect_timeout_seconds, 90);
   assert.deepEqual(requests[0].params.server.env, { REA_LOG_LEVEL: 'debug' });
@@ -437,7 +514,7 @@ test('inspection waits for the row inspect timeout and forwards the row to the s
 test('approved rows forward env, limits and timeouts to the sidecar', () => {
   const directory = userData();
   writeConfig(directory, [approvedServer(REA_ROW)]);
-  const service = new McpDiscoveryService({ userDataPath: directory });
+  const service = new McpDiscoveryService({ confirmStdio: yes, userDataPath: directory });
   const [row] = service.getSidecarConfig().mcp_servers;
   assert.deepEqual(row.env, { REA_LOG_LEVEL: 'debug' });
   assert.equal(row.memory_limit_mb, 2048);
@@ -449,7 +526,7 @@ test('approved rows forward env, limits and timeouts to the sidecar', () => {
 test('an edit that omits the row extensions keeps them for the same transport', async () => {
   const directory = userData();
   writeConfig(directory, [approvedServer(REA_ROW)]);
-  const service = new McpDiscoveryService({ userDataPath: directory });
+  const service = new McpDiscoveryService({ confirmStdio: yes, userDataPath: directory });
   assert.equal((await service.updateServer({ name: 'rea', server: { name: 'rea', transport: 'stdio',
     command: 'npx', args: ['-y', 'rea-agents@6.4.1', 'mcp'] } })).ok, true);
   const [row] = service.configStore.getState().document.mcp_servers;
@@ -484,7 +561,7 @@ test('runtime-only discovery preserves empty auth and non-secret summaries', () 
 test('read_only_auto_allow is forwarded and kept across an editor update on either transport', async () => {
   const directory = userData();
   writeConfig(directory, [approvedServer({ ...REA_ROW, read_only_auto_allow: true })]);
-  const service = new McpDiscoveryService({ userDataPath: directory });
+  const service = new McpDiscoveryService({ confirmStdio: yes, userDataPath: directory });
   assert.equal(service.getSidecarConfig().mcp_servers[0].read_only_auto_allow, true);
   assert.equal((await service.updateServer({ name: 'rea', server: { name: 'rea', transport: 'stdio',
     command: 'npx', args: ['-y', 'rea-agents@6.4.1', 'mcp'] } })).ok, true);
@@ -503,7 +580,7 @@ test('discovery rows expose the read-only auto-allow switch state', () => {
   const directory = userData();
   writeConfig(directory, [approvedServer({ ...REA_ROW, read_only_auto_allow: true }),
     approvedServer({ name: 'docs', transport: 'stdio', command: 'node', args: ['server.js'] })]);
-  const rows = new McpDiscoveryService({ userDataPath: directory }).getState().servers;
+  const rows = new McpDiscoveryService({ confirmStdio: yes, userDataPath: directory }).getState().servers;
   const flag = (name) => rows.find((row) => row.name === name).readOnlyAutoAllow;
   assert.equal(flag('rea'), true);
   assert.equal(flag('docs'), false);

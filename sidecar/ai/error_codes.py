@@ -63,6 +63,17 @@ CMP_TOOL_PDF_ADDON_MISSING = "CMP-TOOL-0047"
 CMP_TOOL_REVIEW_FINDINGS_INVALID = "CMP-TOOL-0048"
 # Row 196: a second changing `computer` call in one model message, settled before dispatch.
 CMP_TOOL_COMPUTER_LOOK_FIRST = "CMP-TOOL-0049"
+# A tool-resource admission fault inside the harness (malformed authority
+# response, bridge unavailable, settlement conflict): the call never started.
+# Not a model loop and not a command exit. See sidecar/runtime/tool_resource_admission.py.
+CMP_TOOL_RESOURCE_ADMISSION = "CMP-TOOL-0050"
+# Row 238, the dataset tools. 0051: Jenny's Python runtime or its DuckDB engine
+# is not ready. 0052: the request was refused before anything ran (not one
+# SELECT, a path or file type that is not allowed, too many files). 0053: the
+# query ran and failed (SQL error, time limit, memory cap, saved result too big).
+CMP_TOOL_DATASET_UNAVAILABLE = "CMP-TOOL-0051"
+CMP_TOOL_DATASET_REFUSED = "CMP-TOOL-0052"
+CMP_TOOL_DATASET_QUERY_FAILED = "CMP-TOOL-0053"
 CMP_MEMORY_FAILED = "CMP-MEM-0001"
 CMP_MEMORY_FINGERPRINT_CONFLICT = "CMP-MEM-0002"
 CMP_MEMORY_INVALID_KIND = "CMP-MEM-0003"
@@ -153,6 +164,10 @@ CMP_AI_UNSUPPORTED_MODAL = "CMP-AI-0006"
 
 CMP_CHAT_INVALID_PARAMS = "CMP-CHAT-0001"
 CMP_CHAT_STREAM_FAILED = "CMP-CHAT-0002"
+# A paused turn cannot resume because its limits changed since it paused (an upgrade or a
+# changed setting): the tool budget or quota policy drifted. Re-sending the message works.
+# See sidecar/runtime/chat_resume.py.
+CMP_CHAT_LIMITS_CHANGED = "CMP-CHAT-0003"
 
 # Frozen plugin-platform allocations mirrored from services/backend/error-codes.js.
 # Keep names semantic so sidecar runtime code never inlines CMP-PLUGIN strings.

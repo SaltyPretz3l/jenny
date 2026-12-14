@@ -104,6 +104,22 @@ test('Home / End jump to the first / last entry when no text input is focused (E
   assert.equal(window.document.activeElement, entries[entries.length - 1]);
 });
 
+test('row 143 S4: Home / End on a sent audio clip\'s seek line stay with the clip', () => {
+  const dom = buildDom();
+  const window = dom.window;
+  const chatTimeline = window.document.getElementById('chatTimeline');
+  const entries = chatTimeline.querySelectorAll('.chat-entry');
+  entries[1].insertAdjacentHTML('beforeend', '<span class="message-audio-track" role="slider" tabindex="0" data-message-audio-seek></span>');
+  const track = entries[1].querySelector('[data-message-audio-seek]');
+  const controller = createChatKeyboardController({ chatTimeline, document: window.document });
+  controller.attach();
+  track.focus();
+  dispatchKey(track, 'Home');
+  assert.equal(window.document.activeElement, track);
+  dispatchKey(track, 'End');
+  assert.equal(window.document.activeElement, track);
+});
+
 test('Home / End are ignored when focus is inside a textarea (E3)', () => {
   const dom = new JSDOM(
     '<!DOCTYPE html><html><body>'

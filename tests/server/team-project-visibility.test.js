@@ -22,6 +22,7 @@ const { channelAudience, channelVisible, effectiveProjectRole } = require('../..
 const { createProjectCommandDispatcher } = require('../../services/host/project-commands');
 const { BOOT, BackendHarness, command, createFixture } = require('../helpers/command-router-fixture');
 const { createTeamDirectoryFixture } = require('./helpers/team-directory-fixture');
+require('./helpers/no-disk-flush').stubForFile();
 
 // project_a: owner admin, member_a writer, member_ro reader. project_b: member_b
 // writer only. project_c: member_a writer. project_r: member_a reader.
@@ -120,13 +121,12 @@ test('T3: forged conversation and project ids answer team_not_found and change n
   const lease = { control_generation: 1, expected_revision: `${BOOT}:1` };
   for (const [operation, params] of [['sessions.snapshot', {}], ['sessions.rename', { title: 'Taken' }],
     ['sessions.preferences', { plan_mode: true }], ['sessions.delete', {}], ['chat.send', { prompt: 'hi' }],
-    ['control.acquire', { takeover: true }], ['suggestedChanges.list', {}]]) {
-    const extra = { session_id: f.ids.b, ...(operation === 'sessions.snapshot' || operation === 'control.acquire'
+    ['suggestedChanges.list', {}]]) {
+    const extra = { session_id: f.ids.b, ...(operation === 'sessions.snapshot'
       || operation === 'suggestedChanges.list' ? {} : lease) };
     assert.equal(reason(await f.send('member', operation, params, extra)), 'team_not_found', operation);
   }
   assert.equal(f.backend.startCalls.length, 0);
-  assert.equal(f.leases.get(f.ids.b), null);
   // A project id the caller cannot see.
   assert.equal(reason(await f.send('member', 'team.project.rename', { project_id: 'project_b', name: 'Mine' })), 'team_not_found');
   assert.equal(JSON.stringify(f.backend.sessionStore.listSessions()), before);
@@ -138,11 +138,8 @@ test('T3: forged conversation and project ids answer team_not_found and change n
 
 test('T3: project.assign checks the conversation and the target, before the change', async (t) => {
   const f = await teamRouter(t);
-  const acquired = await f.send('member', 'control.acquire', { takeover: false }, { session_id: f.ids.a });
-  assert.equal(acquired.ok, true);
-  const assign = (projectId, sessionId = f.ids.a, generation = acquired.lease.generation) => f.send('member',
-    'projects.assignSession', { project_id: projectId }, { session_id: sessionId, control_generation: generation,
-      expected_revision: f.router.snapshot(sessionId).session.revision });
+  const assign = (projectId, sessionId = f.ids.a) => f.send('member',
+    'projects.assignSession', { project_id: projectId }, { session_id: sessionId });
   for (const target of ['project_b', 'project_unknown', 'project_del']) {
     assert.equal(reason(await assign(target)), 'team_not_found', target);
   }
@@ -151,9 +148,9 @@ test('T3: project.assign checks the conversation and the target, before the chan
   assert.deepEqual(f.backend.projectCalls, [], 'nothing reached the project service');
   assert.equal(f.backend.sessionStore.getSession(f.ids.a).project_id, 'project_a');
   // The conversation's own project is checked too: a reader there cannot move it.
-  const readerLease = await f.send('member', 'control.acquire', { takeover: false }, { session_id: f.ids.r });
-  assert.equal(readerLease.ok, false, 'a reader takes no lease');
-  assert.equal(reason(readerLease), 'team_project_read_only');
+  const readerMove = await assign('project_c', f.ids.r);
+  assert.equal(readerMove.ok, false, 'a reader cannot move it');
+  assert.equal(reason(readerMove), 'team_project_read_only');
   // A writer on both moves it.
   assert.equal(reason(await assign('project_c')), 'ok');
   assert.equal(f.backend.sessionStore.getSession(f.ids.a).project_id, 'project_c');
@@ -161,13 +158,11 @@ test('T3: project.assign checks the conversation and the target, before the chan
 
 test('T3: a removal between the check and the change stops project.assign', async (t) => {
   const f = await teamRouter(t);
-  const acquired = await f.send('member', 'control.acquire', { takeover: false }, { session_id: f.ids.a });
   const original = f.backend.projectApplicationService.assignSessionProject;
   let calls = 0;
   // The receipt queue runs the closure after an await: remove the member from the target then.
   f.backend.projectApplicationService.assignSessionProject = (params) => { calls += 1; return original(params); };
-  const pending = f.send('member', 'projects.assignSession', { project_id: 'project_c' }, { session_id: f.ids.a,
-    control_generation: acquired.lease.generation, expected_revision: f.router.snapshot(f.ids.a).session.revision });
+  const pending = f.send('member', 'projects.assignSession', { project_id: 'project_c' }, { session_id: f.ids.a });
   f.team.setProjectRole('member_a', 'project_c', null);
   assert.equal(reason(await pending), 'team_not_found');
   assert.equal(calls, 0);
@@ -327,10 +322,7 @@ test('E70: on a team host General takes no new or moved conversation, the owner\
       'team_project_required', `${who} names General`);
   }
   // The owner, an admin in project_a, cannot move its conversation into General.
-  const acquired = await f.send('owner', 'control.acquire', { takeover: false }, { session_id: f.ids.a });
-  assert.equal(acquired.ok, true);
-  const moved = await f.send('owner', 'projects.assignSession', { project_id: 'project_general' }, { session_id: f.ids.a,
-    control_generation: acquired.lease.generation, expected_revision: f.router.snapshot(f.ids.a).session.revision });
+  const moved = await f.send('owner', 'projects.assignSession', { project_id: 'project_general' }, { session_id: f.ids.a });
   assert.equal(reason(moved), 'team_project_required');
   assert.equal(moved.error.code, 'CMP-HOST-0003');
   assert.deepEqual(f.backend.projectCalls, [], 'nothing reached the project service');

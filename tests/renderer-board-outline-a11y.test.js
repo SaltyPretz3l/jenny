@@ -4,10 +4,9 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const { JSDOM } = require('jsdom');
 
+const { assertDeclares, loadCascade } = require('./helpers/css-cascade');
 const { createBoardOutlineView } = require('../renderer/features/board/board-outline-view');
 const actionButton = require('../renderer/inventory/action-button');
 
@@ -494,41 +493,41 @@ test('the a11y helper is loadable on its own and cuts long text to one line', ()
 
 // ---------------------------------------------------------------------------------- the stylesheet
 
-function sheet() {
-  const css = fs.readFileSync(path.join(__dirname, '..', 'styles', 'board-outline.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
-  const media = {};
-  const plain = css.replace(/@media\s*([^{]+)\{((?:[^{}]*\{[^{}]*\})*)\s*\}/g, (_all, cond, body) => { media[cond.trim()] = body; return ''; });
-  return { css, plain, media };
-}
+// The outline sheet is lazy and outside the boot cascade list, so it is parsed on its own; that file is the point here.
+const outlineCss = () => loadCascade({ sheets: ['styles/board-outline.css'] });
+const valuesOf = (rules) => rules.flatMap((rule) => rule.declarations.map(([, value]) => value));
+const pixels = (css, selector, prop, options) => Number(/^(-?\d+)px$/.exec(css.values(selector, prop, options)[0])[1]);
 
 test('the stylesheet uses tokens and system colours, shows focus and selection, and honours reduced motion and forced colours', () => {
-  const { css, plain, media } = sheet();
-  assert.doesNotMatch(css, /#[0-9a-fA-F]{3,8}\b/, 'no hex colour');
-  assert.doesNotMatch(css, /\b(?:rgb|rgba|hsl|hsla|hwb|lab|lch)\(/, 'no colour function of literals');
-  assert.doesNotMatch(plain, /\b(?:Highlight|HighlightText|CanvasText|Canvas|LinkText|ButtonText)\b/, 'system colours only where forced colours apply');
-  assert.doesNotMatch(css, /\b\d*\.?\d+m?s\b(?!\w)/, 'no duration');
-  assert.match(plain, /\.board-outline__item:focus-visible > \.board-outline__row\s*\{[^}]*outline:\s*var\(--focus-ring-width\) solid var\(--focus-ring-color\)/, 'focus uses the app token');
-  assert.match(plain, /\.board-outline__item\s*\{\s*outline:\s*none;\s*\}/, 'the row itself draws no ring, its line does');
-  assert.match(plain, /\[aria-selected="true"\] > \.board-outline__row\s*\{[^}]*background:[^}]*box-shadow:/, 'a selected row is filled and hairlined, a focused one is ringed');
+  const css = outlineCss();
+  const plain = css.rulesMatching(() => true, { at: null });
+  const everything = valuesOf(css.rules);
+  assert.deepEqual(everything.filter((value) => /#[0-9a-fA-F]{3,8}\b/.test(value)), [], 'no hex colour');
+  assert.deepEqual(everything.filter((value) => /\b(?:rgb|rgba|hsl|hsla|hwb|lab|lch)\(/.test(value)), [], 'no colour function of literals');
+  assert.deepEqual(valuesOf(plain).filter((value) => /\b(?:Highlight|HighlightText|CanvasText|Canvas|LinkText|ButtonText)\b/.test(value)), [], 'system colours only where forced colours apply');
+  assert.deepEqual(everything.filter((value) => /\b\d*\.?\d+m?s\b(?!\w)/.test(value)), [], 'no duration');
+  assertDeclares(css, '.board-outline__item:focus-visible > .board-outline__row', { outline: 'var(--focus-ring-width) solid var(--focus-ring-color)' }, { at: null }); // focus uses the app token
+  assert.ok(css.rulesFor('.board-outline__item', { at: null }).some((rule) => rule.declarations.length === 1 && rule.declarations[0].slice(0, 2).join(': ') === 'outline: none'), 'the row itself draws no ring, its line does');
+  assertDeclares(css, '.board-outline__item[aria-selected="true"] > .board-outline__row', { background: /./, 'box-shadow': /./ }, { at: null }); // a selected row is filled and hairlined, a focused one is ringed
 
-  const motion = media['(prefers-reduced-motion: reduce)'];
-  assert.ok(motion, 'a reduced-motion block');
-  assert.match(motion, /transition:\s*none/);
-  const forced = media['(forced-colors: active)'];
-  assert.ok(forced, 'a forced-colours block');
-  assert.match(forced, /\[aria-selected="true"\][^{]*\{[^}]*(?:background|outline)[^}]*Highlight/, 'selection in system colours');
-  assert.match(forced, /:focus-visible[^{]*\{[^}]*outline[^}]*CanvasText/, 'the ring in a system colour');
-  assert.match(forced, /HighlightText/, 'text on the selection is readable');
+  const motion = css.rulesMatching(() => true, { at: '(prefers-reduced-motion: reduce)' });
+  assert.ok(motion.length > 0, 'a reduced-motion block');
+  assert.ok(motion.some((rule) => rule.declarations.some(([prop, value]) => prop === 'transition' && /^none\b/.test(value))), 'transitions stop');
+  const forced = css.rulesMatching(() => true, { at: '(forced-colors: active)' });
+  assert.ok(forced.length > 0, 'a forced-colours block');
+  const forcedDecls = (test) => forced.filter(test).flatMap((rule) => rule.declarations);
+  assert.ok(forcedDecls((rule) => rule.selector.includes('[aria-selected="true"]')).some(([prop, value]) => /^(?:background|outline)/.test(prop) && /Highlight/.test(value)), 'selection in system colours');
+  assert.ok(forcedDecls((rule) => rule.selector.includes(':focus-visible')).some(([prop, value]) => /^outline/.test(prop) && /CanvasText/.test(value)), 'the ring in a system colour');
+  assert.ok(valuesOf(forced).some((value) => /HighlightText/.test(value)), 'text on the selection is readable');
 });
 
 test('the controls on a row are at least 24 by 24 CSS pixels', () => {
-  const { plain } = sheet();
-  const more = /\.board-outline__act--more\s*\{([^}]*)\}/.exec(plain)[1];
-  assert.ok(Number(/width:\s*(\d+)px/.exec(more)[1]) >= 24);
-  assert.ok(Number(/height:\s*(\d+)px/.exec(more)[1]) >= 24);
-  const small = /\.btn--sm\s*\{[^}]*--btn-min-height:\s*(\d+)px/.exec(fs.readFileSync(path.join(__dirname, '..', 'styles', 'components', 'buttons.css'), 'utf8'));
-  assert.ok(Number(small[1]) >= 24, 'the Rename, Ungroup and Remove buttons');
-  const mark = Number(/\.board-outline__caret\s*\{[^}]*width:\s*(\d+)px/.exec(plain)[1]);
-  const reach = Number(/\.board-outline__caret::before\s*\{[^}]*inset:\s*-(\d+)px/.exec(plain)[1]);
+  const css = outlineCss();
+  const outside = { at: null };
+  assert.ok(pixels(css, '.board-outline__act--more', 'width', outside) >= 24);
+  assert.ok(pixels(css, '.board-outline__act--more', 'height', outside) >= 24);
+  assert.ok(pixels(loadCascade(), '.btn--sm', '--btn-min-height') >= 24, 'the Rename, Ungroup and Remove buttons');
+  const mark = pixels(css, '.board-outline__caret', 'width', outside);
+  const reach = -pixels(css, '.board-outline__caret::before', 'inset', outside);
   assert.ok(mark + 2 * reach >= 24, 'the open/close mark has a 24 pixel target');
 });

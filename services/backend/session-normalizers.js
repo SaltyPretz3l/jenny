@@ -1,4 +1,5 @@
-const { normalizeReasoningEffort } = require('../../reasoning-effort-profiles');
+const path = require('node:path');
+const { normalizeReasoningEffort } = require('../../shared/reasoning-effort-profiles');
 const {
   GENERAL_PROJECT_ID,
   normalizeProjectId,
@@ -313,7 +314,42 @@ function teamPreferencesPatch(change, record = {}) {
   return patch;
 }
 
+function normalizeSessionWorktreePath(value) {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  // eslint-disable-next-line no-control-regex -- reject NUL/control bytes in persisted worktree paths.
+  if (!trimmed || trimmed.length > 4096 || /[\u0000-\u001f\u007f]/u.test(trimmed)) return null;
+  if (!path.isAbsolute(trimmed)) return null;
+  return trimmed;
+}
+
+function sanitizePublicSessionSummary(summary) {
+  if (!summary || typeof summary !== 'object' || Array.isArray(summary)) return summary;
+  if (!Object.hasOwn(summary, 'worktree_path')) return summary;
+  const { worktree_path: worktreePath, ...rest } = summary;
+  return worktreePath ? { ...rest, worktree_active: true } : rest;
+}
+
+function persistSessionToStore(sessionStore, session) {
+  if (!sessionStore || typeof sessionStore !== 'object'
+    || typeof sessionStore._read !== 'function'
+    || typeof sessionStore._write !== 'function') {
+    throw new Error('Session store is unavailable.');
+  }
+  const sessionId = String(session?.id || '').trim();
+  if (!sessionId) throw new Error('Session id is required.');
+  const payload = sessionStore._read();
+  const sessions = payload.sessions && typeof payload.sessions === 'object' && !Array.isArray(payload.sessions)
+    ? payload.sessions
+    : {};
+  payload.sessions = sessions;
+  sessions[sessionId] = session;
+  if (sessionStore._write(payload) === false) throw new Error('session_persist_failed');
+  return typeof sessionStore._toSummary === 'function' ? sessionStore._toSummary(session) : session;
+}
+
 module.exports = {
+  persistSessionToStore,
   TEAM_CONVERSATION_PREFERENCES,
   normalizePreferenceLog,
   normalizeTeamToolSwitches,
@@ -336,6 +372,8 @@ module.exports = {
   normalizeReasoningEffort,
   normalizeSessionProjectId,
   normalizeSessionStartDate,
+  normalizeSessionWorktreePath,
   normalizeToolCategoryOverrides,
   normalizeToolConnectionOverrides,
+  sanitizePublicSessionSummary,
 };

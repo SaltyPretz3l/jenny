@@ -1,11 +1,11 @@
 const {
   isPlainUserAssistantMessage,
-} = require('./session-shadow-store');
+} = require('./message-normalization');
 const { APPLICATION_TURN_WAKE, isUnattendedApplicationTurn } = require('./application-turns');
 const {
   normalizeManagedReasoningEffortForModel,
   normalizeReasoningEffort,
-} = require('../../reasoning-effort-profiles');
+} = require('../../shared/reasoning-effort-profiles');
 const {
   ensureArray,
 } = require('../value-utils');

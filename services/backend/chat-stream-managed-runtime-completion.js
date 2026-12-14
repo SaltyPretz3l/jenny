@@ -1,3 +1,13 @@
+'use strict';
+
+const {
+  buildTerminalMessageExtras,
+  completionEventFields,
+  patchLastSegmentDiscardedDrafts,
+} = require('./chat-stream-discarded-drafts');
+const { settleAssistantCompletion } = require('./chat-stream-session-lifecycle');
+const { undrawnImagePromptFields } = require('./image-prompt-pin');
+
 function buildToolworkOnlyFallback({ successfulCount, failedCount }) {
   if (failedCount > 0) {
     return [
@@ -128,10 +138,171 @@ function emitDeterministicCompletion(ctx, content) {
   return ctx.beginVisibleCompletionFinalization();
 }
 
+// Legacy non-coordinator settlement path retained for lightweight test stubs
+// that omit `service.terminalCoordinator` / `turnLease`.
+async function settleLegacyAssistantCompletion(ctx) {
+  const {
+    service,
+    adapter,
+    resolvedSessionId,
+    streamId,
+    turnId,
+    turnLease,
+    transcriptCollector,
+    assistantBaseMessageId,
+    normalizedPreferences,
+    normalizedInteractiveResponse,
+    exchangeTitle,
+    onVisibleCompletion,
+  } = ctx;
+  const assistantTimestamp = new Date().toISOString();
+  transcriptCollector.completeCurrentPhase({}, assistantTimestamp);
+
+  if (!ctx.hasPersistedSegments) {
+    ctx.visibleAssistantMessageId = assistantBaseMessageId;
+  }
+
+  if (typeof service._emitServiceLog === 'function') {
+    service._emitServiceLog('DEBUG', 'chat.stream_emit_complete_event', {
+      sessionId: resolvedSessionId,
+      streamId,
+      model: ctx.model,
+    });
+  }
+
+  ctx.emitThinkingStatus('');
+  ctx.visibleCompletionEmitted = true;
+  ctx.emitChatStream({
+    type: 'complete',
+    content: rendererCompleteContent(ctx),
+    ...(ctx.turnUsage ? { usage: ctx.turnUsage } : {}),
+    ...(ctx.resumableStop ? { resumableStop: ctx.resumableStop } : {}),
+    ...completionEventFields(ctx.completion),
+    ...(ctx.discardedDrafts ? { discardedDrafts: ctx.discardedDrafts } : {}),
+    ...undrawnImagePromptFields(service, resolvedSessionId, turnLease?.identity),
+    ...ctx.eventBase,
+  }, { channel: 'control', phase: null });
+
+  if (typeof onVisibleCompletion === 'function') {
+    onVisibleCompletion({
+      sessionId: resolvedSessionId,
+      messageId: ctx.visibleAssistantMessageId,
+      content: ctx.assistantText,
+      model: ctx.model,
+      usage: ctx.turnUsage,
+    });
+  }
+
+  if (typeof service._emitServiceLog === 'function') {
+    service._emitServiceLog('DEBUG', 'chat.stream_start_settle_assistant_completion', {
+      sessionId: resolvedSessionId,
+      streamId,
+      model: ctx.model,
+    });
+  }
+
+  const settleOutcome = await settleAssistantCompletion(adapter, {
+    messageId: assistantBaseMessageId,
+    content: ctx.assistantText,
+    reasoningEntries: ctx.reasoningEntries,
+    parentStreamId: streamId,
+    phases: transcriptCollector.slice.phases,
+    visibleSegments: transcriptCollector.slice.visibleSegments,
+    toolSteps: transcriptCollector.slice.toolSteps,
+    model: ctx.model,
+    requestId: turnId,
+    streamId,
+    normalizedPreferences,
+    normalizedInteractiveResponse,
+    exchangeTitle,
+    timestamp: assistantTimestamp,
+    persistAssistantMessage: () => {
+      if (ctx.hasPersistedSegments) {
+        const segmentSummary = ctx.persistCurrentTextSegment({
+          resumableStop: ctx.resumableStop,
+          discardedDrafts: ctx.discardedDrafts,
+          completion: ctx.completion,
+        });
+        if (segmentSummary === undefined) {
+          patchLastSegmentDiscardedDrafts(
+            service.sessionStore,
+            resolvedSessionId,
+            ctx.persistedTextSegmentIds,
+            ctx.discardedDrafts,
+            ctx.completion
+          );
+        }
+        transcriptCollector.resetSlice();
+        if (segmentSummary === null || ctx.segmentPersistRefused) {
+          return null;
+        }
+        return { persisted: 'segments' };
+      }
+      if (!String(ctx.assistantText || '').trim()) {
+        return { persisted: 'tool_rows_only' };
+      }
+      ctx.visibleAssistantMessageId = assistantBaseMessageId;
+      return adapter.appendMessage(
+        {
+          id: assistantBaseMessageId,
+          role: 'assistant',
+          content: ctx.assistantText,
+          timestamp: assistantTimestamp,
+          finalizedAt: assistantTimestamp,
+          client_message_id: assistantBaseMessageId,
+          model_used: ctx.model,
+          ...buildTerminalMessageExtras({
+            resumableStop: ctx.resumableStop,
+            discardedDrafts: ctx.discardedDrafts,
+            completion: ctx.completion,
+          }),
+          ...transcriptCollector.buildAssistantMessageFields({
+            fallbackReasoningEntries: ctx.reasoningEntries,
+          }),
+        },
+        { model: ctx.model }
+      );
+    },
+  });
+
+  if (typeof service._emitServiceLog === 'function') {
+    service._emitServiceLog('DEBUG', 'chat.stream_end_settle_assistant_completion', {
+      sessionId: resolvedSessionId,
+      streamId,
+      model: ctx.model,
+    });
+  }
+
+  const assistantRefused = settleOutcome?.ok === false;
+  ctx.terminalPersistRefused = assistantRefused;
+  if (assistantRefused || ctx.userMessagePersistRefused) {
+    ctx.emitDurabilityWarning({
+      scope: assistantRefused
+        ? (ctx.userMessagePersistRefused ? 'turn' : 'assistant')
+        : 'user',
+      reason: ctx.derivePersistRefusalReason(),
+    });
+  }
+  if (
+    settleOutcome?.ok === true
+    && settleOutcome.recapPersisted === false
+    && typeof service._emitServiceLog === 'function'
+  ) {
+    service._emitServiceLog('WARN', 'chat.round_recap_persist_refused', {
+      sessionId: resolvedSessionId,
+      streamId,
+    });
+  }
+
+  transcriptCollector.resetSlice();
+  return true;
+}
+
 module.exports = {
   applyAuthoritativeTerminalText,
   emitDeterministicCompletion,
   logThinkingOnlyCompletion,
   recoverToolworkOnlyCompletion,
   rendererCompleteContent,
+  settleLegacyAssistantCompletion,
 };

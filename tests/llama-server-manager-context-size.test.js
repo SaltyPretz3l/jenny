@@ -229,6 +229,19 @@ test('the memory plan caps the spawned context while the status keeps the reques
   assert.equal(h.launches.length, 1, 'a capped context is not a relaunch loop');
 });
 
+test('row 187 W2: a ready server reports the memory layout its argv says; a reused one and a stop report none', async () => {
+  const h = makeHarness({
+    memoryPlan: () => ({ contextSize: 65_536, extraArgs: [...MEMORY_ARGS, '-ngl', 'all'], reason: 'fits', fittedContext: 65_536, gpuLayers: -1, marginMb: 3072 }),
+  });
+  const status = await h.manager.start({ modelTag: PROFILE.modelTag, contextSize: 65_536 });
+  assert.deepEqual(status.memoryLayout, { placement: 'all', gpuLayers: null, cacheTypeK: 'q8_0', cacheTypeV: 'q8_0' });
+  await h.manager.stop();
+  assert.equal(h.manager.getStatus().memoryLayout, null, 'a stop forgets the layout');
+
+  const reused = makeHarness({ reused: true });
+  assert.equal((await reused.manager.start({ contextSize: 65_536 })).memoryLayout, null, 'a reused server\'s argv is unknown');
+});
+
 test('a spill is logged as a warning', async () => {
   const h = makeHarness({
     memoryPlan: (options) => ({ contextSize: options.requestedContext, extraArgs: [], reason: 'spill', gpuLayers: 40 }),

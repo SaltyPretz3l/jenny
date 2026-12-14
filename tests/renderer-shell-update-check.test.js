@@ -1,14 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { loadRendererApp, waitForUi } = require('./helpers/renderer-shell-harness');
+const { loadRendererTestApp, waitForUi } = require('./helpers/renderer-shell-harness');
 
-async function loadRendererTestApp(t, options) {
-  const app = await loadRendererApp(options);
-  t.after(async () => {
-    await app.dispose();
-  });
-  return app;
-}
 
 test('check-for-updates row fills the version note and runs a user-initiated check', async (t) => {
   let checkCalls = 0;

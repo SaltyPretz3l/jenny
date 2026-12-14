@@ -1,6 +1,6 @@
 'use strict';
 
-// Remove team for a row with no manager (a needs_repair row, a deleted row, a held one), extracted from
+// Remove team for a row with no manager (a needs_repair row or a held one), extracted from
 // team-service.js (at its size ceiling). A row whose file loads now starts its manager and the removal is refused (the
 // caller refreshes and sees the team). Otherwise the order is the one every removal has (dropRevoked): the team's
 // directory goes first, with its chat client and unsent drafts, and the device key only after it, so a directory that
@@ -11,12 +11,12 @@ const { STICKY_REPAIRS } = require('./team-service-helpers');
 const { failureOf, invalidRequest, teamFailure } = require('./team-errors');
 
 /**
- * deps: `userDataPath`, `deviceKeys`, `repairs` (team id -> reason), `deleted` and `heldTeams` (the row sets: `has`,
+ * deps: `userDataPath`, `deviceKeys`, `repairs` (team id -> reason), `heldTeams` (the row set: `has`,
  * `forget`), `chats` (`drop`), `drafts` (`forget`), `addManager(record)`, `push()`, `say`.
  */
-function createRepairRemoval({ userDataPath, deviceKeys, repairs, deleted, heldTeams, chats, drafts, addManager, push, say }) {
+function createRepairRemoval({ userDataPath, deviceKeys, repairs, heldTeams, chats, drafts, addManager, push, say }) {
   return function removeRepair(teamId) {
-    const loaded = STICKY_REPAIRS.has(repairs.get(teamId)) || deleted.has(teamId) || heldTeams.has(teamId) ? null
+    const loaded = STICKY_REPAIRS.has(repairs.get(teamId)) || heldTeams.has(teamId) ? null
       : loadClientFile(userDataPath, teamId);
     if (loaded && loaded.ok) {
       addManager(loaded.record);
@@ -33,7 +33,6 @@ function createRepairRemoval({ userDataPath, deviceKeys, repairs, deleted, heldT
       return failureOf(error);
     }
     repairs.delete(teamId);
-    deleted.forget(teamId);
     heldTeams.forget(teamId);
     push();
     return { ok: true };

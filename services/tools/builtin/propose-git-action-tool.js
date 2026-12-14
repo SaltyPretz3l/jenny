@@ -77,10 +77,12 @@ module.exports = {
     const result = await publishProposal(NAME, RESULT, validated.value, captured.binding, live, context);
     const verification = result.isError ? '' : approvedVerification(context, live);
     if (!verification) return result;
+    // A reminder, not an approval: "the plan you were approved" read as a fresh
+    // approval once, and the model restarted a finished plan (2026-12-14 review).
     return {
       ...result,
-      content: `${result.content} The plan you were approved said to check: "${verification}". `
-        + 'If any part of that did not run, tell the user in your answer.',
+      content: `${result.content} Reminder, not a new approval: the plan the user approved earlier listed these checks: "${verification}". `
+        + 'If any of them did not run, say so in your answer. The plan is finished; do not restart it.',
     };
   },
 };

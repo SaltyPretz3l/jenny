@@ -43,11 +43,7 @@ function tuningState() {
   };
 }
 
-function deferred() {
-  let resolve;
-  const promise = new Promise((done) => { resolve = done; });
-  return { promise, resolve };
-}
+const { deferred } = require('./helpers/deferred');
 
 // Real config store + real manager over stubbed spawns (every launch a new pid;
 // a handle's onExit reports a crash) + the drawer over both. Tests fill

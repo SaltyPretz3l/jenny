@@ -135,17 +135,11 @@ test('4b. while held a held team can still be removed from this PC: nothing is s
   assert.equal(w.managers.live().length, 1, 'the removed team does not come back');
 });
 
-test('5. status polled while held starts nothing: a needs_repair file that now loads, a deleted-team recheck that is due', async (t) => {
-  const w = world(t, { teams: 2 });
+test('5. status polled while held starts nothing: a needs_repair file that now loads stays held', async (t) => {
+  const w = world(t, { teams: 1 });
   await tick(20);
-  // Team 0: the host says it was deleted; its row stays with no manager.
-  const deletedId = w.records[0].team_id;
-  const first = w.managers.made.find((m) => m.teamId === deletedId);
-  for (const listener of first.listeners) listener({ event_type: 'team_deleted', owner_name: 'Olive', deleted_at: 5 });
-  await tick(10);
-  assert.equal(w.service().snapshot().teams.find((row) => row.team_id === deletedId).state, 'deleted');
-  // Team 1: its file breaks, so a restart lists it as needs_repair; then it is fixed again.
-  const repairId = w.records[1].team_id;
+  // Its file breaks, so a restart lists it as needs_repair; then it is fixed again.
+  const repairId = w.records[0].team_id;
   const good = fs.readFileSync(clientFilePath(w.dir, repairId), 'utf8');
   await w.flip('local_only');
   fs.writeFileSync(clientFilePath(w.dir, repairId), '{"broken":');
@@ -160,7 +154,6 @@ test('5. status polled while held starts nothing: a needs_repair file that now l
   assert.equal(w.managers.made.length, made, 'no manager started by status');
   assert.equal(w.managers.live().length, 0);
   const rows = w.service().snapshot().teams;
-  assert.deepEqual(rows.filter((row) => row.team_id === deletedId).map((row) => row.state), ['deleted'], 'the deleted row is not probed');
   assert.deepEqual(rows.filter((row) => row.team_id === repairId).map((row) => row.state), ['force_local'], 'the fixed file is held, not started');
 });
 

@@ -8,7 +8,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const paneModel = require('../renderer/shell/renderer-pane-model');
+const paneModel = require('../shared/renderer-pane-model');
 const { createPaneLayoutController } = require('../renderer/shell/renderer-pane-layout-controller');
 const {
   resolvePanelSessionId,

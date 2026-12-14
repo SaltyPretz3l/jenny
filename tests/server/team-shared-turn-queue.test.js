@@ -13,6 +13,8 @@ const { RESUME_EVENT } = require('../../server/team/shared-turn-queue');
 const { QUEUE_MAX, readTeamQueue, teamQueueField, writeTeamQueue } = require('../../services/backend/session-team-queue');
 const { dataFrames } = require('./helpers/session-scope-fixture');
 const { BOUNDED, reasonOf, setup } = require('./helpers/team-approvals-fixture');
+const { pollUntil } = require('./helpers/poll-wait');
+require('./helpers/no-disk-flush').stubForFile();
 
 const EVENT = 'team_conv_queue_changed';
 const ask = (s, who, prompt, sessionId = s.sP) => s.send(who, 'chat.send', { prompt }, { session_id: sessionId });
@@ -30,11 +32,7 @@ function endTurn(s, sessionId = s.sP) {
 }
 
 async function until(check, label) {
-  for (let i = 0; i < 200; i += 1) {
-    if (check()) return;
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  assert.fail(`timed out waiting for ${label}`);
+  if (!(await pollUntil(check, { timeoutMs: 2000, stepMs: 10 }))) assert.fail(`timed out waiting for ${label}`);
 }
 
 // An ask that starts a turn. The fixture's backend writes the prompt row without its author; the real runtime stamps
@@ -53,7 +51,7 @@ test('no driver seat: any writer asks without a lease; an ask during a turn join
   const s = await setup(t);
   const alice = s.h.attach('alice');
   await running(s);
-  assert.equal(s.h.leases.get(s.sP), null, 'no lease was taken');
+  assert.equal(s.h.leases, undefined, 'team host holds no control leases');
   const queued = await ask(s, 'alice', 'second ask, secret words');
   assert.equal(queued.ok, true, JSON.stringify(queued));
   assert.deepEqual([queued.queued, queued.position, queued.session_id], [true, 1, s.sP]);

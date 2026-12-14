@@ -37,6 +37,7 @@ VLLM_VISION_MODEL_PREFIXES = (
     "minicpm-v",
 )
 QWEN38_MODEL_PREFIXES = ("qwen3.8", "qwen38", "qwen-3.8")
+QWEN4_MODEL_PREFIXES = ("qwen4", "qwen-4")
 # Bonsai 2 = PrismML's ternary Qwen3.8-27B. Only whole 27B forms match, with or
 # without the hyphen after "bonsai": "ternary-bonsai-2" / "bonsai-2" are string
 # prefixes of the previous generation's "ternary-bonsai-27b" / "bonsai-27b", and
@@ -122,6 +123,12 @@ def is_qwen38_model(name: str | None) -> bool:
     """
 
     return _names_family(canonical_model_token(name), QWEN38_MODEL_PREFIXES)
+
+
+def is_qwen4_model(name: str | None) -> bool:
+    """Return whether ``name`` identifies a Qwen4 model variant."""
+
+    return _names_family(canonical_model_token(name), QWEN4_MODEL_PREFIXES)
 
 
 def is_bonsai2_model(name: str | None) -> bool:

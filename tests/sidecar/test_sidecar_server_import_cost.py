@@ -122,7 +122,27 @@ import sys
 # chat_resume_validate load on first use, so they add nothing here.
 # 2026-12-08: 437, re-recorded at the full CI gate on main after the row 223/224 merges (the
 # graph fell below the 439 floor, so the budget is tightened back to what loads now).
-_MEASURED_SIDECAR_MODULES = 437
+# 2026-12-09: 397 (row 232 Slice A4: chat_decision_support.run_tool_loop defers
+# sidecar.ai.routing.tool_loop and its 14 sibling modules + exclusive collaborators to first
+# turn, shedding 40 eager boot modules; Slice A3 also folded tool_loop_text_tool_calls into
+# tool_loop_wind_down).
+# 2026-12-10: 391 (row 235 W3.1-W3.3: retired V5 ResponsesDescriptor and consolidated the four
+# sidecar/ai/tools/builtins/*_settings.py leaves into builtins/settings.py, shedding 6 eager
+# boot modules).
+# 2026-12-10: 383 (row 235 W3.5: deferred request_dispatch_{commit,session_title,suggestions,compact}
+# and their auxiliary prompt/helper modules behind per-method lazy imports in request_dispatch.py,
+# shedding 8 eager boot modules).
+# 2026-12-10: 381 (row 235 W4.4: deferred tool_execution_io, store_migrations_legacy, and
+# diagnostics_handlers behind lazy runtime boundaries, shedding 3 eager boot modules).
+# 2026-12-11: 373 (row 236 W4.4: workspace_manifest_scan reads filesystem_common instead of
+# filesystem, and monitor_manager reads shell_background_process instead of shell_background,
+# a net 10 eager boot modules shed; the owned_process split adds owned_process_termination and
+# owned_process_types, +2). Merged with main's shell_read_extras (read-only command approvals,
+# 8fb22d88c), which main carried inside its 381: 373 + 1 = 374.
+# 2026-12-11: 375 (row 238 d9bc41741 moved the tool-policy dataclasses out of config_models,
+# at the 600-line cap, into config_models_tool_policy; re-exported, no imports of its own, so it
+# cannot load lazily). Raised with the owner's approval.
+_MEASURED_SIDECAR_MODULES = 375
 _MAX_SIDECAR_MODULES = _MEASURED_SIDECAR_MODULES
 # Floored as well as capped: without a lower bound, a later graph reduction to
 # (say) 320 would leave this recorded 345 stale and silently widen the slack to
@@ -133,7 +153,6 @@ _DEFERRED_PROVIDER_MODULES = {
     "sidecar.ai.engines.ollama",
     "sidecar.ai.engines.openai_compatible",
     "sidecar.ai.engines.replay",
-    "sidecar.ai.engines.responses_descriptor",
     "sidecar.ai.engines.vllm_engine",
 }
 
@@ -174,7 +193,9 @@ def test_server_import_graph_stays_within_module_budget() -> None:
         "sidecar.runtime.owned_process_identity",
         "sidecar.ai.tools.workspace_mutation_journal_store",
         "sidecar.ai.tools.workspace_retention",
-    }), "MCP transports, resume execution and journal storage must load on request use"
+        "sidecar.ai.routing.tool_loop",
+        "sidecar.ai.routing.tool_loop_run",
+    }), "MCP transports, tool loop, resume execution and journal storage must load on request use"
     assert len(loaded) <= _MAX_SIDECAR_MODULES, (
         f"importing sidecar.server loaded {len(loaded)} sidecar modules; "
         f"the limit is {_MAX_SIDECAR_MODULES}. Investigate the new eager import "
@@ -185,6 +206,39 @@ def test_server_import_graph_stays_within_module_budget() -> None:
         f"the recorded floor of {_MIN_SIDECAR_MODULES}. The graph shrank -- re-record "
         "_MEASURED_SIDECAR_MODULES so the budget keeps its original tightness."
     )
+
+
+# Row 236 W4.4: building a stack must not pull the builtin tool handler trees.
+# The registry binds lazy proxies and configures tools through builtins.settings,
+# so the handlers load with the first tool call, not with the container.
+_CONFIGURE_DEFERRED_HANDLER_MODULES = (
+    "sidecar.ai.tools.builtins.filesystem",
+    "sidecar.ai.tools.builtins.shell",
+    "sidecar.ai.tools.builtins.shell_background",
+    "sidecar.ai.tools.builtins.git_ops",
+    "sidecar.ai.tools.builtins.git_tracking",
+    "sidecar.ai.tools.builtins.grep_search",
+)
+
+
+def test_container_configure_defers_builtin_tool_handlers() -> None:
+    code = (
+        "import json, sys\n"
+        "from sidecar.ai.container import BrainContainer\n"
+        "container = BrainContainer()\n"
+        "container.configure({})\n"
+        f"watched = {_CONFIGURE_DEFERRED_HANDLER_MODULES!r}\n"
+        "print(json.dumps([n for n in watched if n in sys.modules]))\n"
+        "container.close()\n"
+    )
+    completed = subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    loaded = json.loads(completed.stdout.strip().splitlines()[-1])
+    assert loaded == [], f"BrainContainer.configure() imported tool handler modules: {loaded}"
 
 
 def test_server_import_defers_provider_engines() -> None:

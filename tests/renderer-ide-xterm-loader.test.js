@@ -342,13 +342,12 @@ test('the theme link is injected once on first mount and addons load concurrentl
   assert.equal(links().length, 1, 'a later Start never injects a second link');
 });
 
-test('styles.css no longer imports the terminal theme; the run/test output link style stays eager', () => {
-  const fs = require('fs');
-  const path = require('path');
-  const root = path.join(__dirname, '..');
-  const styles = fs.readFileSync(path.join(root, 'styles.css'), 'utf8');
-  assert.doesNotMatch(styles, /ide-terminal-theme\.css/);
-  assert.doesNotMatch(fs.readFileSync(path.join(root, 'styles/ide-terminal-theme.css'), 'utf8'), /\.ide-output-link/);
-  assert.match(fs.readFileSync(path.join(root, 'styles/ide-problems.css'), 'utf8'), /\.ide-output-link\s*\{/);
-  assert.match(styles, /@import url\("\.\/styles\/ide-problems\.css"\);/);
+test('the terminal theme is not a boot sheet; the run/test output link style is in the manifest', () => {
+  const manifest = require('../renderer/shared/stylesheet-manifest'); // the cascade (row 236 W1.1)
+  const { loadCascade } = require('./helpers/css-cascade');
+  assert.equal(manifest.rankOf('styles/ide-terminal-theme.css'), -1, 'the terminal theme is not a boot sheet');
+  // These two are about which sheet holds the rule: the theme is the lazy one, the problems sheet is eager.
+  assert.deepEqual(loadCascade({ sheets: ['styles/ide-terminal-theme.css'] }).rulesMatching(/\.ide-output-link/).map((rule) => rule.selector), []);
+  assert.ok(loadCascade({ sheets: ['styles/ide-problems.css'] }).rulesFor('.ide-output-link').length > 0);
+  assert.ok(manifest.rankOf('styles/ide-problems.css') >= 0, 'the problems sheet is in the cascade');
 });

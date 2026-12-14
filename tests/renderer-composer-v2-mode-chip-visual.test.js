@@ -1,7 +1,7 @@
 /* Composer V2 mode-chip CSS class and token contract.
  *
  * JSDOM cannot reliably compute @media (prefers-reduced-motion: reduce) rules, so this file
- * pins the contract textually against the imported chat-composer CSS surface. Two halves:
+ * pins the contract against the parsed stylesheet cascade. Two halves:
  *   1. DOM-level: confirm CSS classes / icon spans / chip data attributes are applied.
  *   2. Stylesheet contract: confirm the shared chip token remains without retired variants. */
 
@@ -11,20 +11,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { JSDOM } = require('jsdom');
 
+const { loadCascade } = require('./helpers/css-cascade');
+
 const { createComposerModeChipsRenderer } = require('../renderer/chat/renderer-composer-v2-render');
-
-const STYLES_ENTRY_PATH = path.join(__dirname, '..', 'styles.css');
-const STYLES_CSS = readComposerCssSurface();
-
-function readComposerCssSurface() {
-  const stylesCss = fs.readFileSync(STYLES_ENTRY_PATH, 'utf8');
-  return stylesCss
-    .split(/\r?\n/)
-    .map((line) => line.match(/url\("\.\/styles\/(chat-composer[^"]*\.css)"\)/)?.[1])
-    .filter(Boolean)
-    .map((fileName) => fs.readFileSync(path.join(__dirname, '..', 'styles', fileName), 'utf8'))
-    .join('\n');
-}
 
 function buildHarness(t) {
   const dom = new JSDOM('<!doctype html><body><div id="composerModeChips"><div id="composerModeChipsAnnouncer" class="sr-only" aria-live="polite"></div><span id="composerRunModeHint"></span></div><div id="composerRunModeSlot"></div></body>');
@@ -60,16 +49,16 @@ test('stylesheet: the rail-config lock never keys on the streaming lifecycle (sp
   // toggles, and settings gear USABLE while a turn streams; the rail lock may
   // only cover the brief preflight window. A streaming-keyed [data-rail-config]
   // lock re-creates the exact owner-reported "controls locked while streaming".
-  assert.doesNotMatch(
-    STYLES_CSS,
-    /data-send-lifecycle='streaming'[^{]*\[data-rail-config\]/,
+  assert.deepEqual(
+    loadCascade().rulesMatching(/data-send-lifecycle="streaming"[^{]*\[data-rail-config\]/).map((rule) => rule.selector),
+    [],
     'no streaming-keyed rail-config lock'
   );
 });
 
 test('markup: the run-mode slot is never rail-locked (the switcher stays live in every send phase)', () => {
-  const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
-  const slotTag = indexHtml.match(/<div[^>]*id="composerRunModeSlot"[^>]*>/)?.[0];
-  assert.ok(slotTag, 'run-mode slot present');
-  assert.doesNotMatch(slotTag, /data-rail-config/, 'spec §4: the switcher is never disabled mid-turn');
+  const indexDoc = new JSDOM(fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8')).window.document;
+  const slot = indexDoc.querySelector('div#composerRunModeSlot');
+  assert.ok(slot, 'run-mode slot present');
+  assert.equal(slot.hasAttribute('data-rail-config'), false, 'spec §4: the switcher is never disabled mid-turn');
 });

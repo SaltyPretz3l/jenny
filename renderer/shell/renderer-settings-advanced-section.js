@@ -28,7 +28,7 @@
   }
 
   const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
-    || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+    || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
   function fieldKeyOf(descriptorId) {
     return String(descriptorId || '').slice(FIELD_ID_PREFIX.length);

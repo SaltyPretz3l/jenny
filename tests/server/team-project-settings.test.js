@@ -211,7 +211,7 @@ test('settings: get answers the document without its schema version; a fresh pro
   assert.equal(answer.ok, true);
   const { schema_version: version, ...rest } = defaultSettings(P);
   assert.equal(version, 2);
-  assert.deepEqual(answer.settings, rest);
+  assert.deepEqual(answer.settings, { ...rest, deps: { state: 'none', prepared_at: null, prepared_by: null, reason: null } }); // row 145 E1
   assert.equal(Object.hasOwn(answer.settings, 'schema_version'), false);
 });
 

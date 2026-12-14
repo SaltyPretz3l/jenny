@@ -163,6 +163,10 @@ async function executeResolvedTool(executor, call, context, {
         ...((toolName === 'image_generate' || toolName === 'run_view_look' || toolName === 'computer' || (toolName === 'preview_test' && input.screenshot === true)
           || (toolName === 'browser' && (input.action === 'screenshot' || input.action === 'wait')))
           && tool.category === 'builtin' && !isError ? { previewImage: result.previewImage } : {}),
+        // Row 237: mid-turn per-chat worktree root rebinding crosses the bridge transiently.
+        ...((toolName === 'worktree_select' || toolName === 'worktree_delete')
+          && tool.category === 'builtin' && !isError && result.worktreeRootTransition
+          ? { worktreeRootTransition: result.worktreeRootTransition } : {}),
         errorCode,
       };
     } catch (error) {

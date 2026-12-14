@@ -70,7 +70,11 @@
       clearActivity(ACTIVITY_SCOPE.backendRetrying);
       clearActivity(ACTIVITY_SCOPE.backendFailed);
 
-      if (!phase || phase === 'ready' || phase === 'stopped') {
+      const runtimeHelper = globalThis.jennyModelLoadFailure
+        || (typeof require === 'function' ? require('../shared/model-load-failure') : null);
+      const runtimeReady = Boolean(runtimeHelper?.isBackendRuntimeReady?.(status));
+
+      if (!phase || phase === 'ready' || phase === 'stopped' || runtimeReady) {
         return;
       }
 

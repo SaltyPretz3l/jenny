@@ -16,7 +16,7 @@ from sidecar.ai.error_codes import (
 )
 from sidecar.ai.tools.argument_coercion import bounded_int as _bounded_int
 from sidecar.ai.tools.builtins.file_state import is_binary_extension
-from sidecar.ai.tools.builtins.filesystem import workspace_relative_path
+from sidecar.ai.tools.builtins.filesystem_common import SensitiveWalkFilter, workspace_relative_path
 from sidecar.ai.tools.builtins.grep_search_client import (
     REGEX_SEARCH_TIMEOUT_SECONDS,
     _RegexSearchWorker,
@@ -41,13 +41,6 @@ from sidecar.ai.tools.builtins.grep_search_query import (
     most_matches,
     unshown_files_kept,
 )
-from sidecar.ai.tools.builtins.grep_search_settings import (
-    _SEARCH_SETTINGS,
-    DEFAULT_MAX_SEARCH_FILE_BYTES,  # noqa: F401 - re-export
-    MAX_CONFIGURED_SEARCH_FILE_BYTES,  # noqa: F401 - re-export
-    MIN_CONFIGURED_SEARCH_FILE_BYTES,  # noqa: F401 - re-export
-    configure_grep_search,  # noqa: F401 - re-export
-)
 from sidecar.ai.tools.builtins.grep_search_worker import (
     MAX_BATCH_FILES,
     GroupedScan,
@@ -63,6 +56,13 @@ from sidecar.ai.tools.builtins.search_ignore import (
     SearchIgnoreFilter,
     ignored_directories_note,
     load_search_ignore_filter,
+)
+from sidecar.ai.tools.builtins.settings import (
+    _SEARCH_SETTINGS,
+    DEFAULT_MAX_SEARCH_FILE_BYTES,  # noqa: F401 - re-export
+    MAX_CONFIGURED_SEARCH_FILE_BYTES,  # noqa: F401 - re-export
+    MIN_CONFIGURED_SEARCH_FILE_BYTES,  # noqa: F401 - re-export
+    configure_grep_search,  # noqa: F401 - re-export
 )
 from sidecar.ai.tools.contracts import ToolExecutionFailure, ToolHandlerResult
 from sidecar.ai.tools.workspace import WorkspaceGuard
@@ -145,12 +145,15 @@ def grep_search_tool(arguments: dict[str, object], workspace: WorkspaceGuard) ->
         return search_state.aborted_by_runtime_budget
 
     scan = _CandidateScan(compiled, workspace, context_lines, search_state, worker, started_at)
-    candidates = _iter_candidate_files(
-        search_root,
-        workspace,
-        include_patterns,
-        budget_exhausted=walk_budget_exhausted,
-        ignore_filter=ignore_filter,
+    sensitive = SensitiveWalkFilter(workspace.root)
+    candidates = sensitive.only_allowed(
+        _iter_candidate_files(
+            search_root,
+            workspace,
+            include_patterns,
+            budget_exhausted=walk_budget_exhausted,
+            ignore_filter=ignore_filter,
+        )
     )
     try:
         skipped_directories = _scan_walk(candidates, scan, search_root, ignore_filter)
@@ -160,10 +163,7 @@ def grep_search_tool(arguments: dict[str, object], workspace: WorkspaceGuard) ->
     if ignore_filter is not None:
         search_state.ignored_directories_skipped = skipped_directories
 
-    return _build_result(
-        pattern=query.shown_pattern,
-        state=search_state,
-    )
+    return sensitive.annotate(_build_result(pattern=query.shown_pattern, state=search_state))
 
 
 def _file_match_cap(max_results: int) -> int:

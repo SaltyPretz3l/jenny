@@ -8,7 +8,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
 const { createIdeTerminalSet } = require('../renderer/features/renderer-ide-terminal-set');
-const model = require('../renderer/shared/workbench-layout-model');
+const model = require('../shared/workbench-layout-model');
 
 function fakeApi(opts = {}) {
   const listeners = [];

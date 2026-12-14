@@ -292,6 +292,7 @@ function saveChatState(userDataPath, teamId, { drafts, outbox }) {
 
 function removeClientFile(userDataPath, teamId) {
   const file = clientFilePath(userDataPath, teamId);
+  // S4: the tree removal also takes any legacy team-deleted.json left by older profiles (never through a link).
   removeTreeSync(path.dirname(file));
 }
 

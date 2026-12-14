@@ -367,3 +367,148 @@ test('dispose tears down listeners and empties both surfaces', () => {
   controller.render();
   assert.equal(tabs.querySelectorAll('.pin-tab').length, 0);
 });
+
+test('a pinned-notes repaint request refreshes the overlay from state, and dispose stops listening', () => {
+  const state = pinState({ notes: [{ id: 'note-1', title: 'Alpha', text: 'first' }], pins: ['note-1'] });
+  const { tabs, controller, window, document } = makeController(state);
+  controller.render();
+  state.homeConfig.scratchpad.notes[0] = { ...state.homeConfig.scratchpad.notes[0], text: 'second' };
+  document.dispatchEvent(new window.Event('jenny:pinned-notes-repaint'));
+  assert.match(tabs.querySelector('[data-pin-expand="note-1"]').getAttribute('title'), /second/);
+
+  controller.dispose();
+  state.homeConfig.scratchpad.notes[0] = { ...state.homeConfig.scratchpad.notes[0], text: 'third' };
+  document.dispatchEvent(new window.Event('jenny:pinned-notes-repaint'));
+  assert.equal(tabs.querySelector('[data-pin-expand="note-1"]'), null, 'a disposed controller paints nothing');
+});
+
+test('a pending pin edit flushes on pagehide, beforeunload and a hidden page, and never tears down', () => {
+  let flushes = 0;
+  const actions = { queueSave() {}, flushSave: () => { flushes += 1; return Promise.resolve(); } };
+  const { layer, tabs, controller, window, document } = makeController(pinState({ pins: ['note-1'] }), actions);
+  controller.render();
+  clickEl(window, tabs.querySelector('[data-pin-expand="note-1"]'));
+
+  window.dispatchEvent(new window.Event('pagehide'));
+  assert.equal(flushes, 1, 'pagehide flushes');
+  window.dispatchEvent(new window.Event('beforeunload'));
+  assert.equal(flushes, 2, 'beforeunload flushes');
+  assert.ok(layer.querySelector('#scratchpadPinEditor'), 'beforeunload leaves the live editor mounted');
+  Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+  document.dispatchEvent(new window.Event('visibilitychange'));
+  assert.equal(flushes, 2, 'a visible page flushes nothing');
+  Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+  document.dispatchEvent(new window.Event('visibilitychange'));
+  assert.equal(flushes, 3, 'a hidden page flushes');
+
+  controller.dispose();
+  window.dispatchEvent(new window.Event('pagehide'));
+  assert.equal(flushes, 3, 'dispose removes the lifecycle listeners');
+});
+
+// ---- boot hydration (row 236 gate: pins stored, Home never visited) -----------
+
+const storedHomeConfig = () => ({
+  links: [],
+  widgets: {},
+  calendar: {},
+  focusMode: false,
+  showContextualTips: true,
+  scratchpad: {
+    notes: [{ id: 'note-1', title: 'Alpha', text: 'stored text' }],
+    activeNoteId: 'note-1',
+    settings: {},
+    pins: ['note-1'],
+  },
+});
+
+// The boot state before the (lazy) dashboard manager has primed anything: either no homeConfig or
+// its placeholder seed, which carries notes but no pins.
+const placeholderState = () => ({
+  homeConfig: {
+    links: [],
+    widgets: { order: [], hidden: [] },
+    scratchpad: { notes: [{ id: 'note-1', title: 'Note 1', text: '' }], activeNoteId: 'note-1', settings: {} },
+    focusMode: false,
+  },
+});
+
+test('a boot with stored pins draws the strip once the config is hydrated, without Home', async () => {
+  for (const state of [{}, placeholderState()]) {
+    let reads = 0;
+    const { tabs, layer, controller } = makeController(state, {}, {
+      hydrate: async () => {
+        reads += 1;
+        state.homeConfig = storedHomeConfig();
+      },
+    });
+    controller.render();
+    assert.equal(tabs.hidden, true, 'nothing to draw before the stored config arrives');
+    await flush();
+
+    assert.equal(reads, 1);
+    assert.equal(tabs.hidden, false);
+    assert.equal(tabs.querySelectorAll('.pin-tab').length, 1);
+    assert.equal(tabs.querySelector('[data-pin-expand="note-1"]').getAttribute('title').includes('stored text'), true);
+    assert.equal(layer.hidden, true);
+    controller.render();
+    assert.equal(reads, 1, 'later renders never re-read the config');
+  }
+});
+
+test('a config that already carries pins is never re-read, and a failed hydration is logged once', async () => {
+  let reads = 0;
+  const loaded = makeController(pinState({ pins: ['note-1'] }), {}, { hydrate: async () => { reads += 1; } });
+  loaded.controller.render();
+  await flush();
+  assert.equal(reads, 0);
+  assert.equal(loaded.tabs.querySelectorAll('.pin-tab').length, 1);
+
+  const logs = [];
+  let attempts = 0;
+  const failing = makeController({}, {}, {
+    hydrate: async () => { attempts += 1; throw new Error('home read failed'); },
+    appendClientLog: (level, event) => logs.push([level, event]),
+  });
+  failing.controller.render();
+  failing.controller.render();
+  await flush();
+  assert.equal(attempts, 1);
+  assert.deepEqual(logs, [['WARN', 'scratchpad.pin_hydrate_failed']]);
+  assert.equal(failing.tabs.hidden, true);
+});
+
+test('after a boot hydration, pin, edit and unpin still repaint the strip', async () => {
+  const state = {};
+  const actions = {
+    queueSave() {},
+    flushSave: () => Promise.resolve(),
+    unpinNote: (id) => {
+      state.homeConfig.scratchpad.pins = state.homeConfig.scratchpad.pins.filter((p) => p !== id);
+      return Promise.resolve({ ok: true, pinned: false });
+    },
+  };
+  const { tabs, layer, controller, window, document } = makeController(state, actions, {
+    hydrate: async () => { state.homeConfig = storedHomeConfig(); },
+  });
+  controller.render();
+  await flush();
+  assert.equal(tabs.querySelectorAll('.pin-tab').length, 1);
+
+  // Edit elsewhere (a Home-pad autosave echo): the repaint event refreshes the tooltip.
+  state.homeConfig.scratchpad.notes[0] = { ...state.homeConfig.scratchpad.notes[0], text: 'edited later' };
+  document.dispatchEvent(new window.Event('jenny:pinned-notes-repaint'));
+  assert.match(tabs.querySelector('[data-pin-expand="note-1"]').getAttribute('title'), /edited later/);
+
+  // Pin a second note, then repaint.
+  state.homeConfig.scratchpad.notes.push({ id: 'note-2', title: 'Beta', text: 'b' });
+  state.homeConfig.scratchpad.pins = ['note-1', 'note-2'];
+  controller.render();
+  assert.equal(tabs.querySelectorAll('.pin-tab').length, 2);
+
+  // Unpin through the editor control.
+  clickEl(window, tabs.querySelector('[data-pin-expand="note-2"]'));
+  clickEl(window, layer.querySelector('[data-pin-unpin="note-2"]'));
+  await flush();
+  assert.equal(tabs.querySelectorAll('.pin-tab').length, 1);
+});

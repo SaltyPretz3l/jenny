@@ -78,19 +78,18 @@
         : action === 'elaborate'
           ? jt('chat.transcript.elaborateShort', 'Elaborate')
           : '';
-      return `
-        <button
-          class="chat-hover-action${word ? ' chat-hover-action--labeled' : ''}"
-          type="button"
-          data-message-action="${escapeHtml(action)}"
-          data-message-id="${escapeHtml(message.id)}"
-          aria-label="${escapeHtml(ariaLabel)}"
-          title="${escapeHtml(tooltip)}"
-          ${disabled ? 'disabled aria-disabled="true"' : ''}
-        >
-          ${renderMessageActionIcon(action)}${word ? `<span class="chat-hover-action-word">${escapeHtml(word)}</span>` : ''}
-        </button>
-      `;
+      const actionBtn = (typeof globalThis !== 'undefined' && globalThis.inventoryActionButton)
+        || (typeof require === 'function' ? require('../inventory/action-button') : null);
+      return actionBtn({
+        plain: true,
+        className: `chat-hover-action${word ? ' chat-hover-action--labeled' : ''}`,
+        dataset: { 'message-action': action, 'message-id': message.id },
+        ariaLabel,
+        title: tooltip,
+        disabled: Boolean(disabled),
+        attrs: disabled ? { 'aria-disabled': 'true' } : undefined,
+        trustedHtml: `${renderMessageActionIcon(action)}${word ? `<span class="chat-hover-action-word">${escapeHtml(word)}</span>` : ''}`,
+      });
     }
 
     function renderMessageHoverRow(message, actionOptions, metaLabel, shortMetaLabel) {

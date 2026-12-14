@@ -3,14 +3,14 @@
 // Model-authored Markdown images render inside the app's file:// page. A
 // protocol-relative or UNC-style source resolves to file://host/..., which
 // Chromium on Windows fetches over SMB and leaks the user's NTLM hash, so the
-// shared sanitizer policy (renderer/shared/markdown-sanitize-policy.js) drops
+// shared sanitizer policy (shared/safe-markdown.js) drops
 // any image source that could reach a file host.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const markdown = require('../renderer/shared/markdown-utils');
-const policy = require('../renderer/shared/markdown-sanitize-policy');
+const policy = require('../shared/safe-markdown');
 
 const B = '\\';
 

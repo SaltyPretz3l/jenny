@@ -11,6 +11,7 @@ const test = require('node:test');
 const rawBody = require('../../server/team/raw-route-body');
 const { isFileName } = require('../../services/host/team-chat-blobs');
 const { createAttachmentsFixture, sha } = require('./helpers/team-chat-attachments-fixture');
+require('./helpers/no-disk-flush').stubForFile();
 
 const BOUNDED = { timeout: 60_000 };
 const MIB = 1024 * 1024;

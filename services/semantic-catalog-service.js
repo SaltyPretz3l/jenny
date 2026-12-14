@@ -57,7 +57,7 @@ function isMainModelBusy(backend, { pendingInference = pendingRuntimeInferenceCo
   const gpu = backend.exclusiveGpuCoordinator?.getState?.();
   if (gpu && gpu.state && gpu.state !== 'chat_resident') return true;
   const lifecycle = String(backend._modelLifecycle?.state || '');
-  return lifecycle === 'acquiring' || lifecycle === 'loading';
+  return backend._bootModelLoadPending === true || lifecycle === 'acquiring' || lifecycle === 'loading';
 }
 
 function isSidecarReady(backend) {

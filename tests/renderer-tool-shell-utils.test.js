@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 
 const toolShellUtils = require('../renderer/chat/renderer-tool-shell-utils');
 const toolCallUtils = require('../renderer/chat/tool-call-utils');
-const { escapeHtml } = require('../renderer/shared/string-utils');
+const { escapeHtml } = require('../shared/string-utils');
 const { withInventory } = require('./helpers/inventory-harness');
 const { createToolDetailBody } = require('../renderer/chat/renderer-tool-detail-body');
 

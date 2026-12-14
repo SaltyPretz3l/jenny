@@ -5,14 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from sidecar.ai.tools.builtins.test_progress_stages import MAX_STAGES, StagedTestProgress
-
-
-class FakeClock:
-    def __init__(self) -> None:
-        self.now = 100.0
-
-    def __call__(self) -> float:
-        return self.now
+from tests.sidecar.fakes import FakeClock
 
 
 def make(command: str = "python scripts/checks/run_ci.py") -> StagedTestProgress:

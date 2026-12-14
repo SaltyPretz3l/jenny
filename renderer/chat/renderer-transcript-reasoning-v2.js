@@ -280,7 +280,8 @@
           // Row 101: a reader scrolled up inside the live box is detached too.
           const readerAway = (typeof controller?.isReaderAway === 'function'
             && controller.isReaderAway() === true)
-            || globalThis.rendererReasoningLiveBoxFollow?.isAnyReaderAway?.() === true;
+            || globalThis.rendererReasoningLiveBoxFollow?.isAnyReaderAway?.() === true
+            || globalThis.rendererReasoningLiveBoxFollow?.isAnyBodyPaused?.() === true;
           const liveWindowStart = typeof resolveLiveWindowStart === 'function'
             ? resolveLiveWindowStart(streamModel.units, cached ? cached.liveWindowStart : 0, {
               previousElidedChars: cached ? cached.liveWindowElidedChars : 0,
@@ -330,19 +331,23 @@
         : '';
 
       // Quiet one-liner grammar: [dot] [name] [summary·muted] … [meta] [caret].
-      // The leading name carries the row (sentence case, no uppercase kicker):
-      // the settled duration ("Thought for 10.2s") when available, the step
-      // index in multi-step turns, or the live "Thinking" state.
+      // Completed single-phase thoughts in Thinking view wear the quiet "Thought"
+      // prefix with duration on the tooltip (D1 A, 2026-12-11); Everything keeps
+      // "Thought for {duration}" inline.
+      const finishedInThinkingView = status === 'complete' && (transcriptView === 'thinking' || !transcriptView);
       let nameText;
       let clusterMeta;
       if (groupCount > 1) {
         nameText = jt('chat.reasoning.step', 'Step {step}', { step: iteration });
         clusterMeta = secondaryMeta;
+      } else if (finishedInThinkingView) {
+        nameText = jt('chat.reasoning.thought', 'Thought');
+        clusterMeta = durationLabel ? '' : secondaryMeta;
       } else if (durationLabel) {
         nameText = jt('chat.reasoning.thoughtFor', 'Thought for {duration}', { duration: durationLabel });
         clusterMeta = '';
       } else {
-        nameText = isPhaseStreaming ? 'Thinking' : 'Thought';
+        nameText = isPhaseStreaming ? 'Thinking' : jt('chat.reasoning.thought', 'Thought');
         clusterMeta = secondaryMeta;
       }
       // Clean the CHOSEN label (metadata summary, derived summary, or preview
@@ -356,7 +361,6 @@
       const fullHeaderLabel = /\p{L}|\p{N}/u.test(String(rawHeaderLabel || '')) ? rawHeaderLabel : '';
       // Row 206 C10: a finished thought in the Thinking view is one short line, its first sentence;
       // opening it shows the whole thought (2026-12-05: a whole paragraph cut at the row's edge read badly).
-      const finishedInThinkingView = status === 'complete' && (transcriptView === 'thinking' || !transcriptView);
       const headerLabel = finishedInThinkingView && typeof firstSentence === 'function'
         ? firstSentence(fullHeaderLabel) : fullHeaderLabel;
       const ariaLabel = groupCount > 1
@@ -364,12 +368,7 @@
         : jt('chat.reasoning.toggle', 'Toggle reasoning');
       // Answers renders a disabled plain progress line (po-review C1): no toggle
       // semantics, so the visible "Thinking · …" text is its accessible name.
-      const toggleA11yAttrs = transcriptView === 'answers'
-        ? ' disabled'
-        : `
-            aria-label="${escapeHtml(ariaLabel)}"
-            aria-expanded="${a11y.ariaExpanded}"
-            aria-controls="${escapeHtml(a11y.ariaControls)}"`;
+      const isAnswersView = transcriptView === 'answers';
       const settledFingerprint = isPhaseStreaming
         ? ''
         : fingerprintSettledPhase([status, headerLabel, secondaryMeta, bodyMarkdown]);
@@ -378,6 +377,34 @@
       const thoughtForTitle = durationLabel && finishedInThinkingView
         ? jt('chat.reasoning.thoughtFor', 'Thought for {duration}', { duration: durationLabel }) : '';
       if (thoughtForTitle && clusterMeta === thoughtForTitle) clusterMeta = '';
+
+      const actionBtn = (typeof globalThis !== 'undefined' && globalThis.inventoryActionButton)
+        || (typeof require === 'function' ? require('../inventory/action-button') : null);
+      const toggleButtonHtml = actionBtn({
+        plain: true,
+        className: 'reasoning-row-header',
+        domId: toggleId,
+        disabled: isAnswersView,
+        dataset: {
+          'reasoning-toggle': 'true',
+          'message-id': message.id,
+          'thinking-id': thinkingId,
+          'phase-key': phaseKey,
+          'default-expanded': autoExpand ? 'true' : 'false',
+        },
+        ariaLabel: isAnswersView ? undefined : ariaLabel,
+        ariaExpanded: isAnswersView ? undefined : a11y.ariaExpanded,
+        ariaControls: isAnswersView ? undefined : a11y.ariaControls,
+        title: thoughtForTitle || undefined,
+        trustedHtml: `
+            <span class="status-dot status-dot--${escapeHtml(tone)}" aria-hidden="true"></span>
+            <span class="reasoning-row-name">${escapeHtml(nameText)}</span>
+            <span class="reasoning-row-main${isPhaseStreaming ? ' shimmer-active' : ''}">${escapeHtml(headerLabel)}</span>
+            <span class="reasoning-row-status-cluster" aria-hidden="true">
+              ${clusterMeta ? `<span class="reasoning-row-meta">${escapeHtml(clusterMeta)}</span>` : ''}
+              <span class="reasoning-row-caret"></span>
+            </span>`,
+      });
 
       return `
         <div
@@ -388,25 +415,7 @@
           data-phase-key="${escapeHtml(phaseKey)}"${settledFingerprint ? `
           data-reasoning-fp="${settledFingerprint}"` : ''}
         >
-          <button
-            class="reasoning-row-header"
-            id="${escapeHtml(toggleId)}"
-            type="button"
-            data-reasoning-toggle="true"
-            data-message-id="${escapeHtml(message.id)}"
-            data-thinking-id="${escapeHtml(thinkingId)}"
-            data-phase-key="${escapeHtml(phaseKey)}"
-            data-default-expanded="${autoExpand ? 'true' : 'false'}"${toggleA11yAttrs}${thoughtForTitle ? `
-            title="${escapeHtml(thoughtForTitle)}"` : ''}
-          >
-            <span class="status-dot status-dot--${escapeHtml(tone)}" aria-hidden="true"></span>
-            <span class="reasoning-row-name">${escapeHtml(nameText)}</span>
-            <span class="reasoning-row-main${isPhaseStreaming ? ' shimmer-active' : ''}">${escapeHtml(headerLabel)}</span>
-            <span class="reasoning-row-status-cluster" aria-hidden="true">
-              ${clusterMeta ? `<span class="reasoning-row-meta">${escapeHtml(clusterMeta)}</span>` : ''}
-              <span class="reasoning-row-caret"></span>
-            </span>
-          </button>
+          ${toggleButtonHtml}
           <div
             class="reasoning-row-panel${panelExpanded ? ' expanded' : ''}${bodyHtml ? '' : ' empty'}"
             id="${escapeHtml(a11y.panelId)}"

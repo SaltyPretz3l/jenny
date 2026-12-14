@@ -1,0 +1,449 @@
+/* ---------------------------------------------------- project Settings in groups (row 231, owner picks D1 B, D2 A, D3 A, D4 A) */
+
+/* The Settings row's tokens: settings-rows.css sets them on .settings-view, which the Team tab is not inside. */
+.team-page {
+  --settings-row-control-width: calc(164px * var(--font-scale, 1.2) / 1.2);
+  --settings-row-control-wide: calc(260px * var(--font-scale, 1.2) / 1.2);
+  --settings-row-hairline: color-mix(in srgb, var(--settings-shell-muted-border) 55%, transparent);
+  --settings-row-text-basis: max(15rem, 46%);
+}
+
+/* The strip of groups (the inventory segmented control). It wraps rather than scrolls, so no group is ever out of
+ * sight in a narrow view. A waiting rule request is the rail's pending mark on Approvals: the dot and the number. */
+.team-group-tabs {
+  align-self: flex-start;
+  max-inline-size: 100%;
+  flex-wrap: wrap;
+  row-gap: var(--space-1);
+}
+
+.team-group-tabs .inv-segmented-option {
+  flex: none;
+  max-inline-size: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding-inline: var(--space-3);
+}
+
+.team-group-tabs .inv-segmented-count {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--font-size-caption);
+  font-weight: 600;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.team-group-tabs .inv-segmented-count::before {
+  content: "";
+  inline-size: 6px;
+  block-size: 6px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--accent) 60%, var(--text-muted));
+}
+
+/* A group: its heading is for screen readers (the strip names it); its who-line is its first, quiet line. */
+.team-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+}
+
+.team-group[hidden] {
+  display: none;
+}
+
+.team-group__head {
+  display: flex;
+}
+
+.team-group__head:not(:has(.team-group__who)) {
+  position: absolute;
+}
+/* out of the flow; its heading stays for screen readers */
+
+.team-group__who {
+  margin: 0;
+  font-size: var(--font-size-footnote);
+  color: var(--text-muted);
+}
+
+.team-sec-quiet {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* A section inside a group: its heading is the page's text size, never smaller than the text under it (a quiet one stays out of sight). */
+.team-page__inner h4:not(.team-sec-quiet) {
+  margin-block: 0 var(--space-3);
+  margin-inline: 0;
+  font-size: var(--font-size-body);
+  font-weight: 600;
+  color: var(--text-primary);
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-4);
+}
+
+.team-page__inner h4 .team-set-count {
+  font-weight: 400;
+}
+
+/* Settings rows sit on hairlines; the first row under a heading, a fact or a quiet heading has none. */
+.team-group :is(h4, h5, .team-page__fact) + .settings-field--row,
+.team-group section > .settings-field--row:first-child {
+  border-top-color: transparent;
+}
+
+.team-group .settings-field--row .inv-segmented-option {
+  max-inline-size: none;
+}
+
+/* A protected path reads as a path. */
+.team-set-person__name--path {
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-footnote);
+  font-weight: 500;
+}
+
+/* ---------------------------------------------------- milestone pulse setting (row 223 Phase 3, D4 A) */
+
+/* The four kinds: two columns under their Settings row, in line with its text (row 231). */
+.team-pulse-kinds {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, max-content));
+  gap: var(--space-2) var(--space-10);
+  margin-block: 0 var(--space-3);
+}
+
+/* ---------------------------------------------------- Brief for Jenny and Decisions (row 223 Phase 4, D1 A, D2 A) */
+
+/* The saved brief reads as the chat's own markdown, at the page's text size; no box around it. */
+.team-brief__text {
+  margin-block: var(--space-3) var(--space-2);
+}
+
+.team-brief__text p {
+  margin-block: 0 var(--space-3);
+}
+
+.team-brief__editor {
+  display: grid;
+  gap: var(--space-3);
+  margin-block-start: var(--space-3);
+}
+
+.team-brief__editor .inv-text-field-control {
+  min-block-size: 9em;
+  resize: vertical;
+  font-family: inherit;
+}
+
+.team-brief__editor .team-page__acts {
+  margin-block-start: 0;
+}
+
+/* Their saved text under the editor while the conflict is open: read-only, a quiet block. */
+.team-brief__theirs {
+  margin: 0;
+  padding-inline-start: var(--space-4);
+  border-inline-start: 1px solid var(--border-subtle, var(--border-strong));
+  color: var(--text-secondary);
+}
+
+/* Someone saved first: one line in the warning voice, above the buttons. */
+.team-brief__conflict {
+  margin: 0;
+  font-size: var(--font-size-footnote);
+  color: var(--text-warning-emphasis, var(--text-primary));
+  font-weight: 600;
+}
+
+/* A decision row: title, its text (wraps), then who and where from; its edit form takes the row's width. */
+.team-brain__decision {
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+
+.team-brain__decision .team-set-person__who {
+  display: grid;
+  gap: 2px;
+  min-inline-size: 0;
+}
+
+.team-brain__body {
+  font-size: var(--font-size-footnote);
+  color: var(--text-secondary);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.team-brain__src {
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.team-brain__decision .team-set-person__acts {
+  display: flex;
+  gap: var(--space-2);
+  flex: none;
+}
+
+.team-brain__form {
+  display: grid;
+  gap: var(--space-3);
+  inline-size: 100%;
+  margin-block-start: var(--space-3);
+}
+
+.team-brain__form .team-set-inline {
+  margin: 0;
+}
+
+.team-page .settings-fold.team-brain__archived {
+  margin-block-start: var(--space-5);
+}
+
+/* Row 223 Phase 6: the side column's Changes tab, the Files pane's drop line and text editor (TEAM_PROJECT_CHANGES_SPEC
+ * section 3). The head, rows, segmented control and diff are the Files pane's and the chat's own (.team-preview__*,
+ * .team-row, .file-diff-body). A change: the file's name, folder and line counts, then a quiet line of what happened. */
+.team-changes {
+  display: grid;
+}
+
+.team-change {
+  display: grid;
+  gap: 2px;
+  align-items: start;
+  text-align: start;
+  padding-block: var(--space-2);
+}
+
+.team-change__line {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-inline-size: 0;
+}
+
+.team-change__line .team-row__meta {
+  flex: 1;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.team-change__stat {
+  display: inline-flex;
+  gap: var(--space-2);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--font-size-footnote);
+}
+
+.team-change__add {
+  color: var(--tl-status-ok);
+}
+
+.team-change__del {
+  color: var(--tl-status-error);
+}
+
+.team-change__by {
+  font-size: var(--font-size-footnote);
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.team-change__by--head {
+  margin: 0 0 var(--space-3);
+}
+
+.team-change__note {
+  margin: 0 0 var(--space-3);
+  font-size: var(--font-size-footnote);
+  color: var(--text-secondary);
+}
+
+.team-change__keep {
+  margin: var(--space-4) var(--space-3) var(--space-2);
+  font-size: var(--font-size-footnote);
+  color: var(--text-tertiary, var(--text-secondary));
+}
+
+/* Replace and New file ask in one soft tray where the action stood (the .team-batch frame: a hairline, the medium radius). */
+.team-change-confirm {
+  display: grid;
+  gap: var(--space-3);
+  margin: var(--space-2) var(--space-3) var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+}
+
+.team-change-confirm p {
+  margin: 0;
+  font-size: var(--font-size-body);
+}
+
+.team-change-confirm .team-page__acts {
+  margin: 0;
+}
+
+/* Dropping a file: the folder under the pointer takes the hover tint and one line says where the file goes. */
+.team-ftree__row--over {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
+.team-files-drop {
+  margin: 0;
+  padding: var(--space-1) var(--space-3);
+  font-size: var(--font-size-footnote);
+  color: var(--accent);
+}
+
+/* The text editor fills the file view. */
+.team-files-editor {
+  display: grid;
+  align-content: start;
+}
+
+.team-files-editor .inv-text-field-control {
+  min-block-size: 18rem;
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-footnote);
+  resize: vertical;
+}
+
+/* Row 223 Phase 7: the project page's Home | Settings switch (the inventory segmented control, in the header's actions). */
+.team-head__actions .team-page-switch {
+  margin-inline-end: var(--space-3);
+}
+
+/* Project Home: one list of rows per group, in the rail's own row look. */
+.team-home__row {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+  inline-size: 100%;
+  padding-block: var(--space-2);
+  text-align: start;
+}
+
+.team-home__row .team-row__name {
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.team-home__row .team-row__note {
+  flex: 1;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+  font-size: var(--font-size-footnote);
+}
+
+.team-home__when {
+  color: var(--text-muted);
+  font-size: var(--font-size-footnote);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.team-home__more {
+  margin: var(--space-2) 0 0;
+  font-size: var(--font-size-footnote);
+}
+
+.team-home__more a {
+  color: var(--accent);
+}
+
+.team-home__brief {
+  max-block-size: 7.5em;
+  overflow: hidden;
+}
+
+/* A greyed control that belongs to a later update: the row stays, with its reason under it. */
+.team-set-later {
+  color: var(--text-muted);
+}
+
+/* The rail: a pinned chat's glyph, and the Resolved fold (the project fold's chevron, one level in). */
+.team-row__glyph--pin svg {
+  inline-size: 12px;
+  block-size: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.3;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.team-row--resolved-fold {
+  color: var(--text-muted);
+  font-size: var(--font-size-footnote);
+}
+
+.team-row--resolved-fold svg {
+  inline-size: 12px;
+  block-size: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  transition: transform var(--motion-duration-fast, 120ms);
+}
+
+.team-row--resolved-fold[aria-expanded="false"] svg {
+  transform: rotate(-90deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .team-row--resolved-fold svg {
+    transition: none;
+  }
+}
+
+/* Row 223 L73: the Thread tab's list marks a thread with new replies; in the Board's column a thread takes the chat's place, with one way back. */
+.team-col-thread__entry--new .team-row__name {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.team-col-thread__back {
+  flex: none;
+  padding: var(--space-3) var(--space-4) 0;
+}
+
+.team-col-thread__back .btn svg {
+  inline-size: 14px;
+  block-size: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  vertical-align: -2px;
+}
+
+/* Row 145 C4: the Commands section: the Dependencies status line and the Synced confirm in the page's row rhythm. */
+[data-team-project-section="commands"] .team-relay-state { margin-block: 0 var(--space-3); }
+[data-team-project-section="commands"] .team-set-confirm { margin-block: var(--space-2) var(--space-3); }

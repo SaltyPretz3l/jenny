@@ -134,7 +134,7 @@ test('the live and hydrated receipts both carry the saved prefix', () => {
   const {
     applyTurnStreamEvent, buildTurnEventFromStreamPayload, createTurnReducerState,
   } = require('../renderer/chat/renderer-turn-reducer');
-  const { projectTurn } = require('../renderer/chat/renderer-turn-row-projector');
+  const { projectTurn } = require('../renderer/chat/renderer-stream-rehydrate');
   const deterministic = { deterministicRowId: true };
   const payloads = [
     { type: 'started', streamId: 'stream-p' },

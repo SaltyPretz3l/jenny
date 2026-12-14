@@ -30,6 +30,7 @@ html[data-active-view]:not([data-active-view="chat"]) .chat-workbench {
 
 /* Centre: the tab row over the chat panes. */
 .chat-workbench-centre {
+  position: relative;
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -41,6 +42,14 @@ html[data-active-view]:not([data-active-view="chat"]) .chat-workbench {
   flex: 1 1 auto;
   height: auto;
   min-height: 0;
+}
+
+/* Alone in the centre (the tab row lives in pane 0's row), the view takes the centre's box instead of being
+   flexed into it: the same box, laid out once. A flexed view is laid out twice, and each pass restyles every
+   hidden element under the thread stage's size container: 35 ms a keystroke on a 990-call turn (row 239 F4). */
+.chat-workbench-centre > .chat-view:only-child {
+  position: absolute;
+  inset: 0;
 }
 
 /* Left: the Chats panel content. The host is the `viewpanel` container the row trail measures. */
@@ -57,11 +66,14 @@ html[data-active-view]:not([data-active-view="chat"]) .chat-workbench {
   display: none;
 }
 
-/* The stack's tab names the panel and carries New chat. */
-.chat-workbench [data-wb-view="chats"] .sidebar-title,
-.chat-workbench [data-wb-view="chats"] .sidebar-count,
-.chat-workbench [data-wb-view="chats"] .new-chat-button {
+/* The stack's tab names the panel and carries New chat; its More menu carries the panel's own actions
+   (renderer-chat-workbench.js), so the panel's header row is not shown and search sits under the tab. */
+.chat-workbench [data-wb-view="chats"] .sidebar-header {
   display: none;
+}
+
+.chat-workbench [data-wb-view="chats"] .sidebar-top {
+  padding-block-start: var(--space-6);
 }
 
 /* Right: the side panel and the session rail fill their host (in Chat the drawer's, row 204); the workbench or the
@@ -141,6 +153,16 @@ html[data-chat-workbench="on"] .chat-view > .chat-context-panel {
 html[data-chat-workbench="on"] .chat-view > .chat-pane > .chat-timeline-utility-cluster {
   justify-content: flex-start;
   padding-inline: var(--space-2) var(--space-4);
+}
+
+/* 2026-12-14: the first tab starts on the pane's edge, against the Chats sidebar divider (or the split divider),
+   with no 6px strip of the row's and rail's start padding between them. */
+html[data-chat-workbench="on"] .chat-view > .chat-pane > .chat-timeline-utility-cluster:has(> .chat-pane-tabs:not([hidden])) {
+  padding-inline-start: 0;
+}
+
+html[data-chat-workbench="on"] .chat-view > .chat-pane > .chat-timeline-utility-cluster > .chat-pane-tabs > .workspace-rail {
+  padding-inline-start: 0;
 }
 
 html[data-chat-workbench="on"] .chat-view > .chat-pane > .chat-timeline-utility-cluster > .chat-pane-tabs,

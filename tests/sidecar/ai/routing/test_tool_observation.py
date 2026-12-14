@@ -20,6 +20,7 @@ from sidecar.ai.routing.tool_observation import (
     KIND_USER_APPROVAL_REQUESTED,
     ToolObservationEvent,
     ToolObservationStore,
+    micro_read_target,
     observation_signature,
     recent_observations_payload,
     tool_argument_fingerprint,
@@ -343,6 +344,39 @@ def test_runtime_audit_attaches_private_argument_fingerprint_from_emitted_call()
         {"path": "README.md"}
     )
     assert "_argument_fingerprint" not in event.to_payload()
+    assert "_micro_read_target" not in event.to_payload()
+
+
+def test_micro_read_target_classifies_only_small_read_file_slices() -> None:
+    assert micro_read_target("read_file", {"path": "a\\b.py", "offset": 10, "limit": 2}) == "a/b.py"
+    assert micro_read_target("read_file", {"path": "a.py", "limit": 20}) == "a.py"
+    assert micro_read_target("read_file", {"path": "a.py", "offset": 10, "limit": 21}) == ""
+    assert micro_read_target("read_file", {"path": "a.py", "offset": 10}) == ""
+    assert micro_read_target("read_file", {"path": "a.py"}) == ""
+    assert micro_read_target("grep_search", {"path": "a.py", "limit": 5}) == ""
+    assert micro_read_target("read_file", {"path": "a.py", "limit": True}) == ""
+
+
+def test_store_exclude_deltas_survives_streaming_delta_flood() -> None:
+    store = ToolObservationStore(max_events_per_turn=10)
+    store.ensure_turn(request_id="req_flood")
+    store.record(_make_event(KIND_TOOL_EXECUTION_OBSERVED, request_id="req_flood", summary="obs1"))
+    for idx in range(25):
+        store.record(
+            _make_event(
+                KIND_MODEL_REASONING_DELTA,
+                request_id="req_flood",
+                tool_name=None,
+                summary=f"d{idx}",
+            )
+        )
+    assert all(
+        e.kind == KIND_MODEL_REASONING_DELTA
+        for e in store.recent_events(request_id="req_flood", limit=10)
+    )
+    non_delta = store.recent_events(request_id="req_flood", limit=10, exclude_deltas=True)
+    assert len(non_delta) == 1
+    assert non_delta[0].kind == KIND_TOOL_EXECUTION_OBSERVED
 
 
 # ---------------------------------------------------------------------------

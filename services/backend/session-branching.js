@@ -12,8 +12,8 @@ const {
   normalizeLinkedSessionIds,
 } = require('./electron-session-store');
 const {
-  persistSessionWithShadow,
-} = require('./session-store-mirror');
+  persistSessionToStore,
+} = require('./session-normalizers');
 const {
   normalizeGeneratedArtifactMetadataList,
 } = require('../artifact-metadata-utils');
@@ -221,7 +221,6 @@ function updateLinkedSessionIds(store, sessionId, linkedSessionId) {
  * @param {string} atMessageId     - Fork point (inclusive)
  * @param {Object} [options]
  * @param {string} [options.title] - Optional title override for the branch
- * @param {Object} [options.shadowStore] - SessionShadowStore mirror for legacy listings
  * @param {string} [options.branchSessionId] - Pre-generated branch session id
  *   (used by forkSessionWithArtifacts so the artifact copy target and the
  *   persisted session agree); must be fresh - a collision aborts the fork
@@ -318,9 +317,7 @@ function forkSession(sessionStore, sourceSessionId, atMessageId, options = {}) {
 
   let summary;
   try {
-    summary = persistSessionWithShadow(sessionStore, session, {
-      shadowStore: options.shadowStore,
-    });
+    summary = persistSessionToStore(sessionStore, session);
   } catch (_error) {
     return null;
   }
@@ -328,9 +325,6 @@ function forkSession(sessionStore, sourceSessionId, atMessageId, options = {}) {
     return null;
   }
   updateLinkedSessionIds(sessionStore, sourceSessionId, branchSessionId);
-  if (options.shadowStore) {
-    updateLinkedSessionIds(options.shadowStore, sourceSessionId, branchSessionId);
-  }
   return summary;
 }
 

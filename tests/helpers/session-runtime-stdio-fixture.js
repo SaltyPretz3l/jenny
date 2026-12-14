@@ -37,7 +37,7 @@ function createBackend(profile, workspace, seen, logs, kind, launchArgs) {
     toolExecutor: createConversationToolExecutor({ configService, permissionStore: permissions,
       logger: (level, event, data) => logs.push({ level, event, data }) }),
     featureFlags: { session_runtime: true, multiplexer: true, chat_cancel: true,
-      canonical_turn_events: false, canonical_bridge: false, phase_events: true } });
+      phase_events: true } });
   if (launchArgs) backend.toolExecutor.registry = require('../../services/tools').createDefaultRegistry();
   // Inspect the real initialize result without injecting protocol support.
   const initialize = backend._initializeManagedSidecar.bind(backend);

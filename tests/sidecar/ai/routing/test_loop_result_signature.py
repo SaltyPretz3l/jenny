@@ -9,7 +9,6 @@ from typing import Any
 import pytest
 
 from sidecar.ai.error_codes import CMP_LOOP_CYCLE_DETECTED
-from sidecar.ai.feature_flags import FEATURE_LOOP_RESULT_AWARE_SIGNATURE
 from sidecar.ai.mcp.models import MCPToolDescriptor
 from sidecar.ai.routing.loop_runtime import LoopRuntime
 from sidecar.ai.routing.loop_stop import LoopState, StopController, StopDecision, StopReason
@@ -80,8 +79,6 @@ def _run_script(
         extra_snapshot_tools=("remote_lookup",),
     )
     flags = {"token_budget": False}
-    if result_aware is not None:
-        flags[FEATURE_LOOP_RESULT_AWARE_SIGNATURE] = result_aware
     router._config = replace(router._config, feature_flags=flags)
     decision = router.build_chat_decision(
         request_id="req-result-signature",
@@ -110,16 +107,6 @@ def test_changing_results_complete_five_real_tool_loop_iterations() -> None:
 def test_identical_results_still_hint_in_the_real_tool_loop() -> None:
     executions, response = _run_script(["same"] * 3, expect_cycle=True)
     assert executions == 3
-    assert response == "Finished checking."
-
-
-def test_flag_off_still_hints_for_changing_results_in_the_real_tool_loop() -> None:
-    executions, response = _run_script(
-        [f"value={index}" for index in range(5)],
-        expect_cycle=True,
-        result_aware=False,
-    )
-    assert executions == 5
     assert response == "Finished checking."
 
 
@@ -161,9 +148,9 @@ def _call(command: str, call_id: str = "call-1") -> ToolCallRequest:
     return ToolCallRequest(tool_id="run_command", arguments={"command": command}, call_id=call_id)
 
 
-def _harness(enabled: bool = True) -> SimpleNamespace:
+def _harness() -> SimpleNamespace:
     return SimpleNamespace(
-        feature_flags={FEATURE_LOOP_RESULT_AWARE_SIGNATURE: enabled},
+        feature_flags={},
         tool_call_history=(),
         error_output_history=(),
         cycle_hint_attempted=False,
@@ -202,8 +189,8 @@ def _step(
     return reason
 
 
-def _sequence(commands: list[str], outputs: list[str], *, enabled: bool = True) -> tuple:
-    loop = _harness(enabled)
+def _sequence(commands: list[str], outputs: list[str]) -> tuple:
+    loop = _harness()
     histories, reasons = [], []
     for index, (command, output) in enumerate(zip(commands, outputs, strict=True)):
         call = _call(command, f"call-{index}")
@@ -296,48 +283,6 @@ def test_terminal_polls_repeat_at_three() -> None:
     assert reasons == [None, None, _repeat_reason()]
 
 
-@pytest.mark.parametrize(
-    "outputs",
-    [
-        [f"value={index}" for index in range(5)],
-        ['{"state":"running","pid":123}'] * 5,
-        ['{"state":"completed","exit_code":0}'] * 5,
-    ],
-)
-def test_flag_off_pins_exact_repeat_histories_and_decisions(outputs: list[str]) -> None:
-    histories, reasons = _sequence(["A"] * 5, outputs, enabled=False)
-    signature = _request_signature("A")
-    assert histories == [
-        (signature,),
-        (signature, signature),
-        (signature, signature, signature),
-        (signature, signature, signature, signature),
-        (signature, signature, signature, signature, signature),
-    ]
-    assert reasons == [
-        None,
-        None,
-        _repeat_reason(),
-        _repeat_reason(StopDecision.STOP),
-        _repeat_reason(StopDecision.STOP),
-    ]
-
-
-@pytest.mark.parametrize("outputs", [[f"value={index}" for index in range(6)], ["same"] * 6])
-def test_flag_off_pins_exact_alternating_histories_and_decisions(outputs: list[str]) -> None:
-    histories, reasons = _sequence(["A", "B"] * 3, outputs, enabled=False)
-    a, b = _request_signature("A"), _request_signature("B")
-    assert histories == [
-        (a,),
-        (a, b),
-        (a, b, a),
-        (a, b, a, b),
-        (a, b, a, b, a),
-        (a, b, a, b, a, b),
-    ]
-    assert reasons == [None] * 5 + [_alternating_reason()]
-
-
 def test_volatile_json_and_text_results_still_cycle() -> None:
     outputs = [
         json.dumps(
@@ -420,9 +365,8 @@ def test_wait_batch_does_not_recheck_previous_repeated_batch() -> None:
     assert loop.tool_call_history == previous
 
 
-@pytest.mark.parametrize("enabled", [True, False])
-def test_error_output_rule_is_unchanged_for_wait_batches(enabled: bool) -> None:
-    loop = _harness(enabled)
+def test_error_output_rule_is_unchanged_for_wait_batches() -> None:
+    loop = _harness()
     call = _call("A")
     pending = ToolExecutionOutcome(
         tool_name=call.tool_id,

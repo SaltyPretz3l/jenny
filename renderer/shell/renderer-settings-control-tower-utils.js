@@ -16,7 +16,7 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   const jtn = (globalThis.jennyI18n && globalThis.jennyI18n.tn) || function (k, count, params, one, other) { return jt.call(null, k, count === 1 ? one : other, params); };
-  const DEFAULT_ESCAPE = (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+  const DEFAULT_ESCAPE = (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
   const READINESS_SECTION_ID = 'readiness';
   const READY_ITEM_ID = 'model-ready';
 
@@ -126,6 +126,7 @@
   const TOOL_LABELS = {
     fileTools: () => jt('settings.tools.fileTools.label', 'File tools'),
     richFiles: () => jt('settings.tools.richFiles.label', 'Rich file reading'),
+    dataset: () => jt('settings.tools.dataset.label', 'Data file queries'),
     subagents: () => jt('settings.tools.subagents.label', 'Delegated research'),
     bash: () => jt('settings.tools.bash.label', 'Terminal commands'),
     lsp: () => jt('settings.tools.lsp.label', 'Code intelligence'),

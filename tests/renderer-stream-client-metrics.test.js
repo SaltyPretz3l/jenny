@@ -44,6 +44,10 @@ test('counts deltas and render kinds per stream and derives first-paint latency'
     scroll_snaps: 0,
     scroll_snap_max_px: 0,
     scroll_snap_reasons: {},
+    render_ms_total: 0,
+    render_ms_max: 0,
+    renders_over_16ms: 0,
+    renders_over_50ms: 0,
   });
   // take() removes the entry — a second take yields nothing.
   assert.strictEqual(metrics.take('stream-1'), null);
@@ -425,4 +429,19 @@ test('a snap for a session with no live stream is ignored and never creates an e
   assert.strictEqual(metrics.take('stream-none'), null);
   metrics.noteDelta('stream-late', 'session-late');
   assert.strictEqual(metrics.take('stream-late').scroll_snaps, 0, 'an earlier snap is not retained');
+});
+
+test('render wall time is summed per stream with its largest and the renders over one and three frames', () => {
+  const metrics = createStreamClientMetrics({ now: () => 100, ship: () => {} });
+  // Before the stream is live: ignored, and it creates no entry.
+  metrics.noteRenderDuration('session-t', 99);
+  metrics.noteDelta('stream-t', 'session-t');
+  for (const ms of [4.004, 16, 16.5, 49.99, 51, 312.456]) metrics.noteRenderDuration('session-t', ms);
+  // Not a time: ignored, never NaN in the totals.
+  for (const bad of [NaN, -1, undefined, 'x', Infinity]) metrics.noteRenderDuration('session-t', bad);
+  const snapshot = metrics.take('stream-t');
+  assert.strictEqual(snapshot.render_ms_total, 449.95);
+  assert.strictEqual(snapshot.render_ms_max, 312.46);
+  assert.strictEqual(snapshot.renders_over_16ms, 4);
+  assert.strictEqual(snapshot.renders_over_50ms, 2);
 });

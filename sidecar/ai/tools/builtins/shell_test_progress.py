@@ -14,11 +14,12 @@ import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
+from sidecar.ai.tools.builtins.settings import default_on_feature_enabled
 from sidecar.ai.tools.builtins.shell_background import job_progress
-from sidecar.ai.tools.builtins.shell_settings import default_on_feature_enabled
 from sidecar.ai.tools.builtins.test_progress_stages import StagedTestProgress
+from sidecar.ai.tools.workspace_store import encode_json_payload
 
 if TYPE_CHECKING:
     from sidecar.ai.tools.workspace_store import GuardedWorkspaceStore, StoreRef
@@ -30,8 +31,12 @@ _ACTIVE: contextvars.ContextVar[StagedTestProgress | None] = contextvars.Context
 )
 PROGRESS_FILE = "progress.json"
 PROGRESS_WRITE_INTERVAL_SECONDS = 1.0
-PROGRESS_FILE_MAX_BYTES = 16 * 1024
+# The `view` block (2026-12-14 F3) needs room for a grid of up to 2500 cells and 50 failures;
+# background-job-progress.js MAX_PROGRESS_FILE_BYTES moves with it.
+PROGRESS_FILE_MAX_BYTES = 64 * 1024
 _MAX_PARTIAL_CHARS = 8_000
+# Raw output the reader may buffer between flushes before it drains inline (backpressure).
+_MAX_PENDING_BYTES = 8 * 1024 * 1024
 
 
 def activate(tracker: StagedTestProgress | None) -> None:
@@ -113,7 +118,10 @@ def _collapse(raw: str) -> str:
 
 
 class BackgroundProgressTap:
-    """Feeds a tracker from a background job's pipe chunks and mirrors ``progress.json``."""
+    """Feeds a tracker from a background job's pipe chunks and mirrors ``progress.json``.
+
+    The pipe reader only buffers chunks and arms a daemon flush; splitting, parsing and the
+    write run on the timer, ``progress()`` or ``close()``, in arrival order."""
 
     def __init__(
         self,
@@ -121,15 +129,20 @@ class BackgroundProgressTap:
         *,
         clock: Callable[[], float] = time.monotonic,
         min_interval_seconds: float = PROGRESS_WRITE_INTERVAL_SECONDS,
+        timer_factory: Callable[[float, Callable[[], None]], Any] = threading.Timer,
     ) -> None:
         self.tracker = tracker
         self._clock = clock
         self._interval = min_interval_seconds
+        self._timer_factory = timer_factory
         self._splitter = _LineSplitter()
-        self._split_lock = threading.Lock()
+        self._pending: list[tuple[str, bytes]] = []
+        self._pending_bytes = 0
+        self._buffer_lock = threading.Lock()
+        self._drain_lock = threading.Lock()
         self._write_lock = threading.Lock()
-        self._last_write: float | None = None
-        self._timer: threading.Timer | None = None
+        self._last_flush: float | None = None
+        self._timer: Any = None
         self._timer_lock = threading.Lock()
         self._closed = False
         self._job_id = ""
@@ -143,43 +156,59 @@ class BackgroundProgressTap:
     def on_chunk(self, stream: str, data: bytes) -> None:
         """Owned-process reader-thread tap. Never raises into the pipe drain."""
         try:
-            with self._split_lock:
-                lines = self._splitter.feed(stream, data)
-            for line in lines:
-                self.tracker.feed_line(line)
-            self._maybe_write()
+            with self._buffer_lock:
+                self._pending.append((stream, data))
+                self._pending_bytes += len(data)
+                overflow = self._pending_bytes > _MAX_PENDING_BYTES
+            if overflow:
+                self._drain()
+            if self._store is not None:
+                last = self._last_flush
+                self._arm_trailing_write(
+                    0.0 if last is None else self._interval - (self._clock() - last))
         except Exception:  # noqa: BLE001 - a broken tap must not kill the drain
             logger.debug("background progress tap failed", exc_info=True)
 
     def close(self) -> None:
-        """Job ended: feed the unterminated tail, cancel the trailing write, write once more."""
+        """Job ended: cancel the flush, feed every buffered line and the unterminated tail,
+        and write once more, synchronously."""
         with self._timer_lock:
             self._closed = True
             if self._timer is not None:
                 self._timer.cancel()
                 self._timer = None
         try:
-            with self._split_lock:
-                tails = self._splitter.flush()
-            for line in tails:
-                self.tracker.feed_line(line)
-            self._maybe_write(force=True)
+            self._drain(final=True)
+            self._write(force=True)
         except Exception:  # noqa: BLE001 - never raise into the settle path
             logger.debug("background progress tap close failed", exc_info=True)
 
     def progress(self) -> dict[str, object] | None:
         """The ``check_background_job`` progress block (None until a runner is detected)."""
+        self._drain()
         digest = self.tracker.background_progress()
         if digest is None:
             return None
         return {key: digest[key] for key in _STATUS_KEYS}
 
+    def _drain(self, *, final: bool = False) -> None:
+        """Split and feed the buffered chunks in arrival order, one drainer at a time."""
+        with self._drain_lock:
+            with self._buffer_lock:
+                chunks, self._pending, self._pending_bytes = self._pending, [], 0
+            for stream, data in chunks:
+                for line in self._splitter.feed(stream, data):
+                    self.tracker.feed_line(line)
+            if final:
+                for line in self._splitter.flush():
+                    self.tracker.feed_line(line)
+
     def _arm_trailing_write(self, delay: float) -> None:
-        """A throttled write still lands once the quiet stretch passes (at most one timer)."""
+        """At most one pending daemon flush; it lands once the interval since the last passed."""
         with self._timer_lock:
             if self._timer is not None or self._closed:
                 return
-            timer = threading.Timer(max(0.01, delay), self._on_timer)
+            timer = self._timer_factory(max(0.01, delay), self._on_timer)
             timer.daemon = True
             self._timer = timer
             timer.start()
@@ -190,43 +219,97 @@ class BackgroundProgressTap:
             if self._closed:
                 return
         try:
-            self._maybe_write()
+            self._last_flush = self._clock()
+            self._drain()
+            self._write()
         except Exception:  # noqa: BLE001 - a timer thread must not die noisily
             logger.debug("background progress trailing write failed", exc_info=True)
 
-    def _maybe_write(self, *, force: bool = False) -> None:
+    def _write(self, *, force: bool = False) -> None:
         store, job_ref = self._store, self._job_ref
         if store is None or job_ref is None:
             return
-        now = self._clock()
-        if not force and self._last_write is not None and now - self._last_write < self._interval:
-            self._arm_trailing_write(self._interval - (now - self._last_write))
-            return
-        if not self._write_lock.acquire(blocking=False):
-            return
-        try:
-            digest = self.tracker.background_progress()
-            if digest is None:
+        with self._write_lock:  # close() waits for an in-flight timer write
+            if self._closed and not force:
                 return
-            self._last_write = now
-            body = {
-                "schema_version": 1,
-                "job_id": self._job_id,
-                **digest,
-                "updated_at_ms": int(time.time() * 1000),
-            }
-            store.write_json_atomic(
-                store.child(job_ref, PROGRESS_FILE),
-                body,
-                max_bytes=PROGRESS_FILE_MAX_BYTES,
-            )
-        except Exception:  # noqa: BLE001 - persistence must never stall the drain
-            logger.debug("background progress.json write failed", exc_info=True)
-        finally:
-            self._write_lock.release()
+            try:
+                digest = self.tracker.background_progress()
+                if digest is None:
+                    return
+                body: dict[str, object] = {
+                    "schema_version": 1,
+                    "job_id": self._job_id,
+                    **digest,
+                    "updated_at_ms": int(time.time() * 1000),
+                }
+                try:
+                    view = _view_of(self.tracker)
+                except Exception:  # noqa: BLE001 - the digest still reaches the rail
+                    view = None
+                if view is not None:
+                    body["view"] = view
+                store.write_json_atomic(
+                    store.child(job_ref, PROGRESS_FILE),
+                    fit_progress_body(body, PROGRESS_FILE_MAX_BYTES),
+                    max_bytes=PROGRESS_FILE_MAX_BYTES,
+                )
+            except Exception:  # noqa: BLE001 - persistence must never fail the job
+                logger.debug("background progress.json write failed", exc_info=True)
 
 
 _STATUS_KEYS = ("runner", "percent", "done", "total", "total_unit", "failed", "skipped", "failures")
+# The foreground ``test_progress`` snapshot's fields the timeline viewer paints (2026-12-14 F3).
+# Never the grid labels: a file grid can name thousands of files.
+_VIEW_KEYS = (
+    "runner",
+    "unit",
+    "total",
+    "total_unit",
+    "done",
+    "tests",
+    "passed",
+    "failed",
+    "skipped",
+    "percent",
+    "elapsed_ms",
+    "eta_ms",
+    "stage",
+    "failures",
+    "grid",
+)
+
+
+def _view_of(tracker: StagedTestProgress) -> dict[str, object] | None:
+    """The background job's ``view`` for the timeline test viewer, or None before a runner.
+
+    The tap's tracker feeds only this file, so taking its live snapshot (which advances the
+    tracker's label cursor) costs nothing anyone else reads."""
+    snapshot = tracker.snapshot()
+    if snapshot is None:
+        return None
+    view = {key: snapshot[key] for key in _VIEW_KEYS if key in snapshot}
+    view.setdefault("stage", 0)  # a single-stage tracker has no stage index
+    return view
+
+
+def _encoded_size(body: dict[str, object]) -> int:
+    """Bytes as ``GuardedWorkspaceStore.write_json_atomic`` encodes them."""
+    return len(encode_json_payload(body))
+
+
+def fit_progress_body(body: dict[str, object], max_bytes: int) -> dict[str, object]:
+    """Keep ``progress.json`` under the cap: drop ``view.grid``, then ``view.failures``, then
+    the view; the top-level keys the rail, panel and check_background_job read always stay."""
+    if _encoded_size(body) <= max_bytes:
+        return body
+    view = body.get("view")
+    if isinstance(view, dict):
+        for key in ("grid", "failures"):
+            view = {name: value for name, value in view.items() if name != key}
+            fitted = {**body, "view": view}
+            if _encoded_size(fitted) <= max_bytes:
+                return fitted
+    return {name: value for name, value in body.items() if name != "view"}
 
 
 def background_tap_for(

@@ -22,22 +22,28 @@ from sidecar.ai.tools.config_utils import ConfigField, config_value, normalize_c
 from sidecar.ai.tools.manifest_validation import (
     BUILTIN_MCP_SURFACE,
     MANAGED_SIDECAR_SURFACE,
+    load_raw_tool_manifest_payload,
     validate_manifest_aliases,
     validate_manifest_availability,
     validate_manifest_safety,
     validate_manifest_surfaces,
     validate_manifest_tool_family,
 )
+from sidecar.ai.tools.manifest_validation import (
+    tool_manifest_path as _default_tool_manifest_path,
+)
 
 # Re-exported deliberately: the catalog owns descriptor parsing, preconditions
 # included, so consumers of CanonicalToolDescriptor.preconditions take the probe
-# runtime (ProbeContext, run_probe) from here rather than importing the
-# preconditions module a second time.
+# runtime (ProbeContext, run_probe, evaluate_applicability, turn_probe_results)
+# from here rather than importing the preconditions module a second time.
 from sidecar.ai.tools.preconditions import (  # noqa: F401
     PreconditionSpec,
     ProbeContext,
+    evaluate_applicability,
     parse_tool_preconditions,
     run_probe,
+    turn_probe_results,
 )
 from sidecar.ai.tools.tool_actions import (  # noqa: F401
     ToolActionSpec,
@@ -135,15 +141,17 @@ class CanonicalToolDescriptor:
 
 
 def tool_manifest_path() -> Path:
-    bundled_root = getattr(sys, "_MEIPASS", None)
-    if bundled_root:
-        return Path(bundled_root) / "services" / "tools" / "tool-manifest.json"
-    return Path(__file__).resolve().parents[3] / "services" / "tools" / "tool-manifest.json"
+    return _default_tool_manifest_path()
 
 
 @lru_cache(maxsize=1)
 def _manifest_payload() -> dict[str, Any]:
-    payload = json.loads(tool_manifest_path().read_text(encoding="utf-8"))
+    path = tool_manifest_path()
+    payload = (
+        load_raw_tool_manifest_payload()
+        if path == _default_tool_manifest_path()
+        else json.loads(path.read_text(encoding="utf-8"))
+    )
     _validate_manifest_payload(payload)
     return payload
 
@@ -188,6 +196,23 @@ def _validate_manifest_payload(payload: Any) -> None:
         _validate_manifest_config_field_collisions(seen_config_fields, config_fields)
 
 
+def _validate_manifest_policy_metadata(entry: dict[str, Any], *, label: str) -> None:
+    policy_default = entry.get("policy_default")
+    if policy_default is not None and policy_default not in {"auto", "ask", "deny"}:
+        raise ValueError(
+            f"tool manifest entry {label} policy_default must be auto, ask, or deny"
+        )
+    for bool_field in ("one_off_only", "always_on"):
+        raw_flag = entry.get(bool_field)
+        if raw_flag is not None and not isinstance(raw_flag, bool):
+            raise ValueError(f"tool manifest entry {label} {bool_field} must be a bool")
+    surface_family = entry.get("surface_family")
+    if surface_family is not None and (
+        not isinstance(surface_family, str) or not surface_family.strip()
+    ):
+        raise ValueError(f"tool manifest entry {label} surface_family must be a non-empty string")
+
+
 def _validate_manifest_entry(entry: dict[str, Any], *, index: int) -> tuple[ConfigField, ...]:
     name = str(entry.get("name") or "").strip()
     label = name or f"entry {index}"
@@ -230,6 +255,7 @@ def _validate_manifest_entry(entry: dict[str, Any], *, index: int) -> tuple[Conf
     ):
         raise ValueError(f"tool manifest entry {label} cannot declare plan_mode_artifact_write")
     validate_manifest_aliases(entry.get("aliases"), label=label)
+    _validate_manifest_policy_metadata(entry, label=label)
     return _normalize_manifest_config_schema(
         entry.get("config_schema"),
         label=label,

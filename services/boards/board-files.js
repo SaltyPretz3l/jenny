@@ -32,10 +32,10 @@ const CHECK_REASONS = new Set(['no_root', 'outside', 'link', 'not_found', 'not_f
 const BOARD_REASONS = new Set(['not_found', 'invalid', 'disabled', 'io']);
 
 const fail = (reason) => ({ ok: false, reason });
-const isPlainObject = (v) => v !== null && typeof v === 'object' && Object.prototype.toString.call(v) === '[object Object]';
+const { isRecord } = require('../value-utils');
 
 function readArgs(raw, keys) {
-  return isPlainObject(raw) && Object.keys(raw).every((key) => keys.includes(key)) && ids.isBoardId(raw.boardId) ? raw : null;
+  return isRecord(raw) && Object.keys(raw).every((key) => keys.includes(key)) && ids.isBoardId(raw.boardId) ? raw : null;
 }
 
 /** True for a relative path the board model takes as a file card's data.path. */
@@ -95,7 +95,7 @@ function createBoardFiles({ getBoard, captureProject, platform, resolve } = {}) 
 
   async function openFile(raw) {
     // Only the two ids are read: anything else in the request (a path, a root) is ignored.
-    const args = isPlainObject(raw) && ids.isBoardId(raw.boardId) ? raw : null;
+    const args = isRecord(raw) && ids.isBoardId(raw.boardId) ? raw : null;
     if (!args || typeof args.cardId !== 'string' || !CARD_ID_RE.test(args.cardId)) return fail('invalid');
     const opened = await boardOf(args.boardId);
     if (opened.failure) return opened.failure;
@@ -128,7 +128,7 @@ function createBoardFiles({ getBoard, captureProject, platform, resolve } = {}) 
   }
 
   function checkProjectFile(raw) {
-    if (!isPlainObject(raw) || !ids.isProjectId(raw.projectId) || typeof raw.path !== 'string' || !raw.path || raw.path.length > MAX_PATH) return fail('invalid');
+    if (!isRecord(raw) || !ids.isProjectId(raw.projectId) || typeof raw.path !== 'string' || !raw.path || raw.path.length > MAX_PATH) return fail('invalid');
     const root = rootOf(raw.projectId);
     return root ? check(root, raw.path) : fail('no_root');
   }

@@ -13,6 +13,7 @@ const { parseInvite } = require('../../server/team/invites');
 const { createRateLimiter } = require('../../server/team/rate-limit');
 const { createTeamCommandsFixture } = require('./helpers/team-commands-fixture');
 const { createTeamHostFixture, randomKey } = require('./helpers/team-host-fixture');
+require('./helpers/no-disk-flush').stubForFile();
 
 const FORBIDDEN = 'CMP-HOST-0003';
 

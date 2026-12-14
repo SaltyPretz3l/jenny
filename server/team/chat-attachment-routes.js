@@ -16,7 +16,6 @@
 // reason only: never a file name or a byte.
 
 const { hostFailure } = require('../api-contract');
-const { downloadDisposition } = require('../download-headers');
 const { json } = require('../http-server');
 const { createDiskAdmission } = require('../resource-limits');
 const rawBody = require('./raw-route-body');
@@ -77,12 +76,15 @@ function createChatAttachmentRoutes({ chat, logger = null, diskRoots = [], canAd
     const pre = chat().attachments.precheck(channelId, ctx.actor?.member_id);
     if (!pre.ok) return { failure: pre };
     const headers = ctx.request.headers || {};
-    const declaredText = headers['content-length'];
-    if (typeof declaredText !== 'string' || !rawBody.LENGTH.test(declaredText) || Number(declaredText) === 0) {
-      return { failure: hostFailure('invalid', 'team_chat_request_invalid') };
+    const parsedLength = rawBody.parseDeclaredLength(headers, CAP);
+    if (!parsedLength.ok) {
+      return {
+        failure: parsedLength.reason === 'too_large'
+          ? hostFailure('limit', 'attachment_size_limit')
+          : hostFailure('invalid', 'team_chat_request_invalid'),
+      };
     }
-    const declared = Number(declaredText);
-    if (declared > CAP) return { failure: hostFailure('limit', 'attachment_size_limit') };
+    const { declared } = parsedLength;
     const name = fileName(headers);
     if (name === null) return { failure: hostFailure('invalid', 'display_name_invalid') };
     const mime = typeOf(headers);
@@ -122,11 +124,11 @@ function createChatAttachmentRoutes({ chat, logger = null, diskRoots = [], canAd
     if (!read.ok) return refuse(ctx, read);
     const { attachment, bytes } = read;
     const image = attachment.kind === 'image' && IMAGE_TYPES.has(attachment.mime);
-    ctx.response.writeHead(200, { 'Content-Type': image ? attachment.mime : 'application/octet-stream',
-      'Content-Length': bytes.length, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
-      'Content-Disposition': downloadDisposition(attachment.name) });
-    ctx.response.end(bytes);
-    return true;
+    return rawBody.sendRawDownload(ctx.response, {
+      bytes,
+      contentType: image ? attachment.mime : 'application/octet-stream',
+      filename: attachment.name,
+    });
   }
 
   return async function chatAttachmentRoutes(ctx = {}) {

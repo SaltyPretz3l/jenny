@@ -19,8 +19,19 @@ import pytest
 
 from sidecar.ai.memory.contracts import GENERAL_PROJECT_ID, build_text_digest
 from sidecar.ai.memory.store import MemoryStore
+from sidecar.ai.memory.store_reflection import ReflectionCursor
 from sidecar.ai.memory.store_shared import MEMORY_MAINTENANCE_MUTATION_INTERVAL
-from tests.sidecar.ai.memory.memory_v9_helpers import find_row, forget_row, save_row, update_row
+from tests.sidecar.ai.memory.memory_v9_helpers import (
+    OTHER_PROJECT,
+    WallClock,
+    find_row,
+    forget_row,
+    next_operation_id,
+    remember,
+    save_row,
+    saved_id,
+    update_row,
+)
 
 PROJECT_ALPHA = "project_alpha"
 
@@ -212,5 +223,173 @@ def test_an_error_inside_the_transaction_still_fails_the_write_and_rolls_back(
                 raise RuntimeError("inside the transaction")
         assert store.is_memory_suppressed(fingerprint, project_id=GENERAL_PROJECT_ID) is False
         assert store._successful_mutations == 0, "a failed write is not counted"
+    finally:
+        store.close()
+
+
+# Row 236 W2.4: every public mutating method bumps write_revision inside its transaction,
+# so the vector matrix cache never serves rows read before a write.
+_MEMORY_READERS = {
+    "active_memories_by_id",
+    "always_on_rows",
+    "chat_sessions",
+    "close",
+    "count_vector_targets",
+    "db_path",
+    "export_session",
+    "get_all_memories",
+    "get_memories_page",
+    "get_pending_candidates_for_harness",
+    "get_pending_candidates_page",
+    "is_memory_suppressed",
+    "is_session_purged",
+    "journal_mode",
+    "list_active",
+    "list_archived",
+    "list_operations",
+    "recall_memories",
+    "recaps_for_sessions",
+    "reflection_dedupe_rows",
+    "reflection_state",
+    "status_snapshot",
+    "vector_cache_identity",
+    "vector_candidates",
+    "vector_capacity_blocked",
+    "vector_count",
+    "vector_targets",
+    "write_revision",
+}
+
+
+def _pending_fingerprint(store: MemoryStore, text: str) -> str:
+    store.queue_candidate(
+        project_id=PROJECT_ALPHA,
+        session_id="session-1",
+        source_request_id="request-1",
+        text=text,
+        kind="fact",
+        origin="jenny",
+    )
+    rows, _cursor = store.get_pending_candidates_page(limit=10, project_id=PROJECT_ALPHA)
+    return next(row.content_fingerprint for row in rows if row.lesson_text == text)
+
+
+def test_every_mutating_method_bumps_the_write_revision(tmp_path: Path) -> None:
+    store = MemoryStore(tmp_path / "memory.db", clock=WallClock())
+    driven: set[str] = set()
+
+    def bump(name: str, write: Callable[[], object]) -> object:
+        driven.add(name)
+        before = store.write_revision
+        result = write()
+        assert store.write_revision > before, f"{name} returned without a revision bump"
+        return result
+
+    def op() -> str:
+        return next_operation_id()
+
+    try:
+        memory_id = saved_id(bump("remember", lambda: remember(store, "Alpha likes tea.")))
+        bump(
+            "update",
+            lambda: store.update(
+                operation_id=op(),
+                project_id=PROJECT_ALPHA,
+                memory_id=memory_id,
+                text="Alpha likes green tea.",
+                expected_revision=None,
+                origin="user",
+            ),
+        )
+        forget_op = op()
+        bump(
+            "forget",
+            lambda: store.forget(
+                operation_id=forget_op,
+                project_id=PROJECT_ALPHA,
+                memory_id=memory_id,
+                expected_revision=None,
+                origin="user",
+            ),
+        )
+        bump(
+            "undo",
+            lambda: store.undo(
+                operation_id=forget_op, undo_operation_id=op(), project_id=PROJECT_ALPHA
+            ),
+        )
+        forget_row(store, memory_id, project_id=PROJECT_ALPHA)
+        bump(
+            "restore",
+            lambda: store.restore(operation_id=op(), project_id=PROJECT_ALPHA, memory_id=memory_id),
+        )
+        bump("queue_candidate", lambda: _pending_fingerprint(store, "A queued fact."))
+        accepted = _pending_fingerprint(store, "An accepted fact.")
+        bump(
+            "accept_pending",
+            lambda: store.accept_pending(
+                operation_id=op(),
+                project_id=PROJECT_ALPHA,
+                session_id="session-1",
+                content_fingerprint=accepted,
+            ),
+        )
+        dropped = _pending_fingerprint(store, "A dropped fact.")
+        bump(
+            "delete_pending_candidate",
+            lambda: store.delete_pending_candidate(
+                session_id="session-1", content_fingerprint=dropped, project_id=PROJECT_ALPHA
+            ),
+        )
+        bump(
+            "store_memory_vectors",
+            lambda: store.store_memory_vectors(
+                model_key="m",
+                vectors=[
+                    (target, [1.0, 0.0])
+                    for target in store.vector_targets(model_key="m", dims=0, limit=4)
+                ],
+            ),
+        )
+        bump(
+            "apply_reflection",
+            lambda: store.apply_reflection(
+                session_id="chat-1",
+                project_id=PROJECT_ALPHA,
+                capture="auto",
+                expected_fingerprint=None,
+                cursor=ReflectionCursor(2, "m-2", "sha256:" + "c" * 64, "inc_1", 1),
+                proposals=(),
+                recap="A chat about tea.",
+                is_policy_stale=lambda: False,
+            ),
+        )
+        bump(
+            "import_session",
+            lambda: store.import_session(
+                session_id="imported",
+                project_id=PROJECT_ALPHA,
+                notes=[{"text": "Imported tea fact.", "kind": "fact", "origin": "jenny"}],
+            ),
+        )
+        bump("clear_suppressions", lambda: store.clear_suppressions(project_id=PROJECT_ALPHA))
+        bump("purge_session", lambda: store.purge_session("imported"))
+        erased = saved_id(remember(store, "Erase this fact."))
+        bump("erase", lambda: store.erase(project_id=PROJECT_ALPHA, memory_id=erased))
+        moved = saved_id(remember(store, "Move this fact."))
+        bump("archive_project", lambda: store.archive_project(PROJECT_ALPHA))
+        bump(
+            "restore_to",
+            lambda: store.restore_to(
+                operation_id=op(),
+                project_id=PROJECT_ALPHA,
+                memory_id=moved,
+                target_project_id=OTHER_PROJECT,
+            ),
+        )
+        bump("unarchive_project", lambda: store.unarchive_project(PROJECT_ALPHA))
+
+        public = {name for name in dir(MemoryStore) if not name.startswith("_")}
+        assert public - _MEMORY_READERS == driven, "classify each new public method"
     finally:
         store.close()

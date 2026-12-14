@@ -8,7 +8,7 @@ const {
 const { normalizeId } = require('../shared/normalize');
 
 function resolveStores(service) {
-  const rawStore = service?.sessionStore || service?.shadowStore;
+  const rawStore = service?.sessionStore;
   const conversationStore = rawStore?.conversationStore || service?.conversationStore || null;
   return { rawStore, conversationStore };
 }

@@ -20,11 +20,6 @@ from sidecar.ai.error_codes import (
     CMP_TOOL_POLICY_DENIED,
 )
 from sidecar.ai.execution_policy import desktop_policy_is_enforced
-from sidecar.ai.feature_flags import (
-    FEATURE_CANONICAL_TURN_EVENTS,
-    FEATURE_PHASE_EVENTS,
-    is_feature_flag_enabled,
-)
 from sidecar.ai.mode_policy import policy_for_mode
 from sidecar.ai.routing import tool_call_execution as _tce
 from sidecar.ai.routing.auto_checkpoint import prepare_resume_restore_point
@@ -96,9 +91,7 @@ class _ExactRun(TerminalBuilders):  # noqa: PLR0902 - one run's identity, emitte
         self.cancel_handle, self.approval_timeout = cancel_handle, approval_timeout_seconds
         self.stack = brain_container.stack
         self.kernel = self.stack.router
-        flags = getattr(self.stack.config, "feature_flags", None) or {}
-        self.phase_enabled = is_feature_flag_enabled(flags, FEATURE_PHASE_EVENTS)
-        self.canonical_enabled = is_feature_flag_enabled(flags, FEATURE_CANONICAL_TURN_EVENTS)
+        self.phase_enabled = True
         self.seq = {"seq": 0}
         self.probe = oc.CleanupProbe()
         self.terminal: list[dict[str, Any]] = []
@@ -150,19 +143,18 @@ class _ExactRun(TerminalBuilders):  # noqa: PLR0902 - one run's identity, emitte
             )
             if msg is not None:
                 self.write_frame(msg)
-            if self.canonical_enabled:
-                next_seq = int(self.seq["seq"]) + 1
-                canonical = _serialize_turn_event(
-                    event,
-                    request.request_id,
-                    trace_id=request.trace_id,
-                    session_id=request.session_id,
-                    seq=next_seq,
-                    turn_id=runtime_holder[0].logical_turn_id or request.request_id,
-                )
-                if canonical is not None:
-                    self.seq["seq"] = next_seq
-                    self.write_frame(canonical)
+            next_seq = int(self.seq["seq"]) + 1
+            canonical = _serialize_turn_event(
+                event,
+                request.request_id,
+                trace_id=request.trace_id,
+                session_id=request.session_id,
+                seq=next_seq,
+                turn_id=runtime_holder[0].logical_turn_id or request.request_id,
+            )
+            if canonical is not None:
+                self.seq["seq"] = next_seq
+                self.write_frame(canonical)
 
         admission = build_operation_admission_callback(
             request_id=request.request_id,
@@ -240,13 +232,11 @@ class _ExactRun(TerminalBuilders):  # noqa: PLR0902 - one run's identity, emitte
                 request_id=r.request_id,
                 trace_id=r.trace_id,
                 session_id=r.session_id,
-                canonical_enabled=self.canonical_enabled,
                 canonical_seq_state=self.seq,
             )
 
         def canonical(event: Any) -> None:
             _emit_canonical_notification(
-                enabled=self.canonical_enabled,
                 writer=self.write_frame,
                 event=event,
                 request_id=r.request_id,

@@ -71,7 +71,7 @@
     const renderHeader = deps.callbacks?.renderHeader || (() => {});
     const renderMessages = deps.callbacks?.renderMessages || (() => {});
     const renderComposerState = deps.callbacks?.renderComposerState || (() => {});
-    const setFollowLatest = deps.callbacks?.setFollowLatest || (() => {});
+    const { setFollowLatest = () => {}, rememberSessionScroll = () => false, armSessionScrollRestore = () => false } = deps.callbacks || {};
     const appendClientLog = deps.callbacks?.appendClientLog || (() => {});
     const patchSessionSummary = deps.callbacks?.patchSessionSummary || (() => {});
     const upsertSessionSummary = deps.callbacks?.upsertSessionSummary || (() => {});
@@ -381,6 +381,7 @@
         )
       );
       state.sessions = [...preservedOptimisticSessions, ...listedSessions];
+      state.sessionsRevision = (state.sessionsRevision || 0) + 1;
       state.sessionListLoaded = true; // workspace restore validates tabs against this list
       await reconcileSessionCaches();
       await sessionCacheController.evictColdSessionCaches();
@@ -414,6 +415,7 @@
       if (!state.auth.authenticated) {
         const multiStreamController = getMultiStreamController();
         state.sessions = [];
+        state.sessionsRevision = (state.sessionsRevision || 0) + 1;
         state.sessionListLoaded = false;
         state.currentSessionId = '';
         state.messagesBySession.clear();
@@ -523,9 +525,8 @@
       if (composerSessionState && outgoingSessionId && outgoingSessionId !== incomingSessionId) {
         composerSessionState.captureActive(outgoingSessionId, 'session_switch');
       }
-      if (outgoingSessionId && outgoingSessionId !== incomingSessionId) {
-        prepareChatDockSessionTransition(outgoingSessionId, incomingSessionId);
-      }
+      if (outgoingSessionId) rememberSessionScroll(outgoingSessionId); // while its transcript is still on screen
+      if (outgoingSessionId && outgoingSessionId !== incomingSessionId) prepareChatDockSessionTransition(outgoingSessionId, incomingSessionId);
       state.currentSessionId = sessionId;
       state.sessionMessageAccessOrder?.delete(sessionId);
       state.sessionMessageAccessOrder?.set(sessionId, Date.now());
@@ -559,11 +560,11 @@
         resetAttachmentQueue();
       }
       clearActiveFileContext();
-      // These are pane 0's follow intent and reasoning pauses; a session landing
-      // in another pane re-latches that pane's own (pane composition).
+      // Pane 0's follow intent and reasoning pauses (another pane re-latches its own); a
+      // chat left mid-history reopens where the reader was, otherwise at the latest.
       if (landsInPaneZero) {
         thinkingController.resumeAutoScroll();
-        setFollowLatest(true);
+        setFollowLatest(!armSessionScrollRestore(incomingSessionId));
       }
       if (!isLocalDraft(getActiveSession())) {
         await loadSessionRows(sessionId);

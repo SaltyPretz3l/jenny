@@ -20,7 +20,7 @@
   var DEFAULT_CHORD = 'Ctrl+Alt+Shift+F12';
   var NAME_MAX = 120;
 
-  var escapeHtml = ((root && root.stringUtils) || (typeof require === 'function' ? require('../shared/string-utils') : {})).escapeHtml;
+  var escapeHtml = ((root && root.stringUtils) || (typeof require === 'function' ? require('../../shared/string-utils') : {})).escapeHtml;
   function actionButton(opts) {
     return ((root && root.inventoryActionButton) || (typeof require === 'function' ? require('../inventory/action-button') : null))(opts);
   }

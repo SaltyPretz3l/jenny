@@ -6,11 +6,12 @@
 // unmount() }, and may answer onEvent(event). The page boot call below registers the chat room as route `chat` and
 // the Team views as routes `team` (the stop), `team-room` and `team-thread` through the `views` option.
 const { createHttpTransport } = require('./remote-transport-http');
-const { createRemoteState, openingStop, STOPS } = require('./remote-state');
+const { createRemoteState, openingStop, applyAppearance, STOPS } = require('./remote-state');
 const { jt } = require('./remote-i18n');
 const {
   el, clear, button,
 } = require('./remote-dom');
+const { icon } = require('./remote-icons');
 const { createPairView, deviceLabelFor } = require('./views/pair-view');
 const { createChatsView } = require('./views/chats-view');
 const { createSettingsView } = require('./views/settings-view');
@@ -77,8 +78,49 @@ function createApp({
   let refreshTimer = null;
   let teamTimer = null;
   let unsubscribeShell = null;
+  let unbindViewport = null;
+  let unbindScheme = null;
   // What the Team stop's header says, set by the Team view (a title that opens a picker when it has an onTitle).
   let listHeader = null;
+
+  function syncAppearance() {
+    applyAppearance(doc, { theme: state.theme(), textSize: state.textSize() });
+  }
+
+  function bindGlobalChrome() {
+    syncAppearance();
+    const win = doc && doc.defaultView;
+    if (win && win.visualViewport && typeof win.visualViewport.addEventListener === 'function') {
+      const vv = win.visualViewport;
+      const syncVh = () => {
+        if (!root) return;
+        if (vv.height > 0) root.style.setProperty('--rp-vh', `${Math.round(vv.height)}px`);
+        const top = Number.isFinite(vv.offsetTop) ? Math.max(0, Math.round(vv.offsetTop)) : 0;
+        root.style.setProperty('--rp-vtop', `${top}px`);
+        const kbOpen = win.innerHeight > 0 && vv.height > 0 && (win.innerHeight - vv.height) > 120;
+        if (kbOpen) root.setAttribute('data-rp-kb', 'open');
+        else root.removeAttribute('data-rp-kb');
+        if (!kbOpen && top === 0 && (win.scrollY > 0 || win.scrollX > 0) && typeof win.scrollTo === 'function') {
+          win.scrollTo(0, 0);
+        }
+      };
+      syncVh();
+      vv.addEventListener('resize', syncVh);
+      vv.addEventListener('scroll', syncVh);
+      unbindViewport = () => {
+        vv.removeEventListener('resize', syncVh);
+        vv.removeEventListener('scroll', syncVh);
+      };
+    }
+    if (win && typeof win.matchMedia === 'function') {
+      const mq = win.matchMedia('(prefers-color-scheme: light)');
+      if (mq && typeof mq.addEventListener === 'function') {
+        const onScheme = () => { if (state.theme() === 'system') syncAppearance(); };
+        mq.addEventListener('change', onScheme);
+        unbindScheme = () => { mq.removeEventListener('change', onScheme); };
+      }
+    }
+  }
 
   // ---- data ----
 
@@ -88,7 +130,11 @@ function createApp({
       tasks.push(transport.command('remote.bootstrap', {}).then((bootstrap) => state.set({ bootstrap })));
     }
     if (what.includes('sessions')) {
-      tasks.push(transport.command('sessions.list', { limit: SESSIONS_LIMIT }).then((data) => state.set({ sessions: data.sessions || [], sessionsLoaded: true })));
+      tasks.push(transport.command('sessions.list', { limit: SESSIONS_LIMIT }).then((data) => state.set({
+        sessions: data.sessions || [],
+        sessionsNextCursor: typeof data.next_cursor === 'string' && data.next_cursor ? data.next_cursor : null,
+        sessionsLoaded: true,
+      })));
     }
     if (what.includes('inbox')) {
       tasks.push(transport.command('inbox.list', {}).then((data) => state.set({ inbox: data.items || [], inboxLoaded: true })));
@@ -158,6 +204,25 @@ function createApp({
     node.appendChild(picker);
   }
 
+  function renderDetailSub(text, onSub) {
+    const slot = shell.detail.sub;
+    clear(slot);
+    if (!text) return;
+    if (typeof onSub === 'function') {
+      const btn = button(doc, {
+        id: 'header-sub',
+        plain: true,
+        className: 'rp-subbtn',
+        ariaHaspopup: 'dialog',
+        children: [el(doc, 'span', { className: 'rp-subbtn__text', text }), icon(doc, 'chevDown')],
+      });
+      btn.addEventListener('click', onSub);
+      slot.appendChild(btn);
+    } else {
+      slot.textContent = text;
+    }
+  }
+
   function renderHeaders() {
     if (!shell) return;
     const reconnecting = state.get().connection === 'reconnecting';
@@ -168,7 +233,9 @@ function createApp({
     shell.list.sub.textContent = lines || (own ? own.sub : (stop === 'chats' ? connected : ''));
     if (detail) {
       shell.detail.title.textContent = detail.header.title;
-      shell.detail.sub.textContent = lines || detail.header.sub || '';
+      renderDetailSub(lines || detail.header.sub || '', lines ? null : detail.header.onSub);
+      clear(shell.detail.trailing);
+      if (detail.header.trailing) shell.detail.trailing.appendChild(detail.header.trailing);
     }
   }
 
@@ -216,7 +283,12 @@ function createApp({
       signedOut: () => showPair(null),
       setHeader: (header) => {
         if (column === 'detail' && detail) {
-          detail.header = { title: header.title || '', sub: header.sub || '' };
+          detail.header = {
+            title: header.title || '',
+            sub: header.sub || '',
+            onSub: typeof header.onSub === 'function' ? header.onSub : null,
+            trailing: header.trailing || null,
+          };
           renderHeaders();
         } else if (column === 'list') {
           listHeader = { title: header.title || '', sub: header.sub || '', onTitle: header.onTitle };
@@ -309,19 +381,23 @@ function createApp({
   function column(kind, withBack) {
     const title = el(doc, 'span', { data: { role: 'title' } });
     const sub = el(doc, 'span', { className: 'rp-sub', data: { role: 'sub' } });
+    const trailing = el(doc, 'div', { className: 'rp-head__trailing', data: { role: 'trailing' } });
     const parts = [];
     if (withBack) {
-      const backButton = button(doc, { id: 'back', variant: 'ghost', className: 'rp-back', ariaLabel: jt('remote.pwa.shell.back', 'Back') });
+      const backButton = button(doc, {
+        id: 'back', variant: 'ghost', className: 'rp-back', ariaLabel: jt('remote.pwa.shell.back', 'Back'), children: [icon(doc, 'back')],
+      });
       backButton.addEventListener('click', back);
       parts.push(backButton);
     }
-    parts.push(el(doc, 'h1', {}, [title, sub]));
+    parts.push(el(doc, 'div', { className: 'rp-head__main' }, [el(doc, 'h1', {}, [title]), sub]));
+    parts.push(trailing);
     if (state.get().session && state.get().session.transport === 'lan_http') {
       parts.push(el(doc, 'span', { className: 'rp-open', data: { role: 'open-badge' }, text: jt('remote.pwa.shell.notEncrypted', 'Not encrypted') }));
     }
     const stage = el(doc, 'div', { className: 'rp-stage' });
     const node = el(doc, 'section', { className: `rp-col rp-col--${kind}` }, [el(doc, 'header', { className: 'rp-head' }, parts), stage]);
-    return { node, title, sub, stage };
+    return { node, title, sub, trailing, stage };
   }
 
   function buildShell() {
@@ -350,6 +426,10 @@ function createApp({
     events = null;
     if (unsubscribeShell) unsubscribeShell();
     unsubscribeShell = null;
+    if (unbindViewport) unbindViewport();
+    unbindViewport = null;
+    if (unbindScheme) unbindScheme();
+    unbindScheme = null;
     clearScrollMemory();
     closeDetail();
     if (listView) listView.unmount();
@@ -394,6 +474,7 @@ function createApp({
     state.reset();
     state.set({ phase: 'pair' });
     root.className = 'rp-app';
+    bindGlobalChrome();
     pairView = createPairView(context('list'));
     pairView.mount(root, { error });
   }
@@ -406,10 +487,12 @@ function createApp({
     try { await refresh(['bootstrap']); } catch { /* shown without it */ }
     if (mine !== generation) return;
     buildShell();
+    bindGlobalChrome();
     const first = openingStop({ openOn: state.openOn(), lastStop: state.lastStop(), available: availableStops() });
     const loading = refresh(['sessions', 'inbox']);
     unsubscribeShell = state.subscribe(() => {
       if (mine !== generation) return;
+      syncAppearance();
       // The last team left while the Team stop was open: there is no tab for it any more, so go to Chats.
       if (!availableStops().includes(stop)) { showStop('chats'); return; }
       renderHeaders();

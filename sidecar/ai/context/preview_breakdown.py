@@ -23,7 +23,11 @@ from sidecar.ai.context.always_on_memories import (
     place_always_on_message,
     render_always_on_section,
 )
-from sidecar.ai.context.builder_shared import WORKSPACE_INSTRUCTION_FILENAME
+from sidecar.ai.context.builder_shared import (
+    WORKSPACE_INSTRUCTION_FALLBACK_FILENAME,
+    WORKSPACE_INSTRUCTION_FILENAME,
+    workspace_instruction_source,
+)
 from sidecar.ai.context.messages import build_context_block_system_messages
 from sidecar.ai.context.token_budget import (
     estimate_messages_tokens,
@@ -38,6 +42,7 @@ MAX_LABEL_CHARS = 200
 # Prompt sections the flat breakdown counts as instructions, with the name to show.
 INSTRUCTION_SECTION_NAMES = {
     "workspace_instructions": WORKSPACE_INSTRUCTION_FILENAME,
+    "workspace_instructions_fallback": WORKSPACE_INSTRUCTION_FALLBACK_FILENAME,
     "workspace_manifest": "Workspace manifest",
 }
 # The skills overlay as builder_skills.py renders it: an inline block per
@@ -213,7 +218,11 @@ def read_always_on_preview(kernel: Any, request: Any) -> AlwaysOnPreview | None:
 
 
 def preview_context_rows(
-    kernel: Any, request: Any, *, include_personality: bool
+    kernel: Any,
+    request: Any,
+    *,
+    include_personality: bool,
+    context_blocks: Any = None,
 ) -> tuple[list[dict[str, Any]], tuple[Any, ...], AlwaysOnPreview | None]:
     """The context-block rows of the next send, with the always-on memories placed.
 
@@ -221,7 +230,8 @@ def preview_context_rows(
     memories (None when a send would place none). Nothing is admitted.
     """
     config = kernel._config
-    leading_blocks, trailing_blocks = split_context_blocks(config, request.context_blocks)
+    raw_blocks = request.context_blocks if context_blocks is None else context_blocks
+    leading_blocks, trailing_blocks = split_context_blocks(config, raw_blocks)
     blocks = build_context_block_system_messages(
         leading_blocks,
         include_personality=include_personality,
@@ -248,7 +258,7 @@ def attribute_prompt_rows(
         section_tokens = backend.count_tokens(section.content)
         if section.name in {"workspace_instructions", "workspace_manifest"}:
             counts["instructions"] += section_tokens
-            instruction_sections.append((section.name, section_tokens))
+            instruction_sections.append((_instruction_section_key(section), section_tokens))
         else:
             counts["system_prompt"] += section_tokens
     # Dynamic skill/personality rows are emitted by the same assembly as chat.send.
@@ -270,6 +280,16 @@ def attribute_prompt_rows(
             skill_rows.append(content)
         counts[key] += row_tokens
     return instruction_sections, memory_tokens, skill_rows
+
+
+def _instruction_section_key(section: Any) -> str:
+    """The label key: the AGENTS.md fallback is named as the file that was read."""
+    if (
+        section.name == "workspace_instructions"
+        and workspace_instruction_source(section.content) == WORKSPACE_INSTRUCTION_FALLBACK_FILENAME
+    ):
+        return "workspace_instructions_fallback"
+    return str(section.name)
 
 
 def build_breakdown_detail(  # noqa: PLR0913 - keyword-only parts of one preview.

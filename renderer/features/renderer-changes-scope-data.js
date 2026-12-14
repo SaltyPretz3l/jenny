@@ -133,25 +133,26 @@
    * `page` = { scope, filter, filterOpen, openMenu, branchAvailable, review (Working tree only, else null) }.
    */
   function pageModel(slice, page) {
-    const { scope, review } = page;
+    const { scope, review, thisChat } = page;
     const data = slice.data;
     const visible = visibleFiles(slice, page.filter);
+    const tc = scope === 'this_chat' && thisChat && typeof thisChat === 'object' ? thisChat : null;
     return {
       scope,
-      status: slice.status,
+      status: tc ? (tc.fileCount > 0 ? 'ready' : 'empty') : slice.status,
       branch: data && typeof data.branch === 'string' ? data.branch : '',
       branchAvailable: page.branchAvailable,
       baseRef: scope === 'branch' && data && typeof data.base_ref === 'string' ? data.base_ref : '',
       commitCount: scope === 'branch' && data ? toCount(data.commit_count) : null,
       notFromChat: scope === 'working_tree' ? countNotFromChat(slice.files, slice.chatPaths) : null,
-      fileCount: data && Number.isSafeInteger(data.file_count) ? data.file_count : slice.files.length,
-      additions: data ? toCount(data.additions) : null,
-      deletions: data ? toCount(data.deletions) : null,
+      fileCount: tc ? toCount(tc.fileCount) || 0 : (data && Number.isSafeInteger(data.file_count) ? data.file_count : slice.files.length),
+      additions: tc ? (tc.additions > 0 || tc.deletions > 0 ? tc.additions : null) : (data ? toCount(data.additions) : null),
+      deletions: tc ? (tc.additions > 0 || tc.deletions > 0 ? tc.deletions : null) : (data ? toCount(data.deletions) : null),
       truncated: data ? data.truncated === true : false,
-      filterOpen: page.filterOpen,
+      filterOpen: tc ? tc.filterOpen === true : page.filterOpen,
       filter: page.filter,
       openMenu: page.openMenu,
-      allExpanded: visible.length > 0 && visible.every((file) => slice.expanded.has(file.path)),
+      allExpanded: tc ? tc.allExpanded === true : (visible.length > 0 && visible.every((file) => slice.expanded.has(file.path))),
       files: visible.map((file) => ({
         ...file, expanded: slice.expanded.has(file.path), diff: slice.diffs.get(file.path) || null, gaps: gapsFor(slice, file.path),
         reviewFindings: review ? review.byPath.get(file.path) || null : null,

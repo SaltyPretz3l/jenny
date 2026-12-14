@@ -8,11 +8,7 @@ const {
   getCompactionActivity,
 } = require('../renderer/shell/renderer-settings-compaction-section.js');
 
-function deferred() {
-  let resolve;
-  const promise = new Promise((next) => { resolve = next; });
-  return { promise, resolve };
-}
+const { deferred } = require('./helpers/deferred');
 
 test('coordinator dedupes per session, projects pending state, and settles persisted success', async () => {
   const gate = deferred();

@@ -9,9 +9,9 @@ const assert = require('node:assert/strict');
 const { JSDOM } = require('jsdom');
 
 const model = require('../services/boards/board-model');
-const layoutModel = require('../renderer/shared/workbench-layout-model');
+const layoutModel = require('../shared/workbench-layout-model');
 const manifest = require('../renderer/shell/renderer-board-script-manifest');
-const { createMemoryBoardSource } = require('../renderer/features/board/board-source-memory');
+const { createMemoryBoardSource } = require('./helpers/board-source-memory');
 const { createBoardPage } = require('../renderer/features/board/board-page');
 const { LAYOUT_KEY, OPEN_KEY } = require('../renderer/features/board/board-layout-store');
 
@@ -188,7 +188,7 @@ test('the Board is remembered as the active view and the chrome pipeline shows #
 const batchOf = (boardId, ops, n) => ({ batch_id: `fixture${n}`, board_id: boardId, actor: 'owner', ops });
 const card = (n, kind, data, extra = {}) => ({ op: 'card.add', card: { id: uid(100 + n), kind, data, x: n * 220, y: 40, w: 200, h: 90, ...extra } });
 
-function pageHarness(t, { seed = [], projectsOf, project = { id: PROJECT, name: 'Alpha' }, storage: sharedStorage, toasts: sharedToasts, allowMemorySource = false } = {}) {
+function pageHarness(t, { seed = [], projectsOf, project = { id: PROJECT, name: 'Alpha' }, storage: sharedStorage, toasts: sharedToasts, createMemory = null } = {}) {
   const dom = new JSDOM('<!doctype html><body><section id="boardView"></section></body>', { url: 'https://jenny.invalid/', pretendToBeVisual: true });
   const { window } = dom;
   let tick = Date.parse('2026-11-13T10:00:00.000Z');
@@ -214,7 +214,7 @@ function pageHarness(t, { seed = [], projectsOf, project = { id: PROJECT, name: 
   const storage = sharedStorage || window.localStorage;
   const open = () => {
     const page = createBoardPage({
-      container: window.document.getElementById('boardView'), windowRef: window, storage, allowMemorySource,
+      container: window.document.getElementById('boardView'), windowRef: window, storage, createMemory,
       getProjectSwitcher: async () => switcher, showToast: (message, options) => toasts.push({ message, ...options }),
     });
     t.after(() => page.dispose());
@@ -565,17 +565,17 @@ test('a Workspace layout in the Board slot is read as a Board layout: no explore
   assert.deepEqual([...damaged.doc.querySelectorAll('[data-wb-view]')].map((el) => el.dataset.wbView).sort(), ['boards', 'changes', 'chat'], 'damaged storage reads as the default');
 });
 
-test('with no bridge, or one that answers disabled, the page offers nothing; the in-memory source is opt-in', async (t) => {
+test('with no bridge, or one that answers disabled, the page offers nothing; an injected memory source is opt-in', async (t) => {
   for (const bridge of [undefined, { list: async () => ({ ok: false, reason: 'disabled' }), onChanged: () => () => {} }]) {
-    for (const allowMemorySource of [false, true]) {
-      const h = pageHarness(t, { allowMemorySource });
+    for (const withMemory of [false, true]) {
+      const h = pageHarness(t, { createMemory: withMemory ? ({ model: m }) => createMemoryBoardSource({ model: m }) : null });
       if (bridge === undefined) delete h.window.jennyShell.boards; else h.window.jennyShell = { boards: bridge };
       await h.start();
-      assert.equal(h.button('new').disabled, !allowMemorySource, 'with no store New board is disabled, not hidden');
+      assert.equal(h.button('new').disabled, !withMemory, 'with no store New board is disabled, not hidden');
       h.button('new').click();
       await flush();
-      assert.deepEqual(h.names(), allowMemorySource ? ['New board'] : []);
-      assert.equal(h.doc.querySelector('[data-board-note]').hidden, allowMemorySource, 'the canvas column says why');
+      assert.deepEqual(h.names(), withMemory ? ['New board'] : []);
+      assert.equal(h.doc.querySelector('[data-board-note]').hidden, withMemory, 'the canvas column says why');
     }
   }
 });

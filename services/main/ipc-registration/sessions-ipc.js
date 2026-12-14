@@ -1,6 +1,7 @@
 const { registerIpcInvokeHandlers } = require('../../ipc-contract');
 const { imageEditingAvailable } = require('../../image-edit-reference');
 const { seedRememberedBrowserChoice } = require('../../backend/new-chat-browser-seed');
+const { isBackendRuntimeReady } = require('../../backend/backend-observed-status');
 
 // Sessions domain IPC: backend status/retry, the local auth profile, session
 // CRUD, export and fork, session templates, and the per-session artifacts and
@@ -16,7 +17,7 @@ function registerSessionIpcHandlers(ipcMain, {
     'backend.getStatus': () => backendService.getBackendStatus(),
     'backend.retryStart': async () => {
       const status = await backendService.retryStart();
-      if (status && status.phase === 'ready') {
+      if (status && (status.phase === 'ready' || isBackendRuntimeReady(status))) {
         startDeferredServices();
       }
       return status;
@@ -56,7 +57,6 @@ function registerSessionIpcHandlers(ipcMain, {
         atMessageId,
         {
           title: requestedTitle,
-          shadowStore: backendService.shadowStore,
           artifactService: backendService.artifactService,
         }
       );

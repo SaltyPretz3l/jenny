@@ -113,9 +113,21 @@
         { rowListSegmentSink: rowListSegments, skipHeightPrediction: true }
       );
       const template = article.ownerDocument?.createElement?.('template') || null;
+      const hostsRowList = Boolean(article.querySelector?.('[data-turn-row-list]'));
+      // Row 239 F1: a turn of K rows is K rows of markup, and parsing all of it
+      // here on every structural change undid the row-list cut the morph below
+      // makes (it parses only the shell). When the build filled the row
+      // segments, the markup is known to be an article that carries a row
+      // list, so the tree is not needed: the morph validates the root itself.
+      const nextMarkupText = String(nextArticleMarkup || '').trim();
+      const nextOpenTag = nextMarkupText.slice(0, nextMarkupText.indexOf('>') + 1);
+      const rowListKnown = Boolean(template) && hostsRowList && rowListSegments.length > 0
+        && typeof streamDomPatchUtils.setOuterHtmlPreservingCodeScroll === 'function'
+        && nextOpenTag.includes('chat-entry') && nextOpenTag.includes('data-message-id')
+        && nextMarkupText.includes('data-turn-row-list');
       let nextArticle = null;
-      if (template) {
-        template.innerHTML = String(nextArticleMarkup || '').trim();
+      if (template && !rowListKnown) {
+        template.innerHTML = nextMarkupText;
         nextArticle = template.content.querySelector('.chat-entry[data-message-id]');
       }
       // HB-006: under the turn-activity envelope the live article hosts the WHOLE
@@ -124,8 +136,7 @@
       // streaming segment stood in), the legacy branch below wrote only that
       // segment's reasoning into the host and wiped every other row until a
       // later full render. Refuse, and let the caller render the timeline.
-      const hostsRowList = Boolean(article.querySelector?.('[data-turn-row-list]'));
-      const refusal = nextArticle
+      const refusal = rowListKnown ? '' : nextArticle
         ? (hostsRowList && !nextArticle.querySelector('[data-turn-row-list]') ? 'refused_row_list_collapse' : '')
         : (hostsRowList ? 'refused_row_list_collapse' : (articleMessageMatch ? '' : 'refused_article_fallback'));
       if (refusal) {
@@ -135,7 +146,7 @@
       noteStructuralRewrite();
       let rebuildOutcome = 'raw_innerhtml';
       let rebuildStats;
-      if (nextArticle) {
+      if (rowListKnown || nextArticle) {
         if (typeof streamDomPatchUtils.setOuterHtmlPreservingCodeScroll === 'function') {
           const result = streamDomPatchUtils.setOuterHtmlPreservingCodeScroll(
             article,

@@ -45,6 +45,7 @@ const { REVOKE_EVENT_KINDS } = require('./membership-events');
 const { PROJECT_AUDIT_FILE, ProjectAudit, isAuditApprovalId, isAuditCallId } = require('./project-audit');
 const { createRateLimiter } = require('./rate-limit');
 const { safeLogger } = require('./safe-logger');
+const { startSweeps } = require('./sweep-timer');
 const { turnStarter } = require('./turn-starter');
 const { createViewers } = require('./viewers');
 
@@ -254,10 +255,8 @@ function createTeamApprovals({
   function keepChecking() {
     if (memory.size === 0) { stopChecking(); return; }
     if (recheckTimer !== null || !backend) return;
-    recheckTimer = timers.setInterval(() => {
-      try { recheckUnattended(); } catch { say('WARN', 'team_approval.recheck_failed'); }
-    }, RECHECK_MS);
-    if (typeof recheckTimer?.unref === 'function') recheckTimer.unref();
+    recheckTimer = startSweeps({ tasks: [['team_approval.recheck_failed', recheckUnattended]], intervalMs: RECHECK_MS,
+      timers, immediate: false, warn: (event) => say('WARN', event) });
   }
 
   function stopChecking() {

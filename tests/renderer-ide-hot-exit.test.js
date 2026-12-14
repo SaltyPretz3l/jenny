@@ -131,7 +131,7 @@ function createHarness(options = {}) {
     showToastMessage: options.noToast ? undefined : (message) => toasts.push(message),
     appendClientLog: (level, code, detail) => logs.push([level, code, detail]),
     timers,
-    windowRef: {},
+    windowRef: options.windowRef || {},
   });
   return { hot, timers, docs, ide, backupCalls, store, results, flags, opened, activated, toasts, logs, stale, pinned, addDoc, rootContext, rootApi };
 }
@@ -589,4 +589,11 @@ test('a root switch during restore ignores the late results', async () => {
   await pending;
   assert.equal(doc.dirty, false);
   assert.equal(h.toasts.length, 0);
+});
+test('pauses the 750 ms tick when hidden with no pending dirty work and resumes on visible', async () => {
+  let state = 'visible', fn = null;
+  const doc = { get visibilityState() { return state; }, addEventListener: (_, f) => { fn = f; }, removeEventListener: () => { fn = null; } };
+  const h = createHarness({ windowRef: { document: doc } }); const d = h.addDoc('a.js'); h.hot.bind();
+  state = 'hidden'; fn(); assert.equal(h.timers.active, 0); state = 'visible'; fn(); edit(d, 'x'); assert.equal(h.timers.active, 1);
+  state = 'hidden'; fn(); assert.equal(h.timers.active, 1); await h.timers.advance(2250); assert.equal(h.backupCalls.write.length, 1); assert.equal(h.timers.active, 0);
 });

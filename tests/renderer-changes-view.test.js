@@ -139,13 +139,15 @@ function key(dom, target, keyName) {
   target.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: keyName, bubbles: true }));
 }
 
-test('both hosts render the same History markup', () => {
+test('dock renders compact History list while panel renders inline expandable stacked file diffs', () => {
   const dock = setup('dock');
   const panel = setup('panel');
-  const strip = (html) => html.replace(/data-changes-view="(dock|panel)"/, '');
-  assert.equal(strip(dock.mountEl.innerHTML), strip(panel.mountEl.innerHTML));
   assert.equal(dock.mountEl.querySelectorAll('[data-changes-turn-block]').length, 2);
   assert.equal(dock.mountEl.querySelector('.changes-view-title').textContent, 'History');
+  assert.equal(dock.mountEl.querySelectorAll('.changes-history-file').length, 3);
+  assert.equal(panel.mountEl.querySelectorAll('[data-changes-turn-block]').length, 2);
+  assert.equal(panel.mountEl.querySelectorAll('.file-diff[data-diff-id^="tc:"]').length, 3);
+  assert.equal(panel.mountEl.querySelectorAll('.file-diff[data-expanded="true"]').length, 1, 'newest turn first file starts expanded inline');
 });
 
 test('keyboard: arrows, Home and End move focus; Enter opens the diff in the dock', () => {
@@ -179,47 +181,24 @@ test('keyboard: ? toggles the writer popover; typing never triggers shortcuts', 
   assert.equal(mountEl.querySelector('.changes-popover'), null);
 });
 
-test('side panel opens a detail page with All changes and the unified diff', () => {
-  const { dom, mountEl, opened } = setup('panel');
-  const second = mountEl.querySelectorAll('[data-changes-item]')[1];
-  second.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
+test('side panel toggles inline file diffs in place without leaving History', () => {
+  const { dom, mountEl, opened } = setup('panel', { actionButton: require('../renderer/inventory/action-button') });
+  const toggles = () => Array.from(mountEl.querySelectorAll('[data-file-diff-toggle]'));
+  assert.equal(toggles()[0].getAttribute('aria-expanded'), 'true', 'first file expanded on open');
+  assert.equal(toggles()[1].getAttribute('aria-expanded'), 'false');
+  toggles()[1].dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
   assert.deepEqual(opened, []);
-  assert.equal(mountEl.querySelector('.changes-view').getAttribute('data-changes-mode'), 'detail');
-  assert.match(mountEl.querySelector('.changes-detail-position').textContent, /Change 2 of 3/);
-  assert.ok(mountEl.querySelector('.changes-detail-diff .diff-line-add'));
-  // The detail diff takes the inline diff body's styles (gutters, colours, mono).
-  assert.ok(mountEl.querySelector('.changes-detail-diff.file-diff-body'));
-  mountEl.querySelector('[data-changes-back]').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
   assert.equal(mountEl.querySelector('.changes-view').getAttribute('data-changes-mode'), 'history');
+  assert.equal(toggles()[1].getAttribute('aria-expanded'), 'true');
+  assert.ok(mountEl.querySelectorAll('.file-diff-body .diff-line-add').length >= 2);
+  toggles()[1].dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
+  assert.equal(toggles()[1].getAttribute('aria-expanded'), 'false');
 });
 
-test('the side panel detail page steps to the previous and next change, disabled at the ends', () => {
-  const { dom, mountEl } = setup('panel', { actionButton: require('../renderer/inventory/action-button') });
-  const click = (el) => el.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
-  const position = () => mountEl.querySelector('.changes-detail-position').textContent;
-  const step = (direction) => mountEl.querySelector(`[data-changes-step="${direction}"]`);
-  click(mountEl.querySelectorAll('[data-changes-item]')[0]);
-  assert.match(position(), /Change 1 of 3/);
-  assert.equal(step(-1).disabled, true);
-  assert.equal(step(1).disabled, false);
-  assert.equal(step(1).getAttribute('aria-label'), 'Next file');
-  assert.equal(step(-1).getAttribute('aria-label'), 'Previous file');
-  click(step(1));
-  assert.match(position(), /Change 2 of 3/);
-  assert.equal(step(-1).disabled, false);
-  click(step(1));
-  assert.match(position(), /Change 3 of 3/);
-  assert.equal(step(1).disabled, true);
-  click(step(-1));
-  assert.match(position(), /Change 2 of 3/);
-  assert.equal(mountEl.querySelector('.changes-view').getAttribute('data-changes-mode'), 'detail');
-});
-
-test('the dock has no Previous / Next, and unmounting the side panel view leaves no rows behind', () => {
+test('the dock has no inline diff bodies, and unmounting the side panel view leaves no rows behind', () => {
   const dock = setup('dock', { actionButton: require('../renderer/inventory/action-button') });
-  assert.equal(dock.mountEl.querySelector('[data-changes-step]'), null);
+  assert.equal(dock.mountEl.querySelector('.file-diff-body'), null);
   const panel = setup('panel');
-  panel.mountEl.querySelector('[data-changes-item]').dispatchEvent(new panel.dom.window.MouseEvent('click', { bubbles: true }));
   assert.ok(panel.mountEl.querySelector('.diff-line'));
   panel.view.unmount();
   assert.equal(panel.mountEl.children.length, 0);
@@ -239,7 +218,8 @@ test('the side panel file row menu adds Copy diff and Ask Jenny to the path menu
     win.rendererPanelCodeActions = require('../renderer/features/renderer-panel-code-actions');
     win.jennyShell = { clipboard: { writeText: async (text) => copied.push(text) } };
     win.rendererComposerInsert = { insertIntoComposer: (payload) => { composer.push(payload.text); return true; } };
-    mountEl.querySelector('.changes-history-file').dispatchEvent(new win.MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+    const target = mountEl.querySelector(host === 'panel' ? '[data-file-diff-toggle]' : '.changes-history-file');
+    target.dispatchEvent(new win.MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
     return { shown, copied, composer };
   };
   const panel = await run('panel');

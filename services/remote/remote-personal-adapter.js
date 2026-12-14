@@ -9,12 +9,15 @@ const { remoteError, isRemoteError } = require('./remote-errors');
 const { REMOTE_LIMITS, KIB } = require('./remote-limits');
 const { runModeIntent, transportCapabilities } = require('./remote-policy');
 const {
-  cleanText, projectActiveTurn, projectMessage, projectModel, projectProject, projectSessionRow,
+  cleanText, projectActiveTurn, projectMessage, projectModel, projectProject, projectProposalPreview,
+  projectSessionChanges, projectSessionRow,
 } = require('./remote-snapshot-projector');
+const { createChatProposalStore } = require('../backend/chat-proposal-store');
 
 const GENERAL_PROJECT_ID = 'project_general';
 const DEFAULT_PAGE = 30;
 const DEFAULT_MESSAGES = 30;
+const PROPOSALS_MAX = 20;
 // R5.2: a snapshot page also stops at this many bytes of projected rows (the row limit alone could not bound it).
 const PAGE_BYTES_MAX = 512 * KIB;
 const TITLE_MAX = 120;
@@ -109,7 +112,6 @@ function createRemotePersonalAdapter({
   if (typeof getBootEpoch !== 'function' || typeof getEventCursor !== 'function') {
     throw new TypeError('the personal adapter needs the boot epoch and the event cursor');
   }
-  void now;
 
   function readCursor() {
     const cursor = getEventCursor();
@@ -256,6 +258,45 @@ function createRemotePersonalAdapter({
     return { session: row };
   }
 
+  function indexToolResultMeta(rawRows) {
+    const map = new Map();
+    for (const row of rawRows) {
+      if (!row || typeof row !== 'object') continue;
+      const result = row.tool_result && typeof row.tool_result === 'object' ? row.tool_result : null;
+      if (!result || result.is_error === true || result.isError === true) continue;
+      const callId = typeof result.call_id === 'string' ? result.call_id.trim()
+        : (typeof result.tool_call_id === 'string' ? result.tool_call_id.trim() : '');
+      if (callId && result.metadata && typeof result.metadata === 'object') map.set(callId, result.metadata);
+    }
+    return map;
+  }
+
+  function isLivePendingProposal(record, nowMs) {
+    if (!record || record.decision_state !== 'pending') return false;
+    if (typeof record.expires_at === 'string' && record.expires_at) {
+      const exp = Date.parse(record.expires_at);
+      if (Number.isFinite(exp) && exp <= nowMs) return false;
+    }
+    return true;
+  }
+
+  function readProposals(sessionId) {
+    const store = backendService.sessionStore;
+    if (!store || (typeof store.peekSession !== 'function' && typeof store.getSession !== 'function')) return [];
+    try {
+      const read = createChatProposalStore(store).read(sessionId);
+      if (!read || read.ok !== true || !Array.isArray(read.records)) return [];
+      const nowMs = now();
+      return read.records
+        .filter((record) => isLivePendingProposal(record, nowMs))
+        .slice(-PROPOSALS_MAX)
+        .map(projectProposalPreview)
+        .filter(Boolean);
+    } catch {
+      return [];
+    }
+  }
+
   // The newest `limit` projected rows, or the `limit` rows before a row id, and never more than the byte
   // budget of rows: an older row that would pass it is left for the next page (`hasMore`), except that a
   // page always holds at least one row. Scanning from the end keeps a long chat's old tool diffs from being built.
@@ -265,11 +306,12 @@ function createRemotePersonalAdapter({
       end = rawRows.findIndex((row) => row && row.id === beforeId);
       if (end < 0) throw remoteError('invalid_request', 'bad_cursor');
     }
+    const resultMetaByCallId = indexToolResultMeta(rawRows);
     const picked = [];
     let bytes = 0;
     let index = end - 1;
     for (; index >= 0 && picked.length < limit; index -= 1) {
-      const row = projectMessage(rawRows[index]);
+      const row = projectMessage(rawRows[index], { resultMetaByCallId, afterMessages: rawRows.slice(index + 1) });
       if (!row) continue;
       const size = Buffer.byteLength(JSON.stringify(row), 'utf8');
       if (picked.length > 0 && bytes + size > pageByteBudget) return { messages: picked.reverse(), hasMore: true };
@@ -290,7 +332,8 @@ function createRemotePersonalAdapter({
     const stored = await guard(() => backendService.getSessionMessages(params.session_id));
     const turn = await guard(() => backendService.getActiveTurnState(params.session_id));
     const pending = await readPending(params.session_id);
-    const page = pageMessages(Array.isArray(stored?.data) ? stored.data : [], limit, before);
+    const rawRows = Array.isArray(stored?.data) ? stored.data : [];
+    const page = pageMessages(rawRows, limit, before);
     // The chat may have been locked down while it was read.
     const summary = sessionAccess.requireVisible(params.session_id);
     const activeTurn = projectActiveTurn(turn);
@@ -308,6 +351,8 @@ function createRemotePersonalAdapter({
       pending,
       preferences: { model: session.model, run_mode: session.run_mode, plan_mode: session.plan_mode },
       work: readWork(backendService, params.session_id),
+      proposals: before === undefined ? readProposals(params.session_id) : [],
+      session_changes: before === undefined ? projectSessionChanges(rawRows) : [],
     };
   }
 

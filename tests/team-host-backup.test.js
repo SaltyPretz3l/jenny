@@ -3,6 +3,8 @@
 // The password-locked team backup file (slice 5-6, E63): services/team/host/host-backup.js.
 
 const test = require('node:test');
+// A restore re-derives the key its export derived; the memo keys on password, salt and cost.
+require('./server/helpers/memo-scrypt').stubForFile();
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const fs = require('node:fs');

@@ -106,7 +106,7 @@ function handleNotification(ctx, notification, {
   if (notification.method === 'heuristic.fire') return;
   const {
     service, adapter, streamId, resolvedSessionId, transcriptCollector,
-    turnMetrics, canonicalBridgeEnabled,
+    turnMetrics,
     emitChatStream, emitThinkingStatus, persistCurrentTextSegment,
     noteDiagnosticToolEvent, settleUnfinishedToolRows,
     recordSidecarErrorFromParams, beginVisibleCompletionFinalization,
@@ -170,7 +170,7 @@ function handleNotification(ctx, notification, {
       ctx.currentThinkingPhaseId = thinkingId;
     }
     if (shouldPersist) {
-      if (!canonicalBridgeEnabled || !isPairedReasoningDelta(ctx, 'legacy', params.delta, thinkingId)) {
+      if (!isPairedReasoningDelta(ctx, 'legacy', params.delta, thinkingId)) {
         appendProviderReasoningDelta(ctx, params.delta, undefined, thinkingId || ctx.currentThinkingPhaseId, {
           tokens_per_second: params.tokens_per_second,
         });
@@ -235,18 +235,18 @@ function handleNotification(ctx, notification, {
   if (notification.method === 'chat.token') {
     touchProgress();
     const tokenDelta = String(params.delta || '');
-    const bridgeParams = canonicalBridgeEnabled && !textSequenceKey(params.sequence ?? params.tokenSequence)
+    const bridgeParams = !textSequenceKey(params.sequence ?? params.tokenSequence)
       ? { ...params, sequence: (ctx.legacyTextSequence += 1) }
       : params;
     applyVisibleTextDelta(ctx, tokenDelta, bridgeParams, {
-      dedupeBySequence: canonicalBridgeEnabled,
+      dedupeBySequence: true,
     });
     return;
   }
   if (notification.method === 'tool.executing') {
     touchProgress();
     const callId = String(params.tool_call_id || '').trim();
-    if (callId && ((canonicalBridgeEnabled && ctx.canonicalToolStartedCallIds.has(callId))
+    if (callId && (ctx.canonicalToolStartedCallIds.has(callId)
       || (toolContext?.seenToolCalls instanceof Set && toolContext.seenToolCalls.has(callId)))) {
       return true;
     }
@@ -379,7 +379,8 @@ function handleNotification(ctx, notification, {
   const midTurnAck = MID_TURN_ACKS.get(notification.method); // mail / job notice acks (background-job-mid-turn.js)
   if (midTurnAck) return void midTurnAck(ctx, params);
   if (notification.method === 'context.usage') {
-    // Ephemeral mid-turn meter snapshot; jenny_status budgets.context reads the latest one.
+    // Mid-turn meter snapshot, kept in memory; jenny_status budgets.context reads the latest one.
+    // It is persisted only as the fallback for a turn that ends with no chat.done usage.
     const event = buildContextUsageStreamEvent(params, ctx.model);
     noteLiveContextUsage(service, resolvedSessionId, event.usage);
     emitChatStream({ ...event, ...ctx.eventBase }, { channel: 'control' });
@@ -396,9 +397,9 @@ function handleNotification(ctx, notification, {
     const usage = params.usage && typeof params.usage === 'object' ? params.usage : null;
     if (usage) {
       ctx.turnUsage = rebuildChatDoneUsage(usage, ctx.model);
-      // Terminal readings are the only ones authoritative enough to seed the
-      // composer ring after a restart; the mid-turn context.usage branch above
-      // deliberately persists nothing.
+      // Terminal readings are the authoritative ones that seed the composer ring after a
+      // restart; the mid-turn context.usage branch above persists nothing itself (a turn with
+      // no chat.done usage stores its latest mid-turn reading at settle).
       persistTerminalContextUsage(ctx, ctx.turnUsage);
       ingestPlanUsage(ctx, usage.plan_usage, 'chat_done');
     }

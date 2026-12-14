@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const { JSDOM } = require('jsdom');
 
 const {
-  loadRendererApp,
+  loadRendererApp, loadRendererTestApp,
   waitForUi,
 } = require('./helpers/renderer-shell-harness');
 const { createCompanionActionUtils } = require('../renderer/features/renderer-companion-action-utils.js');
@@ -18,13 +18,6 @@ const inventoryActionButton = require('../renderer/inventory/action-button.js');
  * and drives the open-loops board instead, so the harness loader is used
  * directly. */
 
-async function loadRendererTestApp(t, options) {
-  const app = await loadRendererApp(options);
-  t.after(async () => {
-    await app.dispose();
-  });
-  return app;
-}
 
 function buildCompanionState(overrides = {}) {
   return {

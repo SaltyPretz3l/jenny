@@ -96,7 +96,7 @@
           fieldSelector: '[data-web-search-key-field], [data-web-search-field]',
           signature: (s) => settingsSnapshotPoll.buildSignature([
             'tools', s.features?.tools, s.features?.availability?.tools,
-            s.features?.featureFlags?.web_search_providers, s.features?.webSearch, s.webSearchSecrets,
+            s.features?.webSearch, s.webSearchSecrets,
           ]),
           fields: {
             'webSearch:provider': (s) => String(s.features?.webSearch?.provider || 'duckduckgo'),
@@ -260,6 +260,8 @@
       usage: () => ensureUsageController()?.bind?.(),
     });
 
+    let syncDynamicSections = null;
+
     const sectionRefreshers = Object.freeze({
       skills: () => Promise.resolve(refreshSkillsState?.()),
       offline: () => Promise.resolve(refreshOfflineState?.()),
@@ -273,9 +275,11 @@
       // Runtime limits polls on its own; being shown (again) restarts the
       // poll, which the hidden view's content-visibility would never do.
       // (Runs moved to Diagnostics on 2026-10-03.)
-      tools: () => { settingsEventBindings?.sectionShown?.('tools'); },
+      tools: () => { settingsEventBindings?.sectionShown?.('tools'); syncDynamicSections?.(); },
       runtimeLimits: () => { settingsEventBindings?.sectionShown?.('runtimeLimits'); },
       advanced: () => { settingsEventBindings?.sectionShown?.('advanced'); },
+      // Row 202: Changed settings checks the Limits page again each time it is shown.
+      changes: () => changedSettings?.refreshLimits?.(),
     });
 
     function runRefreshBatch(sectionId, tasks) {
@@ -491,7 +495,6 @@
         localProfileSettingsMount: dom.localProfileSettingsMount,
         setupSettingsSummary: dom.setupSettingsSummary,
         setupSettingsActions: dom.setupSettingsActions,
-        setupProgressContainer: dom.setupProgressContainer,
         settingsControlTowerHost: dom.settingsControlTowerHost,
         skillsSettingsNavItem: dom.skillsSettingsNavItem,
         skillsSettingsSection: dom.skillsSettingsSection,
@@ -563,11 +566,30 @@
       ensureSettingsPage = () => Promise.resolve(settingsController),
       whenSettingsPageReady = (fn) => fn(),
       isSettingsPageLoaded = () => true,
-      renderSettings = function noopRenderSettings() {},
+      renderSettings: renderSettingsBase = function noopRenderSettings() {},
       renderComposerCarriers = function noopRenderComposerCarriers() {},
       renderComposerPopover = function noopRenderComposerPopover() {},
       syncComposerInputHeight = function noopSyncComposerInputHeight() {},
     } = settingsController || {};
+
+    // Row 202: the Changed settings page and its rail count, created once Settings binds (renderer-settings-changed-page.js).
+    let changedSettings = null;
+    function ensureChangedSettings() {
+      changedSettings ||= globalThis.rendererSettingsChangedPage?.createChangedSettingsController?.({
+        state, documentRef: globalDocument, windowRef: globalWindow, renderSettings,
+        revealSetting: (id) => settingsNavController?.revealSetting?.(id),
+        openSection: (id) => navigateSettingsSection(id),
+      }) || null;
+      return changedSettings;
+    }
+    function renderSettings(...args) {
+      const result = renderSettingsBase(...args);
+      if (state.ui.activeView === 'settings') {
+        syncDynamicSections?.();
+      }
+      changedSettings?.render();
+      return result;
+    }
 
     const settingsEventBindings = settingsEventUtils.createSettingsEventBindings?.({
       state,
@@ -649,7 +671,10 @@
       appendClientLog,
       getSectionRefreshPromise,
       beforeSectionChange: confirmSettingsSectionChange,
-      onSectionChange: function (nextSection) {
+      onSectionChange: function (nextSection, previousSection) {
+        // Leaving Limits re-reads it, so the rail's count includes what was changed there.
+        // Leaving Limits re-reads it for the rail's number; opening Changed settings re-reads through its own refresher.
+        if (normalizeSettingsSectionId(previousSection) === 'advanced' && !['advanced', 'changes'].includes(normalizeSettingsSectionId(nextSection))) void changedSettings?.refreshLimits?.();
         if (nextSection !== 'usage') usageController?.deactivate?.();
         ensureSettingsSectionReady(nextSection);
         if (state.ui.activeView === 'settings') {
@@ -747,6 +772,7 @@
       whenSettingsPageReady(() => {
         settingsEventBindings?.bind?.();
         mountFieldReset();
+        ensureChangedSettings()?.render?.();
         // A launch that restores the Settings view skips setActiveView, which readies the page on
         // screen; ready it here so a lazy companion of the boot page (Models' Local only) binds.
         if (state.ui.activeView === 'settings') ensureSettingsSectionReady(state.ui.activeSettingsSection);
@@ -769,10 +795,13 @@
       bound = false;
       globalDocument?.removeEventListener?.('jenny:titlebar-load-toggle', replayTitlebarLoadToggle);
       settingsEventBindings?.dispose?.();
+      changedSettings?.dispose?.();
+      changedSettings = null;
       settingsNavController?.dispose?.();
       fieldReset?.dispose?.();
       leaveDialog?.dispose?.();
       leaveDialog = null;
+      syncDynamicSections = null;
       settingsController?.dispose?.();
       usageController?.dispose?.();
       usageConfirmDialog?.dispose?.();
@@ -796,6 +825,7 @@
       isSectionInitialized,
       getSectionRefreshPromise,
       notifyUsageTurnSettled: () => usageController?.notifyTurnSettled?.(),
+      setDynamicSectionSync: (fn) => { syncDynamicSections = typeof fn === 'function' ? fn : null; },
       syncUsageVisibility: () => {
         const visible = state.ui.activeView === 'settings'
           && normalizeSettingsSectionId(state.ui.activeSettingsSection) === 'usage';

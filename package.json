@@ -1,6 +1,6 @@
 {
   "name": "jenny",
-  "version": "1.11.3",
+  "version": "1.12.0",
   "private": true,
   "license": "MIT",
   "author": "Jenny Project",
@@ -67,6 +67,7 @@
     "demo:encode": "node scripts/demo/encode-gif.js",
     "build:browser": "node scripts/build-browser.js",
     "build:remote-pwa": "node scripts/build-remote-pwa.js",
+    "test:remote:mobile": "node scripts/tests/remote-mobile-smoke.js",
     "start:host": "node server/main.js",
     "test:host:browser": "npm run build:browser && node scripts/run-node-tests-safe.js tests/server/browser-http.integration.js --no-default-test-flags --timeout-ms=180000",
     "test:host": "node scripts/run-node-tests-safe.js tests/server/ --timeout-ms=600000"

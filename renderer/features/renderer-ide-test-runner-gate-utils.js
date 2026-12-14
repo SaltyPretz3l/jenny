@@ -45,7 +45,7 @@
     malformed: jt('ide.testRunner.malformedReason', 'the entry could not be read'),
   };
 
-  const defaultEscapeHtml = (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+  const defaultEscapeHtml = (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
   function count(value) {
     const n = Number(value);

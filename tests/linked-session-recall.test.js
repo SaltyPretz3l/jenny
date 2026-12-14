@@ -198,7 +198,7 @@ test('linked session recall treats a missing project as the same "no project" an
 });
 
 test('the shared recall selection is the rule the link popover marks', () => {
-  const { selectLinkedRecallSessions } = require('../renderer/shared/string-utils');
+  const { selectLinkedRecallSessions } = require('../shared/string-utils');
   const sessions = {
     x: { id: 'x', project_id: 'p2', updated_at: '2026-09-29T09:00:00Z' },
     b: { id: 'b', project_id: 'p1', updated_at: '2026-09-29T08:00:00Z' },

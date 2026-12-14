@@ -610,20 +610,6 @@ def test_grep_search_groups_matches_under_one_line_per_file(tmp_path: Path) -> N
     assert result.metadata["output_format"] == "grouped"
 
 
-def test_grep_search_kill_switch_restores_a_path_on_every_line(tmp_path: Path) -> None:
-    _write_grouping_corpus(tmp_path)
-    grep_module.configure_grep_search({"feature_flags": {"grep_grouped_output": False}})
-
-    result = grep_module.grep_search_tool({"pattern": "needle"}, _guard(tmp_path))
-
-    assert result.output == (
-        "path: . (workspace-relative)\n\n"
-        "Found 3 matches in 2 files for pattern 'needle':\n"
-        "src/a.py:1:needle one\nsrc/a.py:3:needle two\nsrc/b.py:2:needle three"
-    )
-    assert "output_format" not in result.metadata
-
-
 def test_grep_search_grouped_context_blocks_are_split_by_a_dash_line(tmp_path: Path) -> None:
     lines = ["needle a", "after a", "gap", "gap", "before b", "needle b", "after b"]
     (tmp_path / "a.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")

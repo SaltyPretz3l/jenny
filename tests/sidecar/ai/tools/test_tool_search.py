@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 from sidecar.ai.tools.tool_search import (
+    API_FIXED_TOOL_LIST_FLAG,
     JENNY_HELP_DEFER_FLAG,
     RARE_TOOL_DEFER_FLAG,
     RARELY_USED_DEFERRED_TOOL_NAMES,
@@ -17,6 +18,7 @@ from sidecar.ai.tools.tool_search import (
     ToolSearchIndex,
     build_deferred_tool_entry,
     compute_deferral_set,
+    fixed_tool_list_enabled,
     normalize_deferral_mode,
     parse_tool_search_query,
     scan_history_for_undeferrals,
@@ -727,6 +729,57 @@ class TestHandleToolSearch:
         assert "- mcp__db__query: Query DB (not available)" in result.output
         assert un_deferred == {"mcp__git__commit"}
 
+    def _companion_case(self, *, companion_searchable: bool) -> tuple[ToolSearchIndex, dict]:
+        # The index holds what the request may still expose; a switched-off tool is not in it
+        # (JB-015), while the schema map ignores request preferences and answers for both.
+        from sidecar.ai.tools.tool_search import _IndexEntry
+
+        entries = [
+            _IndexEntry(
+                name="conversations_search", description="Search chats", search_hint="", is_mcp=False
+            )
+        ]
+        if companion_searchable:
+            entries.append(
+                _IndexEntry(
+                    name="conversation_open", description="Open a chat", search_hint="", is_mcp=False
+                )
+            )
+        index = ToolSearchIndex(entries)
+        schemas = {
+            "conversations_search": {"name": "conversations_search", "description": "Search chats"},
+            "conversation_open": {"name": "conversation_open", "description": "Open a chat"},
+        }
+        return index, schemas
+
+    def test_a_companion_the_request_does_not_expose_is_not_listed_or_loaded(self) -> None:
+        index, schemas = self._companion_case(companion_searchable=False)
+        un_deferred: set[str] = set()
+        result = handle_tool_search(
+            {"query": "select:conversations_search"},
+            search_index=index,
+            schema_for=schemas.get,
+            un_deferred_set=un_deferred,
+        )
+        assert "conversation_open" not in result.output
+        assert un_deferred == {"conversations_search"}
+        assert result.output.startswith("Found 1 tool(s):")
+        assert result.metadata["discovered_tools"] == ["conversations_search"]
+        assert result.metadata["match_count"] == 1
+
+    def test_a_companion_the_request_exposes_is_listed_as_before(self) -> None:
+        index, schemas = self._companion_case(companion_searchable=True)
+        un_deferred: set[str] = set()
+        result = handle_tool_search(
+            {"query": "select:conversations_search"},
+            search_index=index,
+            schema_for=schemas.get,
+            un_deferred_set=un_deferred,
+        )
+        assert un_deferred == {"conversations_search", "conversation_open"}
+        assert result.output.startswith("Found 2 tool(s):")
+        assert result.metadata["discovered_tools"] == ["conversations_search", "conversation_open"]
+
     def test_schema_lookup_is_lazy_and_excluded_names_never_match(self) -> None:
         index, schemas, un_deferred = self._setup()
         looked_up: list[str] = []
@@ -775,3 +828,37 @@ def test_manifest_descriptors_defer_the_named_sets_under_the_threshold() -> None
     )
     assert result == frozenset({"jenny_help"}) | RARELY_USED_DEFERRED_TOOL_NAMES
     assert not {"preview_test", "verify"} & result
+
+
+def _route(engine_type: str, transport: str | None = None) -> SimpleNamespace:
+    descriptor = {"transport": transport} if transport else None
+    return SimpleNamespace(engine_type=engine_type, api_provider_descriptor=descriptor)
+
+
+def test_fixed_tool_list_applies_to_the_claude_api_route_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv(API_FIXED_TOOL_LIST_FLAG, raising=False)
+
+    assert fixed_tool_list_enabled(_route("api-provider", "anthropic_messages_v1")) is True
+    for other in (
+        _route("api-provider", "openai_chat_completions_v1"),
+        _route("api-provider", "openai_responses_v1"),
+        _route("api-provider"),
+        _route("ollama"),
+        _route("openai-compatible"),
+        _route("chatgpt"),
+        _route("mock"),
+        SimpleNamespace(engine_type="api-provider", api_provider_descriptor="anthropic_messages_v1"),
+    ):
+        assert fixed_tool_list_enabled(other) is False
+
+
+def test_fixed_tool_list_kill_switch_turns_the_route_back_to_deferral(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    route = _route("api-provider", "anthropic_messages_v1")
+    monkeypatch.setenv(API_FIXED_TOOL_LIST_FLAG, "0")
+    assert fixed_tool_list_enabled(route) is False
+    monkeypatch.setenv(API_FIXED_TOOL_LIST_FLAG, "1")
+    assert fixed_tool_list_enabled(route) is True

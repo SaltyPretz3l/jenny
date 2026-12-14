@@ -9,14 +9,17 @@ import pytest
 
 from sidecar.ai.tools.builtins import git_ops as git_ops_module
 from sidecar.ai.tools.builtins import shell as shell_module
+from sidecar.ai.tools.builtins import shell_command_evidence
 from sidecar.ai.tools.builtins.filesystem import write_file_tool
-from sidecar.ai.tools.builtins.filesystem_settings import configure_filesystem_tools
 from sidecar.ai.tools.builtins.git_ops import git_status_tool
-from sidecar.ai.tools.builtins.git_ops_settings import configure_git_tools
 from sidecar.ai.tools.builtins.grep_search import grep_search_tool
-from sidecar.ai.tools.builtins.grep_search_settings import configure_grep_search
+from sidecar.ai.tools.builtins.settings import (
+    configure_filesystem_tools,
+    configure_git_tools,
+    configure_grep_search,
+    configure_shell_security,
+)
 from sidecar.ai.tools.builtins.shell import run_command_tool
-from sidecar.ai.tools.builtins.shell_settings import configure_shell_security
 from sidecar.ai.tools.contracts import ToolExecutionFailure
 from sidecar.ai.tools.workspace import WorkspaceGuard
 
@@ -92,6 +95,6 @@ def test_shell_settings_refresh_replaces_rather_than_merges_flags() -> None:
         # A later refresh that no longer carries the flags must drop them.
         configure_shell_security({})
         assert shell_module._shell_security_enabled() is False
-        assert shell_module._git_tracking_enabled() is False
+        assert shell_command_evidence._git_tracking_enabled() is False
     finally:
         configure_shell_security({"shell_security": False, "git_tracking": False})

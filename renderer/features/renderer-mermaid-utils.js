@@ -581,12 +581,15 @@
     var toolbar = doc.createElement('div');
     toolbar.className = 'mermaid-controls';
 
-    var zoomOutBtn = doc.createElement('button');
-    zoomOutBtn.className = 'mermaid-control-btn';
-    zoomOutBtn.type = 'button';
-    zoomOutBtn.textContent = '\u2212'; // minus
-    zoomOutBtn.title = jt('mermaid.controls.zoomOut', 'Zoom out');
-    zoomOutBtn.setAttribute('aria-label', jt('mermaid.controls.zoomOut', 'Zoom out'));
+    var actionBtn = (typeof globalThis !== 'undefined' && globalThis.inventoryActionButton)
+      || (typeof require === 'function' ? require('../inventory/action-button') : null);
+    var zoomOutBtn = actionBtn.createElement(doc, {
+      plain: true,
+      className: 'mermaid-control-btn',
+      textContent: '\u2212', // minus
+      title: jt('mermaid.controls.zoomOut', 'Zoom out'),
+      ariaLabel: jt('mermaid.controls.zoomOut', 'Zoom out'),
+    });
     zoomOutBtn.addEventListener('click', function () { setZoom(zoom - ZOOM_STEP); });
 
     var zoomLabel = doc.createElement('span');
@@ -596,33 +599,35 @@
     }
     updateZoomLabel();
 
-    var zoomInBtn = doc.createElement('button');
-    zoomInBtn.className = 'mermaid-control-btn';
-    zoomInBtn.type = 'button';
-    zoomInBtn.textContent = '+';
-    zoomInBtn.title = jt('mermaid.controls.zoomIn', 'Zoom in');
-    zoomInBtn.setAttribute('aria-label', jt('mermaid.controls.zoomIn', 'Zoom in'));
+    var zoomInBtn = actionBtn.createElement(doc, {
+      plain: true,
+      className: 'mermaid-control-btn',
+      textContent: '+',
+      title: jt('mermaid.controls.zoomIn', 'Zoom in'),
+      ariaLabel: jt('mermaid.controls.zoomIn', 'Zoom in'),
+    });
     zoomInBtn.addEventListener('click', function () { setZoom(zoom + ZOOM_STEP); });
 
-    var resetBtn = doc.createElement('button');
-    resetBtn.className = 'mermaid-control-btn';
-    resetBtn.type = 'button';
-    resetBtn.textContent = '\u21BA'; // reset arrow
-    resetBtn.title = jt('mermaid.controls.resetView', 'Reset view');
-    resetBtn.setAttribute('aria-label', jt('mermaid.controls.resetView', 'Reset view'));
+    var resetBtn = actionBtn.createElement(doc, {
+      plain: true,
+      className: 'mermaid-control-btn',
+      textContent: '\u21BA', // reset arrow
+      title: jt('mermaid.controls.resetView', 'Reset view'),
+      ariaLabel: jt('mermaid.controls.resetView', 'Reset view'),
+    });
     resetBtn.addEventListener('click', resetView);
 
-    var fullscreenBtn = doc.createElement('button');
-    fullscreenBtn.className = 'mermaid-control-btn mermaid-control-btn-fullscreen';
-    fullscreenBtn.type = 'button';
-    // Inline SVG expand glyph (WS1 spec: 14x14 arrows-diagonal-out,
-    // currentColor stroke). SVG via innerHTML — no new raw primitives.
-    fullscreenBtn.innerHTML = '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">'
-      + '<path d="M16 4h4v4"></path>'
-      + '<path d="M14 10l6 -6"></path>'
-      + '<path d="M8 20H4v-4"></path>'
-      + '<path d="M4 20l6 -6"></path>'
-      + '</svg>';
+    var fullscreenBtn = actionBtn.createElement(doc, {
+      plain: true,
+      className: 'mermaid-control-btn mermaid-control-btn-fullscreen',
+      // Inline SVG expand glyph (WS1 spec: 14x14 arrows-diagonal-out, currentColor stroke).
+      trustedHtml: '<svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">'
+        + '<path d="M16 4h4v4"></path>'
+        + '<path d="M14 10l6 -6"></path>'
+        + '<path d="M8 20H4v-4"></path>'
+        + '<path d="M4 20l6 -6"></path>'
+        + '</svg>',
+    });
     fullscreenBtn.addEventListener('click', function (event) {
       event.preventDefault();
       event.stopPropagation();

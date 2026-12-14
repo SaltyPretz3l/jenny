@@ -32,10 +32,12 @@ from sidecar.ai.routing.tool_call_retry import (
     evaluate_reflexive_retry,
 )
 from sidecar.ai.routing.tool_execution import (
-    _tool_timeout_for_runtime,
     assert_valid_tool_call,
     execute_tool,
     execute_tool_search,
+)
+from sidecar.ai.routing.tool_execution_ask_user_wait import (
+    resolve_tool_timeout_for_runtime as _tool_timeout_for_runtime,
 )
 from sidecar.ai.routing.tool_execution_results import coerce_tool_failure_code
 from sidecar.ai.routing.tool_execution_tool_handlers import SYNTHETIC_TOOL_HANDLERS

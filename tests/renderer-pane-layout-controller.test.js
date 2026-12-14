@@ -19,7 +19,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const paneModel = require('../renderer/shell/renderer-pane-model');
+const paneModel = require('../shared/renderer-pane-model');
 const { resolvePaneSessionId } = require('../renderer/chat/renderer-pane-visibility-utils');
 const { createPaneLayoutController } = require('../renderer/shell/renderer-pane-layout-controller');
 

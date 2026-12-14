@@ -50,7 +50,7 @@ const {
   createSharedSessionStore,
   createPaneRuntime,
 } = require('../renderer/chat/renderer-pane-runtime.js');
-const { normalizePaneLayout } = require('../renderer/shell/renderer-pane-model.js');
+const { normalizePaneLayout } = require('../shared/renderer-pane-model.js');
 
 const SESSION_A = 'session-pane-a';
 const SESSION_B = 'session-pane-b';

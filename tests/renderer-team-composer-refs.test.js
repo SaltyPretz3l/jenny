@@ -8,7 +8,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const refsGlue = require('../renderer/team/renderer-team-composer-refs');
 const chatWrites = require('../renderer/team/renderer-team-chat-writes');
-const { OTHER, CHAN, DOT, flush, message, msgId, harness, type, key, heldAnswers } = require('./helpers/team-settings-harness');
+const { OTHER, CHAN, DOT, flush, message, msgId, harness, type, key, heldAnswers, DRAFT_PAUSE_MS } = require('./helpers/team-settings-harness');
 const { openProjects, P1, S1 } = require('./helpers/team-project-renderer-host');
 
 const SITE = 'project_site';
@@ -286,6 +286,7 @@ test('chat-writes: refs follow attachment_ids and are left out when empty, for a
 // ------------------------------------------------------------------ kept per channel
 
 test('chips survive leaving a channel and coming back, are not in the draft, and are dropped with the team', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] }); // the 500 ms draft pause runs on the mock clock
   const h = env(t);
   const first = composerWith(t, h);
   refsGlue.stage(OTHER, CHAN, { ref: chat(), label: 'Token audit' });
@@ -297,7 +298,8 @@ test('chips survive leaving a channel and coming back, are not in the draft, and
   assert.deepEqual(other.chips(), [], 'another channel does not');
   const thread = composerWith(t, h, ctxOf(), { threadRootId: ROOT });
   assert.deepEqual(thread.chips(), [], 'nor does a thread box of the channel');
-  await new Promise((resolve) => setTimeout(resolve, 650));
+  t.mock.timers.tick(DRAFT_PAUSE_MS + 150);
+  await flush();
   assert.equal(h.sent('chatDraftSet').every((call) => !JSON.stringify(call.payload).includes('sess_')), true, 'the draft is text only');
   again.composer.dispose();
   refsGlue.forgetTeam(OTHER);

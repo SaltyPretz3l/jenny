@@ -7,7 +7,6 @@ const { appendAgentStatusStep } = require('../renderer/chat/renderer-stream-hand
 const model = require('../renderer/chat/renderer-subagent-monitor-model');
 const view = require('../renderer/chat/renderer-subagent-monitor-view');
 const { normalizeSubagentMetadata } = require('../services/backend/subagent-report-metadata');
-const { buildAgentProgressSnapshot } = require('../renderer/chat/renderer-stream-handler-terminal-merge');
 
 function frame(sequence, overrides = {}) {
   return normalizeAgentProgressNotification({
@@ -60,7 +59,6 @@ test('terminal child rejects late nonterminal activity and missing usage remains
   const vm = model.buildMonitorViewModel({ steps });
   assert.equal(vm.totalTokens, 110);
   assert.equal(vm.partialUsage, true);
-  assert.equal(buildAgentProgressSnapshot({ agent_status_steps: steps }, [], true)[0].childActivity, undefined);
 });
 
 test('long catalog model IDs survive transport and monitor metadata', () => {

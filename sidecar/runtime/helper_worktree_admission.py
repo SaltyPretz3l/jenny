@@ -9,9 +9,6 @@ Electron owns worktree creation and the root identity that builtin tools bind to
 
 from __future__ import annotations
 
-import itertools
-import json
-import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
@@ -20,14 +17,16 @@ from sidecar.ai.error_codes import CMP_TOOL_EXECUTION_FAILED
 from sidecar.ai.mcp.exceptions import MCPError
 from sidecar.protocol import (
     API_VERSION,
-    JSONRPC_VERSION,
     RUNTIME_OPERATION_HELPER_WORKTREE_KIND,
-    RUNTIME_OPERATION_METHOD,
 )
-from sidecar.runtime.multiplexer import ApprovalResponseCancelledError
-from sidecar.runtime.operation_admission import _closing, _rejection_error
+from sidecar.runtime.operation_admission import _rejection_error
+from sidecar.runtime.reverse_rpc import (
+    ReverseRpcError,
+    is_exact_schema_version,
+    response_error_payload,
+    runtime_operation_exchange,
+)
 
-_RPC_IDS = itertools.count(31_000_000)
 # git worktree add on a large checkout can take a while; the turn's own cancel still applies.
 _MAX_WAIT_SECONDS = 120.0
 # A settle runs after the helper even when the turn was cancelled, so it ignores the
@@ -118,31 +117,39 @@ def request_helper_worktree(  # noqa: PLR0913 - one wire request, explicit field
         "action": action,
         "api_version": API_VERSION,
     })
-    rpc_id = next(_RPC_IDS)
-    message = {
-        "jsonrpc": JSONRPC_VERSION,
-        "api_version": API_VERSION,
-        "id": rpc_id,
-        "method": RUNTIME_OPERATION_METHOD,
-        "params": params,
-    }
-    json.dumps(message)  # a non-serializable field is a programming error: raise here.
     if action == "settle":
         cancel_handle = None
-    reader = response_reader_factory(rpc_id, cancel_handle=cancel_handle)
-    with _closing(reader):
-        write_message(message)
-        response = _await_response(
-            reader, rpc_id, cancel_handle,
-            _SETTLE_WAIT_SECONDS if action == "settle" else _MAX_WAIT_SECONDS,
+    try:
+        response = runtime_operation_exchange(
+            params=params,
+            write_message=write_message,
+            response_reader_factory=response_reader_factory,
+            cancel_handle=cancel_handle,
+            timeout_seconds=_SETTLE_WAIT_SECONDS if action == "settle" else _MAX_WAIT_SECONDS,
         )
-    if isinstance(response.get("error"), dict):
-        raise _rejection_error(response["error"].get("data"))
+    except ReverseRpcError as error:
+        if error.stage in (
+            "not_serializable",
+            "reader_unavailable",
+            "write_failed",
+            "read_failed",
+        ) and error.__cause__:
+            raise error.__cause__ from None
+        if error.stage == "cancelled":
+            raise _fail("helper worktree request was cancelled", retryable=True) from error
+        if error.stage == "timeout":
+            raise _fail("helper worktree request timed out", retryable=True) from error
+        if error.stage == "too_large":
+            raise _fail("helper worktree request is too large", retryable=False) from error
+        raise _fail("helper worktree request did not complete", retryable=True) from error
+    error_payload = response_error_payload(response)
+    if error_payload is not None:
+        raise _rejection_error(error_payload)
     result = response.get("result")
     if (
         not isinstance(result, dict)
         or set(result) - _RESULT_FIELDS
-        or result.get("schema_version") != 1
+        or not is_exact_schema_version(result.get("schema_version"))
         or result.get("operation_id") != operation_id
         or result.get("status") not in {"granted", "rejected"}
     ):
@@ -161,24 +168,6 @@ def _action_fields(
     if action == "settle" and helper_worktree_id and isinstance(keep, bool):
         return {"helper_worktree_id": helper_worktree_id, "keep": keep}
     raise _fail("helper worktree request is invalid")
-
-
-def _await_response(
-    reader: Any, rpc_id: int, cancel_handle: Any, wait_seconds: float,
-) -> dict[str, Any]:
-    deadline = time.monotonic() + wait_seconds
-    while True:
-        if cancel_handle is not None and getattr(cancel_handle, "cancelled", False):
-            raise _fail("helper worktree request was cancelled", retryable=True)
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise _fail("helper worktree request timed out", retryable=True)
-        try:
-            response = reader(remaining)
-        except (TimeoutError, ApprovalResponseCancelledError) as error:
-            raise _fail("helper worktree request did not complete", retryable=True) from error
-        if isinstance(response, dict) and response.get("id") == rpc_id:
-            return response
 
 
 def worktree_changes(root: str, start: str | None) -> dict[str, int] | None:

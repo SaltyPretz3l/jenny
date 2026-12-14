@@ -7,7 +7,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const appearance = require('../renderer/shared/appearance-utils.js');
+const appearance = require('../shared/appearance-utils.js');
 const { loadRendererApp, waitForUi, openSettingsView } = require('./helpers/renderer-shell-harness');
 
 function createStorage(initial = {}) {

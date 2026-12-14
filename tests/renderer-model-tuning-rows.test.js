@@ -222,7 +222,7 @@ test('the Advanced sampling fold opens for saved values and keeps the user\'s ch
 const API_MODEL = 'api-provider/claude/claude-sonnet-5-5';
 const API_BOUNDS = { min: 65536, max: 10000000, default: 200000 };
 
-function apiHarness(t, { compact, modelList = [{ id: API_MODEL, engine_type: 'api-provider' }] } = {}) {
+function apiHarness(t, { compact, limits = { context_length: 1000000 }, modelList = [{ id: API_MODEL, engine_type: 'api-provider' }] } = {}) {
   const dom = new JSDOM('<!doctype html><body></body>', { url: 'http://localhost/' });
   const calls = [];
   let state = {
@@ -234,7 +234,7 @@ function apiHarness(t, { compact, modelList = [{ id: API_MODEL, engine_type: 'ap
   const previousNotice = globalThis.rendererApiProviderNotice;
   globalThis.rendererApiProviderNotice = {
     getInstance: (id) => (id === 'claude'
-      ? { id, label: 'Anthropic', models: [{ id: 'claude-sonnet-5-5', limits: { context_length: 1000000 } }] }
+      ? { id, label: 'Anthropic', models: [{ id: 'claude-sonnet-5-5', limits }] }
       : null),
     instanceIdOf: (id) => String(id).split('/')[1] || '',
   };
@@ -289,6 +289,21 @@ test('api-provider Memory: the window is greyed and Summarize at offers tokens, 
     'Jenny also summarizes at 90% of the window, whichever comes first.');
   assert.match(h.q('[data-model-tuning-row="compactTokens"] .model-tuning-row-label').dataset.tooltip, /65,536 to 10,000,000 tokens, default 200,000\.$/);
   assert.equal(h.applyLabel(), 'No changes');
+});
+
+test('api-provider Summarize at: a pinned window shows its ratio point as the default, an unpinned one keeps 200K', async (t) => {
+  const defaultOption = (h) => h.q('#modelTuningCompactTokens').options[0].textContent;
+  const tooltip = (h) => h.q('[data-model-tuning-row="compactTokens"] .model-tuning-row-label').dataset.tooltip;
+
+  const pinned = apiHarness(t, { limits: { context_length: 350000, sources: { context_length: 'pin' } } });
+  await pinned.open();
+  assert.equal(defaultOption(pinned), 'Default (90% of 350K \u00b7 315K)');
+  assert.match(tooltip(pinned), /default 315,000\.$/);
+
+  const catalog = apiHarness(t, { limits: { context_length: 1000000, sources: { context_length: 'catalog' } } });
+  await catalog.open();
+  assert.equal(defaultOption(catalog), 'Default (200K)');
+  assert.match(tooltip(catalog), /default 200,000\.$/);
 });
 
 test('api-provider Replies are greyed under one status line and stay greyed after a render', async (t) => {

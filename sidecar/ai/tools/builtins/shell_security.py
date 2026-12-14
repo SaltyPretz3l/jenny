@@ -56,6 +56,7 @@ from enum import Enum
 
 from sidecar.ai import feature_flags as _feature_flags
 from sidecar.ai.tools.builtins.shell_command_split import split_compound_command
+from sidecar.ai.tools.builtins.shell_read_extras import read_extra_verdict
 from sidecar.ai.tools.builtins.shell_security_tokens import (
     _SCRIPT_SUFFIXES,
     _command_argv,
@@ -303,8 +304,9 @@ _GIT_LAUNCH_KEYS = frozenset({
 })
 _GIT_READ_SUBCOMMANDS = frozenset({
     "status", "log", "diff", "show", "rev-parse", "ls-files", "ls-tree",
-    "blame", "describe", "cat-file", "shortlog",
+    "blame", "describe", "cat-file", "shortlog", "merge-base", "grep",
 })
+_GIT_WORKTREE_LIST = frozenset({"list", "--porcelain", "-v", "--verbose", "-z"})  # all else writes
 _GIT_READ_ARGUMENTS = {
     "branch": frozenset({"--list", "-a", "-r", "-v"}),
     "remote": frozenset({"-v"}),
@@ -451,7 +453,8 @@ def _classify_git_command(
         if flag != "-c":
             continue
         key = _strip_surrounding_quotes(value).split("=", 1)[0].lower()
-        if key in _GIT_LAUNCH_KEYS or key.startswith(("uploadpack.", "receive.", "alias.")):
+        if key in _GIT_LAUNCH_KEYS or key.startswith(("uploadpack.", "receive.", "alias.")) or (
+                key.endswith((".textconv", ".command"))):
             return ClassificationResult(
                 CommandVerdict.NEEDS_APPROVAL, f"git launch config: {key}", "git", raw_command
             )
@@ -469,7 +472,8 @@ def _classify_git_command(
         subcmd in _GIT_READ_ARGUMENTS
         and all(arg in _GIT_READ_ARGUMENTS[subcmd] for arg in args)
     )
-    read_only = read_only or (subcmd == "stash" and args == ["list"])
+    read_only = read_only or (subcmd == "stash" and args == ["list"]) or (
+        subcmd == "worktree" and args[:1] == ["list"] and set(args) <= _GIT_WORKTREE_LIST)
     read_only = read_only or (
         subcmd == "config"
         and bool(args)
@@ -530,11 +534,11 @@ def _classify_single(command: str, *, powershell: bool = False) -> Classificatio
 
     if _has_truncating_redirect(command, powershell=powershell, sensitive_only=False):
         return ClassificationResult(
-            CommandVerdict.NEEDS_APPROVAL,
-            "output overwrite redirect",
-            exe,
-            command,
-        )
+            CommandVerdict.NEEDS_APPROVAL, "output overwrite redirect", exe, command)
+    extra = read_extra_verdict(exe, argv, powershell=powershell)
+    if extra is not None:
+        verdict = CommandVerdict.ALLOWED if extra[0] else CommandVerdict.NEEDS_APPROVAL
+        return ClassificationResult(verdict, extra[1], exe, command)
 
     # git gets its own sub-classifier
     if exe == "git":
@@ -565,11 +569,7 @@ def _classify_single(command: str, *, powershell: bool = False) -> Classificatio
             command,
         )
     return ClassificationResult(
-        CommandVerdict.NEEDS_APPROVAL,
-        f"unknown executable: {exe}",
-        exe,
-        command,
-    )
+        CommandVerdict.NEEDS_APPROVAL, f"unknown executable: {exe}", exe, command)
 
 
 def _safe_executable_argument_guard(executable: str, argv: list[str]) -> str | None:

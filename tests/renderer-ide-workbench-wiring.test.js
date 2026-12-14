@@ -10,7 +10,7 @@ const assert = require('node:assert/strict');
 const { JSDOM } = require('jsdom');
 
 const ideState = require('../renderer/features/renderer-ide-state');
-const model = require('../renderer/shared/workbench-layout-model');
+const model = require('../shared/workbench-layout-model');
 const ops = require('../renderer/shared/workbench-layout-ops');
 const wiringModule = require('../renderer/features/renderer-ide-workbench-wiring');
 const { createIdeCommands, createViewKeydownHandler } = require('../renderer/features/renderer-ide-commands');

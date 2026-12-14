@@ -9,7 +9,7 @@
   const jtn = (globalThis.jennyI18n && globalThis.jennyI18n.tn) || function (k, count, params, one, other) { return jt.call(null, k, count === 1 ? one : other, params); };
   const _stringUtils = typeof globalThis !== 'undefined' && typeof globalThis.stringUtils !== 'undefined'
     ? globalThis.stringUtils
-    : typeof require === 'function' ? require('../shared/string-utils')
+    : typeof require === 'function' ? require('../../shared/string-utils')
     : {
       normalizeString: function normalizeString(value) {
         return String(value || '').trim();
@@ -257,40 +257,32 @@
           <div class="proactive-suggestion-actions">
             ${
               promptSuggestion
-                ? `
-                  <button
-                    class="settings-secondary proactive-suggestion-action"
-                    type="button"
-                    data-message-action="use-suggestion"
-                    data-message-id="${escapeHtml(message.id)}"
-                    title="${escapeHtml(jt('chat.proactiveSuggestion.copyTitle', 'Copy this suggestion into the composer'))}"
-                    aria-label="${escapeHtml(jt('chat.proactiveSuggestion.usePromptAriaLabel', 'Use suggested prompt'))}"
-                  >
-                    ${escapeHtml(jt('chat.proactiveSuggestion.usePrompt', 'Use Prompt'))}
-                  </button>
-                `
+                ? ((typeof globalThis !== 'undefined' && globalThis.inventoryActionButton) || require('../inventory/action-button'))({
+                  plain: true,
+                  className: 'settings-secondary proactive-suggestion-action',
+                  dataset: { 'message-action': 'use-suggestion', 'message-id': message.id },
+                  title: jt('chat.proactiveSuggestion.copyTitle', 'Copy this suggestion into the composer'),
+                  ariaLabel: jt('chat.proactiveSuggestion.usePromptAriaLabel', 'Use suggested prompt'),
+                  label: jt('chat.proactiveSuggestion.usePrompt', 'Use Prompt'),
+                })
                 : ''
             }
-            <button
-              class="settings-secondary proactive-suggestion-action"
-              type="button"
-              data-message-action="save-suggestion"
-              data-message-id="${escapeHtml(message.id)}"
-              title="${escapeHtml(jt('chat.proactiveSuggestion.saveTitle', 'Save this suggestion as an open loop'))}"
-              aria-label="${escapeHtml(jt('chat.proactiveSuggestion.saveAriaLabel', 'Save to open loops'))}"
-            >
-              ${escapeHtml(jt('common.save', 'Save'))}
-            </button>
-            <button
-              class="settings-secondary proactive-suggestion-action"
-              type="button"
-              data-message-action="later-suggestion"
-              data-message-id="${escapeHtml(message.id)}"
-              title="${escapeHtml(jt('chat.proactiveSuggestion.deferTitle', 'Defer this suggestion into open loops'))}"
-              aria-label="${escapeHtml(jt('chat.proactiveSuggestion.laterAriaLabel', 'Save for later'))}"
-            >
-              ${escapeHtml(jt('chat.proactiveSuggestion.later', 'Later'))}
-            </button>
+            ${((typeof globalThis !== 'undefined' && globalThis.inventoryActionButton) || require('../inventory/action-button'))({
+              plain: true,
+              className: 'settings-secondary proactive-suggestion-action',
+              dataset: { 'message-action': 'save-suggestion', 'message-id': message.id },
+              title: jt('chat.proactiveSuggestion.saveTitle', 'Save this suggestion as an open loop'),
+              ariaLabel: jt('chat.proactiveSuggestion.saveAriaLabel', 'Save to open loops'),
+              label: jt('common.save', 'Save'),
+            })}
+            ${((typeof globalThis !== 'undefined' && globalThis.inventoryActionButton) || require('../inventory/action-button'))({
+              plain: true,
+              className: 'settings-secondary proactive-suggestion-action',
+              dataset: { 'message-action': 'later-suggestion', 'message-id': message.id },
+              title: jt('chat.proactiveSuggestion.deferTitle', 'Defer this suggestion into open loops'),
+              ariaLabel: jt('chat.proactiveSuggestion.laterAriaLabel', 'Save for later'),
+              label: jt('chat.proactiveSuggestion.later', 'Later'),
+            })}
           </div>
         </div>
       `;

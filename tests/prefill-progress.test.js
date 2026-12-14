@@ -96,9 +96,6 @@ test('managed prefill opt-in is confined to the actual managed endpoint and flag
   assert.equal(buildManagedSidecarConfig(service).managed_prefill_progress, true);
   apiUrl = 'http://127.0.0.1:9000/v1';
   assert.equal(buildManagedSidecarConfig(service).managed_prefill_progress, false);
-  apiUrl = 'http://127.0.0.1:8048/v1';
-  service.featureFlags.prefill_progress = false;
-  assert.equal(buildManagedSidecarConfig(service).managed_prefill_progress, false);
 });
 
 test('every tool-loop attempt in one stream can show progress; percent follows the locale', t => {

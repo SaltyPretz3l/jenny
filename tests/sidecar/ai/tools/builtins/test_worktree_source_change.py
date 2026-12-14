@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 
 from sidecar.ai.tools.builtins import worktree_change_tracking as tracking
+from sidecar.ai.tools.builtins import worktree_observation
 from sidecar.ai.tools.contracts import ToolHandlerResult
 from sidecar.ai.tools.workspace import WorkspaceGuard
 from tests.sidecar.ai.tools.builtins.test_worktree_change_tracking import _repo, _run_shell
@@ -188,7 +189,7 @@ def test_the_note_stays_valid_json_in_a_json_command_result(tmp_path: Path) -> N
     repo, guard = _repo(tmp_path)
     payload = {"stdout": "match ok\n", "exit_code": 0}
 
-    result = tracking.run_with_worktree_observation(
+    result = worktree_observation.run_with_worktree_observation(
         side_effecting=True,
         tool_name="run_command",
         arguments={"cwd": "repo"},

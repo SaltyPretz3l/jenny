@@ -1,22 +1,21 @@
 //! A kill-on-close job object with an I/O completion port for its notifications.
 
 use std::ffi::c_void;
-use std::mem::{size_of, zeroed};
+use std::mem::size_of;
 use std::ptr::{null, null_mut};
 
-use windows_sys::Win32::Foundation::{GetLastError, HANDLE, INVALID_HANDLE_VALUE, WAIT_TIMEOUT};
+use jenny_win_proc::KillOnCloseJob;
+use windows_sys::Win32::Foundation::{GetLastError, INVALID_HANDLE_VALUE, WAIT_TIMEOUT};
 use windows_sys::Win32::System::JobObjects::{
-    AssignProcessToJobObject, CreateJobObjectW, JobObjectAssociateCompletionPortInformation,
-    JobObjectBasicProcessIdList, JobObjectExtendedLimitInformation, QueryInformationJobObject,
-    SetInformationJobObject, TerminateJobObject, JOBOBJECT_ASSOCIATE_COMPLETION_PORT,
-    JOBOBJECT_BASIC_PROCESS_ID_LIST, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-    JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+    JobObjectAssociateCompletionPortInformation, JobObjectBasicProcessIdList,
+    QueryInformationJobObject, SetInformationJobObject, JOBOBJECT_ASSOCIATE_COMPLETION_PORT,
+    JOBOBJECT_BASIC_PROCESS_ID_LIST,
 };
 use windows_sys::Win32::System::IO::{
     CreateIoCompletionPort, GetQueuedCompletionStatus, PostQueuedCompletionStatus, OVERLAPPED,
 };
 
-use super::handle::Handle;
+use jenny_win_proc::OwnedHandle as Handle;
 
 /// `JOB_OBJECT_MSG_ACTIVE_PROCESS_ZERO`: the job's last process ended.
 const MSG_ACTIVE_PROCESS_ZERO: u32 = 4;
@@ -43,32 +42,14 @@ pub enum JobEvent {
 
 /// The job. Dropping it closes the job handle, which ends every process still in it.
 pub struct Job {
-    job: Handle,
+    job: KillOnCloseJob,
     port: Handle,
 }
 
 impl Job {
     /// A new job with kill-on-close, tied to its own completion port. `Err` names the step that failed.
     pub fn create() -> Result<Self, &'static str> {
-        // SAFETY: null attributes and a null name are the documented way to create an unnamed job.
-        let raw = unsafe { CreateJobObjectW(null(), null()) };
-        let job = Handle::from_raw(raw).ok_or("job")?;
-
-        // SAFETY: the struct is plain integers and pointers; all-zero is valid.
-        let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { zeroed() };
-        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        // SAFETY: `limits` is a fully initialised struct of the class and size passed, alive for the call.
-        let set = unsafe {
-            SetInformationJobObject(
-                job.raw(),
-                JobObjectExtendedLimitInformation,
-                (&raw const limits).cast::<c_void>(),
-                size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
-            )
-        };
-        if set == 0 {
-            return Err("job limits");
-        }
+        let job = KillOnCloseJob::create()?;
 
         // SAFETY: an invalid file handle with no existing port creates a new port; the arguments are plain values.
         let raw = unsafe { CreateIoCompletionPort(INVALID_HANDLE_VALUE, null_mut(), 0, 1) };
@@ -93,17 +74,13 @@ impl Job {
     }
 
     /// Put a process in the job.
-    pub fn assign(&self, process: HANDLE) -> bool {
-        // SAFETY: both handles are valid for the call: the job is owned by `self`, the caller owns `process`.
-        unsafe { AssignProcessToJobObject(self.job.raw(), process) != 0 }
+    pub fn assign(&self, process: &Handle) -> bool {
+        self.job.assign_process(process)
     }
 
     /// End every process in the job now.
     pub fn terminate(&self) {
-        // SAFETY: the job handle is valid and owned by `self`; the exit code is a plain value.
-        unsafe {
-            TerminateJobObject(self.job.raw(), 1);
-        }
+        self.job.terminate();
     }
 
     /// Wait up to `timeout_ms` for a job notification or a wake-up.

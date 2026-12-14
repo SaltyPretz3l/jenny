@@ -32,7 +32,7 @@
     return Object.freeze(value);
   }
 
-  const normalizeId = (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).normalizeId;
+  const normalizeId = (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).normalizeId;
 
   function assetPaths(attachments) {
     return [...new Set((Array.isArray(attachments) ? attachments : [])

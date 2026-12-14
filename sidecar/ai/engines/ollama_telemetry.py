@@ -13,8 +13,9 @@ from __future__ import annotations
 import json
 import logging
 import math
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
+from sidecar.ai.engines.local_engine_common import _LocalEngineCommonMixin
 from sidecar.ai.engines.ollama_residency import (  # noqa: F401 -- re-exported.
     ResidencyKey,
     claim_residency,
@@ -32,7 +33,6 @@ from sidecar.runtime.diagnostics import emit_startup_audit_mark, log_event
 from sidecar.runtime.local_engine.request_context import (
     consume_provider_call_purpose,
     current_diagnostics_store,
-    current_time_to_first_visible_token_ms,
 )
 from sidecar.runtime.provider_capability_profile import (
     record_capability_probe_failure,
@@ -263,7 +263,7 @@ def build_usage_from_done_chunk(
     )
 
 
-class _OllamaTelemetryMixin:
+class _OllamaTelemetryMixin(_LocalEngineCommonMixin):
     # Attributes/methods provided by the concrete OllamaEngine hub
     # (sidecar/ai/engines/ollama.py); declared here only for mypy across the
     # mixin split. No runtime effect (bare annotations / TYPE_CHECKING stubs).
@@ -273,11 +273,6 @@ class _OllamaTelemetryMixin:
     _thinking: bool
     _tool_calls_enabled: bool
     _context_length: int | None
-
-    if TYPE_CHECKING:
-
-        def _request_id(self) -> str: ...
-        def _current_request_context(self) -> dict[str, Any] | None: ...
 
     def _record_provider_request(
         self,
@@ -419,9 +414,6 @@ class _OllamaTelemetryMixin:
         if store is None or not hasattr(store, "record_visible_output"):
             return
         store.record_visible_output(request_id=request_id, text=text)
-
-    def _current_time_to_first_token_ms(self) -> float:
-        return current_time_to_first_visible_token_ms(self)
 
     def _record_provider_usage(self, chunk: dict[str, Any] | None) -> None:
         """Extract provider-reported usage metrics from the Ollama done-chunk.

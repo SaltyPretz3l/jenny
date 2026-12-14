@@ -35,7 +35,11 @@ from sidecar.ai.engines.api_provider_anthropic_replay import (
     MAX_REPLAY_BYTES,
     ThinkingReplayCache,
 )
-from sidecar.ai.engines.base import EMPTY_ASSISTANT_CONTENT_PLACEHOLDER, EngineMessage
+from sidecar.ai.engines.base import (
+    EMPTY_ASSISTANT_CONTENT_PLACEHOLDER,
+    EngineMessage,
+    split_video_stills,
+)
 from sidecar.ai.engines.vision_input import VisionImage
 
 ANTHROPIC_VERSION = "2026-10-21"
@@ -186,6 +190,17 @@ def _image_blocks(message: EngineMessage, *, vision: bool) -> list[dict[str, Any
     images = message.get("images")
     if not vision or not isinstance(images, list):
         return []
+    hand, note, stills = split_video_stills(message, images)
+    blocks = _image_block_list(hand)
+    still_blocks = _image_block_list(stills)
+    if note and still_blocks:
+        # A video's note leads its stills, as a group in the images' position.
+        blocks.append(_text_block(note))
+        blocks.extend(still_blocks)
+    return blocks
+
+
+def _image_block_list(images: list[Any]) -> list[dict[str, Any]]:
     return [
         {
             "type": "image",

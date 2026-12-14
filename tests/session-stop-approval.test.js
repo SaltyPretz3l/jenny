@@ -6,7 +6,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { SESSION_STOP_SCOPE, sessionStopApprovalFields } = require('../services/backend/session-stop-approval');
+const { SESSION_STOP_SCOPE, sessionStopApprovalFields } = require('../services/backend/chat-stream-tool-approval-adapters');
 const { waitForToolApproval } = require('../services/backend/chat-stream-tool-handling');
 const { CanonicalTurnEventCollector } = require('../services/backend/canonical-turn-event-collector');
 

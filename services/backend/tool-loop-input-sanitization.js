@@ -1,5 +1,6 @@
 const { LOOP_PROTOCOL_ERROR_CODES } = require('./error-codes');
 const { redactExactSecrets } = require('./exact-secret-redaction');
+const { hideSensitiveWriteInput, isSensitiveWriteInput } = require('../tools/sensitive-write-input');
 
 // Pure tool-input redaction and sanitization helpers with no service or session state.
 
@@ -186,8 +187,11 @@ function withoutComputerTypedText(source) {
   return { ...source, text: COMPUTER_TYPED_PLACEHOLDER };
 }
 
-function buildPersistedToolInputSnapshot(input) {
-  const source = withoutComputerTypedText(input && typeof input === 'object' && !Array.isArray(input) ? input : {});
+function buildPersistedToolInputSnapshot(input, sensitiveOptions = {}) {
+  const plain = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
+  // Row 214 Q7: the stored row of a credential-file write never holds its contents. With `rootPath` a link
+  // to such a file is seen too.
+  const source = withoutComputerTypedText(isSensitiveWriteInput(plain, sensitiveOptions) ? hideSensitiveWriteInput(plain) : plain);
   const sanitizedInput = sanitizeToolInputValue(source);
   let inputJson;
   try {

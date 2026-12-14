@@ -26,6 +26,8 @@ def configure_connection(connection: sqlite3.Connection) -> str:
     active_mode = str(journal_mode).lower() if journal_mode else "delete"
     connection.execute("PRAGMA foreign_keys=ON")
     connection.execute("PRAGMA synchronous=NORMAL")
+    connection.execute("PRAGMA wal_autocheckpoint=1000")
+    connection.execute("PRAGMA journal_size_limit=16777216")
     return active_mode
 
 

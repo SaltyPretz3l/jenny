@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from sidecar.ai.context.runtime_message_markers import PRIMARY_CHAT_OVERLAY_HEADING
 from sidecar.ai.execution_policy import desktop_policy_is_enforced
+from sidecar.ai.routing.iteration_limits import AGENT_SURFACE_MAIN, is_sub_agent_surface
 
 PRIMARY_SESSION_ROLE = "primary"
 
@@ -66,11 +67,11 @@ PRIMARY_CHAT_OVERLAY = "\n".join((
     "cannot set Auto, and never use it on this chat); ask first before changing a chat the "
     "user did not mention; create or change a scheduled check (a Home reminder that runs a "
     "turn here with the user's instruction) with schedule_change, which always asks the user, "
-    "after schedule_list; a plain remind-me is a home tool reminder; show the user a setting, "
-    "chat, file or panel with app_view (it only moves their view); save a chat to Downloads "
-    "with session_export; read the IDE terminal with terminal_read, and run one line there "
-    "with terminal_run only when asked (always a card); answer questions about the Jenny app "
-    "from jenny_help. Use only the tools offered to you this turn. End real work that leaves "
+    "after schedule_list; a plain remind-me is a home tool reminder; show a setting, chat, "
+    "file or panel with app_view, save a chat with session_export, read or run one line in "
+    "the IDE terminal with terminal_read/terminal_run (run only when asked, always a card), "
+    "or answer Jenny app questions from jenny_help (load via tool_search if not loaded). "
+    "Use only the tools offered to you this turn. End real work that leaves "
     "the user a choice with suggest_next_step.",
     _NAME_FILE,
     "What you never do: edit files or run commands in a project yourself (start or message a "
@@ -106,7 +107,12 @@ def build_primary_chat_overlay(request_context: object, config: object = None) -
     """The overlay rows for this request: one for the primary chat, else none."""
     if getattr(request_context, "session_role", None) != PRIMARY_SESSION_ROLE:
         return []
-    if str(getattr(request_context, "agent_surface", "main") or "main") != "main":
+    if is_sub_agent_surface(request_context):
+        return []
+    if (
+        str(getattr(request_context, "agent_surface", AGENT_SURFACE_MAIN) or AGENT_SURFACE_MAIN)
+        != AGENT_SURFACE_MAIN
+    ):
         return []
     if desktop_policy_is_enforced(config):
         return [PRIMARY_CHAT_SANDBOX_OVERLAY]

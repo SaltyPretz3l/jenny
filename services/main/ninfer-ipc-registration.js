@@ -8,7 +8,14 @@
 const { registerIpcInvokeHandlers } = require('../ipc-contract');
 const { NINFER_ARTIFACT_ID, NINFER_CONTEXT_SIZES } = require('../shell-config-engines');
 const { isRecord: isPlainObject } = require('../value-utils');
-const { coordinatorReason, engineActionFor, stopPayload } = require('./managed-engine-ipc');
+const {
+  createManagedEngineActionWrapper,
+  engineActionFor,
+  fail,
+  noPayload,
+  stopPayload,
+  validateWatchdogBounds,
+} = require('./managed-engine-ipc');
 
 const REASON = /^[a-z][a-z0-9_]{0,99}$/u;
 const SPEC_TYPES = Object.freeze({ artifactId: 'string', contextSize: 'number', mtp: 'boolean', vision: 'boolean' });
@@ -16,11 +23,7 @@ const SETTINGS_TYPES = Object.freeze({ contextSize: 'number', mtp: 'boolean', vi
 const WATCHDOG_TYPES = Object.freeze({ enabled: 'boolean', maxWatts: 'number', maxTempC: 'number' });
 const PIN_FIELDS = Object.freeze(['id', 'display_name', 'model_id', 'size_bytes', 'supports_mtp',
   'context_windows', 'fp8_kv_windows', 'default_context_window']);
-// The watchdog bounds the settings normalizer enforces; refused here so a bad
-// value never silently resets the saved one.
-const WATCHDOG_BOUNDS = Object.freeze({ maxWatts: [100, 1000], maxTempC: [40, 110] });
 
-const fail = (reason) => { throw Object.assign(new Error(reason), { reason }); };
 const safeReason = (reason, fallback = 'ninfer_operation_failed') => (
   typeof reason === 'string' && REASON.test(reason) ? reason : fallback);
 
@@ -37,7 +40,6 @@ function pick(payload, types) {
   return picked;
 }
 
-const noPayload = (payload) => { if (payload !== undefined) fail('unexpected_payload'); };
 const optionalSpec = (payload) => (payload === undefined ? undefined : pick(payload, SPEC_TYPES));
 
 function settingsPatch(payload) {
@@ -83,10 +85,7 @@ function registerNinferIpc(ipcMain, { backendService, authorization, log = () =>
   const settingsPayload = (payload) => {
     const patch = settingsPatch(payload);
     if (patch.contextSize !== undefined && !windowsFor().includes(patch.contextSize)) fail('invalid_payload');
-    for (const [key, [min, max]] of Object.entries(WATCHDOG_BOUNDS)) {
-      const value = patch.watchdog?.[key];
-      if (value !== undefined && !(Number.isInteger(value) && value >= min && value <= max)) fail('invalid_payload');
-    }
+    validateWatchdogBounds(patch.watchdog);
     return patch;
   };
 
@@ -104,21 +103,14 @@ function registerNinferIpc(ipcMain, { backendService, authorization, log = () =>
   }
 
   // One log line per action: the outcome and its reason, never a status blob.
-  const finish = (method, result) => {
-    log(result.ok ? 'INFO' : 'WARN', `ninfer.ipc_${method}`, { ok: result.ok, ...(result.reason ? { reason: result.reason } : {}) });
-    return result;
-  };
-  const action = (method, validate, run) => async (_event, payload) => {
-    let result;
-    try {
-      if ((await availability()).eligible !== true) result = { ok: false, reason: 'ninfer_unavailable' };
-      else result = await run(validate(payload), payload);
-      result = result?.ok === false ? { ...result, reason: safeReason(result.reason) } : { ...result, ok: true };
-    } catch (error) {
-      result = { ok: false, reason: safeReason(error?.reason ?? coordinatorReason(error)) };
-    }
-    return finish(method, result);
-  };
+  const action = createManagedEngineActionWrapper({
+    prefix: 'ninfer',
+    availability,
+    unavailableResult: () => ({ ok: false, reason: 'ninfer_unavailable' }),
+    normalizeFailure: (result) => ({ ...result, reason: safeReason(result.reason) }),
+    normalizeThrown: (reason) => ({ ok: false, reason: safeReason(reason) }),
+    log,
+  });
 
   async function getState(_event, payload) {
     try {

@@ -217,6 +217,8 @@
     var incomplete = state.errorReason === 'incomplete_cleanup';
     var reason = state.errorReason === 'operation_cancelled'
       ? jt('uninstall.error.canceled', 'The operation was canceled. No Jenny data was removed.')
+      : state.errorReason === 'destination_not_chosen'
+        ? jt('uninstall.error.destinationNotChosen', 'Choose the archive folder again with Change destination, then retry. No Jenny data was removed.')
       : incomplete
         ? jt('uninstall.error.incomplete', 'Some selected items could not be removed. The receipt below lists the bounded cleanup results.')
         : jt('uninstall.error.failed', 'Jenny could not complete that operation. Your live data was not removed.');
@@ -305,6 +307,12 @@
     state.commitStarted = false;
     render();
     var result = await api.prepareRemoval(payload);
+    // The owner said no to main's plain-archive warning: back to the archive choices, quietly.
+    if (result && result.ok && result.status === 'canceled') {
+      state.view = 'archive';
+      render();
+      return;
+    }
     if (result && result.ok) {
       state.removalMode = result.removalMode;
       state.archivePath = result.archivePath || '';

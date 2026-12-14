@@ -6,11 +6,7 @@ const { JSDOM } = require('jsdom');
 
 const { createIdeEditorHost } = require('../renderer/features/renderer-ide-editor-host');
 
-function deferred() {
-  let resolve;
-  const promise = new Promise((resolvePromise) => { resolve = resolvePromise; });
-  return { promise, resolve };
-}
+const { deferred } = require('./helpers/deferred');
 
 function makeDom() {
   const dom = new JSDOM('<div id="host"></div><textarea id="fallback"></textarea>');

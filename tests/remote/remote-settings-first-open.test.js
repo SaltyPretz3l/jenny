@@ -33,6 +33,7 @@ const flush = async () => { for (let i = 0; i < 10; i += 1) await new Promise((r
 // A JSDOM page with the real inventory modules and a recording `jennyShell.remote`. `answers[method]` is a value or a function of the payload.
 function page({ answers = {}, state = snap(), bridge = true } = {}) {
   const w = new JSDOM('<!doctype html><body><section id="remoteSettingsSection"><div id="remoteSettingsMount"></div></section></body>', { url: 'https://jenny.invalid/' }).window;
+  w.stylesheetLoaderUtils = require('../../renderer/shared/stylesheet-loader-utils'); // as in the app (row 236 W1.1)
   const saved = {};
   for (const key of ['window', 'document', 'inventory', 'inventoryTextField', 'rendererSettingsRemoteSection']) saved[key] = globalThis[key];
   globalThis.window = w;
@@ -83,7 +84,7 @@ function page({ answers = {}, state = snap(), bridge = true } = {}) {
 function browserUtils() {
   const amdRequireCalls = [];
   const sandbox = { console, require: (name) => { amdRequireCalls.push(name); throw new Error('Check dependency list! ' + name); },
-    appearanceUtils: require('../../renderer/shared/appearance-utils'), rendererSettingsSupport: require('../../renderer/shell/renderer-settings-support'),
+    appearanceUtils: require('../../shared/appearance-utils'), rendererSettingsSupport: require('../../renderer/shell/renderer-settings-support'),
     rendererSettingsCoreRenderers: require('../../renderer/shell/renderer-settings-core-renderers'), rendererSettingsSectionRegistry: require('../../renderer/shell/renderer-settings-section-registry'),
     rendererSettingsFoundation: require('../../renderer/shell/renderer-settings-foundation'), rendererSettingsControlTowerUtils: require('../../renderer/shell/renderer-settings-control-tower-utils'),
     rendererSettingsLazyRenderers: require('../../renderer/shell/renderer-settings-lazy-renderers'), rendererSettingsV2Surfaces: require('../../renderer/shell/renderer-settings-v2-surfaces') };

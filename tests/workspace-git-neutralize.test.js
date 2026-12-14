@@ -24,12 +24,21 @@ function git(cwd, ...args) {
   return execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 }
 
+// The empty repository is initialised once per file (five git spawns) and copied per case. A fresh `git init`
+// holds no absolute path, so a copy at another location behaves like a new repository.
+let initTemplate = null;
+test.after(() => { if (initTemplate) fs.rmSync(initTemplate, { recursive: true, force: true }); });
+
 function initRepo(dir) {
+  if (!initTemplate) {
+    initTemplate = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-git-neutralize-template-'));
+    git(initTemplate, 'init', '-q');
+    git(initTemplate, 'config', 'user.email', 'test@example.com');
+    git(initTemplate, 'config', 'user.name', 'Test');
+    git(initTemplate, 'config', 'core.autocrlf', 'false');
+  }
   fs.mkdirSync(dir, { recursive: true });
-  git(dir, 'init', '-q');
-  git(dir, 'config', 'user.email', 'test@example.com');
-  git(dir, 'config', 'user.name', 'Test');
-  git(dir, 'config', 'core.autocrlf', 'false');
+  fs.cpSync(initTemplate, dir, { recursive: true });
 }
 
 function commitAll(dir, message) {

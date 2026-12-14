@@ -11,6 +11,8 @@ function managedServerGetters(getRuntimeShutdownController) {
     getLlamaServerManager: () => getRuntimeShutdownController().getLlamaServerManager(),
     getNinferManager: () => getRuntimeShutdownController().getNinferManager(),
     getStrataManager: () => getRuntimeShutdownController().getStrataManager(),
+    abortBootManagedServer: () => getRuntimeShutdownController().abortBootManagedServer?.(),
+    emitStartupAuditMark: (mark, details) => getRuntimeShutdownController().emitStartupAuditMark?.(mark, details),
   };
 }
 

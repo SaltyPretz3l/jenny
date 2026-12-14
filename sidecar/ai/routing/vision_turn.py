@@ -21,6 +21,11 @@ VISION_REFUSAL_MESSAGE = "The active model does not support image attachments."
 VISION_ANCHOR_MESSAGE = "Image attachments could not be attached to this turn."
 AUDIO_REFUSAL_MESSAGE = "The active model does not support audio attachments."
 AUDIO_ANCHOR_MESSAGE = "Audio attachments could not be attached to this turn."
+VIDEO_REFUSAL_MESSAGE = "The active model does not support video attachments."
+VIDEO_ANCHOR_MESSAGE = "Video attachments could not be attached to this turn."
+VIDEO_TOTAL_MESSAGE = (
+    "The images and video stills are too large to send together. Remove some images."
+)
 
 
 class VisionAnchorError(ValueError):
@@ -89,11 +94,15 @@ def engine_messages_with_vision_degradation(  # noqa: PLR0913
 ) -> list[EngineMessage]:
     """Fail closed on generation one, then drop images and audio if compaction lost the anchor."""
 
-    raw_audio = getattr(getattr(runtime, "request_context", None), "audio_clips", ())
+    request_context = getattr(runtime, "request_context", None)
+    raw_audio = getattr(request_context, "audio_clips", ())
     audio_clips = tuple(raw_audio) if isinstance(raw_audio, (tuple, list)) else ()
+    video_note = getattr(request_context, "video_note", None)
     media: dict[str, object] = {}
     if vision_images:
         media["vision_images"] = vision_images
+        if video_note is not None:
+            media["video_note"] = video_note
     if vision_images or audio_clips:
         media["vision_anchor_text"] = vision_anchor_text
     if audio_clips:

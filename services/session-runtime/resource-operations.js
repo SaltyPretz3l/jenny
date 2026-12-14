@@ -88,11 +88,18 @@ class ToolResourceOperations {
       || gateways.has(binding)) {
       throw new TypeError('tool_resource_operations_binding_invalid');
     }
-    Object.assign(this, { broker, pathResolver, executionAuthority, binding, maxOperations, onSettled, log });
+    Object.assign(this, { broker, pathResolver, executionAuthority, binding, maxOperations, onSettled, log, trusted });
     this.sandboxCommands = sandboxCommands === true;
-    this.continuationEnabled = continuationEnabled;
-    this.identity = Object.freeze({ requestId: trusted.requestId, sessionId: trusted.sessionId,
-      authorityRevision: trusted.authorityRevision, workspacePath: trusted.authority.root_path });
+    this.continuationOptIn = continuationEnabled;
+    // The sidecar turns continuation off when a mid-turn worktree switch rotates the authority revision
+    // (operation_admission.py); the wait reply follows it, and follows a rolled-back switch back.
+    this.initialAuthorityRevision = trusted.authorityRevision;
+    this.identity = Object.freeze({
+      requestId: trusted.requestId,
+      sessionId: trusted.sessionId,
+      get authorityRevision() { return trusted.authorityRevision; },
+      get workspacePath() { return trusted.authority.root_path; },
+    });
     this.operations = new Map();
     this.preparations = new Map();
     this.closed = false;
@@ -100,12 +107,19 @@ class ToolResourceOperations {
     gateways.set(binding, this);
   }
 
+  _isContinuationActive() {
+    return this.continuationOptIn && this.trusted.authorityRevision === this.initialAuthorityRevision;
+  }
+
+  // Live: the sandbox preparation (sandbox-resources.js) reads this at each admission.
+  get continuationEnabled() { return this._isContinuationActive(); }
+
   enableContinuation() {
     if (this.closed || this.operations.size || this.preparations.size) {
       throw new Error('tool_resource_continuation_already_started');
     }
     this.executionAuthority.requireCurrent(this.binding);
-    this.continuationEnabled = true;
+    this.continuationOptIn = true;
     return true;
   }
 
@@ -126,11 +140,16 @@ class ToolResourceOperations {
   }
 
   _matchesCommon(params, id) {
-    return Boolean(plainRecord(params) && params.api_version === API_VERSION
-      && params.schema_version === 1 && params.kind === 'tool' && id
-      && params.request_id === this.identity.requestId
-      && params.session_id === this.identity.sessionId
-      && params.authority_revision === this.identity.authorityRevision);
+    if (!plainRecord(params) || params.api_version !== API_VERSION
+      || params.schema_version !== 1 || params.kind !== 'tool' || !id
+      || params.request_id !== this.identity.requestId
+      || params.session_id !== this.identity.sessionId) {
+      return false;
+    }
+    const expectedRevision = params.phase === 'settle'
+      ? (this.operations.get(id)?.admittedRevision || this.identity.authorityRevision)
+      : this.identity.authorityRevision;
+    return params.authority_revision === expectedRevision;
   }
 
   createSandboxPreparation(operationId, { signal, assertLive, argumentsValue, onWaiting } = {}) {
@@ -144,7 +163,7 @@ class ToolResourceOperations {
       pathResolver: this.pathResolver, operationId, workspacePath: this.identity.workspacePath,
       assertCurrent: () => this.executionAuthority.requireCurrent(this.binding), signal, assertLive,
       onWaiting: (result, resources) => {
-        if (!this.continuationEnabled || !plainRecord(argumentsValue) || typeof onWaiting !== 'function') return;
+        if (!this._isContinuationActive() || !plainRecord(argumentsValue) || typeof onWaiting !== 'function') return;
         this.operations.set(operationId, { toolName: 'run_command', state: 'waiting',
           lease: null, outcome: null, externalProducer: true, resources,
           argumentsDigest: createHash('sha256').update(stableJson(argumentsValue)).digest('hex'),
@@ -218,7 +237,8 @@ class ToolResourceOperations {
     }
     const record = { toolName: params.tool_name, state: 'checking', lease: null,
       resources: null, outcome: null, resourceFree: false, externalProducer,
-      argumentsDigest: this.continuationEnabled
+      admittedRevision: params.authority_revision,
+      argumentsDigest: this._isContinuationActive()
         ? createHash('sha256').update(stableJson(params.arguments)).digest('hex') : null };
     this.operations.set(id, record);
     let policy;
@@ -271,7 +291,7 @@ class ToolResourceOperations {
     }
     let revalidation = null;
     const admission = this.broker.tryAcquire({ ownerId: ownerId(this.identity.requestId, id), resources,
-      includeWaitingResource: this.continuationEnabled, sessionId: this.identity.sessionId,
+      includeWaitingResource: this._isContinuationActive(), sessionId: this.identity.sessionId,
       restartReclaimable: record.externalProducer !== true,
       validate: () => {
         validatePreparation?.();
@@ -281,7 +301,7 @@ class ToolResourceOperations {
     if (admission.status !== 'granted') {
       record.state = admission.status;
       if (admission.status === 'waiting') this._logWait(params.tool_name, resources);
-      if (admission.status === 'waiting' && this.continuationEnabled && admission.resource_class) {
+      if (admission.status === 'waiting' && this._isContinuationActive() && admission.resource_class) {
         // A pause checkpoint settles only while this request has nothing
         // quarantined (settlePause). Waiting behind its own unconfirmed
         // cleanup (a timed-out read holding the workspace lock) published a
@@ -327,7 +347,8 @@ class ToolResourceOperations {
         resource_class: wait?.resource_class || 'lease_records',
         holder_count: holders.length,
         holders: holders.slice(0, 4).map(holder => ({ owner: holder.owner_id || null,
-          status: holder.status || null, session_id: holder.session_id || null })),
+          status: holder.status || null, session_id: holder.session_id || null,
+          job_id: holder.job_id || null, what: holder.what || null, pid: holder.pid || null })),
       });
     } catch (_error) { /* diagnostics never change admission */ }
   }

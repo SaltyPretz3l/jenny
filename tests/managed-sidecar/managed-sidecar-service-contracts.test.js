@@ -5,7 +5,6 @@ const assert = require('node:assert/strict');
 const { BackendService } = require('../../services/backend/backend-service');
 const { DEFAULT_MANAGED_SHELL_MODEL } = require('../../services/backend/backend-config');
 const { ElectronSessionStore } = require('../../services/backend/electron-session-store');
-const { SessionShadowStore } = require('../../services/backend/session-shadow-store');
 const { TurnEventJournal } = require('../../services/backend/turn-event-journal');
 const { createFakeSafeStorage } = require('../helpers/fake-safe-storage');
 const { collectServiceLogs } = require('../helpers/backend-service-helpers');
@@ -110,33 +109,19 @@ test('managed deletion durably flushes the deleted summary and linked-session sc
   service.sessionStore.createSessionWithId(targetId, { title: 'Delete me' });
   service.sessionStore.createSessionWithId(linkedId, { title: 'Linked' });
   service.sessionStore.updateSession(linkedId, { linked_session_ids: [targetId] });
-  service.shadowStore.upsertSession(targetId, { title: 'Delete me' });
-  service.shadowStore.upsertSession(linkedId, {
-    title: 'Linked',
-    linked_session_ids: [targetId],
-  });
   service.sessionStore.flush();
-  service.shadowStore.flush();
 
   const deleted = await service.deleteSession(targetId);
 
   assert.equal(deleted.cleanup_status, 'complete');
   assert.equal(service.sessionStore.hasPendingWrites(), false);
-  assert.equal(service.shadowStore.hasPendingWrites(), false);
   const reopenedCanonical = new ElectronSessionStore(
     path.join(userDataPath, 'sessions.json'),
     { writeDebounceMs: 0 }
   );
-  const reopenedShadow = new SessionShadowStore(
-    path.join(userDataPath, 'session-shadow.json'),
-    { writeDebounceMs: 0 }
-  );
   t.after(() => reopenedCanonical.dispose());
-  t.after(() => reopenedShadow.dispose());
   assert.equal(reopenedCanonical.getSession(targetId), null);
-  assert.equal(reopenedShadow.getSession(targetId), null);
   assert.deepEqual(reopenedCanonical.getSession(linkedId).linked_session_ids, []);
-  assert.deepEqual(reopenedShadow.getSession(linkedId).linked_session_ids, []);
 });
 
 test('managed delete journal cleanup treats an empty immediate flush as durable success', async (t) => {

@@ -2,8 +2,10 @@
 
 The index is a derived cache: an unreadable file is renamed aside and rebuilt,
 while a newer schema is refused (``CatalogStoreError``). Every write runs in a
-``BEGIN IMMEDIATE`` transaction under one RLock; caps stop additions and are
-reported, nothing is evicted silently.
+``BEGIN IMMEDIATE`` transaction under one RLock (``sidecar.ai.utils.sqlite_store``)
+and bumps ``write_revision``; caps stop additions and are reported, nothing is
+evicted silently. Vector search is two-phase: ``vector_rows`` scans only ids,
+blobs and norms, and ``chunk_rows`` reads text and receipts for the winners.
 """
 
 from __future__ import annotations
@@ -11,17 +13,17 @@ from __future__ import annotations
 import json
 import logging
 import sqlite3
-import threading
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from sidecar.ai.error_codes import CMP_CATALOG_INDEX_UNAVAILABLE
 from sidecar.ai.semantic.code_paths import CODE_SUFFIXES
-from sidecar.ai.semantic.vectors import pack_vector
+from sidecar.ai.semantic.vectors import VECTOR_MATRIX_CACHE, new_store_token, pack_vector
+from sidecar.ai.utils import sqlite_store
 from sidecar.exceptions import CompanionError
 
 logger = logging.getLogger(__name__)
@@ -113,11 +115,20 @@ class EmbeddableChunk:
     doc_id: int = 0
 
 
-@dataclass(frozen=True)
-class VectorRow:
+class VectorRow(NamedTuple):
+    """Phase one of a search: what scoring needs, no chunk text or receipt."""
+
     chunk_id: int
     blob: bytes
     norm: float
+    doc_id: int
+
+
+@dataclass(frozen=True)
+class ChunkRow:
+    """Phase two: one ranked chunk's text, location and source receipt."""
+
+    chunk_id: int
     text: str
     locator: str
     rel_path: str
@@ -149,7 +160,9 @@ class CatalogStore:
         sidecar owns the writer, and a reader must not race it.
         """
         self._db_path = Path(db_path)
-        self._lock = threading.RLock()
+        self._writer = sqlite_store.SqliteWriter()
+        self._lock = self._writer.lock
+        self._cache_token = new_store_token()
         self._closed = False
         if read_only:
             try:
@@ -161,14 +174,10 @@ class CatalogStore:
                 ) from error
             return
         try:
-            self._db_path.parent.mkdir(parents=True, exist_ok=True)
-            try:
-                self._connection = self._open_and_migrate()
-            except sqlite3.OperationalError:
-                raise  # locked/unopenable is not corruption: never set a healthy file aside
-            except sqlite3.DatabaseError as error:
-                self._set_aside_corrupt_file(error)
-                self._connection = self._open_and_migrate()
+            self._connection = sqlite_store.open_with_recovery(
+                self._db_path, self._open_and_migrate, logger=logger,
+                message="semantic catalog index was unreadable and is rebuilt from scratch",
+            )
         except (sqlite3.Error, OSError) as error:
             raise CatalogStoreError(
                 CMP_CATALOG_INDEX_UNAVAILABLE, f"catalog index unavailable ({type(error).__name__})"
@@ -179,11 +188,9 @@ class CatalogStore:
     def _open_and_migrate(self) -> sqlite3.Connection:
         connection = sqlite3.connect(str(self._db_path), timeout=5.0, check_same_thread=False)
         try:
-            connection.execute("PRAGMA busy_timeout=5000")
-            connection.execute("PRAGMA foreign_keys=ON")
+            sqlite_store.apply_connection_pragmas(connection)
             self._migrate(connection)
-            connection.execute("PRAGMA journal_mode=WAL")
-            connection.execute("PRAGMA synchronous=NORMAL")
+            sqlite_store.apply_wal_pragmas(connection)
         except BaseException:
             connection.close()
             raise
@@ -195,31 +202,16 @@ class CatalogStore:
         uri = f"{self._db_path.resolve().as_uri()}?mode=ro"
         connection = sqlite3.connect(uri, uri=True, timeout=5.0, check_same_thread=False)
         try:
-            connection.execute("PRAGMA busy_timeout=5000")
-            if self._read_version(connection) != SEMANTIC_CATALOG_SCHEMA_VERSION:
+            sqlite_store.apply_connection_pragmas(connection, foreign_keys=False)
+            if sqlite_store.read_meta_schema_version(connection) != SEMANTIC_CATALOG_SCHEMA_VERSION:
                 raise sqlite3.DatabaseError("catalog index schema mismatch")
         except BaseException:
             connection.close()
             raise
         return connection
 
-    @staticmethod
-    def _read_version(connection: sqlite3.Connection) -> int:
-        row = connection.execute(
-            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta'"
-        ).fetchone()
-        if row is None:
-            return 0
-        value = connection.execute(
-            "SELECT value FROM meta WHERE key = 'schema_version'"
-        ).fetchone()
-        try:
-            return int(value[0]) if value else 0
-        except (TypeError, ValueError):
-            return 0
-
     def _migrate(self, connection: sqlite3.Connection) -> None:
-        version = self._read_version(connection)
+        version = sqlite_store.read_meta_schema_version(connection)
         if version > SEMANTIC_CATALOG_SCHEMA_VERSION:
             raise CatalogStoreError(
                 CMP_CATALOG_INDEX_UNAVAILABLE, "catalog index schema is newer than this app"
@@ -268,17 +260,6 @@ class CatalogStore:
             connection.rollback()
             raise
 
-    def _set_aside_corrupt_file(self, error: sqlite3.DatabaseError) -> None:
-        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-        for suffix in ("", "-wal", "-shm"):
-            source = Path(f"{self._db_path}{suffix}")
-            if source.exists():
-                source.replace(Path(f"{self._db_path}.corrupt-{stamp}{suffix}"))
-        logger.warning(
-            "semantic catalog index was unreadable and is rebuilt from scratch",
-            extra={"error_type": type(error).__name__, "set_aside_suffix": f".corrupt-{stamp}"},
-        )
-
     def close(self) -> None:
         """Close the connection (idempotent) so the files can be moved or deleted."""
         with self._lock:
@@ -286,6 +267,7 @@ class CatalogStore:
                 return
             self._closed = True
             self._connection.close()
+            VECTOR_MATRIX_CACHE.drop_store(self._cache_token)
 
     @property
     def closed(self) -> bool:
@@ -293,29 +275,32 @@ class CatalogStore:
 
     def size_bytes(self) -> int:
         """Best-effort on-disk size of the index, including WAL/SHM files."""
-        total = 0
-        for suffix in ("", "-wal", "-shm"):
-            try:
-                total += Path(f"{self._db_path}{suffix}").stat().st_size
-            except OSError:
-                continue
-        return total
+        return sqlite_store.file_size_bytes(self._db_path)
 
     @property
     def schema_version(self) -> int:
         with self._lock:
-            return self._read_version(self._connection)
+            return sqlite_store.read_meta_schema_version(self._connection)
+
+    @property
+    def write_revision(self) -> int:
+        """Monotonic count of this connection's write transactions."""
+        return self._writer.write_revision
+
+    @property
+    def cache_token(self) -> object:
+        """This store's identity in the vector matrix cache."""
+        return self._cache_token
+
+    def revision_key(self) -> tuple[int, int]:
+        """Changes on any committed write, this process's or another's (the reader's view)."""
+        return self._writer.revision_key(self._connection)
 
     @contextmanager
     def _write(self) -> Iterator[sqlite3.Connection]:
-        with self._lock:
-            self._connection.execute("BEGIN IMMEDIATE")
-            try:
-                yield self._connection
-                self._connection.commit()
-            except BaseException:
-                self._connection.rollback()
-                raise
+        with self._writer.write(self._connection) as connection:
+            yield connection
+        VECTOR_MATRIX_CACHE.drop_store(self._cache_token)
 
     def _scalar(self, sql: str, params: Sequence[object] = ()) -> int:
         with self._lock:
@@ -580,18 +565,18 @@ class CatalogStore:
         cap: int,
         expired: Callable[[], bool],
     ) -> tuple[list[VectorRow], bool]:
-        """Newest-first vectors for ``model_key`` within ``root_keys``.
+        """Newest-first vectors for ``model_key`` within ``root_keys`` (no chunk text).
 
         Returns ``(rows, partial)``; partial when the scan cap or the deadline
-        stopped the read before every candidate row was fetched.
+        stopped the read before every candidate row was fetched. Chunks and
+        documents are joined only to filter by root; ``chunk_rows`` hydrates
+        the ranked winners.
         """
         if not root_keys:
             return [], False
-        sql = f"""SELECT v.chunk_id, v.blob, v.norm, c.text, c.locator,
-                         d.rel_path, r.path, d.sha256, d.extraction_json
+        sql = f"""SELECT v.chunk_id, v.blob, v.norm, c.doc_id
                   FROM vectors v JOIN chunks c ON c.chunk_id = v.chunk_id
                   JOIN documents d ON d.doc_id = c.doc_id
-                  JOIN roots r ON r.root_key = d.root_key
                   WHERE v.model_key = ? AND v.dim = ?
                     AND d.root_key IN ({_placeholders(len(root_keys))})
                   ORDER BY v.chunk_id DESC LIMIT ?"""
@@ -610,6 +595,34 @@ class CatalogStore:
                         return rows[:cap], True
             finally:
                 cursor.close()
+
+    def document_paths(self, root_keys: Sequence[str]) -> dict[int, tuple[str, str]]:
+        """``doc_id -> (root path, rel path)`` within ``root_keys`` (document cap bound)."""
+        if not root_keys:
+            return {}
+        with self._lock:
+            rows = self._connection.execute(
+                "SELECT d.doc_id, r.path, d.rel_path FROM documents d"
+                " JOIN roots r ON r.root_key = d.root_key"
+                f" WHERE d.root_key IN ({_placeholders(len(root_keys))}) LIMIT ?",
+                (*root_keys, MAX_CATALOG_DOCUMENTS),
+            ).fetchall()
+        return {int(doc_id): (str(root), str(rel)) for doc_id, root, rel in rows}
+
+    def chunk_rows(self, chunk_ids: Sequence[int]) -> dict[int, ChunkRow]:
+        """Text, locator, paths and receipt of ``chunk_ids``; a chunk replaced since is absent."""
+        ids = list(dict.fromkeys(int(chunk_id) for chunk_id in chunk_ids))
+        if not ids:
+            return {}
+        with self._lock:
+            rows = self._connection.execute(
+                "SELECT c.chunk_id, c.text, c.locator, d.rel_path, r.path, d.sha256,"
+                " d.extraction_json FROM chunks c JOIN documents d ON d.doc_id = c.doc_id"
+                " JOIN roots r ON r.root_key = d.root_key"
+                f" WHERE c.chunk_id IN ({_placeholders(len(ids))})",
+                ids,
+            ).fetchall()
+        return {int(row[0]): ChunkRow(*row) for row in rows}
 
     # -- status --------------------------------------------------------------
 

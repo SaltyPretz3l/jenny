@@ -33,7 +33,7 @@ class StructuredSystemPrompt:
     session_start_date: str = ""
     current_date: str = ""
 
-    def to_text(self, *, insert_boundary: bool = True) -> str:
+    def to_text(self, *, insert_boundary: bool = False) -> str:
         """Join sections, optionally inserting the cache boundary marker."""
         if not self.sections:
             return ""

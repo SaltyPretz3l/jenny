@@ -45,8 +45,8 @@ function citationMarkerRow(text) {
   };
 }
 
-test('flag ON: a settled assistant bubble has [web:N]/【web:N】 markers stripped', () => {
-  const renderer = createRenderer({ getFeatureFlags: () => ({ source_citations: true }) });
+test('a settled assistant bubble has [web:N]/【web:N】 markers stripped', () => {
+  const renderer = createRenderer();
   const html = renderer.buildTurnRowListMarkup(
     [citationMarkerRow('The tower was completed in 1889【web:1】【web:7】.')],
     [{ id: 'assistant_web', role: 'assistant', content: 'The tower was completed in 1889【web:1】【web:7】.' }]
@@ -56,17 +56,8 @@ test('flag ON: a settled assistant bubble has [web:N]/【web:N】 markers stripp
   assert.match(html, /<p>The tower was completed in 1889\.<\/p>/);
 });
 
-test('flag OFF (default): the raw marker renders untouched — byte-identical to today', () => {
+test('a streaming assistant bubble holds back a marker still arriving instead of flashing it', () => {
   const renderer = createRenderer();
-  const html = renderer.buildTurnRowListMarkup(
-    [citationMarkerRow('The tower was completed in 1889【web:1】.')],
-    [{ id: 'assistant_web', role: 'assistant', content: 'The tower was completed in 1889【web:1】.' }]
-  );
-  assert.match(html, /<p>The tower was completed in 1889【web:1】\.<\/p>/);
-});
-
-test('flag ON: a streaming assistant bubble holds back a marker still arriving instead of flashing it', () => {
-  const renderer = createRenderer({ getFeatureFlags: () => ({ source_citations: true }) });
   const row = citationMarkerRow('partial answer 【web:1');
   const html = renderer.buildTurnRowListMarkup(
     [row],
@@ -151,13 +142,6 @@ test('numbered refs: a streaming row has neither numbers nor list', () => {
   assert.doesNotMatch(html, /source-ref|source-list|\[web:/);
 });
 
-test('numbered refs: flag off renders the raw markers and no list', () => {
-  const rows = [sourceNoticeRow('n1', WEB_REFS), textRow('a1', 'Claim [web:1].')];
-  const html = renderTurn(rows, null, { source_citations: false });
-  assert.match(html, /Claim \[web:1\]\./);
-  assert.doesNotMatch(html, /source-ref|source-list/);
-});
-
 test('numbered refs: a source_citations notice row renders nothing when a final answer exists', () => {
   const rows = [sourceNoticeRow('n1', WEB_REFS), textRow('a1', 'Claim [web:1].')];
   const renderer = createRenderer({ getFeatureFlags: () => ({ source_citations: true }) });
@@ -176,7 +160,6 @@ test('numbered refs: a turn with notices and no assistant text renders the unnum
   assert.match(last, /source-list--plain/);
   assert.equal((last.match(/class="source-list-item"/g) || []).length, 2, 'deduped across the two calls');
   assert.equal(renderTurn(rows).split('<section class="source-list"').length - 1, 1, 'whole turn renders the list exactly once');
-  assert.doesNotMatch(renderTurn(rows, null, { source_citations: false }), /chat-row|source-list/);
 });
 
 test('numbered refs: no sources list while the turn is still active, so it never shows under an earlier segment and moves', () => {

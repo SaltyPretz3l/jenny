@@ -1,0 +1,30 @@
+/* styles/calendar-tokens.css - the calendar's palette tokens and event category hues. Home's calendar and the Chat
+ * calendar block (renderer/chat/renderer-calendar-chat-block.js: .cal-chat, cal-event--<category>) both read
+ * them, so they load at boot; moved verbatim from styles/views-home-calendar.css (row 236 W1.6), at that sheet's
+ * place in the cascade (renderer/shared/stylesheet-manifest.js). */
+
+.home-view,
+.cal-chat {
+  --cal-hairline: color-mix(in srgb, var(--border-subtle) 85%, transparent);
+  --cal-tint-weekend: color-mix(in srgb, var(--bg-base) 22%, transparent);
+  --cal-tint-offhours: color-mix(in srgb, var(--bg-base) 45%, transparent);
+  --cal-cat-default-hue: var(--state-muted);
+  --cal-cat-work-hue: var(--accent);
+  --cal-cat-personal-hue: var(--state-info);
+  --cal-cat-focus-hue: var(--state-pending);
+  --cal-cat-meeting-hue: var(--accent-amber);
+  --cal-cat-errand-hue: var(--state-success);
+}
+
+.cal-event--default { --cal-event-hue: var(--cal-cat-default-hue); }
+.cal-event--work { --cal-event-hue: var(--cal-cat-work-hue); }
+.cal-event--personal { --cal-event-hue: var(--cal-cat-personal-hue); }
+.cal-event--focus { --cal-event-hue: var(--cal-cat-focus-hue); }
+.cal-event--meeting { --cal-event-hue: var(--cal-cat-meeting-hue); }
+.cal-event--errand { --cal-event-hue: var(--cal-cat-errand-hue); }
+
+[class*="cal-event--"] {
+  --cal-event-bg: color-mix(in srgb, var(--cal-event-hue, var(--state-muted)) 22%, var(--bg-surface-2));
+  --cal-event-fg: color-mix(in srgb, var(--cal-event-hue, var(--state-muted)) 30%, var(--text-primary));
+  --cal-event-border: color-mix(in srgb, var(--cal-event-hue, var(--state-muted)) 55%, transparent);
+}

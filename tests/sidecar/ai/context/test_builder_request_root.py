@@ -127,7 +127,7 @@ def test_request_root_kwargs_carry_the_authority_root_except_under_host_policy()
     assert request_workspace_root_kwargs(hosted, unbound) == {}
 
 
-def test_source_access_guidance_names_the_bound_folder(tmp_path: Path) -> None:
+def test_source_access_guidance_omitted_when_read_tools_available(tmp_path: Path) -> None:
     startup = _workspace(tmp_path, "startup")
     bound = _workspace(tmp_path, "ascend-like")
     statuses = [
@@ -146,7 +146,6 @@ def test_source_access_guidance_names_the_bound_folder(tmp_path: Path) -> None:
         tool_statuses=statuses,
     )
 
-    assert "## Workspace Source Access" in prompt
-    assert "The workspace bound to this request is the `ascend-like` folder." in prompt
-    assert "Jenny source repository" not in prompt
+    # Row 234 P6: ## Workspace Source Access is suppressed when read tools are already available.
+    assert "## Workspace Source Access" not in prompt
     assert "`startup`" not in prompt

@@ -26,6 +26,30 @@ _SEVERE_WARNING_REASONS = frozenset(
 )
 _MILD_WARNING_REASONS = frozenset({"disk_free_ratio_low"})
 _MILD_REASON_MEMO_ATTR = "_resource_pressure_mild_reasons_logged"
+_BACKOFF_WARNING_MEMO_ATTR = "_resource_pressure_backoff_warning_sets_logged"
+LIGHTWEIGHT_IN_PROCESS_TOOLS = frozenset(
+    {
+        "read_file",
+        "grep_search",
+        "glob_files",
+        "list_dir",
+        "todo_read",
+        "tool_search",
+        "todo_write",
+        "check_background_job",
+        "edit_file",
+        "write_file",
+        "recall_tool_output",
+        "memory",
+        "operation_status",
+        "jenny_help",
+        "jenny_status",
+        "git_status",
+        "git_log",
+        "git_diff",
+        "git_show",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -92,7 +116,16 @@ def build_tool_pressure_backoff_decision(
     *,
     config: Any | None,
     root: str | Path | None = None,
+    tool_name: str | None = None,
 ) -> PressureBackoffDecision:
+    if str(tool_name or "").strip() in LIGHTWEIGHT_IN_PROCESS_TOOLS:
+        return PressureBackoffDecision(
+            should_backoff=False,
+            delay_seconds=0.0,
+            severity="none",
+            warnings=(),
+            snapshot={"status": "skipped_lightweight_tool"},
+        )
     pressure = build_resource_pressure_decision(config=config, root=root)
     if not pressure.pressured:
         return PressureBackoffDecision(
@@ -150,7 +183,7 @@ def apply_tool_pressure_backoff(  # noqa: PLR0913
         )
     log_event(
         logger,
-        logging.WARNING,
+        _backoff_log_level(runtime, decision),
         component="ai.router",
         event="ai.router.tool_pressure_backoff",
         message=f"Delaying tool execution under resource pressure: {tool_name}",
@@ -168,6 +201,18 @@ def apply_tool_pressure_backoff(  # noqa: PLR0913
     sleep(max(float(decision.delay_seconds), 0.0))
     if runtime is not None:
         runtime.raise_if_cancelled()
+
+
+def _backoff_log_level(runtime: Any | None, decision: PressureBackoffDecision) -> int:
+    """WARN the first backoff of a turn per warning set, DEBUG repeats (the delay still applies)."""
+    if runtime is None:
+        return logging.WARNING
+    key = tuple(sorted(decision.warnings))
+    logged = set(getattr(runtime, _BACKOFF_WARNING_MEMO_ATTR, ()))
+    if key in logged:
+        return logging.DEBUG
+    setattr(runtime, _BACKOFF_WARNING_MEMO_ATTR, logged | {key})
+    return logging.WARNING
 
 
 def _log_mild_pressure_once(

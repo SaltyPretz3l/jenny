@@ -38,7 +38,7 @@ function gate() {
 }
 
 async function flush() {
-  for (let index = 0; index < 8; index += 1) await new Promise((resolve) => setTimeout(resolve, 0));
+  for (let index = 0; index < 8; index += 1) await new Promise((resolve) => setImmediate(resolve));
 }
 
 // ---- The module's own pieces ----

@@ -19,11 +19,7 @@ const { createIdeWatchController } = require('../renderer/features/renderer-ide-
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-function deferred() {
-  let resolve;
-  const promise = new Promise((resolvePromise) => { resolve = resolvePromise; });
-  return { promise, resolve };
-}
+const { deferred } = require('./helpers/deferred');
 
 function makeWatch({ dirty = false } = {}) {
   const ide = ideState.createIdeUiState();

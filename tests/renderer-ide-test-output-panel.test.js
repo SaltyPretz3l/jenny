@@ -29,7 +29,7 @@ function setup(initial = {}) {
     onRunAgain: (id) => calls.again.push(id),
     onAskJenny: (payload) => calls.ask.push(payload),
     actionButton,
-    escapeHtml: require('../renderer/shared/string-utils').escapeHtml,
+    escapeHtml: require('../shared/string-utils').escapeHtml,
     getRootPath: () => state.rootPath || '',
     windowRef: dom.window,
   });

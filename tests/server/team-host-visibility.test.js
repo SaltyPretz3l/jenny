@@ -118,7 +118,7 @@ test('a read-only member in P reads its conversation and is refused a write', as
     control_generation: 1, expected_revision: h.context.router.snapshot(h.inProject).session.revision });
   assert.equal(reason(write), 'role_forbidden');
   assert.equal(reason(await h.send('rae', 'control.acquire', { takeover: false }, { session_id: h.inProject })),
-    'role_forbidden');
+    'unsupported_operation');
 });
 
 test('a member revoked after the conversation exists is refused', async (t) => {

@@ -7,10 +7,9 @@ preset or the user's custom endpoint and sends it on ``initialize``; this
 module admits it before any network object exists, and the engine re-checks
 the endpoint host at build time.
 
-The ChatGPT subscription descriptor (v5) keeps its own pinned validator
-(``responses_descriptor.validate_responses_descriptor``). Its auth profile is
-not part of this vocabulary, so a v6 descriptor can never carry the ChatGPT
-sign-in.
+The ChatGPT subscription engine keeps its own pinned endpoint and auth checks
+(``chatgpt_subscription_engine``). Its auth profile is not part of this
+vocabulary, so a v6 descriptor can never carry the ChatGPT sign-in.
 """
 
 from __future__ import annotations

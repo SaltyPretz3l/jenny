@@ -12,7 +12,7 @@ const PROPOSAL_ID = `proposal_${'a'.repeat(64)}`;
 const PREAMBLE = 'The new chat failed on its first turn. Retrying the spawn now.';
 
 async function runTurn({ deltas, responseText }) {
-  const service = createManagedChatServiceStub({ featureFlags: { canonical_bridge: true, canonical_turn_events: true } });
+  const service = createManagedChatServiceStub();
   service.sidecarClient = {
     chatSend: async (_params, options = {}) => {
       const notify = (method, params) => options.onNotification({ method, params });

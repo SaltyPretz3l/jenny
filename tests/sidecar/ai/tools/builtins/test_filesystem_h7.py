@@ -23,7 +23,12 @@ from sidecar.ai.error_codes import (
 from sidecar.ai.tools import workspace as workspace_module
 from sidecar.ai.tools.builtins import file_state as file_state_module
 from sidecar.ai.tools.builtins import filesystem as filesystem_module
-from sidecar.ai.tools.builtins import filesystem_content, handle_containment, pdf_text
+from sidecar.ai.tools.builtins import (
+    filesystem_content,
+    filesystem_read_text,
+    handle_containment,
+    pdf_text,
+)
 from sidecar.ai.tools.builtins.file_state import (
     READ_SNAPSHOT_SCOPE_FULL,
     ReadSnapshot,
@@ -111,7 +116,7 @@ def test_streaming_read_rejects_parent_swap_before_open(
     outside.mkdir()
     marker = "outside-streaming-marker"
     (outside / "file.txt").write_text(marker + "\n", encoding="utf-8")
-    original_open = filesystem_module.open_regular_file
+    original_open = filesystem_read_text.open_regular_file
     opened_paths: list[Path] = []
 
     def swap_before_open(path: Path, *args, **kwargs):
@@ -123,7 +128,7 @@ def test_streaming_read_rejects_parent_swap_before_open(
         make_dir_link(sub, outside)
         return original_open(path, *args, **kwargs)
 
-    monkeypatch.setattr(filesystem_module, "open_regular_file", swap_before_open)
+    monkeypatch.setattr(filesystem_read_text, "open_regular_file", swap_before_open)
     output = ""
     try:
         with pytest.raises(ToolExecutionFailure) as excinfo:
@@ -426,8 +431,8 @@ def test_streaming_read_preserves_utf8_codepoint_split_across_chunks(
 ) -> None:
     target = tmp_path / "split-valid.txt"
     target.write_bytes(b"ab\xc3\xa9\n")
-    monkeypatch.setattr(filesystem_module, "READ_WINDOW_FAST_PATH_MAX_BYTES", 1)
-    monkeypatch.setattr(filesystem_module, "READ_WINDOW_CHUNK_BYTES", 3)
+    monkeypatch.setattr(filesystem_read_text, "READ_WINDOW_FAST_PATH_MAX_BYTES", 1)
+    monkeypatch.setattr(filesystem_read_text, "READ_WINDOW_CHUNK_BYTES", 3)
 
     result = read_file_tool(
         {"path": "split-valid.txt", "offset": 0, "limit": 1},
@@ -445,8 +450,8 @@ def test_streaming_read_refuses_truncated_codepoint_split_across_chunks(
     target = tmp_path / "split-invalid.txt"
     original = b"ab\xc3\n"
     target.write_bytes(original)
-    monkeypatch.setattr(filesystem_module, "READ_WINDOW_FAST_PATH_MAX_BYTES", 1)
-    monkeypatch.setattr(filesystem_module, "READ_WINDOW_CHUNK_BYTES", 3)
+    monkeypatch.setattr(filesystem_read_text, "READ_WINDOW_FAST_PATH_MAX_BYTES", 1)
+    monkeypatch.setattr(filesystem_read_text, "READ_WINDOW_CHUNK_BYTES", 3)
 
     with pytest.raises(ToolExecutionFailure) as excinfo:
         read_file_tool(
@@ -465,8 +470,8 @@ def test_streaming_partial_read_does_not_scan_invalid_bytes_outside_selected_win
     target = tmp_path / "invalid-unselected.txt"
     original = b"selected\nignored \x96\n"
     target.write_bytes(original)
-    monkeypatch.setattr(filesystem_module, "READ_WINDOW_FAST_PATH_MAX_BYTES", 1)
-    monkeypatch.setattr(filesystem_module, "READ_WINDOW_CHUNK_BYTES", 4)
+    monkeypatch.setattr(filesystem_read_text, "READ_WINDOW_FAST_PATH_MAX_BYTES", 1)
+    monkeypatch.setattr(filesystem_read_text, "READ_WINDOW_CHUNK_BYTES", 4)
 
     result = read_file_tool(
         {"path": "invalid-unselected.txt", "offset": 0, "limit": 1},
@@ -494,10 +499,10 @@ def test_streaming_read_valid_codepoint_split_at_unscanned_chunk_boundary_succee
     line_one = b"line-one\n"  # 9 bytes
     line_two = "é rest\n".encode("utf-8")  # starts with the 2-byte "é" (\xc3\xa9)
     target.write_bytes(line_one + line_two)
-    monkeypatch.setattr(filesystem_module, "READ_WINDOW_FAST_PATH_MAX_BYTES", 1)
+    monkeypatch.setattr(filesystem_read_text, "READ_WINDOW_FAST_PATH_MAX_BYTES", 1)
     # 10-byte chunks: the first chunk read is exactly line_one (9 bytes) plus the
     # first byte of the following "é" -- a split, but valid, 2-byte codepoint.
-    monkeypatch.setattr(filesystem_module, "READ_WINDOW_CHUNK_BYTES", 10)
+    monkeypatch.setattr(filesystem_read_text, "READ_WINDOW_CHUNK_BYTES", 10)
 
     result = read_file_tool(
         {"path": "split-unscanned.txt", "offset": 0, "limit": 1},
@@ -560,14 +565,14 @@ def test_pagination_streams_files_above_paginated_output_cap_instead_of_full_buf
     ceiling that would let a merely-under-10MB file get fully buffered unbounded."""
     target = tmp_path / "midsize.txt"
     line = ("x" * 100) + "\n"
-    total_lines = (filesystem_module.MAX_PAGINATED_OUTPUT_BYTES // len(line)) + 50
+    total_lines = (filesystem_read_text.MAX_PAGINATED_OUTPUT_BYTES // len(line)) + 50
     target.write_text(line * total_lines, encoding="utf-8", newline="")
-    assert filesystem_module.MAX_PAGINATED_OUTPUT_BYTES < target.stat().st_size < 10 * 1024 * 1024
+    assert filesystem_read_text.MAX_PAGINATED_OUTPUT_BYTES < target.stat().st_size < 10 * 1024 * 1024
 
     def _unexpected_fast_path(*_args: object, **_kwargs: object):
         raise AssertionError("fast (full-buffer) path must not run above MAX_PAGINATED_OUTPUT_BYTES")
 
-    monkeypatch.setattr(filesystem_module, "_read_file_window_fast", _unexpected_fast_path)
+    monkeypatch.setattr(filesystem_read_text, "_read_file_window_fast", _unexpected_fast_path)
 
     result = read_file_tool(
         {"path": "midsize.txt", "offset": 0, "limit": 2}, _guard(tmp_path)
@@ -862,8 +867,8 @@ def test_streaming_window_stops_after_requested_lines_with_unknown_total(
         encoding="utf-8",
         newline="",
     )
-    monkeypatch.setattr(filesystem_module, "READ_WINDOW_FAST_PATH_MAX_BYTES", 1)
-    monkeypatch.setattr(filesystem_module, "READ_WINDOW_CHUNK_BYTES", 64)
+    monkeypatch.setattr(filesystem_read_text, "READ_WINDOW_FAST_PATH_MAX_BYTES", 1)
+    monkeypatch.setattr(filesystem_read_text, "READ_WINDOW_CHUNK_BYTES", 64)
 
     result = read_file_tool(
         {"path": target.name, "offset": 0, "limit": 1},
@@ -884,7 +889,7 @@ def test_read_file_pagination_truncates_when_selected_output_exceeds_byte_cap(
     # Lines just under the per-line cap, so nothing is clipped and the 200 KB
     # byte cap is what stops the selection.
     wide_line = ("a" * 1999) + "\n"
-    row_count = filesystem_module.MAX_PAGINATED_OUTPUT_BYTES // len(wide_line) + 20
+    row_count = filesystem_read_text.MAX_PAGINATED_OUTPUT_BYTES // len(wide_line) + 20
     target.write_text(wide_line * row_count, encoding="utf-8", newline="")
 
     result = read_file_tool(
@@ -908,7 +913,7 @@ def test_read_file_pagination_truncates_when_selected_output_exceeds_byte_cap(
 
 def test_read_file_pagination_guards_large_single_line_payloads(tmp_path: Path) -> None:
     target = tmp_path / "large-line.txt"
-    line_chars = filesystem_module.MAX_PAGINATED_OUTPUT_BYTES + 64
+    line_chars = filesystem_read_text.MAX_PAGINATED_OUTPUT_BYTES + 64
     target.write_text("a" * line_chars, encoding="utf-8", newline="")
 
     result = read_file_tool({"path": "large-line.txt", "offset": 0, "limit": 1}, _guard(tmp_path))
@@ -1378,7 +1383,7 @@ def test_fast_and_streaming_windows_agree_on_form_feed_lines(
     arguments = {"path": "ff.txt", "offset": 1, "limit": 2}
 
     fast = read_file_tool(arguments, _guard(tmp_path))
-    monkeypatch.setattr(filesystem_module, "READ_WINDOW_FAST_PATH_MAX_BYTES", 1)
+    monkeypatch.setattr(filesystem_read_text, "READ_WINDOW_FAST_PATH_MAX_BYTES", 1)
     streamed = read_file_tool(arguments, _guard(tmp_path))
 
     assert _window(fast) == ("sep\x1cx y\nthe last line\n", 3, 2)
@@ -1386,7 +1391,7 @@ def test_fast_and_streaming_windows_agree_on_form_feed_lines(
 
 
 def test_find_line_break_matches_the_streaming_contract() -> None:
-    find = filesystem_module._find_line_break
+    find = filesystem_read_text._find_line_break
     assert find(b"ab\ncd", 0) == (2, 1)
     assert find(b"ab\r\ncd", 0) == (2, 2)
     assert find(b"ab\rcd", 0) == (2, 1)
@@ -1400,9 +1405,9 @@ def test_streaming_window_stops_at_the_scan_cap_with_unknown_totals(
 ) -> None:
     target = tmp_path / "long.txt"
     target.write_bytes(b"".join(b"line-%04d\n" % index for index in range(1000)))
-    monkeypatch.setattr(filesystem_module, "READ_WINDOW_FAST_PATH_MAX_BYTES", 1)
-    monkeypatch.setattr(filesystem_module, "READ_WINDOW_CHUNK_BYTES", 64)
-    monkeypatch.setattr(filesystem_module, "READ_WINDOW_MAX_SCAN_BYTES", 640)
+    monkeypatch.setattr(filesystem_read_text, "READ_WINDOW_FAST_PATH_MAX_BYTES", 1)
+    monkeypatch.setattr(filesystem_read_text, "READ_WINDOW_CHUNK_BYTES", 64)
+    monkeypatch.setattr(filesystem_read_text, "READ_WINDOW_MAX_SCAN_BYTES", 640)
 
     beyond = read_file_tool({"path": "long.txt", "offset": 900, "limit": 1}, _guard(tmp_path))
     within = read_file_tool({"path": "long.txt", "offset": 5, "limit": 1}, _guard(tmp_path))
@@ -1422,13 +1427,13 @@ def test_read_file_binds_window_reads_to_the_workspace_root(
     target.parent.mkdir(parents=True)
     target.write_bytes(b"first\n" + b"x" * (MAX_READ_BYTES + 1))
     roots: list[object] = []
-    original = filesystem_module.open_regular_file
+    original = filesystem_read_text.open_regular_file
 
     def recording(path: Path, *args: object, **kwargs: object):
         roots.append(kwargs.get("authorized_root"))
         return original(path, *args, **kwargs)  # type: ignore[arg-type]
 
-    monkeypatch.setattr(filesystem_module, "open_regular_file", recording)
+    monkeypatch.setattr(filesystem_read_text, "open_regular_file", recording)
     guard = _guard(tmp_path)
 
     result = read_file_tool({"path": "sub/deep/big.txt", "offset": 0, "limit": 1}, guard)

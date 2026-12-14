@@ -105,14 +105,12 @@ test('a synchronous spawn failure resolves as a retryable infrastructure failure
   );
 });
 
-test('real-store durability replay keeps contention headroom in the heavy wave', () => {
+test('heavy jsdom shell suites keep contention headroom in the heavy wave', () => {
   const overrides = safeRunner.loadTimeoutOverrides(ROOT);
 
-  // The 194-replay real-disk sweep is ~37s alone but exceeded 180s while the
-  // release gate also ran pytest-xdist and the ten-worker Node lane.
   assert.equal(
     safeRunner.resolvePerFileTimeoutMs(
-      'tests/plugins/lifecycle/real-store-e2e.test.js',
+      'tests/renderer-shell.test.js',
       { overrides, cwd: ROOT }
     ),
     300_000

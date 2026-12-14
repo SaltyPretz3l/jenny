@@ -15,8 +15,9 @@ import pytest
 from sidecar.ai.config import RuntimeConfig
 from sidecar.ai.container import _default_mcp_servers
 from sidecar.ai.mcp import builtin_server
+from sidecar.ai.tools.builtins import settings as shell_settings
 from sidecar.ai.tools.builtins import shell as shell_module
-from sidecar.ai.tools.builtins import shell_settings
+from sidecar.ai.tools.builtins import shell_command_evidence
 from sidecar.ai.tools.workspace import WorkspaceGuard
 
 
@@ -46,7 +47,7 @@ def test_default_tools_enable_git_tracking() -> None:
         builtin_server._default_tools(
             {"tools_shell_enabled": True, "feature_flags": {"git_tracking": True}}
         )
-        assert shell_module._git_tracking_enabled() is True
+        assert shell_command_evidence._git_tracking_enabled() is True
     finally:
         _reset_shell_flags()
 
@@ -57,7 +58,7 @@ def test_default_tools_leave_shell_security_and_git_tracking_off_by_default() ->
     try:
         builtin_server._default_tools({"tools_shell_enabled": True})
         assert shell_module._shell_security_enabled() is False
-        assert shell_module._git_tracking_enabled() is False
+        assert shell_command_evidence._git_tracking_enabled() is False
     finally:
         _reset_shell_flags()
 
@@ -199,13 +200,8 @@ def test_main_defaults_shell_security_and_git_tracking_off(
 @pytest.mark.parametrize(
     "flag",
     [
-        "shell_noninteractive_env",
-        "shell_head_tail_output",
-        "edit_match_fallbacks",
         "test_progress",
         "background_live_output",
-        "fetch_main_content",
-        "grep_grouped_output",
     ],
 )
 def test_main_threads_row60_default_on_flags(
@@ -227,11 +223,11 @@ def test_default_tools_keep_row60_flags_on_unless_explicitly_off() -> None:
     _reset_shell_flags()
     try:
         builtin_server._default_tools({"tools_shell_enabled": True})
-        assert shell_settings.default_on_feature_enabled("shell_noninteractive_env") is True
+        assert shell_settings.default_on_feature_enabled("test_progress") is True
         builtin_server._default_tools(
-            {"tools_shell_enabled": True, "feature_flags": {"shell_noninteractive_env": False}}
+            {"tools_shell_enabled": True, "feature_flags": {"test_progress": False}}
         )
-        assert shell_settings.default_on_feature_enabled("shell_noninteractive_env") is False
+        assert shell_settings.default_on_feature_enabled("test_progress") is False
     finally:
         _reset_shell_flags()
 

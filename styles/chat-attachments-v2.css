@@ -197,7 +197,8 @@
 }
 
 .composer-attachment--file,
-.composer-attachment--audio {
+.composer-attachment--audio,
+.composer-attachment--video {
   display: inline-grid;
   grid-template-columns: 30px minmax(0, 1fr) 22px;
   column-gap: 9px;
@@ -427,10 +428,154 @@
   display: grid;
 }
 
+/* Row 143 S4: a name keeps its extension; only the stem shortens. Markup: two spans inside the name span. */
+.composer-attachment-name,
+.message-file-name,
+.inv-artifact-figure--video .inv-artifact-figure-title {
+  display: flex;
+  min-width: 0;
+}
+
+.attachment-name-stem {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.attachment-name-ext {
+  flex: none;
+  white-space: nowrap;
+}
+
+/* A video in the message box: its first still in place of the page icon. */
+.composer-attachment--video {
+  grid-template-columns: 48px minmax(0, 1fr) 22px;
+  max-width: min(260px, 100%);
+  padding-inline: 6px;
+}
+
+.composer-attachment-poster {
+  display: block;
+  width: 48px;
+  height: 36px;
+  overflow: hidden;
+  border-radius: 6px;
+  background: var(--bg-surface-2);
+}
+
+.composer-attachment-poster img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* A file the chat model cannot take is greyed, as an image past the limit is; its remove button stays full strength.
+ * The reason is the composer status line and the tile's tooltip. */
+.composer-attachment--blocked > .composer-attachment-icon,
+.composer-attachment--blocked > .composer-attachment-poster,
+.composer-attachment--blocked .composer-attachment-name,
+.composer-attachment--blocked .composer-attachment-spinner {
+  opacity: 0.45;
+}
+
+.composer-attachment--blocked .composer-attachment-thumb {
+  opacity: 0.4;
+}
+
+/* A sent audio clip: the sent-file tile with a play button in the icon slot and a seek line along its floor. */
+.message-audio {
+  position: relative;
+  grid-template-columns: 30px minmax(0, 1fr);
+  min-width: 220px;
+}
+
+.message-audio-play {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--text-primary) 10%, transparent);
+  color: var(--text-primary);
+  cursor: pointer;
+  transition: background-color var(--transition-fast);
+}
+
+.message-audio-play:hover {
+  background: color-mix(in srgb, var(--text-primary) 16%, transparent);
+}
+
+.message-audio-play svg {
+  width: 14px;
+  height: 14px;
+  fill: currentColor;
+}
+
+.message-audio-play:focus-visible,
+.message-audio-track:focus-visible {
+  outline: 2px solid var(--focus-outline);
+  outline-offset: 2px;
+}
+
+.message-audio .message-file-meta,
+.inv-artifact-figure--video .inv-artifact-figure-meta {
+  font-variant-numeric: tabular-nums;
+}
+
+.message-audio-track {
+  position: absolute;
+  inset-inline: var(--space-5) var(--space-6);
+  inset-block-end: 6px;
+  height: 3px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--text-primary) 10%, transparent);
+  cursor: pointer;
+}
+
+/* The line is 3 px; the click target is 19 px tall (a click on it still targets the track). */
+.message-audio-track::before {
+  content: '';
+  position: absolute;
+  inset-block: -8px;
+  inset-inline: 0;
+}
+
+.message-audio-fill {
+  display: block;
+  width: 0;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--text-secondary);
+}
+
+/* A sent video: the sent-image figure with the name and "0:08 · 8 stills, no sound" under it. */
+.inv-artifact-figure--video .inv-artifact-figure-caption {
+  display: grid;
+  min-width: 0;
+}
+
+.inv-artifact-figure--video .inv-artifact-figure-meta {
+  color: var(--text-muted);
+  font-size: var(--font-size-caption);
+}
+
 @media (max-width: 700px) {
   .composer-attachment--file,
   .composer-attachment--audio {
     max-width: min(180px, 100%);
+  }
+
+  .composer-attachment--video {
+    max-width: min(200px, 100%);
+  }
+
+  .message-audio {
+    min-width: 0;
+    max-width: min(260px, 100%);
   }
 }
 

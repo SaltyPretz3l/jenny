@@ -74,6 +74,21 @@ export default [
     },
   },
   {
+    files: ["shared/**/*.js"],
+    languageOptions: {
+      ecmaVersion: "latest",
+      sourceType: "script",
+      globals: {
+        ...globals.es2022,
+        URL: "readonly",
+        module: "readonly",
+        exports: "readonly",
+        require: "readonly",
+        globalThis: "readonly",
+      },
+    },
+  },
+  {
     // Node's rm (recursive or not) stat()s through a Windows junction after a transient EPERM and
     // empties its target; services/fs-remove-no-follow.js is the only removal path.
     files: ["services/**/*.js", "scripts/uninstall.js"],

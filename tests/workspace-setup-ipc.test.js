@@ -179,3 +179,20 @@ test('an answer is reused for five seconds for the same root; fresh and a failur
   assert.equal((await handlers.describe()).ok, true);
   assert.equal(checks, 6);
 });
+
+test('"Check again" asks the checker to search again and never joins a run that may be answered from its memo', async () => {
+  const seen = [];
+  let release = null;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const handlers = createWorkspaceSetupHandlers({
+    getRoot: () => '/p',
+    check: async ({ refresh }) => { seen.push(refresh); await gate; return answer([tool('node')]); },
+  });
+  const plain = handlers.describe();
+  const again = handlers.describe({ fresh: true });
+  release();
+  await Promise.all([plain, again]);
+  assert.deepEqual(seen, [false, true]);
+  await handlers.describe({ fresh: true });
+  assert.deepEqual(seen, [false, true, true]);
+});

@@ -387,7 +387,7 @@ test('renderArtifactCards disables actions when artifact_id is missing', () => {
     { artifact_kind: 'file', file_name: 'notes.txt', absolute_path: '/tmp/notes.txt' },
   ], 'call_7');
   assert.ok(html.includes('data-inv-artifact-action="open"'));
-  assert.ok(html.includes('disabled title="Artifact unavailable"'));
+  assert.match(html, /<button[^>]*\bdisabled\b[^>]*title="Artifact unavailable"[^>]*data-inv-artifact-action="open"/);
 });
 
 /* ══════════════════════════════════════════════════════

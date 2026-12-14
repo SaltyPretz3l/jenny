@@ -31,6 +31,9 @@ from sidecar.runtime.execution_context import execution_context_from_params
 from sidecar.runtime.outcomes import ProcessOutcome
 from sidecar.runtime.rpc import error_response, result_response, validate_accept_version
 
+# Mirrors PREVIEW_PARAMS_MAX_BYTES in services/backend/context-preview.js and is measured
+# the same way there: the compact JSON, as UTF-8 bytes.
+PREVIEW_PARAMS_MAX_BYTES = 8 * 1024 * 1024
 MAX_ID_CHARS = 128
 MAX_MODEL_ID_CHARS = 256
 _RATIO_FIELDS = {"accept_version", "model", "ratio"}
@@ -41,6 +44,7 @@ _FIELDS = {
     "session_id",
     "execution_context",
     "messages",
+    "canonical_session_messages",
     "tool_preferences",
     "context_blocks",
     "run_mode",
@@ -69,7 +73,13 @@ def process_context_preview(
         if (
             not isinstance(params, dict)
             or set(params) - _FIELDS
-            or len(json.dumps(params).encode()) > 8 * 1024 * 1024
+            or len(
+                # surrogatepass: Node passes a lone surrogate (a cut emoji) through as an escape.
+                json.dumps(params, ensure_ascii=False, separators=(",", ":")).encode(
+                    "utf-8", "surrogatepass"
+                )
+            )
+            > PREVIEW_PARAMS_MAX_BYTES
         ):
             raise ValueError("invalid preview request")
         for key in ("request_id", "session_id"):
@@ -81,6 +91,12 @@ def process_context_preview(
         history = params.get("messages")
         if not isinstance(history, list) or any(not isinstance(row, dict) for row in history):
             raise ValueError("invalid preview history")
+        # The rows chat.send un-defers tool_search loads from (row 242); absent reads as none.
+        canonical = params.get("canonical_session_messages")
+        if canonical is not None and (
+            not isinstance(canonical, list) or any(not isinstance(row, dict) for row in canonical)
+        ):
+            raise ValueError("invalid preview canonical history")
         mode = params.get("run_mode")
         if mode not in {"ask", "auto", "plan", "propose"}:
             raise ValueError("invalid preview mode")
@@ -126,6 +142,7 @@ def process_context_preview(
             kernel,
             request,
             history,
+            canonical_session_messages=canonical,
             context_calibration=(
                 None if calibration is None else dataclasses.asdict(calibration)
             ),

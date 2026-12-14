@@ -38,7 +38,7 @@ function getSetupStatePayload(setupService) {
   return setupService.getState();
 }
 
-function registerSetupIpcHandlers(ipcMainLike, { setupService, ollamaInstallService, ipcAuthorization }) {
+function registerSetupIpcHandlers(ipcMainLike, { setupService, ollamaInstallService, builtinOfferService = null, ipcAuthorization }) {
   registerIpcInvokeHandlers(ipcMainLike, {
     'setup.getState': () => getSetupStatePayload(setupService),
     'setup.updateState': (_, patch) =>
@@ -90,6 +90,10 @@ function registerSetupIpcHandlers(ipcMainLike, { setupService, ollamaInstallServ
       ollamaInstallService
         ? ollamaInstallService.cancelOllamaInstall(payload)
         : setupUnavailableCancel(payload),
+    'setup.getBuiltinOffer': () =>
+      builtinOfferService
+        ? builtinOfferService.getOffer()
+        : { ok: false, code: 'setup_unavailable' },
   }, ipcAuthorization);
 }
 

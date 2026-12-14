@@ -1,14 +1,15 @@
 'use strict';
 
-// The Chats stop (row 229, phone C4): the Needs you tray while something waits, the chats (the main Jenny
-// chat first, then by last activity) and the New chat button. A chat row opens route `chat`; the room itself
-// is a later step.
+// The Chats stop (row 229, phone C4 + v1.1 hub polish): Needs you tray, in-memory Project filter pills,
+// Active now section for running chats, richer rows (Project · preview + right-aligned timestamp),
+// Load earlier chats pagination, and the New chat button.
 const {
   el, clear, button, rowButton, sheet,
 } = require('../remote-dom');
 const { createInboxView, noticeText } = require('./inbox-view');
 
 const GENERAL_PROJECT_ID = 'project_general';
+const PAGE = 30;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 function byActivity(left, right) {
@@ -31,13 +32,49 @@ function whenText(iso, now, jt) {
   }
 }
 
-function describeChat(row, now, jt) {
+function projectNameOf(row, projects) {
+  const pid = row && row.project_id ? String(row.project_id) : '';
+  if (!pid || pid === GENERAL_PROJECT_ID) return '';
+  const list = Array.isArray(projects) ? projects : [];
+  const match = list.find((p) => p && p.project_id === pid);
+  return match && match.name ? String(match.name) : '';
+}
+
+function describeChat(row, now, jt, projects = []) {
   const title = row.is_primary_jenny ? jt('remote.pwa.chats.jenny', 'Jenny') : (row.title || jt('remote.pwa.chats.untitled', 'Untitled chat'));
-  if (row.is_running) return { title, fact: jt('remote.pwa.chats.working', 'Working'), tone: 'running' };
-  if (row.waiting_count > 0) return { title, fact: jt('remote.pwa.chats.waiting', 'Waiting on you'), tone: 'waiting' };
   const when = whenText(row.updated_at, now, jt);
-  const fact = row.is_primary_jenny ? jt('remote.pwa.chats.main', 'Your main chat') : when;
-  return { title, fact, tone: '' };
+  const project = projectNameOf(row, projects);
+  const preview = typeof row.last_message_preview === 'string' ? row.last_message_preview.trim() : '';
+  if (row.is_running) return { title, project, when, fact: jt('remote.pwa.chats.working', 'Working'), tone: 'running' };
+  if (row.waiting_count > 0) return { title, project, when, fact: jt('remote.pwa.chats.waiting', 'Waiting on you'), tone: 'waiting' };
+  const baseFact = preview || (row.is_primary_jenny ? jt('remote.pwa.chats.main', 'Your main chat') : when);
+  return { title, project, when, fact: baseFact, tone: '' };
+}
+
+function chatRowNode(doc, row, info, onOpen) {
+  const top = el(doc, 'span', { className: 'rp-row__top' }, [
+    el(doc, 'span', { className: 'rp-row__title', text: info.title }),
+    info.when ? el(doc, 'span', { className: 'rp-row__when', text: info.when }) : null,
+  ]);
+  const factChildren = [];
+  if (info.project) {
+    factChildren.push(el(doc, 'span', { className: 'rp-row__proj', text: info.project }));
+    if (info.fact && info.fact !== info.when) factChildren.push(` · ${info.fact}`);
+  } else if (info.fact) {
+    factChildren.push(info.fact);
+  }
+  const text = el(doc, 'span', { className: 'rp-row__text' }, [
+    top,
+    factChildren.length ? el(doc, 'span', { className: 'rp-row__fact' }, factChildren) : null,
+  ]);
+  const node = button(doc, {
+    plain: true,
+    className: 'rp-row',
+    dataset: { 'session-id': row.session_id },
+    children: [info.tone ? el(doc, 'span', { className: 'rp-dot', data: { tone: info.tone } }) : null, text],
+  });
+  node.addEventListener('click', onOpen);
+  return el(doc, 'li', {}, [node]);
 }
 
 function createChatsView({
@@ -49,6 +86,8 @@ function createChatsView({
   let listHost = null;
   let sheetNode = null;
   let shown = null;
+  let selectedProject = 'all';
+  let loadingMore = false;
 
   function closeSheet() {
     if (sheetNode && sheetNode.parentNode) sheetNode.parentNode.removeChild(sheetNode);
@@ -68,6 +107,28 @@ function createChatsView({
     }
   }
 
+  async function loadMoreChats() {
+    const cursor = state.get().sessionsNextCursor;
+    if (loadingMore || !cursor) return;
+    loadingMore = true;
+    renderList();
+    try {
+      const data = await transport.command('sessions.list', { limit: PAGE, cursor });
+      if (!container) return;
+      const incoming = Array.isArray(data && data.sessions) ? data.sessions : [];
+      const current = state.get().sessions || [];
+      const seen = new Set(current.map((row) => row.session_id));
+      const merged = current.concat(incoming.filter((row) => row && !seen.has(row.session_id)));
+      const nextCursor = data && typeof data.next_cursor === 'string' && data.next_cursor ? data.next_cursor : null;
+      state.set({ sessions: merged, sessionsNextCursor: nextCursor });
+    } catch {
+      /* keep existing list on transient error */
+    } finally {
+      loadingMore = false;
+      if (container) renderList();
+    }
+  }
+
   function openNewChat() {
     const doc = container.ownerDocument;
     closeSheet();
@@ -84,10 +145,29 @@ function createChatsView({
     container.appendChild(sheetNode);
   }
 
+  function filterOptions(projects) {
+    const named = (Array.isArray(projects) ? projects : []).filter((p) => p && p.project_id && p.project_id !== GENERAL_PROJECT_ID);
+    if (!named.length) return [];
+    return [
+      { id: 'all', label: jt('remote.pwa.chats.filterAll', 'All') },
+      { id: GENERAL_PROJECT_ID, label: jt('remote.pwa.chats.general', 'General') },
+      ...named.map((p) => ({ id: p.project_id, label: p.name || jt('remote.pwa.chats.untitledProject', 'Untitled project') })),
+    ];
+  }
+
+  function matchesFilter(row) {
+    if (selectedProject === 'all') return true;
+    const pid = row.project_id || GENERAL_PROJECT_ID;
+    return pid === selectedProject;
+  }
+
   function renderList() {
     const doc = container.ownerDocument;
-    const { sessions, notice, sessionsLoaded } = state.get();
-    shown = { sessions, notice };
+    const {
+      sessions, notice, sessionsLoaded, sessionsNextCursor, bootstrap,
+    } = state.get();
+    const projects = (bootstrap && bootstrap.projects) || [];
+    shown = { sessions, notice, sessionsNextCursor, bootstrap };
     clear(listHost);
     if (notice === 'gone') {
       listHost.appendChild(el(doc, 'p', { className: 'rp-note rp-notice', data: { role: 'notice' }, attrs: { role: 'status' }, text: noticeText('gone', jt) }));
@@ -97,14 +177,71 @@ function createChatsView({
       return;
     }
     if (sessions.length === 0) return;
-    listHost.appendChild(el(doc, 'p', { className: 'rp-heading', text: jt('remote.pwa.chats.heading', 'Chats') }));
+
+    const filters = filterOptions(projects);
+    if (filters.length && !filters.some((f) => f.id === selectedProject)) selectedProject = 'all';
+    if (filters.length) {
+      const bar = el(doc, 'div', { className: 'rp-filters', data: { role: 'project-filters' } }, filters.map((item) => {
+        const pill = button(doc, {
+          id: 'filter-project',
+          plain: true,
+          className: 'rp-filter',
+          label: item.label,
+          ariaPressed: selectedProject === item.id,
+          dataset: { 'filter-project': item.id },
+        });
+        pill.addEventListener('click', () => {
+          if (selectedProject === item.id) return;
+          selectedProject = item.id;
+          renderList();
+        });
+        return pill;
+      }));
+      listHost.appendChild(bar);
+    }
+
     const at = now();
-    listHost.appendChild(el(doc, 'ul', { className: 'rp-list', data: { role: 'chats' } }, [...sessions].sort(byActivity).map((row) => {
-      const info = describeChat(row, at, jt);
-      const rowNode = rowButton(doc, { ...info, data: { 'session-id': row.session_id } });
-      rowNode.addEventListener('click', () => nav.go('chat', { session_id: row.session_id }));
-      return el(doc, 'li', {}, [rowNode]);
-    })));
+    const visible = [...sessions].filter(matchesFilter).sort(byActivity);
+    if (visible.length === 0) {
+      listHost.appendChild(el(doc, 'p', { className: 'rp-note rp-empty', text: jt('remote.pwa.chats.emptyFilter', 'No chats in this project yet.') }));
+      return;
+    }
+
+    const active = visible.filter((row) => row.is_running);
+    const rest = visible.filter((row) => !row.is_running);
+
+    if (active.length) {
+      listHost.appendChild(el(doc, 'p', { className: 'rp-heading', text: jt('remote.pwa.chats.activeHeading', 'Active now') }));
+      listHost.appendChild(el(doc, 'ul', { className: 'rp-list', data: { role: 'active-chats' } }, active.map((row) => chatRowNode(
+        doc,
+        row,
+        describeChat(row, at, jt, projects),
+        () => nav.go('chat', { session_id: row.session_id }),
+      ))));
+    }
+
+    if (rest.length) {
+      listHost.appendChild(el(doc, 'p', { className: 'rp-heading', text: jt('remote.pwa.chats.heading', 'Chats') }));
+      listHost.appendChild(el(doc, 'ul', { className: 'rp-list', data: { role: 'chats' } }, rest.map((row) => chatRowNode(
+        doc,
+        row,
+        describeChat(row, at, jt, projects),
+        () => nav.go('chat', { session_id: row.session_id }),
+      ))));
+    }
+
+    if (sessionsNextCursor) {
+      const more = button(doc, {
+        id: 'load-more-chats',
+        variant: 'ghost',
+        size: 'sm',
+        className: 'rp-morebtn',
+        label: loadingMore ? jt('remote.pwa.chats.loadingMore', 'Loading…') : jt('remote.pwa.chats.loadMore', 'Load earlier chats'),
+        disabled: loadingMore,
+      });
+      more.addEventListener('click', () => { void loadMoreChats(); });
+      listHost.appendChild(more);
+    }
   }
 
   function mount(host) {
@@ -121,7 +258,12 @@ function createChatsView({
     tray.mount(trayHost, {});
     renderList();
     unsubscribe = state.subscribe((next) => {
-      if (container && (next.sessions !== shown.sessions || next.notice !== shown.notice)) renderList();
+      if (container && (
+        next.sessions !== shown.sessions
+        || next.notice !== shown.notice
+        || next.sessionsNextCursor !== shown.sessionsNextCursor
+        || next.bootstrap !== shown.bootstrap
+      )) renderList();
     });
   }
 

@@ -1,10 +1,14 @@
 'use strict';
 
 const { RETENTION_MS, TERMINAL, isTerminalTombstone } = require('../session-runtime/terminal-retention-contract');
+const { PRUNE_RETENTION_MS, MAX_RETAINED_TOMBSTONES } = require('../session-runtime/terminal-prune');
 const { isoNow } = require('../session-runtime/store-control');
 const { retireWorkCheckpoints } = require('./runtime-checkpoint-retention');
+const ROOT_PRUNE_SOFT_CAP = 3072;
 function createRuntimeTerminalRetention(service, runtime) {
   let afterSequence = 0;
+  let pruneAfterSequence = 0;
+  let rootAfterSequence = 0;
   let running = false;
   const isChatShaped = work => ['immediate_chat', 'root_chat', 'child_chat'].includes(work.input?.kind)
     && work.input.request?.sessionId === work.session_id;
@@ -59,6 +63,54 @@ function createRuntimeTerminalRetention(service, runtime) {
       && runtime.checkpointStore.canDiscardWorkContext(work.work_id)
       && !(service.sessionStore.getSession(work.session_id)?.runtime_continuations?.entries?.length);
   }
+  function canPruneWork(work) {
+    return !sessionBusy(work)
+      && runtime.checkpointStore.canPruneWorkRecord?.(work.work_id) === true
+      && !(service.sessionStore.getSession(work.session_id)?.runtime_continuations?.entries?.length);
+  }
+  function pruneSettledRootTrees(nowMs) {
+    const underRootPressure = runtime.budgetStore.rootIds.size > ROOT_PRUNE_SOFT_CAP
+      || runtime.lineageStore.rootIds.size > ROOT_PRUNE_SOFT_CAP
+      || runtime.store.index.summaries.length > MAX_RETAINED_TOMBSTONES;
+    const tombstoneCutoff = nowMs - PRUNE_RETENTION_MS;
+    const ordered = [...runtime.store.index.summaries].sort((a, b) => a.submission_sequence - b.submission_sequence);
+    const candidates = ordered.filter(row => row.submission_sequence > rootAfterSequence);
+    const batch = candidates.slice(0, 16);
+    let prunedRoots = 0;
+    for (const row of batch) {
+      if (prunedRoots >= 2) break;
+      if (!TERMINAL.has(row.status) || Date.parse(row.updated_at) > nowMs - RETENTION_MS) continue;
+      const work = runtime.store.get(row.work_id);
+      const rootId = work?.input?.original_kind === 'root_chat' ? work.input.root_run?.root_run_id : null;
+      if (!rootId || !isTerminalTombstone(work.input) || work.checkpoint_ref) continue;
+      const compactedMs = Date.parse(work.input.compacted_at);
+      if (!underRootPressure && (!Number.isFinite(compactedMs) || compactedMs > tombstoneCutoff)) continue;
+      if (runtime.budgetStore.rootIds.has(rootId)) {
+        const budget = runtime.budgetStore.get(rootId);
+        if (budget.reservations.some(item => item.settlement === null)) continue;
+      }
+      const hasLineage = runtime.lineageStore.rootIds.has(rootId);
+      const lineage = hasLineage ? runtime.lineageStore.get(rootId) : null;
+      if (lineage && lineage.children.some(child => child.state !== 'committed'
+        || Boolean(service.sessionStore.getSession(child.session_id)))) continue;
+      const treeIds = lineage ? [lineage.root_work_id, ...lineage.children.map(child => child.work_id)] : [work.work_id];
+      const allEligible = treeIds.every(id => {
+        const item = runtime.store.get(id);
+        const itemCompactedMs = Date.parse(item?.input?.compacted_at);
+        return item && TERMINAL.has(item.status) && isTerminalTombstone(item.input) && !item.checkpoint_ref
+          && (underRootPressure || (Number.isFinite(itemCompactedMs) && itemCompactedMs <= tombstoneCutoff))
+          && canPruneWork(item);
+      });
+      if (!allEligible) continue;
+      // Retire in reverse dependency order so a mid-step crash never orphans lineage/budget crosslinks.
+      if (hasLineage) runtime.lineageStore.retireRoot(rootId, () => true);
+      if (runtime.budgetStore.rootIds.has(rootId)) runtime.budgetStore.retire(rootId);
+      runtime.store.pruneWorkIds(treeIds);
+      prunedRoots += 1;
+    }
+    rootAfterSequence = candidates.length > batch.length ? batch.at(-1).submission_sequence : 0;
+    return prunedRoots;
+  }
   function reportDeferred(error) {
     try { service._emitServiceLog?.('WARN', 'session_runtime.retention_deferred',
       { reason: error?.code || 'retention_unavailable' }); } catch (_error) { /* Diagnostics only. */ }
@@ -86,7 +138,18 @@ function createRuntimeTerminalRetention(service, runtime) {
       }
       const result = runtime.store.compactTerminalDetail({ afterSequence, canCompact });
       afterSequence = result.next_sequence;
-      return result;
+      let pruned = 0;
+      try {
+        const standalone = runtime.store.pruneTerminalTombstones({
+          limit: 8,
+          afterSequence: pruneAfterSequence,
+          canPrune: work => !work.input?.root_run && !work.input?.child_run && canPruneWork(work),
+        });
+        pruneAfterSequence = standalone.next_sequence;
+        pruned += standalone.pruned;
+        pruned += pruneSettledRootTrees(Date.parse(at));
+      } catch (error) { reportDeferred(error); }
+      return Object.freeze({ ...result, pruned });
     } catch (error) {
       reportDeferred(error);
       return null;

@@ -8,11 +8,7 @@ const { createIdeReplaceController } = require('../renderer/features/renderer-id
 const { createRegexWorkerEvaluator } = require('../renderer/features/renderer-ide-regex-worker-client');
 const { evaluateRegexTask } = require('../renderer/features/renderer-ide-regex-worker');
 
-function deferred() {
-  let resolve;
-  const promise = new Promise((resolvePromise) => { resolve = resolvePromise; });
-  return { promise, resolve };
-}
+const { deferred } = require('./helpers/deferred');
 
 class FakeWorker extends EventEmitter {
   constructor() {

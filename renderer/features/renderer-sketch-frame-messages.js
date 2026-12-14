@@ -172,6 +172,61 @@
     }
   }
 
+  const SOURCE_BOUNDS = Object.freeze({ chars: 16384, lines: 400 });
+  const MIN_HEIGHT_PX = 60;
+  const MAX_HEIGHT_PX = 10000;
+  const MAX_POSITIONS_CHARS = 65536;
+
+  function overBounds(source) {
+    if (source.length > SOURCE_BOUNDS.chars) return 'too_long';
+    let lines = 1;
+    for (let index = source.indexOf('\n'); index !== -1; index = source.indexOf('\n', index + 1)) {
+      lines += 1;
+      if (lines > SOURCE_BOUNDS.lines) return 'too_many_lines';
+    }
+    return '';
+  }
+
+  function clampHeight(value) {
+    const height = Math.ceil(Number(value));
+    return Number.isFinite(height) ? Math.max(MIN_HEIGHT_PX, Math.min(MAX_HEIGHT_PX, height)) : MIN_HEIGHT_PX;
+  }
+
+  function readPositions(value) {
+    if (!value || typeof value !== 'object') return null;
+    try {
+      const text = JSON.stringify(value);
+      return text.length <= MAX_POSITIONS_CHARS ? JSON.parse(text) : null;
+    } catch (_error) {
+      return null;
+    }
+  }
+
+  function isSourceOnly(block, options) {
+    return Boolean((options && options.sketchActions === 'source')
+      || (block && (block.getAttribute('data-sketch-actions') === 'source'
+        || (typeof block.closest === 'function' && block.closest('[data-sketch-actions="source"]')))));
+  }
+
+  function createSourceToggle(block, makeButton) {
+    const toggle = makeButton(block.ownerDocument, {
+      className: 'markdown-sketch-source-toggle',
+      label: jt('markdown.sketch.viewSource', 'View source'),
+      ariaExpanded: false,
+    });
+    if (!toggle) return null;
+    toggle.addEventListener('click', function () {
+      const open = block.getAttribute('data-sketch-source') !== 'open';
+      if (open) block.setAttribute('data-sketch-source', 'open');
+      else block.removeAttribute('data-sketch-source');
+      toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+      toggle.textContent = open
+        ? jt('markdown.sketch.hideSource', 'Hide source')
+        : jt('markdown.sketch.viewSource', 'View source');
+    });
+    return toggle;
+  }
+
   return {
     EXPORT_KINDS,
     LIMITS,
@@ -182,5 +237,10 @@
     buildFixText,
     failureNote,
     readFrameMessage,
+    overBounds,
+    clampHeight,
+    readPositions,
+    isSourceOnly,
+    createSourceToggle,
   };
 });

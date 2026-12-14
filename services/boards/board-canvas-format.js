@@ -45,7 +45,7 @@ const TEXT_BAD_RE = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029]/g;
 const LINE_BAD_RE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g;
 
 const fail = (reason, extra) => (extra ? { ok: false, reason, ...extra } : { ok: false, reason });
-const isPlainObject = (v) => v !== null && typeof v === 'object' && Object.prototype.toString.call(v) === '[object Object]';
+const { isRecord } = require('../value-utils');
 const own = (obj, key) => (Object.prototype.hasOwnProperty.call(obj, key) ? obj[key] : undefined);
 const str = (v) => (typeof v === 'string' ? v : '');
 
@@ -125,7 +125,7 @@ function readNodes(nodes, { makeId, now, checkFile, take }, changes) {
     return asNote(typeof node.text === 'string' ? node.text : cleanLine(node.type, 40), node.color);
   };
   for (const node of nodes) {
-    const box = isPlainObject(node) && typeof node.id === 'string' && !seen.has(node.id) ? boxOf(node) : null;
+    const box = isRecord(node) && typeof node.id === 'string' && !seen.has(node.id) ? boxOf(node) : null;
     if (!box) { leaveOut(); continue; }
     seen.add(node.id);
     if (node.type === 'group') {
@@ -161,7 +161,7 @@ function readEdges(edges, cardIds, { makeId, take }, changes) {
   const connectors = {};
   let count = 0;
   for (const edge of edges) {
-    let from = count < LIMITS.connectors && isPlainObject(edge) && typeof edge.fromNode === 'string' ? cardIds.get(edge.fromNode) : undefined;
+    let from = count < LIMITS.connectors && isRecord(edge) && typeof edge.fromNode === 'string' ? cardIds.get(edge.fromNode) : undefined;
     let to = from && typeof edge.toNode === 'string' ? cardIds.get(edge.toNode) : undefined;
     if (!from || !to || from === to) { changes.dropped += 1; continue; }
     // The spec's defaults: no arrow at the start, an arrow at the end.
@@ -191,7 +191,7 @@ function fromCanvas(text, { makeId, now, projectId, newBoardId, name, checkFile 
     if (text.length > CANVAS_MAX_BYTES || Buffer.byteLength(text, 'utf8') > CANVAS_MAX_BYTES) return fail('too_large', { limit: 'canvas_bytes' });
     let value;
     try { value = JSON.parse(text); } catch (_error) { return fail('canvas_format'); }
-    if (!isPlainObject(value)) return fail('canvas_format');
+    if (!isRecord(value)) return fail('canvas_format');
     if (!('nodes' in value) && !('edges' in value) && Object.keys(value).length) return fail('canvas_format');
     const { nodes = [], edges = [] } = value;
     if (!Array.isArray(nodes) || !Array.isArray(edges)) return fail('canvas_format');

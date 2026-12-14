@@ -1,8 +1,7 @@
 // Pending session-store migration scheduler.
 //
-// Debounces pending-migration runs across the primary session store and the
-// shadow store via a single unref'd setImmediate, guarded by backend lifecycle
-// flags.
+// Debounces pending-migration runs on the primary session store via a single
+// unref'd setImmediate, guarded by backend lifecycle flags.
 
 function schedulePendingSessionMigrations(service) {
   if (service._disposed || service._stopping || service._pendingSessionMigrationScheduled) {
@@ -10,7 +9,6 @@ function schedulePendingSessionMigrations(service) {
   }
   const stores = [
     ['session_store', service.sessionStore],
-    ['session_shadow_store', service.shadowStore],
   ].filter(([, store]) => typeof store?.hasPendingMigrations === 'function' && store.hasPendingMigrations());
   if (!stores.length) {
     return;
@@ -46,7 +44,6 @@ function clearPendingSessionMigrationSchedule(service) {
 async function runPendingMigrations(service) {
   const stores = [
     ['session_store', service.sessionStore],
-    ['session_shadow_store', service.shadowStore],
   ];
   const results = [];
   try {

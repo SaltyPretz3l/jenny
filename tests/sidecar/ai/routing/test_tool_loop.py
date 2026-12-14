@@ -37,7 +37,7 @@ from sidecar.ai.routing.route_policy_runtime import (
     attempt_in_band_recovery,
     known_tool_names_for_kernel,
 )
-from sidecar.ai.routing.router import ChatRouter, ToolExecutionOutcome
+from sidecar.ai.routing.router import AgentKernel, ToolExecutionOutcome
 from sidecar.ai.routing.tool_call_canonicalization import (
     canonicalize_tool_call_arguments,
     canonicalize_tool_calls,
@@ -158,7 +158,7 @@ def _build_router(  # noqa: PLR0913 - compact test fixture builder.
     max_tools_per_turn: int | None = None,
     extra_snapshot_tools: tuple[str, ...] = (),
     engine_type: str = "ollama",
-) -> ChatRouter:
+) -> AgentKernel:
     config = RuntimeConfig(
         engine_type=engine_type,
         model="qwen",
@@ -170,7 +170,7 @@ def _build_router(  # noqa: PLR0913 - compact test fixture builder.
         config = replace(config, max_tools_per_turn=max_tools_per_turn)
     if config.mode == "chat":
         config = replace(config, mode="assist")
-    router = ChatRouter(
+    router = AgentKernel(
         config=config,
         engine=engine,
         mcp_client=mcp_client or _StubMCPClient(),

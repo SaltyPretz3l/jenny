@@ -25,7 +25,7 @@
     if (globalThis[globalName]) return globalThis[globalName];
     try { return typeof require === 'function' ? require(path) || null : null; } catch (_error) { return null; }
   }
-  const escapeHtml = (load('stringUtils', '../shared/string-utils') || {}).escapeHtml
+  const escapeHtml = (load('stringUtils', '../../shared/string-utils') || {}).escapeHtml
     || ((v) => String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;'));
   // The inventory's button builder: the app's global, or under Node the module at first use.
   let nodeButton;
@@ -51,8 +51,8 @@
   // [chain key, app global, Node path]. The last three only serve the popover's toggles and are optional.
   const CHAIN = [
     ['normalizeChatMessages', 'chatMessageUtils', '../chat/chat-message-utils'],
-    ['projectTurnTree', 'rendererTurnTreeProjector', '../chat/renderer-turn-tree-projector'],
-    ['projectTurnRows', 'rendererTurnRowProjector', '../chat/renderer-turn-row-projector'],
+    ['projectTurnTree', 'rendererTurnTreeProjector', '../../shared/renderer-turn-tree-projector'],
+    ['projectPersistedEventsWithReducer', 'rendererStreamRehydrate', '../chat/renderer-stream-rehydrate'],
     ['createTurnRowRenderUtils', 'rendererTurnRowRenderUtils', '../chat/renderer-turn-row-render-utils'],
     ['createReasoningV2Renderer', 'rendererTranscriptReasoningV2', '../chat/renderer-transcript-reasoning-v2'],
     ['ThinkingPanelController', 'chatThinkingUtils', '../chat/chat-thinking-utils'],
@@ -85,20 +85,12 @@
     return REQUIRED.every((key) => typeof chain[key] === 'function') ? chain : null;
   }
 
-  // Affordances the chain draws from fields the whitelist keeps, each acting on the local desktop through a
-  // document-level handler (review findings, test summaries, notes, memory, artifacts, code review, logs links).
-  const SWEPT = ['[data-inv-error-action]', '[data-inv-artifact-action]', '[data-inv-copy-target]', '.inv-artifact-card',
-    '.inv-artifact-figure', '[data-artifact-id]', '[data-review-findings]', '[data-review-finding-action]', '.tool-test-progress',
-    '[data-test-progress-action]', '.cal-chat', '[data-cal-chat]', '.notes-chat__row', '[data-notes-open]', '[data-notes-undo]',
-    '[data-memory-notes-group]', '[data-memory-undo]', '.session-message-receipt', '[data-session-message-op]',
-    '[data-message-strip-action]', '[data-jenny-code-review]', '[data-subagent-open]', '[data-resume-turn]', '.tool-call-row-action'].join(', ');
+  // The row chain runs in `mode: 'untrusted-compact'`, so desktop-only affordances (findings, notes,
+  // memory, artifacts, code-review, error-action, copy-target) are never emitted. This narrow pass
+  // lets `adopt` (the project's path controller, row 175) adopt valid project paths and demotes any
+  // unadopted path chips or stray `data-inv-*` attributes from custom Markdown renderers.
   const PATH_CLASSES = ['tool-path-chip', 'chat-inline-path'];
-  // Removes the swept elements; a path chip or inline path stays as plain text without its link semantics, unless `adopt`
-  // (the conversation's path controller, row 175 item 1) keeps it as a chip that opens the project's file explorer.
-  function sweepAffordances(rootNode, adopt) {
-    rootNode.querySelectorAll(SWEPT).forEach((node) => node.remove());
-    // The adapter marks only a change over its bound as truncated (row 175, item 3).
-    rootNode.querySelectorAll('.file-diff-truncated').forEach((node) => { node.textContent = jt('team.turn.changeTooLong', 'Change too long to show here.'); });
+  function finalizeTurnMarkup(rootNode, adopt) {
     rootNode.querySelectorAll('*').forEach((el) => {
       if (adopt && adopt(el)) return;
       for (const name of el.getAttributeNames()) {
@@ -128,9 +120,9 @@
   const compactedNotice = () => '<div class="chat-system-notice team-turn-pop__compact" role="note" dir="auto">'
     + escapeHtml(jt('team.turn.compacted', 'Jenny summarised earlier turns to make room. Older details may be forgotten.')) + '</div>';
 
-  const mdWith = (fn) => (text) => {
+  const mdWith = (fn) => (text, opts) => {
     const value = String(text == null ? '' : text);
-    try { return typeof fn === 'function' ? String(fn(value) || '') : '<p>' + escapeHtml(value) + '</p>'; } catch (_error) { return '<p>' + escapeHtml(value) + '</p>'; }
+    try { return typeof fn === 'function' ? String(fn(value, opts) || '') : '<p>' + escapeHtml(value) + '</p>'; } catch (_error) { return '<p>' + escapeHtml(value) + '</p>'; }
   };
   // Streaming text (the bubble and a live reasoning body) goes through `liveMarkdown`, which skips the shared cache.
   function createRenderer(chain, markdown, controller, liveMarkdown) {
@@ -143,7 +135,7 @@
       thinkingController: controller });
     // Every card and chip renderer the chain would otherwise resolve from the app's globals answers nothing here.
     const rows = chain.createTurnRowRenderUtils({ escapeHtml, renderMarkdown: md, renderStreamingMarkdownUnits: units,
-      renderContextCompactedNotice: compactedNotice,
+      renderContextCompactedNotice: compactedNotice, mode: 'untrusted-compact',
       renderThinkingWidget: thinking.renderThinkingWidget, getApprovalCardState: () => null, renderApprovalBlock: NONE,
       renderUserQuestionsBlock: NONE, renderUserQuestionsReceipt: NONE, renderArtifactTeaser: NONE, renderMessageAttachments: NONE,
       buildInteractiveBatchRowMarkup: NONE, getFeatureFlags: () => ({}) });
@@ -158,7 +150,7 @@
 
   // The model's turnId keys every row when it has one: a saved message stamped with another turn_id (the collector's or
   // the stream's) must not re-identify the rows.
-  function chainBody(messages, chain, renderer, sessionKey, running, turnKey) {
+  function chainBody(messages, chain, renderer, sessionKey, running, turnKey, renderExtra) {
     const key = clean(turnKey, 200) || turnKeyOf(messages);
     const local = chain.normalizeChatMessages(messages.map((m) => ({ ...m, turn_id: key })));
     const turns = obj(chain.projectTurnTree({ messages: local })).turns || [];
@@ -166,10 +158,16 @@
     const live = Boolean(streaming) || running === true;
     // While the turn runs, a tool with no result yet is running, not interrupted (the local chat's guardLiveTurnRows).
     const now = (r) => (live && r.kind === 'tool_call' && obj(r.payload).state === 'interrupted' ? { ...r, payload: { ...r.payload, state: 'running' } } : r);
-    const rows = turns.flatMap((t) => chain.projectTurnRows(obj(t).events || [], { deterministicRowId: true }) || []).map(now);
+    const rows = turns.flatMap((t) => chain.projectPersistedEventsWithReducer(obj(t).events || [], {
+      turnId: obj(t).turn_id || key,
+      deterministicRowId: true,
+      sealPendingApprovals: false,
+    })?.rows || []).map(now);
     const options = { turnRows: rows, transcriptView: ROW_VIEW, sessionId: sessionKey, turnId: key,
       messageById: new Map(local.map((m) => [m.id, m])), streamingMessageId: streaming ? streaming.id : '',
-      turnLive: live, turnPhase: live ? '' : 'done' };
+      turnLive: live, turnPhase: live ? '' : 'done', mode: 'untrusted-compact',
+      allowPathChips: Boolean(renderExtra && renderExtra.allowPathChips),
+      skipLazyDetailRegistration: Boolean(renderExtra && renderExtra.skipLazyDetailRegistration) };
     // The assistant article is keyed by the turn, not by its first message (live-<stream> until the first save).
     const turnAttrs = 'data-turn-id="' + escapeHtml(key) + '" data-pop-key="turn:' + escapeHtml(key) + '"';
     const article = (role, message, list) => {
@@ -189,16 +187,16 @@
   function swept(html, doc, adopt) {
     const template = doc.createElement('template');
     template.innerHTML = html;
-    sweepAffordances(template.content, adopt);
+    finalizeTurnMarkup(template.content, adopt);
     return template.innerHTML;
   }
 
-  // The body's markup before the sweep: the chain's, or the plain body (`plain`) when the chain cannot draw it.
-  function rawBodyOf({ messages, doc, chain, renderer, sessionKey, live, turnKey }) {
+  // The body's markup before path adoption: the chain's (`untrusted-compact`), or the plain body (`plain`).
+  function rawBodyOf({ messages, doc, chain, renderer, sessionKey, live, turnKey, allowPathChips, skipLazyDetailRegistration }) {
     const list = (Array.isArray(messages) ? messages : []).filter((m) => m && typeof m === 'object');
     const plain = () => ({ list, html: plainBody(list), plain: true });
     if (!doc || typeof doc.createElement !== 'function' || !chain || !renderer) return plain();
-    try { return { list, html: chainBody(list, chain, renderer, sessionKey, live, turnKey), plain: false }; } catch (_error) { return plain(); }
+    try { return { list, html: chainBody(list, chain, renderer, sessionKey, live, turnKey, { allowPathChips, skipLazyDetailRegistration }), plain: false }; } catch (_error) { return plain(); }
   }
 
   function bodyOf(args) {
@@ -216,7 +214,7 @@
     const found = Array.from(fragment.querySelectorAll('[data-row-id]')).filter((el) => !el.parentElement || !el.parentElement.closest('[data-row-id]'))
       .map((el) => { const id = el.getAttribute('data-row-id'); const raw = el.outerHTML; const hit = rows.get(id); return { el, id, raw, hit: hit && hit.raw === raw ? hit : null, mark: null }; });
     for (const row of found) if (row.hit) { row.mark = doc.createComment(''); row.el.replaceWith(row.mark); }
-    sweepAffordances(fragment, adopt);
+    finalizeTurnMarkup(fragment, adopt);
     rows.clear();
     for (const row of found) {
       if (row.hit) { row.mark.replaceWith(row.hit.node.cloneNode(true)); rows.set(row.id, row.hit); } else if (fragment.contains(row.el)) rows.set(row.id, { raw: row.raw, node: row.el.cloneNode(true) });
@@ -224,13 +222,13 @@
     return fragment;
   }
 
-  /** The chain's markup for one turn of local-shape messages, swept of local affordances; the plain body without the chain. `live`: it runs. */
-  function turnBodyHtml({ messages, markdown, doc, sessionKey, deps, turnId, live } = {}) {
+  /** The chain's markup for one turn of local-shape messages in `untrusted-compact` mode; the plain body without the chain. */
+  function turnBodyHtml({ messages, markdown, doc, sessionKey, deps, turnId, live, skipLazyDetailRegistration } = {}) {
     const d = doc || globalThis.document;
     const chain = chainOf(deps);
     let renderer;
     try { renderer = chain ? createRenderer(chain, markdown, new chain.ThinkingPanelController()) : null; } catch (_error) { renderer = null; }
-    return bodyOf({ messages, doc: d, chain, renderer, sessionKey: clean(sessionKey, 200) || 'team-turn-pop', turnKey: turnId, live });
+    return bodyOf({ messages, doc: d, chain, renderer, sessionKey: clean(sessionKey, 200) || 'team-turn-pop', turnKey: turnId, live, skipLazyDetailRegistration });
   }
 
   // The asker's name above the prompt (D9) and a failed or stopped turn's end line (A7): plain, escaped, keyed.
@@ -358,7 +356,7 @@
       if (drawnFrom && from.every((v, i) => v === drawnFrom[i])) return shown.main;
       const usable = ensureChain();
       if (usable && renderer) applyToggles();
-      const main = rawBodyOf({ messages: m.messages, doc: d, chain: usable, renderer: usable ? renderer : null, sessionKey: key, live: m.live === true, turnKey: turnId });
+      const main = rawBodyOf({ messages: m.messages, doc: d, chain: usable, renderer: usable ? renderer : null, sessionKey: key, live: m.live === true, turnKey: turnId, allowPathChips: Boolean(paths && paths.enabled()) });
       // A list the chain could not draw yet (its scripts not loaded) is tried again on the next render.
       drawnFrom = usable ? from : null;
       return main;
@@ -420,6 +418,8 @@
       const handoff = openLivePhases();
       patcher.patchChildren(scrollEl, bodyFragment(main, lead, tail));
       shown.body = body;
+      const msgRow = load('rendererTeamMessageRow', './renderer-team-message-row');
+      if (msgRow && typeof msgRow.hydrateRichBlocks === 'function') msgRow.hydrateRichBlocks(scrollEl, { isStreaming: m.live === true });
       settle(handoff);
       return true;
     }

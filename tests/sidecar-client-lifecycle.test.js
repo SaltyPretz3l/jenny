@@ -932,38 +932,6 @@ test('_pruneCancelledRequestKeys drops expired tombstones', () => {
 });
 
 // ---------------------------------------------------------------------------
-// _setSidecarFeatureFlags non-boolean skip (lines 958-959) via initialize
-// ---------------------------------------------------------------------------
-
-test('initialize applies only boolean feature flags from the result and lowercases keys', async () => {
-  const client = new SidecarClient();
-  const proc = createMockProcess();
-  client.attachProcess(proc);
-
-  const promise = client.initialize({}, { timeoutMs: null });
-  proc.stdout.push(buildFrame({
-    jsonrpc: '2.0',
-    id: 1,
-    result: {
-      feature_flags: {
-        Multiplexer: true,
-        chat_cancel: false,
-        bogus: 'not-a-boolean', // must be skipped
-        another: 3, // must be skipped
-      },
-    },
-  }));
-  await promise;
-
-  // Boolean flags applied (key lowercased); non-boolean entries skipped, so the
-  // skipped keys never appear.
-  assert.equal(client.sidecarFeatureFlags.multiplexer, true);
-  assert.equal(client.sidecarFeatureFlags.chat_cancel, false);
-  assert.equal('bogus' in client.sidecarFeatureFlags, false);
-  assert.equal('another' in client.sidecarFeatureFlags, false);
-});
-
-// ---------------------------------------------------------------------------
 // _sendBestEffortChatCancel early-return when not connected (lines 977-978)
 // ---------------------------------------------------------------------------
 

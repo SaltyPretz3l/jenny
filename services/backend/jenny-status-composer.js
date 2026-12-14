@@ -1,13 +1,14 @@
 'use strict';
 
 const { collapseRedactedPathTails, redactLogValue } = require('../log-entry-normalizer');
-const { LOG_RETENTION } = require('../../renderer/shared/log-contract-utils');
+const { LOG_RETENTION } = require('../../shared/log-contract-utils');
 const { buildResourceBudgetFacet } = require('./resource-budget-facade');
 const { buildTurnDiagnosticIndex } = require('./turn-diagnostic-index');
 const { buildToolPolicyStatusFacet } = require('../tools/tool-policy-status');
 const { normalizeText: normalizeString } = require('../shared/normalize');
 const { buildLlamaServerFacet, buildManagedServerFacet } = require('./managed-server-facet');
 const { getTrustedExecutionBinding } = require('./session-execution-authority');
+const { resolveBackendRuntimePhase } = require('./backend-observed-status');
 
 const JENNY_STATUS_SCHEMA_VERSION = 4;
 const DEFAULT_RECENT_LOG_LIMIT = 10;
@@ -328,6 +329,7 @@ function buildRuntimeLifecycleFacet(service, backendStatus = {}, runtimeStatus =
     available: true,
     state,
     phase: phase || 'unknown',
+    runtime_phase: resolveBackendRuntimePhase(sidecarStatus),
     detail: textRedactor(sidecarStatus.detail),
     managed_initialized: normalizeBoolean(service?._managedReadyOnce),
     auto_reconnect_pending: reconnectPending,

@@ -6,7 +6,6 @@ from typing import Any
 
 from sidecar.ai.context.compaction_micro import is_tool_placeholder
 from sidecar.ai.error_codes import CMP_LOOP_INVALID_TOOL_CALL, CMP_TOOL_EXECUTION_FAILED
-from sidecar.ai.feature_flags import recall_tool_enabled
 
 # More than the 1,024-row semantic history ceiling; retain the newest records.
 MAX_RECALL_RESULTS = 4_096
@@ -63,17 +62,6 @@ def execute_recall_tool(  # noqa: PLR0913 -- uniform synthetic-handler dispatch
     from sidecar.ai.routing import tool_execution as hub
     from sidecar.ai.routing import tool_execution_tool_handlers as handlers
 
-    if not recall_tool_enabled(getattr(kernel, "_config", None)):
-        reason = hub._tools_assembly.CONFIG_DISABLED_REASON
-        return outcome_type(
-            tool_name=call.tool_id,
-            call_id=call.call_id,
-            tool_input=visible_tool_arguments,
-            success=False,
-            output=hub.blocked_tool_message(call.tool_id, reason),
-            error_code=hub.blocked_tool_error_code(reason),
-            metadata=hub.blocked_tool_metadata(reason),
-        )
     raw_id = tool_arguments.get("call_id")
     call_id = raw_id if isinstance(raw_id, str) else ""
     original = None
@@ -107,6 +95,7 @@ def execute_recall_tool(  # noqa: PLR0913 -- uniform synthetic-handler dispatch
     handlers.audit_settled(
         runtime, call, call.tool_id, succeeded=original is not None, error_code=error_code,
         summary=f"tool_recall {'found' if original is not None else 'missing'}",
+        output=output,
     )
     return outcome_type(
         tool_name=call.tool_id,

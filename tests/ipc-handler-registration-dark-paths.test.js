@@ -488,13 +488,12 @@ describe('sessions.forkSession handler', () => {
     }
   }
 
-  const EXPECTED_FORK_OPTION_KEYS = ['artifactService', 'shadowStore', 'title'];
+  const EXPECTED_FORK_OPTION_KEYS = ['artifactService', 'title'];
 
   test('forkSession options whitelist: array options forwards only the internal seams', async () => {
-    const shadow = { id: 'shadow-marker' };
     const { deps, ipcMain } = buildDeps({
       backendService: new Proxy(
-        { sessionStore: { getSession: () => null }, attachmentAssetStore: null, shadowStore: shadow },
+        { sessionStore: { getSession: () => null }, attachmentAssetStore: null },
         { get(t, p) { return p in t ? t[p] : () => null; } }
       ),
     });
@@ -508,15 +507,13 @@ describe('sessions.forkSession handler', () => {
     // Array options are rejected wholesale: title degrades to ''.
     assert.deepEqual(Object.keys(optionsArg).sort(), EXPECTED_FORK_OPTION_KEYS);
     assert.equal(optionsArg.title, '');
-    assert.equal(optionsArg.shadowStore, shadow, 'shadowStore must be forwarded');
     assert.equal('0' in optionsArg, false, 'array index 0 must NOT leak into options');
   });
 
   test('forkSession options whitelist: only title survives from renderer options', async () => {
-    const shadow = { id: 'shadow-marker-2' };
     const { deps, ipcMain } = buildDeps({
       backendService: new Proxy(
-        { sessionStore: { getSession: () => null }, attachmentAssetStore: null, shadowStore: shadow },
+        { sessionStore: { getSession: () => null }, attachmentAssetStore: null },
         { get(t, p) { return p in t ? t[p] : () => null; } }
       ),
     });
@@ -533,7 +530,6 @@ describe('sessions.forkSession handler', () => {
     // inject branchSessionId (session-id collision) or artifactRewrite.
     assert.deepEqual(Object.keys(optionsArg).sort(), EXPECTED_FORK_OPTION_KEYS);
     assert.equal(optionsArg.title, 'Branch');
-    assert.equal(optionsArg.shadowStore, shadow);
     assert.equal('mode' in optionsArg, false);
     assert.equal('branchSessionId' in optionsArg, false);
     assert.equal('artifactRewrite' in optionsArg, false);
@@ -542,10 +538,9 @@ describe('sessions.forkSession handler', () => {
   });
 
   test('forkSession options whitelist: null options does not throw', async () => {
-    const shadow = { id: 'shadow-marker-3' };
     const { deps, ipcMain } = buildDeps({
       backendService: new Proxy(
-        { sessionStore: { getSession: () => null }, attachmentAssetStore: null, shadowStore: shadow },
+        { sessionStore: { getSession: () => null }, attachmentAssetStore: null },
         { get(t, p) { return p in t ? t[p] : () => null; } }
       ),
     });
@@ -558,7 +553,6 @@ describe('sessions.forkSession handler', () => {
     const optionsArg = captured[0][3];
     assert.deepEqual(Object.keys(optionsArg).sort(), EXPECTED_FORK_OPTION_KEYS);
     assert.equal(optionsArg.title, '');
-    assert.equal(optionsArg.shadowStore, shadow);
   });
 });
 

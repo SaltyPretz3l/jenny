@@ -43,11 +43,7 @@ const TOKEN_ROOT = '${workspaceFolder}';
 const TOKEN_FILE = '${file}';
 const TOKEN_BASENAME = '${fileBasenameNoExtension}';
 
-function isPlainObject(value) {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
-}
+const { isPlainObject } = require('./value-utils');
 
 // Control characters (Unicode category Cc), as the helper counts them.
 function hasControl(value) {

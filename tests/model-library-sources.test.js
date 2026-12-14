@@ -12,15 +12,7 @@ const {
 } = require('../renderer/shell/model-library/model-library-sources');
 const { managedModelKey } = require('../renderer/shell/model-library/model-library-merge');
 
-function deferred() {
-  let resolve;
-  let reject;
-  const promise = new Promise((onResolve, onReject) => {
-    resolve = onResolve;
-    reject = onReject;
-  });
-  return { promise, resolve, reject };
-}
+const { deferred } = require('./helpers/deferred');
 
 function sourceHarness(overrides = {}) {
   const calls = [];

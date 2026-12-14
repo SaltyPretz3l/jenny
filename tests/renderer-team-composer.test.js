@@ -11,8 +11,9 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { readTeamCss } = require('./helpers/team-stylesheets');
 const { OTHER, ME, DOT, MAYA, CHAN, CHAT_MEMBERS, flush, micro, snapshot, memberTeam, hostState, chatMember, message, msgId, overview, openChat, heldAnswers,
-  menu, menuLabels, type, key } = require('./helpers/team-settings-harness');
+  menu, menuLabels, type, key, elapse, DRAFT_PAUSE_MS } = require('./helpers/team-settings-harness');
 
 // In `memberTeam()` this Jenny is Dot (a member); the owner is Olive (ME). `message()` is by Dot.
 const byOlive = (seq, over = {}) => message(seq, { author: { kind: 'member', member_id: ME }, ...over });
@@ -126,10 +127,10 @@ for (const state of ['pending', 'revoked', 'update_required']) {
 test('typed text is not saved as a draft once the team locks', async (t) => {
   const { h } = await openChat();
   t.after(h.restore);
-  type(h, 'half a thought');
-  h.listeners.state({ teams: [memberTeam({ state: 'revoked' })] });
-  await new Promise((resolve) => setTimeout(resolve, 650)); // past the 500 ms draft pause
-  await flush();
+  await elapse(DRAFT_PAUSE_MS, () => { // past the draft pause, on the mock clock
+    type(h, 'half a thought');
+    h.listeners.state({ teams: [memberTeam({ state: 'revoked' })] });
+  });
   assert.equal(h.view.q('.team-composer'), null);
   assert.equal(h.sent('chatDraftSet').length, 0);
 });
@@ -185,11 +186,12 @@ test('drafts save 500 ms after typing, one call in flight with the latest text a
 test('leaving the view saves the draft once, at once', async (t) => {
   const { h } = await openChat();
   t.after(h.restore);
-  type(h, 'unsent');
-  h.tab.hideTeamTab();
-  await flush();
-  assert.deepEqual(h.sent('chatDraftSet').map((call) => call.payload.text), ['unsent']);
-  await new Promise((resolve) => setTimeout(resolve, 600));
+  await elapse(DRAFT_PAUSE_MS + 100, async () => { // the pause passes on the mock clock after the view is left
+    type(h, 'unsent');
+    h.tab.hideTeamTab();
+    await flush();
+    assert.deepEqual(h.sent('chatDraftSet').map((call) => call.payload.text), ['unsent']);
+  });
   assert.equal(h.sent('chatDraftSet').length, 1, 'the paused save does not run again');
 });
 
@@ -247,7 +249,7 @@ test('the typing line: a name for 6 s after its last push, your own never, the l
   await micro();
   assert.equal(line.textContent, '');
   assert.equal(h.view.q('.team-typing'), line, 'the same line, still in place');
-  const css = fs.readFileSync(path.join(__dirname, '..', 'styles', 'team-chat.css'), 'utf8');
+  const css = readTeamCss('team-chat', { flat: true });
   assert.match(css, /\.team-typing\s*\{[^}]*\bheight:/, 'a fixed height, so nothing shifts');
 });
 

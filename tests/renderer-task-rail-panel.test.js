@@ -9,6 +9,7 @@ const {
   boot, openTasks,
 } = require('./helpers/task-rail-panel-fixture');
 const { createTaskRail, preferredSide } = require('../renderer/features/renderer-task-rail');
+const { loadCascade } = require('./helpers/css-cascade');
 
 test('toggle opens tasks mode in the panel the workbench stack hosts', async (t) => {
   const app = await boot({ active: [row('open-1', 'Open one')] });
@@ -551,10 +552,8 @@ test('closing Tasks, from the strip or the header Close, leaves the artifact pre
 });
 
 test('Tasks mode shows the shared 36px header with its Close and no second "Tasks" title', async (t) => {
-  const fs = require('node:fs');
-  const path = require('node:path');
-  const taskRailCss = fs.readFileSync(path.join(__dirname, '..', 'styles', 'task-rail.css'), 'utf8');
-  assert.doesNotMatch(taskRailCss, /\[data-artifact-review-mode="tasks"\] \.artifact-panel-header[,\s{]/, 'the header is not hidden in Tasks mode');
+  const hidesHeader = loadCascade().rulesMatching((rule) => rule.selectors.some((selector) => /\[data-artifact-review-mode="tasks"\] \.artifact-panel-header(?: |$)/.test(selector)));
+  assert.deepEqual(hidesHeader.map((rule) => rule.selector), [], 'the header is not hidden in Tasks mode');
   const app = await boot({ active: [row('open-1', 'Open one')] });
   t.after(() => app.dispose());
   const panel = await openTasks(app);

@@ -23,7 +23,7 @@
   'use strict';
 
   var jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
-  var { resolveDefaultTitle, isPrimarySession = () => false } = globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : {});
+  var { resolveDefaultTitle, isPrimarySession = () => false } = globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : {});
   var jtn = (globalThis.jennyI18n && globalThis.jennyI18n.tn) || function (k, count, params, one, other) { return jt.call(null, k, count === 1 ? one : other, params); };
   var SESSION_DELETE_UNDO_MS_DEFAULT = 6000;
 
@@ -101,6 +101,7 @@
       state.sessions = (Array.isArray(state.sessions) ? state.sessions : []).map((session) =>
         session?.id === sessionId ? { ...session, ...patch } : session
       );
+      state.sessionsRevision = (state.sessionsRevision || 0) + 1;
     }
 
     function isOfflineLockdownEnabled() {
@@ -551,6 +552,11 @@
       });
     }
 
+    // The Chats panel's own actions: its overflow menu, and Chat's Chats tab More menu (renderer-chat-workbench.js).
+    function panelMenuItems() {
+      return [{ label: jt('sidebar.sessionActions.sweepEmptyChats', 'Sweep empty chats'), action: () => sweepEmptyChats() }];
+    }
+
     function openPanelOverflowMenu({ anchorX, anchorY, trigger }) {
       contextMenu.show({
         rootEl: windowRef.document.body,
@@ -559,9 +565,7 @@
         restoreFocusTo: trigger,
         onActionError: (error) => showSessionActionError(error, jt('sidebar.sessionActions.actionFailed', 'Session Action Failed')),
         onHide: () => { if (trigger?.dataset) delete trigger.dataset.menuOpen; },
-        items: [
-          { label: jt('sidebar.sessionActions.sweepEmptyChats', 'Sweep empty chats'), action: () => sweepEmptyChats() },
-        ],
+        items: panelMenuItems(),
       });
       // The trigger rests at opacity 0 and only paints on sidebar hover/focus,
       // so without this flag the dots vanish the moment the pointer leaves the
@@ -574,10 +578,12 @@
     }
 
     registerCleanup(() => contextMenu.hide({ restoreFocus: false }));
+    windowRef.rendererChatsPanelMenuItems = panelMenuItems; registerCleanup(() => { if (windowRef.rendererChatsPanelMenuItems === panelMenuItems) delete windowRef.rendererChatsPanelMenuItems; });
 
     return {
       openSessionRowMenu,
       openPanelOverflowMenu,
+      panelMenuItems,
       beginInlineRename,
       togglePinSession,
       toggleOfflineLockdown,

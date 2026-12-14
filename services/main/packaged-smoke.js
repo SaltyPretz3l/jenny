@@ -2,6 +2,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { isBackendRuntimeReady } = require('../backend/backend-observed-status');
 
 const DEFAULT_PACKAGED_SMOKE_TIMEOUT_MS = 45_000;
 const PACKAGED_SMOKE_REQUEST_FILENAME = 'packaged-smoke-request.json';
@@ -196,7 +197,10 @@ function createPackagedSmokeController({
       return;
     }
     const backendStatus = state.backendStatus || getBackendStatus() || {};
-    if (!BACKEND_UP_PHASES.has(String(backendStatus.phase || '').trim().toLowerCase())) {
+    if (
+      !BACKEND_UP_PHASES.has(String(backendStatus.phase || '').trim().toLowerCase())
+      && !isBackendRuntimeReady(backendStatus)
+    ) {
       return;
     }
     writeResult({

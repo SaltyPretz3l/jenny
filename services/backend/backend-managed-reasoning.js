@@ -4,7 +4,7 @@ const {
   normalizeManagedReasoningEffort,
   normalizeModelCapabilities,
 } = require('./backend-service-utils');
-const { normalizeReasoningEffort, normalizeReasoningEffortForModel } = require('../../reasoning-effort-profiles');
+const { normalizeReasoningEffort, normalizeReasoningEffortForModel } = require('../../shared/reasoning-effort-profiles');
 
 // Row 172 finding 2: a host whose turns go through a turn route (the team pool) asks for the pool's alias, which names
 // no model, so nothing here can tell whether the model the pool leases thinks: the stored effort rides the request and
@@ -32,14 +32,14 @@ function getManagedReasoningSupportForModel(service, preferredModel = '', reques
       ? service.currentStatus.provider_capabilities
       : {};
   const explicitEngine = String(requestedEngine || '').trim().toLowerCase();
-  const engineType = explicitEngine || configuredModel
+  const engineType = explicitEngine || (configuredModel
     ? resolveModelEngineType(service, configuredModel)
     : String(
     service.currentStatus?.engine
     || service.currentEngineType
     || inferEngineTypeFromModel(service.currentModel || service.defaultModel || '')
     || 'mock'
-    ).trim().toLowerCase() || 'mock';
+    ).trim().toLowerCase() || 'mock');
   const activeModelCapabilities = normalizeModelCapabilities(
     configuredModel && String(service.currentStatus?.model || '').trim() !== configuredModel
       ? {}

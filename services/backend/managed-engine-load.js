@@ -35,6 +35,11 @@ function beginModelTransition(service) {
     if (ended) return;
     ended = true;
     service._modelTransitionDepth = Math.max(0, (Number(service._modelTransitionDepth) || 0) - 1);
+    if (service._modelTransitionDepth === 0 && service._deferredConfigRefreshWhileLoading) {
+      Promise.resolve().then(() => (
+        require('./managed-sidecar-lifecycle').flushDeferredConfigRefreshWhileLoading(service)
+      )).catch(() => null);
+    }
   };
 }
 

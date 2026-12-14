@@ -5,11 +5,7 @@ const assert = require('node:assert/strict');
 
 const { WorkspaceFileMapService } = require('../services/workspace-file-map-service');
 
-function deferred() {
-  let resolve;
-  const promise = new Promise((done) => { resolve = done; });
-  return { promise, resolve };
-}
+const { deferred } = require('./helpers/deferred');
 
 test('a queued forced refresh does not escape to a newly committed root', async () => {
   const gate = deferred();

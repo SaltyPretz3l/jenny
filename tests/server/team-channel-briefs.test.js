@@ -433,7 +433,7 @@ test('on the wire: the registry rows, the param schemas and the dispatcher; the 
 });
 
 test('the member audit log, schema 7: the three brief kinds, project channel details, an older file refusing them', (t) => {
-  assert.equal(AUDIT_SCHEMA_VERSION, 7);
+  assert.equal(AUDIT_SCHEMA_VERSION, 8); // schema 8 (row 145): tests/server/team-execution-commands.test.js
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-brief-audit-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'team-audit.json');
@@ -446,7 +446,7 @@ test('the member audit log, schema 7: the three brief kinds, project channel det
   for (const [index, kind] of ['channel_brief_set', 'channel_brief_run', 'channel_brief_paused'].entries()) {
     assert.equal(log.append([{ kind, actor_member_id: 'member_owner', detail: details[index], store_rev: 3 }]).ok, true, kind);
   }
-  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).schema_version, 7);
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).schema_version, AUDIT_SCHEMA_VERSION);
   assert.throws(() => log.append([{ kind: 'channel_brief_set', detail: `channel_id=chan_team,on=1,x=${'k'.repeat(40)}`, store_rev: 3 }]));
   const old = path.join(dir, 'old.json');
   const bytes = JSON.stringify({ schema_version: 6, floor_seq: 1, next_seq: 2, entries: [stored('channel_brief_run')] });

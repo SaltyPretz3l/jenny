@@ -169,3 +169,45 @@ def test_index_state_lists_at_most_the_session_cap(
         assert state["count"] == 3
     finally:
         db.close()
+
+
+# Row 236 W2.4: every public mutating method bumps write_revision (vector matrix cache upkeep).
+_CONVERSATION_READERS = {
+    "cache_token", "close", "closed", "count_missing_vectors", "index_state", "lexical_rows",
+    "message_rows", "messages_missing_vectors", "revision_key", "schema_version",
+    "vector_model_keys", "vector_rows", "write_revision",
+}
+
+
+def test_every_mutating_method_bumps_the_write_revision(tmp_path: Path) -> None:
+    db = ConversationStore(tmp_path / "conversation-index.db")
+    writers = {
+        "replace_session": lambda: db.replace_session(session("s1", ["one", "two"])),
+        "store_vectors": lambda: db.store_vectors(
+            "m", [(row.rowid, [1.0, 0.0]) for row in db.messages_missing_vectors("m", 4)]),
+        "drop_other_models": lambda: db.drop_other_models("other"),
+        "purge": lambda: db.purge(["s1"]),
+        "purge_all": db.purge_all,
+    }
+    try:
+        public = {name for name in dir(ConversationStore) if not name.startswith("_")}
+        assert public - _CONVERSATION_READERS == set(writers), "classify each new public method"
+        for name, write in writers.items():
+            before = db.write_revision
+            write()
+            assert db.write_revision > before, f"{name} returned without a revision bump"
+    finally:
+        db.close()
+
+
+def test_vector_rows_carry_the_session_for_the_exclude_mask(tmp_path: Path) -> None:
+    db = ConversationStore(tmp_path / "conversation-index.db")
+    try:
+        db.replace_session(session("s1", ["one"]))
+        db.replace_session(session("s2", ["two"]))
+        db.store_vectors("m", [(row.rowid, [1.0, 0.0]) for row in db.messages_missing_vectors("m", 4)])
+        everything = db.vector_rows("m", 2, None, (), cap=10)
+        assert [row[3] for row in everything] == ["s2", "s1"]
+        assert [row[3] for row in db.vector_rows("m", 2, None, ["s2"], cap=10)] == ["s1"]
+    finally:
+        db.close()

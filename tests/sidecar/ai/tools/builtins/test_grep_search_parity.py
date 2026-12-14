@@ -164,7 +164,9 @@ def per_file_reference(arguments: dict[str, object], workspace: WorkspaceGuard) 
         worker.close()
     if ignore_filter is not None:
         state.ignored_directories_skipped = ignore_filter.skipped_directories
-    return gs._build_result(pattern=compiled.pattern, state=state)
+    result = gs._build_result(pattern=compiled.pattern, state=state)
+    result.metadata["skipped_sensitive_files"] = 0  # row 214 S3: the tool adds the count, 0 in this corpus
+    return result
 
 
 def _reference_candidate(  # noqa: PLR0913

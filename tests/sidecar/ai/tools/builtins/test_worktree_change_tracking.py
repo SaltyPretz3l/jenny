@@ -8,6 +8,7 @@ import pytest
 
 from sidecar.ai.error_codes import CMP_TOOL_WORKTREE_BASELINE_NOT_FOUND
 from sidecar.ai.tools.builtins import worktree_change_tracking as tracking
+from sidecar.ai.tools.builtins import worktree_delta, worktree_observation
 from sidecar.ai.tools.contracts import ToolExecutionFailure, ToolHandlerResult
 from sidecar.ai.tools.workspace import WorkspaceGuard
 
@@ -182,14 +183,14 @@ def test_delta_head_lookup_runs_outside_the_global_lock(
     repo, guard = _repo(tmp_path)
     baseline_id = _baseline(guard)
     (repo / "external.txt").write_text("outside a tool\n", encoding="utf-8")
-    real_paths_at_ref = tracking._paths_at_ref
+    real_paths_at_ref = worktree_delta._paths_at_ref
     lock_free: list[bool] = []
 
     def observed_paths_at_ref(*args, **kwargs):
         lock_free.append(_lock_free_from_another_thread())
         return real_paths_at_ref(*args, **kwargs)
 
-    monkeypatch.setattr(tracking, "_paths_at_ref", observed_paths_at_ref)
+    monkeypatch.setattr(worktree_delta, "_paths_at_ref", observed_paths_at_ref)
 
     delta = _delta(guard, baseline_id)
 
@@ -203,7 +204,7 @@ def test_delta_looks_up_a_path_added_while_the_lock_was_released(
     repo, guard = _repo(tmp_path)
     baseline_id = _baseline(guard)
     (repo / "external.txt").write_text("outside a tool\n", encoding="utf-8")
-    real_paths_at_ref = tracking._paths_at_ref
+    real_paths_at_ref = worktree_delta._paths_at_ref
     lookups: list[list[str]] = []
 
     def racing_paths_at_ref(repo_root, ref, paths, **kwargs):
@@ -215,7 +216,7 @@ def test_delta_looks_up_a_path_added_while_the_lock_was_released(
                 tracking._BASELINES[baseline_id].session_paths.add("tracked.txt")
         return real_paths_at_ref(repo_root, ref, paths, **kwargs)
 
-    monkeypatch.setattr(tracking, "_paths_at_ref", racing_paths_at_ref)
+    monkeypatch.setattr(worktree_delta, "_paths_at_ref", racing_paths_at_ref)
 
     delta = _delta(guard, baseline_id)
 
@@ -276,7 +277,7 @@ def test_failed_observation_marks_later_change_ambiguous(
         "_capture_repo",
         lambda repo_root: (_ for _ in ()).throw(RuntimeError("git unavailable")),
     )
-    tracking.run_with_worktree_observation(
+    worktree_observation.run_with_worktree_observation(
         side_effecting=True,
         tool_name="write_file",
         arguments={},
@@ -340,7 +341,7 @@ def test_operation_ledger_records_bounded_per_call_delta(tmp_path: Path) -> None
         (repo / "created.txt").write_text("new\n", encoding="utf-8")
         return ToolHandlerResult(output="ok")
 
-    result = tracking.run_with_worktree_observation(
+    result = worktree_observation.run_with_worktree_observation(
         side_effecting=True,
         tool_name="write_file",
         arguments={"cwd": "repo", "_jenny_operation_id": "op_test"},
@@ -391,7 +392,7 @@ def test_operation_ledger_bounds_changed_paths(
 def _run_shell(
     guard: WorkspaceGuard, handler: object, *, tool_name: str = "run_temp_script", **extra: object
 ) -> ToolHandlerResult:
-    return tracking.run_with_worktree_observation(
+    return worktree_observation.run_with_worktree_observation(
         side_effecting=True,
         tool_name=tool_name,
         arguments={"cwd": "repo", **extra},
@@ -579,7 +580,7 @@ def test_a_timed_out_command_maps_to_timed_out(tmp_path: Path) -> None:
         (repo / "tracked.txt").write_text("half written\n", "utf-8")
         return ToolHandlerResult(output="timeout", success=False, metadata={"timed_out": True})
 
-    result = tracking.run_with_worktree_observation(
+    result = worktree_observation.run_with_worktree_observation(
         side_effecting=True, tool_name="run_command", arguments={"cwd": "repo"},
         workspace=guard, handler=timed_out, logger=logging.getLogger(__name__),
     )

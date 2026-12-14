@@ -20,10 +20,13 @@ const NEXT_SEND = (used, extra = {}) => wrapper({ scope: 'next_send', measuremen
   breakdown: { messages: Math.max(0, used - 1700), system_prompt: 1000, tools: 500, instructions: 200, skills: 0, other: 0 }, ...extra });
 
 /* One rail of "pane 1" (its session is not the app's current one) with every seam faked and recorded. */
-async function hub({ summary = {}, mount = {}, environment = {} } = {}) {
+async function hub({ summary = {}, mount = {}, environment = {}, contextOpen = true } = {}) {
+  // Context defaults to collapsed (2026-12-14 spec); these hub tests exercise the open body, so the
+  // fixture persists the explicit open choice (the same thing a click on the head writes).
   const calls = { move: [], run: [], compact: [], settings: [], files: [], composerClicks: 0 };
   const env = { project_id: 'p1', project_name: 'jenny', workspace_id: 'w1', display_path: 'G:\\work\\jenny', branch: 'main', worktree_id: null, execution_environment: 'local', run_mode: 'ask', ...environment };
   const bridge = createBridge({ respond: ({ session_id }) => ({ schema_version: 1, ok: true, summary: summaryFor(session_id, { environment: wrapper(env), ...summary }), workspace_view: bridge.view, coordination_revision: 0 }) });
+  if (contextOpen) bridge.view = { ...bridge.view, disclosures: { context: true } };
   const state = { streaming: false, messageCount: 12, runMode: 'ask' };
   const options = {
     getProjectSwitcher: () => Promise.resolve({ openMoveMenu: (anchor, ids, opts) => { calls.move.push({ anchor, ids, opts }); return Promise.resolve(null); } }),

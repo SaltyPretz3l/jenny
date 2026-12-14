@@ -19,6 +19,7 @@ test('settings section registry preserves ids and defaults', () => {
   assert.equal(DEFAULT_SETTINGS_SECTION, 'models');
   assert.deepEqual(listSectionIds().sort(), [
     'readiness',
+    'changes',
     'models',
     'context',
     'tools',
@@ -88,7 +89,7 @@ test('Runs lives in Diagnostics, not Settings (owner, 2026-10-03)', () => {
 test('settings section registry exposes the five rail groups of row 133 (overview unlabelled)', () => {
   const groups = getSettingsGroups();
   assert.deepEqual(groups.map(group => [group.id, group.label, group.sections.map(section => section.id)]), [
-    ['overview', '', ['readiness']],
+    ['overview', '', ['readiness', 'changes']],
     ['jenny', 'Jenny', ['models', 'permissions', 'tools', 'extensions', 'memories', 'personality']],
     ['app', 'App', ['general', 'appearance', 'chat', 'editor', 'notifications']],
     ['work', 'Work', ['runtime', 'team', 'remote', 'usage']],

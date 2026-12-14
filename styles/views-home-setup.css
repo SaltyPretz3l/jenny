@@ -1,377 +1,18 @@
-/* Home setup CARD styles were removed with the card itself (it could never
-   retire itself on a cloud engine). What remains is the focused setup SCENE
-   chrome, rendered inside the step-modal body by the first-run checklist and by
-   Settings' Resume/Help/Reset entry points. */
+/* Setup styles: the first-run sheet (row 191) and the Help and Reset onboarding scenes, all rendered inside
+   the step modal. The old checklist and its step screens retired with row 191 C9. */
 
-/* ── Phase 7B — focused setup scenes (rendered inside step-modal body) ── */
 .setup-scene-body {
   display: flex;
   flex-direction: column;
   gap: var(--space-6);
 }
-
-/* Capabilities scene — grouped Tools / Memory / Planning toggles. Scoped under
-   .setup-cap-body so the toggle label/description rules (which only ship globally
-   for label, and settings-scoped for description) render correctly here without
-   touching the calendar/diagnostic/settings toggle surfaces. */
-.setup-cap-body {
-  gap: var(--space-5);
-}
-
-.setup-cap-group {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-}
-
-.setup-cap-group-title {
-  margin: 0;
-  font-size: var(--font-size-caption);
-  font-weight: 500;
-  color: var(--text-secondary);
-}
-
-.setup-cap-group-toggles {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-4);
-}
-
-.setup-cap-body .inv-toggle {
-  align-items: flex-start;
-  gap: var(--space-4);
-}
-
-.setup-cap-body .inv-toggle-label-group {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-}
-
-.setup-cap-body .inv-toggle-label {
-  font-size: var(--font-size-body);
-  font-weight: 500;
-  line-height: 1.4;
-  color: var(--text-primary);
-}
-
-.setup-cap-body .inv-toggle-description {
-  font-size: var(--font-size-xs);
-  line-height: 1.45;
-  max-width: 52ch;
-  color: var(--text-muted);
-}
-
-.setup-scene-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-4);
-  align-items: center;
-}
-
-.setup-scene-progress {
-  margin-top: var(--space-2);
-}
-
-.setup-scene-result {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-}
-
-.setup-scene-status-row {
-  display: flex;
-  gap: var(--space-4);
-  align-items: center;
-}
-
 .setup-scene-note {
   margin: 0;
   color: var(--text-secondary);
   font-size: var(--font-size-base);
   line-height: 1.5;
 }
-
-.setup-workspace-inline-error {
-  margin: 0;
-  padding: 10px 12px;
-  border: 1px solid color-mix(in srgb, var(--state-danger) 55%, transparent);
-  border-radius: var(--radius-base);
-  color: var(--state-danger);
-  background: color-mix(in srgb, var(--state-danger) 10%, transparent);
-  font-size: var(--font-size-footnote);
-  line-height: 1.4;
-}
-
-/* Phase 7B inventory primitives — text/url/select fields & action button. */
-.inv-text-field,
-.inv-url-field,
-.inv-select-field {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.inv-text-field-label,
-.inv-url-field-label,
-.inv-select-field-label {
-  font-size: var(--font-size-body);
-  font-weight: 500;
-  color: var(--text-secondary);
-}
-
-.inv-text-field-control,
-.inv-url-field-control,
-.inv-select-field-control {
-  width: 100%;
-  padding: 8px 10px;
-  border-radius: var(--radius-base);
-  border: 1px solid var(--widget-button-secondary-border);
-  background: color-mix(in srgb, var(--surface-input-background) 92%, transparent);
-  color: var(--text-primary);
-  font: inherit;
-  font-size: var(--font-size-body);
-  line-height: 1.4;
-}
-
-/* A native <select> is intrinsically as wide as its WIDEST option, and grid or
- * flex items floor at min-content - so any scoped override that drops the
- * `width: 100%` above (the Home ask panel does exactly that) pushes the select
- * out of its container instead of ellipsizing inside it. Releasing the floor
- * here makes every popover-hosted select shrinkable by default; it is inert
- * wherever the 100% width still applies. */
-.inv-select-field,
-.inv-select-field-control {
-  min-width: 0;
-}
-
-.inv-text-field-control:focus,
-.inv-url-field-control:focus,
-.inv-select-field-control:focus {
-  outline: 2px solid color-mix(in srgb, var(--accent) 65%, transparent);
-  outline-offset: 1px;
-}
-
-.inv-text-field-hint,
-.inv-url-field-hint,
-.inv-select-field-hint {
-  font-size: var(--font-size-caption);
-  color: var(--text-secondary);
-}
-
-.inv-text-field--multiline .inv-text-field-control {
-  min-height: 64px;
-  resize: vertical;
-}
-
-/* Setup action buttons use the shared .btn primitive through the inventory actionButton() helper. */
-
-/* ── Guided first-run flow — welcome + hardware-scan/recommend scenes ── */
-.setup-welcome-lede {
-  margin: 0;
-  font-size: var(--font-size-body);
-  font-weight: 500;
-  color: var(--text-primary);
-  line-height: 1.5;
-}
-
-.setup-welcome-copy {
-  margin: 0;
-  color: var(--text-secondary);
-  font-size: var(--font-size-body);
-  line-height: 1.55;
-}
-
-.setup-hw-report {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  border-radius: var(--radius-base);
-  background: color-mix(in srgb, var(--surface-input-background) 60%, transparent);
-  padding: var(--space-4);
-}
-
-.setup-hw-report li {
-  display: flex;
-  justify-content: space-between;
-  gap: var(--space-4);
-  font-size: var(--font-size-footnote);
-}
-
-.setup-hw-report-key {
-  color: var(--text-secondary);
-  font-size: var(--font-size-caption);
-  font-weight: 500;
-}
-
-.setup-hw-report-val {
-  color: var(--text-primary);
-  text-align: end;
-}
-
-.setup-hw-pick {
-  border-radius: var(--radius-base);
-  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
-  /* The highlighted card needs a near-opaque fill. The modal sits on a
-     blur(14px) glass backdrop, so a translucent fill (the old accent-10%-on-
-     transparent ≈ 0.1 alpha) let bright blurred content bleed through and
-     washed out the white text. --surface-input-background is a defined,
-     per-palette, ~0.92-opaque token (--surface-elevated is never defined). */
-  background: color-mix(in srgb, var(--accent) 16%, var(--surface-input-background));
-  padding: var(--space-5);
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.setup-hw-pick-badge {
-  align-self: flex-start;
-  font-size: var(--font-size-xs);
-  font-weight: 500;
-  color: var(--widget-button-primary-color);
-  background: var(--accent);
-  border-radius: var(--radius-pill);
-  padding: var(--space-1) var(--space-4);
-}
-
-.setup-hw-pick-name {
-  font-size: var(--font-size-body);
-  font-weight: 500;
-  color: var(--text-primary);
-}
-
-.setup-hw-pick-meta {
-  font-size: var(--font-size-caption);
-  color: var(--text-secondary);
-}
-
-.setup-hw-pick-reason {
-  font-size: var(--font-size-footnote);
-  color: var(--text-primary);
-  line-height: 1.5;
-}
-
-.setup-hw-options > summary {
-  cursor: pointer;
-  font-size: var(--font-size-footnote);
-  font-weight: 500;
-  color: var(--text-link);
-  user-select: none;
-}
-
-.setup-hw-option-list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  margin-top: var(--space-3);
-}
-
-.setup-hw-option {
-  display: grid;
-  grid-template-columns: auto 1fr auto auto;
-  align-items: center;
-  gap: var(--space-3);
-  padding: 8px 10px;
-  border-radius: var(--radius-base);
-  border: 1px solid var(--widget-button-secondary-border);
-  font-size: var(--font-size-body);
-  cursor: pointer;
-  transition:
-    border-color var(--transition-fast),
-    background-color var(--transition-fast);
-}
-
-.setup-hw-option input[type="radio"] { accent-color: var(--accent); margin: 0; }
-
-.setup-hw-option:hover {
-  border-color: color-mix(in srgb, var(--accent) 30%, var(--widget-button-secondary-border));
-}
-
-/* The chosen row gets an accent ring so the active selection is obvious. */
-.setup-hw-option:has(input:checked) {
-  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
-  background: color-mix(in srgb, var(--accent) 8%, transparent);
-}
-
-.setup-hw-option-name { color: var(--text-primary); font-weight: 500; }
-.setup-hw-option-meta { color: var(--text-secondary); font-size: var(--font-size-caption); }
-
-.setup-hw-option-badge {
-  font-size: var(--font-size-xs);
-  font-weight: 500;
-  border-radius: var(--radius-pill);
-  padding: var(--space-1) var(--space-4);
-  white-space: nowrap;
-}
-/* --widget-button-primary-color is the app's on-accent foreground token (the
-   text color paired with the accent-derived .btn--primary fill). */
-.setup-hw-option-badge--rec { background: var(--accent); color: var(--widget-button-primary-color); }
-.setup-hw-option-badge--fits { background: color-mix(in srgb, var(--accent) 20%, transparent); color: var(--text-primary); }
-.setup-hw-option-badge--cpu { background: color-mix(in srgb, var(--text-secondary) 30%, transparent); color: var(--text-primary); }
-.setup-hw-option-badge--over { background: color-mix(in srgb, var(--state-danger) 20%, transparent); color: var(--state-danger); }
-
-.setup-hw-ollama {
-  border-radius: var(--radius-base);
-  padding: var(--space-4);
-  font-size: var(--font-size-footnote);
-  line-height: 1.5;
-}
-.setup-hw-ollama p { margin: 0 0 var(--space-2); }
-.setup-hw-ollama--ok { background: color-mix(in srgb, var(--accent) 10%, transparent); color: var(--text-primary); }
-.setup-hw-ollama--missing,
-.setup-hw-ollama--manual { background: color-mix(in srgb, var(--surface-input-background) 60%, transparent); }
-
-.setup-hw-optin {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  font-weight: 500;
-  color: var(--text-primary);
-  cursor: pointer;
-}
-.setup-hw-optin input[type="checkbox"] { accent-color: var(--accent); margin: 0; }
-
-.setup-hw-provenance {
-  margin-top: var(--space-2);
-  font-size: var(--font-size-caption);
-  color: var(--text-secondary);
-  word-break: break-all;
-}
-.setup-hw-provenance code { font-size: var(--font-size-caption); }
-
-.setup-hw-catalog {
-  margin: 0;
-  font-size: var(--font-size-caption);
-  color: var(--text-secondary);
-}
-
-.setup-hw-empty,
-.setup-hw-scanning,
-.setup-hw-error { color: var(--text-secondary); font-size: var(--font-size-footnote); }
-
-.setup-hw-progress-label { margin: 0 0 var(--space-3); font-size: var(--font-size-footnote); color: var(--text-primary); }
-.setup-hw-progress-bar {
-  height: 8px;
-  border-radius: var(--radius-pill);
-  background: color-mix(in srgb, var(--text-secondary) 22%, transparent);
-  overflow: hidden;
-}
-.setup-hw-progress-fill {
-  height: 100%;
-  background: var(--accent);
-  transition: width var(--transition-regular);
-}
-.setup-hw-progress-pct {
-  margin: var(--space-2) 0 0;
-  font-size: var(--font-size-caption);
-  color: var(--text-secondary);
-  text-align: end;
-}
-
-/* Setup checklist hub: hierarchy comes from type and thin rules, not cards. */
+/* The first-run sheet's rows (named for the retired hub): hierarchy comes from type and thin rules, not cards. */
 .setup-hub {
   display: flex;
   flex-direction: column;
@@ -408,9 +49,7 @@
 
 .setup-hub-glyph--success { color: var(--state-success); }
 .setup-hub-glyph--pending { color: var(--accent); }
-.setup-hub-glyph--muted { color: var(--state-muted); }
-.setup-hub-glyph--danger { color: var(--state-danger); }
-.setup-hub-glyph--warning { color: var(--state-warning); }
+.setup-hub-glyph--muted { color: var(--state-muted); }.setup-hub-glyph--warning { color: var(--state-warning); }
 
 .setup-hub-row-copy { min-width: 0; }
 
@@ -423,39 +62,6 @@
   font-size: var(--font-size-body);
   font-weight: 500;
 }
-
-.setup-hub-row-suffix {
-  color: var(--text-muted);
-  font-weight: 400;
-}
-
-.setup-hub-model-routes {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  margin-top: var(--space-3);
-}
-
-.setup-hub-model-option {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-  font-size: var(--font-size-body);
-  cursor: pointer;
-}
-
-.setup-hub-model-option input {
-  margin: 0;
-  flex-shrink: 0;
-  accent-color: var(--accent);
-}
-
-.setup-hub-engine-status {
-  color: var(--text-muted);
-  font-size: var(--font-size-footnote);
-}
-
 .setup-hub-row-actions .btn { white-space: nowrap; }
 
 .setup-hub-row-description {
@@ -468,71 +74,16 @@
   white-space: nowrap;
 }
 
-.setup-hub-row-actions,
-.setup-hub-warning-actions {
+.setup-hub-row-actions {
   display: flex;
   align-items: center;
   gap: var(--space-2);
 }
-
-.setup-hub-warning-actions {
-  justify-content: flex-end;
-  flex-wrap: wrap;
-}
-.setup-hub-warning-actions .btn { white-space: nowrap; }
-
-.setup-hub-skipped-label {
-  color: var(--text-muted);
-  font-size: var(--font-size-xs);
-}
-
-.setup-hub-health {
-  margin: 0;
-  color: var(--text-secondary);
-  font-size: var(--font-size-base);
-}
-
-.setup-hub-finish-warning {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: var(--space-3);
-  padding: var(--space-4);
-  border: 1px solid var(--state-warning-border);
-  border-radius: var(--radius-base);
-  background: var(--state-warning-bg);
-  color: var(--status-fg-warning);
-}
-
-.setup-hub-warning-copy strong { color: var(--text-primary); }
-.setup-hub-warning-copy p { margin: var(--space-1) 0 0; }
-.setup-hub-warning-dismiss { color: var(--text-muted); }
-
 @media (max-width: 720px) {
   .setup-hub-row { grid-template-columns: 24px minmax(0, 1fr); }
   .setup-hub-row-actions { grid-column: 2; justify-content: flex-start; }
 }
-
-/* Setup model-library step: the grid/card visuals come from the globally
-   linked settings-model-library.css; only the scene's own chrome lives here. */
-.setup-model-library-summary { margin-bottom: var(--space-2); }
-
-.setup-model-library-status {
-  margin: 0 0 var(--space-3);
-  color: var(--text-muted);
-  font-size: var(--font-size-sm);
-}
-
-.setup-model-library-status:empty { display: none; }
-
-.setup-model-library-card-message {
-  margin: var(--space-2) 0 0;
-  color: var(--state-danger);
-  font-size: var(--font-size-xs);
-  line-height: 1.4;
-}
-
-/* External daemon facts and commands inside the existing setup step. */
+/* An older Ollama holding the port (Linux): its facts and commands inside the sheet's Ollama row. */
 .setup-hw-daemon-facts { margin: 1rem 0; }
 .setup-hw-daemon-facts > div { display: grid; grid-template-columns: minmax(5rem, 1fr) minmax(0, 3fr); gap: .75rem; margin-block: .4rem; }
 .setup-hw-daemon-facts dd { margin: 0; overflow-wrap: anywhere; }
@@ -548,3 +99,112 @@
 .setup-hw-daemon-body { gap: var(--space-4); }
 .setup-hw-daemon-body > p, .setup-hw-daemon-body > h3, .setup-hw-daemon-body > dl { margin: 0; }
 .setup-hw-daemon-body > hr { width: 100%; border: 0; border-top: 1px solid var(--border-subtle); margin: var(--space-2) 0; }
+
+/* First-run sheet (row 191): one step modal, "How Jenny works" beside "Where replies come from". The three
+   routes reuse the hub's rows above as a radio group; the open row shows its detail. The body scrolls in the
+   sheet (inventory.css) with the header and footer fixed. */
+.inv-step-modal.first-run-sheet { width: min(900px, 100%); max-height: min(760px, calc(100vh - 48px)); }
+/* One column only: a returning owner's changed text, or the sheet reopened after "set up later". */
+.inv-step-modal.first-run-sheet--single { width: min(560px, 100%); }
+.first-run-sheet .inv-step-modal-eyebrow {
+  font-family: var(--font-family-display);
+  font-size: var(--font-size-body);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--accent);
+}
+
+.first-run-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  gap: var(--space-8, 32px);
+}
+.first-run-columns > :first-child {
+  padding-inline-end: var(--space-6);
+  border-inline-end: 1px solid var(--border-subtle);
+}
+@media (max-width: 760px) {
+  .first-run-columns { grid-template-columns: minmax(0, 1fr); gap: var(--space-6); }
+  .first-run-columns > :first-child { padding-inline-end: 0; border-inline-end: 0; }
+}
+
+.first-run-section-title {
+  margin: 0 0 var(--space-3);
+  color: var(--text-primary);
+  font-size: var(--font-size-body);
+  font-weight: 600;
+}
+
+/* "How Jenny works": three points, each with the hub's check glyph. */
+.first-run-points { display: grid; gap: var(--space-4); margin: 0; padding: 0; list-style: none; }
+.first-run-points li {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  gap: var(--space-3);
+  color: var(--text-secondary);
+  font-size: var(--font-size-body);
+  line-height: 1.5;
+}
+.first-run-points li strong { color: var(--text-primary); font-weight: 500; }
+.first-run-changed-note { margin: 0 0 var(--space-4); color: var(--text-muted); font-size: var(--font-size-base); }
+
+/* A row is a choice: the open one shows its detail; one that cannot be chosen is greyed. */
+.first-run-routes .setup-hub-row { cursor: pointer; align-items: start; min-height: 0; }
+.first-run-routes .setup-hub-row:last-child { border-bottom: 0; }
+.first-run-routes .setup-hub-row[aria-disabled="true"] { cursor: default; }
+.first-run-routes .setup-hub-row[aria-disabled="true"] .setup-hub-row-title { color: var(--text-muted); }
+.first-run-routes .setup-hub-row-description { white-space: normal; }
+/* A route with no status keeps no empty cell (on a narrow sheet the cell is its own line). */
+.first-run-routes .setup-hub-row-actions:empty { display: none; }
+.first-run-route-detail {
+  grid-column: 2 / -1;
+  display: grid;
+  gap: var(--space-3);
+  padding: 0 0 var(--space-2);
+  cursor: default;
+  min-width: 0;
+}
+.first-run-route-detail .setup-scene-note { margin: 0; }
+.first-run-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.first-run-fields { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-3); align-items: end; }
+@media (max-width: 760px) { .first-run-fields { grid-template-columns: minmax(0, 1fr); } }
+.first-run-engine-problem { display: grid; gap: var(--space-3); margin-bottom: var(--space-4); }
+
+/* One model per line: a radio, the name, then what it needs. */
+.first-run-model {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+  min-height: 28px;
+  color: var(--text-primary);
+  font-size: var(--font-size-body);
+  cursor: pointer;
+}
+.first-run-model input { accent-color: var(--accent); margin: 0; flex: none; align-self: start; margin-top: 4px; }
+.first-run-model-copy { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-3); min-width: 0; }
+.first-run-model-meta { color: var(--text-muted); font-size: var(--font-size-base); }
+
+/* A problem inside a route: the app's danger colour on plain text, no box. */
+.first-run-problem { margin: 0; color: var(--state-danger); font-size: var(--font-size-base); line-height: 1.45; }
+.first-run-progress-text { margin: 0; color: var(--text-muted); font-size: var(--font-size-base); }
+
+/* Footer (the step modal's own): the reason the main button is off on top, then the cloud line and the buttons. */
+.first-run-sheet .inv-step-modal-actions { align-items: center; gap: var(--space-2) var(--space-4); }
+.first-run-reason {
+  flex: 1 1 100%;
+  margin: 0;
+  min-height: 1.4em;
+  color: var(--text-muted);
+  font-size: var(--font-size-base);
+  text-align: end;
+}
+.first-run-reason--problem { color: var(--state-danger); }
+@media (max-width: 760px) { .first-run-reason { text-align: start; } }
+.first-run-sheet--single .first-run-reason { text-align: start; }
+.first-run-foot-note {
+  margin-inline-end: auto;
+  max-width: 46ch;
+  color: var(--text-muted);
+  font-size: var(--font-size-base);
+  line-height: 1.4;
+}

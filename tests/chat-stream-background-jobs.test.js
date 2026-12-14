@@ -6,6 +6,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const {
+  createLiveWorkspaceRoot,
   noteBackgroundJobFromToolResult,
 } = require('../services/backend/chat-stream-background-jobs');
 
@@ -135,4 +136,51 @@ test('a status read that reports the job settled emits background-job-read', () 
     tool_name: 'check_background_job', tool_input: { job_id: '../../etc' }, output: '{"state":"completed"}',
   });
   assert.equal(service.events.length, 0, 'a non-canonical job id is ignored');
+});
+
+// Row 237: a mid-turn worktree_select rebinds the session authority; a root captured at turn start would
+// register the job (and poll its status.json) under the primary checkout.
+test('a job started after a mid-turn worktree switch registers under the new root', () => {
+  let current = { root_path: 'primary-root' };
+  const binding = {};
+  const service = makeService();
+  service.sessionExecutionAuthority = { requireCurrent: (candidate) => {
+    if (candidate !== binding) throw new Error('stale binding');
+    if (!current) throw new Error('closed');
+    return current;
+  } };
+  const toolContext = { get workspaceRoot() { return readRoot(); } };
+  const readRoot = createLiveWorkspaceRoot(service, binding);
+  noteBackgroundJobFromToolResult(service, CTX, backgroundResult(), toolContext?.workspaceRoot);
+  current = { root_path: 'worktree-root' };
+  noteBackgroundJobFromToolResult(service, CTX, backgroundResult({
+    metadata: { background_job_id: 'fedcba987654' },
+  }), toolContext?.workspaceRoot);
+  assert.deepEqual(service.events.map((event) => event.payload.workspaceRoot), ['primary-root', 'worktree-root']);
+  current = null; // the authority closed: the last readable root stays
+  assert.equal(toolContext.workspaceRoot, 'worktree-root');
+});
+
+test('a root reader verifies once, then reads the binding root without re-verifying each streamed event', () => {
+  let root = 'primary-root';
+  let verifications = 0;
+  const binding = {};
+  const service = { sessionExecutionAuthority: {
+    requireCurrent: () => { verifications += 1; return { root_path: root }; },
+    currentRootPath: (candidate) => (candidate === binding ? root : ''),
+  } };
+  const readRoot = createLiveWorkspaceRoot(service, binding);
+  for (let index = 0; index < 50; index += 1) readRoot();
+  root = 'worktree-root';
+  assert.equal(readRoot(), 'worktree-root');
+  root = '';
+  assert.equal(readRoot(), 'worktree-root', 'a closed binding keeps the last root');
+  assert.equal(verifications, 1);
+});
+
+test('a root reader refuses to start on an authority that is not current', () => {
+  const service = { sessionExecutionAuthority: { requireCurrent: () => { throw new Error('stale'); } } };
+  assert.throws(() => createLiveWorkspaceRoot(service, {}), /stale/u);
+  const rootless = { sessionExecutionAuthority: { requireCurrent: () => ({ root_path: null }) } };
+  assert.equal(createLiveWorkspaceRoot(rootless, {})(), '');
 });

@@ -20,7 +20,7 @@ const {
   STORE_SCHEMA_VERSION, migrateStorePayload, repairSessionForV26,
 } = require('../services/backend/session-store-migrations');
 const {
-  buildFeatureFlags, FEATURE_OVERRIDE_KEYS, INTERNAL_FEATURE_FLAG_KEYS,
+  buildFeatureFlags, FEATURE_OVERRIDE_KEYS,
 } = require('../services/feature-flags');
 const { cleanupTrackedResources, createTrackedTempDir } = require('./helpers/resource-cleanup');
 
@@ -292,7 +292,7 @@ test('primary_chat and tools_session_directory_enabled are internal default-on k
   assert.deepEqual([defaults.primary_chat, defaults.tools_session_directory_enabled], [true, true]);
   assert.deepEqual([off.primary_chat, off.tools_session_directory_enabled], [false, false]);
   for (const key of ['primary_chat', 'tools_session_directory_enabled']) {
-    assert.equal(INTERNAL_FEATURE_FLAG_KEYS.includes(key), true, key);
+    assert.equal(FEATURE_OVERRIDE_KEYS.includes(key), false, key);
     assert.equal(FEATURE_OVERRIDE_KEYS.includes(key), false, key);
   }
 });

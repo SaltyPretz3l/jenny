@@ -12,7 +12,7 @@
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
     module.exports = factory(
-      require('../shared/string-utils'),
+      require('../../shared/string-utils'),
       require('../inventory/action-button'),
       require('../inventory/text-field'),
       require('../inventory/empty-note'),
@@ -34,7 +34,7 @@
 
   const escapeDefault = typeof stringUtils.escapeHtml === 'function'
     ? stringUtils.escapeHtml
-    : (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+    : (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
   const SCOPES = Object.freeze(['working_tree', 'this_chat', 'branch']);
   const CARET_GLYPH = '<svg class="changes-scope-caret" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6.5L8 10l3.5-3.5"/></svg>';
@@ -200,18 +200,16 @@
 
     // Filter files and Expand all: greyed with the reason in their title while there is no list to act on.
     function buildToolsHtml(model) {
-      const thisChat = model.scope === 'this_chat';
-      const live = !thisChat && model.status === 'ready';
-      const why = (text) => (thisChat ? jt('chat.changesDetail.toolNotUsedThisChat', 'Not used in This chat.') : text);
+      const live = model.status === 'ready' && (model.scope !== 'this_chat' || (Number.isFinite(model.fileCount) && model.fileCount > 0));
       const expandLabel = model.allExpanded && live ? jt('chat.changesDetail.collapseAll', 'Collapse all') : jt('chat.changesDetail.expandAll', 'Expand all');
       const filter = button({
         plain: true, className: 'changes-scope-tool', ariaLabel: jt('chat.changesDetail.filterFiles', 'Filter files'),
-        title: live ? jt('chat.changesDetail.filterFiles', 'Filter files') : why(jt('chat.changesDetail.filterNothingYet', 'Nothing to filter yet.')),
+        title: live ? jt('chat.changesDetail.filterFiles', 'Filter files') : jt('chat.changesDetail.filterNothingYet', 'Nothing to filter yet.'),
         ariaPressed: live ? model.filterOpen === true : undefined, disabled: !live, dataset: { 'changes-wt-filter-toggle': '' }, trustedHtml: FILTER_GLYPH,
       });
       const expand = button({
         plain: true, className: 'changes-scope-tool', ariaLabel: expandLabel,
-        title: live ? expandLabel : why(jt('chat.changesDetail.expandNothingYet', 'Nothing to expand yet.')),
+        title: live ? expandLabel : jt('chat.changesDetail.expandNothingYet', 'Nothing to expand yet.'),
         disabled: !live, dataset: { 'changes-wt-expand-all': '' }, trustedHtml: model.allExpanded && live ? COLLAPSE_GLYPH : EXPAND_GLYPH,
       });
       return live ? filter + expand : greyed(filter) + greyed(expand);
@@ -227,10 +225,11 @@
       return jt('chat.changesDetail.summaryWorkingTree', 'Uncommitted in this folder');
     }
 
-    // File count and line counts after the scope menu, on a listed page only (none while checking or empty).
+    // File count and line counts after the scope menu (none while checking or empty).
     function buildCountsHtml(model) {
-      if (model.scope === 'this_chat' || model.status !== 'ready') return '';
+      if (model.status !== 'ready') return '';
       const count = Number.isFinite(model.fileCount) ? model.fileCount : (Array.isArray(model.files) ? model.files.length : 0);
+      if (model.scope === 'this_chat' && count < 1) return '';
       const parts = [`<span class="changes-wt-files">${escape(jtn('chat.changesDetail.summaryFiles', count, { count }, '{count} file', '{count} files'))}</span>`];
       if (Number.isFinite(model.additions) && Number.isFinite(model.deletions)) {
         parts.push(`<span class="changes-wt-add">+${escape(model.additions)}</span> <span class="changes-wt-del">−${escape(model.deletions)}</span>`);

@@ -29,9 +29,7 @@ function hasOwn(obj, key) {
   return Object.prototype.hasOwnProperty.call(obj, key);
 }
 
-function isPlainObject(value) {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
+const { isRecord: isPlainObject } = require('../value-utils');
 
 function windowsInstallDir(env, variable) {
   const base = env && typeof env[variable] === 'string' ? env[variable] : '';

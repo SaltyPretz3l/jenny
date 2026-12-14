@@ -11,7 +11,7 @@ const selectField = require('../renderer/inventory/select-field.js');
 const toggleSwitchModule = require('../renderer/inventory/toggle-switch.js');
 const segmentedControl = require('../renderer/inventory/segmented-control.js');
 const actionButton = require('../renderer/inventory/action-button.js');
-const appearanceUtils = require('../renderer/shared/appearance-utils.js');
+const appearanceUtils = require('../shared/appearance-utils.js');
 const chatZoomUtils = require('../renderer/chat/chat-zoom-utils.js');
 const statusChipUtils = require('../renderer/shell/renderer-status-chip-utils.js');
 

@@ -178,3 +178,27 @@ test('tool-loop path redaction matches the export redactor on the shared path fi
     assert.equal(redactPathLikeText(summary), redactTranscriptPaths(summary), item.name);
   }
 });
+
+// Row 214 Q7: the stored row of a credential-file write never holds its contents.
+test('the stored input of a .env write or edit keeps its path and loses its contents', () => {
+  const hidden = '[contents hidden: sensitive file]';
+  const write = buildPersistedToolInputSnapshot({ path: 'config/.ENV', content: 'API_KEY=hunter2', other: 1 });
+  assert.deepEqual(write.input, { path: 'config/.ENV', content: hidden, other: 1 });
+  const edit = buildPersistedToolInputSnapshot({
+    file_path: '.aws/credentials', old_string: 'a', new_string: 'b', edits: '[{"old_string":"x","new_string":"y"}]', replace_all: true,
+  });
+  assert.deepEqual(edit.input, {
+    file_path: '.aws/credentials', old_string: hidden, new_string: hidden, edits: hidden, replace_all: true,
+  });
+  assert.equal(edit.inputJson.includes('"x"'), false);
+  // An ordinary file, and the same .env with the guard off, are stored as before.
+  assert.equal(buildPersistedToolInputSnapshot({ path: 'src/secrets.py', content: 'x' }).input.content, 'x');
+  const saved = process.env.JENNY_ENABLE_SENSITIVE_PATH_GUARD;
+  process.env.JENNY_ENABLE_SENSITIVE_PATH_GUARD = '0';
+  try {
+    assert.equal(buildPersistedToolInputSnapshot({ path: '.env', content: 'x' }).input.content, 'x');
+  } finally {
+    if (saved === undefined) delete process.env.JENNY_ENABLE_SENSITIVE_PATH_GUARD;
+    else process.env.JENNY_ENABLE_SENSITIVE_PATH_GUARD = saved;
+  }
+});

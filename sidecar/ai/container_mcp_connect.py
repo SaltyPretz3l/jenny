@@ -9,18 +9,27 @@ Once the effective config is known the plan is recomputed. An equal plan keeps
 the running connect; a changed one (engine fallback, an app-profile tool
 override) is discarded and connected again from the effective plan, so the
 stack never serves a client built from a stale config. The worker is joined
-before ``ChatRouter`` construction and its exception, if any, is re-raised there
+before ``AgentKernel`` construction and its exception, if any, is re-raised there
 unchanged; on an unwinding failure it is joined before the client is closed.
 """
 
 from __future__ import annotations
 
+import logging
 import threading
+from contextlib import ExitStack
 from contextvars import copy_context
 from dataclasses import dataclass
-from typing import Any
+from pathlib import Path
+from typing import Any, Callable
 
-from sidecar.ai.config import MCPServerConfig
+from sidecar.ai.config import MCPServerConfig, RuntimeConfig
+from sidecar.ai.container_lifecycle import _close_stack_resource
+from sidecar.ai.container_mcp_servers import _default_mcp_servers
+from sidecar.ai.routing.iteration_limits import effective_tools_execution_timeout_seconds
+from sidecar.runtime.diagnostics import log_event
+
+logger = logging.getLogger("sidecar.ai.container")
 
 
 @dataclass(frozen=True)
@@ -78,3 +87,78 @@ class MCPConnectTask:
         """
         self._thread.join()
         self._error = None
+
+
+def _mcp_connect_plan(
+    config: RuntimeConfig,
+    workspace_root: Path | None,
+    *,
+    servers_builder: Callable[
+        [RuntimeConfig, Path | None], tuple[MCPServerConfig, ...]
+    ] = _default_mcp_servers,
+) -> MCPConnectPlan:
+    return MCPConnectPlan(
+        servers=servers_builder(config, workspace_root),
+        # Must follow the loop profile: an MCP call that outlives this
+        # deadline is killed by the client regardless of the loop budget.
+        request_timeout_seconds=effective_tools_execution_timeout_seconds(config),
+        sse_enabled=config.mcp_sse_enabled,
+        allow_private_addresses=config.tools_web_allow_private_addresses,
+        allow_loopback=config.tools_web_allow_loopback,
+    )
+
+
+def _start_mcp_connect(
+    plan: MCPConnectPlan,
+    staged: ExitStack,
+    reuse_from: Any | None,
+    *,
+    client_factory: Callable[..., Any],
+) -> MCPConnectTask:
+    mcp_client = client_factory(request_timeout_seconds=plan.request_timeout_seconds)
+    staged.callback(_close_stack_resource, "mcp_client", mcp_client.close)
+    # Servers whose reuse key is unchanged keep the published generation's
+    # live process. Unwinding runs this first, so a failed candidate hands
+    # those back before it closes what it owns.
+    from sidecar.ai.mcp.client_reuse import return_adopted
+
+    staged.callback(_close_stack_resource, "mcp_client", lambda: return_adopted(mcp_client))
+    task = MCPConnectTask(mcp_client, plan, reuse_from=reuse_from)
+    # Registered last, so unwinding joins the worker before either callback above runs.
+    staged.callback(task.settle)
+    return task
+
+
+def _replan_mcp_connect(  # noqa: PLR0913 - mirrors container staged replan seam.
+    task: MCPConnectTask | None,
+    plan: MCPConnectPlan,
+    staged: ExitStack,
+    reuse_from: Any | None,
+    shared: Any | None,
+    *,
+    client_factory: Callable[..., Any],
+) -> MCPConnectTask | None:
+    """Keep the early connect when the effective config planned the same one.
+
+    A ``shared`` live client from the previous generation ends the connect.
+    """
+    if task is not None and shared is None and plan == task.plan:
+        return task
+    if task is not None:
+        task.settle()
+        _close_stack_resource("mcp_client", task.client.close)
+        if shared is None:
+            log_event(
+                logger,
+                logging.INFO,
+                component="ai.container",
+                event="ai.container.mcp_connect_replanned",
+                message="The effective config changed the MCP connect plan; reconnecting.",
+                status="success",
+                data={"servers": len(plan.servers)},
+            )
+    return (
+        None
+        if shared is not None
+        else _start_mcp_connect(plan, staged, reuse_from, client_factory=client_factory)
+    )

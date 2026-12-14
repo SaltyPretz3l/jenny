@@ -23,7 +23,7 @@ function canNotify(client) {
 }
 
 function notifyEngineActivity(client) {
-  if (!canNotify(client) || client._batch4TransportEnabled() !== true) return;
+  if (!canNotify(client)) return;
   client._writeFrame({
     jsonrpc: JSONRPC_VERSION,
     method: ENGINE_ACTIVITY_METHOD,
@@ -43,7 +43,6 @@ function notifySessionRunModeUpdated(client, {
   if (
     !normalizedSessionId
     || !canNotify(client)
-    || client._batch4TransportEnabled() !== true
   ) return;
   client._writeFrame({
     jsonrpc: JSONRPC_VERSION,
@@ -71,7 +70,6 @@ function notifySessionMailArrived(client, { sessionId, requestId, rows } = {}) {
     || !Array.isArray(rows)
     || rows.length === 0
     || !canNotify(client)
-    || client._batch4TransportEnabled() !== true
   ) return false;
   let threw = false;
   const written = client._writeFrame({
@@ -96,7 +94,6 @@ function notifyJobSettled(client, { sessionId, requestId, jobs } = {}) {
     || !Array.isArray(jobs)
     || jobs.length === 0
     || !canNotify(client)
-    || client._batch4TransportEnabled() !== true
   ) return false;
   let threw = false;
   const written = client._writeFrame({
@@ -120,7 +117,6 @@ function sendUserSteerFrame(client, method, sessionId, requestId, field, list) {
     || !Array.isArray(list)
     || list.length === 0
     || !canNotify(client)
-    || client._batch4TransportEnabled() !== true
   ) return false;
   let threw = false;
   const written = client._writeFrame({

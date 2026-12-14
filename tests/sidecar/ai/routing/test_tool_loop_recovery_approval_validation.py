@@ -236,7 +236,7 @@ def test_a_helper_never_suspends_for_approval(
     """Row 184 W3: the call that would need a card fails, and the helper carries on."""
     import hashlib
 
-    from sidecar.ai.routing.tool_loop_recovery import HELPER_APPROVAL_REFUSAL
+    from sidecar.ai.routing.tool_loop_calls_phases import HELPER_APPROVAL_REFUSAL
     from sidecar.runtime.chat_models import ChatRequestContext
     from sidecar.runtime.execution_context import execution_context_from_params
 

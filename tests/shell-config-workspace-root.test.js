@@ -14,12 +14,7 @@ const {
   workspaceRootMethods,
 } = require('../services/shell-config-workspace-root');
 
-function deferred() {
-  let resolve;
-  let reject;
-  const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
-  return { promise, resolve, reject };
-}
+const { deferred } = require('./helpers/deferred');
 
 test('workspace root status distinguishes missing, ready, non-directory, and inaccessible roots', () => {
   let statCalls = 0;

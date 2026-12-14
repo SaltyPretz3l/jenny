@@ -1,6 +1,6 @@
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('./diagnostics-issue-utils'), require('./log-contract-utils'));
+    module.exports = factory(require('./diagnostics-issue-utils'), require('../../shared/log-contract-utils'));
     return;
   }
   root.diagnosticsReportUtils = factory(root.diagnosticsIssueUtils || {}, root.logContractUtils || {});

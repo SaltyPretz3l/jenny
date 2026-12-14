@@ -59,8 +59,8 @@
     const timelineOrientationUtils = resolveModule('rendererChatTimelineOrientationUtils', './renderer-chat-timeline-orientation-utils');
     const turnShellUtils = resolveModule('rendererTurnShell', './renderer-turn-shell');
     const turnRowRenderUtils = resolveModule('rendererTurnRowRenderUtils', './renderer-turn-row-render-utils');
-    const turnTreeProjectorUtils = resolveModule('rendererTurnTreeProjector', './renderer-turn-tree-projector');
-    const turnRowProjectorUtils = resolveModule('rendererTurnRowProjector', './renderer-turn-row-projector');
+    const turnTreeProjectorUtils = resolveModule('rendererTurnTreeProjector', '../../shared/renderer-turn-tree-projector');
+    const streamRehydrateUtils = resolveModule('rendererStreamRehydrate', './renderer-stream-rehydrate');
     const timelineVisibilityUtils = resolveModule('rendererTimelineVisibilityUtils', './renderer-timeline-visibility-utils');
     const paneVisibilityUtils = resolveModule('rendererPaneVisibilityUtils', './renderer-pane-visibility-utils');
     const projectionStackUtils = resolveModule('rendererRenderPipelineProjectionStack', './renderer-render-pipeline-projection-stack');
@@ -126,11 +126,11 @@
     const projectTurnTree = typeof turnTreeProjectorUtils?.projectTurnTree === 'function'
       ? turnTreeProjectorUtils.projectTurnTree
       : null;
-    const projectTurnRows = typeof turnRowProjectorUtils?.projectTurnRows === 'function'
-      ? turnRowProjectorUtils.projectTurnRows
+    const projectTurnRows = typeof streamRehydrateUtils?.projectTurnRows === 'function'
+      ? streamRehydrateUtils.projectTurnRows
       : null;
-    const projectTurn = typeof turnRowProjectorUtils?.projectTurn === 'function'
-      ? turnRowProjectorUtils.projectTurn
+    const projectTurn = typeof streamRehydrateUtils?.projectTurn === 'function'
+      ? streamRehydrateUtils.projectTurn
       : null;
     const { thinkingController, reducedMotionQuery, thinkingIndicator, scrollCoordinator } = deps.controllers;
     // renderThinkingWidget is one shared renderer closed over the app-level reasoning
@@ -310,10 +310,6 @@
         })(),
         renderAssistantFailureNotice,
         renderContextCompactedNotice,
-        isAgentProgressDurableEnabled: function readAgentProgressDurableFlag() {
-          return Boolean(state && state.features && state.features.featureFlags
-            && state.features.featureFlags.agent_progress_durable === true);
-        },
         isPrimarySession: (id) => (globalThis.stringUtils?.isPrimarySessionId || (() => false))(state.sessions, id), // row 76: the offer card's Always-allow row
         getFeatureFlags: function readRendererFeatureFlags() {
           return (state && state.features && state.features.featureFlags) || {};

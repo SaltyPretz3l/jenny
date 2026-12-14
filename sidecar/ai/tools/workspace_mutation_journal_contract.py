@@ -214,6 +214,12 @@ def validate_relative_path(value: object) -> ValidationResult:
     return ValidationResult(ok=True)
 
 
+def _is_junction(path: Path) -> bool:
+    from sidecar.ai.tools.workspace_durable_io import is_junction
+
+    return is_junction(path)
+
+
 def workspace_identity(workspace_root: str | Path) -> WorkspaceIdentity:
     configured = Path(workspace_root).expanduser().absolute()
     configured_stat = configured.lstat()
@@ -295,18 +301,6 @@ def _sign_node(
         return _sign_directory(path, budget)
     signature = PathSignature("other", 0, hashlib.sha256(b"jenny-other-v1\0").hexdigest())
     return signature, []
-
-
-def _is_junction(path: Path) -> bool:
-    checker = getattr(os.path, "isjunction", None)
-    if checker is not None and checker(path):
-        return True
-    try:
-        path_stat = path.lstat()
-    except OSError:
-        return False
-    mount_point_tag = getattr(stat, "IO_REPARSE_TAG_MOUNT_POINT", 0xA0000003)
-    return getattr(path_stat, "st_reparse_tag", None) == mount_point_tag
 
 
 def _sign_link(

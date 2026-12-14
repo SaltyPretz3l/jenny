@@ -15,6 +15,7 @@ const { JSDOM } = require('jsdom');
 const { createAttentionInboxController } = require('../renderer/shell/renderer-attention-inbox');
 const model = require('../renderer/shell/renderer-attention-inbox-model');
 const inventoryActionButton = require('../renderer/inventory/action-button');
+const { loadRendererApp } = require('./helpers/renderer-shell-harness');
 
 const MARKUP = '<div class="titlebar-brand"><div class="workbench-health-pill-slot" id="workbenchHealthPillSlot"></div></div>'
   + '<div class="sidebar-history-content" id="sidebarHistoryContent"><div class="attention-inbox" id="attentionInbox" hidden></div></div>';
@@ -260,10 +261,34 @@ test('the desktop notifications are told which waiting rows the first listing he
   assert.deepEqual(last.keys, ['parked:p_start', 'parked:p_late']);
   assert.equal(last.quiet.quietKeys.has('parked:p_start'), true);
   assert.equal(last.quiet.quietKeys.has('parked:p_late'), false);
-  // The app's own wrapper passes that second argument on. It once dropped it, and every request that was
-  // waiting at startup would have raised its toast again.
-  const wiring = require('node:fs').readFileSync(require.resolve('../renderer/app/renderer-app-shell-bindings'), 'utf8');
-  assert.match(wiring, /onInboxRows: \(rows, quiet\) => desktopNotificationsController\?\.onInboxRows\?\.\(rows, quiet\)/);
+});
+
+// The app's own wrapper passes that second argument on. It once dropped it, and every request that was
+// waiting at startup would have raised its toast again. The real app boots in the harness' JSDOM with the two
+// controller factories wrapped to record what the wrapper hands the notifications controller.
+test('the app wrapper hands the notifications controller the inbox quiet argument', async (t) => {
+  let inboxOptions = null;
+  const received = [];
+  const app = await loadRendererApp({ beforeRendererBoot(window) {
+    const inbox = window.rendererAttentionInbox;
+    const createInbox = inbox.createAttentionInboxController;
+    inbox.createAttentionInboxController = (options) => { inboxOptions = options; return createInbox(options); };
+    const notifications = window.rendererDesktopNotifications;
+    const createNotifications = notifications.createDesktopNotificationsController;
+    notifications.createDesktopNotificationsController = (options) => {
+      const controller = createNotifications(options);
+      const onInboxRows = controller.onInboxRows;
+      controller.onInboxRows = (...args) => { received.push(args); return onInboxRows(...args); };
+      return controller;
+    };
+  } });
+  t.after(() => app.dispose());
+  assert.equal(typeof inboxOptions?.onInboxRows, 'function', 'the app builds the inbox with a notifications hook');
+  const quiet = { quietKeys: new Set(['parked:p_start']) };
+  const before = received.length;
+  inboxOptions.onInboxRows([], quiet);
+  assert.equal(received.length, before + 1, 'the wrapper calls the notifications controller');
+  assert.equal(received.at(-1)[1], quiet, 'the quiet set reaches the notifications controller');
 });
 
 // The desktop notifications' half (renderer-desktop-notifications.js): a waiting row is a row in the same inbox

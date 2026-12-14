@@ -5,6 +5,7 @@ const { json, sendHostFailure } = require('./http-server');
 const { downloadDisposition } = require('./download-headers');
 const { projectMessage } = require('./session-snapshots');
 const { createRouteDenier } = require('./team/route-guard');
+const { readBodyBytes } = require('../services/host/http-primitives');
 
 const MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
 const MAX_TEXT_UPLOAD_BYTES = 1_000_000;
@@ -22,18 +23,11 @@ function contentType(request) {
 }
 
 async function readBody(request, maximum) {
-  const declared = request?.headers?.['content-length'];
-  if (declared !== undefined && (!/^\d+$/u.test(String(declared)) || Number(declared) > maximum)) return null;
-  if (Buffer.isBuffer(request?.body)) return request.body.length <= maximum ? request.body : null;
-  const chunks = [];
-  let length = 0;
-  for await (const chunk of request || []) {
-    const buffer = Buffer.from(chunk);
-    length += buffer.length;
-    if (length > maximum) return null;
-    chunks.push(buffer);
+  try {
+    return await readBodyBytes(request || [], maximum, { preloaded: true });
+  } catch {
+    return null;
   }
-  return Buffer.concat(chunks);
 }
 
 function decodeDisplayName(value) {

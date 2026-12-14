@@ -22,9 +22,9 @@
 const fs = require('fs');
 const path = require('path');
 const { isProcessAlive, killProcessTree, getProcessStartTime } = require('../backend/process-utils');
-const { readBoundedTextFile, readJobProgress } = require('./background-job-progress');
+const { progressChangeKey, readBoundedTextFile, readJobProgress } = require('./background-job-progress');
 const { MAX_OUTPUT_LINES, MAX_OUTPUT_CHARS, readJobOutput, readLiveOutput } = require('./background-job-output'); // row 138: output view
-const { createServingWatcher } = require('./background-job-serving'); // row 176: loopback address that answers a probe
+const { createServingWatcher, listRunningSessionJobs } = require('./background-job-serving'); // row 176: loopback address that answers a probe
 
 const { BACKGROUND_JOB_ID_PATTERN: JOB_ID_PATTERN } = require('../backend/chat-stream-background-jobs'); // shell_background.py's uuid4().hex[:12]; anything else is refused before a path join (WIDE-011)
 // Mirrors sidecar shell_background_status.MAX_STATUS_FILE_BYTES: bounds the read before JSON.parse so an
@@ -377,12 +377,12 @@ function createBackgroundJobTracker({
         continue;
       }
       const before = changeKey(job);
-      const beforeProgress = JSON.stringify(job.progress);
+      const beforeProgress = progressChangeKey(job.progress);
       pollJob(job);
       job.progress = isLive(job) ? readProgressFileImpl(path.join(path.dirname(job.statusPath), 'progress.json'), { jobId: job.jobId }) : null;
       if (changeKey(job) !== before) {
         affected.add(job.sessionId);
-      } else if (JSON.stringify(job.progress) !== beforeProgress) {
+      } else if (progressChangeKey(job.progress) !== beforeProgress) {
         progressMoved = true;
       }
       if (isLive(job)) servingWatcher.check(job);
@@ -572,6 +572,7 @@ function createBackgroundJobTracker({
     killJob,
     getState,
     getSessionJobs,
+    getRunningSessionJobs: (sessionId) => listRunningSessionJobs(jobs, sessionId, lookupStartTime),
     getSessionJobRoots,
     readOutput,
     clearFinished,

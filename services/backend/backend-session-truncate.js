@@ -3,19 +3,15 @@
 const { collectAssetPaths } = require('../attachment-service');
 const { hasDurableProof } = require('./conversation-store-port');
 
-// Both stores hold the session, and a mirror truncate can fail without failing
-// the edit, so the referenced set spans both — a file the mirror still points at
-// must not be deleted. Unlike session delete (backend-sessions.js:396) this does
-// not scan *other* sessions: no path shares an assetPath across sessions today
-// (import strips assetPath and writes fresh copies). Anything that changes that
-// must widen this set, or truncate starts deleting live files.
-function collectSessionAssetPaths(ports, sessionId) {
+// Unlike session delete (backend-sessions.js) this does not scan *other*
+// sessions: no path shares an assetPath across sessions today (import strips
+// assetPath and writes fresh copies). Anything that changes that must widen
+// this set, or truncate starts deleting live files.
+function collectSessionAssetPaths(port, sessionId) {
+  if (!port) return [];
   const paths = [];
-  for (const port of ports) {
-    if (!port) continue;
-    for (const message of port.getSessionMessages(sessionId)) {
-      paths.push(...collectAssetPaths(message?.attachments));
-    }
+  for (const message of port.getSessionMessages(sessionId)) {
+    paths.push(...collectAssetPaths(message?.attachments));
   }
   return [...new Set(paths)];
 }
@@ -43,18 +39,15 @@ async function editUserMessageAndTruncate(service, sessionId, messageId, payload
     ...(attachments ? { replaceMessageAttachments: attachments } : {}),
   };
   const canonicalStore = service.sessionStore;
-  const mirrorStore = service.shadowStore;
   const canonicalPort = canonicalStore?.conversationStore;
-  const mirrorPort = mirrorStore?.conversationStore;
   if (!canonicalPort) return null;
   const canonicalSnapshot = canonicalPort.getRollbackSnapshot(sid);
-  const mirrorSnapshot = mirrorPort?.getRollbackSnapshot?.(sid) || null;
   if (!canonicalSnapshot) return null;
 
   let beforePaths = [];
   if (service.attachmentAssetStore) {
     try {
-      beforePaths = collectSessionAssetPaths([canonicalPort, mirrorPort], sid);
+      beforePaths = collectSessionAssetPaths(canonicalPort, sid);
     } catch (error) {
       service._emitServiceLog?.('WARN', 'session.truncate_asset_prune_failed', {
         sessionId: sid,
@@ -73,26 +66,6 @@ async function editUserMessageAndTruncate(service, sessionId, messageId, payload
     return null;
   }
 
-  let mirrorCommit = null;
-  let replication = { ok: true, reason: null };
-  if (mirrorPort) {
-    try {
-      mirrorCommit = mirrorPort.truncateAfterMessage(sid, mid, options);
-      if (!mirrorCommit.ok) replication = {
-        ok: false,
-        reason: mirrorCommit.reason || 'mirror_refused',
-      };
-    } catch (error) {
-      replication = { ok: false, reason: String(error?.message || error) };
-    }
-    if (!replication.ok) {
-      service._emitServiceLog?.('WARN', 'session.truncate_replication_lag', {
-        sessionId: sid,
-        reason: replication.reason,
-      });
-    }
-  }
-
   let journal = { ok: true, reason: null };
   if (service.turnEventJournal?.purgeTurnsAfter) {
     journal = service.turnEventJournal.purgeTurnsAfter(
@@ -108,17 +81,12 @@ async function editUserMessageAndTruncate(service, sessionId, messageId, payload
       restoreTruncateSnapshot(
         service, canonicalPort, sid, canonicalSnapshot, journal.reason, 'canonical'
       );
-      if (mirrorCommit?.applied && mirrorSnapshot) {
-        restoreTruncateSnapshot(
-          service, mirrorPort, sid, mirrorSnapshot, journal.reason, 'mirror'
-        );
-      }
       return null;
     }
   }
   if (service.attachmentAssetStore && beforePaths.length) {
     try {
-      const afterPaths = collectSessionAssetPaths([canonicalPort, mirrorPort], sid);
+      const afterPaths = collectSessionAssetPaths(canonicalPort, sid);
       await service.attachmentAssetStore.pruneAssetPaths(beforePaths, afterPaths);
     } catch (error) {
       service._emitServiceLog?.('WARN', 'session.truncate_asset_prune_failed', {
@@ -127,7 +95,7 @@ async function editUserMessageAndTruncate(service, sessionId, messageId, payload
       });
     }
   }
-  return { ...commit.value.session, replication, journal };
+  return { ...commit.value.session, journal };
 }
 
 module.exports = { editUserMessageAndTruncate };

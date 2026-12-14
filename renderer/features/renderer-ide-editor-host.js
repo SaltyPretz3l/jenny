@@ -132,7 +132,8 @@
     const panes = panesUtils.createEditorHostPanes?.({
       docs, getDom, log, onDirtyChange, onDocumentEdit, onSaveRequest,
       asyncFence, ownerFence: disposalFence,
-      hideEditorSurfaces: () => { diffPane.setVisible(false); setFallbackVisible(false); },
+      // The panes sit inside the editor host, so the host stays and Monaco's own node goes (its minimap painted over them).
+      hideEditorSurfaces: () => { diffPane.setVisible(false); setFallbackVisible(false); setMonacoNodeVisible(false); },
       imageHostUtils: deps?.imageHostUtils,
       imageMemoryUtils: deps?.imageMemoryUtils, imageMemoryOptions: deps?.imageMemoryOptions,
       documentPaneFactories: deps?.documentPaneFactories,
@@ -226,6 +227,14 @@
       const dom = getDom();
       dom.ideEditorFallback?.classList.toggle('hidden', !visible);
       dom.ideEditorHost?.classList.toggle('hidden', visible);
+      if (!visible) setMonacoNodeVisible(true);
+    }
+
+    function setMonacoNodeVisible(visible) {
+      const node = monacoEditor?.getDomNode?.();
+      if (!node || node.classList.contains('hidden') !== visible) return;
+      node.classList.toggle('hidden', !visible);
+      if (visible) monacoEditor.layout?.();
     }
 
     function ensureFallbackBinding() {

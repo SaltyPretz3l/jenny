@@ -7,10 +7,15 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   const appearanceUtils = (typeof globalThis !== 'undefined' && globalThis.appearanceUtils)
-    || (typeof require === 'function' ? require('../shared/appearance-utils') : null);
+    || (typeof require === 'function' ? require('../../shared/appearance-utils') : null);
   // The Settings script manifest loads these before this module (the page
   // shell loads support, foundation and the section registry); Node requires them.
   const load = (globalName, path) => globalThis[globalName] || require(path);
+  // A team applies to this Jenny: Team chat density is greyed without one (also read by Changed settings, row 202).
+  function teamSettingsApply(state) {
+    return state?.features?.featureFlags?.team === true && (state.features?.teamData !== false
+      || Boolean(globalThis.rendererTeamStore?.getTeamStore?.().snapshot?.().teams?.length));
+  }
   const settingsSupport = load('rendererSettingsSupport', './renderer-settings-support');
   const settingsCoreRenderers = load('rendererSettingsCoreRenderers', './renderer-settings-core-renderers');
   const sectionRegistry = load('rendererSettingsSectionRegistry', './renderer-settings-section-registry');
@@ -28,7 +33,7 @@
   const {
     renderLazyManagers, renderSurfaceEffectCopy, renderSurfaceEffectPreview, disposeSurfaceEffectPreview, renderJennyChatModels,
   } = load('rendererSettingsLazyRenderers', './renderer-settings-lazy-renderers');
-  const { renderSettingsV2Surfaces, paintSlot } = load('rendererSettingsV2Surfaces', './renderer-settings-v2-surfaces');
+  const { paintSlot } = load('rendererSettingsV2Surfaces', './renderer-settings-v2-surfaces');
 
   /* Settings > Team (row 123, slice 1g-1). The flag state shows or hides the nav item and card; the
    * page's scripts load only while the `team` flag is exactly true and Team is the section on screen,
@@ -40,19 +45,14 @@
   let teamLoadFailed = false;
   let teamWasActive = false;
   const TEAM_STYLE = 'styles/team-settings.css';
-  // E50: with `teamData: false` and no gate loaded, the page's own scripts and stylesheet load without it.
+  // E50: with `teamData: false` and no gate loaded, the page's own scripts and stylesheet load without it. The
+  // sheet lands at its cascade slot (row 236 W1.1) and is waited for with the scripts; a failed sheet still shows.
   function loadSectionOnly(windowRef, loader, scripts, styles = [TEAM_STYLE]) {
-    const doc = windowRef.document;
-    for (const href of styles) {
-      if (!doc || doc.querySelector(`link[data-team-style="${href}"]`)) continue;
-      const link = doc.createElement('link');
-      link.rel = 'stylesheet';
-      link.href = href;
-      link.setAttribute('data-team-style', href);
-      doc.head.appendChild(link);
-    }
-    return scripts.reduce((ready, [src, name]) => ready.then((ok) => ok && Promise.resolve(loader.ensureScript({ src, isReady: () => Boolean(windowRef[name]) }))
+    const sheets = windowRef.stylesheetLoaderUtils || nodeRequire('../shared/stylesheet-loader-utils');
+    const styled = sheets && windowRef.document ? sheets.ensureStylesheets(styles, { slot: 'before-core', marker: 'data-team-style', document: windowRef.document }) : null;
+    const loaded = scripts.reduce((ready, [src, name]) => ready.then((ok) => ok && Promise.resolve(loader.ensureScript({ src, isReady: () => Boolean(windowRef[name]) }))
       .then((done) => done === true, () => false)), Promise.resolve(true));
+    return Promise.all([loaded, styled]).then(([ok]) => ok);
   }
 
   function loadTeamScripts(windowRef, teamData) {
@@ -151,7 +151,7 @@
     const descriptors = pick('rendererSettingsFieldDescriptors', './renderer-settings-field-descriptors');
     const binding = pick('rendererSettingsFieldBinding', './renderer-settings-field-binding');
     const settingsField = globalThis.inventory?.settingsField || pick('inventorySettingsField', '../inventory/settings-field');
-    const { escapeHtml } = pick('stringUtils', '../shared/string-utils') || {};
+    const { escapeHtml } = pick('stringUtils', '../../shared/string-utils') || {};
     if (!list || typeof list.querySelector !== 'function' || !quietList || typeof quietList.querySelector !== 'function') return;
     if (!descriptors || !binding || typeof settingsField !== 'function' || !escapeHtml) return;
     const toggle = descriptors.getSettingDescriptor('primaryDigestsToggle');
@@ -188,7 +188,7 @@
       modelStartupLoadList, appearanceResetButton,
       modelCatalogEmpty,
       accountSummary, localProfileSettingsMount,
-      setupSettingsSummary, setupSettingsActions, setupProgressContainer,
+      setupSettingsSummary, setupSettingsActions,
       settingsControlTowerHost,
       contextStatus, contextSettingsSection,
       contextSourcesList, contextRuntimeList, contextCompactionTuning,
@@ -271,18 +271,6 @@
         ? sectionRegistry.normalizeSettingsSectionId(state.ui.activeSettingsSection) : '';
     }
 
-    function renderSupportingSurfaces() {
-      renderSettingsV2Surfaces({
-        escapeHtml,
-        slots: {
-          setupProgress: setupProgressContainer,
-        },
-        data: {
-          setup: state.setup || {},
-        },
-      });
-    }
-
     function renderSettings() {
       const modelCatalogUnavailable = state.modelList?.available === false;
       const modelCatalogReason = String(state.modelList?.reason || '').trim();
@@ -338,7 +326,7 @@
       mountSettingRow(chatSettingsSection, 'appearanceChatWidthSelect', appearancePreferences.chatWidthId);
       mountSettingRow(chatSettingsSection, 'transcriptViewDefaultSelect', state.transcriptViewDefault);
       // Row 123 layout D5: Team chat density sits after Transcript view; greyed with its reason, never hidden, while no team applies.
-      const teamKnown = state.features?.featureFlags?.team === true && (state.features?.teamData !== false || Boolean(globalThis.rendererTeamStore?.getTeamStore?.().snapshot?.().teams?.length));
+      const teamKnown = teamSettingsApply(state);
       mountSettingRow(chatSettingsSection, 'appearanceTeamDensitySelect', appearancePreferences.teamDensityId, { afterId: 'transcriptViewDefaultSelect',
         disabledReason: teamKnown ? '' : jt('settings.teamDensity.noTeam', 'Join or host a team to use this.') });
       mountSettingRow(chatSettingsSection, 'appearanceArtifactAutoOpenToggle', appearancePreferences.artifactAutoOpen === true);
@@ -476,7 +464,7 @@
       }
       if (toolsConfigFieldList && shouldPatchSection('toolsConfig')) {
         const groups = [
-          [toolsFilesList, ['fileTools', 'richFiles', 'imageRead']],
+          [toolsFilesList, ['fileTools', 'richFiles', 'dataset', 'imageRead']],
           [toolsWebList, ['web']],
           [toolsComputerList, ['computer']],
           [toolsTerminalList, ['bash']],
@@ -491,7 +479,7 @@
           });
         }
         if (toolsWebList) toolsWebList.insertAdjacentHTML('beforeend', buildWebSearchSectionMarkup({
-          visible: featureFlags.web_search_providers === true, parentOff: !toolOn(settingsSupport.TOOL_DEPENDENTS?.webSearch),
+          visible: true, parentOff: !toolOn(settingsSupport.TOOL_DEPENDENTS?.webSearch),
           webSearch: featureState.webSearch, secretStatus: state.webSearchSecrets || null, escapeHtml,
         }));
       }
@@ -547,7 +535,6 @@
           active: activeSection === 'permissions',
         });
       }
-      renderSupportingSurfaces();
       renderSurfaceEffectCopy({
         descriptionEl: surfaceEffectMount?.querySelector('.settings-field-help') || null,
         metaEl: appearanceSurfaceEffectMeta,
@@ -581,5 +568,5 @@
     };
   }
 
-  return { createSettingsRenderer, renderJennyChatDigests, syncTeamSettingsSection, syncRemoteSettingsSection };
+  return { createSettingsRenderer, renderJennyChatDigests, syncTeamSettingsSection, syncRemoteSettingsSection, teamSettingsApply };
 });

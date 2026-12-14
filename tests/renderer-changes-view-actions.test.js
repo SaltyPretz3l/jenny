@@ -11,7 +11,7 @@ const { createChangesView } = require('../renderer/features/renderer-changes-vie
 const fileDiffView = require('../renderer/chat/renderer-file-diff-view');
 const { renderDiffHunks } = require('../renderer/chat/renderer-diff-hunks-render');
 const actionButton = require('../renderer/inventory/action-button');
-const { escapeHtml } = require('../renderer/shared/string-utils');
+const { escapeHtml } = require('../shared/string-utils');
 
 const HUNKS_A = [{ oldStart: 1, oldLines: 2, newStart: 1, newLines: 3, lines: [' const a = 1;', '-const b = 2;', '+const b = 3;', '+const c = 4;'] }];
 const HUNKS_B = [{ oldStart: 10, oldLines: 1, newStart: 10, newLines: 1, lines: ['-old()', '+next()'] }];
@@ -75,6 +75,7 @@ function buildPage(options = {}) {
   const hunksByPath = { 'src/a.js': HUNKS_A, 'src/b.js': HUNKS_B };
   const pageActions = viewActions.createChangesPageActions({
     getLedgerDetail: () => view.getDetail(),
+    getLedgerFile: (key) => view.getFileInfo(key),
     getWorkingTreeHunks: (path) => hunksByPath[path] || null,
     openWorkingTreeFile: (path) => opened.workingTree.push(path),
     openLedgerChange: (changeId) => opened.ledger.push(changeId),
@@ -108,7 +109,10 @@ const item = (h, label) => lastMenu(h).items.find((entry) => entry.label === lab
 const wtRow = (h, path, newLine) => h.workingTreeEl.querySelector(`.file-diff[data-diff-id="wt:${path}"] .diff-line[data-new-line="${newLine}"]`);
 
 function openLedgerDetail(h, index) {
-  h.hostEl.querySelectorAll('[data-changes-item]')[index].dispatchEvent(new h.win.MouseEvent('click', { bubbles: true }));
+  const toggle = h.hostEl.querySelectorAll('[data-file-diff-toggle]')[index];
+  if (toggle.getAttribute('aria-expanded') !== 'true') {
+    toggle.dispatchEvent(new h.win.MouseEvent('click', { bubbles: true }));
+  }
 }
 
 test('buildUnifiedPatch writes the file headers, hunk headers and the lines as they are', () => {
@@ -185,19 +189,19 @@ test('View file at line dispatches the cancelable open-file event with the path 
   assert.equal(seen[0].cancelable, true);
 });
 
-test('a ledger row resolves the detail page change for path, diff and opening', async () => {
+test('a ledger inline row resolves its file for path, diff and opening', async () => {
   const h = buildPage({ scope: 'this_chat' });
-  openLedgerDetail(h, 1);
-  const detail = h.view.getDetail();
-  assert.equal(h.view.getMode(), 'detail');
-  const row = h.hostEl.querySelector('.changes-detail-diff .diff-line[data-new-line="2"], .changes-detail-diff .diff-line[data-new-line="10"]');
+  openLedgerDetail(h, 2);
+  const info = h.view.getFileInfo('t1::ws:b.js');
+  assert.equal(h.view.getMode(), 'history');
+  const row = h.hostEl.querySelector('.file-diff[data-diff-id="tc:t1::ws:b.js"] .diff-line[data-new-line="10"]');
   rightClick(h, row);
   item(h, 'Copy path').action();
   item(h, 'Copy diff').action();
   item(h, 'Open in IDE').action();
   await settle();
-  assert.deepEqual(h.clipboard, [detail.path, viewActions.buildUnifiedPatch(detail.path, detail.change.hunks)]);
-  assert.deepEqual(h.opened.ledger, [detail.changeId]);
+  assert.deepEqual(h.clipboard, [info.path, viewActions.buildUnifiedPatch(info.path, info.change.hunks)]);
+  assert.deepEqual(h.opened.ledger, [info.changeId]);
 });
 
 test('with no row under the pointer the focused Working tree file, else the first, is used', async () => {
@@ -244,25 +248,16 @@ test('[ and ] ignore modifiers and text fields', () => {
   assert.equal(h.document.activeElement, input);
 });
 
-test('[ and ] move between the ledger history files', () => {
+test('[ and ] move between inline This chat file headers', () => {
   const h = buildPage({ scope: 'this_chat' });
-  const files = Array.from(h.hostEl.querySelectorAll('.changes-history-file'));
+  const files = Array.from(h.hostEl.querySelectorAll('[data-file-diff-toggle]'));
   files[0].focus();
   press(h, files[0], ']');
   assert.equal(h.document.activeElement, files[1]);
-});
-
-test('[ and ] step the ledger detail page to the adjacent change', () => {
-  const h = buildPage({ scope: 'this_chat' });
-  openLedgerDetail(h, 0);
-  const position = () => h.hostEl.querySelector('.changes-detail-position').textContent;
-  assert.match(position(), /Change 1 of 3/);
-  press(h, h.hostEl.querySelector('[data-changes-back]'), ']');
-  assert.match(position(), /Change 2 of 3/);
-  press(h, h.hostEl.querySelector('[data-changes-back]'), '[');
-  assert.match(position(), /Change 1 of 3/);
-  press(h, h.hostEl.querySelector('[data-changes-back]'), '[');
-  assert.match(position(), /Change 1 of 3/, 'the Previous button is disabled on the first change');
+  press(h, files[1], ']');
+  assert.equal(h.document.activeElement, files[2]);
+  press(h, files[2], '[');
+  assert.equal(h.document.activeElement, files[1]);
 });
 
 test('a text field keeps its own Ctrl+A and Ctrl+F, and the menu keys', () => {
@@ -289,13 +284,16 @@ test('the code menu leaves other targets and menus already shown to their owners
   assert.equal(h.menus.length, 0, 'a menu a child already opened is not opened twice');
 });
 
-test('the menu key opens nothing on the ledger list, where there is no file', () => {
+test('the menu key on inline This chat resolves the first file when nothing is focused', async () => {
   const h = buildPage({ scope: 'this_chat' });
-  const files = h.hostEl.querySelectorAll('.changes-history-file');
-  const event = press(h, h.hostEl.querySelector('.changes-view'), 'ContextMenu');
-  assert.equal(event.defaultPrevented, false);
-  assert.equal(h.menus.length, 0);
+  const files = h.hostEl.querySelectorAll('[data-file-diff-toggle]');
   assert.equal(files.length, 3);
+  const event = press(h, h.hostEl.querySelector('.changes-view'), 'ContextMenu');
+  assert.equal(event.defaultPrevented, true);
+  assert.equal(h.menus.length, 1);
+  item(h, 'Copy path').action();
+  await settle();
+  assert.deepEqual(h.clipboard, ['c.js']);
 });
 
 test('a hidden ledger detail is not the file of the Working tree page', async () => {

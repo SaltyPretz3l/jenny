@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { listSessionImages } = require('../renderer/chat/renderer-session-image-list');
+const { listSessionImages, listVideoStills } = require('../renderer/chat/renderer-session-image-list');
 const { toFileAssetUrl } = require('../renderer/chat/renderer-transcript-attachments');
 
 const list = (messages, options = {}) => listSessionImages(messages, { sessionId: 's1', toFileUrl: toFileAssetUrl, ...options });
@@ -124,4 +124,45 @@ test('each image says where it came from: message id, origin line with the time,
   assert.equal(byKey['attachment:att-bad'].origin, 'Attached by you');
   assert.equal(byKey['attachment:att-none'].origin, 'Attached by you');
   assert.equal('messageId' in byKey['attachment:att-none'], false);
+});
+
+const videoPath = 'C:\\x\\video\\20261212_ab12cd34ef56_s01.jpg';
+const stills = (attachment, options = {}) => listVideoStills(attachment, { sessionId: 's1', messageId: 'm1', toFileUrl: toFileAssetUrl, ...options });
+
+test('a sent video lists its eight stills in order, captioned with where each sits in the video, and with no ref', () => {
+  const items = stills({ id: 'vid-1', kind: 'video', assetPath: videoPath, stillCount: 8, durationMs: 8000, displayName: 'Beach.mp4' });
+  assert.equal(items.length, 8);
+  assert.deepEqual(items.map((item) => item.src), Array.from({ length: 8 }, (_, i) => `file:///C:/x/video/20261212_ab12cd34ef56_s0${i + 1}.jpg`));
+  assert.deepEqual(items.map((item) => item.key), Array.from({ length: 8 }, (_, i) => `video:vid-1:${i + 1}`));
+  assert.deepEqual(items[0], { kind: 'source', key: 'video:vid-1:1', sessionId: 's1', src: 'file:///C:/x/video/20261212_ab12cd34ef56_s01.jpg',
+    title: 'Beach.mp4', caption: 'At 0:00 · what Jenny sent to the model', messageId: 'm1' });
+  assert.equal(items[7].caption, 'At 0:07 · what Jenny sent to the model');
+  assert.equal(items.some((item) => 'ref' in item), false, 'copy, save as and show in folder would act on still 1 for every still');
+});
+
+test('video stills: count, minutes, missing duration, odd names and non-videos', () => {
+  assert.equal(stills({ id: 'v', kind: 'video', assetPath: videoPath }).length, 8, 'no stillCount means 8');
+  assert.equal(stills({ id: 'v', kind: 'video', assetPath: videoPath, stillCount: 3 }).length, 3);
+  assert.equal(stills({ id: 'v', kind: 'video', assetPath: videoPath, stillCount: 99 }).length, 8, 'a count outside 1..16 is ignored');
+  assert.equal(stills({ id: 'v', kind: 'video', assetPath: videoPath, stillCount: 16 }).at(-1).src.endsWith('_s16.jpg'), true);
+  const long = stills({ id: 'v', kind: 'video', assetPath: videoPath, stillCount: 8, durationMs: 800000 });
+  assert.equal(long[1].caption, 'At 2:30 · what Jenny sent to the model');
+  const untimed = stills({ id: 'v', kind: 'video', assetPath: videoPath, stillCount: 2, durationMs: 0 });
+  assert.equal(untimed[0].caption, 'What Jenny sent to the model');
+  assert.equal(untimed[0].title, 'Video');
+  const upper = stills({ id: 'v', kind: 'video', assetPath: '/managed/Video/Clip_S01.JPG', stillCount: 2 });
+  assert.deepEqual(upper.map((item) => item.src), ['file:///managed/Video/Clip_s01.jpg', 'file:///managed/Video/Clip_s02.jpg']);
+  const odd = stills({ id: 'v', kind: 'video', assetPath: 'C:\\x\\video\\clip.jpg', stillCount: 8 });
+  assert.deepEqual(odd.map((item) => item.src), ['file:///C:/x/video/clip.jpg'], 'a name that does not end _s01.jpg is one still');
+  assert.deepEqual(stills({ id: 'v', kind: 'video', assetPath: 'https://example.invalid/a_s01.jpg' }), [], 'not a local managed path');
+  assert.deepEqual(stills({ id: 'v', kind: 'image', assetPath: videoPath }), []);
+  assert.equal('messageId' in stills({ id: 'v', kind: 'video', assetPath: videoPath }, { messageId: '' })[0], false);
+});
+
+test('the chat gallery never lists a sent video or its stills', () => {
+  const items = list([{ id: 'm1', role: 'user', attachments: [
+    { id: 'vid-1', kind: 'video', assetPath: videoPath, stillCount: 8, durationMs: 8000 },
+    { id: 'att-1', kind: 'image', assetPath: 'C:\\managed\\cat.png' },
+  ] }]);
+  assert.deepEqual(items.map((item) => item.key), ['attachment:att-1']);
 });

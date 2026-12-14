@@ -25,7 +25,7 @@
 
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
-    || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+    || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
   const FIELDS = Object.freeze({ teamNetAddr: 'address', teamNetRelay: 'relay' });
   // Inputs whose text is a secret (the relay token, a pasted reconnect code): never kept in page state, read
   // from the field when used; the page carries their text across a redraw by this mark.

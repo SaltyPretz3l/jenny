@@ -275,6 +275,33 @@ test('a paused step that changed while it waited classifies as input_changed wit
   }), 'tool');
 });
 
+// F2 (harness session review): an approved step the sidecar preempted for plan drift never ran, so the
+// card offers Continue and diagnostics, never a Retry that would replay the tools that already ran.
+test('a plan_drift preempted turn classifies as approval_preempted with Continue and diagnostics, no Retry', () => {
+  const payload = { status: 'preempted', terminal_subcode: 'plan_drift', retryable: true };
+  const metadata = buildAssistantErrorRecoveryMetadata(payload);
+
+  assert.equal(classifyAssistantError(payload), 'approval_preempted');
+  assert.equal(metadata.recovery_class, 'approval_preempted');
+  assert.equal(metadata.next_action, 'continue_turn');
+  assert.deepEqual(metadata.recovery_actions.map((action) => action.id), ['continue_turn', 'open_diagnostics']);
+  assert.equal(metadata.recovery_actions[0].label, 'Continue');
+  assert.equal(metadata.recovery_title, 'Approved step did not run');
+  assert.match(metadata.recovery_hint, /session changed while it waited/);
+  // The terminal options carry the same status and subcode when the payload does not.
+  assert.equal(classifyAssistantError({ retryable: false }, {
+    terminalStatus: 'preempted', terminalSubcode: 'plan_drift',
+  }), 'approval_preempted');
+  assert.deepEqual(buildAssistantErrorRecoveryMetadata({ ...payload, retryable: false })
+    .recovery_actions.map((action) => action.id), ['continue_turn', 'open_diagnostics']);
+});
+
+test('a preempted turn with another subcode keeps its existing classification', () => {
+  assert.equal(classifyAssistantError({ status: 'preempted', terminal_subcode: 'other', retryable: true }), 'retryable');
+  assert.equal(classifyAssistantError({ status: 'preempted', retryable: true }), 'retryable');
+  assert.equal(classifyAssistantError({ status: 'failed', terminal_subcode: 'plan_drift', retryable: true }), 'retryable');
+});
+
 // Row 166 P2 (C5): Anthropic's billing_error is its own class, not "Provider issue" with Retry first.
 test('CMP-CLOUD-1005 classifies as credit_balance_low with Open Console first and View in logs last', () => {
   assert.equal(CLOUD_ERROR_CODES.CREDIT_LOW, 'CMP-CLOUD-1005');

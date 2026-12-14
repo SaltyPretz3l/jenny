@@ -113,6 +113,59 @@ function buildMp4Args({ input, output, settings, meta }) {
     output,
   ];
 }
+function buildSizzleMp4Args({ input, output, settings, meta }) {
+  return [
+    '-y',
+    ...trimArgs(meta),
+    '-i', input,
+    '-vf', `fps=30,scale=${settings.width}:-2:flags=lanczos,format=yuv420p`,
+    '-c:v', 'libx264',
+    '-preset', 'slow',
+    '-crf', '17',
+    '-movflags', '+faststart',
+    '-an',
+    output,
+  ];
+}
+function buildSplitFrameMp4Args({ desktopInput, phoneInput, output, meta, sizzle = false }) {
+  const tailSeconds = roundToMillis(Number(meta.tailHoldMs) / 1000);
+  const tailAndFade = sizzle
+    ? 'fps=30,format=yuv420p'
+    : `tpad=stop_mode=clone:stop_duration=${tailSeconds},${fadeFilter(meta)},format=yuv420p`;
+  const filterGraph = [
+    '[0:v]scale=980:680:force_original_aspect_ratio=decrease:flags=lanczos,'
+      + 'pad=980:680:(ow-iw)/2:(oh-ih)/2:color=#0b0e14[desk]',
+    '[1:v]scale=260:680:force_original_aspect_ratio=decrease:flags=lanczos,'
+      + 'pad=260:680:(ow-iw)/2:(oh-ih)/2:color=#141923[phone]',
+    `[desk][phone]hstack=inputs=2,pad=1280:720:(ow-iw)/2:(oh-ih)/2:color=#0b0e14,${tailAndFade}[v]`,
+  ].join(';');
+  return [
+    '-y',
+    ...trimArgs(meta),
+    '-i', desktopInput,
+    ...trimArgs(meta),
+    '-i', phoneInput,
+    '-filter_complex', filterGraph,
+    '-map', '[v]',
+    '-c:v', 'libx264',
+    '-preset', 'slow',
+    '-crf', sizzle ? '17' : '21',
+    '-movflags', '+faststart',
+    '-an',
+    output,
+  ];
+}
+function parseEncodeArgs(argv = process.argv.slice(2)) {
+  let mp4Only = false;
+  let sizzle = false;
+  const requestedBasenames = [];
+  for (const arg of argv) {
+    if (arg === '--mp4-only') mp4Only = true;
+    else if (arg === '--sizzle') sizzle = true;
+    else requestedBasenames.push(arg);
+  }
+  return { mp4Only, sizzle, requestedBasenames };
+}
 function buildFrameProbeArgs(input) {
   return [
     '-v', 'error', '-count_frames', '-select_streams', 'v:0',
@@ -242,13 +295,19 @@ function metaPaths(artifactsDir, requestedBasenames) {
     .sort();
 }
 
-function encodeClip({ artifactsDir, mediaDir, metaPath }) {
+function encodeClip({ artifactsDir, mediaDir, metaPath, mp4Only = false, sizzle = false }) {
   const meta = JSON.parse(fs.readFileSync(metaPath, 'utf8'));
   const basename = assertBasename(meta.outputBasename);
   const input = path.join(artifactsDir, clipFileName(basename, 'webm'));
+  const phoneInput = meta.phoneRecording
+    ? path.join(artifactsDir, path.basename(String(meta.phoneRecording)))
+    : null;
+  const hasPhone = Boolean(phoneInput && fs.existsSync(phoneInput));
   const palettePath = path.join(artifactsDir, clipFileName(basename, 'palette.png'));
-  const gifOutput = path.join(mediaDir, clipFileName(basename, 'gif'));
-  const mp4Output = path.join(mediaDir, clipFileName(basename, 'mp4'));
+  const targetDir = sizzle ? path.join(artifactsDir, 'sizzle') : mediaDir;
+  fs.mkdirSync(targetDir, { recursive: true });
+  const gifOutput = path.join(targetDir, clipFileName(basename, 'gif'));
+  const mp4Output = path.join(targetDir, clipFileName(basename, 'mp4'));
 
   if (!fs.existsSync(input)) {
     throw new Error(`Missing recording: ${input}`);
@@ -268,17 +327,40 @@ function encodeClip({ artifactsDir, mediaDir, metaPath }) {
     return false;
   }
 
+  if (sizzle) {
+    const args = hasPhone
+      ? buildSplitFrameMp4Args({ desktopInput: input, phoneInput, output: mp4Output, meta, sizzle: true })
+      : buildSizzleMp4Args({ input, output: mp4Output, settings: DEFAULT_ENCODE, meta });
+    runCommand('ffmpeg', args);
+    const mp4Bytes = fs.statSync(mp4Output).size;
+    console.log(`${basename}: sizzle mp4 ${mp4Bytes} bytes (${hasPhone ? 'split-frame' : '30fps crf17'})`);
+    return true;
+  }
+
+  const mp4Args = hasPhone
+    ? buildSplitFrameMp4Args({ desktopInput: input, phoneInput, output: mp4Output, meta, sizzle: false })
+    : buildMp4Args({ input, output: mp4Output, settings: DEFAULT_ENCODE, meta });
+  runCommand('ffmpeg', mp4Args);
+  const mp4Bytes = fs.statSync(mp4Output).size;
+
+  if (mp4Only) {
+    console.log(`${basename}: mp4 ${mp4Bytes} bytes${hasPhone ? ' (split-frame)' : ''}`);
+    return true;
+  }
+
   let settings = Object.assign({}, DEFAULT_ENCODE);
   let ladderIndex = 0;
   let overBudget = false;
+  const gifSource = hasPhone ? mp4Output : input;
+  const gifMeta = hasPhone ? { ...meta, leadInMs: 0, tailHoldMs: 0, recordedMs: null } : meta;
   while (true) {
-    runCommand('ffmpeg', buildGifPaletteArgs({ input, palettePath, settings, meta }));
+    runCommand('ffmpeg', buildGifPaletteArgs({ input: gifSource, palettePath, settings, meta: gifMeta }));
     runCommand('ffmpeg', buildGifEncodeArgs({
-      input,
+      input: gifSource,
       palettePath,
       output: gifOutput,
       settings,
-      meta,
+      meta: gifMeta,
     }));
     if (fs.statSync(gifOutput).size <= settings.sizeBudgetBytes) {
       break;
@@ -293,10 +375,7 @@ function encodeClip({ artifactsDir, mediaDir, metaPath }) {
     ladderIndex = next.index;
   }
 
-  // The MP4 is not size-laddered: it always keeps the default width.
-  runCommand('ffmpeg', buildMp4Args({ input, output: mp4Output, settings: DEFAULT_ENCODE, meta }));
   const gifBytes = fs.statSync(gifOutput).size;
-  const mp4Bytes = fs.statSync(mp4Output).size;
   const budgetStatus = overBudget ? ' | OVER BUDGET' : '';
   console.log(`${basename}: gif ${gifBytes} bytes (fps ${settings.fps}, width ${settings.width}, `
     + `colors ${settings.maxColors}) | mp4 ${mp4Bytes} bytes${budgetStatus}`);
@@ -309,9 +388,10 @@ function main() {
   const mediaDir = path.join(repoRoot, 'docs', 'media');
   fs.mkdirSync(mediaDir, { recursive: true });
 
+  const { mp4Only, sizzle, requestedBasenames } = parseEncodeArgs(process.argv.slice(2));
   let skipped = false;
-  for (const metaPath of metaPaths(artifactsDir, process.argv.slice(2))) {
-    if (!encodeClip({ artifactsDir, mediaDir, metaPath })) {
+  for (const metaPath of metaPaths(artifactsDir, requestedBasenames)) {
+    if (!encodeClip({ artifactsDir, mediaDir, metaPath, mp4Only, sizzle })) {
       skipped = true;
     }
   }
@@ -332,6 +412,7 @@ if (require.main === module) {
 module.exports = {
   DEFAULT_ENCODE, LADDER, nextLadderStep, trimWindow, videoFilter,
   buildGifPaletteArgs, buildGifEncodeArgs, buildMp4Args,
+  buildSizzleMp4Args, buildSplitFrameMp4Args, parseEncodeArgs,
   buildFrameProbeArgs, buildDecimateArgs, parseFrameProbe,
   countDecimateKept, assessRecording,
 };

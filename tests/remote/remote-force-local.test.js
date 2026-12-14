@@ -7,11 +7,7 @@ const test = require('node:test');
 
 const { createRemoteForceLocal, forceLocalOn } = require('../../services/remote/remote-force-local');
 
-function deferred() {
-  let resolve;
-  const promise = new Promise((done) => { resolve = done; });
-  return { promise, resolve };
-}
+const { deferred } = require('../helpers/deferred');
 
 function setup(initial = 'disabled') {
   const state = { mode: initial, log: [], gate: null, errors: [] };

@@ -10,7 +10,7 @@ const assert = require('node:assert/strict');
 const { JSDOM } = require('jsdom');
 
 const model = require('../services/boards/board-model');
-const { createMemoryBoardSource } = require('../renderer/features/board/board-source-memory');
+const { createMemoryBoardSource } = require('./helpers/board-source-memory');
 const { createBridgeBoardSource, createScopedBoardSource } = require('../renderer/features/board/board-source-bridge');
 const { createTeamBoardSource, copyBoardToTeam } = require('../renderer/features/board/board-source-team');
 const { createProjectTracker } = require('../renderer/features/board/board-project');

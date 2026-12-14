@@ -201,7 +201,7 @@ test('constructs exactly one BrowserWindow with the hardened option shape', () =
 });
 
 test('the window opens in the saved palette, and a new profile in the fresh default', () => {
-  const appearanceUtils = require('../renderer/shared/appearance-utils');
+  const appearanceUtils = require('../shared/appearance-utils');
   const backgroundFor = (getPortableAppearance) => {
     const { deps, FakeBrowserWindow } = makeDeps({ getPortableAppearance });
     createMainWindowWithDeps(deps);

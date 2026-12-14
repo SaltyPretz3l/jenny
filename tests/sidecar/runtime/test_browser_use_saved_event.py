@@ -68,7 +68,7 @@ def _rendered(tool_name: str, metadata: dict[str, Any]) -> tuple[dict[str, Any],
         latest_user_content="open shop.example",
         canonical_session_messages=[],
         session_title="",
-        brain_container=_brain(engine=engine, feature_flags={"canonical_turn_events": True}),
+        brain_container=_brain(engine=engine),
         decision=decision,
     )
     turn_events = [n["params"] for n in response.notifications if n.get("method") == TURN_EVENT_METHOD]
@@ -151,3 +151,27 @@ def test_a_decision_snapshot_hashes_what_the_turn_log_keeps() -> None:
     plan = SimpleNamespace(outcomes=[outcome])
     assert _completed(plan, []) == outcome_refs([outcome])
     assert _completed(plan, outcome_refs([outcome])) == outcome_refs([outcome]), "an earlier snapshot does not conflict"
+
+
+def test_a_reference_hashes_the_capped_and_redacted_text_the_turn_log_keeps() -> None:
+    """A result over the 16 KiB event cap, or holding a redacted value, must still verify.
+
+    Electron proves a checkpoint by hashing each saved ``tool_output_summary``. Hashing the
+    uncapped output made every resource or decision wait after a long read fail its proof
+    (``runtime_resource_progress_unproven``) and end the turn.
+    """
+    big = "data:image/png;base64,QUJD sk-abcdefgh12345 " + ("é line of a long diff\n" * 1200)
+    outcome = ToolExecutionOutcome(
+        call_id="call-1", tool_name="read_file", output=big, success=True, tool_input={"path": "a"},
+    )
+    event = ToolResultEvent(call_id="call-1", tool_name="read_file", success=True, content=big,
+                            tool_input={"path": "a"}, metadata=None)
+    kept = _serialize_turn_event(event, "req", trace_id=None, session_id="sess", seq=1)["params"]["payload"][
+        "tool_output_summary"]
+    assert len(kept.encode()) == 16384 and kept.endswith("…") and "sk-abcdefgh" not in kept
+    ref = outcome_refs([outcome])[0]
+    assert ref["result_sha256"] == hashlib.sha256(kept.encode()).hexdigest()
+    # A resume rebuilds the outcome from the saved text; its hash must not move.
+    hydrated = replace(outcome, output=kept)
+    assert outcome_refs([hydrated]) == [ref]
+    assert _completed(SimpleNamespace(outcomes=[hydrated]), [ref]) == [ref]

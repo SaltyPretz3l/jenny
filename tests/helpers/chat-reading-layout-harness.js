@@ -106,7 +106,7 @@ const frames = (page, count = 2) => page.evaluate((n) => new Promise((resolve) =
    (the app's CSS, no inline grid override). */
 async function mountReadingLayout(browser, { viewport, split, sidebarCollapsed = false }) {
   const page = await mountComposer(browser, { paneWidth: 600, streaming: true, viewport });
-  await page.addScriptTag({ content: fs.readFileSync(path.join(ROOT, 'renderer/shared/appearance-utils.js'), 'utf8') });
+  await page.addScriptTag({ content: fs.readFileSync(path.join(ROOT, 'shared/appearance-utils.js'), 'utf8') });
   await page.evaluate(({ html, split: wantSplit, collapsed }) => {
     if (collapsed) {
       // The view-panel registry's collapsed state (SIDEBAR_COLLAPSED_WIDTH = 84px).

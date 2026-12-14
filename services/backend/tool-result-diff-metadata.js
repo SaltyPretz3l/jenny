@@ -15,6 +15,7 @@ const { normalizeProposalResultMetadata } = require('./proposal-result-metadata'
 const { normalizeNextStepResultMetadata } = require('./next-step-result-metadata');
 const { normalizeSandboxResultMetadata } = require('./sandbox-result-metadata');
 const { boundedUntypedStorageMetadata } = require('./tool-result-metadata-bounds');
+const { hideSensitiveDiff } = require('../tools/sensitive-write-input');
 const {
   normalizeScriptedChangeReview: normalizeScriptedChangeReviewRecord,
 } = require('./scripted-change-review-metadata');
@@ -332,7 +333,7 @@ function normalizeToolResultDiffMetadata(value, options = {}) {
   if (oldPath) {
     normalized.old_path = oldPath;
   }
-  return normalized;
+  return hideSensitiveDiff(normalized, value, options);
 }
 
 function normalizeToolResultDiffsMetadata(value, options = {}) {
@@ -475,6 +476,9 @@ function normalizeUserQuestionsResultMetadata(source) {
   // An answer typed in the composer instead of the form (ask-user-tool.js LIMITS.reply).
   const reply = kind === 'user_questions_answered' && typeof source.reply === 'string' ? source.reply.trim().slice(0, 2000) : '';
   if (reply) normalized.reply = reply;
+  // A note typed in the composer beside the card's picks (ask-user-tool.js LIMITS.note).
+  const note = kind === 'user_questions_answered' && typeof source.note === 'string' ? source.note.trim().slice(0, 2000) : '';
+  if (note) normalized.note = note;
   return normalized;
 }
 

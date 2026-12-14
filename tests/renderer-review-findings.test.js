@@ -8,7 +8,7 @@ const assert = require('node:assert/strict');
 const { JSDOM } = require('jsdom');
 
 const findings = require('../renderer/chat/renderer-review-findings');
-const { escapeHtml } = require('../renderer/shared/string-utils');
+const { escapeHtml } = require('../shared/string-utils');
 
 const OUTPUT = JSON.stringify({
   kind: 'review_findings',

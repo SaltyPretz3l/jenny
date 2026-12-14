@@ -23,7 +23,7 @@
     if (globalThis[globalName]) return globalThis[globalName];
     try { return typeof require === 'function' ? require(path) || null : null; } catch (_error) { return null; }
   }
-  const escapeHtml = (load('stringUtils', '../shared/string-utils') || {}).escapeHtml;
+  const escapeHtml = (load('stringUtils', '../../shared/string-utils') || {}).escapeHtml;
   const explorer = () => load('rendererTeamProjectFiles', './renderer-team-project-files');
   const menuApi = () => (globalThis.inventory && globalThis.inventory.contextMenu) || globalThis.inventoryContextMenu || null;
   const actionButton = (o) => ((globalThis.inventory || 0).actionButton || require('../inventory/action-button').actionButton)(o);

@@ -4,64 +4,21 @@
 //! platforms each child is started in its own process group by the slice that starts it.
 
 #[cfg(windows)]
-use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
-#[cfg(windows)]
-use windows_sys::Win32::System::JobObjects::AssignProcessToJobObject;
-
-/// A new unnamed job whose processes all end when its last handle closes.
-#[cfg(windows)]
-fn kill_on_close_job() -> Option<HANDLE> {
-    use std::ffi::c_void;
-    use std::mem::{size_of, zeroed};
-    use std::ptr::null;
-
-    use windows_sys::Win32::System::JobObjects::{
-        CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject,
-        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
-    };
-
-    // SAFETY: null attributes and a null name create an unnamed job.
-    let job = unsafe { CreateJobObjectW(null(), null()) };
-    if job.is_null() {
-        return None;
-    }
-    // SAFETY: the struct is plain integers and pointers; all-zero is valid.
-    let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { zeroed() };
-    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-    // SAFETY: `limits` is a fully initialised struct of the class and size passed.
-    let set = unsafe {
-        SetInformationJobObject(
-            job,
-            JobObjectExtendedLimitInformation,
-            (&raw const limits).cast::<c_void>(),
-            size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
-        )
-    };
-    if set == 0 {
-        // SAFETY: `job` is a handle this function opened and no longer needs.
-        unsafe { CloseHandle(job) };
-        return None;
-    }
-    Some(job)
-}
+use jenny_win_proc::{KillOnCloseJob, OwnedHandle};
 
 /// Puts this process in a kill-on-close job. `false` when the platform has no jobs or a
 /// step failed; the helper still runs, and `ping` reports it.
 #[cfg(windows)]
 pub fn contain_children() -> bool {
-    use windows_sys::Win32::System::Threading::GetCurrentProcess;
-
-    let Some(job) = kill_on_close_job() else {
+    let Ok(job) = KillOnCloseJob::create() else {
         return false;
     };
-    // SAFETY: `job` is a valid job handle and the pseudo-handle names this process.
-    if unsafe { AssignProcessToJobObject(job, GetCurrentProcess()) } == 0 {
-        // SAFETY: `job` is a handle this function opened and no longer needs.
-        unsafe { CloseHandle(job) };
+    if !job.assign_current_process() {
         return false;
     }
     // The handle is kept open on purpose until the process exits: closing it is what
     // ends the children.
+    let _ = job.into_raw();
     true
 }
 
@@ -69,25 +26,17 @@ pub fn contain_children() -> bool {
 /// ended: by [`CaptureJob::terminate`], and in any case when the value drops. Jobs nest,
 /// so the child also stays in the helper's own job.
 #[cfg(windows)]
-pub struct CaptureJob(HANDLE);
-
-// SAFETY: a job handle is a kernel object reference with no thread affinity; the value
-// is owned by one thread at a time and closed once, in `drop`.
-#[cfg(windows)]
-unsafe impl Send for CaptureJob {}
+pub struct CaptureJob(KillOnCloseJob);
 
 #[cfg(windows)]
 impl CaptureJob {
     pub fn new() -> Option<Self> {
-        kill_on_close_job().map(Self)
+        KillOnCloseJob::create().ok().map(Self)
     }
 
     /// Adds a started child. `false` when Windows refused.
     pub fn assign(&self, child: &std::process::Child) -> bool {
-        use std::os::windows::io::AsRawHandle;
-        // SAFETY: both handles are valid: the job is owned by `self` and the process
-        // handle is owned by `child`, which outlives the call.
-        unsafe { AssignProcessToJobObject(self.0, child.as_raw_handle()) != 0 }
+        self.0.assign_child(child)
     }
 
     /// The working set of every process in the job, summed. `None` when Windows would
@@ -123,7 +72,7 @@ impl CaptureJob {
         // failure after filling what fits, so the result is read from the counts.
         unsafe {
             QueryInformationJobObject(
-                self.0,
+                self.0.raw(),
                 JobObjectBasicProcessIdList,
                 (&raw mut list).cast::<c_void>(),
                 size_of::<ProcessIds>() as u32,
@@ -141,17 +90,18 @@ impl CaptureJob {
             };
             // SAFETY: OpenProcess takes integers; a null handle means the process is
             // gone or closed to us, and is skipped.
-            let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
-            if process.is_null() {
+            let Some(process) = OwnedHandle::from_raw(unsafe {
+                OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid)
+            }) else {
                 continue;
-            }
+            };
             // SAFETY: the struct is plain integers; all-zero is valid.
             let mut counters: PROCESS_MEMORY_COUNTERS = unsafe { zeroed() };
-            // SAFETY: `process` is a handle opened above; `counters` is a struct of the
+            // SAFETY: `process` is a handle owned above; `counters` is a struct of the
             // size passed.
             let read = unsafe {
                 K32GetProcessMemoryInfo(
-                    process,
+                    process.raw(),
                     &raw mut counters,
                     size_of::<PROCESS_MEMORY_COUNTERS>() as u32,
                 )
@@ -159,26 +109,20 @@ impl CaptureJob {
             if read != 0 {
                 total = total.saturating_add(counters.WorkingSetSize as u64);
             }
-            // SAFETY: `process` was opened above and is closed exactly once.
-            unsafe { CloseHandle(process) };
         }
         Some(total)
     }
 
     /// Ends every process in the job.
     pub fn terminate(&self) {
-        use windows_sys::Win32::System::JobObjects::TerminateJobObject;
-        // SAFETY: the job handle is owned by `self` and still open.
-        unsafe { TerminateJobObject(self.0, 1) };
+        self.0.terminate();
     }
 }
 
 #[cfg(windows)]
 impl Drop for CaptureJob {
     fn drop(&mut self) {
-        self.terminate();
-        // SAFETY: the handle was opened by `new` and is closed exactly once, here.
-        unsafe { CloseHandle(self.0) };
+        self.0.terminate();
     }
 }
 

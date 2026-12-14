@@ -6,15 +6,7 @@ const assert = require('node:assert/strict');
 const { WorkspaceFileMapService } = require('../services/workspace-file-map-service');
 const { WorkspaceRootCoordinator } = require('../services/workspace-root-coordinator');
 
-function deferred() {
-  let resolve;
-  let reject;
-  const promise = new Promise((resolvePromise, rejectPromise) => {
-    resolve = resolvePromise;
-    reject = rejectPromise;
-  });
-  return { promise, resolve, reject };
-}
+const { deferred } = require('./helpers/deferred');
 
 // --- Fakes -------------------------------------------------------------
 // Constructor-injected fakes per this repo's DI convention: no real engine,

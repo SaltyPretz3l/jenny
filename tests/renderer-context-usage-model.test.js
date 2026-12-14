@@ -426,3 +426,14 @@ test('the fallback memo notices an audio clip whose duration changed', () => {
   });
   assert.equal(long.usedTokens - short.usedTokens, 780 - 13);
 });
+
+test('row 143 S3: a video costs one image estimate per still and its soundtrack adds nothing', () => {
+  const still = model.ATTACHMENT_IMAGE_TOKEN_ESTIMATE;
+  assert.equal(model.estimateAttachmentTokens([{ kind: 'video', stillCount: 8, hasSound: true, durationMs: 60000 }]), 8 * still);
+  assert.equal(model.estimateAttachmentTokens([{ kind: 'video', stillCount: 3 }]), 3 * still);
+  assert.equal(model.estimateAttachmentTokens([{ kind: 'video' }]), 8 * still);
+  assert.equal(model.estimateAttachmentTokens([{ kind: 'video', stillCount: 0 }]), 8 * still);
+  assert.equal(model.estimateAttachmentTokens([{ kind: 'video', stillCount: 2.5 }]), 8 * still);
+  assert.equal(model.estimateAttachmentTokens([{ kind: 'video', stillCount: 99 }]), 16 * still);
+  assert.equal(model.estimateAttachmentTokens([{ kind: 'video', stillCount: 8 }, { kind: 'image' }]), 9 * still);
+});

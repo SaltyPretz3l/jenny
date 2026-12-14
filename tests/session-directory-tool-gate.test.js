@@ -7,7 +7,6 @@ const {
 } = require('../services/backend/session-directory-tool-gate');
 const { managedToolPreferenceInput } = require('../services/backend/managed-sidecar-chat-helpers');
 const { previewContext } = require('../services/backend/context-preview');
-const { buildFeatureFlagDefaults, INTERNAL_FEATURE_FLAG_KEYS } = require('../services/feature-flags');
 const { ALWAYS_ON_TOOL_NAMES, surfaceFamilyForTool } = require('../services/tools/tool-surface-families');
 
 const DIRECTORY = ['session_status', 'session_stop', 'session_transcript', 'sessions_list'];
@@ -66,15 +65,10 @@ test('the primary_chat kill switch scopes the primary like any other chat', () =
   assert.equal(directoryToolsOffered(service, { sessionId: 'p', session: { id: 'p', session_role: 'primary' } }), false);
 });
 
-test('kill switches: the gate flag off or the directory flag off leave the request unchanged', () => {
-  for (const featureFlags of [{ session_directory_tool_gate: false }, { tools_session_directory_enabled: false }]) {
-    const service = serviceWith([], featureFlags);
-    assert.equal(withDirectoryToolGate(service, { sessionId: 's1', session: { id: 's1' } }, undefined), undefined);
-    assert.equal(service.calls, 0);
-  }
-  assert.equal(buildFeatureFlagDefaults({}).session_directory_tool_gate, true);
-  assert.equal(buildFeatureFlagDefaults({ JENNY_ENABLE_SESSION_DIRECTORY_TOOL_GATE: '0' }).session_directory_tool_gate, false);
-  assert.ok(INTERNAL_FEATURE_FLAG_KEYS.includes('session_directory_tool_gate'));
+test('kill switch: the directory flag off leaves the request unchanged', () => {
+  const service = serviceWith([], { tools_session_directory_enabled: false });
+  assert.equal(withDirectoryToolGate(service, { sessionId: 's1', session: { id: 's1' } }, undefined), undefined);
+  assert.equal(service.calls, 0);
 });
 
 test('an unreadable session listing gates the tools (fail closed)', () => {

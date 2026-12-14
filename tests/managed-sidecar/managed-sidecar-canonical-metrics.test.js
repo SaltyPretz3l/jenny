@@ -124,8 +124,6 @@ test('managed chat stream runtime canonical bridge projects text once and suppre
     currentModel: 'test-model',
     pendingToolApprovals: new Map(),
     featureFlags: {
-      canonical_turn_events: true,
-      canonical_bridge: true,
     },
     emit(eventName, payload) {
       if (eventName === 'chat-stream') {
@@ -173,7 +171,6 @@ test('managed chat stream runtime canonical bridge projects text once and suppre
     transcriptPrompt: 'Prompt',
     userMessageId: 'user-stream-canonical-bridge',
     turnEventCollector,
-    canonicalBridge: true,
   });
   const toolContext = {
     seenToolCalls: new Set(),
@@ -248,7 +245,6 @@ test('managed chat canonical-only text settles byte-identically without chat.tok
   const service = {
     currentModel: 'test-model',
     pendingToolApprovals: new Map(),
-    featureFlags: { canonical_turn_events: true, canonical_bridge: true },
     emit(eventName, payload) {
       if (eventName === 'chat-stream') emitted.push(payload);
     },
@@ -290,7 +286,6 @@ test('managed chat canonical-only text settles byte-identically without chat.tok
     transcriptPrompt: 'Prompt',
     userMessageId: 'user-canonical-only-text',
     turnEventCollector,
-    canonicalBridge: true,
   });
   const toolContext = {
     seenToolCalls: new Set(),
@@ -352,8 +347,6 @@ test('managed chat stream runtime canonical bridge dedupes unsequenced legacy te
     currentModel: 'test-model',
     pendingToolApprovals: new Map(),
     featureFlags: {
-      canonical_turn_events: true,
-      canonical_bridge: true,
     },
     emit(eventName, payload) {
       if (eventName === 'chat-stream') {
@@ -401,7 +394,6 @@ test('managed chat stream runtime canonical bridge dedupes unsequenced legacy te
     transcriptPrompt: 'Prompt',
     userMessageId: 'user-stream-canonical-unsequenced',
     turnEventCollector,
-    canonicalBridge: true,
   });
   const toolContext = {
     seenToolCalls: new Set(),
@@ -453,8 +445,6 @@ test('managed chat stream runtime canonical bridge appends completion suffix aft
     currentModel: 'test-model',
     pendingToolApprovals: new Map(),
     featureFlags: {
-      canonical_turn_events: true,
-      canonical_bridge: true,
     },
     emit(eventName, payload) {
       if (eventName === 'chat-stream') {
@@ -502,7 +492,6 @@ test('managed chat stream runtime canonical bridge appends completion suffix aft
     transcriptPrompt: 'Prompt',
     userMessageId: 'user-stream-canonical-completion-suffix',
     turnEventCollector,
-    canonicalBridge: true,
   });
   const toolContext = {
     seenToolCalls: new Set(),
@@ -560,8 +549,6 @@ test('managed chat stream runtime canonical bridge clears text dedupe state on s
     currentModel: 'test-model',
     pendingToolApprovals: new Map(),
     featureFlags: {
-      canonical_turn_events: true,
-      canonical_bridge: true,
     },
     emit(eventName, payload) {
       if (eventName === 'chat-stream') {
@@ -612,7 +599,6 @@ test('managed chat stream runtime canonical bridge clears text dedupe state on s
     transcriptPrompt: 'Prompt',
     userMessageId: 'user-stream-canonical-reset',
     turnEventCollector,
-    canonicalBridge: true,
   });
   const toolContext = {
     seenToolCalls: new Set(),
@@ -665,8 +651,6 @@ test('managed chat stream runtime canonical bridge dedupes mixed legacy and cano
     currentModel: 'test-model',
     pendingToolApprovals: new Map(),
     featureFlags: {
-      canonical_turn_events: true,
-      canonical_bridge: true,
     },
     emit(eventName, payload) {
       if (eventName === 'chat-stream') {
@@ -714,7 +698,6 @@ test('managed chat stream runtime canonical bridge dedupes mixed legacy and cano
     transcriptPrompt: 'Prompt',
     userMessageId: 'user-stream-canonical-mixed-tool',
     turnEventCollector,
-    canonicalBridge: true,
   });
   const toolContext = {
     seenToolCalls: new Set(),
@@ -784,8 +767,6 @@ test('managed chat stream runtime canonical bridge projects tool lifecycle witho
     currentModel: 'test-model',
     pendingToolApprovals: new Map(),
     featureFlags: {
-      canonical_turn_events: true,
-      canonical_bridge: true,
     },
     emit(eventName, payload) {
       if (eventName === 'chat-stream') {
@@ -835,7 +816,6 @@ test('managed chat stream runtime canonical bridge projects tool lifecycle witho
     userMessageId: 'user-stream-canonical-tool',
     turnEventCollector,
     turnMetrics,
-    canonicalBridge: true,
   });
   const toolContext = {
     seenToolCalls: new Set(),

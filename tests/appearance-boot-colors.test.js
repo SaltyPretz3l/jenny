@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { JSDOM } = require('jsdom');
 
-const appearanceUtils = require('../renderer/shared/appearance-utils.js');
+const appearanceUtils = require('../shared/appearance-utils.js');
 
 const STYLES = path.join(__dirname, '..', 'styles');
 const TOKENS = { bg: '--bg-base', text: '--text-primary', textSecondary: '--text-secondary', cyan: '--accent-cyan', accent: '--accent' };

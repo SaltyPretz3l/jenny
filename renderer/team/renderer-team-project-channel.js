@@ -13,7 +13,8 @@
  * canStop() (the running turn's prompter or a project admin, row 223 C4), gpuWait() (row 223: where the running turn waits for a
  * shared GPU, in words, or ''), running(), streamId(), asking(), projectName(), modelName(saved), liveText() (the stream's words last parsed),
  * notes() (row 172: the quiet lines of changes to Jenny's model and tools, in time order; they join the log by time),
- * doc() and sessionKey (the step lines are read with a document), stepNotes(item) (row 221 C6: Map(call id -> note)) }. */
+ * doc() and sessionKey (the step lines are read with a document), stepNotes(item) (row 221 C6: Map(call id -> note)),
+ * exec (row 145 C6, C7: renderer-team-exec-live.js, a running command's live output; optional) }. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
     module.exports = factory(require('./renderer-team-project-timeline'), require('./renderer-team-message-row'), require('./renderer-team-project-column'),
@@ -28,7 +29,7 @@
 
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
-    || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+    || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
   // The inventory's button builder: the app's global, or under Node the module at first use (the app's `require` throws).
   let nodeButton;
   const actionButton = (o) => ((globalThis.inventory || 0).actionButton || nodeButton || (nodeButton = require('../inventory/action-button')))(o);
@@ -43,6 +44,7 @@
   function createChannel(o) {
     const s = o.s;
     const plan = o.plan || { blank: (x) => x, cardsHtml: () => '', footHtml: () => '', popHtml: () => '', version: () => 0 }; // row 175 item 7
+    const exec = o.exec || { noteMode() {}, mode: () => '', lastLine: () => '', decorate() {} }; // row 145: a command's live output (renderer-team-exec-live.js)
     const grouped = { held: null, active: null, items: [] };
     const leads = new Map(); // turn id -> { sig, model, notes, open, keep, html }
     const stepMemo = new Map(); // turn id -> { src, tools, running, sig, model }: a turn's steps are read once per change
@@ -90,8 +92,11 @@
 
     function chipOf(item, v) {
       const isLive = item === v.live;
+      // Row 145 C6: the mode a command's approval named is kept for the line that says it runs; who pressed Stop here, for the line that says it stopped.
+      for (const a of pending()) if (a.exec && a.call_id) exec.noteMode(a.call_id, a.exec.mode);
+      const stoppedBy = s.stoppedBy && item.id === s.stoppedFor ? (s.stoppedBy === o.me() ? jt('team.turn.stoppedByYou', 'you') : o.nameOf(s.stoppedBy)) : '';
       const st = tl.chipState({ turn: item, stream: isLive ? s.stream : null, question: isLive && o.asking().length > 0, approval: isLive && pending().length > 0, now: o.clock(),
-        thoughtMs: s.thought.get(item.id) });
+        thoughtMs: s.thought.get(item.id), execMode: exec.mode, stoppedBy });
       // A turn waiting on a person does not tick: the row's cards keep what was picked and typed.
       return st.state === 'asks' ? { ...st, elapsed: '' } : st;
     }
@@ -139,7 +144,7 @@
       const settled = st.state === 'done';
       const top = work.html || settled ? tl.turnLineHtml({ head: work.html, label: st.label, tail: details }) : '';
       const label = gpu || (waits ? jt('team.turn.tool', '{tool} · {subject}', { tool: st.label, subject: waits }) : st.label);
-      const status = settled ? '' : steps.liveLineHtml({ state: st.state, label, elapsed: st.elapsed, canStop,
+      const status = settled ? '' : steps.liveLineHtml({ state: st.state, label, elapsed: st.elapsed, canStop, command: Boolean(st.exec), out: st.exec ? exec.lastLine(st.exec.callId) : '',
         tail: (top ? '' : details) + (canRetry ? tl.sendAgainHtml(item.id) : '') });
       return top + work.body + status + tl.reasonHtml(st.reason);
     }
@@ -157,7 +162,7 @@
       const gpu = item === v.live && item.status === 'running' && st.state !== 'asks' && o.gpuWait ? o.gpuWait() : '';
       const compacted = Math.max(item.compactions || 0, item === v.live && s.stream ? s.stream.compacted || 0 : 0);
       const waits = item === v.live && st.state === 'asks' && pending().length ? waitsFor() : '';
-      const sig = [st.state, st.label, st.elapsed, pane, open, canStop, canRetry, st.reason || '', compacted, waits, gpu].join('\u0000');
+      const sig = [st.state, st.label, st.elapsed, pane, open, canStop, canRetry, st.reason || '', compacted, waits, gpu, st.exec ? st.exec.callId + '\u0001' + exec.lastLine(st.exec.callId) : ''].join('\u0000');
       const hit = leads.get(item.id);
       const same = Boolean(hit) && hit.sig === sig && hit.model === model && hit.notes === notes;
       const keep = hit && hit.model === model && hit.notes === notes && hit.open === open ? hit.keep : (stepVer += 1);
@@ -259,7 +264,7 @@
         ? { kind: t.status, text: st.reason ? jt('team.turn.endWhy', '{label}. {reason}', { label: st.label, reason: st.reason }) : st.label } : null;
       return { turnId: t.id, title: jt('team.turn.title', 'Jenny’s work'), sub: sub.filter(Boolean).join(' · '), promptBy: by, live: isLive, end,
         canStop: isLive && o.canStop() && Boolean(o.streamId()),
-        canPrev: at > 0 || o.history.more(), canNext: at < v.turns.length - 1, messages, decorate: (el) => steps.applyNotes(el, notesOf(t)),
+        canPrev: at > 0 || o.history.more(), canNext: at < v.turns.length - 1, messages, decorate: (el) => { steps.applyNotes(el, notesOf(t)); exec.decorate(el, messages); },
         // The panel never draws an approval card (row 221 C5): while one waits it says so in one line.
         extraHtml: (t === v.live ? (pending().length ? steps.waitsHtml(waitsFor()) : '') + cardsHtml() : '') + plan.popHtml(t) };
     }

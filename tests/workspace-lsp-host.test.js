@@ -502,3 +502,34 @@ test('D3: a container server that cannot be found says why, and the agent never 
   answer = { ok: true, code: 0, stdout: '/workspaces/proj/node_modules/.bin/clangd\n', stderr: '', truncated: false };
   assert.deepEqual(await host.updateDocument(ROOT, 'cpp', { path: FILE, text: 'x', languageId: 'c', holder: 'agent' }), { ok: false, code: 'project_local_server' });
 });
+
+test('row 236 W3.2: a sync against a server that is untrusted, missing or failed repeats nothing after the first', async (t) => {
+  const logs = [];
+  const { state, host, states } = setup(t, { host: { logger: (level, event, fields) => logs.push([event, fields.state, fields.reason]) } });
+  state.trusted = false;
+  for (let version = 0; version < 5; version += 1) {
+    assert.deepEqual(await host.updateDocument(ROOT, 'cpp', { path: FILE, text: `int a${version};`, languageId: 'c' }), { ok: false, code: 'needs_trust' });
+  }
+  assert.deepEqual(states(), ['stopped:needs_trust']);
+  assert.deepEqual(logs, [['lsp.state', 'stopped', 'needs_trust']]);
+  state.trusted = true;
+  state.server = { ok: false, code: 'not_found' };
+  for (let version = 0; version < 3; version += 1) {
+    assert.deepEqual(await host.updateDocument(ROOT, 'cpp', { path: FILE, text: `int b${version};`, languageId: 'c' }), { ok: false, code: 'not_found' });
+  }
+  assert.deepEqual(states(), ['stopped:needs_trust', 'stopped:not_found'], 'a changed reason is still said once');
+  assert.equal(logs.length, 2);
+});
+
+test('row 236 W3.2: restart() asks the resolver to look again once; an ordinary start never does', async (t) => {
+  const queries = [];
+  const { state, host, ask } = setup(t, { host: { resolveServer: (query) => { queries.push(query.refresh === true); return state.server; } } });
+  assert.equal((await ask('test/echo', {})).ok, true);
+  await host.stop(ROOT, 'cpp');
+  assert.equal((await ask('test/echo', {})).ok, true);
+  assert.deepEqual(queries, [false, false]);
+  assert.deepEqual(await host.restart(ROOT, 'cpp'), { ok: true });
+  await host.stop(ROOT, 'cpp');
+  assert.equal((await ask('test/echo', {})).ok, true);
+  assert.deepEqual(queries, [false, false, true, false]);
+});

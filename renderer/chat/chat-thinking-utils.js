@@ -7,7 +7,7 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   const _stringUtils = typeof globalThis !== 'undefined' && typeof globalThis.stringUtils !== 'undefined'
     ? globalThis.stringUtils
-    : typeof require === 'function' ? require('../shared/string-utils')
+    : typeof require === 'function' ? require('../../shared/string-utils')
     : null;
   if (!_stringUtils || typeof _stringUtils.stripInlineMarkdownLabel !== 'function') {
     throw new Error('chatThinkingUtils: renderer/shared/string-utils.js must load before this module');

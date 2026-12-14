@@ -138,6 +138,23 @@ test('after the reply finishes the buttons enable and a click sends the action m
   assert.equal(settled.querySelector('.next-step-action'), null);
 });
 
+test('the card is drawn after the whole reply, live and settled, and the text before it keeps full emphasis', async (t) => {
+  const { document, nextStepTurn, waitUntil } = await loadApp(t);
+  const rowOrder = () => [...document.querySelectorAll('#chatTimeline .turn-row-list > .chat-row')]
+    .filter((row) => row.querySelector('.next-step-card') || row.getAttribute('data-row-kind') === 'assistant_text')
+    .map((row) => (row.querySelector('.next-step-card') ? 'card' : row.textContent.replace(/Commentary/, '').trim()));
+  const { emit } = await nextStepTurn('Fix the parser', { finish: false });
+  await waitUntil(() => cards(document).length === 1 && rowOrder().includes('All done.'), 'the live card and the text after it');
+  assert.deepEqual(rowOrder(), ['Parser is fixed.', 'All done.', 'card'], 'live: the card is last');
+  await emit(TERMINAL, 80);
+  await waitUntil(() => !buttons(cards(document)[0])[0]?.disabled, 'the settled card');
+  assert.deepEqual(rowOrder(), ['Parser is fixed.', 'All done.', 'card'], 'settled: the card is last');
+  const lead = [...document.querySelectorAll('#chatTimeline .chat-row[data-row-kind="assistant_text"]')]
+    .find((row) => row.textContent.includes('Parser is fixed.'));
+  assert.equal(lead.getAttribute('data-assistant-lead-in'), 'true');
+  assert.equal(cards(document)[0].closest('.chat-row').getAttribute('data-turn-docked'), 'true');
+});
+
 test('a message typed in the composer settles the live card as passed', async (t) => {
   const { document, typeAndSend, nextStepTurn, waitUntil } = await loadApp(t);
   await nextStepTurn('Fix the parser');

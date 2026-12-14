@@ -11,8 +11,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { projectTurnTree } = require('../renderer/chat/renderer-turn-tree-projector');
-const { projectTurnRows } = require('../renderer/chat/renderer-turn-row-projector');
+const { projectTurnTree } = require('../shared/renderer-turn-tree-projector');
+const { projectTurnRows } = require('../renderer/chat/renderer-stream-rehydrate');
 const { createTurnRowRenderUtils } = require('../renderer/chat/renderer-turn-row-render-utils');
 
 const PERSISTED_SESSION = {
@@ -106,10 +106,4 @@ test('rehydration: events saved before numbering (no n) render the unnumbered li
   assert.match(html, /source-list--plain/);
   assert.doesNotMatch(html, /source-ref"|source-list-toggle/);
   assert.equal((html.match(/class="source-list-item"/g) || []).length, 2);
-});
-
-test('flag-off render parity: the same persisted events produce no source markup', () => {
-  const html = renderPersistedSession(false);
-  assert.doesNotMatch(html, /citation-chip|source-list|source-ref/);
-  assert.match(html, /\[web:2\]/);
 });

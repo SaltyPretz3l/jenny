@@ -102,7 +102,7 @@ function createViewportControllerHarness(options = {}) {
   let thinkingHandleScrollCount = 0;
   const thinkingResumeReasons = [];
   let thinkingAutoScroll = false;
-  let autoScrollThread = options.autoScrollThread === true;
+  let autoScrollThread = options.autoScrollThread === true; const clientLogs = []; // appendClientLog calls
   let reducedMotion = options.reducedMotion === true;
   let pendingApprovalVisible = false;
   let pendingApprovalRect = { top: 120, bottom: 160, width: 600, height: 40 };
@@ -304,12 +304,12 @@ function createViewportControllerHarness(options = {}) {
         spriteUpdateCount += 1;
         lastSpriteMessages = messages;
       },
-      appendClientLog() {},
+      appendClientLog(level, event, details) { clientLogs.push({ level, event, details }); },
     },
   });
 
   return {
-    controller,
+    clientLogs, controller,
     chatView,
     chatSurfaceEffects,
     chatSurfaceEffectLeft,

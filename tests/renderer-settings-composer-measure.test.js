@@ -160,3 +160,28 @@ test('just after Chat is shown the composer measures once in the next frame; an 
   assert.equal(fontReads, 0, 'an empty box has nothing to predict');
   assert.deepEqual(offsets, [{ force: true, syncViewport: true }]);
 });
+
+test('a render with the same draft and width skips the forced measure; a changed draft or width measures (row 239 live gate)', (t) => {
+  const previous = global.ResizeObserver;
+  let notify = null;
+  global.ResizeObserver = class { constructor(cb) { notify = cb; } observe() {} };
+  t.after(() => { global.ResizeObserver = previous; });
+  let reads = 0;
+  const chatInput = { value: '', clientWidth: 400, style: {}, get scrollHeight() { reads += 1; return 40; } };
+  const { syncComposerInputHeight } = createComposerMeasure({ state: CHAT_VIEW_STATE, chatInput });
+  syncComposerInputHeight({ ifChanged: true });
+  notify([{ target: chatInput, contentRect: { width: 400 } }]);
+  syncComposerInputHeight({ ifChanged: true });
+  const settled = reads;
+  syncComposerInputHeight({ ifChanged: true });
+  syncComposerInputHeight({ ifChanged: true });
+  assert.equal(reads, settled, 'an unchanged composer is not measured again on each render');
+  syncComposerInputHeight();
+  assert.equal(reads, settled + 1, 'a plain call (typing, a text-size change) always measures');
+  chatInput.value = 'hello';
+  syncComposerInputHeight({ ifChanged: true });
+  assert.equal(reads, settled + 2, 'a changed draft measures');
+  notify([{ target: chatInput, contentRect: { width: 300 } }]);
+  syncComposerInputHeight({ ifChanged: true });
+  assert.equal(reads, settled + 3, 'a changed width measures');
+});

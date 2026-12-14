@@ -31,7 +31,7 @@ test('next-send estimate: the head counts the local draft, and a failed read kee
   f.api.refresh();
   await flush();
   assert.match(f.value('context'), /20%.*stale/);
-  assert.equal(f.head('context').getAttribute('aria-expanded'), 'true');
+  assert.equal(f.head('context').getAttribute('aria-expanded'), 'false', 'Context defaults to collapsed (2026-12-14 spec)');
 });
 
 test('the rail paints a newer shared estimate and never republishes a stale reading', async (t) => {
@@ -88,8 +88,31 @@ test('mount: asks for this pane\u2019s own session and paints Environment, Conte
   assert.equal(f.text('running_now'), 'Background tasks1Workspace tests', 'no Running word and no All runs row');
   assert.doesNotMatch(f.text('this_chat'), /Some sources/, 'a partial summary no longer says so');
   assert.match(f.text('this_chat'), /^Environmentproject of sess_a · Local/);
+  assert.equal(f.head('context').getAttribute('aria-expanded'), 'false', 'Context defaults to collapsed (2026-12-14 spec)');
+  f.head('context').click(); // open it: these assertions are about the open body
+  await flush();
   assert.match(f.text('context'), /64% used.*20\.5k \/ 32k.*Auto-compact at/);
   f.api.dispose();
+});
+
+test('a summary that changes the chat\u2019s worktree state tells the session bar once (Row 237 F2)', async (t) => {
+  let status = '';
+  const bridge = createBridge({ respond: ({ session_id }) => ({ ok: true, summary: summaryFor(session_id, { environment: {
+    state: 'available', data: { project_name: 'p', run_mode: 'ask', worktree_id: status ? null : 'wt_1', ...(status ? { worktree_status: status } : {}) },
+  } }) }) });
+  const f = createFixture({ bridge });
+  t.after(() => { f.api.dispose(); f.window.close(); });
+  const heard = [];
+  f.window.addEventListener('jenny:session-worktree-changed', (event) => heard.push(event.detail));
+  await flush();
+  assert.deepEqual(heard, [], 'the first summary of a chat is the bar\u2019s own read to make');
+  f.api.refresh(); await flush();
+  assert.deepEqual(heard, [], 'an unchanged state says nothing');
+  status = 'missing';
+  f.api.refresh(); await flush();
+  assert.deepEqual(heard, [{ sessionId: 'sess_a', status: 'missing' }]);
+  f.api.refresh(); await flush();
+  assert.equal(heard.length, 1, 'still missing: said once');
 });
 
 test('first paint is checking words, never zeros', async () => {
@@ -132,7 +155,7 @@ test('a failed first fetch reads unavailable; a failed refetch keeps the last va
 test('disclosures: defaults where null, one control per section with aria-expanded', async () => {
   const f = await docked();
   const expanded = (key) => f.head(key).getAttribute('aria-expanded');
-  assert.deepEqual(['this_chat', 'context', 'outputs', 'running_now'].map(expanded), ['true', 'true', 'true', 'true']);
+  assert.deepEqual(['this_chat', 'context', 'outputs', 'running_now'].map(expanded), ['true', 'false', 'true', 'true'], 'Context defaults to collapsed');
   assert.equal(f.head('changes'), null, 'Changes is one row with no fold');
   assert.equal(f.head('context').getAttribute('aria-controls'), f.section('context').querySelector('[data-rail-body]').id);
   f.api.dispose();
@@ -148,17 +171,17 @@ test('toggling a section is optimistic, writes the disclosure with the current r
     return { schema_version: 1, ok: true, workspace_view: bridge.view, coordination_revision: 8 };
   };
   const f = await docked({ bridge });
-  f.head('context').click();
-  assert.equal(f.head('context').getAttribute('aria-expanded'), 'false', 'optimistic: folded before the write returns');
+  f.head('context').click(); // the collapsed default opens on the first click
+  assert.equal(f.head('context').getAttribute('aria-expanded'), 'true', 'optimistic: opened before the write returns');
   await flush();
-  assert.deepEqual(bridge.setViewCalls, [{ schema_version: 1, session_id: 'sess_a', expected_revision: 7, patch: { disclosures: { context: false } } }]);
+  assert.deepEqual(bridge.setViewCalls, [{ schema_version: 1, session_id: 'sess_a', expected_revision: 7, patch: { disclosures: { context: true } } }]);
   gate.resolve();
   await flush();
-  assert.equal(f.head('context').getAttribute('aria-expanded'), 'false');
+  assert.equal(f.head('context').getAttribute('aria-expanded'), 'true');
   f.head('context').click();
   await flush();
   assert.equal(bridge.setViewCalls[1].expected_revision, 8, 'the next write uses the revision the last one returned');
-  assert.deepEqual(bridge.setViewCalls[1].patch, { disclosures: { context: true } });
+  assert.deepEqual(bridge.setViewCalls[1].patch, { disclosures: { context: false } });
   f.api.dispose();
 });
 
@@ -173,12 +196,12 @@ test('a summary read before a later write landed never rolls the view or the rev
   };
   bridge.emit({ schema_version: 1, session_id: 'sess_a', revision: 0 });
   await flush();
-  f.head('context').click();
+  f.head('context').click(); // the collapsed default opens on the first click
   await flush();
   assert.equal(bridge.setViewCalls.length, 1);
   slow.resolve();
   await flush();
-  assert.equal(f.head('context').getAttribute('aria-expanded'), 'false', 'the late summary carried the older view');
+  assert.equal(f.head('context').getAttribute('aria-expanded'), 'true', 'the late summary carried the older view');
   f.head('context').click();
   await flush();
   assert.equal(bridge.setViewCalls[1].expected_revision, 1, 'the next write still uses the newer revision');
@@ -224,9 +247,9 @@ test('a thrown write reverts too', async () => {
   const bridge = createBridge();
   bridge.setViewHandler = async () => { throw new Error('ipc closed'); };
   const f = await docked({ bridge });
-  f.head('context').click();
+  f.head('context').click(); // the collapsed default opens on the first click; the failed write reverts it
   await flush(10);
-  assert.equal(f.head('context').getAttribute('aria-expanded'), 'true', 'reverted to the default');
+  assert.equal(f.head('context').getAttribute('aria-expanded'), 'false', 'reverted to the collapsed default');
   f.api.dispose();
 });
 
@@ -297,7 +320,7 @@ test('a session change also drops unconfirmed toggles and the persisted view of 
   bridge.view = { schema_version: 1, disclosures: {}, children_expanded: null };
   f.changeSession('sess_b');
   await flush();
-  assert.equal(f.head('context').getAttribute('aria-expanded'), 'true');
+  assert.equal(f.head('context').getAttribute('aria-expanded'), 'false', 'the new session falls back to the collapsed default');
   f.api.dispose();
 });
 
@@ -449,12 +472,19 @@ test('Background tasks follows the runs: syncHosts repaints it, and it is gone w
   assert.equal(f.value('running_now'), '1');
 });
 
-test('Jenny\'s checklist: from getChecklist with "1 of 3 done"; absent without items; its fold is local and writes nothing', async (t) => {
+test('Jenny\'s checklist: from getChecklist with the "1/3" fraction head and state glyphs; absent without items; its fold is local and writes nothing', async (t) => {
   let steps = [{ text: 'Load the ledger', state: 'done' }, { text: 'Compare to plan', state: 'now' }, { text: 'Chart FX', state: 'todo' }];
   const f = await docked({ mountOptions: { getChecklist: () => steps } });
   t.after(() => { f.api.dispose(); f.window.close(); });
-  assert.equal(f.value('checklist'), '1 of 3 done');
-  assert.match(f.text('checklist'), /Load the ledgerDone.*Compare to planNow.*Chart FX/);
+  const head = f.section('checklist').querySelector('[data-rail-value]'); // the fraction is aria-hidden: only the sr-only sentence is announced
+  assert.equal([f.value('checklist'), head.querySelector('.session-checklist-count').getAttribute('aria-hidden'), head.querySelector('.sr-only').textContent].join('|'), '1/31 of 3 done|true|1 of 3 done');
+  assert.match(f.text('checklist'), /Completed: Load the ledger.*Paused: Compare to plan.*Not started: Chart FX/);
+  assert.equal(f.section('checklist').querySelectorAll('.session-checklist-step').length, 3);
+  assert.equal(f.section('checklist').querySelectorAll('.checklist-glyph--done').length, 1);
+  assert.equal(f.section('checklist').querySelectorAll('.checklist-glyph--paused').length, 1, 'an idle in-progress step reads paused');
+  assert.equal(f.section('checklist').querySelectorAll('.checklist-glyph--todo').length, 1);
+  assert.equal(f.section('checklist').querySelector('.session-rail-ellip'), null, 'no truncated row in the checklist');
+  assert.equal(f.section('checklist').querySelector('.status-dot--active'), null, 'no glowing running dot');
   f.head('checklist').click();
   await flush();
   assert.equal(f.head('checklist').getAttribute('aria-expanded'), 'false');
@@ -532,4 +562,39 @@ test('the composer ring (row 230 C6) opens a folded Context through the head tog
   assert.equal(f.head('context').getAttribute('aria-expanded'), 'true');
   assert.equal(f.doc.activeElement, f.head('context'));
   assert.equal(bridge.setViewCalls.length, writes);
+});
+
+test('refreshChecklist repaints the shown rails of that chat only: a hidden rail and another chat’s rail wait', async (t) => {
+  let steps = [];
+  let shown = true;
+  rails.configure({ isShown: () => shown });
+  t.after(() => rails.configure({ isShown: null }));
+  const f = await docked({ mountOptions: { getChecklist: () => steps } });
+  t.after(() => { f.api.dispose(); f.window.close(); });
+  assert.equal(f.section('checklist'), null, 'no list yet');
+  steps = [{ text: 'Load the ledger', state: 'now' }];
+  rails.refreshChecklist('sess_other');
+  assert.equal(f.section('checklist'), null, 'another chat’s list is not this rail’s');
+  shown = false;
+  rails.refreshChecklist('sess_a');
+  assert.equal(f.section('checklist'), null, 'a rail nobody can see paints nothing');
+  shown = true;
+  rails.refreshChecklist('sess_a');
+  assert.equal(f.value('checklist'), '0/10 of 1 done');
+});
+
+test('a live todo_write result paints Jenny’s checklist in the Session rail', async (t) => {
+  const { createToolHandlerHarness } = require('./helpers/stream-tool-handler-harness');
+  let steps = [];
+  const f = await docked({ sessionId: 'session-1', mountOptions: { getChecklist: () => steps } });
+  globalThis.rendererSessionRail = rails;
+  t.after(() => { f.api.dispose(); f.window.close(); delete globalThis.rendererSessionRail; });
+  assert.equal(f.section('checklist'), null);
+  steps = [{ text: 'Load the ledger', state: 'done' }, { text: 'Chart FX', state: 'todo' }];
+  const harness = createToolHandlerHarness({ initialToolName: 'todo_write' });
+  await harness.handlers.handleToolResult({
+    type: 'tool_result', sessionId: 'session-1', streamId: 'stream-1', callId: 'call-1',
+    toolName: 'todo_write', content: '{"count":2,"todos":[]}', summary: 'Updated todos', isError: false,
+  });
+  assert.equal(f.value('checklist'), '1/21 of 2 done');
 });

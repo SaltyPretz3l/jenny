@@ -55,9 +55,10 @@
   }
 
   function boundedErrorMessage(error, fallback) {
-    // Electron's IPC wrapper ("Error invoking remote method 'x': Error: ...") is not for the user.
-    var message = String(error && error.message ? error.message : error || '').trim()
-      .replace(/^Error invoking remote method '[^']+':\s*(?:(?:Error|[A-Z]\w*Error): )?/, '').trim();
+    var raw = String(error && error.message ? error.message : error || '').trim();
+    var strip = (globalThis.stringUtils && globalThis.stringUtils.stripIpcErrorPrefix)
+      || (typeof require === 'function' ? require('../../shared/string-utils').stripIpcErrorPrefix : null);
+    var message = typeof strip === 'function' ? strip(raw) : raw;
     if (!message) return fallback;
     return message
       .replace(/\b[A-Za-z]:\\[^\s]+/g, '[local path]')

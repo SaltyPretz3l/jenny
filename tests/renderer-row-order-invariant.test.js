@@ -196,6 +196,20 @@ test('the canonical shapes stay quiet: one divider, a live turn, a notice painte
   assert.deepEqual(rowOrderInvariant.findRowOrderViolations(doc, events), []);
 });
 
+test('a follow-up card docked after the answer is neither an inversion nor a misplaced answer', () => {
+  const events = [...shapeEvents,
+    { event_id: 'ev_card', event_seq: 2, kind: 'tool_executing' },
+    { event_id: 'ev_answer', event_seq: 3, kind: 'assistant_text' }];
+  const answer = ['assistant_text', { 'data-assistant-phase': 'final_answer', 'data-source-event-id': 'ev_answer' }];
+  const card = (attrs) => ['tool_call', { 'data-source-event-id': 'ev_card', 'data-tool-call-id': 'c_card', ...attrs }];
+  assert.deepEqual(rowOrderInvariant.findRowOrderViolations(paintTurn([userRow, answer, card({ 'data-turn-docked': 'true' })]), events), []);
+  const undocked = rowOrderInvariant.findRowOrderViolations(paintTurn([userRow, answer, card({})]), events);
+  assert.deepEqual(undocked.map((v) => v.inversion && v.inversion.after.kind), ['tool_call'], 'without the stamp: an inversion');
+  // Unranked rows (events not canonical yet) reach the shape check instead.
+  assert.deepEqual(problems(paintTurn([userRow, answer, card({})])), ['final_answer_not_last']);
+  assert.deepEqual(problems(paintTurn([userRow, answer, card({ 'data-turn-docked': 'true' })])), []);
+});
+
 function createSinkController(doc) {
   const logs = [];
   const controller = global.rendererAppLifecyclePreferences.createChatTimelinePreferenceController({

@@ -89,14 +89,7 @@ class ApiProviderResponsesEngine(ChatGPTSubscriptionEngine):
             account_id=None,
             base_url=endpoint,
             headers_override=headers,
-        )
-        # Same pooled client, retitled so diagnostics name the provider, not ChatGPT.
-        self._service.close()
-        self._service = type(self._service)(
-            provider=API_PROVIDER_LABEL,
-            base_url=endpoint,
-            headers=headers,
-            timeout_seconds=self._timeout_seconds,
+            provider_label=API_PROVIDER_LABEL,
         )
         self.model_name = ""
         self._PROVIDER_DISPLAY = str(admitted["label"])

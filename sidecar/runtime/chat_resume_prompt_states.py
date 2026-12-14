@@ -49,6 +49,8 @@ class LivePromptPrefix:
     system_prompt_hash: str
     message_history_mismatch: bool
     message_history_hash: str
+    # Code-owned names of the prompt sections that differ (diagnostics only).
+    changed_sections: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -56,6 +58,36 @@ class _Rebuild:
     system_prompt: Any
     normalized_prompt_text: str
     dynamic_system_messages: list[dict[str, Any]]
+
+
+_MAX_CHANGED_SECTIONS = 8
+
+
+def _named_sections(prompt: Any) -> dict[str, str] | None:
+    sections = getattr(prompt, "sections", None)
+    if not isinstance(sections, tuple):
+        return None
+    named: dict[str, str] = {}
+    for section in sections:
+        name = str(getattr(section, "name", "") or "")
+        content = normalize_volatile_system_prompt_text(str(getattr(section, "content", "")))
+        named[name] = f"{named[name]}\n{content}" if name in named else content
+    return named
+
+
+def changed_prompt_sections(frozen: Any, live: Any) -> tuple[str, ...]:
+    """Name the prompt sections that differ, for the drift warning.
+
+    Section names are the renderer's own (``StructuredSystemPrompt``), never
+    prompt text; a plain-text prompt on either side reports ``unsectioned``.
+    """
+    frozen_sections, live_sections = _named_sections(frozen), _named_sections(live)
+    if frozen_sections is None or live_sections is None:
+        return ("unsectioned",)
+    names = dict.fromkeys([*frozen_sections, *live_sections])
+    return tuple(
+        name for name in names if frozen_sections.get(name) != live_sections.get(name)
+    )[:_MAX_CHANGED_SECTIONS]
 
 
 def _turn_discoveries(outcomes: Any) -> Iterator[frozenset[str]]:
@@ -118,9 +150,9 @@ def rebuild_live_prompt_prefix(
 
     stack = brain_container.stack
 
-    def _rebuild(tool_statuses: Any) -> _Rebuild:
+    def _rebuild(tool_statuses: Any, *, target_plan: ApprovalPlan = plan) -> _Rebuild:
         system_prompt = _chat_hub._build_live_approval_system_prompt(
-            plan,
+            target_plan,
             brain_container=brain_container,
             live_params=live_params,
             tool_statuses=tool_statuses,
@@ -131,7 +163,7 @@ def rebuild_live_prompt_prefix(
             dynamic_system_messages=_chat_hub._build_live_dynamic_system_messages(
                 brain_container=brain_container,
                 tool_statuses=tool_statuses,
-                plan=plan,
+                plan=target_plan,
             ),
         )
 
@@ -173,6 +205,26 @@ def rebuild_live_prompt_prefix(
                 canonical_session_messages=canonical_session_messages,
             )
         )
+        # Row 237: if a mid-turn worktree switch moved execution_context after
+        # turn-start prompt rendering, also compare against a live rebuild using
+        # the ExecutionContext the frozen prompt was rendered under.
+        prompt_ec = getattr(plan, "prompt_execution_context", None)
+        plan_ec = getattr(plan.request_context, "execution_context", None)
+        if prompt_ec is not None and prompt_ec != plan_ec:
+            prompt_plan = replace(
+                plan,
+                request_context=replace(plan.request_context, execution_context=prompt_ec),
+            )
+            rebuilds.append(_rebuild(tool_contract.status_entries, target_plan=prompt_plan))
+            rebuilds.extend(
+                _rebuild(statuses, target_plan=prompt_plan)
+                for statuses in turn_tool_status_states(
+                    prompt_plan,
+                    kernel=stack.router,
+                    request_messages=live_params.get("messages") if live_params else None,
+                    canonical_session_messages=canonical_session_messages,
+                )
+            )
     prompt_match = next(
         (item for item in rebuilds if item.normalized_prompt_text == frozen_prompt_text),
         None,
@@ -187,7 +239,17 @@ def rebuild_live_prompt_prefix(
         system_prompt_hash=stable_hash(str((prompt_match or live).system_prompt)),
         message_history_mismatch=not history_match,
         message_history_hash=expected_history_hash if history_match else history_hashes[0],
+        changed_sections=(
+            changed_prompt_sections(plan.system_prompt, live.system_prompt)
+            if prompt_match is None
+            else ()
+        ),
     )
 
 
-__all__ = ["LivePromptPrefix", "rebuild_live_prompt_prefix", "turn_tool_status_states"]
+__all__ = [
+    "LivePromptPrefix",
+    "changed_prompt_sections",
+    "rebuild_live_prompt_prefix",
+    "turn_tool_status_states",
+]

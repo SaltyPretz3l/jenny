@@ -67,7 +67,8 @@
       let remaining = 40_000;
 
       for (const entry of Array.isArray(entries) ? entries : []) {
-        if (String(entry?.kind || '').trim() === 'image' || String(entry?.kind || '').trim() === 'audio') {
+        // Media goes whole (row 143: a video is its stills and has no text); its own caps applied at intake.
+        if (['image', 'audio', 'video'].includes(String(entry?.kind || '').trim())) {
           accepted.push({
             ...entry,
             budgetTruncated: false,

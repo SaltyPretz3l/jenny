@@ -2,18 +2,11 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const {
-  loadRendererApp,
+  loadRendererTestApp,
   waitForUi,
 } = require('./helpers/renderer-shell-harness');
 const { syncFollowUpOpenLoops } = require('./helpers/renderer-shell-harness-companion');
 
-async function loadRendererTestApp(t, options) {
-  const app = await loadRendererApp(options);
-  t.after(async () => {
-    await app.dispose();
-  });
-  return app;
-}
 
 const FOLLOW_UP_REPLY = [
   'We still need to verify the final migration and run the policy checks before handoff.',

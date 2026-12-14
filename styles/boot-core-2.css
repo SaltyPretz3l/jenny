@@ -1,0 +1,8 @@
+/* Boot core, part 2: its place in the cascade is renderer/shared/stylesheet-manifest.js. */
+@import url("./views-artifacts.css");
+@import url("./components/inventory-fields.css");
+@import url("./views-home-setup.css");
+@import url("../renderer/inventory/inventory-master-detail-dialog.css");
+@import url("./chat-memory-dialog.css");
+@import url("./chat-instructions-dialog.css");
+@import url("./components/confirm-dialog.css");

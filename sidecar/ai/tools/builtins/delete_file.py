@@ -19,7 +19,10 @@ from sidecar.ai.tools.contracts import (
     canonicalize_tool_arguments,
 )
 from sidecar.ai.tools.workspace import WorkspaceGuard
-from sidecar.ai.tools.workspace_path_identity import resolve_workspace_leaf
+from sidecar.ai.tools.workspace_path_identity import (
+    WorkspaceLeafIdentity,
+    resolve_workspace_leaf,
+)
 
 
 # Keep this constructor local (as move_file does): importing
@@ -39,6 +42,50 @@ def _failure_result(
     )
 
 
+def _leaf_refusal(
+    workspace: WorkspaceGuard, leaf: WorkspaceLeafIdentity, *, recursive: bool,
+) -> ToolHandlerResult | None:
+    """The refusal for a resolved delete target, or None when it may be trashed."""
+    relative = leaf.relative_path
+    # The shared check also folds trailing dots/spaces and ':' stream suffixes;
+    # resolve_workspace_leaf supplies the on-disk name (no 8.3 aliases).
+    if is_reserved_internal_path(relative):
+        return _failure_result(
+            message=(
+                f"Refusing to delete {relative}: the .jenny directory holds Jenny's "
+                "backups and trash. Temporary files belong in .jenny/scratch/, "
+                "which file tools may delete."
+            ),
+            metadata={"path": relative},
+        )
+    try:
+        workspace.ensure_scratch_dir_safe(relative)
+    except ToolExecutionFailure as error:
+        return _failure_result(
+            message=error.message,
+            error_code=error.code,
+            metadata={"path": relative},
+        )
+    if leaf.is_directory and not recursive:
+        return _failure_result(
+            message=(
+                f"{relative} is a directory. Pass recursive: true to delete it and its "
+                "contents."
+            ),
+            metadata={"path": relative},
+        )
+    try:
+        if not leaf.is_link_object:
+            workspace.ensure_safe_mutation_path(leaf.leaf_path)
+    except ToolExecutionFailure as error:
+        return _failure_result(
+            message=f"Could not delete {relative}: {error.message}",
+            error_code=error.code,
+            metadata={"path": relative},
+        )
+    return None
+
+
 def delete_file_tool(arguments: dict[str, object], workspace: WorkspaceGuard) -> ToolHandlerResult:
     normalized_arguments, _aliases = canonicalize_tool_arguments(
         tool_name="delete_file",
@@ -54,37 +101,19 @@ def delete_file_tool(arguments: dict[str, object], workspace: WorkspaceGuard) ->
     recursive = normalized_arguments.get("recursive") is True
 
     root = workspace.require_root()
-    leaf = resolve_workspace_leaf(root, raw_path)
-    relative = leaf.relative_path
-
-    # The shared check also folds trailing dots/spaces and ':' stream suffixes;
-    # resolve_workspace_leaf supplies the on-disk name (no 8.3 aliases).
-    if is_reserved_internal_path(relative):
-        return _failure_result(
-            message=(
-                f"Refusing to delete {relative}: the .jenny directory holds Jenny's "
-                "backups and trash."
-            ),
-            metadata={"path": relative},
-        )
-    if leaf.is_directory and not recursive:
-        return _failure_result(
-            message=(
-                f"{relative} is a directory. Pass recursive: true to delete it and its "
-                "contents."
-            ),
-            metadata={"path": relative},
-        )
-
     try:
-        if not leaf.is_link_object:
-            workspace.ensure_safe_mutation_path(leaf.leaf_path)
+        workspace.ensure_scratch_dir_safe(raw_path)
     except ToolExecutionFailure as error:
         return _failure_result(
-            message=f"Could not delete {relative}: {error.message}",
+            message=error.message,
             error_code=error.code,
-            metadata={"path": relative},
+            metadata={"path": raw_path.strip().replace("\\", "/")},
         )
+    leaf = resolve_workspace_leaf(root, raw_path)
+    relative = leaf.relative_path
+    refusal = _leaf_refusal(workspace, leaf, recursive=recursive)
+    if refusal is not None:
+        return refusal
 
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%S_%f")
     # Use internal_store() and the string kind to stay under the import fan-out cap.

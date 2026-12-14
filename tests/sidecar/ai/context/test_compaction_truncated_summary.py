@@ -92,3 +92,24 @@ def test_next_step_mentioned_in_prose_does_not_count_as_final_heading(
     )
     with pytest.raises(ValueError, match="^Compaction summary is missing its final section$"):
         parse_compaction_response(reply)
+
+
+def test_summary_block_echoed_in_the_instruction_tail_saves_only_the_summary() -> None:
+    """Gate 2026-12-12: a reply that first quotes the request's last line ("Write the
+    <summary> block with all five sections.") was saved from that echoed tag onward."""
+    echo = "Write the <summary> block with all five sections.\n\n"
+    reply = CompactionReply(f"{echo}<summary>\n{_BODY}\n</summary>", finish_reason="stop")
+
+    assert parse_compaction_response(reply) == _BODY
+    assert _has_no_prompt_residue(parse_compaction_response(reply))
+
+
+def test_unclosed_summary_after_an_echoed_tag_keeps_only_the_summary() -> None:
+    echo = "Write the <summary> block with all five sections.\n\n"
+    reply = CompactionReply(f"{echo}<summary>\n{_BODY}", finish_reason="stop")
+
+    assert parse_compaction_response(reply) == _BODY
+
+
+def _has_no_prompt_residue(text: str) -> bool:
+    return "<summary>" not in text and "</summary>" not in text and "all five sections" not in text

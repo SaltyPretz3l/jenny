@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { JSDOM } = require('jsdom');
 const createDOMPurify = require('dompurify');
 
-const policy = require('../renderer/shared/markdown-sanitize-policy');
+const policy = require('../shared/safe-markdown');
 const { sanitizeMermaidSvgMarkup } = require('../renderer/features/renderer-mermaid-sanitize-utils');
 
 /* markdown-utils installs policy.hardenAttributes as an afterSanitizeAttributes

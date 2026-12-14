@@ -54,3 +54,25 @@ def test_fold_edits_reports_the_matched_span_for_exact_and_fallback_matches() ->
     assert edit_matching.match_span(content, "beta\ngamma") == fallback[0]
     assert edit_matching.match_span(content, "missing") is None
 
+
+def test_no_file_text_context_keeps_the_not_found_guidance_and_drops_every_file_line() -> None:
+    content = "alpha=1\nSECRET=old-secret\nomega=2\n"
+    hidden = edit_matching.FoldContext(
+        relative_path=".env", newline_style="\n", max_final_bytes=1_000, name_failures=False
+    )
+    shown = edit_matching.FoldContext(
+        relative_path="env.txt", newline_style="\n", max_final_bytes=1_000, name_failures=False
+    )
+
+    missing = ("SECRET=old-secrex", "x", False)
+    for edits in ((missing,), (("qqq", "b", False), missing)):
+        result = edit_matching.fold_edits(edits, content=content, context=hidden)
+        assert not isinstance(result, tuple)
+        assert "Target string not found in file: .env." in result.output
+        assert "old-secret" not in result.output and "alpha" not in result.output
+
+    visible = edit_matching.fold_edits(
+        (("SECRET=old-secrex", "x", False),), content=content, context=shown
+    )
+    assert not isinstance(visible, tuple)
+    assert "SECRET=old-secret" in visible.output

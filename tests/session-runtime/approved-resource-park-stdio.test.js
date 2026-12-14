@@ -10,17 +10,22 @@ const { ROOT, waitFor, createBackend, holdAtAdmission, stopReleasingHolds } = re
 const SETTLED = ['paused', 'completed', 'failed', 'needs_attention'];
 const cards = seen => seen.filter(event => event.type === 'tool_approval_needed');
 
-for (const [priorEffect, restart] of [[false, false], [true, false], [false, true]]) {
-  test(`approved call parks on a busy resource (priorEffect=${priorEffect}, restart=${restart})`, { timeout: 60_000 }, async t => {
+// longPrior: the prior result is over the 16 KiB saved-summary cap, so the saved text is cut
+// with a marker; the checkpoint must still prove its hash (2026-12-10 session review).
+for (const [priorEffect, restart, longPrior] of [[false, false, false], [true, false, false], [false, true, false], [true, false, true]]) {
+  test(`approved call parks on a busy resource (priorEffect=${priorEffect}, restart=${restart}, longPrior=${longPrior})`, { timeout: 60_000 }, async t => {
     const artifacts = path.join(ROOT, 'artifacts'); fs.mkdirSync(artifacts, { recursive: true });
     const root = fs.mkdtempSync(path.join(artifacts, 'approved-park-'));
     const profile = path.join(root, 'profile'); fs.mkdirSync(profile);
     const workspace = path.join(root, 'workspace'); fs.mkdirSync(workspace);
     fs.writeFileSync(path.join(workspace, 'blocked.txt'), 'blocked.txt body');
+    // Multi-byte text: read_file bounds its own result, but the saved cap counts UTF-8 bytes.
+    fs.writeFileSync(path.join(workspace, 'long.txt'), 'é—… a line of a long file to read first, éééé\n'.repeat(800));
     const blocked = { tool_calls: [{ tool_id: 'read_file', arguments: { path: 'blocked.txt' } }] };
     const script = path.join(root, 'replay.json');
     fs.writeFileSync(script, JSON.stringify({ version: 1, calls: [
-      ...(priorEffect ? [{ tool_calls: [{ tool_id: 'list_dir', arguments: { path: '.' } }] }] : []),
+      ...(priorEffect ? [{ tool_calls: [longPrior ? { tool_id: 'read_file', arguments: { path: 'long.txt' } }
+        : { tool_id: 'list_dir', arguments: { path: '.' } }] }] : []),
       blocked, { text: 'Finished after the wait.' },
     ] }));
     const prior = process.env.JENNY_REPLAY_SCRIPT; process.env.JENNY_REPLAY_SCRIPT = script;
@@ -31,6 +36,7 @@ for (const [priorEffect, restart] of [[false, false], [true, false], [false, tru
     const seen = []; const logs = [];
     let backend = createBackend(profile, workspace, seen, logs, 'approval');
     let held = null; let workId = null;
+    const priorCards = longPrior ? 1 : 0;
     const work = () => backend.sessionRuntime.store.get(workId);
     const events = kind => backend.sessionStore.getSession(work().session_id).turn_events.filter(row => row.kind === kind);
     const approveNext = async alreadyAnswered => {
@@ -51,17 +57,20 @@ for (const [priorEffect, restart] of [[false, false], [true, false], [false, tru
         prompt: 'Read the blocked file.', idempotency_key: 'approved_park_fixture' });
       assert.equal(sent.ok, true, JSON.stringify(sent)); workId = sent.work_id;
       const answered = new Set();
+      // In this fixture a read asks for a card: the long prior read is answered first.
+      if (longPrior) await approveNext(answered);
       await approveNext(answered);
       await waitFor(() => SETTLED.includes(work().status));
 
       const paused = work();
       assert.equal(paused.status, 'paused', JSON.stringify({ paused, results: events('tool_result').map(row => row.payload) }));
-      assert.equal(events('tool_result').filter(row => row.payload.tool_name === 'read_file').length, 0, 'the parked call must not have a failed result');
-      assert.equal(cards(seen).length, 1);
+      assert.equal(events('tool_result').filter(row => row.payload.tool_name === 'read_file').length, priorCards, 'the parked call must not have a failed result');
+      assert.equal(cards(seen).length, priorCards + 1);
       const checkpoint = backend.sessionRuntime.checkpointStore.read(paused.checkpoint_ref, paused);
       assert.equal(checkpoint.kind, 'before_tool_dispatch');
       assert.equal(checkpoint.wait.kind, 'resource');
       assert.equal(checkpoint.completed_effect_refs.length, priorEffect ? 1 : 0);
+      if (longPrior) assert.match(events('tool_result')[0].payload.tool_output_summary, /…$/u, 'the prior result must be over the cap');
       // Consent never reaches a checkpoint or the disk.
       assert.equal(JSON.stringify(checkpoint).includes('approved'), false);
 
@@ -78,10 +87,10 @@ for (const [priorEffect, restart] of [[false, false], [true, false], [false, tru
       }
       await waitFor(() => ['completed', 'failed', 'needs_attention'].includes(work().status), 30_000);
       assert.equal(work().status, 'completed', JSON.stringify({ work: work(), results: events('tool_result').map(row => row.payload) }));
-      assert.equal(cards(seen).length, restart ? 2 : 1, 'the approved call must not ask twice');
+      assert.equal(cards(seen).length, priorCards + (restart ? 2 : 1), 'the approved call must not ask twice');
       const reads = events('tool_result').filter(row => row.payload.tool_name === 'read_file');
-      assert.equal(reads.length, 1); assert.equal(reads[0].payload.success, true);
-      assert.match(reads[0].payload.tool_output_summary, /blocked\.txt body/);
+      assert.equal(reads.length, priorCards + 1); assert.equal(reads.at(-1).payload.success, true);
+      assert.match(reads.at(-1).payload.tool_output_summary, /blocked\.txt body/);
     } catch (error) {
       t.diagnostic(JSON.stringify({ work: workId ? work() : null, errors: seen.filter(row => row.type === 'error'),
         logs: logs.filter(row => /resource|continuation|stderr|error/i.test(JSON.stringify(row))).slice(-16) }));

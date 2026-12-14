@@ -9,11 +9,7 @@ const { JSDOM } = require('jsdom');
 
 const asyncFence = require('../renderer/shared/async-fence');
 
-function deferred() {
-  let resolve;
-  const promise = new Promise((done) => { resolve = done; });
-  return { promise, resolve };
-}
+const { deferred } = require('./helpers/deferred');
 
 function createMapState() {
   return {

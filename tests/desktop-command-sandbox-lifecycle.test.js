@@ -17,7 +17,8 @@ const { PhysicalPathResolver } = require('../services/session-runtime/physical-p
 const { ToolResourceOperations } = require('../services/session-runtime/resource-operations');
 const { createToolResourceClaim, projectToolResourceWait } = require('../services/tools/tool-resource-execution');
 
-const { deferred, fixture, fakeLauncher, stagedSnapshot, readyService, attachFakeWorker, runtimeResources } = require('./helpers/desktop-sandbox-lifecycle-fixture');
+const { deferred, fixture, fakeLauncher, stagedSnapshot, readyService, attachFakeWorker, runtimeResources,
+  scriptedWorker } = require('./helpers/desktop-sandbox-lifecycle-fixture');
 
 test('sandbox preparation refuses a locked root before snapshot or worker production', async t => {
   const setup = await readyService(t);
@@ -449,4 +450,103 @@ test('a workspace the copy refuses fails that call only and leaves the sandbox r
     callId: 'call-2', projectAuthority: setup.authority, resourceClaim: runtimeResources(setup).resourceClaim },
   async () => { throw new Error('must not request approval'); }), /EBUSY/);
   assert.equal(setup.service.getState().state, 'ready');
+});
+
+// Row 214 S4: the isolated copy leaves out credential files; the receipt and the result say how many.
+async function copyWithCredentials(t, { omit = true } = {}) {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'jenny-copy-credentials-'));
+  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  await fs.mkdir(path.join(root, 'src'));
+  await fs.mkdir(path.join(root, '.aws'));
+  await fs.writeFile(path.join(root, 'src', 'app.js'), 'ok');
+  await fs.writeFile(path.join(root, '.env'), 'TOKEN=1');
+  await fs.writeFile(path.join(root, '.aws', 'credentials'), 'k');
+  const setup = await readyService(t, { root, snapshot: require('../services/execution/desktop-workspace-snapshot').createWorkspaceSnapshot });
+  setup.service.omitSensitive = omit;
+  attachFakeWorker(setup.service);
+  const seen = [];
+  const worker = setup.service._worker;
+  setup.service._worker = async (snapshot, ...rest) => {
+    seen.push((await fs.readdir(snapshot.directory)).sort());
+    return worker(snapshot, ...rest);
+  };
+  const result = await setup.service.execute({ command: 'true' }, { sessionId: 'session', streamId: 'stream', callId: 'call',
+    projectAuthority: setup.authority }, async () => ({ approved: true, digest: 'd'.repeat(64), validate() {} }));
+  return { setup, result, seen, terminal: setup.service.receipts.records.find((item) => item.kind === 'terminal') };
+}
+test('the isolated copy leaves out credential files and reports them in the receipt and the result', async t => {
+  const { result, seen, terminal } = await copyWithCredentials(t);
+  assert.deepEqual(seen, [['src']]);
+  assert.equal(result.omitted_count, 2);
+  assert.deepEqual(result.omitted, [{ path: '.aws', reason: 'sensitive' }, { path: '.env', reason: 'sensitive' }]);
+  assert.equal(terminal.result.omitted_count, 2);
+  assert.deepEqual(terminal.result.omitted, result.omitted);
+});
+test('with the flag off the isolated copy takes credential files and adds no omitted fields', async t => {
+  const { result, seen, terminal } = await copyWithCredentials(t, { omit: false });
+  assert.deepEqual(seen, [['.aws', '.env', 'src']]);
+  assert.equal('omitted_count' in result, false);
+  assert.equal('omitted_count' in terminal.result, false);
+  assert.equal('omitted' in terminal.result, false);
+});
+
+// Row 214 S2. The daemon dies while a job runs: the job settles failed, the resources stay quarantined while the
+// cleanup cannot be confirmed, and the reconcile after the daemon returns clears them once.
+// (The case at "runtime command resources retain uncertain container cleanup" covers only a finished job whose
+// removal fails; it writes no admitted job and no reconciled receipt.)
+test('a daemon lost mid-command fails the job, quarantines its resources and reconciles once it returns', async t => {
+  const setup = await readyService(t);
+  const resources = runtimeResources(setup);
+  const script = scriptedWorker(t, { hold: true, fakeClock: true });
+  const settlements = [];
+  const claim = { ...resources.resourceClaim, settle: async verdict => {
+    settlements.push(verdict);
+    return resources.resourceClaim.settle(verdict);
+  } };
+  const launcher = setup.launcher;
+  const healthy = { detect: launcher.detect, listOwned: launcher.listOwned, stopAndRemove: launcher.stopAndRemove };
+  const daemon = up => {
+    for (const name of Object.keys(healthy)) {
+      launcher[name] = up ? healthy[name] : async () => { throw sandboxError('docker_operation_failed'); };
+    }
+    if (!up) script.failDaemon();
+  };
+  const journal = () => new ExecutionReceipts(setup.service.directory);
+
+  const running = setup.service.execute({ command: 'sleep 60' }, { sessionId: 'session', streamId: 'stream',
+    callId: 'call', projectAuthority: setup.authority, resourceClaim: claim },
+  async () => ({ approved: true, digest: 'approved', validate() {} }));
+  const outcome = assert.rejects(running, error => error.reason === 'docker_operation_failed');
+  await script.polling.promise; // the job is admitted and running
+  assert.equal(resources.broker.snapshot().quarantined_count, 0);
+  daemon(false);
+  await outcome;
+
+  assert.deepEqual(settlements, [{ status: 'failed', cleanup: 'uncertain' }]);
+  assert.equal(setup.service.getState().state, 'recovery-required');
+  assert.equal(setup.service.getState().reason, 'sandbox_cleanup_unconfirmed');
+  assert.deepEqual(journal().records.map(item => item.kind), ['admitted'], 'no terminal receipt: the job never succeeded');
+  assert.equal(journal().pending().length, 1);
+  assert.ok(setup.service.pendingRuntimeCleanup);
+  assert.equal(resources.broker.snapshot().quarantined_count > 0, true, 'uncertain cleanup is quarantined, not released');
+  assert.equal(resources.broker.snapshot().lease_count > 0, true);
+  assert.equal((await setup.service.retry()).state, 'recovery-required', 'a reconcile with the daemon still down stays blocked');
+  assert.equal(settlements.length, 1);
+
+  daemon(true);
+  setup.service._prepare = async () => setup.service._publish('ready'); // image preparation is not under test
+  assert.equal((await setup.service.retry()).state, 'ready');
+  const reconciled = journal();
+  assert.deepEqual(reconciled.records.map(item => item.kind), ['admitted', 'reconciled']);
+  assert.deepEqual(reconciled.records[1].result, { status: 'interrupted', cleanup_confirmed: true });
+  assert.equal(reconciled.records[1].binding.job_id, reconciled.records[0].binding.job_id);
+  assert.equal(reconciled.pending().length, 0);
+  assert.deepEqual(settlements, [{ status: 'failed', cleanup: 'uncertain' }, { status: 'failed', cleanup: 'confirmed' }]);
+  assert.equal(setup.service.pendingRuntimeCleanup, null);
+  assert.equal(resources.broker.snapshot().quarantined_count, 0);
+  assert.equal(resources.broker.snapshot().lease_count, 0);
+
+  assert.equal((await setup.service.retry()).state, 'ready');
+  assert.equal(journal().records.length, 2, 'a second reconcile writes nothing');
+  assert.equal(settlements.length, 2);
 });

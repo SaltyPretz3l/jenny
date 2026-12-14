@@ -5,7 +5,7 @@
  * - A picture is an attachment the host stored as `kind: 'image'` with a png, jpeg or webp type, or a GIF (the host
  *   keeps a GIF as `kind: 'file'`, `image/gif`; main checks it before it is drawn, and the viewer offers no Copy for
  *   it). Anything else, whatever its name or declared type (an SVG, a web page, a `.png` the host kept as a file), is
- *   a file line and is never drawn. One picture is 220 px tall, several 140 px each (styles/team-chat.css), so nothing below moves
+ *   a file line and is never drawn. One picture is 220 px tall, several 140 px each (styles/team-chat-reactions-files.css), so nothing below moves
  *   when one arrives. A picture is a button that opens the image viewer on the message's pictures.
  * - A picture is fetched only when its row comes near the viewport (checked after each patch and once per animation
  *   frame on scroll), at most 3 at once, as a data: URL main checked (image types, at most 4 MiB, 8192 px a side,
@@ -40,7 +40,7 @@
 
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
-    || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+    || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
   const ATT_ID = /^att_[0-9A-HJKMNP-TV-Z]{26}$/;
   const PICTURE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
   const DATA_URL = /^data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/;
@@ -312,7 +312,7 @@
 
     // Previewable and not found to be gone or not text: its name is a button, and it may have a peek.
     function canPreview(a) { const state = (t.status.get(a.id) || {}).state; return previewable(a) && state !== 'notext' && state !== 'gone'; }
-    // The peek has its three lines of height from its first draw (styles/team-chat.css); the lines are escaped text.
+    // The peek has its three lines of height from its first draw (styles/team-chat-previews-channels.css); the lines are escaped text.
     function peekHtml(a, c) {
       if (!canPreview(a) || !(Number(a.size_bytes) <= PEEK_MAX_BYTES)) return '';
       const held = t.peeks.get(a.id);

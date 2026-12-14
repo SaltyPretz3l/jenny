@@ -250,18 +250,26 @@
     }
   }
 
+  // Once an editor has opened, Monaco's loader owns window.define with define.amd, and both libraries' UMD wrappers
+  // then call an anonymous define instead of setting their globals: the second one throws and jsQR is never set. The
+  // marker is hidden for these two loads only (Monaco's own modules still call define), as the docx loader does.
   function ensure() {
     if (libs) return Promise.resolve(true);
     const loader = root.scriptLoaderUtils;
     if (!loader || typeof loader.ensureScript !== 'function') return Promise.resolve(false);
+    const define = typeof root.define === 'function' ? root.define : null;
+    const amd = define ? define.amd : undefined;
+    if (amd) define.amd = undefined;
+    const restore = () => { if (amd && define.amd === undefined) define.amd = amd; };
     return Promise.all([
       loader.ensureScript({ src: 'vendor/qr/qrcode.js', isReady: () => typeof root.qrcode === 'function' }),
       loader.ensureScript({ src: 'vendor/qr/jsQR.js', isReady: () => typeof root.jsQR === 'function' }),
     ]).then(([encoder, decoder]) => {
+      restore();
       if (!encoder || !decoder) return false;
       withLibraries({ qrcode: root.qrcode, jsQR: root.jsQR });
       return true;
-    }).catch(() => false);
+    }).catch(() => { restore(); return false; });
   }
 
   function toPngBlob(svgMarkup, sizePx) {

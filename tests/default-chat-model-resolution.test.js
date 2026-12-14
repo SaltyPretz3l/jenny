@@ -192,7 +192,6 @@ test('the guard fails open when the catalog cannot vouch for the engine family',
     guardService({ listing: { primary_available: false, data: CATALOG } }),
     guardService({ listing: { primary_available: true, data: [] } }),
     guardService({ listing: { primary_available: true, data: [CATALOG[1]] } }), // nothing for openai-compatible
-    guardService({ flags: { model_catalog_guard: false } }),
   ];
   for (const { service, calls } of cases) {
     assert.equal(await resolveModel(service, 'my-server-model', 'openai-compatible'), 'my-server-model');
@@ -255,7 +254,7 @@ test('a Default turn loads the installed Settings default first, then an install
   assert.deepEqual(missingSettings.calls.loads, [], 'the message names the Settings default');
 });
 
-test('a Default turn the catalog cannot vouch for loads nothing; the kill switch restores the old load', async () => {
+test('a Default turn the catalog cannot vouch for loads nothing', async () => {
   const down = defaultTurnService({ listing: new Error('sidecar down') });
   await assert.rejects(resolveModel(down.service, ''), (error) => {
     assert.match(error.message, /could not confirm the default model/u);
@@ -263,10 +262,6 @@ test('a Default turn the catalog cannot vouch for loads nothing; the kill switch
     return true;
   });
   assert.deepEqual(down.calls.loads, []);
-
-  const off = defaultTurnService({ flags: { no_silent_model_pull: false } });
-  assert.equal(await resolveModel(off.service, ''), BUILT_IN);
-  assert.deepEqual(off.calls.loads, [BUILT_IN]);
 });
 
 test('after a startup-load-off boot a Default turn loads the default, never the fallback engine model', async () => {

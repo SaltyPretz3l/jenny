@@ -26,7 +26,7 @@ from sidecar.ai.routing.chat_decision_preflight import (
     _CompactionInput,
     _terminal_compaction_result,
 )
-from sidecar.ai.routing.router import ChatRouter
+from sidecar.ai.routing.router import AgentKernel
 from sidecar.ai.routing.turn_prompt import TurnPromptInput
 from sidecar.ai.tools.assembly import AssembledToolContract, AssembledToolEntry
 from sidecar.ai.tools.catalog import CanonicalToolDescriptor
@@ -101,7 +101,7 @@ def _prompt_input(kernel: _PromptKernel, **changes: Any) -> TurnPromptInput:
         mode="chat",
         approvals_pre_granted=True,
     )
-    base = TurnPromptInput(
+    base = TurnPromptInput.from_kernel(
         kernel=kernel,
         request_context=request_context,
         learned_lessons=None,
@@ -316,7 +316,7 @@ def _sent_tool_names(history_chars: int) -> tuple[list[str], int]:
         feature_flags={"token_budget": True, "tool_search": True},
     )
     engine = _CapturingEngine()
-    router = ChatRouter(
+    router = AgentKernel(
         config=config,
         engine=engine,
         mcp_client=_StubMCPClient(),

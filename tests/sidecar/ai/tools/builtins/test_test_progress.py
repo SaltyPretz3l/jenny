@@ -5,14 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from sidecar.ai.tools.builtins.test_progress import TestProgressTracker
-
-
-class FakeClock:
-    def __init__(self) -> None:
-        self.now = 100.0
-
-    def __call__(self) -> float:
-        return self.now
+from tests.sidecar.fakes import FakeClock
 
 
 def make(

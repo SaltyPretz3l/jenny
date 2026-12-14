@@ -12,6 +12,7 @@ const test = require('node:test');
 const { createRedoHandlers } = require('../../server/command-router-redo');
 const { command, createFixture, createSession } = require('../helpers/command-router-fixture');
 const { BOUNDED, assertNoNames, reasonOf, setup } = require('./helpers/team-approvals-fixture');
+require('./helpers/no-disk-flush').stubForFile();
 
 const OPS = ['team.project.regenerate', 'team.project.edit_resend', 'team.project.branch', 'team.project.ask'];
 
@@ -63,7 +64,7 @@ test('prompter regenerates the latest turn: a new turn on the same prompt as the
   assert.deepEqual([calls[0].sessionId, calls[0].editedMessageId, calls[0].prompt, calls[0].approvalMode],
     [s.sP, 'message_q', 'secret prompt', 'prompt']);
   // Row 223 C4: there is no driver seat to take, and the answer names none.
-  assert.equal(s.h.leases.get(s.sP), null);
+  assert.equal(s.h.leases, undefined);
   assert.equal(Object.hasOwn(answer, 'control_generation'), false);
   assert.equal(events.some((e) => e.type === 'control_changed'), false);
   assert.ok(events.some((e) => e.type === 'session_changed' && e.payload.reason === 'chat_saved'));
@@ -102,7 +103,7 @@ test('a prompt with attachments is not redone (the restart would drop them)', BO
   assert.equal(calls.length, 0);
 });
 
-test('edit and resend replaces the latest prompt; an older message or a running turn refuses; a lease does not', BOUNDED, async (t) => {
+test('edit and resend replaces the latest prompt; an older message or a running turn refuses', BOUNDED, async (t) => {
   const s = await setup(t);
   seedTurn(s, s.sP, 'carl', 'message_old');
   seedTurn(s, s.sP, 'carl');
@@ -111,9 +112,6 @@ test('edit and resend replaces the latest prompt; an older message or a running 
     { project_id: s.P, session_id: s.sP, message_id: messageId, prompt });
   assert.equal(reasonOf(await edit('carl', 'message_old')), 'team_turn_not_latest');
   assert.equal(reasonOf(await regen(s, 'carl', { message_id: 'message_missing' })), 'team_turn_not_latest');
-  // Row 223 C4: another member's lease (an older client's) no longer holds the conversation.
-  const taken = await s.send('alice', 'control.acquire', {}, { session_id: s.sP });
-  assert.equal(taken.ok, true, JSON.stringify(taken));
   // A waiting approval or question is a turn that waits, and so is a running one.
   s.h.backend.pendingToolApprovals.set('approval_x', { approvalId: 'approval_x', sessionId: s.sP, streamId: 'stream_x' });
   assert.equal(reasonOf(await edit('carl', 'message_q')), 'session_active');

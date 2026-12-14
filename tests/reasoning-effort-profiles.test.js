@@ -12,11 +12,11 @@ const {
   normalizeReasoningEffort,
   normalizeReasoningEffortForModel,
   supportsOllamaGradedThinking,
-} = require('../reasoning-effort-profiles');
+} = require('../shared/reasoning-effort-profiles');
 
 test('reasoning-effort-profiles.js prefixes stay in lockstep with model_name.py QWEN38_MODEL_PREFIXES', () => {
   const repoRoot = path.resolve(__dirname, '..');
-  const jsSource = fs.readFileSync(path.join(repoRoot, 'reasoning-effort-profiles.js'), 'utf8');
+  const jsSource = fs.readFileSync(path.join(repoRoot, 'shared/reasoning-effort-profiles.js'), 'utf8');
   const pythonSource = fs.readFileSync(path.join(repoRoot, 'sidecar', 'ai', 'engines', 'model_name.py'), 'utf8');
   const jsMatch = jsSource.match(
     /^\s*const OLLAMA_GRADED_THINKING_MODEL_PREFIXES = Object\.freeze\(\[([^\]\r\n]+)\]\);\s*$/m,

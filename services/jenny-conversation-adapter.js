@@ -6,8 +6,8 @@ const { fail } = require('./conversation-transfer-contract');
 const { imageMime, writeAssets } = require('./conversation-transfer-assets');
 
 class JennyConversationAdapter {
-  constructor({ sessionStore, shadowStore, attachmentAssetStore, transferAssetRoot, isBusy = () => false } = {}) {
-    Object.assign(this, { sessionStore, shadowStore, attachmentAssetStore, transferAssetRoot, isBusy });
+  constructor({ sessionStore, attachmentAssetStore, transferAssetRoot, isBusy = () => false } = {}) {
+    Object.assign(this, { sessionStore, attachmentAssetStore, transferAssetRoot, isBusy });
   }
   async list() {
     return this.sessionStore.listSessions().slice(0, 500).map((row) => ({
@@ -84,7 +84,7 @@ class JennyConversationAdapter {
       session: { title: snapshot.title + ' (from Codex)', created_at: record.createdAt,
         updated_at: record.createdAt, conversation_mode: 'chat', messages } };
     importSession(this.sessionStore, JSON.stringify(payload), this.attachmentAssetStore,
-      { trustedArchive: true, restoredSessionId: destinationId, shadowStore: this.shadowStore });
+      { trustedArchive: true, restoredSessionId: destinationId });
     if (this.sessionStore.flushSession(destinationId) !== true) fail('destination_persist_failed', 'The copied conversation is not durable yet. Retry the saved transfer.');
     return destinationId;
   }

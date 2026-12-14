@@ -11,14 +11,14 @@
  * No smoothing, so silence draws flat bars. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory();
+    module.exports = factory(require('../../shared/audio-wav-pcm16'));
     return;
   }
-  root.rendererDictationCapture = factory();
-})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+  root.rendererDictationCapture = factory(root.sharedAudioWavPcm16 || {});
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (audioWav) {
   'use strict';
 
-  const SAMPLE_RATE = 16000;
+  const SAMPLE_RATE = audioWav.TARGET_RATE || 16000;
   const MAX_MS = 120000;
   const FLOOR_DB = -60;
   const CEILING_DB = -6;
@@ -36,16 +36,18 @@
     if (!Number.isFinite(db)) return 0;
     return Math.min(1, Math.max(0, (db - FLOOR_DB) / (CEILING_DB - FLOOR_DB)));
   }
-  function floatToPcm16(samples, out, offset) {
-    for (let i = 0; i < samples.length; i += 1) {
-      const s = Math.max(-1, Math.min(1, samples[i]));
-      out[offset + i] = s < 0 ? Math.round(s * 0x8000) : Math.round(s * 0x7fff);
-    }
-  }
+  const writeFloatToPcm16 = typeof audioWav.writeFloatToPcm16 === 'function'
+    ? audioWav.writeFloatToPcm16
+    : function fallbackWriteFloatToPcm16(samples, out, offset) {
+      for (let i = 0; i < samples.length; i += 1) {
+        const s = Math.max(-1, Math.min(1, samples[i]));
+        out[offset + i] = s < 0 ? Math.round(s * 0x8000) : Math.round(s * 0x7fff);
+      }
+    };
   function joinPcm16(blocks, total) {
     const out = new Int16Array(total);
     let offset = 0;
-    blocks.forEach((block) => { floatToPcm16(block, out, offset); offset += block.length; });
+    blocks.forEach((block) => { writeFloatToPcm16(block, out, offset); offset += block.length; });
     return out.buffer;
   }
 

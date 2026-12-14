@@ -2,7 +2,7 @@
  * state-panel renderer (idle / loading / empty / error / no-root),
  * copy + tone per the archived file-map plan "State machine
  * (renderer-ide-map-states.js)". Mirrors the three-state copy/tone convention
- * used by renderer-ide-search-panel.js (buildStatusMarkup) and
+ * used by renderer-ide-search-panel-markup.js (buildStatusMarkup) and
  * renderer-ide-tree.js, and is built exclusively from inventory components
  * (statusRow / spinner / actionButton) so it passes
  * scripts/checks/check_no_raw_html_primitives.py with zero exceptions.
@@ -60,7 +60,7 @@
   const statusRow = resolveModule('inventoryStatusRow', '../inventory/status-row');
   const actionButton = resolveModule('inventoryActionButton', '../inventory/action-button');
 
-  const defaultEscapeHtml = (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+  const defaultEscapeHtml = (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
   const VALID_STATES = new Set(['idle', 'loading', 'empty', 'error', 'no-root']);
 

@@ -63,7 +63,7 @@
   // resolves through require() in Node; absent, the retained set collapses to
   // the single current session, which is the pre-W0-5 policy exactly.
   const paneModelUtils = (typeof globalThis !== 'undefined' && globalThis.rendererPaneModel)
-    || (typeof require === 'function' ? require('../shell/renderer-pane-model') : null)
+    || (typeof require === 'function' ? require('../../shared/renderer-pane-model') : null)
     || {};
 
   /* A retained set from either shape: a single session id (the old contract,

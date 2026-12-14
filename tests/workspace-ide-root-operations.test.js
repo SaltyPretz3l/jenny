@@ -15,15 +15,7 @@ const { WORKSPACE_FS_ERROR_CODES } = require('../services/workspace-ide-errors')
 const { WorkspaceRootCoordinator } = require('../services/workspace-root-coordinator');
 const { linkDirectory } = require('./helpers/platform-skips');
 
-function deferred() {
-  let resolve;
-  let reject;
-  const promise = new Promise((resolvePromise, rejectPromise) => {
-    resolve = resolvePromise;
-    reject = rejectPromise;
-  });
-  return { promise, resolve, reject };
-}
+const { deferred } = require('./helpers/deferred');
 
 function createCoordinator(rootPath, extra = {}) {
   return new WorkspaceRootCoordinator({

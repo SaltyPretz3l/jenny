@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const { JSDOM } = require('jsdom');
 
 const { createComposerModeChipsRenderer } = require('../renderer/chat/renderer-composer-v2-render');
+const { loadCascade } = require('./helpers/css-cascade');
 
 function buildHarness(t, { runMode = 'ask' } = {}) {
   const dom = new JSDOM('<!doctype html><body><div class="composer-mode-chips" id="composerModeChips"><div id="composerModeChipsAnnouncer" class="sr-only" aria-live="polite" aria-atomic="true"></div><span id="composerRunModeHint"></span></div><div id="composerRunModeSlot"></div></body>');
@@ -50,13 +51,10 @@ test('dom-e2e: the mode row lays out unconditionally — no collapse guard survi
   // With the chip in the rail, the row holds only the permanent announcer +
   // hint; the old :has(.composer-mode-chip) guard was unconditionally true and
   // needed a second :has() override to cancel it. Both are retired.
-  const fs = require('fs');
-  const path = require('path');
-  const css = ['chat-composer-v2-affordances.css', 'chat-composer.css']
-    .map((name) => fs.readFileSync(path.join(__dirname, '..', 'styles', name), 'utf8'))
-    .join('\n');
-  assert.doesNotMatch(css, /:not\(:has\(\.composer-mode-chip\)\)/);
-  assert.doesNotMatch(css, /:has\(\.composer-run-mode-hint\)/);
+  const css = loadCascade();
+  assert.ok(css.rulesFor('.composer-mode-chips').length > 0, 'the mode row is styled');
+  assert.deepEqual(css.rulesMatching(/:not\(:has\(\.composer-mode-chip\)\)/).map((rule) => rule.selector), []);
+  assert.deepEqual(css.rulesMatching(/:has\(\.composer-run-mode-hint\)/).map((rule) => rule.selector), []);
 });
 
 

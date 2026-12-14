@@ -9,18 +9,27 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from sidecar.ai.tools.contracts import ToolExecutionFailure
-from sidecar.ai.tools.workspace_store import GuardedWorkspaceStore, WorkspaceStoreKind
+from sidecar.ai.tools.workspace_store import (
+    GuardedWorkspaceStore,
+    StoreEntry,
+    StoreRef,
+    WorkspaceStoreKind,
+)
 from sidecar.runtime.diagnostics import log_event
 
 logger = logging.getLogger(__name__)
 
 TOOL_RESULTS_MAX_AGE_SECONDS = 24 * 60 * 60
+SCRATCH_MAX_AGE_SECONDS = 7 * 24 * 60 * 60
+SCRATCH_MAX_TOTAL_BYTES = 256 * 1024 * 1024
+MAX_SIZE_WALK_ENTRIES = 5_000
 
 
 @dataclass(frozen=True)
 class CleanupResult:
     tool_results_removed: int = 0
     artifact_sessions_found: int = 0
+    scratch_removed: int = 0
 
 
 def cleanup_workspace_artifacts(
@@ -49,9 +58,15 @@ def cleanup_workspace_artifacts(
     except ToolExecutionFailure as error:
         _log_cleanup_failure("artifacts", error)
         artifact_sessions_found = 0
+    try:
+        scratch_removed = _prune_scratch(store)
+    except ToolExecutionFailure as error:
+        _log_cleanup_failure("scratch", error)
+        scratch_removed = 0
     return CleanupResult(
         tool_results_removed=tool_results_removed,
         artifact_sessions_found=artifact_sessions_found,
+        scratch_removed=scratch_removed,
     )
 
 
@@ -90,6 +105,88 @@ def _prune_stale_tool_results(
             removed += 1
     if removed:
         logger.debug("Pruned %d stale workspace tool-result entries", removed)
+    return removed
+
+
+def _scratch_entry_bytes(store: GuardedWorkspaceStore, entry: StoreEntry) -> int:
+    """Sum a scratch entry's file sizes with a bounded walk (mirrors trash_maintenance)."""
+    if not entry.is_directory:
+        return entry.size_bytes
+    total = 0
+    seen = 0
+    stack: list[StoreRef] = [entry.ref]
+    while stack:
+        current = stack.pop()
+        try:
+            children = store.list_entries(current, quarantine_links=False)
+        except ToolExecutionFailure:
+            continue
+        for child in children:
+            seen += 1
+            if seen > MAX_SIZE_WALK_ENTRIES:
+                log_event(
+                    logger,
+                    logging.WARNING,
+                    component="ai.tools.workspace_cleanup",
+                    event="ai.tools.workspace_cleanup.scratch_size_walk_bounded",
+                    message="Scratch entry size walk exceeded its entry bound",
+                    status="degraded",
+                    data={"max_entries": MAX_SIZE_WALK_ENTRIES},
+                )
+                return total
+            if child.is_directory:
+                stack.append(child.ref)
+            else:
+                total += child.size_bytes
+    return total
+
+
+def _prune_scratch(
+    store: GuardedWorkspaceStore,
+    *,
+    now: float | None = None,
+) -> int:
+    """Remove scratch entries older than max age, then oldest-first above the byte cap."""
+
+    parent = store.resolve(WorkspaceStoreKind.SCRATCH)
+    cutoff = (time.time() if now is None else now) - SCRATCH_MAX_AGE_SECONDS
+    removed = 0
+    survivors: list[tuple[int, str, StoreEntry, int]] = []
+    for entry in store.list_entries(parent):
+        if entry.mtime_ns > 0 and (entry.mtime_ns / 1_000_000_000) < cutoff:
+            try:
+                outcome = store.delete(entry.ref, recursive=entry.is_directory)
+            except ToolExecutionFailure:
+                logger.warning(
+                    "failed to prune a stale workspace scratch entry",
+                    exc_info=True,
+                )
+                continue
+            if outcome.removed:
+                removed += 1
+            continue
+        survivors.append((entry.mtime_ns, entry.name, entry, _scratch_entry_bytes(store, entry)))
+
+    total_bytes = sum(item[3] for item in survivors)
+    if total_bytes > SCRATCH_MAX_TOTAL_BYTES:
+        survivors.sort(key=lambda item: (item[0], item[1]))
+        for _mtime_ns, _name, entry, size_bytes in survivors:
+            if total_bytes <= SCRATCH_MAX_TOTAL_BYTES:
+                break
+            try:
+                outcome = store.delete(entry.ref, recursive=entry.is_directory)
+            except ToolExecutionFailure:
+                logger.warning(
+                    "failed to evict an over-quota workspace scratch entry",
+                    exc_info=True,
+                )
+                continue
+            if outcome.removed:
+                removed += 1
+                total_bytes -= size_bytes
+
+    if removed:
+        logger.debug("Pruned %d workspace scratch entries", removed)
     return removed
 
 
@@ -163,6 +260,9 @@ def start_workspace_cleanup(root: Path | None) -> threading.Thread | None:
 
 __all__ = [
     "CleanupResult",
+    "MAX_SIZE_WALK_ENTRIES",
+    "SCRATCH_MAX_AGE_SECONDS",
+    "SCRATCH_MAX_TOTAL_BYTES",
     "TOOL_RESULTS_MAX_AGE_SECONDS",
     "cleanup_workspace_artifacts",
     "start_workspace_cleanup",

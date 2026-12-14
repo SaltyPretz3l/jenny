@@ -1,0 +1,21 @@
+[package]
+name = "jenny-win-proc"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.82"
+description = "Shared Win32 process handle, job object, attribute list, and command-line helpers for Jenny's native binaries"
+license = "MIT"
+publish = false
+
+[lib]
+name = "jenny_win_proc"
+path = "src/lib.rs"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+] }

@@ -45,7 +45,7 @@
     const onSessionChange = typeof deps?.onSessionChange === 'function' ? deps.onSessionChange : null;
     const onHostChange = typeof deps?.onHostChange === 'function' ? deps.onHostChange : null; // row 178
     const getIde = typeof deps?.getIde === 'function' ? deps.getIde : () => ({});
-    const escapeHtml = typeof deps?.escapeHtml === 'function' ? deps.escapeHtml : (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+    const escapeHtml = typeof deps?.escapeHtml === 'function' ? deps.escapeHtml : (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
     const getMountEl = typeof deps?.getMountEl === 'function' ? deps.getMountEl : () => null;
     const isActivePanel = typeof deps?.isActivePanel === 'function'
       ? deps.isActivePanel

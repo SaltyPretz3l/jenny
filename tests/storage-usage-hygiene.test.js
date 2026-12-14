@@ -221,7 +221,7 @@ test('getStorageUsage: categoryIds measures only those and leaves the total null
 
 test('getStorageUsage: a bad id list is refused', async () => {
   await withFixture({}, async (fixture) => {
-    for (const categoryIds of [[], ['nope'], 'logs', [7], Array(8).fill('logs'), null]) {
+    for (const categoryIds of [[], ['nope'], 'logs', [7], Array(CATEGORY_IDS.length + 1).fill('logs'), null]) {
       const result = await fixture.service.getStorageUsage({ categoryIds });
       assert.equal(result.ok, false, JSON.stringify(categoryIds));
       assert.equal(result.error.reason, 'unknown_category');
@@ -262,5 +262,97 @@ test('chats clear: the refresh right after a clear reuses the re-measure the cle
     assert.deepEqual(measured, ['chats', 'chats']);
     await fixture.service.getStorageUsage({ categoryIds: ['chats'] });
     assert.deepEqual(measured, ['chats', 'chats', 'chats'], 'the held measurement is used once');
+  });
+});
+
+function rowById(usage, id) {
+  return usage.categories.find((entry) => entry.id === id);
+}
+
+test('jenny_other: unavailable without a workspace and cannot be cleared', async () => {
+  await withFixture({ getWorkspaceRoot: () => '' }, async (fixture) => {
+    const usage = await fixture.service.getStorageUsage();
+    const other = rowById(usage, 'jenny_other');
+    assert.equal(other.available, false);
+    assert.equal(other.clearable, false);
+    assert.equal(other.bytes, 0);
+    assert.equal(other.locationDisplay, '');
+    assert.equal(other.includesImageModelSet, false);
+    const preview = await fixture.service.previewClear({ categoryId: 'jenny_other' });
+    assert.equal(preview.ok, false);
+    assert.equal(preview.error.reason, 'not_clearable');
+  });
+});
+
+test('jenny_other: counts unknown .jenny children, skips known stores, opens .jenny, and refuses clear', async () => {
+  const opened = [];
+  await withFixture({ openPath: async (target) => { opened.push(target); return ''; } }, async (fixture) => {
+    write(path.join(fixture.workspaceRoot, '.jenny', 'backups', 'snap.bak'), 'B'.repeat(100));
+    write(path.join(fixture.workspaceRoot, '.jenny', 'scratch', 'tmp.txt'), 'S'.repeat(50));
+    write(path.join(fixture.workspaceRoot, '.jenny', 'trash', '2026', 'old.txt'), 'T'.repeat(40));
+    write(path.join(fixture.workspaceRoot, '.jenny', 'scheduled_tasks.json'), '{"version":1,"tasks":[]}');
+    write(path.join(fixture.workspaceRoot, '.jenny', '.gitignore'), '*\n');
+    write(path.join(fixture.workspaceRoot, '.jenny', 'demo.md'), 'D'.repeat(25));
+    write(path.join(fixture.workspaceRoot, '.jenny', 'old-follow', 'trace.log'), 'F'.repeat(75));
+
+    const usage = await fixture.service.getStorageUsage();
+    const other = rowById(usage, 'jenny_other');
+    assert.equal(other.available, true);
+    assert.equal(other.clearable, false);
+    assert.equal(other.bytes, 25 + 75);
+    assert.equal(other.files, 2);
+    assert.equal(other.includesImageModelSet, false);
+    assert.equal(other.locationDisplay, path.join(fixture.workspaceRoot, '.jenny'));
+
+    const preview = await fixture.service.previewClear({ categoryId: 'jenny_other' });
+    assert.equal(preview.ok, false);
+    assert.equal(preview.error.reason, 'not_clearable');
+    const cleared = await fixture.service.clearCategory({ categoryId: 'jenny_other', previewToken: 'x' });
+    assert.equal(cleared.ok, false);
+    assert.equal(cleared.error.reason, 'not_clearable');
+
+    const revealed = await fixture.service.revealCategory({ categoryId: 'jenny_other' });
+    assert.equal(revealed.ok, true);
+    assert.deepEqual(opened, [path.join(fixture.workspaceRoot, '.jenny')]);
+  });
+});
+
+test('jenny_other: flags when an image-models.json set root lies inside .jenny and clears flag when removed', async () => {
+  await withFixture({}, async (fixture) => {
+    const modelRoot = path.join(fixture.workspaceRoot, '.jenny', 'image-models', 'qwen-image-2.1');
+    write(path.join(modelRoot, 'diffusion.gguf'), 'M'.repeat(120));
+    write(path.join(modelRoot, 'text.gguf'), 'E'.repeat(30));
+    write(path.join(modelRoot, 'vae.safetensors'), 'V'.repeat(20));
+    const store = {
+      version: 2,
+      default_id: 'abcdef012345',
+      comfyui_folder: null,
+      sets: [{
+        id: 'abcdef012345',
+        label: 'Qwen Image',
+        backend: 'sdcpp',
+        family: 'qwen-image',
+        root: modelRoot,
+        files: {
+          diffusion: { name: 'diffusion.gguf', size_bytes: 120 },
+          text_encoder: { name: 'text.gguf', size_bytes: 30 },
+          vae: { name: 'vae.safetensors', size_bytes: 20 },
+        },
+        created_at: 1700000000000,
+      }],
+    };
+    write(path.join(fixture.userDataPath, 'image-models.json'), JSON.stringify(store));
+
+    const usage = await fixture.service.getStorageUsage();
+    const other = rowById(usage, 'jenny_other');
+    assert.equal(other.available, true);
+    assert.equal(other.clearable, false);
+    assert.equal(other.bytes, 120 + 30 + 20);
+    assert.equal(other.includesImageModelSet, true);
+
+    fs.rmSync(path.join(fixture.workspaceRoot, '.jenny', 'image-models'), { recursive: true, force: true });
+    const afterRemoval = await fixture.service.getStorageUsage({ categoryIds: ['jenny_other'] });
+    assert.equal(rowById(afterRemoval, 'jenny_other').bytes, 0);
+    assert.equal(rowById(afterRemoval, 'jenny_other').includesImageModelSet, false);
   });
 });

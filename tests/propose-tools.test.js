@@ -379,10 +379,11 @@ test('propose_git_action repeats the verification of a plan approved in this tur
   for (const state of ['approved', 'approved_auto', 'accepted']) {
     const result = await gitResultWith([planMessage({ state, verification: 'Build   the client\n and watch the bar grow.' })]);
     assert.equal(result.isError, false);
-    assert.match(result.content, /Continue your answer\. The plan you were approved said to check: "Build the client and watch the bar grow\."\. If any part of that did not run, tell the user in your answer\.$/u, state);
+    assert.match(result.content, /Continue your answer\. Reminder, not a new approval: the plan the user approved earlier listed these checks: "Build the client and watch the bar grow\."\. If any of them did not run, say so in your answer\. The plan is finished; do not restart it\.$/u, state);
+    assert.doesNotMatch(result.content, /you were approved/u, 'never phrased as an approval given to the model');
   }
   const long = await gitResultWith([planMessage({ verification: 'v'.repeat(900) })]);
-  const quoted = /said to check: "(.*)"\. If any part/u.exec(long.content)[1];
+  const quoted = /listed these checks: "(.*)"\. If any of them/u.exec(long.content)[1];
   assert.equal(quoted.length, 400);
   assert.ok(quoted.endsWith('…'));
 });

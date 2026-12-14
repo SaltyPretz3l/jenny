@@ -10,13 +10,11 @@ from __future__ import annotations
 import atexit
 import logging
 import os
-import subprocess
 import threading
 import time
 import uuid
-from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from sidecar.ai.error_codes import (
     CMP_TOOL_BACKGROUND_NOT_FOUND,
@@ -24,11 +22,10 @@ from sidecar.ai.error_codes import (
     CMP_TOOL_IO_FAILED,
 )
 from sidecar.ai.tools.builtins import owned_process as _owned_process
-from sidecar.ai.tools.builtins import owned_process_settlement as _owned_process_settlement
-from sidecar.ai.tools.builtins import shell_harness
+from sidecar.ai.tools.builtins import shell_background_jobs as _jobs
+from sidecar.ai.tools.builtins import shell_background_process as _bg_process
+from sidecar.ai.tools.builtins import shell_background_results as _results
 from sidecar.ai.tools.builtins.shell_background_status import (
-    BACKGROUND_JOB_CANCELLED_ERROR,
-    MAX_INLINE_OUTPUT_CHARS,
     MAX_STATUS_ERROR_CHARS,
     MAX_STATUS_FILE_BYTES,
     is_valid_job_id,
@@ -42,7 +39,6 @@ from sidecar.ai.tools.builtins.shell_background_status import (
     parse_job_status as _parse_job_status,
 )
 from sidecar.ai.tools.contracts import ToolExecutionFailure
-from sidecar.ai.tools.sanitization import sanitize_tool_output_no_truncate
 from sidecar.ai.tools.workspace_store import (
     GuardedWorkspaceStore,
     StoreRef,
@@ -50,14 +46,10 @@ from sidecar.ai.tools.workspace_store import (
 )
 from sidecar.runtime.diagnostics import log_event
 
+if TYPE_CHECKING:
+    from sidecar.ai.tools.builtins import owned_process_settlement as _owned_process_settlement
+
 TOOL_RESULTS_DIR = ".jenny/tool-results"
-# Defense in depth for output.txt: the owned-process capture is already
-# bounded far below this, so only a raised capture cap could reach it.
-MAX_BACKGROUND_OUTPUT_BYTES = 50 * 1024 * 1024
-# Background jobs share the owned-process capacity with foreground commands;
-# leave one slot so a full set of background jobs cannot starve run_command.
-MAX_BACKGROUND_JOBS = max(1, _owned_process.DEFAULT_MAX_ACTIVE_PROCESSES - 1)
-MAX_TERMINAL_STATUS_FALLBACKS = 64
 RUNNING_RECONCILIATION_GRACE_SECONDS = 5.0
 RUNNING_PID_REUSE_MAX_SECONDS = 15 * 60.0
 BACKGROUND_STOP_WAIT_SECONDS = 3.0
@@ -72,81 +64,39 @@ LOST_OWNER_GONE_ERROR = (
     "a restart or crash) and the process is no longer running, so why it ended is unknown; "
     "start it again if it is still needed"
 )
-JOB_RETENTION_SECONDS = 7 * 24 * 60 * 60
-FULL_OUTPUT_FILE = "output.txt"
 # Job-ID validation and the status.json read cap (WIDE-011) live in
 # shell_background_status.py.
-_OUTPUT_SIZE_MARKER = "\n...[truncated due to background output size cap]"
 logger = logging.getLogger(__name__)
-
-
-@dataclass
-class _ManagedBackgroundProcess:
-    process: subprocess.Popen[str]
-    # Every production job is spawned through the owned-process service; a
-    # bare ``process`` (no owner) exists only for injected test fakes.
-    owned_process: _owned_process.OwnedProcess | None = None
-    owned_result: _owned_process.OwnedProcessResult | None = None
-    cleanup_verdict: _owned_process_settlement.OwnedProcessCleanupVerdict | None = None
-    stop_requested: threading.Event = field(default_factory=threading.Event)
-    terminalized: threading.Event = field(default_factory=threading.Event)
-    settled: threading.Event = field(default_factory=threading.Event)
-    # Row 96: optional shell_test_progress.BackgroundProgressTap (tracker + progress.json).
-    progress_tap: Any = None
-    # Set when Jenny itself ends the job outside an explicit stop (runtime shutdown), so the
-    # terminal status names the cause instead of a bare kill exit code (1 on Windows).
-    end_reason: str | None = None
-
-    def observe_cleanup(
-        self, verdict: _owned_process_settlement.OwnedProcessCleanupVerdict
-    ) -> None:
-        if self.cleanup_verdict is None or self.cleanup_verdict.cleanup != "confirmed":
-            self.cleanup_verdict = verdict
-        if verdict.cleanup == "confirmed" and self.terminalized.is_set():
-            self.settled.set()
-
-
-# In-process tracking of running background jobs for cleanup.
-_active_jobs: dict[str, _ManagedBackgroundProcess] = {}
-_active_job_store_keys: dict[str, str] = {}
-_terminal_status_fallbacks: dict[tuple[str, str], dict[str, object]] = {}
-
-
-@dataclass
-class _BackgroundCapacity:
-    pending_starts: int = 0
-
-
-_background_capacity = _BackgroundCapacity()
-_lock = threading.Lock()
 
 
 def active_job_ids(*, store_key: str | None = None) -> list[str]:
     """Running job ids, optionally only the ones one workspace store registered."""
-    with _lock:
+    with _jobs._lock:
         if store_key is None:
-            return sorted(_active_jobs)
+            return sorted(_jobs._active_jobs)
         return sorted(
-            job_id for job_id in _active_jobs if _active_job_store_keys.get(job_id) == store_key
+            job_id
+            for job_id in _jobs._active_jobs
+            if _jobs._active_job_store_keys.get(job_id) == store_key
         )
 
 
 def owned_job_running(job_id: str) -> bool:
     """True while this process owns the job and its process has not exited."""
-    with _lock:
-        job = _active_jobs.get(job_id)
+    with _jobs._lock:
+        job = _jobs._active_jobs.get(job_id)
         return job is not None and job.process.poll() is None
 
 
 def _cleanup_active_jobs() -> None:
     """Best-effort cleanup of lingering background processes."""
-    with _lock:
-        jobs = list(_active_jobs.values())
-        _active_jobs.clear()
-        _active_job_store_keys.clear()
+    with _jobs._lock:
+        jobs = list(_jobs._active_jobs.values())
+        _jobs._active_jobs.clear()
+        _jobs._active_job_store_keys.clear()
     for job in jobs:
         job.end_reason = SHUTDOWN_END_REASON
-        _terminate_background_process(job, timeout_seconds=0.5)
+        _bg_process._terminate_background_process(job, timeout_seconds=0.5)
     # Give each waiter a bounded chance to publish the named reason before exit.
     for job in jobs:
         job.terminalized.wait(timeout=SHUTDOWN_SETTLE_WAIT_SECONDS / len(jobs))
@@ -159,23 +109,12 @@ def _job_ref(store: GuardedWorkspaceStore, job_id: str) -> StoreRef:
     return store.resolve(WorkspaceStoreKind.TOOL_RESULTS, job_id)
 
 
-def _sanitize_status_for_persistence(status: dict[str, object]) -> dict[str, object]:
-    safe_status = dict(status)
-    for key in ("stdout", "stderr", "error"):
-        value = safe_status.get(key)
-        if isinstance(value, str):
-            safe_status[key] = sanitize_tool_output_no_truncate(
-                value, tool_name="run_command_background"
-            )
-    return safe_status
-
-
 def _write_status(
     store: GuardedWorkspaceStore,
     job_ref: StoreRef,
     status: dict[str, object],
 ) -> bool:
-    persisted = validate_job_status_for_write(_sanitize_status_for_persistence(status))
+    persisted = validate_job_status_for_write(_results._sanitize_status_for_persistence(status))
     if persisted is None:
         logger.warning("background job status producer emitted an invalid v1 payload")
         return False
@@ -198,16 +137,16 @@ def _remember_terminal_status(
     store: GuardedWorkspaceStore,
     status: dict[str, object],
 ) -> None:
-    persisted = validate_job_status_for_write(_sanitize_status_for_persistence(status))
+    persisted = validate_job_status_for_write(_results._sanitize_status_for_persistence(status))
     if persisted is None or persisted.get("state") == "running":
         return
     job_id = str(persisted["job_id"])
     key = (store.cache_key, job_id)
-    with _lock:
-        _terminal_status_fallbacks[key] = persisted
-        while len(_terminal_status_fallbacks) > MAX_TERMINAL_STATUS_FALLBACKS:
-            oldest = next(iter(_terminal_status_fallbacks))
-            _terminal_status_fallbacks.pop(oldest, None)
+    with _jobs._lock:
+        _jobs._terminal_status_fallbacks[key] = persisted
+        while len(_jobs._terminal_status_fallbacks) > _jobs.MAX_TERMINAL_STATUS_FALLBACKS:
+            oldest = next(iter(_jobs._terminal_status_fallbacks))
+            _jobs._terminal_status_fallbacks.pop(oldest, None)
     log_event(
         logger,
         logging.WARNING,
@@ -233,30 +172,8 @@ def _publish_terminal_status(
     else:
         job_id = status.get("job_id")
         if isinstance(job_id, str):
-            with _lock:
-                _terminal_status_fallbacks.pop((store.cache_key, job_id), None)
-
-
-def _reserve_background_slot() -> None:
-    with _lock:
-        if (
-            len(_active_jobs) + _background_capacity.pending_starts
-            >= MAX_BACKGROUND_JOBS
-        ):
-            raise ToolExecutionFailure(
-                code=CMP_TOOL_CAP_EXCEEDED,
-                message=f"background process capacity is limited to {MAX_BACKGROUND_JOBS}",
-                retryable=True,
-            )
-        _background_capacity.pending_starts += 1
-
-
-def _release_background_start_reservation() -> None:
-    with _lock:
-        _background_capacity.pending_starts = max(
-            0,
-            _background_capacity.pending_starts - 1,
-        )
+            with _jobs._lock:
+                _jobs._terminal_status_fallbacks.pop((store.cache_key, job_id), None)
 
 
 def _process_is_alive(pid: int) -> bool:
@@ -268,10 +185,10 @@ def _unowned_running_status_age(
     job_ref: StoreRef,
     job_id: str,
 ) -> float | None:
-    with _lock:
+    with _jobs._lock:
         owned_here = (
-            job_id in _active_jobs
-            and _active_job_store_keys.get(job_id) == store.cache_key
+            job_id in _jobs._active_jobs
+            and _jobs._active_job_store_keys.get(job_id) == store.cache_key
         )
     if owned_here:
         return None
@@ -345,277 +262,6 @@ def _lost_owner_error(alive_pid: int | None) -> str:
     )
 
 
-def _promote_background_start(
-    job_id: str,
-    job: _ManagedBackgroundProcess,
-    *,
-    store_key: str,
-) -> None:
-    with _lock:
-        _background_capacity.pending_starts = max(
-            0,
-            _background_capacity.pending_starts - 1,
-        )
-        _active_jobs[job_id] = job
-        _active_job_store_keys[job_id] = store_key
-
-
-def _sweep_stale_job_dirs(
-    store: GuardedWorkspaceStore,
-    *,
-    now: float | None = None,
-) -> None:
-    cutoff = (time.time() if now is None else now) - max(0, JOB_RETENTION_SECONDS)
-    try:
-        children = store.list_entries(store.resolve(WorkspaceStoreKind.TOOL_RESULTS))
-    except ToolExecutionFailure:
-        return
-    for child in children:
-        if not child.is_directory:
-            continue
-        try:
-            status = store.stat(store.child(child.ref, "status.json"))
-            mtime_ns = status.mtime_ns if status is not None else child.mtime_ns
-        except ToolExecutionFailure:
-            continue
-        if (mtime_ns / 1_000_000_000) >= cutoff:
-            continue
-        try:
-            outcome = store.delete(child.ref, recursive=True)
-            if not outcome.removed:
-                logger.debug("stale background job output remained quarantined")
-        except ToolExecutionFailure:
-            logger.debug("failed to sweep stale background shell job output", exc_info=True)
-
-
-def _truncate_output(
-    value: str, failure: bool = False, path: str | None = None,
-) -> tuple[str, bool]:
-    return shell_harness.background_output(
-        value, cap=MAX_INLINE_OUTPUT_CHARS, failure=failure, display_path=path
-    )
-
-
-def _limit_output_bytes(value: str) -> tuple[str, bool]:
-    encoded = value.encode("utf-8", errors="replace")
-    if len(encoded) <= MAX_BACKGROUND_OUTPUT_BYTES:
-        return value, False
-    trimmed = encoded[:MAX_BACKGROUND_OUTPUT_BYTES].decode("utf-8", errors="ignore")
-    return f"{trimmed}{_OUTPUT_SIZE_MARKER}", True
-
-
-def _persist_full_output(
-    store: GuardedWorkspaceStore,
-    job_ref: StoreRef,
-    stdout: str,
-    stderr: str,
-) -> tuple[str | None, bool]:
-    combined_parts: list[str] = []
-    if stdout:
-        combined_parts.append(f"STDOUT:\n{stdout}")
-    if stderr:
-        combined_parts.append(f"STDERR:\n{stderr}")
-    combined = "\n\n".join(combined_parts)
-    combined_size = len(combined.encode("utf-8", errors="replace"))
-    if combined_size <= MAX_INLINE_OUTPUT_CHARS and combined_size <= MAX_BACKGROUND_OUTPUT_BYTES:
-        return None, False
-    limited, output_file_truncated = _limit_output_bytes(combined)
-    try:
-        output = store.write_text_atomic(
-            store.child(job_ref, FULL_OUTPUT_FILE),
-            limited,
-            max_bytes=MAX_BACKGROUND_OUTPUT_BYTES + len(_OUTPUT_SIZE_MARKER.encode("utf-8")),
-        )
-    except ToolExecutionFailure:
-        return None, output_file_truncated
-    return output.absolute_path, output_file_truncated
-
-
-def _build_terminal_status(
-    *,
-    job_id: str,
-    state: str,
-    exit_code: int,
-    stdout: str,
-    stderr: str,
-    error: str | None = None,
-    store: GuardedWorkspaceStore,
-    job_ref: StoreRef,
-    source_output_truncated: bool = False,
-    output_counters: dict[str, int] | None = None,
-) -> dict[str, object]:
-    safe_stdout = sanitize_tool_output_no_truncate(
-        stdout or "", tool_name="run_command_background"
-    )
-    safe_stderr = sanitize_tool_output_no_truncate(
-        stderr or "", tool_name="run_command_background"
-    )
-    full_output_path, output_file_truncated = _persist_full_output(
-        store,
-        job_ref,
-        safe_stdout,
-        safe_stderr,
-    )
-    truncated_stdout, stdout_truncated = _truncate_output(
-        safe_stdout, state == "failed", full_output_path
-    )
-    truncated_stderr, stderr_truncated = _truncate_output(
-        safe_stderr, state == "failed", full_output_path
-    )
-    payload: dict[str, object] = {
-        "job_id": job_id,
-        "state": state,
-        "exit_code": exit_code,
-        "stdout": truncated_stdout,
-        "stderr": truncated_stderr,
-    }
-    if error:
-        payload["error"] = sanitize_tool_output_no_truncate(
-            error, tool_name="run_command_background"
-        )[:MAX_STATUS_ERROR_CHARS]
-    if full_output_path is not None:
-        payload["full_output_path"] = full_output_path
-        payload["full_output_complete"] = not (
-            output_file_truncated or source_output_truncated
-        )
-    if output_file_truncated:
-        payload["output_file_truncated"] = True
-    if output_file_truncated or source_output_truncated:
-        payload["output_size_exceeded"] = True
-    if stdout_truncated or stderr_truncated or source_output_truncated:
-        payload["output_truncated"] = True
-    if output_counters is not None:
-        payload["output_counters"] = output_counters
-    return payload
-
-
-def _spawn_background_process(
-    argv: list[str],
-    *,
-    cwd: Path,
-    on_cleanup: _owned_process_settlement.CleanupObserver | None = None,
-) -> _ManagedBackgroundProcess:
-    managed: list[_ManagedBackgroundProcess] = []
-
-    def _observe_cleanup(verdict: _owned_process_settlement.OwnedProcessCleanupVerdict) -> None:
-        if managed:
-            managed[0].observe_cleanup(verdict)
-        if on_cleanup is not None:
-            on_cleanup(verdict)
-
-    owned = _owned_process.get_owned_process_service().spawn(
-        argv,
-        cwd=cwd,
-        allow_queue=False,
-        process_kind="background_job",
-        env=shell_harness.background_spawn_environment(),
-        on_cleanup=_observe_cleanup,
-    )
-    job = _ManagedBackgroundProcess(
-        process=owned.process,  # type: ignore[arg-type]
-        owned_process=owned,
-    )
-    managed.append(job)
-    return job
-
-
-def _wait_for_background_exit(
-    job: _ManagedBackgroundProcess, timeout_seconds: float
-) -> tuple[str, str]:
-    if job.owned_process is not None:
-        try:
-            result = _owned_process.get_owned_process_service().wait(
-                job.owned_process,
-                timeout_seconds=timeout_seconds,
-                abort_event=job.stop_requested,
-                on_output_chunk=job.progress_tap.on_chunk if job.progress_tap else None,
-            )
-        finally:
-            if job.progress_tap is not None:
-                job.progress_tap.close()  # final partial line + last progress.json write
-        job.owned_result = result
-        job.observe_cleanup(result.cleanup_verdict)
-        return result.stdout, result.stderr
-    process = job.process
-    try:
-        return process.communicate(timeout=timeout_seconds)
-    except ValueError:
-        return process.communicate()
-
-
-def _terminate_background_process(
-    job: _ManagedBackgroundProcess,
-    *,
-    timeout_seconds: float,
-) -> None:
-    if job.owned_process is not None:
-        job.cleanup_verdict = _owned_process.get_owned_process_service().cancel(
-            job.owned_process,
-            timeout_seconds=timeout_seconds,
-        )
-        return
-    # Unowned fake (tests only): stop its own handle, never by name.
-    process = job.process
-    try:
-        if process.poll() is not None:
-            return
-        process.terminate()
-        try:
-            process.wait(timeout=max(0.1, timeout_seconds))
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait(timeout=max(0.1, timeout_seconds))
-    except Exception:  # noqa: BLE001
-        logger.debug("failed to terminate background shell job", exc_info=True)
-
-
-ManagedBackgroundProcess = _ManagedBackgroundProcess
-
-
-def spawn_managed_background_process(
-    argv: list[str],
-    *,
-    cwd: Path,
-) -> ManagedBackgroundProcess:
-    return _spawn_background_process(argv, cwd=cwd)
-
-
-def terminate_managed_background_process(
-    job: ManagedBackgroundProcess,
-    *,
-    timeout_seconds: float,
-) -> None:
-    _terminate_background_process(job, timeout_seconds=timeout_seconds)
-
-
-def release_managed_background_process(job: ManagedBackgroundProcess) -> None:
-    """Release a job whose root process the caller already reaped.
-
-    Frees the owned-process capacity lease and closes containment without
-    signalling the reaped root PID (a recycled PID must never be killed).
-    """
-    if job.owned_process is not None:
-        _owned_process.get_owned_process_service().release(job.owned_process)
-
-
-@dataclass(frozen=True)
-class _BackgroundTerminalOutcome:
-    state: str
-    exit_code: int
-    stdout: str
-    stderr: str
-    error: str | None = None
-    output_truncated: bool = False
-    output_counters: dict[str, int] | None = None
-    cleanup_verdict: _owned_process_settlement.OwnedProcessCleanupVerdict | None = None
-
-
-def _remove_active_job(job_id: str) -> None:
-    with _lock:
-        _active_jobs.pop(job_id, None)
-        _active_job_store_keys.pop(job_id, None)
-
-
 def _spawn_background_or_publish_failure(
     argv: list[str],
     *,
@@ -624,11 +270,11 @@ def _spawn_background_or_publish_failure(
     job_ref: StoreRef,
     job_id: str,
     on_cleanup: _owned_process_settlement.CleanupObserver | None = None,
-) -> _ManagedBackgroundProcess:
+) -> _bg_process._ManagedBackgroundProcess:
     try:
         if on_cleanup is None:
-            return _spawn_background_process(argv, cwd=cwd)
-        return _spawn_background_process(argv, cwd=cwd, on_cleanup=on_cleanup)
+            return _bg_process._spawn_background_process(argv, cwd=cwd)
+        return _bg_process._spawn_background_process(argv, cwd=cwd, on_cleanup=on_cleanup)
     except (
         _owned_process.OwnedProcessCapacityError, _owned_process.OwnedProcessShutdownError
     ) as error:
@@ -667,7 +313,7 @@ def _publish_initial_status_or_refuse(
     store: GuardedWorkspaceStore,
     job_ref: StoreRef,
     job_id: str,
-    job: _ManagedBackgroundProcess,
+    job: _bg_process._ManagedBackgroundProcess,
 ) -> None:
     # The ledger receipt binds this record to the job's own process across a restart handoff.
     ticket = job.owned_process._ledger_ticket if job.owned_process is not None else None
@@ -683,8 +329,8 @@ def _publish_initial_status_or_refuse(
         published = False
     if published:
         return
-    _remove_active_job(job_id)
-    _terminate_background_process(job, timeout_seconds=1.0)
+    _jobs._remove_active_job(job_id)
+    _bg_process._terminate_background_process(job, timeout_seconds=1.0)
     raise ToolExecutionFailure(
         code=CMP_TOOL_IO_FAILED,
         message="background job could not publish its initial status",
@@ -692,93 +338,26 @@ def _publish_initial_status_or_refuse(
     )
 
 
-def _capture_background_terminal(
-    job: _ManagedBackgroundProcess,
-    *,
-    timeout_seconds: float,
-) -> _BackgroundTerminalOutcome:
-    try:
-        stdout, stderr = _wait_for_background_exit(job, timeout_seconds)
-        result = job.owned_result
-        if result is not None and result.timed_out:
-            return _BackgroundTerminalOutcome(
-                "failed",
-                -1,
-                stdout,
-                stderr,
-                error=f"timed out after {timeout_seconds:.0f}s",
-                output_truncated=result.output.truncated or result.drain_incomplete,
-                output_counters=result.output.counters(),
-                cleanup_verdict=result.cleanup_verdict,
-            )
-        if result is not None and result.aborted:
-            return _BackgroundTerminalOutcome(
-                "failed",
-                -1,
-                stdout,
-                stderr,
-                error=BACKGROUND_JOB_CANCELLED_ERROR,
-                output_truncated=result.output.truncated or result.drain_incomplete,
-                output_counters=result.output.counters(),
-                cleanup_verdict=result.cleanup_verdict,
-            )
-        exit_code = int(job.process.returncode or 0)
-        return _BackgroundTerminalOutcome(
-            "completed" if exit_code == 0 else "failed",
-            exit_code,
-            stdout,
-            stderr,
-            error=job.end_reason if exit_code != 0 else None,
-            output_truncated=bool(
-                result is not None
-                and (result.output.truncated or result.drain_incomplete)
-            ),
-            output_counters=(result.output.counters() if result is not None else None),
-            cleanup_verdict=(result.cleanup_verdict if result is not None else None),
-        )
-    except subprocess.TimeoutExpired:
-        _terminate_background_process(job, timeout_seconds=1.0)
-        try:
-            stdout, stderr = _wait_for_background_exit(job, 1.0)
-        except (subprocess.TimeoutExpired, ValueError):
-            stdout, stderr = "", ""
-        return _BackgroundTerminalOutcome(
-            "failed",
-            -1,
-            stdout,
-            stderr,
-            error=f"timed out after {timeout_seconds:.0f}s",
-        )
-    except Exception as error:  # noqa: BLE001 - terminalize every owned job.
-        _terminate_background_process(job, timeout_seconds=1.0)
-        return _BackgroundTerminalOutcome(
-            "failed",
-            -1,
-            "",
-            "",
-            error=job.end_reason or f"background job wait failed: {type(error).__name__}",
-        )
-
-
 def _settle_background_job(
     *,
     job_id: str,
-    job: _ManagedBackgroundProcess,
+    job: _bg_process._ManagedBackgroundProcess,
     store: GuardedWorkspaceStore,
     job_ref: StoreRef,
     timeout_seconds: float,
 ) -> None:
-    outcome = _capture_background_terminal(job, timeout_seconds=timeout_seconds)
+    outcome = _bg_process._capture_background_terminal(job, timeout_seconds=timeout_seconds)
     if outcome.cleanup_verdict is not None:
         job.observe_cleanup(outcome.cleanup_verdict)
     try:
-        status = _build_terminal_status(
+        status = _results._build_terminal_status(
             job_id=job_id,
             state=outcome.state,
             exit_code=outcome.exit_code,
             stdout=outcome.stdout,
             stderr=outcome.stderr,
             error=outcome.error,
+            command=job.command,
             store=store,
             job_ref=job_ref,
             source_output_truncated=outcome.output_truncated,
@@ -786,7 +365,7 @@ def _settle_background_job(
         )
         _publish_terminal_status(store, job_ref, status)
     finally:
-        _remove_active_job(job_id)
+        _jobs._remove_active_job(job_id)
         job.terminalized.set()
         if job.cleanup_verdict is not None and job.cleanup_verdict.cleanup == "confirmed":
             job.settled.set()
@@ -795,7 +374,7 @@ def _settle_background_job(
 def _start_background_waiter(
     *,
     job_id: str,
-    job: _ManagedBackgroundProcess,
+    job: _bg_process._ManagedBackgroundProcess,
     store: GuardedWorkspaceStore,
     job_ref: StoreRef,
     timeout_seconds: float,
@@ -815,12 +394,12 @@ def _start_background_waiter(
     try:
         thread.start()
     except RuntimeError as error:
-        _remove_active_job(job_id)
-        _terminate_background_process(job, timeout_seconds=1.0)
+        _jobs._remove_active_job(job_id)
+        _bg_process._terminate_background_process(job, timeout_seconds=1.0)
         _publish_terminal_status(
             store,
             job_ref,
-            _build_terminal_status(
+            _results._build_terminal_status(
                 job_id=job_id,
                 state="failed",
                 exit_code=-1,
@@ -862,11 +441,11 @@ def start_background_job(
 ) -> BackgroundJobStart:
     """Launch *argv* in the background; return the id + trusted spawned PID."""
     store = GuardedWorkspaceStore(workspace_root)
-    _sweep_stale_job_dirs(store)
+    _results.sweep_stale_job_dirs(store)
     job_id = uuid.uuid4().hex[:12]
     job_ref = _job_ref(store, job_id)
     reservation_held = True
-    _reserve_background_slot()
+    _jobs._reserve_background_slot()
     try:
         job = _spawn_background_or_publish_failure(
             argv,
@@ -876,7 +455,9 @@ def start_background_job(
             job_id=job_id,
             on_cleanup=on_cleanup,
         )
-        _promote_background_start(job_id, job, store_key=store.cache_key)
+        # Before promotion: a job that settles at once distills with its command.
+        job.command = argv[-1] if argv else ""
+        _jobs._promote_background_start(job_id, job, store_key=store.cache_key)
         reservation_held = False
         if progress_tap is not None:
             job.progress_tap = progress_tap
@@ -897,15 +478,15 @@ def start_background_job(
         return BackgroundJobStart(job_id=job_id, pid=int(job.process.pid))
     finally:
         if reservation_held:
-            _release_background_start_reservation()
+            _jobs._release_background_start_reservation()
 
 
 def stop_background_job(workspace_root: Path, job_id: str) -> dict[str, object]:
     """Stop one active workspace-owned job and return its terminal status."""
     store = GuardedWorkspaceStore(workspace_root)
-    with _lock:
-        job = _active_jobs.get(job_id)
-        if _active_job_store_keys.get(job_id) != store.cache_key:
+    with _jobs._lock:
+        job = _jobs._active_jobs.get(job_id)
+        if _jobs._active_job_store_keys.get(job_id) != store.cache_key:
             job = None
 
     if job is None:
@@ -920,7 +501,7 @@ def stop_background_job(workspace_root: Path, job_id: str) -> dict[str, object]:
 
     job.stop_requested.set()
     if not job.settled.wait(timeout=BACKGROUND_STOP_WAIT_SECONDS):
-        _terminate_background_process(job, timeout_seconds=1.0)
+        _bg_process._terminate_background_process(job, timeout_seconds=1.0)
         if not job.settled.wait(timeout=BACKGROUND_STOP_WAIT_SECONDS):
             log_event(
                 logger,
@@ -959,8 +540,8 @@ def read_background_job(workspace_root: Path, job_id: str) -> dict[str, object]:
         store = GuardedWorkspaceStore(canonical_root)
     except (OSError, ToolExecutionFailure):
         return _job_status_error(job_id, "failed to read status", "read_failed")
-    with _lock:
-        fallback = _terminal_status_fallbacks.get((store.cache_key, job_id))
+    with _jobs._lock:
+        fallback = _jobs._terminal_status_fallbacks.get((store.cache_key, job_id))
     if fallback is not None:
         return dict(fallback)
     job_ref = _job_ref(store, job_id)
@@ -977,7 +558,7 @@ def read_background_job(workspace_root: Path, job_id: str) -> dict[str, object]:
             canonical_root
             / TOOL_RESULTS_DIR
             / job_id
-            / FULL_OUTPUT_FILE
+            / _results.FULL_OUTPUT_FILE
         )
     )
     parsed = _parse_job_status(
@@ -990,15 +571,14 @@ def read_background_job(workspace_root: Path, job_id: str) -> dict[str, object]:
     return status
 
 
-
 def job_progress(job_id: str) -> dict[str, object] | None:
     """Live test-run progress of a job this process owns (None without a detected runner)."""
-    with _lock:
-        job = _active_jobs.get(job_id)
+    with _jobs._lock:
+        job = _jobs._active_jobs.get(job_id)
     tap = job.progress_tap if job is not None else None
     return tap.progress() if tap is not None else None
 
 
 def has_active_background_jobs() -> bool:
-    with _lock:
-        return bool(_active_jobs)
+    with _jobs._lock:
+        return bool(_jobs._active_jobs)

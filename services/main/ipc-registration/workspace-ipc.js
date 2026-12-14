@@ -74,7 +74,7 @@ function registerWorkspaceStateIpcHandlers(ipcMain, {
   // Row 181: the DOCX Pages view converts the pane's bytes with Word or LibreOffice;
   // desktop only (the hosted host never registers it), JENNY_ENABLE_DOCX_PAGE_VIEW=0 disables.
   const documentPageRenderer = createDocumentPageRenderer({
-    isEnabled: () => backendService.featureFlags?.docx_page_view !== false,
+    isEnabled: () => true,
   });
   registerIpcInvokeHandlers(ipcMain, {
     'workspaceFs.getDocumentPageEngines': () => documentPageRenderer.getEngines(),
@@ -170,7 +170,7 @@ function registerWorkspaceServicesIpcHandlers(ipcMain, {
     gitService: workspaceGitService,
     versionedFileServiceProvider: () => versionedWorkspaceFileService,
     logger: log,
-    componentsEnabled: () => backendService.featureFlags?.file_map_components !== false,
+    componentsEnabled: () => true,
   });
   registerWorkspaceFileMapIpcHandlers(ipcMain, workspaceFileMapService, workspaceAuthorization);
   // workspaceTestRunner.* namespace, gated by the default-on workspace_test_runner

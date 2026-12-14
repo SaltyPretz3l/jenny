@@ -1,5 +1,7 @@
 'use strict';
 
+const { askMidToolConsent } = require('../tools/mid-tool-consent');
+
 /**
  * The Ask tier for model-driven browsing (roadmap row 114).
  *
@@ -123,12 +125,13 @@ function sendsFormData(facts) {
   return Boolean(form?.present) && (form.method === 'post' || form.hasSecretField === true);
 }
 
-function evaluateNavigate(verdict, { currentKey = '', grants = new Set(), userText = '' } = {}) {
+function evaluateNavigate(verdict, { currentKey = '', grants = new Set(), userText = '', ownedServer = false } = {}) {
   if (!verdict?.allowed) return decision('refuse', verdict?.reason || 'invalid_url');
   const key = siteKey(verdict);
   if (key === currentKey) return decision('pass', 'same_site');
   if (grants.has(key)) return decision('pass', 'granted');
   if (namedByUser(verdict, userText)) return decision('pass', 'named_by_user');
+  if (ownedServer === true && verdict.isLoopback) return decision('pass', 'owned_server');
   return decision('ask', 'new_site', { kind: 'navigate', host: key, label: key });
 }
 
@@ -178,35 +181,39 @@ function declineMessage(choice) {
   return `The user did not allow "${choice.label || 'that action'}". Do not try again unless they ask.`;
 }
 
-async function askForConsent(choice, { authorize, callId, toolInput, signal }, now) {
-  if (typeof authorize !== 'function') return { allowed: false, unanswerable: true, waitedMs: 0 };
-  const startedAt = now();
-  let answer;
-  try {
-    answer = await authorize({
-      tool_name: 'browser', tool_call_id: callId, tool_input: toolInput,
-      // A grant here lasts the chat at most, so the card must never offer a saved rule.
-      one_off_only: true,
-      messageFields: { browser_approval: {
+function askForConsent(choice, { authorize, callId, toolInput, signal }, now) {
+  return askMidToolConsent({
+    toolName: 'browser',
+    callId,
+    toolInput,
+    authorize,
+    signal,
+    now,
+    messageFields: {
+      browser_approval: {
         schema_version: APPROVAL_SCHEMA_VERSION,
-        kind: choice.kind, reason: choice.reason, host: choice.host, label: choice.label, url: choice.url,
-      } },
-    }, signal);
-  } catch (_error) {
-    answer = null;
-  }
-  return { allowed: answer === true || answer?.approved === true, waitedMs: Math.max(0, now() - startedAt) };
+        kind: choice.kind,
+        reason: choice.reason,
+        host: choice.host,
+        label: choice.label,
+        url: choice.url,
+      },
+    },
+  });
 }
 
 /**
  * @param {object} deps
  * @param {ReturnType<import('./url-guard').createUrlGuard>} deps.urlGuard
  * @param {() => string} deps.getCurrentUrl The committed URL of this chat's page.
+ * @param {(verdict: object, options?: { signal?: AbortSignal }) => Promise<boolean>|boolean} [deps.isOwnedServer]
+ *   Optional async check for loopback ports owned by a live server this chat started.
  * @param {() => number} [deps.now]
  */
-function createConsentGate({ urlGuard, getCurrentUrl, now = Date.now }) {
+function createConsentGate({ urlGuard, getCurrentUrl, isOwnedServer = null, now = Date.now }) {
   const grants = new Set();
   let linkAllowance = null;
+  let ownedServerAllowance = null;
   let blockedNavigation = null;
   let withheld = null;
   let latestUserText = '';
@@ -255,9 +262,23 @@ function createConsentGate({ urlGuard, getCurrentUrl, now = Date.now }) {
     return Boolean(linkAllowance) && linkAllowance.key === key && linkAllowance.expires > now();
   }
 
+  function holdsOwnedServerAllowance(verdict) {
+    if (!ownedServerAllowance || verdict?.isLoopback !== true
+      || verdict.port !== ownedServerAllowance.port || ownedServerAllowance.expires <= now()) {
+      return false;
+    }
+    if (verdict.host === ownedServerAllowance.host) return true;
+    const verifiedLocalhost = ownedServerAllowance.host === 'localhost'
+      || ownedServerAllowance.host.endsWith('.localhost');
+    if (!verifiedLocalhost) return false;
+    return verdict.host === 'localhost' || verdict.host.endsWith('.localhost')
+      || verdict.host === '127.0.0.1' || verdict.host === '::1';
+  }
+
   function isExpectedDestination(verdict) {
     const key = siteKey(verdict);
-    return key === currentKey() || grants.has(key) || holdsLinkAllowance(key) || namedByUser(verdict, latestUserText);
+    return key === currentKey() || grants.has(key) || holdsLinkAllowance(key)
+      || holdsOwnedServerAllowance(verdict) || namedByUser(verdict, latestUserText);
   }
 
   /**
@@ -276,6 +297,10 @@ function createConsentGate({ urlGuard, getCurrentUrl, now = Date.now }) {
     latestUserText = String(userText || '');
     const call = { authorize, callId, toolInput, signal };
 
+    function cancelled(extra = {}) {
+      return { proceed: false, status: 'cancelled', message: 'The user stopped this.', ...extra };
+    }
+
     async function settle(choice, url) {
       if (choice.tier === 'pass') return { proceed: true };
       if (choice.tier === 'refuse') return { proceed: false, status: 'refused', message: refusalMessage(choice.reason) };
@@ -283,7 +308,7 @@ function createConsentGate({ urlGuard, getCurrentUrl, now = Date.now }) {
       if (unanswerable) {
         return { proceed: false, status: 'needs_user', message: 'This needs the user\'s approval and no one can answer here, so it was not done.' };
       }
-      if (signal?.aborted) return { proceed: false, status: 'cancelled', message: 'The user stopped this.', humanWaitMs: waitedMs };
+      if (signal?.aborted) return cancelled({ humanWaitMs: waitedMs });
       if (!allowed) return { proceed: false, status: 'declined', message: declineMessage(choice), humanWaitMs: waitedMs };
       return { proceed: true, humanWaitMs: waitedMs };
     }
@@ -309,10 +334,26 @@ function createConsentGate({ urlGuard, getCurrentUrl, now = Date.now }) {
 
     return {
       async beforeNavigate(url) {
+        ownedServerAllowance = null;
         const verdict = await urlGuard.check(url, { kind: 'navigation' });
-        const choice = evaluateNavigate(verdict, { currentKey: currentKey(), grants, userText: latestUserText });
+        let choice = evaluateNavigate(verdict, { currentKey: currentKey(), grants, userText: latestUserText });
+        if (choice.tier === 'ask' && verdict.isLoopback && typeof isOwnedServer === 'function') {
+          let owned = false;
+          try {
+            owned = (await isOwnedServer(verdict, { signal })) === true;
+          } catch (_error) { /* fail closed: fall back to asking */ }
+          if (signal?.aborted) return cancelled();
+          if (owned) {
+            choice = evaluateNavigate(verdict, {
+              currentKey: currentKey(), grants, userText: latestUserText, ownedServer: true,
+            });
+          }
+        }
         const answer = await settle(choice, String(url).slice(0, MAX_CARD_URL_CHARS));
         if (answer.proceed && choice.tier === 'ask') grantSite(choice.host);
+        if (answer.proceed && choice.reason === 'owned_server') {
+          ownedServerAllowance = { host: verdict.host, port: verdict.port, expires: now() + LINK_ALLOWANCE_TTL_MS };
+        }
         return answer;
       },
       async beforeClick(facts) {

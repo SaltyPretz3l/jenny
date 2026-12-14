@@ -194,6 +194,7 @@ const PANE_ZERO_SET = [
   'chatInput:keydown',
   'chatInput:input',
   'chatInput:paste',
+  'chatTimeline:jenny:user-questions-changed',
   'chatInput:contextmenu',
   'chatThreadScroll:scroll',
   // timeline-perf 2026-09-30: the Ctrl-held tracker replaces the always-on
@@ -220,6 +221,7 @@ const PANE_ONE_SET = [
   'chatInput:keydown',
   'chatInput:input',
   'chatInput:paste',
+  'chatTimeline:jenny:user-questions-changed',
   'chatInput:contextmenu',
   'chatThreadScroll:scroll',
   'chatView:wheel',

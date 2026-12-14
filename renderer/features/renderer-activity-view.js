@@ -8,7 +8,7 @@
     const api=deps.api||globalThis.jennyShell?.activity;
     const tests=deps.testApi||globalThis.jennyShell?.workspaceTestRunner;
     let scope=deps.defaultScope||'project', snapshot=null, stale=false, loading=true, error='';
-    let bound=false,disposed=false,host=null,unsubscribe=null,timer=null,request=0,fetching=false,dirty=false;
+    let bound=false,disposed=false,host=null,unsubscribe=null,timer=null,request=0,fetching=false,dirty=false,visDoc=null;
     let wanted=null,contextKey='',markup='',pending=true,formatter=null,formatterTag;const expanded=new Set();
     const context=()=>deps.getContext?.()||{};
     function scopeQuery(){
@@ -26,6 +26,7 @@
     // A fresh mount writes every duration; a timer tick rewrites only unfinished ones whose text changed.
     function tick(all=false){
       if(!host||deps.isVisible?.()===false)return;
+      if(!all&&!snapshot?.items?.some(row=>row.group!=='finished'))return;
       for(const el of host.querySelectorAll(all?'[data-activity-started]':'[data-activity-started][data-activity-finished=""]')){
         const start=Date.parse(el.dataset.activityStarted),end=Date.parse(el.dataset.activityFinished)||Date.now();
         const value=Number.isFinite(start)?seconds(Math.max(0,Math.floor((end-start)/1000))):'';
@@ -104,18 +105,32 @@
       if(snapshot?.epoch===notice.epoch&&notice.revision<=snapshot.revision)return;
       wanted=notice;void refresh();
     }
+    function poll(){
+      if(disposed)return;
+      const key=JSON.stringify(context());
+      if(key!==contextKey){contextKey=key;request++;snapshot=null;expanded.clear();loading=true;stale=false;error='';render();void refresh();}
+      if(stale&&!fetching&&deps.isVisible?.()!==false)void refresh();
+      if(pending||host!==deps.getMountEl?.())render();else tick();
+    }
+    function startTimer(){
+      if(timer||disposed)return;
+      timer=setInterval(poll,1000);timer.unref?.();
+    }
+    function stopTimer(){if(timer){clearInterval(timer);timer=null;}}
+    function onVisibility(){
+      if(disposed)return;
+      if(visDoc?.visibilityState==='hidden')stopTimer();
+      else{poll();startTimer();}
+    }
     function bind(){
       if(bound||disposed)return;bound=true;
       unsubscribe=api?.onChanged?.(observe);contextKey=JSON.stringify(context());render();void refresh();
-      timer=setInterval(()=>{
-        const key=JSON.stringify(context());
-        if(key!==contextKey){contextKey=key;request++;snapshot=null;expanded.clear();loading=true;stale=false;error='';render();void refresh();}
-        if(stale&&!fetching&&deps.isVisible?.()!==false)void refresh();
-        if(pending||host!==deps.getMountEl?.())render();else tick();
-      },1000);timer.unref?.();
+      visDoc=deps.document||host?.ownerDocument||deps.getMountEl?.()?.ownerDocument||globalThis.document||null;
+      visDoc?.addEventListener?.('visibilitychange',onVisibility);
+      if(visDoc?.visibilityState!=='hidden')startTimer();
     }
     return {bind,render,refresh,getSnapshot:()=>snapshot,setScope:changeScope,
-      dispose(){disposed=true;request++;unsubscribe?.();clearInterval(timer);host?.removeEventListener('click',click);host=null;}};
+      dispose(){disposed=true;request++;unsubscribe?.();stopTimer();visDoc?.removeEventListener?.('visibilitychange',onVisibility);visDoc=null;host?.removeEventListener('click',click);host=null;}};
   }
   return {createActivityView};
 });

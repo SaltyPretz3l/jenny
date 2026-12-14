@@ -9,10 +9,12 @@ from typing import Any, Callable, cast
 from sidecar.ai.execution_policy import filter_desktop_tool_bindings
 from sidecar.ai.host_policy import filter_host_tool_bindings
 from sidecar.ai.tools.assembly import ToolAssemblyContext, assemble_tool_contract
-from sidecar.ai.tools.builtins.filesystem_settings import configure_filesystem_tools
-from sidecar.ai.tools.builtins.git_ops_settings import configure_git_tools
-from sidecar.ai.tools.builtins.grep_search_settings import configure_grep_search
-from sidecar.ai.tools.builtins.shell_settings import configure_shell_security
+from sidecar.ai.tools.builtins.settings import (
+    configure_filesystem_tools,
+    configure_git_tools,
+    configure_grep_search,
+    configure_shell_security,
+)
 from sidecar.ai.tools.builtins.skills import configure_skill_tool, load_skill_tool
 from sidecar.ai.tools.catalog import (
     BUILTIN_MCP_SERVER_NAME,
@@ -253,6 +255,23 @@ def _add_runtime_feature_bindings(
         if configure:
             configure_python_runtime(config)
         bindings["python_execute"] = python_execute_tool
+    # Row 238: the dataset tools use the managed Python runtime, not the
+    # python_execute flag; they are read-only and on by default.
+    if manifest_platform_supported("dataset_query") and bool_config_flag(
+        config,
+        "tools_dataset_enabled",
+        default=True,
+    ):
+        from sidecar.ai.tools.builtins.dataset import (
+            configure_dataset_tools,
+            dataset_inspect_tool,
+            dataset_query_tool,
+        )
+
+        if configure:
+            configure_dataset_tools(config)
+        bindings["dataset_inspect"] = dataset_inspect_tool
+        bindings["dataset_query"] = dataset_query_tool
     if bool_config_flag(config, "tools_todo_enabled", default=False):
         from sidecar.ai.tools.builtins.todo import todo_read_tool, todo_write_tool
 
@@ -288,11 +307,17 @@ def _add_knowledge_bindings(
             bindings["knowledge_exec"] = knowledge_exec_tool
         return
     from sidecar.ai.semantic.runtime import configure_semantic_catalog
+    from sidecar.ai.semantic.vectors import configure_vector_matrix_cache
     from sidecar.ai.tools.builtins.knowledge.roots import (
         configure_knowledge_tools,
     )
 
     configure_semantic_catalog(config)
+    if config is not None:
+        is_mapping = isinstance(config, dict)
+        configure_vector_matrix_cache(
+            config.get("feature_flags") if is_mapping else getattr(config, "feature_flags", None)
+        )
     if not enabled:
         # Reset module state so a flag flip never leaves stale roots behind.
         configure_knowledge_tools(None)

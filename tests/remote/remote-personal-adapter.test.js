@@ -180,7 +180,7 @@ test('list rows have exactly the row keys; the primary chat is first and filters
   const all = await adapter.handlers['sessions.list'](ACTOR, {});
   assert.deepEqual(all.sessions.map((s) => s.session_id), ['p0', 'a1', 'g1', 'a2']);
   assert.deepEqual(Object.keys(all.sessions[0]).sort(), [
-    'is_primary_jenny', 'is_running', 'model', 'plan_mode', 'project_id', 'run_mode', 'session_id', 'title', 'updated_at', 'waiting_count',
+    'is_primary_jenny', 'is_running', 'last_message_preview', 'model', 'plan_mode', 'project_id', 'run_mode', 'session_id', 'title', 'updated_at', 'waiting_count',
   ]);
   const g1 = all.sessions.find((s) => s.session_id === 'g1');
   assert.equal(g1.is_running, true);
@@ -279,7 +279,7 @@ test('snapshot reads the cursor before the messages and returns the last page', 
   const adapter = build(fakes, { listPending: () => ({ approvals: [{ id: 'a' }], questions: [], parked: [{ id: 'p' }] }) });
   const snap = await adapter.handlers['sessions.snapshot'](ACTOR, { session_id: 's1', limit: 3 });
   assert.ok(fakes.order.indexOf('cursor') < fakes.order.indexOf('messages:s1'));
-  assert.deepEqual(Object.keys(snap).sort(), ['active_turn', 'boot_epoch', 'cursor', 'has_more', 'messages', 'pending', 'preferences', 'session', 'work']);
+  assert.deepEqual(Object.keys(snap).sort(), ['active_turn', 'boot_epoch', 'cursor', 'has_more', 'messages', 'pending', 'preferences', 'proposals', 'session', 'session_changes', 'work']);
   assert.equal(snap.work, null, 'no runtime service, no run to pause');
   assert.equal(snap.cursor, 42);
   assert.equal(snap.boot_epoch, 'boot_1');
@@ -421,6 +421,27 @@ test('snapshot drops rows a phone should not get and has no active turn when idl
   assert.equal(snap.has_more, false);
 });
 
+test('v1.1: snapshot pairs suggest_next_step tool_result metadata and projects session_changes and proposals', async () => {
+  const rows = [
+    { id: 'm1', role: 'user', content: 'Review demos', timestamp: 't' },
+    { id: 't1', role: 'assistant', kind: 'tool_use', timestamp: 't', tool_call: { call_id: 'c_edit', tool_name: 'edit_file', status: 'completed', summary: 'Edited a.css', input: { file_path: 'a.css', old_string: 'old', new_string: 'new' } } },
+    { id: 't2', role: 'assistant', kind: 'tool_use', timestamp: 't', tool_call: { call_id: 'c_ns', tool_name: 'suggest_next_step', status: 'completed', summary: 'Suggested next step' } },
+    { id: 'tr2', role: 'tool', kind: 'tool_result', timestamp: 't', tool_result: { call_id: 'c_ns', metadata: { result_kind: 'next_step', schema_version: 1, recap: 'Updated a.css.', question: 'Run tests?', actions: [{ label: 'Run tests', message: 'Please run the tests.' }] } } },
+  ];
+  const fakes = createFakes({ sessions: [summary('s1', { last_message_preview: 'Updated a.css.' })], messages: { s1: rows } });
+  const adapter = build(fakes);
+  const list = await adapter.handlers['sessions.list'](ACTOR, {});
+  assert.equal(list.sessions[0].last_message_preview, 'Updated a.css.');
+  const snap = await adapter.handlers['sessions.snapshot'](ACTOR, { session_id: 's1' });
+  const nsRow = snap.messages.find((m) => m.message_id === 't2');
+  assert.ok(nsRow && nsRow.next_step);
+  assert.equal(nsRow.next_step.state, 'live');
+  assert.equal(nsRow.next_step.actions[0].label, 'Run tests');
+  assert.equal(snap.session_changes.length, 1);
+  assert.equal(snap.session_changes[0].path_label, 'a.css');
+  assert.deepEqual(snap.proposals, []);
+});
+
 test('snapshot maps a backend failure to not_reachable', async () => {
   const fakes = createFakes();
   fakes.backend.getSessionMessages = async () => { throw new Error('boom C:\\secret'); };
@@ -482,4 +503,26 @@ test('a RemoteError thrown below the adapter is rethrown unchanged', async () =>
   const { remoteError } = require('../../services/remote/remote-errors');
   fakes.backend.getSessionMessages = async () => { throw remoteError('rate_limited'); };
   assert.equal(await refusal(build(fakes).handlers['sessions.snapshot'](ACTOR, { session_id: 's1' })), 'rate_limited/null');
+});
+
+test('sessions.snapshot projects only live, non-expired pending proposals and omits accepted or expired history', async () => {
+  const R = require('../../services/backend/chat-proposal-records');
+  const { NOW, DAY, DECISION, ATTEMPT, identity, gitBinding, makeGit } = require('../helpers/chat-proposal-records-fixture');
+  const accepted = R.acceptGitDecision(makeGit(1, { summary: 'Already done' }), { decisionId: DECISION, choice: 'commit', now: NOW, attemptId: ATTEMPT });
+  const dismissed = R.dismissProposal(makeGit(2, { summary: 'Dismissed one' }), { decisionId: DECISION, now: NOW });
+  const expiredInput = R.normalizeGitProposalInput({ summary: 'Expired pending', question: 'Q?', paths: ['a.js'] }).value;
+  const expired = R.createProposalRecord({
+    kind: 'git', ...identity(3), now: NOW.getTime() - 10 * DAY, input: expiredInput, binding: gitBinding(expiredInput.paths),
+  }).record;
+  const live = makeGit(4, { summary: 'Live pending' });
+  const fakes = createFakes();
+  fakes.backend.sessionStore.peekSession = () => ({
+    id: 's1',
+    chat_proposals: { schema_version: 1, records: [accepted, dismissed, expired, live], launch_grants: [] },
+  });
+  const adapter = build(fakes, { now: () => NOW.getTime() + DAY });
+  const snap = await adapter.handlers['sessions.snapshot'](ACTOR, { session_id: 's1' });
+  assert.equal(snap.proposals.length, 1);
+  assert.equal(snap.proposals[0].title, 'Live pending');
+  assert.equal(snap.proposals[0].decision_state, 'pending');
 });

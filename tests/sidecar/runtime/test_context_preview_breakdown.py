@@ -15,6 +15,7 @@ from sidecar.ai.context.builder import ContextBuilder, SkillScope
 from sidecar.ai.context.preview_breakdown import (
     MAX_ITEMS,
     MAX_LABEL_CHARS,
+    _instruction_section_key,
     build_breakdown_detail,
     skill_items,
 )
@@ -159,6 +160,48 @@ def test_deferred_tools_are_reported_apart_and_not_counted(preview):
     loaded_mcp = _categories(loaded)["mcp_tools"]["items"]
     assert [item["name"] for item in loaded_mcp] == [_MCP_TOOL]
     assert loaded_mcp[0]["tokens"] == not_loaded["tokens"]
+
+
+def _search_load_rows():
+    """The two shapes of one tool_search load: the provider row, and the canonical row Electron ships."""
+    provider = [
+        {"role": "user", "content": "Make an image."},
+        {"role": "assistant", "content": "", "tool_calls": [
+            {"id": "call_ts", "name": "tool_search", "arguments": {"query": "board"}}]},
+        # What buildPreparedContextHistory makes of the stored row: no tool_result, no metadata.
+        {"role": "tool", "tool_call_id": "call_ts", "name": "tool_search",
+         "content": "Loaded 1 tool.", "tool_envelope": {"v": 1}},
+    ]
+    canonical = [{"id": "m3", "role": "tool", "tool_result": {
+        "tool_name": "tool_search",
+        "metadata": {"kind": "tool_search_result", "discovered_tools": [_MCP_TOOL]},
+    }}]
+    return provider, canonical
+
+
+def test_a_tool_search_load_in_canonical_history_counts_the_tool_as_sent(preview):
+    # Gate 2026-12-12: the send un-defers from canonical_session_messages; the preview read only the
+    # provider rows, so a loaded tool stayed under "not loaded" in the inspector.
+    kernel, run = preview
+    kernel._config = replace(
+        kernel._config, feature_flags={"tool_search": True}, tool_search_mode="tst"
+    )
+    provider, canonical = _search_load_rows()
+    before = run(messages=provider)["result"]
+    assert _item_names(before["breakdown_detail"]["not_loaded_tools"]) == [_MCP_TOOL]
+
+    after = run(messages=provider, canonical_session_messages=canonical)["result"]
+    _assert_adds_up(after)
+    assert after["breakdown_detail"]["not_loaded_tools"] == {"tokens": 0, "items": []}
+    assert _item_names(_categories(after)["mcp_tools"]) == [_MCP_TOOL]
+    # The schema counted now is the one that was listed as not loaded.
+    assert _categories(after)["mcp_tools"]["tokens"] == before["breakdown_detail"]["not_loaded_tools"]["tokens"]
+
+
+def test_canonical_history_that_is_not_a_list_of_rows_is_refused(preview):
+    _kernel, run = preview
+    assert "error" in run(canonical_session_messages="no")
+    assert "error" in run(canonical_session_messages=[1])
 
 
 @pytest.fixture
@@ -382,3 +425,23 @@ def test_each_skill_the_overlay_renders_is_an_item(tmp_path):
     # No skill text crosses: an item is an id, a name and a size.
     assert all(set(item) == {"id", "name", "tokens"} for item in items)
     assert skill_items(["## Runtime Skills Overlay\nframing only"], backend) == []
+
+
+def test_the_agents_md_fallback_is_named_as_the_file_read():
+    agentj = SimpleNamespace(name="workspace_instructions", content="## Workspace Instructions (agentj.md)\nx")
+    agents = SimpleNamespace(name="workspace_instructions", content="## Workspace Instructions (AGENTS.md)\nx")
+    assert _instruction_section_key(agentj) == "workspace_instructions"
+    assert _instruction_section_key(agents) == "workspace_instructions_fallback"
+    counts = {"messages": 0, "system_prompt": 0, "tools": 0, "instructions": 7, "skills": 0, "other": 0}
+    detail = build_breakdown_detail(
+        counts=counts,
+        tool_payload=[],
+        tool_contract=SimpleNamespace(entries=()),
+        resolution=None,
+        instruction_sections=(("workspace_instructions_fallback", 7),),
+        memory=None,
+        memory_tokens=0,
+        backend=CharEstimationBackend(),
+    )
+    items = [item for category in detail["categories"] for item in category.get("items", [])]
+    assert {"id": "workspace_instructions_fallback", "name": "AGENTS.md", "tokens": 7} in items

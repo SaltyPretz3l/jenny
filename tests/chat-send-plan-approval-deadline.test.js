@@ -85,10 +85,9 @@ function installFakeClock(t) {
   };
 }
 
-function startChatSend({ frames = [], batch4 = true } = {}) {
+function startChatSend({ frames = [] } = {}) {
   const client = new SidecarClient();
   client.attachProcess(createMockProcess(frames));
-  client._setSidecarFeatureFlags({ multiplexer: batch4, chat_cancel: batch4 });
   const outcome = { rejected: false, error: null };
   client.chatSend(
     { request_id: 'stream_hb026', session_id: 'sess_hb026', trace_id: 'trace_hb026' },
@@ -266,14 +265,6 @@ test('RED-FIRST: a chat.send transport timeout cancels the sidecar turn instead 
   );
   // Late reverse requests for the dead turn are refused, as after a user cancel.
   assert.equal(client._isCancelledRequestKey('stream_hb026'), true);
-});
-
-test('a transport timeout without the chat.cancel transport sends no cancel frame', async (t) => {
-  const clock = installFakeClock(t);
-  const { outcome, frames } = startChatSend({ batch4: false });
-  await clock.advanceTo(TRANSPORT_TIMEOUT_MS);
-  assert.equal(outcome.rejected, true);
-  assert.equal(frames.some((chunk) => chunk.includes('"chat.cancel"')), false);
 });
 
 test('RED-FIRST: chat.send working-time exhaustion reads as the working-time limit, not a sidecar connection issue', async (t) => {

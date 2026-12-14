@@ -20,11 +20,6 @@
   const ZOOM_MIN = 10;
   const ZOOM_MAX = 800;
   const ZOOM_STEP = 1.25;
-  // Decoded-pixel budget (UIUX-034): a small file can still decompress into a
-  // huge bitmap (decode bomb / malformed dimensions). 64 megapixels at 4
-  // bytes/pixel (RGBA) is a 256 MB decoded surface - past that, treat the
-  // image as too large to safely render rather than handing the GPU an
-  // unbounded bitmap.
   const MAX_DECODE_PIXELS = 64 * 1000 * 1000;
 
   function resolveModule(globalName, requirePath) {
@@ -41,6 +36,8 @@
     return {};
   }
 
+  const { createIdeDocumentPaneHost } = resolveModule('rendererIdeDocumentPaneHost', './renderer-ide-document-pane-host');
+
   function prettySize(bytes) {
     const size = Number(bytes) || 0;
     if (size < 1024) {
@@ -56,10 +53,8 @@
     const getHost = typeof deps?.getHost === 'function' ? deps.getHost : () => null;
     const actionButton = resolveModule('inventoryActionButton', '../inventory/action-button');
 
-    let paneEl = null;
     let imgEl = null;
     let metaEl = null;
-    let errorEl = null;
     let currentDoc = null;
 
     function buildToolbarMarkup() {
@@ -82,36 +77,33 @@
         + '</div>';
     }
 
-    function ensurePane() {
-      if (paneEl) {
-        return paneEl;
-      }
-      const host = getHost();
-      const documentRef = host?.ownerDocument || null;
-      if (!host || !documentRef) {
-        return null;
-      }
-      paneEl = documentRef.createElement('div');
-      paneEl.className = 'ide-image-pane hidden';
-      paneEl.innerHTML = buildToolbarMarkup()
+    const paneHost = createIdeDocumentPaneHost({
+      getHost,
+      paneClassName: 'ide-image-pane',
+      errorSelector: '.ide-image-error',
+      buildMarkup: () => buildToolbarMarkup()
         + '<div class="ide-image-stage"><img class="ide-image-el" alt="">'
-        + '<div class="ide-image-error hidden" role="status"></div></div>';
-      imgEl = paneEl.querySelector('.ide-image-el');
-      metaEl = paneEl.querySelector('.ide-image-meta');
-      errorEl = paneEl.querySelector('.ide-image-error');
-      imgEl.addEventListener('load', handleImageLoad);
-      imgEl.addEventListener('error', handleImageError);
-      paneEl.addEventListener('click', handleToolbarClick);
-      host.appendChild(paneEl);
-      return paneEl;
-    }
+        + '<div class="ide-image-error hidden" role="status"></div></div>',
+      onMount(paneEl) {
+        imgEl = paneEl.querySelector('.ide-image-el');
+        metaEl = paneEl.querySelector('.ide-image-meta');
+        imgEl.addEventListener('load', handleImageLoad);
+        imgEl.addEventListener('error', handleImageError);
+        paneEl.addEventListener('click', handleToolbarClick);
+      },
+      onDispose(paneEl) {
+        imgEl?.removeEventListener('load', handleImageLoad);
+        imgEl?.removeEventListener('error', handleImageError);
+        paneEl?.removeEventListener('click', handleToolbarClick);
+        imgEl = null;
+        metaEl = null;
+        currentDoc = null;
+      },
+    });
 
     function showError(reason) {
       imgEl?.classList.add('hidden');
-      if (errorEl) {
-        errorEl.textContent = reason;
-        errorEl.classList.remove('hidden');
-      }
+      paneHost.showError(reason);
       if (metaEl) {
         metaEl.textContent = currentDoc ? prettySize(currentDoc.size) : '';
       }
@@ -119,7 +111,7 @@
 
     function clearError() {
       imgEl?.classList.remove('hidden');
-      errorEl?.classList.add('hidden');
+      paneHost.clearError();
     }
 
     function refreshMeta() {
@@ -157,9 +149,6 @@
       const width = imgEl.naturalWidth || 0;
       const height = imgEl.naturalHeight || 0;
       if (width * height > MAX_DECODE_PIXELS) {
-        // Release the oversized decoded bitmap rather than leaving it live.
-        // Removing src (not assigning '') queues no error event, and the error
-        // handler ignores a released source so the message below stands.
         imgEl.removeAttribute('src');
         showError(jt('ide.imageHost.tooLarge', 'Image is too large to preview ({width}×{height} decodes past the size budget).', { width, height }));
         return;
@@ -194,13 +183,8 @@
       applyZoom();
     }
 
-    // doc: editor-host image document { blobUrl?, base64?, mime, size, zoom?,
-    // ... } (renderer-ide-image-memory.js). blobUrl wins when present - it is
-    // the real fix for UIUX-034's base64 retention; base64 is only still
-    // populated as a data: URL fallback where the runtime has no object-URL
-    // support (jsdom tests). Zoom survives tab switches on the doc itself.
     function show(doc) {
-      if (!ensurePane() || !doc) {
+      if (!paneHost.ensurePane() || !doc) {
         return false;
       }
       currentDoc = doc;
@@ -209,26 +193,18 @@
       }
       clearError();
       imgEl.src = doc.blobUrl || `data:${doc.mime || 'application/octet-stream'};base64,${doc.base64 || ''}`;
-      paneEl.classList.remove('hidden');
+      paneHost.showPane();
       applyZoom();
       return true;
     }
 
     function hide() {
       currentDoc = null;
-      paneEl?.classList.add('hidden');
+      paneHost.hidePane();
     }
 
     function dispose() {
-      imgEl?.removeEventListener('load', handleImageLoad);
-      imgEl?.removeEventListener('error', handleImageError);
-      paneEl?.removeEventListener('click', handleToolbarClick);
-      paneEl?.remove?.();
-      paneEl = null;
-      imgEl = null;
-      metaEl = null;
-      errorEl = null;
-      currentDoc = null;
+      paneHost.dispose();
     }
 
     return {

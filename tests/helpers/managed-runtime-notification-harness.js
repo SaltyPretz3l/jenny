@@ -105,7 +105,6 @@ function makeCtx(overrides = {}) {
     resolvedSessionId: 'session-1',
     model: 'test-model',
     assistantBaseMessageId: 'assistant-base-1',
-    canonicalBridgeEnabled: true,
     transcriptCollector,
 
     emitChatStream(payload, options) {

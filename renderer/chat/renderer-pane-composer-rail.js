@@ -581,15 +581,25 @@
       /* Gate F3: Stop, Pause and the queue label come and go with a reply;
          they move the one-line width without resizing the toolbar. Only the
          rail's own buttons count (a record inside the group or the pill does not). */
+      /* The left half (Tools, and the Browser chip a chat adds later) and the project pill change the one-line
+         width without resizing the toolbar too: a chip added there left the row overflowing past Send until the
+         next resize. Popover contents do not count; nor do the context ring and plan usage, which re-render per
+         stream frame (the fit never runs per frame). */
+      var leftEl = toolbarEl.querySelector('.composer-toolbar-left');
+      var widthSlots = [leftEl, groupEl.querySelector('.composer-project-pill-slot')].filter(Boolean);
       var railButtonChanged = function (record) {
         if (record.target === railEl) return record.type === 'childList';
         var node = record.target.nodeType === 1 ? record.target : record.target.parentNode;
-        return Boolean(node && node.parentNode === railEl && node !== groupEl && node !== summary);
+        if (!node) return false;
+        if (widthSlots.some(function (slot) { return slot.contains(node); })) {
+          return !(typeof node.closest === 'function' && node.closest('.inv-popover'));
+        }
+        return node.parentNode === railEl && node !== groupEl && node !== summary;
       };
       observer = new MutationObserverCtor(function onRailMutation(records) {
         if (!sync() && records.some(railButtonChanged)) fit.recheck();
       });
-      [groupEl.querySelector('.composer-model-pill-slot'), groupEl.querySelector('.composer-run-mode-slot'), railEl]
+      [groupEl.querySelector('.composer-model-pill-slot'), groupEl.querySelector('.composer-run-mode-slot'), railEl, leftEl]
         .forEach(function (node) {
           if (node) observer.observe(node, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['class'] });
         });

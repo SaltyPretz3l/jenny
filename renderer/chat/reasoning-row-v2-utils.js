@@ -138,7 +138,7 @@
     let end = -1;
     for (const match of source.matchAll(SENTENCE_END)) end = match.index + match[0].length;
     if (end < 0) return '';
-    const strip = (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null))?.stripInlineMarkdownLabel;
+    const strip = (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null))?.stripInlineMarkdownLabel;
     const pieces = source.slice(0, end).split(/(?<=[.!?…]["'’”)\]»]*)\s+|\n+/u);
     for (let index = pieces.length - 1; index >= 0; index -= 1) {
       const bare = pieces[index].replace(/^\s*(?:[-*+]|\d+[.)]|#+)\s+/u, '');
@@ -200,7 +200,7 @@
   const LIVE_WINDOW_DETACHED_CHARS = 4 * LIVE_WINDOW_CHARS;
   const LIVE_WINDOW_ELIDED_FINGERPRINT = 'elided';
   const LIVE_WINDOW_NOTE_FINGERPRINT = 'elided-note';
-  const LIVE_WINDOW_NOTE_HTML = '<p class="reasoning-row-meta reasoning-live-window-note">' + (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml(jt('chat.reasoningRow.earlierThinkingAfterCompletion', 'Earlier thinking will show when this step completes.')) + '</p>';
+  const LIVE_WINDOW_NOTE_HTML = '<p class="reasoning-row-meta reasoning-live-window-note">' + (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml(jt('chat.reasoningRow.earlierThinkingAfterCompletion', 'Earlier thinking will show when this step completes.')) + '</p>';
 
   function resolveLiveWindowStart(units, previousStart, options) {
     const list = Array.isArray(units) ? units : [];

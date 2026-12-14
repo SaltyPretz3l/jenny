@@ -6,18 +6,9 @@ from typing import Any
 
 from sidecar import server
 from sidecar.protocol import HARDWARE_PROFILE_METHOD, SHUTDOWN_METHOD
-from sidecar.runtime import server_auxiliary_workers, server_chat_workers
+from sidecar.runtime import server_auxiliary_workers
 from sidecar.runtime.outcomes import ProcessOutcome
-
-
-class _FakeTransport:
-    def __init__(self) -> None:
-        self.controls: list[dict[str, Any]] = []
-        self.response_sent = threading.Event()
-
-    def send_control(self, message: dict[str, Any]) -> None:
-        self.controls.append(message)
-        self.response_sent.set()
+from tests.sidecar.fakes import FakeTransport as _FakeTransport
 
 
 def test_hardware_profile_worker_keeps_unrelated_dispatch_responsive(
@@ -185,75 +176,6 @@ def test_hardware_profile_notification_start_failure_does_not_send_null_id_respo
 
     assert started is False
     assert transport.controls == []
-
-
-def test_direct_transport_hardware_worker_keeps_dispatch_responsive(
-    monkeypatch,
-) -> None:
-    hardware_started = threading.Event()
-    release_hardware = threading.Event()
-    written: list[dict[str, Any]] = []
-    worker_threads: set[Any] = set()
-
-    def process_message(message: dict[str, Any], initialized: bool) -> ProcessOutcome:
-        if message.get("method") != HARDWARE_PROFILE_METHOD:
-            return ProcessOutcome(
-                initialized=initialized,
-                shutdown_requested=True,
-                response={
-                    "jsonrpc": "2.0",
-                    "id": message.get("id"),
-                    "result": {"status": "shutting_down"},
-                },
-                notifications=[],
-            )
-        hardware_started.set()
-        assert release_hardware.wait(1.0)
-        return ProcessOutcome(
-            initialized=initialized,
-            shutdown_requested=False,
-            response={
-                "jsonrpc": "2.0",
-                "id": message.get("id"),
-                "result": {"gpu": {"name": "direct-accurate"}},
-            },
-            notifications=[],
-        )
-
-    monkeypatch.setattr(server, "process_message", process_message)
-    monkeypatch.setattr(server, "write_message", written.append)
-    direct_transport = server_auxiliary_workers.DirectOutcomeTransport(written.append)
-    # Production shape: a direct (no-multiplexer) transport routes through
-    # route_auxiliary_request, which selects the direct outcome sender.
-    assert server_auxiliary_workers.route_auxiliary_request(
-        method=HARDWARE_PROFILE_METHOD,
-        message={"jsonrpc": "2.0", "id": 44, "method": HARDWARE_PROFILE_METHOD},
-        multiplexer=None,
-        direct_transport=direct_transport,
-        hardware_worker_threads=worker_threads,
-        compact_worker_threads=set(),
-        request_runner=server.process_message,
-        send_outcome=server_chat_workers.send_outcome,
-        write_outcome_direct=server._write_outcome_direct,
-        logger=server.logger,
-    )
-    assert hardware_started.wait(1.0)
-
-    started_at = time.monotonic()
-    unrelated = server.process_message(
-        {"jsonrpc": "2.0", "id": 45, "method": SHUTDOWN_METHOD},
-        initialized=True,
-    )
-    assert time.monotonic() - started_at < 0.05
-    assert unrelated.shutdown_requested is True
-
-    release_hardware.set()
-    server_auxiliary_workers.join_auxiliary_workers(
-        worker_threads=worker_threads,
-        timeout_seconds=1.0,
-        logger=server.logger,
-    )
-    assert written[0]["result"]["gpu"]["name"] == "direct-accurate"
 
 
 def test_hardware_worker_shutdown_gate_suppresses_late_outcome() -> None:

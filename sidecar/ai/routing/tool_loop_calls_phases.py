@@ -8,6 +8,7 @@ import fan-out bounded and so tests can patch the hub.
 
 from __future__ import annotations
 
+import logging
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
@@ -15,9 +16,157 @@ from sidecar.ai.routing import tool_explicit_pause, tool_resource_deferral
 from sidecar.ai.routing.tool_loop_call_state import _ToolCallStateMixin
 from sidecar.runtime.turn_state import current_live_run_mode_state
 
+logger = logging.getLogger("sidecar.ai.routing.tool_loop")
+
+HELPER_APPROVAL_REFUSAL = (
+    "a helper cannot ask for approval; report what you need and the parent can run it"
+)
+
 # Returned by a ``_calls_*`` phase that may end the round with a value (``None``
 # included) to say the round carries on with the next phase.
 _NEXT_PHASE: Any = object()
+
+
+def _is_helper_request(request_context: Any) -> bool:
+    return bool(getattr(request_context, "sub_agent_write_mode", False)) or (
+        int(getattr(request_context, "agent_depth", 0) or 0) > 0
+    )
+
+
+def _refuse_helper_approval(loop: Any, result: Any, call: Any) -> bool:
+    """A helper never suspends for a card; the call fails instead.
+
+    Row 184 W3 made this the rule for a writing helper. A read-only helper reaches
+    the gate too (an Ask rule or paranoid safety on a read-only command), and no one
+    sees a card from a child turn: its round parked and the parent got a blank report.
+    """
+    if not _is_helper_request(loop.request_context):
+        return False
+    import sidecar.ai.routing.tool_loop as _tl_hub
+
+    _tl_hub.tool_loop_recovery.record_failed_tool_calls(
+        loop,
+        result,
+        (call,),
+        error_code=_tl_hub.CMP_TOOL_POLICY_DENIED,
+        output_for_call=lambda refused: (
+            f"Tool '{refused.tool_id}' was not executed: {HELPER_APPROVAL_REFUSAL}."
+        ),
+        metadata={"pre_dispatch_blocked": True},
+    )
+    return True
+
+
+def approval_with_recovery(
+    loop: Any,
+    result: Any,
+    *,
+    policy_decisions_by_call: dict[str, Any] | None,
+) -> tuple[Any | None, Any]:
+    """Run the approval gate, converting per-call blocks into failed outcomes.
+
+    ``approval_if_needed``'s scan is per-call independent (documented on the
+    function), so this wrapper evaluates one call at a time. A per-call
+    ``ToolExecutionFailure`` (``CMP_TOOL_COMMAND_BLOCKED`` from the security
+    classifier, shell disabled, unknown-descriptor desync, mode-blocked side
+    effects) becomes a failed outcome for exactly that call and the scan
+    continues — before 2026-07 any of these raised through the loop and killed
+    the turn. The first call that needs approval suspends the iteration, as
+    before; surviving calls stay in the returned result for the resume path.
+
+    Returns ``(approval_request_or_none, result_with_surviving_calls)``;
+    ``result.tool_calls`` is empty when every call was blocked.
+    """
+    import sidecar.ai.routing.tool_loop as _tl_hub
+    from sidecar.ai.routing import tool_call_execution as _tce
+
+    kernel = loop.kernel
+    prevalidated: list[Any] = []
+    approval: Any | None = None
+    record_failed = _tl_hub.tool_loop_recovery.record_failed_tool_calls
+
+    for call in result.tool_calls:
+        # Validate arguments before the gate, not after it. Dispatch validates
+        # too, but by then the user has already answered the prompt — which is
+        # how an over-long exit_plan_mode payload got itself approved and then
+        # discarded, stranding the turn. A malformed call now becomes a
+        # recoverable outcome the model can repair silently.
+        prevalidation = _tce.prevalidate_call_arguments(
+            kernel=kernel, call=call, tool_contract=loop.tool_contract,
+        )
+        if prevalidation is not None:
+            record_failed(
+                loop,
+                result,
+                (call,),
+                error_code=prevalidation.get(
+                    "error_code", _tl_hub.CMP_LOOP_TOOL_INPUT_VALIDATION
+                ),
+                output_for_call=lambda _call, _message=prevalidation["message"]: _message,
+                metadata=prevalidation["metadata"],
+            )
+            continue
+        prevalidated.append(call)
+
+    surviving: list[Any] = []
+    for index, call in enumerate(prevalidated):
+        try:
+            approval = kernel._approval_if_needed(
+                (call,),
+                mode=loop.mode_policy.mode,
+                mode_allows_side_effecting=loop.mode_policy.allow_side_effecting_tools,
+                require_approval=loop.mode_policy.require_approval_for_side_effecting,
+                approvals_pre_granted=loop.approvals_pre_granted,
+                resolution_context=loop.tool_resolution_context,
+                tool_contract=loop.tool_contract,
+                plan_mode=loop.plan_mode,
+                read_only=loop.read_only,
+                request_disabled_tools=loop.request_disabled_tools,
+                policy_decisions_by_call=policy_decisions_by_call,
+                approval_mode=str(getattr(loop.request_context, "approval_mode", "prompt")),
+                execution_context=getattr(loop.request_context, "execution_context", None),
+            )
+        except _tl_hub.ToolExecutionFailure as exc:
+            failure_message = str(exc.message or "the harness refused the call")
+            _tl_hub.log_event(
+                logger,
+                logging.WARNING,
+                component="ai.router",
+                event="ai.router.tool_call_blocked_recovered",
+                message="Converted a pre-dispatch tool block into a recoverable outcome.",
+                status="recovered",
+                data={
+                    "tool": str(getattr(call, "tool_id", "") or ""),
+                    "code": exc.code,
+                    "reason": failure_message,
+                },
+                request_id=loop.request_id,
+                session_id=loop.session_id,
+            )
+            record_failed(
+                loop,
+                result,
+                (call,),
+                error_code=exc.code,
+                output_for_call=lambda blocked_call, _message=failure_message: (
+                    f"Tool '{blocked_call.tool_id}' was not executed: {_message}. "
+                    "Adjust the arguments or choose a different approach, then continue."
+                ),
+                metadata={"pre_dispatch_blocked": True},
+            )
+            continue
+        if approval is not None and _refuse_helper_approval(loop, result, call):
+            approval = None
+            continue
+        surviving.append(call)
+        if approval is not None:
+            # First approval-needing call suspends the whole iteration; the
+            # prevalidated tail rides along for the post-approval resume.
+            surviving.extend(prevalidated[index + 1 :])
+            break
+    if tuple(surviving) != tuple(result.tool_calls):
+        result = replace(result, tool_calls=tuple(surviving))
+    return approval, result
 
 
 class _ToolCallRoundMixin(_ToolCallStateMixin):
@@ -61,7 +210,7 @@ class _ToolCallRoundMixin(_ToolCallStateMixin):
 
         _recovery = _tl_hub.tool_loop_recovery
         calls_before_approval = result.tool_calls
-        approval, result = _recovery.approval_with_recovery(
+        approval, result = approval_with_recovery(
             self,
             result,
             policy_decisions_by_call=policy_filter.decisions_by_call,
@@ -125,6 +274,7 @@ class _ToolCallRoundMixin(_ToolCallStateMixin):
         )
         approval_plan = _tl_hub.build_approval_plan(
             quota_state_json=tool_resource_deferral._freeze_loop_quota(self),
+            prompt_execution_context=getattr(runtime, "prompt_execution_context", None),
             approved_call_id=str(approval.tool_call_id or "").strip(),
             request_context=self.request_context,
             latest_user_content=self.latest_user_content,
@@ -248,6 +398,17 @@ class _ToolCallRoundMixin(_ToolCallStateMixin):
             except Exception:  # pair any pre-dispatch event before re-raising
                 self._settle_unfinished_tool_results("sequential_execution_interrupted")
                 raise
+            if (
+                self.runtime.request_context is not None
+                and self.runtime.request_context is not self.request_context
+            ):
+                prev_ec = getattr(self.request_context, "execution_context", None)
+                next_ec = getattr(self.runtime.request_context, "execution_context", None)
+                self.request_context = self.runtime.request_context
+                if getattr(prev_ec, "root_id", None) != getattr(next_ec, "root_id", None):
+                    self.approvals_pre_granted = False
+                    self.checkpoint_created = False
+                    self.restore_point = None
         return iteration_calls, boundary
 
     def _calls_finish_turn_if_ended(

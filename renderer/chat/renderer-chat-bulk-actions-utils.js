@@ -4,7 +4,7 @@
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
     module.exports = factory(
-      require('../shared/string-utils'),
+      require('../../shared/string-utils'),
       require('./renderer-chat-message-edit-utils')
     );
     return;

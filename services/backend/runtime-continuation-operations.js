@@ -126,8 +126,10 @@ function createRuntimeContinuationOperationHandler({ context, sessionId, traceId
       // persistence exceptions, paths or user arguments into a protocol error.
       const code = PUBLICATION_ERROR_CODES.has(error?.code) ? error.code
         : PUBLICATION_ERROR_CODES.has(error?.message) ? error.message : 'unclassified';
+      // A proof names the check that failed as a fixed token; anything else is dropped.
+      const rule = typeof error?.rule === 'string' && /^[a-z_]{1,48}$/u.test(error.rule) ? error.rule : null;
       try {
-        onPublicationFailure?.({ stage, error_code: code });
+        onPublicationFailure?.({ stage, error_code: code, ...(rule ? { rule } : {}) });
       } catch (_diagnosticError) { /* Diagnostics must not change rejection. */ }
       return reject(id, 'runtime_continuation_publication_failed');
     }

@@ -38,6 +38,7 @@ const { SETUP_ERROR_CODES } = require('./backend/error-codes');
 const { extractTarZst } = require('./ollama-linux-archive');
 const { releaseInstallLatch, releaseOwnedEngine, restoreOwnedEngine } = require('./ollama-install-release');
 const { downloadPinnedFile } = require('./pinned-download');
+const { installCancelledPatch, installStartRefusal, stopInstallOnLocalOnly } = require('./ollama-local-only-gate');
 const { removeTreeSync } = require('./fs-remove-no-follow'); // never Node's rm: it follows junctions
 const { probeOllamaPort, withDeadline } = require('./backend/ollama-daemon-port');
 const { ollamaInstallDirs, ollamaUserInstallRoot } = require('./ollama-runtime-paths');
@@ -96,6 +97,7 @@ class OllamaInstallService extends EventEmitter {
     cryptoImpl = crypto,
     tmpDirProvider = () => os.tmpdir(),
     detectImpl = null,
+    isLocalOnly = () => false,
     probePortImpl = probeOllamaPort,
     releaseOwnedImpl = null,
     restartImpl = null,
@@ -124,6 +126,7 @@ class OllamaInstallService extends EventEmitter {
     this.cryptoImpl = cryptoImpl || crypto;
     this.tmpDirProvider = typeof tmpDirProvider === 'function' ? tmpDirProvider : () => os.tmpdir();
     this.detectImpl = typeof detectImpl === 'function' ? detectImpl : null;
+    this.isLocalOnly = isLocalOnly;
     this.probePortImpl = probePortImpl;
     this.releaseOwnedImpl = typeof releaseOwnedImpl === 'function' ? releaseOwnedImpl : null;
     this.restartImpl = typeof restartImpl === 'function' ? restartImpl : null;
@@ -353,6 +356,7 @@ class OllamaInstallService extends EventEmitter {
         inactivityMs: this.downloadInactivityMs,
         isCancelled: () => entry.cancelled === true,
         onProgress: ({ downloadedBytes }) => {
+          stopInstallOnLocalOnly(this.isLocalOnly, entry);
           entry.downloadedBytes = downloadedBytes;
           entry.totalBytes = expectedBytes;
           entry.percent = Math.min(Math.round((downloadedBytes / expectedBytes) * 100), 100);
@@ -703,13 +707,8 @@ class OllamaInstallService extends EventEmitter {
     this._active.set(id, entry);
     this._activeOperation = entry;
 
-    if (confirmed !== true) {
-      return this._finish(entry, {
-        status: 'failed',
-        code: 'opt_in_required',
-        summary: 'Explicit opt-in is required before downloading Ollama.',
-      });
-    }
+    const refusal = installStartRefusal(confirmed, this.isLocalOnly);
+    if (refusal) return this._finish(entry, refusal);
     if (!plan.available || !this.fetchImpl) {
       return this._finish(entry, {
         status: 'failed',
@@ -786,7 +785,7 @@ class OllamaInstallService extends EventEmitter {
       this._safeCleanup(entry);
       if (entry.cancelled || (error && error.code === 'cancelled')) {
         entry.terminationConfirmed = true;
-        return this._finish(entry, { status: 'cancelled', code: 'cancelled', summary: 'Install cancelled.' });
+        return this._finish(entry, installCancelledPatch(entry));
       }
       return this._finish(entry, {
         status: 'failed',

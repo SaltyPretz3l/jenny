@@ -9,6 +9,7 @@ const crypto = require('node:crypto');
 const { createPoolComposition } = require('../../../server/team/pool-composition');
 const { createPoolScheduler } = require('../../../server/team/scheduler');
 const { createClock } = require('./clock');
+const { pollUntil } = require('./poll-wait');
 
 // Each call returns fresh, distinct bytes, so ids and tokens never collide.
 function createRandomBytes() {
@@ -87,13 +88,9 @@ function composePool(t, { clock = createClock(), logger = createLoggerSpy(), lim
 const poolTurn = (overrides = {}) => ({ sessionId: 'session_1', projectId: 'project_a', memberId: 'member_alice',
   model: 'alpha', wantsVision: false, ...overrides });
 
-// Polls `predicate` every 10 ms until it holds or the deadline passes.
+// Polls `predicate` (a turn of the event loop between polls at first, then every 10 ms) until it holds or the deadline passes.
 async function waitFor(predicate, timeoutMs = 5_000) {
-  const deadline = Date.now() + timeoutMs;
-  while (!predicate()) {
-    if (Date.now() > deadline) throw new Error('waitFor timed out');
-    await new Promise((resolve) => { setTimeout(resolve, 10); });
-  }
+  if (!(await pollUntil(predicate, { timeoutMs, stepMs: 10 }))) throw new Error('waitFor timed out');
 }
 
 // A hosted backend's terminal chat-stream event for one conversation, with the deltas before it.

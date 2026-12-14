@@ -7,7 +7,7 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
 
-  const fallbackEscapeHtml = (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+  const fallbackEscapeHtml = (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
   function createLifecycleAppearanceUtils(deps) {
     const settings = deps || {};
@@ -53,18 +53,20 @@
         if (!saved) return state.ui.appearance;
         normalized = saved;
       }
+      const sheets = globalThis.stylesheetLoaderUtils; // row 236 W1.1: a palette shows once its sheet has loaded or failed
+      if (sheets && !sheets.isPaletteStylesheetReady(normalized.paletteId)) {
+        state.ui.appearance = normalized; // saved now; a later choice replaces this one before it shows
+        sheets.ensurePaletteStylesheet(normalized.paletteId).then(() => state.ui.appearance === normalized && showAppearance(normalized));
+        return normalized;
+      }
+      return showAppearance(normalized);
+    }
+
+    function showAppearance(normalized) {
       state.ui.appearance = applyAppearanceToDocument(documentObject, normalized);
-      const pretextUtils = globalThis.rendererPretextUtils || null;
-      if (pretextUtils && typeof pretextUtils.invalidateAll === 'function') {
-        pretextUtils.invalidateAll();
-      }
-      if (typeof call.refreshActiveSurfaceEffect === 'function') {
-        call.refreshActiveSurfaceEffect();
-      }
-      const mermaidThemeBridge = globalThis.rendererMermaidThemeBridge || null;
-      if (mermaidThemeBridge && typeof mermaidThemeBridge.refreshSharedMermaidTheme === 'function') {
-        mermaidThemeBridge.refreshSharedMermaidTheme();
-      }
+      globalThis.rendererPretextUtils?.invalidateAll?.();
+      call.refreshActiveSurfaceEffect?.();
+      globalThis.rendererMermaidThemeBridge?.refreshSharedMermaidTheme?.();
       if (
         typeof fwd.syncComposerVisualState === 'function'
         || typeof fwd.updateAssistantSpritePosition === 'function'
@@ -83,10 +85,7 @@
     }
 
     function refreshChatZoomLayout() {
-      const pretextUtils = globalThis.rendererPretextUtils || null;
-      if (pretextUtils && typeof pretextUtils.invalidateAll === 'function') {
-        pretextUtils.invalidateAll();
-      }
+      globalThis.rendererPretextUtils?.invalidateAll?.();
       const updateLayout = () => {
         fwd.updateComposerSafeOffset({
           force: true,
@@ -195,7 +194,7 @@
     const RELAY_REQUEST_ID = /^ar_[0-9]{1,12}$/;
     function appearanceModel() {
       return settings.appearanceModel || globalThis.appearanceUtils
-        || (typeof require === 'function' ? require('../shared/appearance-utils') : null);
+        || (typeof require === 'function' ? require('../../shared/appearance-utils') : null);
     }
     function relaySnapshot() {
       const model = appearanceModel();

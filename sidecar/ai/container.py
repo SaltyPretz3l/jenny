@@ -14,8 +14,20 @@ from sidecar.ai.config import (
     resolve_background_runtime_root,
     resolve_memory_db_path,
 )
-from sidecar.ai.container_lifecycle import StackGenerationOwner
-from sidecar.ai.container_mcp_connect import MCPConnectPlan, MCPConnectTask
+from sidecar.ai.container_lifecycle import (
+    StackGenerationOwner,
+    _close_engine,
+    _close_replaced_stack,
+    _close_stack_resource,
+)
+from sidecar.ai.container_mcp_connect import (
+    MCPConnectPlan,
+    _replan_mcp_connect,
+    _start_mcp_connect,
+)
+from sidecar.ai.container_mcp_connect import (
+    _mcp_connect_plan as _build_mcp_connect_plan,
+)
 from sidecar.ai.container_mcp_servers import (  # noqa: F401 - _argv_safe_url is a stable test re-export.
     _argv_safe_url,
     _default_mcp_servers,
@@ -48,10 +60,9 @@ from sidecar.ai.model_profile_resolution import (  # noqa: F401 - stable test re
 from sidecar.ai.personality import normalize_personality_base_prompt
 from sidecar.ai.routing.iteration_limits import (
     effective_sub_agent_concurrency_budget,
-    effective_tools_execution_timeout_seconds,
     loop_profile_name,
 )
-from sidecar.ai.routing.router import ChatRouter
+from sidecar.ai.routing.router import AgentKernel
 from sidecar.ai.routing.tool_observation import ToolObservationStore
 from sidecar.ai.tools.tool_call_healing import (
     configure_tool_call_healing,
@@ -112,7 +123,7 @@ class BrainStack:
     raw_config: dict[str, Any]
     config: RuntimeConfig
     engine: BaseEngine
-    router: ChatRouter
+    router: AgentKernel
     memory_store: MemoryStore | UnavailableMemoryStore
     memory_service: MemoryService
     context_builder: ContextBuilder
@@ -130,55 +141,6 @@ class BrainStack:
     reuse_keys: dict[str, Any] = field(default_factory=dict)
 
 
-def _close_replaced_stack(previous_stack: BrainStack | None, ledger: Any = None) -> None:
-    if previous_stack is None:
-        return
-    # A resource a later generation still uses stays open until its last user retires.
-    last_user = ledger.release(previous_stack) if ledger is not None else None
-    # Same order as container_reuse.REUSABLE_RESOURCES (imported lazily, so spelled out here).
-    for name in ("monitor_manager", "mcp_client", "memory_store"):
-        resource = getattr(previous_stack, name)
-        if last_user is None or id(resource) in last_user:
-            _close_stack_resource(name, resource.close)
-    _close_engine(previous_stack.engine, "reconfigure")
-
-
-def _close_engine(engine: BaseEngine, phase: str) -> None:
-    try:
-        engine.unload_model()
-    except Exception as error:  # noqa: BLE001
-        log_event(
-            logger,
-            logging.WARNING,
-            component="ai.container",
-            event="ai.container.engine_unload_failed",
-            message=f"Engine unload failed during {phase}: {type(error).__name__}",
-            status="failure",
-            data={"error_type": type(error).__name__},
-        )
-    _close_stack_resource("engine", engine.close)
-
-
-def _close_stack_resource(resource_name: str, close_func: Callable[[], object] | None) -> None:
-    if not callable(close_func):
-        return
-    try:
-        close_func()
-    except Exception as error:  # noqa: BLE001
-        log_event(
-            logger,
-            logging.WARNING,
-            component="ai.container",
-            event="ai.container.resource_close_failed",
-            message=f"{resource_name} close failed: {type(error).__name__}",
-            status="failure",
-            data={
-                "resource": resource_name,
-                "error_type": type(error).__name__,
-            },
-        )
-
-
 def _open_memory_service(
     config: RuntimeConfig,
     staged: ExitStack,
@@ -194,6 +156,12 @@ def _open_memory_service(
     )
 
 
+def _enforce_hosted_probe_policy(config: RuntimeConfig) -> RuntimeConfig:
+    if host_policy_is_enforced(config) and config.defer_engine_probe:
+        return replace(config, defer_engine_probe=False)
+    return config
+
+
 def _resolve_workspace_root(config: RuntimeConfig) -> Path | None:
     """Resolve an explicitly configured workspace root for tool execution."""
     raw_workspace = config.tools_workspace_root or config.agent_workspace_root
@@ -203,61 +171,7 @@ def _resolve_workspace_root(config: RuntimeConfig) -> Path | None:
 
 
 def _mcp_connect_plan(config: RuntimeConfig, workspace_root: Path | None) -> MCPConnectPlan:
-    return MCPConnectPlan(
-        servers=_default_mcp_servers(config, workspace_root),
-        # Must follow the loop profile: an MCP call that outlives this
-        # deadline is killed by the client regardless of the loop budget.
-        request_timeout_seconds=effective_tools_execution_timeout_seconds(config),
-        sse_enabled=config.mcp_sse_enabled,
-        allow_private_addresses=config.tools_web_allow_private_addresses,
-        allow_loopback=config.tools_web_allow_loopback,
-    )
-
-
-def _start_mcp_connect(
-    plan: MCPConnectPlan, staged: ExitStack, reuse_from: MCPClient | None,
-) -> MCPConnectTask:
-    mcp_client = MCPClient(request_timeout_seconds=plan.request_timeout_seconds)
-    staged.callback(_close_stack_resource, "mcp_client", mcp_client.close)
-    # Servers whose reuse key is unchanged keep the published generation's
-    # live process. Unwinding runs this first, so a failed candidate hands
-    # those back before it closes what it owns.
-    from sidecar.ai.mcp.client_reuse import return_adopted
-
-    staged.callback(_close_stack_resource, "mcp_client", lambda: return_adopted(mcp_client))
-    task = MCPConnectTask(mcp_client, plan, reuse_from=reuse_from)
-    # Registered last, so unwinding joins the worker before either callback above runs.
-    staged.callback(task.settle)
-    return task
-
-
-def _replan_mcp_connect(
-    task: MCPConnectTask | None,
-    plan: MCPConnectPlan,
-    staged: ExitStack,
-    reuse_from: MCPClient | None,
-    shared: MCPClient | None,
-) -> MCPConnectTask | None:
-    """Keep the early connect when the effective config planned the same one.
-
-    A ``shared`` live client from the previous generation ends the connect.
-    """
-    if task is not None and shared is None and plan == task.plan:
-        return task
-    if task is not None:
-        task.settle()
-        _close_stack_resource("mcp_client", task.client.close)
-        if shared is None:
-            log_event(
-                logger,
-                logging.INFO,
-                component="ai.container",
-                event="ai.container.mcp_connect_replanned",
-                message="The effective config changed the MCP connect plan; reconnecting.",
-                status="success",
-                data={"servers": len(plan.servers)},
-            )
-    return None if shared is not None else _start_mcp_connect(plan, staged, reuse_from)
+    return _build_mcp_connect_plan(config, workspace_root, servers_builder=_default_mcp_servers)
 
 
 def _sub_agent_slot_allocator_for_config(config: RuntimeConfig) -> SubAgentSlotAllocator:
@@ -271,31 +185,6 @@ def _sub_agent_slot_allocator_for_config(config: RuntimeConfig) -> SubAgentSlotA
 
 def _resolve_skill_scopes(config: RuntimeConfig) -> tuple[SkillScope, ...]:
     return resolve_skill_scopes(config)
-
-
-def _with_ollama_load_context_length(config: RuntimeConfig) -> RuntimeConfig:
-    """Resolve the context window an Ollama load must warm up with.
-
-    ``load_model`` warms up at once and Ollama keys the runner on ``n_ctx``: a
-    default-clamp engine loaded 32K though the user tuned 8K (OOM on an 8 GiB
-    host, Linux QA 2026-10-05). Ollama loads the model as named, so the app
-    profile and per-model override resolve before the engine exists.
-    """
-    model = str(config.model or "").strip()
-    if str(config.engine_type or "").strip().lower() != "ollama" or not model:
-        return config
-    from sidecar.ai.app_profiles import apply_overrides, resolve_profile, resolve_variant
-
-    resolved = config
-    profile = resolve_profile(model, config.app_profile or None)
-    if profile is not None:
-        resolved = apply_overrides(resolved, profile, resolve_variant(profile, model))
-    resolved = _apply_context_length_override(
-        resolved,
-        selected_engine_type="ollama",
-        selected_model=model,
-    )
-    return replace(config, context_length=resolved.context_length)
 
 
 _BRAIN_CONTAINER_REQUEST_BOUNDARY_ALLOWED_ATTRS: frozenset[str] = frozenset(
@@ -413,13 +302,21 @@ class BrainContainer:
         previous_stack = self._stack
         reuse_from = previous_stack.mcp_client if previous_stack is not None else None
         # Lazy: the reuse bookkeeping is configure-time only, so it stays off the import graph.
-        from sidecar.ai.container_reuse import ResourceLedger, ReusePlan
+        from sidecar.ai.container_reuse import (
+            ResourceLedger,
+            ReusePlan,
+            _with_ollama_load_context_length,
+        )
 
         reuse = ReusePlan(previous_stack)
         self._resource_ledger = self._resource_ledger or ResourceLedger()
         early_plan = _mcp_connect_plan(config, _resolve_workspace_root(config))
         early_reuse = reuse.reusable_mcp(early_plan, final=False) is not None
-        mcp_connect = None if early_reuse else _start_mcp_connect(early_plan, staged, reuse_from)
+        mcp_connect = (
+            None
+            if early_reuse
+            else _start_mcp_connect(early_plan, staged, reuse_from, client_factory=MCPClient)
+        )
         # Built BEFORE create_engine and threaded in: create_engine runs
         # `load_model`, which is the SOLE writer of capability profiles. When
         # this store was constructed afterwards and attached to an
@@ -427,7 +324,7 @@ class BrainContainer:
         # and `provider_capability_profiles_payload` -- exposed through the
         # `initialize` response and `harness.inspect` -- always returned [].
         provider_capability_profiles = ProviderCapabilityProfileStore()
-        engine_config = _with_ollama_load_context_length(config)
+        engine_config = _enforce_hosted_probe_policy(_with_ollama_load_context_length(config))
         progress: dict[str, Any] = (
             {} if progress_callback is None else {"progress_callback": progress_callback}
         )
@@ -491,7 +388,9 @@ class BrainContainer:
         workspace_root = _resolve_workspace_root(effective_config)
         mcp_plan = _mcp_connect_plan(effective_config, workspace_root)
         shared_mcp = reuse.reusable_mcp(mcp_plan)
-        mcp_connect = _replan_mcp_connect(mcp_connect, mcp_plan, staged, reuse_from, shared_mcp)
+        mcp_connect = _replan_mcp_connect(
+            mcp_connect, mcp_plan, staged, reuse_from, shared_mcp, client_factory=MCPClient
+        )
         memory_store, memory_service = _open_memory_service(effective_config, staged, reuse)
         monitor_root = resolve_background_runtime_root(effective_config)
         monitor_manager = reuse.reusable("monitor_manager", str(monitor_root))
@@ -521,7 +420,7 @@ class BrainContainer:
 
         # The tool-call reliability net is enabled for this main router process in
         # configure(); build_tool_bindings only runs in the builtin-tools subprocess.
-        router = ChatRouter(
+        router = AgentKernel(
             config=effective_config,
             engine=engine_selection.engine,
             mcp_client=mcp_client,
@@ -673,8 +572,8 @@ class BrainContainer:
         return self._stack_generations
 
     @contextmanager
-    def stack_lease(self) -> Iterator[BrainStack]:
-        if self._stack is None:
+    def stack_lease(self, *, auto_configure: bool = True) -> Iterator[BrainStack]:
+        if self._stack is None and auto_configure:
             self.configure({})
         with self._stack_generation_owner().lease() as stack:
             yield stack

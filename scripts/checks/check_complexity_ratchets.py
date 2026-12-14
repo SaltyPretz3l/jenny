@@ -5,6 +5,7 @@ import importlib.util
 import json
 import os
 import re
+import subprocess
 import sys
 from collections.abc import Mapping
 from pathlib import Path
@@ -19,7 +20,17 @@ METRIC_NAMES = (
     "production_files_over_600",
     "production_files_over_900",
     "test_files_over_600",
+    "slow_lane_files",
+    "test_files_reading_stylesheet_text",
 )
+SLOW_LANE_RELATIVE_PATH = Path("tests/.slow-lane.json")
+# A test that opens a stylesheet by name and matches its text breaks when a rule moves or is
+# reformatted; tests/helpers/css-cascade.js gives it the parsed rule instead (row 241).
+STYLESHEET_READ_RE = re.compile(r"readFile(?:Sync)?\([^;]{0,300}?\.css\b")
+# A sheet read through a variable or a helper: the file reads something, names a sheet,
+# and never asks the parsed cascade (tests/helpers/css-cascade.js).
+FILE_READ_RE = re.compile(r"readFile(?:Sync)?\(")
+STYLESHEET_NAME_RE = re.compile(r"""['"`][^'"`\n]*\.css['"`]|['"]styles['"]|team-stylesheets""")
 NOTE_MAX_CHARS = 300
 HISTORY_RELATIVE_PATH = Path("docs/history/complexity-ratchet-history.md")
 SCRIPT_SRC_RE = re.compile(
@@ -114,6 +125,96 @@ def _files_over_thresholds() -> tuple[int, int, int]:
     return production_count, production_near_cap_count, test_count
 
 
+def _slow_lane_files() -> int:
+    """Files the fast Node lane leaves out; 0 when the list does not exist."""
+    try:
+        payload = json.loads((ROOT / SLOW_LANE_RELATIVE_PATH).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return 0
+    files = payload.get("files") if isinstance(payload, dict) else None
+    if not isinstance(files, list):
+        raise ValueError(f"{SLOW_LANE_RELATIVE_PATH.as_posix()}: files must be a list")
+    return len(files)
+
+
+def _git_visible_node_test_files() -> list[Path] | None:
+    """Return tracked and non-ignored untracked Node test files, or None outside git."""
+    if not (ROOT / ".git").exists():
+        return None
+    try:
+        completed = subprocess.run(
+            [
+                "git",
+                "ls-files",
+                "--cached",
+                "--others",
+                "--exclude-standard",
+                "-z",
+                "--",
+                "tests",
+            ],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="surrogateescape",
+        )
+    except OSError:
+        return None
+    if completed.returncode != 0:
+        return None
+
+    root = ROOT.resolve()
+    paths: list[Path] = []
+    for relative_path in completed.stdout.split("\0"):
+        if not relative_path or not relative_path.endswith(".test.js"):
+            continue
+        candidate = (ROOT / relative_path).resolve(strict=False)
+        try:
+            candidate.relative_to(root)
+        except ValueError:
+            continue
+        if candidate.is_file():
+            paths.append(candidate)
+    return paths
+
+
+def _iter_node_test_files() -> list[Path]:
+    git_visible = _git_visible_node_test_files()
+    if git_visible is not None:
+        return git_visible
+    paths: list[Path] = []
+    for directory, dir_names, file_names in os.walk(ROOT / "tests"):
+        dir_names[:] = [
+            name for name in dir_names if not name.startswith(".") and name != "node_modules"
+        ]
+        for file_name in file_names:
+            if file_name.endswith(".test.js"):
+                paths.append(Path(directory) / file_name)
+    return paths
+
+
+def _test_files_reading_stylesheet_text() -> int:
+    """Node test files that read a stylesheet as text.
+
+    Either a readFile call names a .css file, or the file reads files, names a sheet and
+    does not use the parsed cascade helper. Gitignored local test files are excluded so
+    committed baselines match both clean worktrees and developer checkouts.
+    """
+    count = 0
+    for path in _iter_node_test_files():
+        text = path.read_text(encoding="utf-8", errors="replace")
+        indirect = (
+            "css-cascade" not in text
+            and FILE_READ_RE.search(text)
+            and STYLESHEET_NAME_RE.search(text)
+        )
+        if STYLESHEET_READ_RE.search(text) or indirect:
+            count += 1
+    return count
+
+
 def measure_metrics() -> dict[str, int]:
     index_path = ROOT / "index.html"
     index_html = index_path.read_text(encoding="utf-8")
@@ -125,6 +226,8 @@ def measure_metrics() -> dict[str, int]:
         "production_files_over_600": production_count,
         "production_files_over_900": production_near_cap_count,
         "test_files_over_600": test_count,
+        "slow_lane_files": _slow_lane_files(),
+        "test_files_reading_stylesheet_text": _test_files_reading_stylesheet_text(),
     }
 
 

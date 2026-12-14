@@ -1,17 +1,15 @@
 'use strict';
 
-const path = require('node:path');
 const { createRejectedEntry } = require('../attachment-service');
 const { t } = require('../i18n-main');
-const { MEDIA_AUDIO_EXTENSIONS, prepareMixedEntries } = require('../attachment-media-intake');
+const { MEDIA_AUDIO_EXTENSIONS, MEDIA_VIDEO_EXTENSIONS, prepareMixedEntries } = require('../attachment-media-intake');
 const { ensureSessionAttachmentAuthority } = require('../projects/session-attachment-authority');
-const IMAGE_DROP_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp']);
 
 function createAttachmentIpcHandlers({ backendService, shellConfigService, dialog, getMainWindow,
   prepareAttachmentEntries, attachmentAssetStore, processRef, isChildPath, log,
   isMediaAttachmentsEnabled = () => false, getMediaWorker = null }) {
-  // Row 143: with the flag on and a worker available, audio paths take the async
-  // decode intake; otherwise everything goes to the sync path, which rejects audio.
+  // Row 143: with the flag on and a worker available, audio and video paths take the
+  // async decode intake; otherwise everything goes to the sync path, which rejects both.
   const mediaEnabled = () => typeof getMediaWorker === 'function' && isMediaAttachmentsEnabled() === true;
   async function prepareEntries(paths, options) {
     if (!mediaEnabled()) return prepareAttachmentEntries(paths, options);
@@ -20,16 +18,12 @@ function createAttachmentIpcHandlers({ backendService, shellConfigService, dialo
       getMediaWorker, assetStore: attachmentAssetStore, log,
     });
   }
-  const isUserGrantedExtension = (filePath) => {
-    const extension = path.extname(String(filePath || '')).toLowerCase();
-    return IMAGE_DROP_EXTENSIONS.has(extension) || (mediaEnabled() && MEDIA_AUDIO_EXTENSIONS.has(extension));
-  };
   function captureImport(scope) {
     const owner = backendService?.projectAuthority ? ensureSessionAttachmentAuthority(backendService) : null;
     return { owner, token: owner?.captureImportScope(scope?.session_id || '') };
   }
   function publishImport(captured, result) {
-    const images = (result?.accepted || []).filter(entry => entry.kind === 'image' || entry.kind === 'audio');
+    const images = (result?.accepted || []).filter(entry => ['image', 'audio', 'video'].includes(entry.kind));
     try {
       if (images.length && backendService?.projectAuthority && !captured.owner) {
         throw new Error(t('main.attachments.assetUnavailable', 'attachment asset is unavailable'));
@@ -56,7 +50,9 @@ function createAttachmentIpcHandlers({ backendService, shellConfigService, dialo
               'htm', 'xml', 'yaml', 'yml', 'toml', 'ini', 'cfg', 'py', 'rb', 'go', 'rs', 'java', 'kt',
               'c', 'cc', 'cpp', 'h', 'hpp', 'cs', 'php', 'sh', 'ps1', 'sql', 'csv', 'log',
               'png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp',
-              ...(mediaEnabled() ? [...MEDIA_AUDIO_EXTENSIONS].map((extension) => extension.slice(1)) : []),
+              ...(mediaEnabled()
+                ? [...new Set([...MEDIA_AUDIO_EXTENSIONS, ...MEDIA_VIDEO_EXTENSIONS])].map((extension) => extension.slice(1))
+                : []),
             ],
           },
           { name: t('main.dialog.attachments.allFiles', 'All files'), extensions: ['*'] },
@@ -90,8 +86,8 @@ function createAttachmentIpcHandlers({ backendService, shellConfigService, dialo
       let authority = null;
       if (authorityOwner && sessionId) {
         try { authority = authorityOwner.captureSession(sessionId); } catch {
-          // An unavailable filesystem scope denies text reads. Explicit image
-          // imports need only session receipt ownership, not a reachable root.
+          // An unavailable filesystem scope leaves no allowed root, so every
+          // page-supplied path is rejected. Dropped files use prepareDroppedPaths.
         }
       }
       const workspaceRoot = authorityOwner ? authority?.root_path : shellConfigService.getState().toolsWorkspaceRoot;
@@ -106,7 +102,7 @@ function createAttachmentIpcHandlers({ backendService, shellConfigService, dialo
       const safePaths = [];
       const rejectedOutsideRoots = [];
       for (const filePath of Array.isArray(filePaths) ? filePaths : []) {
-        if (isUserGrantedExtension(filePath) || allowedRoots.some((root) => isChildPath(root, filePath))) {
+        if (allowedRoots.some((root) => isChildPath(root, filePath))) {
           safePaths.push(filePath);
           continue;
         }

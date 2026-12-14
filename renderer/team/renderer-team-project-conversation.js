@@ -30,20 +30,20 @@
     module.exports = factory(require('./renderer-team-project-box'), require('./renderer-team-project-column'), require('./renderer-team-message-row'), require('./renderer-team-store'),
       require('./renderer-team-project-timeline'), require('./renderer-team-project-conversation-parts'), require('./renderer-team-project-rows'), require('./renderer-team-project-queue'),
       require('./renderer-team-turn-pop'), require('./renderer-team-project-channel'), require('./renderer-team-conversation-controls'), require('./renderer-team-project-drafts'),
-      require('./renderer-team-project-approvals'), require('./renderer-team-project-side'), require('./renderer-team-project-landing'));
+      require('./renderer-team-project-approvals'), require('./renderer-team-project-side'), require('./renderer-team-project-landing'), require('./renderer-team-project-conversation-intake'));
     return;
   }
   root.rendererTeamProjectConversation = factory(root.rendererTeamProjectBox, root.rendererTeamProjectColumn, root.rendererTeamMessageRow, root.rendererTeamStore, root.rendererTeamProjectTimeline,
-    root.rendererTeamProjectConversationParts, root.rendererTeamProjectRows, root.rendererTeamProjectQueue, root.rendererTeamTurnPop, root.rendererTeamProjectChannel, root.rendererTeamConversationControls, root.rendererTeamProjectDrafts, root.rendererTeamProjectApprovals, root.rendererTeamProjectSide, root.rendererTeamProjectLanding);
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (box, column, msgRow, teamStores, tl, parts, channelRows, room, turnPop, channel, controls, draftStore, approvalParts, sides, landings) {
+    root.rendererTeamProjectConversationParts, root.rendererTeamProjectRows, root.rendererTeamProjectQueue, root.rendererTeamTurnPop, root.rendererTeamProjectChannel, root.rendererTeamConversationControls, root.rendererTeamProjectDrafts, root.rendererTeamProjectApprovals, root.rendererTeamProjectSide, root.rendererTeamProjectLanding, root.rendererTeamProjectConversationIntake);
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (box, column, msgRow, teamStores, tl, parts, channelRows, room, turnPop, channel, controls, draftStore, approvalParts, sides, landings, intakes) {
   'use strict';
 
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   const CAPS = Object.freeze({ messages: tl.LIMITS.held, drafts: 16 }); const ENDS = tl.ENDS;
   const LIVE_EVERY_MS = 100; const TICK_MS = 1000; const PIN_SLACK = 24;
+  const NO_EXEC = { take: () => false, settle() {}, noteMode() {}, mode: () => '', lastLine: () => '', decorate() {}, dispose() {}, size: () => 0 };
   const RENAME_ID = parts.RENAME_ID;
   const MESSAGE_MAX = 16_000; // a teammate's message (services/team/ipc-methods.js)
-  const SNAPSHOT_FOLLOWS = new Set(['chat_saved', 'renamed', 'preferences', 'message']); // main re-reads after these (project-conversations.js)
   const BOX_WRITES = ['above', 'next', 'staged', 'locked', 'left', 'bar', 'below'];
   const NO_BOX = Object.freeze({ above: '', next: '', staged: '', locked: '', composer: false, left: '', bar: '', below: '', lifecycle: 'idle' });
   // `@Jenny` as a word, anywhere in the text: Enter asks her (row 223 D1 A).
@@ -110,10 +110,15 @@
       const asked = active && active.user_message_id ? history.messages().find((m) => m.id === active.user_message_id) : null;
       return asked ? authorOf(asked) === me() : s.asked;
     }
-    const markdown = (text, mentions) => msgRow.bodyHtml(text, mentions || [], mentions && mentions.length ? mentionCtx : null, root.ownerDocument);
+    const markdown = (text, mentions, opts) => {
+      const isOpts = mentions && !Array.isArray(mentions) && typeof mentions === 'object';
+      const list = isOpts ? [] : (mentions || []);
+      const extra = isOpts ? mentions : opts;
+      return msgRow.bodyHtml(text, list, list.length ? mentionCtx : null, root.ownerDocument, extra);
+    };
     const mentionCtx = { mentionName: (id) => c().nameOf(id), get me() { return me(); } };
     // The stream's words change ten times a second: they stay out of the shared markdown cache.
-    const liveMarkdown = (text) => msgRow.bodyHtml(text, [], null, root.ownerDocument, { cachePolicy: 'bypass' });
+    const liveMarkdown = (text, opts) => msgRow.bodyHtml(text, [], null, root.ownerDocument, opts ? { ...opts, cachePolicy: 'bypass' } : { cachePolicy: 'bypass' });
     const errorText = (error) => c().errorText(error);
     const stores = () => teamStores || globalThis.rendererTeamStore;
     // A call for this conversation; null when the view was disposed before it answered.
@@ -148,7 +153,11 @@
     const attachments = teamModule('rendererTeamProjectAttachments', './renderer-team-project-attachments').createAttachments({ teamId, projectId, sessionId, call: (method, payload) => store.call(method, payload), online: () => !connection(), changed: () => { if (!s.disposed) { ch.invalidate(); s.patchLog = true; draw(); s.patchLog = false; } } }); // row 223 L73, L74.2: the files of a sent ask and of a reply
     const rows = channelRows.createRows({ nameOf: (id) => c().nameOf(id), markdown, liveMarkdown, timeText: msgRow.timeText, dayLabel: (key) => msgRow.dayLabel(key, clock()),
       roleOf: (id) => acts.roleOf(id), online: () => !connection(), marks: (m) => reactions.of(m), threads: () => pop, refChips: refsUi, files: attachments });
-    const ch = channel.createChannel({ s, history, approvals, rows, clock, me, nameOf: (id) => c().nameOf(id), role, mayWrite, canStop, gpuWait, running, streamId, asking, projectName, modelName,
+    // Row 145 C6, C7: what a running command's output brought, for its live line and the Work panel; painted once a window.
+    const execLive = (teamModule('rendererTeamExecLive', './renderer-team-exec-live') || { createExecLive: () => NO_EXEC }).createExecLive();
+    let execTimer = null;
+    const execSoon = () => { if (execTimer === null && !s.disposed && !s.closed) execTimer = timers.set(() => { execTimer = null; if (!s.disposed) draw(); }, LIVE_EVERY_MS); };
+    const ch = channel.createChannel({ s, history, approvals, rows, clock, me, nameOf: (id) => c().nameOf(id), role, mayWrite, canStop, gpuWait, running, streamId, asking, projectName, modelName, exec: execLive,
       liveText: () => liveCache.text, notes: () => prefs.notes(history.messages()), under: (item, noted) => acts.under(item, noted), underKey: () => acts.underKey(), placed: (id) => acts.placed(id), plan, idPrefix,
       doc: () => root.ownerDocument, sessionKey: draftKey, stepNotes: (item) => acts.stepNotes(item) });
 
@@ -156,7 +165,7 @@
 
     // Why this member cannot rename now (row 223 C11: every writer may).
     const renameBlock = () => (mayWrite() ? '' : jt('team.projects.renameReader', 'Only writers and admins can rename'));
-    const headHtml = () => parts.headHtml({ board, projectName: projectName(), titleHtml: () => titles.html(), standing: standingText(), find: find.head(), files: paths.headButton(catchUp.buttonHtml()), acts: acts.headHtml(), list: c().showList || '' });
+    const headHtml = () => parts.headHtml({ board, projectId, projectName: projectName(), titleHtml: () => titles.html(), standing: standingText(), find: find.head(), files: paths.headButton(catchUp.buttonHtml()), acts: acts.headHtml(), list: c().showList || '' });
 
     // Nobody serves: connected, the GPU list read, none online and unpaused (an unread list claims nothing). The Board's column gets the sentence alone.
     function gpuState() {
@@ -247,14 +256,19 @@
       if (last[name] === html) return;
       const had = focusedIn(regions[name]);
       // The running turn's row is patched in place: its buttons survive the stream's repaints.
-      if (name === 'live' || (name === 'log' && s.patchLog)) channel.patch(regions[name], html); else regions[name].innerHTML = html;
+      // A log that holds hydrated diagrams/math is also patched in place so settled drawings survive later turns.
+      if (name === 'live' || (name === 'log' && (s.patchLog || msgRow.hasRichBlocks(regions.log)))) channel.patch(regions[name], html); else regions[name].innerHTML = html;
       last[name] = html;
       paths.mark(regions[name]);
       acts.mark(regions[name]);
       renders[counter] += 1;
       if (name === 'live') approvals.sync();
       if (name === 'live' && asking().length) questions.sync();
-      if (name === 'log' || name === 'live') { rows.rove(scroller); attachments.hydrate(regions[name]); }
+      if (name === 'log' || name === 'live') {
+        rows.rove(scroller);
+        attachments.hydrate(regions[name]);
+        msgRow.hydrateRichBlocks(regions[name], { isStreaming: name === 'live' && Boolean(s.stream && !s.stream.ended) });
+      }
       refocus(regions[name], had);
     }
     // The find field goes back into a head that was written again (its slot is new); an unchanged head keeps it.
@@ -324,69 +338,9 @@
       follow();
     }
     const painter = parts.createPainter({ s, live: liveCache, timers, frames, clock, draw, every: LIVE_EVERY_MS });
+    const { take, onEvent } = intakes.createIntake({ s, history, typing, nextUp, rulesWatch, approvals, pop, plan, titles, kept, staged, ch, painter, clock, remember, filesChanged, questionsIn, running, authorOf, draw, stopClock, exec: execLive, execSoon });
 
     // ------------------------------------------------------------ data
-
-    function take(snapshot) {
-      // Jenny's messages this snapshot brings: the answer of a turn that ended is among them once it is saved.
-      const known = new Set(history.messages().map((m) => m.id));
-      const answered = snapshot.messages.some((m) => m.role === 'assistant' && !known.has(m.id));
-      // A teammate whose message landed has stopped typing.
-      for (const m of snapshot.messages) if (m.kind === 'team_message' && !known.has(m.id)) typing.done(authorOf(m));
-      s.snapshot = snapshot;
-      s.seq += 1; pop.sync(); // its thread counts, before the log is drawn
-      if (Object.hasOwn(snapshot, 'gpu_wait')) s.gpu = snapshot.gpu_wait || null;
-      if (nextUp.taken()) s.asked = true;
-      if ((snapshot.pending_approvals && snapshot.pending_approvals.length) || (snapshot.session && snapshot.session.file_tools === 'available')) rulesWatch.check();
-      history.take(snapshot);
-      approvals.taken(snapshot);
-      for (const ref of [...s.answeredQ.keys()]) if (!questionsIn(snapshot).some((p) => p.question_ref === ref)) s.answeredQ.delete(ref);
-      // A snapshot read while a turn runs (an approval, a question, a rename) does not take the running reply away.
-      s.stream = tl.streamAfter(s.stream, snapshot, clock(), answered);
-      if (running()) return;
-      s.settling = false;
-      s.asked = false;
-      s.gpu = null;
-      if (s.noteWait) { s.note = ''; s.noteWait = false; }
-    }
-
-    function onStream(event) {
-      const type = event.event && event.event.type;
-      const before = s.stream;
-      s.stream = tl.applyStream(s.stream, event, clock()); if (type === 'tool_result' && /^(write|edit)_file$/.test(String(event.event.tool_name))) s.wrote = true;
-      // A new turn: its row is the stream's until a snapshot names its saved turn.
-      if (type === 'started') { s.settling = false; s.liveTurn = ''; }
-      else if (ENDS.has(type)) {
-        // The reply stays until the snapshot that holds it lands (main reads one at a turn's end).
-        if (s.snapshot && s.snapshot.active_turn) s.snapshot = { ...s.snapshot, active_turn: null };
-        if (before && !before.ended && before.startedAt && s.liveTurn) { remember(s.thought, s.liveTurn, clock() - before.startedAt); ch.invalidate(); }
-        s.settling = true;
-        s.gpu = null;
-        s.lastEnd = type; if (s.wrote) { s.wrote = false; filesChanged(); }
-        if (s.noteWait) { s.note = ''; s.noteWait = false; }
-      }
-      painter.soon();
-    }
-
-    function onEvent(payload) {
-      const event = payload.event || {};
-      switch (payload.event_type) {
-        case 'chat_stream': onStream(event); return;
-        case 'decision_changed':
-          if (event.question_ref) { remember(s.answeredQ, event.question_ref, true); draw(); } else if (!plan.decided(event)) approvals.decided(event);
-          return;
-        case 'session_changed':
-          if (event.state === 'deleted') { s.closed = jt('team.conv.deleted', 'This conversation was deleted.'); titles.close(); kept.forget(); staged.discard(); stopClock(); }
-          if (event.state === 'deleted' || !SNAPSHOT_FOLLOWS.has(event.reason)) draw(); // else main's snapshot push draws
-          return;
-        // Row 223: typing (live only), the GPU wait, Next up (main pushes the snapshot again) and a thread's counts (Phase 2).
-        case 'team_conv_thread_changed': pop.changed(event); return;
-        case 'team_conv_typing': typing.heard(event.member_id); return;
-        case 'team_conv_gpu_wait': s.gpu = Number.isSafeInteger(event.position) ? { position: event.position, member_id: event.member_id || null } : null; draw(); return; // the log memo keys on the wait
-        case 'team_conv_queue_changed': if (Array.isArray(event.dropped)) nextUp.dropped(event.dropped); return;
-        default: draw();
-      }
-    }
 
     function push(payload) {
       if (s.disposed || !payload) return;
@@ -483,7 +437,7 @@
     }
     // Enter asks Jenny when the text names her, and always on the Board's column.
     const submit = (askJenny) => (askJenny || board || JENNY.test(boxEls.field.value) ? ask() : post());
-    function stop() { const stream = streamId(); if (stream) void run('box', 'conversationCancel', { stream_id: stream }); }
+    function stop() { const stream = streamId(); if (stream) { s.stoppedBy = me(); s.stoppedFor = s.liveTurn; void run('box', 'conversationCancel', { stream_id: stream }); } }
 
     function copyText(id) {
       const turn = ch.view().turns.find((t) => t.messages.some((one) => one.id === id)); // Jenny's row: all the turn's words
@@ -541,6 +495,8 @@
 
     function stopClock() {
       painter.stop();
+      if (execTimer !== null) timers.clear(execTimer);
+      execTimer = null;
       if (tick !== null) timers.clear(tick);
       tick = null;
     }
@@ -566,7 +522,7 @@
       },
       focusTarget,
       openFind: () => find.open(), land: (what) => (s.disposed ? Promise.resolve('ignored') : landing.land(what)),
-      resources: () => ({ timer: typing.armed(), frame: painter.pending() || tick !== null, listeners: s.disposed ? 0 : listeners.length, messages: history.messages().length,
+      resources: () => ({ timer: typing.armed(), frame: painter.pending() || tick !== null || execTimer !== null, listeners: s.disposed ? 0 : listeners.length, messages: history.messages().length,
         tools: s.stream ? s.stream.tools.length : 0, ...approvals.counts(), cached: rows.size(), queued: ((s.snapshot && s.snapshot.queue) || []).length, staged: staged.count() }),
       dispose() {
         if (s.disposed) return;
@@ -582,7 +538,7 @@
         if (stopGpu) stopGpu();
         prefs.dispose();
         approvals.dispose();
-        pop.dispose(); popper.dispose(); landing.dispose();
+        pop.dispose(); popper.dispose(); landing.dispose(); execLive.dispose();
         paths.dispose(); catchUp.dispose(); refsUi.dispose();
         find.dispose();
         acts.dispose();

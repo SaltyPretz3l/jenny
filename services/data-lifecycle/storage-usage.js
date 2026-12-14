@@ -15,13 +15,20 @@ const { dataLifecycleFailure, dataLifecycleResult } = require('./data-lifecycle-
 const { listOwnedDerivedFiles } = require('./cleanup-service');
 const { separateStorageRoot } = require('./storage-root-paths');
 const { resolveContained } = require('../fs-contained');
+const { listModelSets } = require('../image-model-sets');
 const { planArtifacts, planChats } = require('./storage-usage-artifact-plan');
 const { failureList, runChatUnits, runFileUnits } = require('./storage-usage-exec');
 const {
   buildItems, hashUnits, planCaches, planLeftovers, planLogs,
 } = require('./storage-usage-plans');
 const {
-  CATEGORY_IDS, categoryRoots, displayLocation, isCategoryId, isClearableCategory, primaryFolderCandidates,
+  CATEGORY_IDS,
+  categoryRoots,
+  displayLocation,
+  isCategoryId,
+  isClearableCategory,
+  isKnownWorkspaceJennyChild,
+  primaryFolderCandidates,
 } = require('./storage-usage-registry');
 const { createBudget, measureRoots } = require('./storage-usage-walk');
 
@@ -45,6 +52,27 @@ function invalid(reason) {
 // stale and busy are refusals, not successes: ok false, with the status the renderer branches on.
 function refusal(status, code, reason) {
   return { ...dataLifecycleFailure({ code, reason }), status };
+}
+
+function isInsideWorkspaceJennyOther(jennyDir, candidateRoot, unknownLowerSet, platform) {
+  if (typeof candidateRoot !== 'string' || !candidateRoot.trim()) return false;
+  const fold = (value) => (process.platform === 'win32' || platform === 'win32' ? value.toLowerCase() : value);
+  const resolveReal = (value) => {
+    const abs = path.resolve(value);
+    try { return fs.realpathSync(abs); } catch (_error) { return abs; }
+  };
+  const relative = path.relative(fold(resolveReal(jennyDir)), fold(resolveReal(candidateRoot)));
+  if (relative === '') return true;
+  if (relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) return false;
+  const firstSegment = relative.split(path.sep)[0];
+  if (isKnownWorkspaceJennyChild(firstSegment)) return false;
+  if (!unknownLowerSet.has(firstSegment.toLowerCase())) return false;
+  try {
+    const childStat = fs.lstatSync(path.join(jennyDir, firstSegment));
+    return !childStat.isSymbolicLink();
+  } catch (_error) {
+    return false;
+  }
 }
 
 class StorageUsageService {
@@ -100,9 +128,9 @@ class StorageUsageService {
     this.afterClear = null;
   }
 
-  // The artifacts category needs a bound workspace; every other category always exists.
+  // Workspace-scoped categories need a bound workspace; every other category always exists.
   _available(categoryId, ctx) {
-    return categoryId !== 'artifacts' || Boolean(ctx.workspaceRoot);
+    return (categoryId !== 'artifacts' && categoryId !== 'jenny_other') || Boolean(ctx.workspaceRoot);
   }
 
   _workspaceRoot() {
@@ -113,7 +141,42 @@ class StorageUsageService {
     }
   }
 
-  async _context() {
+  async _workspaceJennyContext(workspaceRoot) {
+    if (!workspaceRoot) {
+      return { workspaceJennyEntries: [], jennyOtherIncludesImageModelSet: false };
+    }
+    const jennyDir = path.join(workspaceRoot, '.jenny');
+    let workspaceJennyEntries;
+    try {
+      const stat = await fs.promises.lstat(jennyDir);
+      if (!stat.isDirectory() || stat.isSymbolicLink()) {
+        return { workspaceJennyEntries: [], jennyOtherIncludesImageModelSet: false };
+      }
+      workspaceJennyEntries = await fs.promises.readdir(jennyDir);
+    } catch (_error) {
+      return { workspaceJennyEntries: [], jennyOtherIncludesImageModelSet: false };
+    }
+    const unknownLowerSet = new Set(
+      workspaceJennyEntries
+        .filter((name) => !isKnownWorkspaceJennyChild(name))
+        .map((name) => name.toLowerCase()),
+    );
+    if (!unknownLowerSet.size) {
+      return { workspaceJennyEntries, jennyOtherIncludesImageModelSet: false };
+    }
+    let jennyOtherIncludesImageModelSet = false;
+    try {
+      const listed = listModelSets({ storePath: path.join(this.userDataPath, 'image-models.json') });
+      if (Array.isArray(listed?.sets)) {
+        jennyOtherIncludesImageModelSet = listed.sets.some((set) => (
+          isInsideWorkspaceJennyOther(jennyDir, set?.root, unknownLowerSet, this.platform)
+        ));
+      }
+    } catch (_error) { /* missing or corrupt image-models.json simply flags nothing */ }
+    return { workspaceJennyEntries, jennyOtherIncludesImageModelSet };
+  }
+
+  async _context({ includeJennyOther = true } = {}) {
     let userDataEntries = [];
     try {
       userDataEntries = await fs.promises.readdir(this.userDataPath);
@@ -122,11 +185,20 @@ class StorageUsageService {
     try {
       derivedNames = listOwnedDerivedFiles(this.userDataPath);
     } catch (_error) { /* counted as nothing */ }
+    const workspaceRoot = this._workspaceRoot();
+    const {
+      workspaceJennyEntries,
+      jennyOtherIncludesImageModelSet,
+    } = includeJennyOther
+      ? await this._workspaceJennyContext(workspaceRoot)
+      : { workspaceJennyEntries: [], jennyOtherIncludesImageModelSet: false };
     return {
       userDataPath: this.userDataPath,
       storageRoot: this.storageRoot,
       runtimePath: this.runtimePath,
-      workspaceRoot: this._workspaceRoot(),
+      workspaceRoot,
+      workspaceJennyEntries,
+      jennyOtherIncludesImageModelSet,
       userDataEntries,
       derivedNames,
     };
@@ -162,7 +234,7 @@ class StorageUsageService {
   }
 
   // request: { categoryIds?: string[] }. Without it every category is measured
-  // and totalBytes is their sum; with it (closed ids, 1..7) only those are, and
+  // and totalBytes is their sum; with it (closed ids, 1..8) only those are, and
   // totalBytes is null. Identical calls in flight share one measurement.
   async getStorageUsage(request) {
     const requested = request && typeof request === 'object' ? request.categoryIds : undefined;
@@ -185,7 +257,7 @@ class StorageUsageService {
   }
 
   async _measureUsage(ids, partialRequest) {
-    const ctx = await this._context();
+    const ctx = await this._context({ includeJennyOther: ids.includes('jenny_other') });
     const categories = [];
     let totalBytes = 0;
     for (const id of ids) {
@@ -205,6 +277,9 @@ class StorageUsageService {
         locationDisplay: available
           ? displayLocation(this._primaryFolder(id, ctx), { platform: this.platform, env: this.env })
           : '',
+        ...(id === 'jenny_other'
+          ? { includesImageModelSet: available && Boolean(ctx.jennyOtherIncludesImageModelSet) }
+          : {}),
       });
     }
     return dataLifecycleResult('ok', { categories, totalBytes: partialRequest ? null : totalBytes });

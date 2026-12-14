@@ -39,7 +39,7 @@
  */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(root, require('../shared/string-utils'), function () { return require('./segmented-control'); });
+    module.exports = factory(root, require('../../shared/string-utils'), function () { return require('./segmented-control'); });
     return;
   }
   root.inventoryHelpOverlay = factory(root, root.stringUtils, function () { return root.inventorySegmentedControl; });

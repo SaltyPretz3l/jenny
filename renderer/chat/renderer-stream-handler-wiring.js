@@ -33,8 +33,7 @@
     recordChatTimelineRolloutSignal,
   }) {
     const turnReducerUtils = resolveDependencyModule('rendererTurnReducer', './renderer-turn-reducer');
-    const turnTreeProjectorUtils = resolveDependencyModule('rendererTurnTreeProjector', './renderer-turn-tree-projector');
-    const turnRowProjectorUtils = resolveDependencyModule('rendererTurnRowProjector', './renderer-turn-row-projector');
+    const turnTreeProjectorUtils = resolveDependencyModule('rendererTurnTreeProjector', '../../shared/renderer-turn-tree-projector');
     const streamRehydrateUtils = resolveDependencyModule('rendererStreamRehydrate', './renderer-stream-rehydrate');
     const createTurnReducerState = turnReducerUtils?.createTurnReducerState
       || function missingCreateTurnReducerState() { return { active_turn_id: '', turns_by_id: Object.create(null), reconciled_rows_by_turn_id: Object.create(null) }; };
@@ -77,12 +76,7 @@
       applyTurnStreamEvent,
       reconcileTurnRows,
       turnTreeProjectorUtils,
-      turnRowProjectorUtils,
       streamRehydrateUtils,
-      isCanonicalRendererProjectionEnabled(sessionId) {
-        return state?.features?.featureFlags?.canonical_renderer_projection === true
-          && isRowModelEnabled(sessionId);
-      },
       isDeterministicRowIdEnabled,
       recordChatTimelineRolloutSignal,
       // Render-path telemetry (Track A): local-only diagnostics for the
@@ -136,6 +130,11 @@
     const imageRenderProgress = createImageRenderProgress({ getChatTimeline: () => chatTimeline });
     // Live test-run progress (row 96): bar, counts, grid and failures under a running test command.
     const toolTestProgress = createToolTestProgress({ getChatTimeline: () => chatTimeline });
+    // 2026-12-14 F3: background test jobs paint the same viewer from the background-jobs bridge push
+    // (the one the session rail and the Background tasks panel read), for the visible chat only.
+    try {
+      toolTestProgress.watchBackgroundJobs?.((globalThis.window || globalThis).jennyShell?.backgroundJobs, isPaneZeroSession);
+    } catch (_error) { /* ephemeral UI only */ }
     const handleToolTestProgress = async (payload) => {
       if (!isPaneZeroSession(payload?.sessionId)) return { buffered: false, terminal: false };
       try { toolTestProgress.apply(payload); } catch (_error) { /* ephemeral UI only */ }

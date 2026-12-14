@@ -28,7 +28,7 @@ test('open from the snapshot: #team rows through the markdown path, one Jenny ro
   assert.equal(m.root.querySelectorAll('.team-day').length, 1, 'one day divider');
   assert.equal(m.q('.chat-timeline, .chat-sprite-layer, [data-live="true"], .reasoning-row-block'), null, 'no row 169 look');
   assert.equal(m.q('[data-project-action="earlier"]').textContent, 'Show earlier messages', 'the snapshot has more: the older page is one click away');
-  assert.equal(m.q('.team-head__sub').textContent, 'jenny-site', 'the project only, no driver words (row 223 C11)');
+  assert.equal(m.q('.team-head__project-link').textContent, 'jenny-site', 'the project only, no driver words (row 223 C11)');
   m.restore();
   await flush();
   assert.deepEqual(m.sent('conversationClose'), [{ team_id: OTHER, session_id: S1 }]);
@@ -210,7 +210,7 @@ test('row 223 C4: no Take over; the running turn\'s prompter and a project admin
     m.frame();
     assert.equal(Boolean(m.q('[data-conv-region="live"] [data-project-action="stop"]')), stop, role + '/' + who);
     assert.equal(m.q('[data-project-action^="takeover"]'), null);
-    assert.doesNotMatch(box(m) + m.q('.team-head__sub').textContent, /driving|Take over/);
+    assert.doesNotMatch(box(m) + m.q('.team-head__project-link').textContent, /driving|Take over/);
     assert.equal(m.q('[data-conv-box="composer"]').hidden, false, 'every writer keeps the box');
     if (stop) {
       m.q('[data-conv-region="live"] [data-project-action="stop"]').click();
@@ -356,7 +356,7 @@ test('caps at the edge and one past: 400 messages, 32 tools, 32 receipts, 16 out
   await flush();
   assert.equal(m.conv.resources().outcomes, 16);
   m.conv.push({ kind: 'viewers', session_id: S1, viewers: Array.from({ length: 33 }, (_v, i) => 'member_v' + i) });
-  assert.equal(m.q('.team-head__sub').textContent, 'jenny-site', 'viewers are not named in the head (row 223 C11)');
+  assert.equal(m.q('.team-head__project-link').textContent, 'jenny-site', 'viewers are not named in the head (row 223 C11)');
   assert.ok(m.conv.resources().answered <= 64);
   m.event('team_conv_typing', { member_id: MAYA, at: 1 });
   assert.equal(m.conv.resources().timer, true, 'the typing line\'s clock');
@@ -485,7 +485,7 @@ test('E68: a shared conversation has a standing line under its message box befor
 });
 
 test('host shapes: { id, label } options answer by the picked option\'s id, repeated labels by place, a blank option is not drawn', async (t) => {
-  const twins = { question_ref: 'q_ref_1', stream_id: 'stream_1', call_id: 'call_q', prompter_member_id: MAYA, questions: [{ id: 'pick', prompt: 'Which?', options: [{ id: 'a', label: 'Same' }, { id: 'b', label: 'Same' }, { id: 'c', label: '  ' }] }] };
+  const twins = { question_ref: 'q_ref_1', stream_id: 'stream_1', call_id: 'call_q', prompter_member_id: MAYA, questions: [{ id: 'pick', prompt: 'Which?', allow_other: false, options: [{ id: 'a', label: 'Same' }, { id: 'b', label: 'Same' }, { id: 'c', label: '  ' }] }] };
   const m = mount(t, { open: { ok: true, snapshot: snapshot({ active_turn: { stream_id: 'stream_1', status: 'running' }, pending_questions: [twins] }) } });
   await flush();
   const wrap = m.q('.team-conv__question');

@@ -163,14 +163,7 @@ def test_an_empty_completion_with_pending_todos_continues_with_tools(caplog) -> 
         and "todo" in str(message.get("content", "")).lower()
     ]
     assert nudges and "Wire the parser into the CLI" in nudges[-1]
-    retries = [
-        record
-        for record in caplog.records
-        if record.__dict__.get("event") == "ai.router.post_tool_recovery_retry"
-    ]
-    assert [record.__dict__["data"]["trigger"] for record in retries] == [
-        "empty_with_pending_todos"
-    ]
+    assert _retry_triggers(caplog) == ["empty_with_pending_todos"]
 
 
 def test_a_second_empty_completion_falls_back_instead_of_retrying_again() -> None:
@@ -197,3 +190,116 @@ def test_an_empty_completion_with_every_todo_done_still_winds_down() -> None:
     assert decision.response_text == "Summary of the work."
     assert decision.completion_source == "model_winddown"
     assert engine.requests[-1]["tools"] == []
+
+
+# -- 2026-12-13: a long turn stalled again 27 productive iterations after its retry --
+
+
+def _todo_call(call_id: str) -> _ToolPlan:
+    return _ToolPlan(
+        result=GenerationResult(
+            content="",
+            finish_reason="tool_calls",
+            tool_calls=(
+                ToolCallRequest(tool_id="todo_write", arguments={"todos": _PENDING}, call_id=call_id),
+            ),
+        )
+    )
+
+
+def _reasoning_only(thinking: str) -> _ToolPlan:
+    return _ToolPlan(
+        result=GenerationResult(content="", finish_reason="reasoning_only", thinking_text=thinking)
+    )
+
+
+def _retry_triggers(caplog) -> list[str]:
+    return [
+        record.__dict__["data"]["trigger"]
+        for record in caplog.records
+        if record.__dict__.get("event") == "ai.router.post_tool_recovery_retry"
+    ]
+
+
+def test_progress_after_a_retry_re_arms_the_continuation(caplog) -> None:
+    caplog.set_level(logging.WARNING, logger="sidecar.ai.routing.tool_loop")
+    engine, decision = _run(
+        _todos(_PENDING),
+        [
+            _empty(),
+            _todo_call("call_progress"),
+            _empty(),
+            _ToolPlan(result=GenerationResult(content="All done now.", finish_reason="stop")),
+        ],
+        max_iterations=8,
+    )
+
+    assert decision.response_text == "All done now."
+    assert _retry_triggers(caplog) == ["empty_with_pending_todos", "empty_with_pending_todos"]
+    assert engine.requests[-1]["tools"], "the second continuation keeps tools"
+
+
+def test_continuations_stop_at_the_per_turn_cap(caplog) -> None:
+    caplog.set_level(logging.WARNING, logger="sidecar.ai.routing.tool_loop")
+    plans: list[_ToolPlan] = []
+    for index in range(4):
+        plans += [_empty(), _todo_call(f"call_progress_{index}")]
+    plans.append(_empty())
+    _engine, decision = _run(_todos(_PENDING), plans, max_iterations=20)
+
+    assert len(_retry_triggers(caplog)) == 3
+    assert decision.response_text.strip()
+    assert decision.completion_source == "deterministic_tool_fallback"
+
+
+def test_a_post_tool_stop_inside_reasoning_winds_down_from_that_reasoning() -> None:
+    engine, decision = _run(
+        _todos(_PENDING),
+        [
+            _empty(),
+            _reasoning_only("Next I should write the client crate's main.rs."),
+            _ToolPlan(result=GenerationResult(content="Here is where I got to.", finish_reason="stop")),
+        ],
+    )
+
+    assert decision.response_text == "Here is where I got to."
+    assert decision.completion_source == "model_winddown"
+    wind_down = engine.requests[-1]
+    assert wind_down["tools"] == []
+    assert any(
+        "client crate's main.rs" in str(message.get("content", ""))
+        for message in wind_down["messages"]
+    ), "the wind-down carries the reasoning it stopped in"
+
+
+def test_an_empty_reasoning_wind_down_still_lists_the_tool_work() -> None:
+    _engine, decision = _run(
+        _todos(_PENDING),
+        [_empty(), _reasoning_only("Next I should write the client crate."), _empty()],
+    )
+
+    assert decision.completion_source == "deterministic_tool_fallback"
+    assert "todo_write" in decision.response_text
+    assert "still reasoning" not in decision.response_text
+
+
+def test_an_unparsed_tool_call_inside_reasoning_is_not_wound_down_from_reasoning() -> None:
+    engine, decision = _run(
+        _todos(_PENDING),
+        [
+            _empty(),
+            _ToolPlan(
+                result=GenerationResult(
+                    content="",
+                    finish_reason="stop",
+                    thinking_text="I will call write_file next.",
+                    inband_tool_call_parse_failed=True,
+                )
+            ),
+        ],
+    )
+
+    # The unparsed-call path owns this shape; no tools-stripped reasoning wind-down runs.
+    assert engine.call_count == 3
+    assert all(request["tools"] for request in engine.requests)
+    assert decision.completion_source != "model_winddown"

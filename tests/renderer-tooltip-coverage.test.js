@@ -186,6 +186,7 @@ function collectCurrentFindings(repoRoot) {
   for (const filePath of listRendererJavaScriptFiles(path.join(repoRoot, 'renderer'))) {
     const relpath = path.relative(repoRoot, filePath).split(path.sep).join('/');
     if (relpath === 'renderer/inventory/tooltip.js') continue;
+    // source-text: markup built by renderer modules is only visible in their source; scripts/checks/check_icon_button_labels.py (empty allowlist) covers icon-only buttons but not labelled buttons with visible text or role=button, which this ledger still gates.
     const source = fs.readFileSync(filePath, 'utf8');
     sourceFindings.push(...scanRendererSource(source, relpath));
   }

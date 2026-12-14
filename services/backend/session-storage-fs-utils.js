@@ -2,6 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { syncDirectoryAsync, syncFileAsync } = require('./file-json-store');
+const { writeAtomicAsync } = require('../shared/durable-fs');
 
 // Session ids are produced by createSessionId() (sess_<ts>_<hex>) and never
 // contain path separators. File ids are still encoded defensively for import
@@ -21,21 +22,10 @@ async function readJsonFileAsync(filePath) {
 }
 
 async function writeJsonAtomicAsync(filePath, value) {
-  await fs.promises.mkdir(path.dirname(filePath), { recursive: true });
-  const tempPath = `${filePath}.${Date.now()}.${crypto.randomBytes(6).toString('hex')}.tmp`;
-  try {
-    await fs.promises.writeFile(tempPath, JSON.stringify(value, null, 2), 'utf8');
-    await syncFileAsync(tempPath);
-    await fs.promises.rename(tempPath, filePath);
-    await syncDirectoryAsync(path.dirname(filePath));
-  } catch (error) {
-    try {
-      await fs.promises.unlink(tempPath);
-    } catch (_cleanupError) {
-      void _cleanupError;
-    }
-    throw error;
-  }
+  await writeAtomicAsync(filePath, JSON.stringify(value, null, 2), {
+    syncFile: syncFileAsync,
+    syncDir: syncDirectoryAsync,
+  });
 }
 
 function yieldToEventLoop() {

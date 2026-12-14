@@ -23,6 +23,8 @@ const DEFAULT_BUCKET = 'host';
 
 const MAX_FRAME_BYTES = 512 * 1024;
 const MAX_CLIENT_BYTES = 1024 * 1024;
+const DEFAULT_FAIR_HISTORY_MAX_BYTES = 16 * 1024 * 1024;
+const DEFAULT_FAIR_HISTORY_SHARE = 64;
 // Hard maximum for `maxClients`. Single-owner hosts keep the default of 32; a team host passes 64.
 const MAX_STREAM_CLIENTS = 64;
 // An audience is a team's members; a team holds at most eight, so 64 is a generous ceiling.
@@ -95,6 +97,151 @@ function audienceBytes(audience) {
   return bytes;
 }
 
+function formatSseFrame(bootEpoch, type, payload, cursor) {
+  const body = JSON.stringify({ ...payload, api_version: 1, boot_epoch: bootEpoch, cursor, event_type: type });
+  const frame = `id: ${bootEpoch}:${cursor}\nevent: jenny\ndata: ${body}\n\n`;
+  if (Buffer.byteLength(frame) <= MAX_FRAME_BYTES) return frame;
+  const fallback = JSON.stringify({ reason: 'event_size_limit', api_version: 1, boot_epoch: bootEpoch, cursor, event_type: 'resync_required' });
+  return `id: ${bootEpoch}:${cursor}\nevent: jenny\ndata: ${fallback}\n\n`;
+}
+
+// Writes one frame respecting MAX_CLIENT_BYTES backpressure; returns false on gone or backed-up response.
+function writeStreamFrame(response, frame, maxClientBytes = MAX_CLIENT_BYTES) {
+  if (!response || response.destroyed || response.writableEnded) return false;
+  if (response.writableLength + Buffer.byteLength(frame) > maxClientBytes) return false;
+  response.write(frame);
+  return true;
+}
+
+/**
+ * Per-bucket fair-eviction replay history shared with Desktop Remote Control.
+ * Buckets over `bucketShare` evict their own oldest entries first without moving
+ * `floor` (except the unscoped `unscopedKey` bucket), so one busy chat never
+ * forces quieter chats to resync.
+ */
+function createFairReplayHistory({
+  now = Date.now,
+  maxAgeMs = 120_000,
+  bucketBytes = 2 * 1024 * 1024,
+  maxEvents = MAX_LANE_EVENTS,
+  maxBytes = DEFAULT_FAIR_HISTORY_MAX_BYTES,
+  bucketShare = DEFAULT_FAIR_HISTORY_SHARE,
+  unscopedKey = '',
+} = {}) {
+  let order = [];
+  let head = 0;
+  let dead = 0;
+  let count = 0;
+  let bytes = 0;
+  let floor = 0;
+  const buckets = new Map();
+  const rich = new Set();
+  const sizeOf = (bucket) => bucket.items.length - bucket.head;
+
+  function oldestLive() {
+    while (head < order.length && order[head].removed) { head += 1; dead -= 1; }
+    if (head >= 1024 && head * 2 >= order.length) { order = order.slice(head); head = 0; }
+    return head < order.length ? order[head] : null;
+  }
+
+  function compact() {
+    if (dead < 1024 || dead * 2 < order.length - head) return;
+    order = order.slice(head).filter((entry) => !entry.removed);
+    head = 0;
+    dead = 0;
+  }
+
+  function release(entry) {
+    entry.removed = true;
+    count -= 1;
+    bytes -= entry.bytes;
+    dead += 1;
+  }
+
+  function dropOldest(bucket, movesFloor) {
+    const entry = bucket.items[bucket.head];
+    bucket.items[bucket.head] = undefined;
+    bucket.head += 1;
+    bucket.bytes -= entry.bytes;
+    release(entry);
+    if (movesFloor && entry.cursor > floor) floor = entry.cursor;
+    if (sizeOf(bucket) === 0) {
+      buckets.delete(bucket.key);
+      rich.delete(bucket.key);
+    } else {
+      if (bucket.head >= 64 && bucket.head * 2 >= bucket.items.length) {
+        bucket.items = bucket.items.slice(bucket.head);
+        bucket.head = 0;
+      }
+      if (sizeOf(bucket) <= bucketShare) rich.delete(bucket.key);
+    }
+  }
+
+  function expire() {
+    const cutoff = now() - maxAgeMs;
+    for (let oldest = oldestLive(); oldest && oldest.at <= cutoff; oldest = oldestLive()) {
+      dropOldest(buckets.get(oldest.key), true);
+    }
+    compact();
+  }
+
+  function push(entry) {
+    let bucket = buckets.get(entry.key);
+    if (!bucket) {
+      bucket = { key: entry.key, items: [], head: 0, bytes: 0 };
+      buckets.set(entry.key, bucket);
+    }
+    order.push(entry);
+    bucket.items.push(entry);
+    bucket.bytes += entry.bytes;
+    count += 1;
+    bytes += entry.bytes;
+    if (sizeOf(bucket) > bucketShare) rich.add(entry.key);
+    expire();
+    while (buckets.get(entry.key) === bucket && bucket.bytes > bucketBytes) {
+      dropOldest(bucket, bucket.key === unscopedKey);
+    }
+    while (count > maxEvents || bytes > maxBytes) {
+      let victim = null;
+      for (const key of rich) {
+        const candidate = buckets.get(key);
+        if (!victim || candidate.items[candidate.head].cursor < victim.items[victim.head].cursor) victim = candidate;
+      }
+      if (victim) dropOldest(victim, victim.key === unscopedKey);
+      else dropOldest(buckets.get(oldestLive().key), true);
+    }
+    compact();
+  }
+
+  function purge(key) {
+    const bucket = buckets.get(key);
+    if (!bucket) return;
+    for (let index = bucket.head; index < bucket.items.length; index += 1) release(bucket.items[index]);
+    buckets.delete(key);
+    rich.delete(key);
+    compact();
+  }
+
+  function* after(cursor) {
+    for (let index = head; index < order.length; index += 1) {
+      const entry = order[index];
+      if (!entry.removed && entry.cursor > cursor) yield entry;
+    }
+  }
+
+  function clear() {
+    order = [];
+    head = 0;
+    dead = 0;
+    count = 0;
+    bytes = 0;
+    buckets.clear();
+    rich.clear();
+  }
+
+  return { push, purge, expire, after, clear, floor: () => floor };
+}
+
 // Bounded, disposable transport replay. This never writes conversation files.
 class EventStream {
   constructor({ bootEpoch, now = Date.now, maxBytes = 16 * 1024 * 1024,
@@ -132,8 +279,7 @@ class EventStream {
   get bytes() { return this.durable.bytes + this.tail.bytes; }
 
   _frame(type, payload, cursor = this.cursor) {
-    const body = JSON.stringify({ ...payload, api_version: 1, boot_epoch: this.bootEpoch, cursor, event_type: type });
-    return `id: ${this.bootEpoch}:${cursor}\nevent: jenny\ndata: ${body}\n\n`;
+    return formatSseFrame(this.bootEpoch, type, payload, cursor);
   }
 
   // `grown`: the bucket a durable publish just added to, the only one that can be over its byte bound (every
@@ -170,9 +316,9 @@ class EventStream {
 
   _send(client, frame) {
     try {
-      if (!client.authorized() || client.response.destroyed || client.response.writableEnded) throw new Error('client_unavailable');
-      if (client.response.writableLength + Buffer.byteLength(frame) > MAX_CLIENT_BYTES) throw new Error('slow_client');
-      client.response.write(frame);
+      if (!client.authorized() || !writeStreamFrame(client.response, frame, MAX_CLIENT_BYTES)) {
+        throw new Error('client_unavailable');
+      }
       return true;
     } catch (_error) {
       this.clients.delete(client);
@@ -188,10 +334,7 @@ class EventStream {
     const { audience, bucket, ephemeral } = readPublishOptions(options);
     if (this.cursor >= Number.MAX_SAFE_INTEGER) { this.dispose(); return; }
     const cursor = ++this.cursor;
-    let frame = this._frame(eventType, payload, cursor);
-    if (Buffer.byteLength(frame) > MAX_FRAME_BYTES) {
-      frame = this._frame('resync_required', { reason: 'event_size_limit' }, cursor);
-    }
+    const frame = this._frame(eventType, payload, cursor);
     const stream = bucket || (typeof payload.stream_id === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(payload.stream_id)
       ? payload.stream_id : DEFAULT_BUCKET);
     // An oversized event's resync frame keeps the event's audience.
@@ -262,4 +405,13 @@ class EventStream {
   }
 }
 
-module.exports = { DEFAULT_BUCKET, EventStream, MAX_STREAM_CLIENTS };
+module.exports = {
+  DEFAULT_BUCKET,
+  EventStream,
+  MAX_CLIENT_BYTES,
+  MAX_FRAME_BYTES,
+  MAX_STREAM_CLIENTS,
+  createFairReplayHistory,
+  formatSseFrame,
+  writeStreamFrame,
+};

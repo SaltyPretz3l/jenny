@@ -11,7 +11,10 @@ const vm = require('node:vm');
 const { JSDOM } = require('jsdom');
 
 const { createApp } = require('../../renderer/remote/app');
-const { PREF_OPEN_ON, PREF_LAST_STOP } = require('../../renderer/remote/remote-state');
+const {
+  PREF_OPEN_ON, PREF_LAST_STOP, PREF_THEME, PREF_TEXT_SIZE,
+} = require('../../renderer/remote/remote-state');
+const { ICON_NAMES } = require('../../renderer/remote/remote-icons');
 
 const API = '/api/remote/v1';
 const REMOTE_DIR = path.resolve(__dirname, '../../renderer/remote');
@@ -92,7 +95,7 @@ async function withGuardedGlobals(run) {
   }
 }
 
-test('across a scripted session the page writes only the two preference keys and never touches other stores', async () => {
+test('across a scripted session the page writes only the four preference keys and never touches other stores', async () => {
   await withGuardedGlobals(async () => {
     const w = scriptedWorld();
     await w.app.start();
@@ -103,6 +106,8 @@ test('across a scripted session the page writes only the two preference keys and
     assert.ok(w.doc.querySelector('.rp-tabs'), 'paired');
     w.doc.querySelector('.rp-tabs [data-stop="settings"]').click();
     await settle();
+    w.doc.querySelector('[data-theme-choice="light"]').click();
+    w.doc.querySelector('[data-size-choice="large"]').click();
     w.doc.querySelector('.rp-tabs [data-stop="chats"]').click();
     await settle();
     w.doc.querySelector('[data-item-key] .rp-row').click();
@@ -111,7 +116,8 @@ test('across a scripted session the page writes only the two preference keys and
     await settle();
     assert.ok(w.sent.includes('approval.resolve'));
     assert.ok(w.writes.length > 0);
-    for (const key of w.writes) assert.ok([PREF_OPEN_ON, PREF_LAST_STOP].includes(key), key);
+    const allowed = [PREF_OPEN_ON, PREF_LAST_STOP, PREF_THEME, PREF_TEXT_SIZE];
+    for (const key of w.writes) assert.ok(allowed.includes(key), key);
     assert.deepEqual(w.historyCalls, [], 'nothing from a chat reaches the address bar');
   });
 });
@@ -129,8 +135,14 @@ test('hostile titles, commands, file names and diff lines are text, never markup
   assert.ok(w.doc.querySelector('.rp-code'), 'the approval screen is open with its diff');
   w.doc.querySelector('[data-action="deny-guided"]').click();
   w.doc.querySelector('.rp-tabs [data-stop="settings"]')?.click();
-  for (const selector of ['img', '[onerror]', 'script', 'svg', 'iframe']) {
+  for (const selector of ['img', '[onerror]', 'script', 'svg:not([data-rp-icon])', 'iframe']) {
     assert.equal(w.doc.querySelectorAll(selector).length, 0, selector);
+  }
+  for (const svg of w.doc.querySelectorAll('svg[data-rp-icon]')) {
+    const name = svg.getAttribute('data-rp-icon');
+    assert.ok(ICON_NAMES.includes(name), `static icon ${name}`);
+    assert.equal(svg.querySelectorAll('script, foreignObject, image').length, 0);
+    assert.equal(svg.textContent.includes(HOSTILE), false);
   }
   for (const node of w.doc.querySelectorAll('*')) {
     for (const attribute of node.attributes) assert.ok(!/^on/i.test(attribute.name), `${node.tagName} ${attribute.name}`);

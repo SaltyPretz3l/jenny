@@ -12,7 +12,7 @@
   'use strict';
 
   const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
-    || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+    || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
   const MAX_PHONES = 5;
   // The renderer cannot require services/: these two repeat services/shell-config-remote-control.js (MIN_PORT, MAX_PORT) and

@@ -5,7 +5,7 @@ const test = require('node:test');
 const { getSessionMessages } = require('../services/backend/backend-sessions');
 const { CanonicalTurnEventCollector } = require('../services/backend/canonical-turn-event-collector');
 const { buildCanonicalTurnEvent } = require('../services/backend/canonical-turn-event');
-const { projectTurnTree } = require('../renderer/chat/renderer-turn-tree-projector');
+const { projectTurnTree } = require('../shared/renderer-turn-tree-projector');
 const { redactTranscriptPaths } = require('../services/backend/transcript-export-redaction');
 
 function fixture(traceId = 'stream_physical') {

@@ -193,8 +193,10 @@ test('index.html: the group, its two mounts and the script order', () => {
   assert.deepEqual([...group.querySelectorAll('[data-setting-mount]')].map((node) => node.dataset.settingMount), ['performanceShowCounterToggle', 'performanceGpuWarningsToggle']);
   const scripts = [...doc.querySelectorAll('script[src]')].map((node) => node.getAttribute('src'));
   const at = (name) => scripts.indexOf(name);
-  assert.ok(at('renderer/shell/renderer-performance-settings.js') > at('renderer/shell/renderer-settings-field-binding.js'));
-  assert.ok(at('renderer/shell/renderer-performance-settings.js') < at('renderer/shell/renderer-settings-event-utils.js'));
+  const manifest = require('../renderer/shell/renderer-settings-script-manifest');
+  const manifestPaths = manifest.map(([scriptPath]) => scriptPath);
+  assert.ok(at('renderer/shell/renderer-settings-field-binding.js') >= 0);
+  assert.ok(manifestPaths.includes('renderer/shell/renderer-performance-settings.js'), 'deferred into the Settings page script manifest');
   assert.ok(at('renderer/chat/renderer-session-rail-performance.js') > at('renderer/chat/renderer-session-rail-render.js'));
   assert.ok(at('renderer/chat/renderer-session-rail-performance.js') < at('renderer/chat/renderer-session-rail.js'));
   assert.ok(at('renderer/shell/renderer-health-pill-gpu.js') < at('renderer/shell/renderer-health-pill-utils.js'));

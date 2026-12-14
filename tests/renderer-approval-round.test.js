@@ -8,7 +8,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { JSDOM } = require('jsdom');
 
-const { escapeHtml } = require('../renderer/shared/string-utils');
+const { escapeHtml } = require('../shared/string-utils');
 const { renderApprovalBlock, resolveApprovalCardState } = require('../renderer/chat/renderer-approval-block');
 const { createApprovalCardBindings } = require('../renderer/chat/renderer-chat-approval-card-bindings');
 const { createSessionLifecycleController } = require('../renderer/shell/renderer-session-lifecycle-utils');

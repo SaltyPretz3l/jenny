@@ -431,3 +431,33 @@ test('a needs_repair row whose file goes missing stays listed with its key and d
   assert.equal(host.secureStore.values.has(deviceKeyName(me.teamId)), false);
   assert.deepEqual((await service.handle('status')).teams, []);
 });
+
+test('S4: stale legacy team-deleted.json does not block start and is unlinked on removeTeam', async (t) => {
+  const { host, me, file } = await savedTeam(t);
+  const legacyMark = path.join(path.dirname(file), 'team-deleted.json');
+  fs.writeFileSync(legacyMark, JSON.stringify({ schema_version: 1, by: 'Olive', at: 1 }));
+  const service = host.createService();
+  await service.startExisting();
+  await host.waitForState(me.teamId, 'online');
+  assert.deepEqual(await service.handle('removeTeam', { team_id: me.teamId }), { ok: true });
+  assert.equal(fs.existsSync(legacyMark), false);
+  assert.equal(fs.existsSync(path.dirname(file)), false);
+});
+
+test('S4: removeClientFile never traverses a planted symlink or junction to unlink team-deleted.json', (t) => {
+  const { removeClientFile } = require('../services/team/client-file');
+  const root = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'jenny-team-link-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const userData = path.join(root, 'profile');
+  const outside = path.join(root, 'outside');
+  fs.mkdirSync(path.join(userData, 'team'), { recursive: true });
+  fs.mkdirSync(outside, { recursive: true });
+  const sentinel = path.join(outside, 'team-deleted.json');
+  fs.writeFileSync(sentinel, '{"keep":true}', 'utf8');
+  const teamId = `team_${'a'.repeat(32)}`;
+  const linkDir = path.join(userData, 'team', teamId);
+  fs.symlinkSync(outside, linkDir, process.platform === 'win32' ? 'junction' : 'dir');
+  removeClientFile(userData, teamId);
+  assert.equal(fs.existsSync(sentinel), true, 'external team-deleted.json must survive link removal');
+  assert.equal(fs.existsSync(linkDir), false, 'planted link itself is removed');
+});

@@ -51,13 +51,11 @@ function emptyDocument(revision = 0) {
 /**
  * User-folder registry of "knowledge roots" persisted to
  * `<userData>/knowledge.json` and published into the managed-sidecar config
- * channel (paths, not secrets). Inert unless the `knowledge_layer` feature
- * flag is enabled AND the user has registered at least one folder.
+ * channel (paths, not secrets). Inert until the user registers at least one folder.
  */
 class KnowledgeService extends EventEmitter {
   constructor({
     userDataPath,
-    featureFlagProvider = () => ({}),
     maxRoots = DEFAULT_MAX_ROOTS,
     maxFileBytes = DEFAULT_MAX_FILE_BYTES,
     logger = null,
@@ -75,7 +73,6 @@ class KnowledgeService extends EventEmitter {
     }
     this.userDataPath = String(userDataPath);
     this.knowledgePath = path.join(this.userDataPath, KNOWLEDGE_FILENAME);
-    this.featureFlagProvider = typeof featureFlagProvider === 'function' ? featureFlagProvider : () => ({});
     this.maxRoots = Math.min(
       DEFAULT_MAX_ROOTS,
       Math.max(1, Math.trunc(Number(maxRoots) || DEFAULT_MAX_ROOTS))
@@ -106,16 +103,6 @@ class KnowledgeService extends EventEmitter {
     } catch (_error) {
       // Diagnostics cannot alter registry behavior.
     }
-  }
-
-  _isFeatureEnabled() {
-    let flags;
-    try {
-      flags = this.featureFlagProvider() || {};
-    } catch (_error) {
-      return false;
-    }
-    return flags.knowledge_layer === true;
   }
 
   _setReadOnly(reason, event, details = {}) {
@@ -364,7 +351,6 @@ class KnowledgeService extends EventEmitter {
   }
 
   addFolder({ path: inputPath, label, projectId, expectedRevision } = {}) {
-    if (!this._isFeatureEnabled()) return { ok: false, reason: 'feature_disabled' };
     const scope = this._resolveProjectId(projectId);
     if (!scope.ok) return scope;
     const document = this._ensureDocument();
@@ -401,7 +387,6 @@ class KnowledgeService extends EventEmitter {
   }
 
   removeFolder({ id, projectId, expectedRevision } = {}) {
-    if (!this._isFeatureEnabled()) return { ok: false, reason: 'feature_disabled' };
     const scope = this._resolveProjectId(projectId);
     if (!scope.ok) return scope;
     const targetId = normalizeString(id);
@@ -501,17 +486,16 @@ class KnowledgeService extends EventEmitter {
   }
 
   getStateSnapshot({ projectId } = {}) {
-    const enabled = this._isFeatureEnabled();
     const scope = this._resolveProjectId(projectId);
-    if (!enabled || !scope.ok) {
+    if (!scope.ok) {
       return {
         schemaVersion: KNOWLEDGE_SCHEMA_VERSION,
         revision: 0,
         roots: [],
-        enabled,
-        projectId: scope.ok ? scope.projectId : '',
+        enabled: true,
+        projectId: '',
         readOnly: false,
-        reason: scope.ok ? null : scope.reason,
+        reason: scope.reason,
       };
     }
     const document = this._ensureDocument();
@@ -533,19 +517,15 @@ class KnowledgeService extends EventEmitter {
   // Every registered root path across all projects, for the semantic catalog
   // (row 41), which indexes in the background independent of the active chat.
   getAllRootPaths() {
-    if (!this._isFeatureEnabled()) return [];
     const document = this._ensureDocument();
     if (this._readOnlyReason) return [];
     return [...new Set(document.roots.map((root) => root.path))];
   }
 
-  // Contribution merged into the managed-sidecar config payload. Enabled only
-  // when the flag is on AND the user opted in by registering a folder. Roots
-  // are absolute realpaths (paths, not secrets — CONFIG channel, not safeStorage).
+  // Contribution merged into the managed-sidecar config payload. Enabled once
+  // the user opts in by registering a folder. Roots are absolute realpaths
+  // (paths, not secrets — CONFIG channel, not safeStorage).
   getSidecarConfig({ projectId } = {}) {
-    if (!this._isFeatureEnabled()) {
-      return { tools_knowledge_enabled: false, knowledge_roots: [] };
-    }
     const scope = this._resolveProjectId(projectId);
     if (!scope.ok) return { tools_knowledge_enabled: false, knowledge_roots: [] };
     const document = this._ensureDocument();

@@ -6,6 +6,7 @@ const path = require('path');
 const { AttachmentAssetStore } = require('../attachment-asset-store');
 const { DATA_ERROR_CODES } = require('../backend/error-codes');
 const { ElectronSessionStore } = require('../backend/electron-session-store');
+const { buildDefaultArchiveRoot } = require('../data-lifecycle/archive-service');
 const { DataLifecycleService, REMOVAL_CHOICES } = require('../data-lifecycle/data-lifecycle-service');
 const { createOfflineRuntimeArchivePort } = require('../data-lifecycle/runtime-coordination-archive');
 const {
@@ -15,7 +16,8 @@ const {
 } = require('../data-lifecycle/data-lifecycle-result');
 const { UNINSTALL_CHANNELS, UNINSTALL_EXIT_CODES } = require('../data-lifecycle/uninstall-contract');
 const { ShellConfigService } = require('../shell-config-service');
-const { resolveUiLanguage, t } = require('../i18n-main');
+const { resolveUiLanguage } = require('../i18n-main');
+const { createArchiveDestinationGate } = require('./archive-destination-gate');
 const { createRemovalPreparation, normalizeArchiveOptions } = require('./data-lifecycle-ipc-registration');
 const { createTrustedSenderAuthorizer } = require('./ipc-sender-authorization');
 const { getStorageRoot } = require('./storage-roots');
@@ -61,6 +63,8 @@ function createUninstallAssistantWindow({
   rootDir,
   parent = 'app',
   log = () => {},
+  getDefaultArchiveRoot = () => '',
+  now = Date.now,
 } = {}) {
   let authorizedRemovalMode = '';
   let committed = false;
@@ -80,6 +84,11 @@ function createUninstallAssistantWindow({
       sandbox: true,
     },
   });
+  // JB-006: this window is the only sender, so one picked archive folder slot.
+  const archiveGate = createArchiveDestinationGate({
+    dialogImpl: dialog, getWindow: () => window, getDefaultRoot: getDefaultArchiveRoot, now, log,
+  });
+  const ARCHIVE_SLOT = 'uninstall-assistant';
   const authorize = createTrustedSenderAuthorizer({
     getMainWindow: () => window,
     expectedDocumentPath: UNINSTALL_DOCUMENT_PATH,
@@ -105,23 +114,19 @@ function createUninstallAssistantWindow({
     });
   };
   handle(UNINSTALL_CHANNELS.getOverview, () => service.getOverview());
-  handle(UNINSTALL_CHANNELS.chooseArchiveDestination, async () => {
-    const result = await dialog.showOpenDialog(window, {
-      title: t('main.dialog.dataLifecycle.chooseArchiveFolder', 'Choose Jenny archive folder'),
-      properties: ['openDirectory', 'createDirectory'],
-    });
-    return result.canceled || !result.filePaths?.[0]
-      ? dataLifecycleResult('canceled', { destinationRoot: '' })
-      : dataLifecycleResult('selected', { destinationRoot: result.filePaths[0] });
-  });
-  handle(UNINSTALL_CHANNELS.createArchive, (payload) => {
+  handle(UNINSTALL_CHANNELS.chooseArchiveDestination, () => archiveGate.chooseDestination(ARCHIVE_SLOT));
+  handle(UNINSTALL_CHANNELS.createArchive, async (payload) => {
     const options = normalizeArchiveOptions(payload);
-    return options ? service.createArchive(options) : dataLifecycleFailure({ code: DATA_ERROR_CODES.INVALID_REQUEST, reason: 'invalid_request' });
+    if (!options) return dataLifecycleFailure({ code: DATA_ERROR_CODES.INVALID_REQUEST, reason: 'invalid_request' });
+    return (await archiveGate.admit(ARCHIVE_SLOT, options)) || service.createArchive(options);
   });
   handle(UNINSTALL_CHANNELS.previewWorkspaceArchive, () => service.previewWorkspaceArchive());
   handle(UNINSTALL_CHANNELS.prepareRemoval, async (payload) => {
     const options = normalizeRemovalOptions(payload);
     if (!options) return dataLifecycleFailure({ code: DATA_ERROR_CODES.INVALID_REQUEST, reason: 'invalid_request' });
+    // The archive step of "archive and remove" writes the same archive: the same gate.
+    const refusal = options.archive ? await archiveGate.admit(ARCHIVE_SLOT, options.archive) : null;
+    if (refusal) return refusal;
     const result = await service.prepareRemoval(options);
     if (result.ok && result.status === 'cleanup_authorized') {
       committed = true;
@@ -185,10 +190,11 @@ async function runStandaloneUninstallAssistant({ app, BrowserWindow, ipcMain, di
   const userDataPath = app.getPath('userData');
   const storageRoot = getStorageRoot(app);
   const runtimePath = path.join(os.homedir(), '.companion');
+  const documentsPath = app.getPath('documents');
   const sessionStore = new ElectronSessionStore(path.join(userDataPath, 'sessions.json'));
   const service = new DataLifecycleService({
     userDataPath,
-    documentsPath: app.getPath('documents'),
+    documentsPath,
     runtimePath,
     storageRoot,
     appVersion: app.getVersion(),
@@ -207,6 +213,7 @@ async function runStandaloneUninstallAssistant({ app, BrowserWindow, ipcMain, di
   });
   return createUninstallAssistantWindow({
     app, BrowserWindow, ipcMain, dialog, service, rootDir, parent: 'installer',
+    getDefaultArchiveRoot: () => buildDefaultArchiveRoot(documentsPath, process.env, userDataPath),
   });
 }
 

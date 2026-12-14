@@ -9,7 +9,7 @@ import pytest
 from scripts.observe import prefix_reuse_report as report
 from sidecar.ai.context import prefix_stability as ps
 from sidecar.ai.routing import generation_diagnostics as gd
-from sidecar.runtime.diagnostics import StructuredLogFormatter
+from sidecar.runtime.diagnostics_handlers import StructuredLogFormatter
 from sidecar.runtime.turn_diagnostics import TurnDiagnosticsStore
 
 _START = datetime(2026, 9, 29, 12, tzinfo=UTC)

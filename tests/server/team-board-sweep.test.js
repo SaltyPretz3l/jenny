@@ -191,3 +191,33 @@ test('the host sweeps pictures every hour and stops with the host (P5)', async (
   for (const stop of undo) stop();
   assert.deepEqual(cleared, [1, 2]);
 });
+
+test('startSweeps unrefs its timer, isolates a throwing or failing sweep and honours injected timers and immediate:false', async (t) => {
+  const made = [];
+  const timers = { setInterval: (fn, ms) => { const handle = { fn, ms, unrefs: 0, unref() { handle.unrefs += 1; return handle; } };
+    made.push(handle); return handle; } };
+  const ran = [];
+  const warned = [];
+  const timer = startSweeps({ intervalMs: 7, timers, immediate: false,
+    warn: (event) => { warned.push(event); throw new Error('a failing log'); },
+    tasks: [['sync.throw', () => { throw new Error('sync'); }], ['async.reject', async () => { throw new Error('async'); }],
+      ['still.runs', () => { ran.push('ran'); }]] });
+  assert.equal(timer, made[0]);
+  assert.deepEqual([made.length, timer.ms, timer.unrefs, ran, warned], [1, 7, 1, [], []], 'nothing runs before the first tick');
+  timer.fn();
+  await new Promise((resolve) => { setImmediate(resolve); });
+  assert.deepEqual(ran, ['ran'], 'one sweep throwing never stops the others');
+  assert.deepEqual(warned.sort(), ['async.reject', 'sync.throw']);
+  timer.fn();
+  assert.equal(ran.length, 2, 'a sweep that failed is started again on the next tick');
+  const hang = [];
+  const again = startSweeps({ intervalMs: 7, timers, immediate: false, warn: () => {},
+    tasks: [['hangs', () => { hang.push(1); return new Promise(() => {}); }]] });
+  again.fn();
+  again.fn();
+  assert.equal(hang.length, 1, 'a sweep still running is not started again');
+  const global = startSweeps({ intervalMs: 60_000, tasks: [['x', () => {}]], warn: () => {} });
+  t.after(() => clearInterval(global));
+  assert.equal(typeof global.hasRef, 'function');
+  assert.equal(global.hasRef(), false, 'the default timer is unref-ed');
+});

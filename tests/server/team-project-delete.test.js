@@ -13,6 +13,7 @@ const test = require('node:test');
 const { createProjectDeleter } = require('../../server/team/team-project-delete');
 const { TeamChatStore } = require('../../services/host/team-chat-store');
 const { createTeamProjectFixture } = require('./helpers/team-project-fixture');
+require('./helpers/no-disk-flush').stubForFile();
 
 const projectEntries = (h, id) => h.store.audit.read({ limit: 100 }).entries.filter((entry) => entry.project_id === id);
 
@@ -176,10 +177,7 @@ test('3-3 limit: a project admin who is not the owner deletes a project conversa
   const id = await h.sharedProject();
   const sessionId = (await h.ok(h.send('carl', 'sessions.create', { title: 'Mine', project_id: id }))).session.session_id;
   const carl = h.attach('carl');
-  const lease = await h.ok(h.send('alice', 'control.acquire', {}, { session_id: sessionId }));
-  const snapshot = h.core.router.snapshot(sessionId);
-  const deleted = await h.ok(h.send('alice', 'sessions.delete', {}, { session_id: sessionId,
-    control_generation: lease.lease.generation, expected_revision: snapshot.session.revision }));
+  const deleted = await h.ok(h.send('alice', 'sessions.delete', {}, { session_id: sessionId }));
   assert.equal(deleted.deleted, true);
   assert.equal(carl.frames.some((frame) => frame.includes(sessionId) && frame.includes('"deleted"')), true);
 });
@@ -193,9 +191,7 @@ test('a conversation moved to another project is announced to the old project\'s
   h.state.app.assignSessionProject = ({ session_id: id, project_id: projectId }) => ({ ok: true,
     session: h.backend.sessionStore.updateSession(id, { project_id: projectId }) });
   const carl = h.attach('carl');
-  const lease = await h.ok(h.send('alice', 'control.acquire', {}, { session_id: sessionId }));
-  const moved = await h.send('alice', 'projects.assignSession', { project_id: to }, { session_id: sessionId,
-    control_generation: lease.lease.generation, expected_revision: h.core.router.snapshot(sessionId).session.revision });
+  const moved = await h.send('alice', 'projects.assignSession', { project_id: to }, { session_id: sessionId });
   assert.equal(moved.ok, true, JSON.stringify(moved));
   assert.equal(carl.frames.some((frame) => frame.includes(sessionId) && frame.includes('project_assigned')), true,
     'Carl is in the old project only and still hears that it left');

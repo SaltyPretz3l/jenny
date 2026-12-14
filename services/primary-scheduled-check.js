@@ -369,7 +369,7 @@ function wirePrimaryScheduledChecks(backendService, { log = () => {}, getReminde
       kind, reminder_id: String(reminder.id || ''), label: String(reminder.label || ''), reason,
     }),
     checkModel,
-    floorEnabled: () => flags().scheduled_check_model_floor !== false,
+    floorEnabled: () => true,
     log,
     ...(typeof getReminder === 'function' ? { getReminder } : {}),
     ...(typeof notify === 'function' ? { notify } : {}),

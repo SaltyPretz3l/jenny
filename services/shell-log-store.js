@@ -1,4 +1,4 @@
-const { LOG_RETENTION } = require('../renderer/shared/log-contract-utils');
+const { LOG_RETENTION } = require('../shared/log-contract-utils');
 
 function cloneLogDetails(details) {
   if (!details || typeof details !== 'object') {

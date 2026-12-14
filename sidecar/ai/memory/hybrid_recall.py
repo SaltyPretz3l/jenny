@@ -8,9 +8,9 @@ first and is the answer whenever the vector leg cannot finish in time:
 1. with at least ``MIN_REMAINING_SECONDS`` before the caller's deadline, the
    query is embedded (``query_template``) on a helper thread that is abandoned
    at ``min(remaining - EMBED_RESERVE_SECONDS, MAX_QUERY_EMBED_SECONDS)``;
-2. cosine (float32) over the newest stored vectors of in-scope, active,
-   non-recap rows whose fingerprint still matches, capped by
-   ``store_vectors.vector_scan_rows``; hits under ``COSINE_FLOOR`` abstain;
+2. cosine (float32, the matrix cached until the store's next write) over the newest stored
+   vectors of in-scope, active, non-recap rows whose fingerprint still matches, capped
+   by ``store_vectors.vector_scan_rows``; hits under ``COSINE_FLOOR`` abstain;
 3. reciprocal-rank fusion (k = 60) of the lexical order and the top
    ``VECTOR_TOP_K`` vector hits; ties go to the lexical rank, then recency.
 
@@ -21,16 +21,21 @@ Logs carry error types only, never memory or query text.
 from __future__ import annotations
 
 import logging
-import math
 import threading
-from array import array
 from collections.abc import Callable, Sequence
 from typing import Any
 
 from sidecar.ai.memory.store_shared import ApprovedMemory
 from sidecar.ai.memory.store_vectors import StoredVector
-from sidecar.ai.memory.vector_index import load_numpy
-from sidecar.ai.semantic.vectors import render_template, unpack_vector, validate_vector
+from sidecar.ai.semantic import vectors as semantic_vectors
+from sidecar.ai.semantic.vectors import (
+    VECTOR_MATRIX_CACHE,
+    VectorMatrix,
+    pack_matrix,
+    render_template,
+    score_cosine_batch,
+    validate_vector,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -40,8 +45,6 @@ MAX_QUERY_EMBED_SECONDS = 0.12
 COSINE_FLOOR = 0.35
 VECTOR_TOP_K = 20
 RRF_K = 60
-# The numpy-less scoring loop checks the deadline this often (rows).
-PYTHON_SCORE_CHUNK = 256
 # Query embeds abandoned at their deadline keep running; at most this many at once.
 MAX_INFLIGHT_QUERY_EMBEDS = 2
 _INFLIGHT = threading.BoundedSemaphore(MAX_INFLIGHT_QUERY_EMBEDS)
@@ -97,7 +100,7 @@ def embed_query(provider: Any, text: str, *, timeout_seconds: float) -> list[flo
 
 def cosine_hits(
     query: Sequence[float],
-    rows: Sequence[StoredVector],
+    rows: Sequence[StoredVector] | VectorMatrix,
     *,
     floor: float = COSINE_FLOOR,
     top_k: int = VECTOR_TOP_K,
@@ -105,40 +108,33 @@ def cosine_hits(
 ) -> list[int]:
     """Memory ids of the best rows at or above *floor*, best first (ties: newest id).
 
-    The pure-Python path (no numpy) checks *expired* every
-    ``PYTHON_SCORE_CHUNK`` rows and gives up with no hits once it is true.
+    Without numpy, *expired* is checked first and every 256 rows; once true, no hits.
     """
 
-    packed = array("f", query)
-    query_norm = math.sqrt(sum(value * value for value in packed))
-    if not rows or query_norm == 0.0:
+    python_path = semantic_vectors.load_numpy() is None
+    if python_path and isinstance(rows, Sequence) and rows and expired():
         return []
-    usable = [row for row in rows if row.norm > 0.0 and len(row.blob) == 4 * len(packed)]
-    numpy = load_numpy()
-    if numpy is not None and usable:
-        # float32 keeps the score well inside the deadline; the ranking only
-        # compares scores against a 0.35 floor and each other.
-        matrix = numpy.frombuffer(b"".join(row.blob for row in usable), dtype=numpy.float32)
-        matrix = matrix.reshape(len(usable), len(packed))
-        norms = numpy.asarray([row.norm for row in usable], dtype=numpy.float32)
-        scores = (matrix @ numpy.frombuffer(packed.tobytes(), dtype=numpy.float32)) / (
-            norms * numpy.float32(query_norm)
-        )
-        scored = list(zip(scores.tolist(), (row.memory_id for row in usable), strict=True))
-    else:
-        scored = []
-        for index, row in enumerate(usable):
-            if index % PYTHON_SCORE_CHUNK == 0 and expired():
-                return []
-            stored = unpack_vector(row.blob)
-            if stored is None:
-                continue
-            dot = math.fsum(a * b for a, b in zip(packed, stored, strict=True))
-            scored.append((dot / (row.norm * query_norm), row.memory_id))
-    hits = [(score, memory_id) for score, memory_id in scored
-            if math.isfinite(score) and score >= floor]
+    scored, expired_early = score_cosine_batch(query, rows, expired=expired)
+    if expired_early:
+        return []
+    hits = [(score, memory_id) for score, memory_id in scored if score >= floor]
     hits.sort(key=lambda item: (-item[0], -item[1]))
     return [memory_id for _score, memory_id in hits[:top_k]]
+
+
+def vector_candidates(store: Any, scope: dict[str, Any]) -> Sequence[StoredVector] | VectorMatrix:
+    """``store.vector_candidates(**scope)``, cached as a matrix (revision read first) while on."""
+
+    identity = getattr(store, "vector_cache_identity", None)
+    if not VECTOR_MATRIX_CACHE.active or not callable(identity):
+        return store.vector_candidates(**scope)
+    token, *revision = identity()
+    key = (token, scope["model_key"], scope["dim"], tuple(scope.values())[2:], tuple(revision))
+    matrix = VECTOR_MATRIX_CACHE.get(key)
+    if matrix is None:
+        matrix = pack_matrix(store.vector_candidates(**scope), scope["dim"])
+        VECTOR_MATRIX_CACHE.put(key, matrix)
+    return matrix
 
 
 def fuse_rankings(
@@ -190,10 +186,10 @@ def hybrid_recall(  # noqa: PLR0913 - the recall scope plus the shared deadline.
         )
         if vector is None or clock() >= deadline:
             return lexical
-        rows = store.vector_candidates(
-            model_key=str(embedder.model_key), dim=len(vector), project_id=project_id,
-            include_general=include_general, scope_session_id=scope_session_id,
-        )
+        rows = vector_candidates(store, {
+            "model_key": str(embedder.model_key), "dim": len(vector), "project_id": project_id,
+            "include_general": include_general, "scope_session_id": scope_session_id,
+        })
         if clock() >= deadline:
             return lexical
         hit_ids = cosine_hits(vector, rows, expired=lambda: clock() >= deadline)

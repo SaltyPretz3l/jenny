@@ -7,7 +7,7 @@ const { JSDOM } = require('jsdom');
 const model = require('../renderer/features/renderer-change-pictures-model');
 const actionButton = require('../renderer/inventory/action-button');
 const compareSlider = require('../renderer/inventory/compare-slider');
-const { escapeHtml } = require('../renderer/shared/string-utils');
+const { escapeHtml } = require('../shared/string-utils');
 const { createChangePictures } = require('../renderer/features/renderer-change-pictures');
 
 const flush = async () => {

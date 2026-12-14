@@ -530,3 +530,31 @@ test("onAdmission observes this send's own admission receipt exactly once and ne
   ack.resolve(receipt(submitted)); await sending;
   h.controller.dispose();
 });
+
+test('row 143 S3: a new-session send carries a queued video to session creation beside image and audio', async t => {
+  const drafts = [];
+  const h = createControllerHarness([], { durableRuntime: true, shell: { sessions: { create: async (args) => { drafts.push(args.draftImageAttachments); return { data: { id: 'canonical_session', title: 'New' } }; } },
+    sessionRuntime: { submit: async payload => receipt(payload) } } }); t.after(h.restore);
+  h.state.currentSessionId = '';
+  h.state.attachments.queued = [{ id: 'v1', kind: 'video', displayName: 'clip.mp4', assetPath: 'C:/media/still0.jpg' }];
+  await h.controller.startPromptSend('look at this'); await tick();
+  assert.deepEqual(drafts[0].map(entry => entry.kind), ['video']);
+  h.controller.dispose();
+});
+
+test('row 143 S4 F10: a new-session draft carries image, audio and video in order and leaves a text file out', async t => {
+  const drafts = [];
+  const h = createControllerHarness([], { durableRuntime: true, shell: { sessions: { create: async (args) => { drafts.push(args.draftImageAttachments); return { data: { id: 'canonical_session', title: 'New' } }; } },
+    sessionRuntime: { submit: async payload => receipt(payload) } } }); t.after(h.restore);
+  h.state.currentSessionId = '';
+  h.state.attachments.queued = [
+    { id: 'a1', kind: 'audio', displayName: 'voice-note.m4a', assetPath: 'C:/media/clip.wav', durationMs: 42000 },
+    { id: 't1', kind: 'text', displayName: 'notes.md', content: 'hello' },
+    { id: 'i1', kind: 'image', displayName: 'chart.png', assetPath: 'C:/media/chart.png' },
+    { id: 'v1', kind: 'video', displayName: 'clip.mp4', assetPath: 'C:/media/clip_s01.jpg', stillCount: 8 },
+  ];
+  await h.controller.startPromptSend('what is in these?'); await tick();
+  assert.deepEqual(drafts[0].map(entry => entry.id), ['a1', 'i1', 'v1']);
+  assert.equal(drafts[0][0].durationMs, 42000, 'the clip keeps its length for the sent tile');
+  h.controller.dispose();
+});

@@ -2,15 +2,8 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const fs = require('node:fs');
 const path = require('node:path');
-const { loadRendererApp, waitForUi } = require('./helpers/renderer-shell-harness');
+const { loadRendererTestApp, waitForUi } = require('./helpers/renderer-shell-harness');
 
-async function loadRendererTestApp(t, options) {
-  const app = await loadRendererApp(options);
-  t.after(async () => {
-    await app.dispose();
-  });
-  return app;
-}
 
 function dispatchWheel(window, target, options = {}) {
   const event = new window.WheelEvent('wheel', {

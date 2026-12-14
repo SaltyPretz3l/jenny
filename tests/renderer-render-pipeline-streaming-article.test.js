@@ -105,3 +105,76 @@ test('the live-article rewrite charges the patch block that sent it there', () =
   assert.equal(patcher.patchStreamingArticle({ ...ctx, rewriteReason: 'signature_mismatch' }, streaming), true);
   assert.deepEqual(morphs, ['article_rewrite:signature_mismatch']);
 });
+
+// Row 239 F1: a live article that hosts the turn's row list. The build fills the
+// row segments (as buildTurnRowListMarkup does), so the rewrite can leave the
+// rows unparsed: only the shell around the list is parsed, by the morph.
+function createRowListPatcher({ rows = ['r1', 'r2', 'r3'], stub = false, outcomes = [] } = {}) {
+  const rowMarkup = (id) => `<div class="chat-row" data-row-id="${id}">${id}</div>`;
+  const dom = new JSDOM(`<!doctype html><div id="timeline"><article class="chat-entry" data-message-id="m1"><div data-turn-row-list="true">${rowMarkup('r1')}</div></article></div>`);
+  const document = dom.window.document;
+  const chatTimeline = document.getElementById('timeline');
+  const parses = [];
+  const innerHtml = Object.getOwnPropertyDescriptor(dom.window.Element.prototype, 'innerHTML');
+  Object.defineProperty(dom.window.Element.prototype, 'innerHTML', {
+    configurable: true,
+    get() { return innerHtml.get.call(this); },
+    set(value) {
+      if (this.localName === 'template') parses.push(String(value));
+      innerHtml.set.call(this, value);
+    },
+  });
+  const patcher = createStreamingArticlePatcher({
+    chatTimeline,
+    uiRuntime: {},
+    streamClientMetrics: { noteRowListMorph() {} },
+    getPaneSessionId: () => 's1',
+    noteStreamRender() {},
+    resolveVisibleTurnArticleTarget: () => chatTimeline.querySelector('[data-message-id="m1"]'),
+    resolveTurnArticleMessageId: (id) => id,
+    buildMessageArticleMarkup(message, _messages, _latest, _reply, _reason, _regen, _context, options) {
+      if (stub) {
+        return `<article class="chat-entry" data-message-id="${message.id}"><div class="chat-body">stub</div></article>`;
+      }
+      rows.forEach((id) => options.rowListSegmentSink.push({ kind: 'row', id, markup: rowMarkup(id) }));
+      return `<article class="chat-entry" data-message-id="${message.id}"><div data-turn-row-list="true">${rows.map(rowMarkup).join('')}</div></article>`;
+    },
+    buildMessageInnerMarkup: () => ({ innerHtml: '', pending: false, status: 'streaming', finalizedAt: '' }),
+    buildMessageArticleInnerHtml: (_message, html) => html,
+    replayStreamRevealHandoff() {},
+    stampStreamingArticleMarkerNode() {},
+    runPostTimelineRenderEffects() {},
+  });
+  const messages = [{ id: 'm0', role: 'user' }, { id: 'm1', role: 'assistant', status: 'streaming' }];
+  const ctx = {
+    messages,
+    latestAssistantMessageId: 'm1',
+    latestReplyAssistantMessageId: 'm1',
+    followUpDisabledReason: '',
+    latestRegenerateRequest: null,
+    projectionContext: { messageById: new Map(messages.map((message) => [message.id, message])) },
+    noteStructuralRewrite() {},
+    recordStreamingArticleRebuild(record) { outcomes.push(record.outcome); },
+  };
+  return { patcher, ctx, chatTimeline, streaming: messages[1], parses };
+}
+
+test('a row-list rewrite never parses the rows: only the shell around the list', () => {
+  const outcomes = [];
+  const { patcher, ctx, chatTimeline, streaming, parses } = createRowListPatcher({ outcomes });
+  assert.equal(patcher.patchStreamingArticle(ctx, streaming), true);
+  const ids = [...chatTimeline.querySelectorAll('[data-turn-row-list] > [data-row-id]')].map((row) => row.getAttribute('data-row-id'));
+  assert.deepEqual(ids, ['r1', 'r2', 'r3'], 'the new rows are in the live article');
+  assert.deepEqual(outcomes, ['morph_applied']);
+  assert.ok(parses.length > 0, 'the shell is still parsed');
+  assert.equal(parses.some((markup) => markup.includes('data-row-id="r1"') && markup.includes('data-row-id="r3"')), false,
+    'no parse carries the whole row list');
+});
+
+test('a rewrite that would collapse the hosted row list is still refused (HB-006)', () => {
+  const outcomes = [];
+  const { patcher, ctx, chatTimeline, streaming } = createRowListPatcher({ stub: true, outcomes });
+  assert.equal(patcher.patchStreamingArticle(ctx, streaming), false);
+  assert.deepEqual(outcomes, ['refused_row_list_collapse']);
+  assert.equal(chatTimeline.querySelectorAll('[data-row-id]').length, 1, 'the hosted rows are untouched');
+});

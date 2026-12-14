@@ -6,8 +6,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { JSDOM } = require('jsdom');
 
-const profilesSource = fs.readFileSync(path.join(__dirname, '..', 'reasoning-effort-profiles.js'), 'utf8');
-const controlsSource = fs.readFileSync(path.join(__dirname, '..', 'reasoning-effort-controls.js'), 'utf8');
+const profilesSource = fs.readFileSync(path.join(__dirname, '..', 'shared/reasoning-effort-profiles.js'), 'utf8');
+const controlsSource = fs.readFileSync(path.join(__dirname, '..', 'renderer/chat/reasoning-effort-controls.js'), 'utf8');
 
 function createDocument() {
   return new JSDOM(`<!doctype html><html><body>
@@ -508,6 +508,53 @@ test('a preferred model missing from the options does not borrow the backend mod
 
   const effort = window.document.getElementById('composerEffortSelect');
   assert.equal(effort.dataset.reasoningSupported, 'false');
+  window.reasoningEffortControls.dispose();
+  dom.window.close();
+});
+
+test('pre-load catalog arrival clears latched aria-disabled on effort select and repaints an open picker', async () => {
+  const dom = createDocument();
+  const { window } = dom;
+  let repaints = 0;
+  window.rendererComposerModelPicker = { instance: { renderIfOpen: () => { repaints += 1; } } };
+  window.jennyShell = { models: { list: async () => ({ available: false, data: [] }) } };
+  const model = window.document.getElementById('composerModelSelect');
+  const effort = window.document.getElementById('composerEffortSelect');
+  model.append(new window.Option('Use default', ''));
+  model.value = '';
+  model.dataset.backendModel = 'qwen4-35b-a3b-ud-q4_k_xl';
+  model.dataset.backendEngineType = 'openai-compatible';
+  // Simulate chrome locking the unsupported effort carrier before catalog arrives.
+  effort.setAttribute('aria-disabled', 'true');
+  effort.classList.add('composer-control-inert');
+
+  window.eval(profilesSource);
+  window.eval(controlsSource);
+  window.document.dispatchEvent(new window.Event('DOMContentLoaded'));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.equal(effort.getAttribute('aria-disabled'), 'true');
+
+  window.reasoningEffortControls.applyModelCatalog({
+    available: true,
+    data: [{
+      id: 'Qwen4-35B-A3B-UD-Q4_K_XL',
+      engine_type: 'openai-compatible',
+      capabilities: {
+        thinking: true,
+        reasoning_effort: true,
+        reasoning_efforts: ['none', 'low', 'high', 'xhigh'],
+        default_reasoning_effort: 'default',
+      },
+    }],
+  });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+
+  assert.equal(effort.dataset.reasoningSupported, 'true');
+  assert.equal(effort.disabled, false);
+  assert.equal(effort.getAttribute('aria-disabled'), null);
+  assert.equal(effort.classList.contains('composer-control-inert'), false);
+  assert.deepEqual([...effort.options].map((option) => option.value), ['default', 'none', 'low', 'high', 'xhigh']);
+  assert.ok(repaints > 0);
   window.reasoningEffortControls.dispose();
   dom.window.close();
 });

@@ -8,13 +8,24 @@
 
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('../shared/async-fence'));
+    module.exports = factory(
+      require('../shared/async-fence'),
+      require('./renderer-dashboard-manager-state'),
+      require('./renderer-dashboard-manager-chat'),
+      require('./renderer-dashboard-manager-layout'),
+      require('./renderer-dashboard-manager-widgets')
+    );
     return;
   }
-  root.rendererDashboardUtils = factory(root.rendererAsyncFence);
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (asyncFence) {
-  const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
-  const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils) || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+  root.rendererDashboardUtils = factory(
+    root.rendererAsyncFence,
+    root.rendererDashboardManagerState,
+    root.rendererDashboardManagerChat,
+    root.rendererDashboardManagerLayout,
+    root.rendererDashboardManagerWidgets
+  );
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (asyncFence, stateUtils, chatUtils, layoutUtils, widgetsUtils) {
+  const { asObject } = stateUtils;
   const windowRef = typeof globalThis !== 'undefined' ? globalThis : {};
   const registryModuleFallback = typeof windowRef.rendererDashboardRegistry !== 'undefined'
     ? windowRef.rendererDashboardRegistry
@@ -25,20 +36,6 @@
 
   function noop() {}
 
-  function asObject(value) {
-    return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
-  }
-
-  function reminderFieldsMatch(expected, echoed) {
-    return asObject(echoed)
-      && String(echoed.id || '') === String(expected?.id || '')
-      && String(echoed.label || '') === String(expected?.label || '')
-      && String(echoed.prompt || '') === String(expected?.prompt || '')
-      && (echoed.enabled !== false) === (expected?.enabled !== false)
-      && String(echoed.createdAt || '') === String(expected?.createdAt || '');
-  }
-
-  // What the body-level pinned-note overlay shows (id, title, text per pin, in pin order).
   function pinnedNotesKey(scratchpad) {
     const pins = Array.isArray(scratchpad?.pins) ? scratchpad.pins : [];
     if (pins.length === 0) return '';
@@ -49,20 +46,18 @@
     }));
   }
 
+  // The same without the text: the pin set and each pin's title, in pin order. An autosave echo of a
+  // pinned note moves only the text, which the overlay can repaint by itself.
+  function pinnedNotesStructureKey(scratchpad) {
+    const pins = Array.isArray(scratchpad?.pins) ? scratchpad.pins : [];
+    if (pins.length === 0) return '';
+    const notes = Array.isArray(scratchpad.notes) ? scratchpad.notes : [];
+    return JSON.stringify(pins.map((id) => [id, String(notes.find((entry) => entry?.id === id)?.title || '')]));
+  }
+
   // The home config minus the scratchpad: tells a pad-only echo from one that moved another section.
   function homeConfigWithoutScratchpadKey(homeConfig) {
     return JSON.stringify({ ...(asObject(homeConfig) || {}), scratchpad: null });
-  }
-
-  function uniqueReminderIndex(reminders) {
-    if (!Array.isArray(reminders)) return null;
-    const byId = new Map();
-    for (const reminder of reminders) {
-      const id = String(reminder?.id || '');
-      if (!id || byId.has(id)) return null;
-      byId.set(id, reminder);
-    }
-    return byId;
   }
 
   function createDashboardManager(deps) {
@@ -130,6 +125,22 @@
     const daybookModule = deps.modules?.dashboardDaybook || windowRef.rendererDashboardDaybook || null;
     const pageMenuModule = deps.modules?.dashboardPageMenu || windowRef.rendererDashboardPageMenu || null;
 
+    // The state appliers, the chat hand-offs and the layout controls (row 236 W2.3). Built before the
+    // controllers below, whose callbacks reach them.
+    const {
+      applySchedulerPayload, applyCalendarPayload, applyCalendarChange, applyHomeConfigPayload, applyProactivePayload,
+      seedDashboardState,
+    } = stateUtils.createStateAppliers(state);
+    const { sendScratchpadToChat, startAskFromPill } = chatUtils.createChatHandoff({
+      state, documentRef, windowRef, handleCreateSession, appendClientLog, setActiveView, renderAll,
+    });
+    const {
+      isEditMode, buildEditToolbar, renderHiddenStrip, handleFocusHotkey, handleStripClick, handleGridClick,
+    } = layoutUtils.createLayoutControls({
+      state, registry, actionButton, documentRef, shell, homeDashboardGrid, homeDashboardRail,
+      appendClientLog, paint, repaintIfHomeActive, applyHomeConfigPayload, isHomeActive,
+    });
+
     // The hero's page-level controls (focus mode / edit layout) live in one
     // popover menu beside the ask pill; the items reuse the strip delegation's
     // datasets, so this controller owns presentation only.
@@ -139,50 +150,6 @@
       inventory: deps.inventory,
       actionButton: actionButton || undefined,
     }) || null;
-
-    // Enter on the pill: bare New chat (reuses an untouched empty chat), then
-    // prefill and press the composer's own send; the composer owns model,
-    // effort and tools. send:false only prefills. The daybook's latch spans
-    // the promise, so a second Enter cannot open a second chat.
-    function startAskFromPill(text, options = {}) {
-      const body = String(text || '');
-      if (!body.trim() || typeof handleCreateSession !== 'function') {
-        return sendScratchpadToChat(body, { allowEmpty: true });
-      }
-      return openChatAndSend(body, options);
-    }
-
-    async function openChatAndSend(body, options) {
-      let sessionId;
-      try {
-        sessionId = String(await handleCreateSession() || '').trim();
-      } catch (error) {
-        appendClientLog('WARN', 'home.ask_open_chat_failed', { message: String(error?.message || error || '') });
-        return false;
-      }
-      // Write only into the chat this ask opened; otherwise the question
-      // stays in the pill rather than landing in another chat's composer.
-      if (!sessionId || String(state.currentSessionId || '').trim() !== sessionId) {
-        appendClientLog('WARN', 'home.ask_chat_not_opened', {
-          reason: sessionId ? 'session_changed' : 'missing_session_id',
-        });
-        return false;
-      }
-      if (!sendScratchpadToChat(body)) {
-        return false;
-      }
-      if (options.send === false) return true;
-      // The prefilled composer's own send control (same pane as the text).
-      const trigger = documentRef?.getElementById?.('chatInput')
-        ?.closest?.('.composer')?.querySelector?.('[data-chat-node="sendButton"]') || null;
-      if (!trigger || trigger.disabled === true) {
-        // The text is already safe in the composer; the user presses send.
-        appendClientLog('WARN', 'home.ask_send_unavailable', {});
-        return true;
-      }
-      trigger.click();
-      return true;
-    }
 
     // Owns the rail width, the scratchpad-height grip, and the hero ask pill's
     // keys. Callbacks below are hoisted declarations, live before any pointer
@@ -228,262 +195,21 @@
     state.awayDigestReader = awayDigestReader;
     if (awayDigestReader?.subscribe) unsubscribes.push(awayDigestReader.subscribe(scheduleAwayDigestRepaint));
 
-    // Reminder deletion for the Daybook agenda's Done affordance.
-    const reminderActions = {
-      remove: async (reminderId) => {
-        const removedId = String(reminderId || '');
-        const survivingReminders = (Array.isArray(state.proactive?.reminders) ? state.proactive.reminders : [])
-          .filter((entry) => String(entry?.id || '') && String(entry.id) !== removedId);
-        const payload = await shell?.proactive?.deleteReminder?.(reminderId);
-        const reminders = asObject(payload)?.proactive?.reminders;
-        const echoedById = uniqueReminderIndex(reminders);
-        if (
-          !echoedById
-          || echoedById.size !== survivingReminders.length
-          || echoedById.has(removedId)
-          || survivingReminders.some((entry) => (
-            !reminderFieldsMatch(entry, echoedById.get(String(entry.id)))
-          ))
-        ) {
-          throw new Error('Reminder deletion was not acknowledged.');
-        }
-        applyProactivePayload(payload);
-        try {
-          await refreshCompanionPayload();
-        } catch (error) {
-          appendClientLog('WARN', 'home.companion_refresh_failed', { message: String(error?.message || error || '') });
-        }
-        repaintIfHomeActive();
-        return payload;
-      },
-    };
-
-    if (registry) {
-      const defaultWidgets = [
-        (() => {
-          if (!scratchpadModule?.createScratchpadWidget || !scratchpadActionsModule?.createScratchpadActions) {
-            return null;
-          }
-          scratchpadActions = scratchpadActionsModule.createScratchpadActions({
-            shell,
-            appendClientLog,
-            // Lets a save rewrite the whole notes object off live app state.
-            getScratchpad: () => state.homeConfig?.scratchpad,
-            getHomeConfig: () => state.homeConfig,
-            // Repaint on the echo so structural changes (add / delete / rename /
-            // switch) reflect; the widget's render-key skip keeps an autosave
-            // echo from clobbering an in-focus textarea or rebuilding the strip.
-            onHomeConfig: (payload) => {
-              // A changed pinned overlay (pin set, or a pinned note's title/text) also
-              // drives a full renderAll: the body-level sticky-note overlay sits outside
-              // the dashboard repaint scope. Autosaves of unpinned notes pay nothing.
-              const prevPinned = pinnedNotesKey(state.homeConfig?.scratchpad);
-              const prevOthers = homeConfigWithoutScratchpadKey(state.homeConfig);
-              applyHomeConfigPayload(payload);
-              if (homeConfigWithoutScratchpadKey(state.homeConfig) === prevOthers) {
-                repaintScratchpadIfHomeActive();
-              } else {
-                repaintIfHomeActive();
-              }
-              if (pinnedNotesKey(state.homeConfig?.scratchpad) !== prevPinned) {
-                renderAll();
-              }
-            },
-            applyCompanionPayload: (payload) => {
-              applyCompanionPayload(payload);
-              repaintIfHomeActive();
-            },
-            onCalendarSnapshot: (snapshot) => {
-              applyCalendarPayload(snapshot);
-              repaintIfHomeActive();
-            },
-            sendToChat: (text) => sendScratchpadToChat(text),
-            setTimeoutImpl,
-            clearTimeoutImpl,
-          });
-          const padWidget = scratchpadModule.createScratchpadWidget({
-            actions: scratchpadActions,
-            nowProvider: deps.nowProvider,
-          });
-          scratchpadWidget = padWidget;
-          // Daybook: the pad IS the rail. Set here, not in the widget module,
-          // so the layout decision stays with the layout owner.
-          padWidget.slot = 'rail';
-          return padWidget;
-        })(),
-        // Full-width work surfaces close the grid: calendar, then open loops.
-        // applyCalendarPayload/repaintIfHomeActive are hoisted declarations,
-        // live by the time the widget's callbacks fire.
-        calendarModule?.createCalendarWidget?.({
-          shell,
-          appendClientLog,
-          reminderActions, // the Daybook agenda's reminder Done affordance
-          onSnapshot: (payload) => {
-            if (applyCalendarChange(payload)) repaintIfHomeActive();
-          },
-          // Without this the local homeConfig slice (feeds + view mode) lags a
-          // refresh after the widget writes config, so a just-saved view toggle
-          // or feed would render stale until the next prime.
-          onHomeConfig: (payload) => {
-            applyHomeConfigPayload(payload);
-            repaintIfHomeActive();
-          },
-          onAiPayload: applyHomeAiPayload, // undo returns fresh journal + reminders
-        }),
-        // Finished background work sits under the week, before open loops.
-        (awayDigestWidget = awayDigestReader && awayDigestModule?.createAwayDigestWidget?.({
-          reader: awayDigestReader, actionButton,
-          tooltip: windowRef.inventory?.tooltip || null, documentRef, setTimeoutImpl, clearTimeoutImpl,
-          callbacks: { appendClientLog, showComposerActionError: null,
-            // Same route as continue-session: activate, then leave Home for the chat.
-            openSession: async (sessionId) => { clearPendingOrigin(); await activateWorkspaceSession?.(sessionId); setActiveView('chat'); renderAll(); } },
-        }) || null),
-        // Row 98 Usage section (home_usage_stats kill switch, default on): after the digest, before open loops.
-        (usageStatsWidget = usageStatsModule?.createUsageStatsWidget?.({
-          shell, documentRef, appendClientLog,
-          onHomeConfig: (config) => { applyHomeConfigPayload(config); repaintIfHomeActive(); },
-        }) || null),
-        loopsModule?.createOpenLoopsWidget?.(),
-      ].filter(Boolean);
-      for (const widget of defaultWidgets) {
-        registry.register(widget);
-      }
-    }
-
-    // Placeholder slices so the first paint has shapes to read. The homeConfig
-    // seed is deliberately NOT a complete config (no pins/showContextualTips):
-    // isCompleteHomeConfig is how the pad writers and Settings tell it from the
-    // user's real config, so they load first instead of writing over it.
-    function seedDashboardState() {
-      if (!asObject(state.scheduler)) {
-        state.scheduler = { upcoming: [], running: [], generatedAt: '', relevant: false, lifecycle: null };
-      }
-      if (!asObject(state.homeConfig)) {
-        state.homeConfig = {
-          links: [],
-          widgets: { order: [], hidden: [] },
-          scratchpad: {
-            notes: [{ id: 'note-1', title: jt('dashboard.scratchpad.actions.noteOne', 'Note 1'), text: '', updatedAt: '', appendLog: false }],
-            activeNoteId: 'note-1',
-            settings: { rows: 6, font: 'prose', captureMode: 'append', markdown: false, globalCapture: true },
-          },
-          calendar: { feeds: [], viewMode: 'agenda' },
-          layout: { railWidth: 360 },
-          focusMode: false,
-        };
-      }
-      if (!asObject(state.proactive)) {
-        state.proactive = { reminders: [], workspaceRoot: '', workspaceRootStatus: { state: 'missing', message: '' } };
-      }
-      state.homeJournal = asObject(state.homeJournal) || { entries: [] };
-      if (!asObject(state.calendar)) {
-        state.calendar = {
-          generatedAt: '',
-          windowStart: '',
-          windowEnd: '',
-          categories: [],
-          instances: [],
-          events: [],
-          feeds: [],
-        };
-      }
-    }
+    const widgetParts = widgetsUtils.createDefaultWidgets({
+      state, shell, documentRef, windowRef, registry, actionButton, appendClientLog, setTimeoutImpl, clearTimeoutImpl,
+      nowProvider: deps.nowProvider, clearPendingOrigin, activateWorkspaceSession, setActiveView, renderAll,
+      scratchpadModule, scratchpadActionsModule, calendarModule, awayDigestModule, usageStatsModule, loopsModule, awayDigestReader,
+      applyHomeConfigPayload, applyCompanionPayload, applyCalendarPayload, applyCalendarChange, applyProactivePayload,
+      applyHomeAiPayload, refreshCompanionPayload, repaintIfHomeActive, repaintScratchpadIfHomeActive, requestPinnedNotesRepaint,
+      sendScratchpadToChat, pinnedNotesKey, pinnedNotesStructureKey, homeConfigWithoutScratchpadKey,
+    });
+    const { reminderActions } = widgetParts;
+    scratchpadActions = widgetParts.scratchpadActions;
+    scratchpadWidget = widgetParts.scratchpadWidget;
+    awayDigestWidget = widgetParts.awayDigestWidget;
+    usageStatsWidget = widgetParts.usageStatsWidget;
 
     seedDashboardState();
-
-    function applySchedulerPayload(payload) {
-      const source = asObject(payload);
-      if (!source) {
-        return state.scheduler;
-      }
-      state.scheduler = {
-        upcoming: Array.isArray(source.upcoming) ? source.upcoming : [],
-        running: Array.isArray(source.running) ? source.running : [],
-        generatedAt: String(source.generatedAt || ''),
-        relevant: source.relevant === true,
-        lifecycle: asObject(source.lifecycle),
-      };
-      return state.scheduler;
-    }
-
-    function applyCalendarPayload(payload) {
-      const source = asObject(payload);
-      if (!source) {
-        return state.calendar;
-      }
-      state.calendar = {
-        generatedAt: String(source.generatedAt || ''),
-        windowStart: String(source.windowStart || ''),
-        windowEnd: String(source.windowEnd || ''),
-        categories: Array.isArray(source.categories) ? source.categories : [],
-        instances: Array.isArray(source.instances) ? source.instances : [],
-        events: Array.isArray(source.events) ? source.events : [],
-        feeds: Array.isArray(source.feeds) ? source.feeds : [],
-      };
-      return state.calendar;
-    }
-
-    // A mutation reaches Home twice with the same content: the service's
-    // 'changed' push and the widget's invoke reply (only generatedAt differs).
-    // Applies either way; reports whether the content moved, so the second
-    // arrival skips a full repaint.
-    let calendarContentKey = '';
-    function applyCalendarChange(payload) {
-      applyCalendarPayload(payload);
-      const key = JSON.stringify({ ...state.calendar, generatedAt: '' });
-      if (key === calendarContentKey) return false;
-      calendarContentKey = key;
-      return true;
-    }
-
-    function applyHomeConfigPayload(payload) {
-      const source = asObject(payload);
-      const scratchpad = asObject(source?.scratchpad);
-      if (
-        !source
-        || !Array.isArray(source.links)
-        || !asObject(source.widgets)
-        || !scratchpad
-        || !Array.isArray(scratchpad.notes)
-        || typeof scratchpad.activeNoteId !== 'string'
-        || !asObject(scratchpad.settings)
-        || !Array.isArray(scratchpad.pins)
-        || !asObject(source.calendar)
-        || typeof source.focusMode !== 'boolean'
-        || typeof source.showContextualTips !== 'boolean'
-      ) {
-        return state.homeConfig;
-      }
-      state.homeConfig = {
-        links: source.links,
-        widgets: source.widgets,
-        // Daybook rail width. Passed through (not part of the required shape
-        // above) so an older service payload cannot reject the whole config —
-        // the daybook controller re-clamps an absent/garbage value to 360.
-        layout: asObject(source.layout) || { railWidth: 360 },
-        scratchpad,
-        calendar: source.calendar,
-        focusMode: source.focusMode,
-        showContextualTips: source.showContextualTips,
-        // Usage widget range (row 98); absent on a payload from an older service.
-        ...(asObject(source.usageStats) ? { usageStats: source.usageStats } : {}),
-      };
-      return state.homeConfig;
-    }
-
-    function applyProactivePayload(payload) {
-      const source = asObject(payload);
-      const proactive = asObject(source?.proactive);
-      if (!source || !proactive || !Array.isArray(proactive.reminders)) {
-        return state.proactive;
-      }
-      state.proactive = {
-        reminders: proactive.reminders.map((entry) => ({ ...entry })),
-        workspaceRoot: String(source.toolsWorkspaceRoot || ''),
-        workspaceRootStatus: asObject(source.workspaceRootStatus) || { state: 'missing', message: '' },
-      };
-      return state.proactive;
-    }
 
     async function refreshCompanionPayload() {
       const payload = await shell?.companion?.getState?.();
@@ -501,78 +227,6 @@
 
     function isHomeActive() {
       return state.ui?.activeView === 'home';
-    }
-
-    function isEditMode() {
-      return state.ui?.dashboardEditMode === true;
-    }
-
-    function buildEditToolbar(widget) {
-      if (typeof actionButton !== 'function') {
-        return '';
-      }
-      const name = widget.title || widget.id;
-      return ''
-        + actionButton({
-          plain: true, className: 'dashboard-card__edit-btn', label: '↑',
-          ariaLabel: jt('dashboard.widgets.layout.moveEarlier', 'Move {name} earlier', { name }),
-          title: jt('dashboard.widgets.layout.moveEarlier', 'Move {name} earlier', { name }),
-          dataset: { 'widget-edit': 'up', 'widget-id': widget.id },
-        })
-        + actionButton({
-          plain: true, className: 'dashboard-card__edit-btn', label: '↓',
-          ariaLabel: jt('dashboard.widgets.layout.moveLater', 'Move {name} later', { name }),
-          title: jt('dashboard.widgets.layout.moveLater', 'Move {name} later', { name }),
-          dataset: { 'widget-edit': 'down', 'widget-id': widget.id },
-        })
-        + actionButton({
-          plain: true, className: 'dashboard-card__edit-btn', label: jt('common.hide', 'Hide'),
-          ariaLabel: jt('dashboard.widgets.layout.hideWidget', 'Hide {name}', { name }),
-          title: jt('dashboard.widgets.layout.hideWidget', 'Hide {name}', { name }),
-          dataset: { 'widget-edit': 'hide', 'widget-id': widget.id },
-        });
-    }
-
-    // In edit mode, hidden-but-registered widgets get a restore strip in a
-    // sibling element below the grid (the registry's orphan sweep owns the
-    // grid's children, so the strip cannot live inside it).
-    function renderHiddenStrip() {
-      if (!homeDashboardGrid?.parentNode || !documentRef) {
-        return;
-      }
-      let strip = homeDashboardGrid.parentNode.querySelector('#homeDashboardHiddenStrip');
-      const hidden = Array.isArray(state.homeConfig?.widgets?.hidden)
-        ? state.homeConfig.widgets.hidden
-        : [];
-      const known = new Map((registry?.list?.() || []).map((widget) => [widget.id, widget]));
-      const entries = hidden.filter((id) => known.has(id));
-      if (!isEditMode() || !entries.length || typeof actionButton !== 'function') {
-        strip?.remove();
-        return;
-      }
-      if (!strip) {
-        strip = documentRef.createElement('div');
-        strip.id = 'homeDashboardHiddenStrip';
-        strip.className = 'dashboard-hidden-strip';
-        strip.addEventListener('click', (event) => {
-          const trigger = event?.target?.closest?.('[data-widget-edit]');
-          if (trigger) {
-            handleWidgetEdit(trigger.dataset.widgetEdit, String(trigger.dataset.widgetId || ''));
-          }
-        });
-        homeDashboardGrid.parentNode.insertBefore(strip, homeDashboardGrid.nextSibling);
-      }
-      const stripKey = entries.join('|');
-      if (strip.dataset.stripKey === stripKey) {
-        return;
-      }
-      strip.dataset.stripKey = stripKey;
-      strip.innerHTML = '<span class="dashboard-hidden-strip__label">' + escapeHtml(jt('dashboard.widgets.layout.hiddenLabel', 'Hidden:')) + '</span>'
-        + entries.map((id) => actionButton({
-          plain: true, className: 'dashboard-card__edit-btn',
-          label: jt('dashboard.widgets.layout.showWidget', 'Show {name}', { name: known.get(id).title || id }),
-          dataset: { 'widget-edit': 'show', 'widget-id': id },
-        })).join('');
     }
 
     function paint() {
@@ -616,23 +270,13 @@
       });
     }
 
-    // Kill switches apply at paint time: feature flags hydrate asynchronously,
-    // so a registration-time check could miss JENNY_ENABLE_HOME_USAGE_STATS=0
-    // when Home is the restored view. Render-only: the edit-mode hidden strip
-    // reads homeConfig, so a killed card never offers itself for restore.
-    function withKilledWidgets(widgets) {
-      if (state.features?.featureFlags?.home_usage_stats !== false) return widgets || null;
-      const hidden = Array.isArray(widgets?.hidden) ? widgets.hidden : [];
-      return { ...(widgets || {}), hidden: [...hidden, 'usage-stats'] };
-    }
-
     function paintContext() {
       return {
         state,
         documentRef,
         slotHosts: { main: homeDashboardGrid, rail: homeDashboardRail || homeDashboardGrid },
         infoStripEl: homeInfoStrip,
-        widgetsConfig: withKilledWidgets(asObject(state.homeConfig?.widgets)),
+        widgetsConfig: asObject(state.homeConfig?.widgets),
         editMode: isEditMode(),
         buildEditToolbar,
       };
@@ -650,6 +294,13 @@
       if (!registry?.renderOne?.(homeDashboardGrid, 'scratchpad', paintContext())) {
         paint();
       }
+    }
+
+    // Asks the shell-level pinned-note controller (renderer-scratchpad-pin.js) to repaint itself.
+    function requestPinnedNotesRepaint() {
+      const view = documentRef?.defaultView;
+      if (!view?.Event || typeof documentRef.dispatchEvent !== 'function') return;
+      documentRef.dispatchEvent(new view.Event('jenny:pinned-notes-repaint'));
     }
 
     let primeFailed = false;
@@ -704,169 +355,6 @@
       }
     }
 
-    // Scratchpad "Send to chat": append below any existing composer draft
-    // (collecting snippets is a feature), navigate to chat, focus — never
-    // auto-send. Mirrors the IDE send-to-Jenny prefill, minus session creation.
-    // allowEmpty is the ask pill's "just take me to chat" path: same navigate +
-    // focus + renderAll semantics, no composer write.
-    function sendScratchpadToChat(text, options = {}) {
-      const body = String(text || '');
-      if (!body.trim() && options.allowEmpty !== true) {
-        return false;
-      }
-      const chatInput = documentRef?.getElementById?.('chatInput');
-      if (!chatInput) {
-        return false;
-      }
-      if (body.trim()) {
-        const existing = String(chatInput.value || '');
-        chatInput.value = existing.trim()
-          ? `${existing.replace(/\s+$/, '')}\n\n${body}`
-          : body;
-        try {
-          // The DOCUMENT's own view first: node's global Event is a different
-          // realm's constructor and JSDOM refuses to dispatch it, so the
-          // composer's resize/persist listeners would never hear this.
-          const EventCtor = documentRef?.defaultView?.Event
-            || windowRef.Event
-            || (typeof Event !== 'undefined' ? Event : null);
-          if (EventCtor) {
-            chatInput.dispatchEvent(new EventCtor('input', { bubbles: true }));
-          }
-        } catch (_error) {
-          // Event construction is best-effort; the value is already set.
-        }
-      }
-      setActiveView('chat');
-      try {
-        chatInput.focus();
-      } catch (_error) {
-        // focus is best-effort.
-      }
-      renderAll();
-      return true;
-    }
-
-    // Optimistic flip (instant dim), then persist. A refused write restores the
-    // prior mode; only the latest toggle's echo may land, so a slow first echo
-    // cannot undo a second flip.
-    let focusToggleSeq = 0;
-    function toggleFocusMode() {
-      const previous = state.homeConfig?.focusMode === true;
-      const seq = ++focusToggleSeq;
-      state.homeConfig = { ...(asObject(state.homeConfig) || {}), focusMode: !previous };
-      paint();
-      persistHomeConfig({ focusMode: !previous }, 'home.focus_mode_persist_failed', {
-        isCurrent: () => seq === focusToggleSeq,
-        onFailure: () => { state.homeConfig = { ...(asObject(state.homeConfig) || {}), focusMode: previous }; },
-      });
-    }
-
-    // Writes a home config patch and adopts the echo, repainting only when the
-    // echo changed what is on screen.
-    function persistHomeConfig(patch, logEvent, { isCurrent = () => true, onFailure = noop } = {}) {
-      const updateConfig = shell?.home?.updateConfig;
-      if (typeof updateConfig !== 'function') {
-        return;
-      }
-      Promise.resolve(updateConfig(patch))
-        .then((config) => {
-          if (!config || !isCurrent()) return;
-          const before = JSON.stringify(state.homeConfig);
-          applyHomeConfigPayload(config);
-          if (JSON.stringify(state.homeConfig) !== before) repaintIfHomeActive();
-        })
-        .catch((error) => {
-          appendClientLog('WARN', logEvent, { message: String(error?.message || error || '') });
-          if (!isCurrent()) return;
-          onFailure();
-          repaintIfHomeActive();
-        });
-    }
-
-    function isEditableTarget(target) {
-      const tag = String(target?.tagName || '').toLowerCase();
-      return tag === 'input' || tag === 'textarea' || tag === 'select'
-        || target?.isContentEditable === true;
-    }
-
-    function handleFocusHotkey(event) {
-      // Auto-repeat of a held chord would flip (and persist) once per repeat.
-      if (!event.ctrlKey || !event.shiftKey || event.altKey || event.metaKey || event.repeat) {
-        return;
-      }
-      if (String(event.key || '').toLowerCase() !== 'f') {
-        return;
-      }
-      if (!isHomeActive() || isEditableTarget(event.target)) {
-        return;
-      }
-      event.preventDefault();
-      toggleFocusMode();
-    }
-
-    function handleStripClick(event) {
-      if (event?.target?.closest?.('[data-dashboard-focus-toggle]')) {
-        toggleFocusMode();
-        return;
-      }
-      if (event?.target?.closest?.('[data-dashboard-edit-toggle]')) {
-        if (!asObject(state.ui)) {
-          state.ui = {};
-        }
-        state.ui.dashboardEditMode = state.ui.dashboardEditMode !== true;
-        paint();
-      }
-    }
-
-    function persistWidgetsConfig(patch) {
-      persistHomeConfig({ widgets: patch }, 'home.widget_layout_persist_failed');
-    }
-
-    function handleWidgetEdit(action, widgetId) {
-      const widgets = asObject(state.homeConfig?.widgets) || { order: [], hidden: [] };
-      const hidden = Array.isArray(widgets.hidden) ? [...widgets.hidden] : [];
-      if (action === 'hide') {
-        if (!hidden.includes(widgetId)) {
-          hidden.push(widgetId);
-        }
-        persistWidgetsConfig({ hidden });
-        return;
-      }
-      if (action === 'show') {
-        persistWidgetsConfig({ hidden: hidden.filter((id) => id !== widgetId) });
-        return;
-      }
-      if (action !== 'up' && action !== 'down') {
-        return;
-      }
-      // Swap with the nearest visible card in the SAME column (the rail and the
-      // main grid are separate hosts), then persist the full order including
-      // hidden ids, so a restored card returns to its old place.
-      const hostOf = (id) => (registry?.list?.().find((entry) => entry.id === id)?.slot === 'rail'
-        ? homeDashboardRail || homeDashboardGrid
-        : homeDashboardGrid);
-      const visible = registry?.listRenderableIds?.({ state, widgetsConfig: widgets }) || [];
-      const peers = visible.filter((id) => hostOf(id) === hostOf(widgetId));
-      const index = peers.indexOf(widgetId);
-      const target = peers[action === 'up' ? index - 1 : index + 1];
-      if (index === -1 || !target) {
-        return;
-      }
-      const order = registry.listRenderableIds({ state, widgetsConfig: { ...widgets, hidden: [] } });
-      const from = order.indexOf(widgetId);
-      const to = order.indexOf(target);
-      [order[from], order[to]] = [order[to], order[from]];
-      persistWidgetsConfig({ order });
-    }
-
-    function handleGridClick(event) {
-      const editTrigger = event?.target?.closest?.('[data-widget-edit]');
-      if (editTrigger) {
-        handleWidgetEdit(editTrigger.dataset.widgetEdit, String(editTrigger.dataset.widgetId || ''));
-      }
-    }
-
     function bind() {
       if (bound || fence.isDisposed()) {
         return;
@@ -890,6 +378,7 @@
       if (keyTarget?.addEventListener && !lifecycleFlushHandler) {
         lifecycleFlushHandler = () => { scratchpadActions?.flushSave?.(); };
         keyTarget.addEventListener('beforeunload', lifecycleFlushHandler);
+        keyTarget.addEventListener('pagehide', lifecycleFlushHandler);
       }
       if (documentRef?.addEventListener && !visibilityFlushHandler) {
         visibilityFlushHandler = () => {
@@ -976,6 +465,7 @@
       if (lifecycleFlushHandler) {
         const keyTarget = documentRef?.defaultView || windowRef;
         keyTarget?.removeEventListener?.('beforeunload', lifecycleFlushHandler);
+        keyTarget?.removeEventListener?.('pagehide', lifecycleFlushHandler);
         lifecycleFlushHandler = null;
       }
       if (visibilityFlushHandler) {
@@ -1001,5 +491,5 @@
     };
   }
 
-  return { createDashboardManager, pinnedNotesKey };
+  return { createDashboardManager, pinnedNotesKey, pinnedNotesStructureKey };
 });

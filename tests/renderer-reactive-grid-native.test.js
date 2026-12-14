@@ -17,7 +17,7 @@ const assert = require('node:assert/strict');
 const reactiveGridUtils = require('../renderer/shell/renderer-reactive-grid-utils.js');
 const reactiveGridCore = require('../renderer/shell/renderer-reactive-grid-core.js');
 const runtime = require('../renderer/shell/renderer-surface-effect-runtime.js');
-const appearanceUtils = require('../renderer/shared/appearance-utils.js');
+const appearanceUtils = require('../shared/appearance-utils.js');
 const {
   makeFixtureDocumentRef,
   makeStyledFixtureHost,

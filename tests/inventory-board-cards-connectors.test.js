@@ -1,12 +1,11 @@
 // new-test-file: a new surface (boardCard and connectorLayer); split from inventory-board-primitives.test.js to stay under the line cap.
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const test = require('node:test');
 const { JSDOM } = require('jsdom');
 
 const boardCard = require('../renderer/inventory/board-card');
 const connectorLayer = require('../renderer/inventory/connector-layer');
+const { loadCascade } = require('./helpers/css-cascade');
 
 // One DOM per test. The primitives build elements with the global document, as in the app.
 function makeEnv() {
@@ -81,17 +80,27 @@ test('boardCard sets, changes and clears every state attribute', () => {
 });
 
 test('boardCard ghost is the dashed state, not a lowered opacity, in the style sheet', () => {
-  const css = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'inventory', 'inventory-board.css'), 'utf8')
-    .replace(/\/\*[\s\S]*?\*\//g, '');
-  const rules = css.split('}').map((rule) => rule.trim()).filter(Boolean);
-  const ghostRules = rules.filter((rule) => rule.split('{')[0].includes('ghost'));
+  // The point of the test is this one sheet (it is not in the app cascade), so the file scope stays.
+  const css = loadCascade({ sheets: ['renderer/inventory/inventory-board.css'] });
+  const ghostRules = css.rulesMatching(/ghost/);
   assert.ok(ghostRules.length > 0, 'the style sheet styles the ghost state');
   for (const rule of ghostRules) {
-    assert.doesNotMatch(rule, /(^|[;{\s])opacity\s*:/, `no opacity in: ${rule.split('{')[0].trim()}`);
+    assert.ok(!rule.declarations.some(([prop]) => prop === 'opacity'), `no opacity in: ${rule.selector}`);
   }
-  assert.ok(ghostRules.some((rule) => /dashed/.test(rule)), 'a ghost rule draws a dashed outline');
-  assert.doesNotMatch(css, /\bborder-(inline|block)?-?(left|right|start|end)\b[^;]*:\s*\d/, 'no side accent bars');
-  assert.doesNotMatch(css, /#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(/, 'no literal colour');
+  assert.ok(ghostRules.some((rule) => rule.declarations.some(([, value]) => /dashed/.test(value))), 'a ghost rule draws a dashed outline');
+  const declared = css.rules.flatMap((rule) => rule.declarations);
+  assert.ok(declared.length > 0, 'the sheet parsed');
+  assert.deepEqual(
+    declared.filter(([prop, value]) => /^border-(inline|block)?-?(left|right|start|end)\b/.test(prop) && /^\d/.test(value)),
+    [],
+    'no side accent bars',
+  );
+  const blockBodies = ['@keyframes', '@font-face', '@property'].flatMap((name) => css.atBlocks(name).map((block) => block.body));
+  assert.deepEqual(
+    [...declared.map(([, value]) => value), ...blockBodies].filter((text) => /#[0-9a-fA-F]{3,8}\b|\brgba?\(|\bhsla?\(/.test(text)),
+    [],
+    'no literal colour',
+  );
 });
 
 test('boardCard resize grip and connect handles are real buttons, rendered only when asked for', () => {

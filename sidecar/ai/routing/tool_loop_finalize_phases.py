@@ -37,14 +37,24 @@ def wind_down_empty_post_tool(loop: _Loop, result: Any, iteration: int) -> Any:
     if tool_cap_result := recovery.maybe_wind_down_tool_cap_final(loop, result):
         return tool_cap_result
     if (
-        loop.outcomes and not str(result.content or "").strip()
-        and not loop._defers_empty_final(result)
-        and not loop.post_tool_continuation_attempted
-        and iteration < loop.iteration_total
+        not loop.outcomes or str(result.content or "").strip()
+        or loop._defers_empty_final(result)
+        or iteration >= loop.iteration_total
     ):
-        # Open todo items: spend the one-shot continuation, tools kept.
-        if _tl_hub.pending_todos.continue_pending_todos(loop, iteration):
-            return None
+        return PROCEED
+    can_retry = _tl_hub.pending_todos.continuation_available(loop)
+    # Open todo items: spend a continuation, tools kept.
+    if can_retry and _tl_hub.pending_todos.continue_pending_todos(loop, iteration):
+        return None
+    if (
+        _tl_hub.thinking_checkpoint.stopped_inside_reasoning(result)
+        # A dropped or unparsed tool call keeps its own retry and error paths.
+        and not result.inband_tool_call_parse_failed
+        and not result.tool_call_truncated
+    ):
+        # Answer from the reasoning it stopped in, not the tool-result dump.
+        return _tl_hub.thinking_checkpoint.reasoning_only_stop_wind_down(loop, result)
+    if can_retry:
         return recovery.empty_final_wind_down(loop)
     return PROCEED
 
@@ -362,16 +372,17 @@ def tool_nudge_fallback(loop: _Loop, explicit_request: bool, iteration: int) -> 
 
 
 def recover_post_tool_response(loop: _Loop, response_text: str, iteration: int) -> Any:
-    """Unified post-tool recovery: one continuation retry, then a deterministic fallback.
+    """Unified post-tool recovery: a continuation retry, then a deterministic fallback.
 
-    Three triggers share one continuation retry and one deterministic
+    Three triggers share the continuation retry and one deterministic
     fallback: an invalid restart after successful tools (greeting /
     empty chat menu / bad harness inventory answer), no visible
     assistant text after tools, and a response that denies the failed
     tool-result context it was given. The retry budget
-    (``post_tool_continuation_attempted``) is shared across triggers
-    and requires a spare iteration; the fallback is deterministic text
-    built from this turn's tool outcomes.
+    (``pending_todos.continuation_available``: one per stall, re-armed
+    by progress) is shared across triggers and requires a spare
+    iteration; the fallback is deterministic text built from this
+    turn's tool outcomes.
     """
     import sidecar.ai.routing.tool_loop as _tl_hub
 
@@ -400,7 +411,7 @@ def recover_post_tool_response(loop: _Loop, response_text: str, iteration: int) 
     )
     recovery_log_data["trigger"] = recovery_trigger
     if (
-        not loop.post_tool_continuation_attempted
+        _tl_hub.pending_todos.continuation_available(loop)
         and iteration < loop.iteration_total
     ):
         _tl_hub.pending_todos.queue_post_tool_retry(

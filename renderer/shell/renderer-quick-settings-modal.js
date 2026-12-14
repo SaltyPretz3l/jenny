@@ -75,7 +75,7 @@
     const inertTargetsSource = options.inertTargets || [];
 
     const inventory = resolveModule(options, 'inventory', 'inventory', '../inventory');
-    const appearanceUtils = resolveModule(options, 'appearanceUtils', 'appearanceUtils', '../shared/appearance-utils');
+    const appearanceUtils = resolveModule(options, 'appearanceUtils', 'appearanceUtils', '../../shared/appearance-utils');
     const statusChipUtils = resolveModule(
       options, 'statusChipUtils', 'rendererStatusChipUtils', './renderer-status-chip-utils'
     );

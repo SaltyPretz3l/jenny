@@ -52,8 +52,7 @@ test('H23: a redraw puts focus back on a button that has no id', async (t) => {
   assert.equal(invite.id, '', 'the button has no id');
   invite.focus();
   assert.equal(doc.activeElement, invite);
-  h.listeners.state({ teams: [snapshot({ team_name: 'Renamed' })] });
-  await pushed();
+  await pushed(() => h.listeners.state({ teams: [snapshot({ team_name: 'Renamed' })] }));
   assert.match(h.text(), /Renamed/, 'the page was redrawn');
   assert.notEqual(doc.activeElement, invite, 'the old node is gone');
   assert.equal(doc.activeElement, h.q('[data-team-action="invite-create"]'), 'focus is on the same control again');

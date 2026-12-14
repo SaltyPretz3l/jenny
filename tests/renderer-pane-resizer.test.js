@@ -24,10 +24,10 @@ const { JSDOM } = require('jsdom');
 const { createHarness, roundTo4 } = require('./helpers/pane-resizer-harness');
 
 const MODULE_PATH = path.join(__dirname, '..', 'renderer', 'chat', 'renderer-chat-pane-resizer.js');
-const PANE_MODEL_PATH = path.join(__dirname, '..', 'renderer', 'shell', 'renderer-pane-model.js');
+const PANE_MODEL_PATH = path.join(__dirname, '..', 'shared', 'renderer-pane-model.js');
 
 const resizerModule = require('../renderer/chat/renderer-chat-pane-resizer');
-const paneModel = require('../renderer/shell/renderer-pane-model');
+const paneModel = require('../shared/renderer-pane-model');
 
 const { createChatPaneResizer, KEYBOARD_STEP, HOME_RATIO, END_RATIO, MIN_PANE_WIDTH_PX } = resizerModule;
 

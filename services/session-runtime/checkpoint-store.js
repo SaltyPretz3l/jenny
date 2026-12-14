@@ -331,6 +331,15 @@ class CheckpointStore {
     } catch (error) { this._block(error); return false; }
   }
 
+  canPruneWorkRecord(workId) {
+    if (this.readOnly || !validId(workId)) return false;
+    try {
+      this._assertRoot();
+      // Retired checkpoints stay on disk and still crosslink work_id in portable archives.
+      return ![...this.records.values()].some(record => record.workId === workId);
+    } catch (error) { this._block(error); return false; }
+  }
+
   findCommittedForWork(work) {
     if (this.readOnly) return Object.freeze({ status: 'blocked',
       reason: this.reason || 'checkpoint_store_read_only' });

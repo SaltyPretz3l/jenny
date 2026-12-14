@@ -19,8 +19,8 @@ const { JSDOM } = require('jsdom');
 const { createSnapshotRefresh } = require('../renderer/shell/renderer-snapshot-refresh');
 const { buildModelOptionMarkup } = require('../renderer/shell/renderer-lifecycle-format-utils');
 
-const profilesSource = fs.readFileSync(path.join(__dirname, '..', 'reasoning-effort-profiles.js'), 'utf8');
-const controlsSource = fs.readFileSync(path.join(__dirname, '..', 'reasoning-effort-controls.js'), 'utf8');
+const profilesSource = fs.readFileSync(path.join(__dirname, '..', 'shared/reasoning-effort-profiles.js'), 'utf8');
+const controlsSource = fs.readFileSync(path.join(__dirname, '..', 'renderer/chat/reasoning-effort-controls.js'), 'utf8');
 
 const ORNITH = 'ornith-1.5-9b-q6_k';
 const LOADING_CATALOG = { available: true, engine_type: 'openai-compatible', active_model: ORNITH, data: [] };

@@ -1,6 +1,6 @@
 # What Jenny can do with tools
 
-Jenny acts through tools. Each tool belongs to a family, has an approval posture, and is available only when its switch is on, its prerequisites are met (for example a workspace folder), and the current run mode and safety mode allow it. Read run-modes-and-approvals for how approval works.
+Jenny acts through tools. Each belongs to a family with an approval posture and is offered only when its switch is on, its prerequisites are met (such as a workspace folder), and the run and safety modes allow it. See run-modes-and-approvals.
 
 ## When a tool is available
 
@@ -19,7 +19,8 @@ If a tool is hidden from the model to save context, the model can ask for it wit
 - Git (read-only): git_status, git_log, git_diff, git_show. report_findings turns a code review into an inline list of findings with severity, file and line.
 - Search: grep_search and glob_files search the workspace; knowledge_search searches your registered knowledge folders; conversations_search searches earlier chats in the same project; web_search searches the web (off by default).
 - Commands: run_command, run_temp_script, background jobs (check_background_job, stop_background_job) and monitors. Off by default, approval required, with a fail-closed classifier that always asks about interpreters, package managers, compilers, fetchers and destructive commands.
-- Build targets: list_build_targets lists what the project's own files say can be built, run or tested (npm scripts, Cargo, pyproject, justfile, CMake presets, VS Code tasks), with the command for each. It only lists and starts nothing; to run one, Jenny uses run_command and its approval. It is not offered on a hosted or team host.
+- Build targets: list_build_targets lists build, run and test targets from the project's files (npm scripts, Cargo, pyproject, justfile, CMake presets, VS Code tasks) with their commands. It starts nothing; to run one, Jenny uses run_command with approval. Unavailable on hosted or team hosts.
+- Data files: dataset_inspect and dataset_query inspect and query large CSV, TSV, Parquet and JSON-lines project files with one read-only SQL SELECT at a time. No approval needed. On by default on Windows with a project folder. The first query sets up Jenny's Python runtime (~94 MB, up to 10 min); Python execution need not be on.
 - Python: python_execute runs Python with the same file access as Jenny. Off by default; every run asks except in Auto with a project folder; resource-bounded but not a filesystem or network sandbox.
 - Seeing images: with a model that can see images, the first chart python_execute draws and an image read_file opens (with Image and PDF page reads on) are shown to the model in its next step, not only to you. PDF pages are not.
 - Artifacts and visualizations: create_artifact makes scratch documents (Markdown, text, JSON, CSV, Mermaid) and HTML pages that preview in a network-isolated frame in the artifact panel. Inert documents need no approval; scripts do. A Mermaid diagram needs no tool: a fenced code block tagged mermaid in the reply is drawn as a chart in the chat.
@@ -31,7 +32,7 @@ If a tool is hidden from the model to save context, the model can ask for it wit
 - Home and tasks: home reads and edits the calendar and reminders and reads the scratchpad; task_board adds, updates and completes tasks in the Home follow-ups list. Writes are automatic; deletes need a confirmation round-trip. Reminders fire only while Jenny is running.
 - Project notes: project_notes reads and edits the one notes page per project, with an undo control.
 - To-dos: todo_write and todo_read keep an in-session checklist for multi-step work.
-- Helpers: delegate hands one to three tasks to helper tasks and returns their answers. It adds model cost and time. A task is read-only research unless it asks to write: on Auto, with a cloud model and a project folder, a writing helper edits files in its own Git worktree and branch, so your checkout is untouched until the main chat merges its change. A writing helper uses only file and Git tools, cannot run commands and never shows an approval card: a step that would need one is refused, and the main chat can run it. The helper's monitor shows its branch and how much changed; a helper that changed nothing has its worktree removed.
+- Helpers: delegate runs 1-3 helper tasks and returns their answers (adds model cost and time). Tasks are read-only unless set to write: on Auto with a cloud model and project folder, a writing helper edits files in its own Git worktree/branch, leaving your checkout untouched until merged. Writing helpers use only file and Git tools, cannot run commands and never show approval cards (steps needing approval are refused for the main chat to run). The monitor shows its branch and diff; unchanged worktrees are removed.
 - Worktrees and code intelligence: worktree_list, worktree_create, worktree_select and worktree_delete manage isolated Git worktrees; lsp gives read-only diagnostics, symbols, definitions and references from the same language servers the Workspace editor uses, in a project where you have allowed language tools (the language item in the Workspace status bar).
 - Skills: load_skill reads a skill on demand. See skills-and-mcp.
 - Computer: computer lets Jenny use the mouse and keyboard in Windows programs you allow, one chat at a time. Off until you switch it on. See The Computer row.
@@ -49,13 +50,13 @@ The tools chip in the composer opens "Tools for this chat". It shows the chat's 
 
 ## The Browser row
 
-Browser is a row in "Tools for this chat" and is off in every chat until you switch it on. When it is on, Jenny can open and use real web pages. A page opens in the panel beside the chat, and a Browser chip next to Tools shows or hides it. Jenny asks before it opens a site it has not been to in this chat, and before a click or form send that could buy, send, delete or sign in. Allowing a site lasts for the chat; allowing a risky action covers that one action. Jenny never types into password or payment fields, and a chat has no saved sign-ins. Click or type in the page to take over; Jenny waits until you choose Hand back to Jenny. Stop in the composer leaves the page open. Jenny stops at a CAPTCHA and hands it to you. Strict safety mode makes Browser unavailable, and PDFs and downloads are not supported yet. JENNY_ENABLE_TOOLS_BROWSER_USE=0 removes the row.
+Browser is off in "Tools for this chat" until switched on. When on, Jenny opens real web pages in a side panel toggled by the Browser chip next to Tools. Jenny asks before opening a new site (lasts for the chat) and before clicks or submits that could buy, send, delete or sign in (one action only). Jenny never types into password or payment fields, and chats have no saved sign-ins. Click or type to take over until you pick Hand back to Jenny; Stop leaves the page open. Jenny stops at CAPTCHAs. Unavailable in Strict safety mode; PDFs and downloads are not supported yet. JENNY_ENABLE_TOOLS_BROWSER_USE=0 removes the row.
 
 ## The Computer row
 
 Computer is a row in "Tools for this chat" and is off in every chat until you switch it on. When it is on, Jenny can use the real mouse and keyboard in Windows programs you allow. It needs Windows, a model that runs on this computer and can see images, Safety mode set to Normal, and the command sandbox off. When it cannot work, the row is greyed out and says why, with a link to the setting when there is one. Settings > Tools > Computer has the main switch, "Let chats use the computer", on by default.
 
-Jenny asks before it uses a program. The question names the program and lasts for the chat. It asks again before it starts a program, and the first time a program shows an Open or Save window, because from there it can reach any file that program can. You answer every one of these, even in Full auto. "Allowed in this chat" lists the programs under the Computer row, each with Revoke; Jenny asks again the next time it needs one. Some programs are never allowed, such as Jenny itself, password managers and most Windows system tools. Web browsers and terminals are view only: Jenny can see them but cannot click or type.
+Jenny asks before using a program (lasts for the chat), before launching one, and the first time a program opens a file dialog (Open/Save), even in Full auto. "Allowed in this chat" lists granted programs under Computer with Revoke. Jenny itself, password managers and most Windows system tools are never allowed; browsers and terminals are view-only.
 
 You stay in charge. While Jenny has the mouse, a thin frame goes round your screen and a small pill shows what it is doing. You can drag the pill, and it remembers its place on each screen. Neither shows up in what Jenny sees. Touch the mouse or keyboard and Jenny pauses at once. It waits for you, up to 30 minutes, until you choose Resume on the pill or in the chat; it then takes a fresh look before it acts. Stop on the pill or in the chat, or the keys Ctrl+Alt+Shift+F12 pressed anywhere, ends the turn.
 
@@ -75,7 +76,7 @@ The bar has Run or Stop, Restart and Show window, then Wide to widen the panel a
 
 ## Where the main switches are
 
-Settings > Tools holds, in order: the workspace folder line, Permissions (safety mode, default run mode, Pause Auto when you are away, auto-approval limit), Approval rules, Files and documents (File tools, Rich file reading, Image and PDF page reads, the PDF reading add-on), Web (Web tools and search provider), Computer (Let chats use the computer, the Stop key and Your programs), and Code and commands (Terminal commands, Run commands in a sandbox, Python execution, Code intelligence, Worktree tools, Delegated research).
+Settings > Tools holds, in order: the workspace folder line, Permissions (safety mode, default run mode, Pause Auto when you are away, auto-approval limit), Approval rules, Files and documents (File tools, Rich file reading, Data file queries, Image and PDF page reads, the PDF reading add-on), Web (Web tools and search provider), Computer (Let chats use the computer, the Stop key and Your programs), and Code and commands (Terminal commands, Run commands in a sandbox, Python execution, Code intelligence, Worktree tools, Delegated research).
 
 ### The PDF reading add-on
 

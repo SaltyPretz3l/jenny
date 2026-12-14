@@ -199,19 +199,7 @@ test('a path outside every root, a folder and a missing roots hook stay copy-onl
   }
 });
 
-test('with absolute_path_links off a project path is inert', async (t) => {
-  const state = JSON.parse(JSON.stringify(ON));
-  state.features.featureFlags.absolute_path_links = false;
-  const h = harness(NOTES_CODE, { state });
-  t.after(h.dispose);
-  const event = click(h.dom, 'code');
-  await flush();
-  assert.equal(event.defaultPrevented, false);
-  assert.deepEqual(h.calls.preview, []);
-  assert.equal(contextMenu(h.dom, 'code').defaultPrevented, false);
-});
-
-test('attach publishes the project roots to the shared context while links are on', (t) => {
+test('attach publishes the project roots to the shared context', (t) => {
   const h = harness('');
   t.after(h.dispose);
   assert.deepEqual(pathResolve.getContext().projectRoots, ROOTS);

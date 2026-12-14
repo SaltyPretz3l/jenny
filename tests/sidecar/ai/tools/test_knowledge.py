@@ -20,7 +20,6 @@ from sidecar.ai.error_codes import (
     CMP_TOOL_OUTSIDE_WORKSPACE,
 )
 from sidecar.ai.tools.builtins import file_state as file_state_module
-from sidecar.ai.tools.builtins.grep_search_settings import _SEARCH_SETTINGS
 from sidecar.ai.tools.builtins.knowledge import (
     configure_knowledge_tools,
     knowledge_exec_tool,
@@ -30,6 +29,7 @@ from sidecar.ai.tools.builtins.knowledge import (
 from sidecar.ai.tools.builtins.knowledge import exec_ops as exec_ops_module
 from sidecar.ai.tools.builtins.knowledge import view as view_module
 from sidecar.ai.tools.builtins.rich_files.notebook import notebook_inspect_tool
+from sidecar.ai.tools.builtins.settings import _SEARCH_SETTINGS
 from sidecar.ai.tools.contracts import ToolExecutionFailure, ToolHandlerResult
 from sidecar.ai.tools.workspace import WorkspaceGuard
 from tests.sidecar._platform_skips import (

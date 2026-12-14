@@ -8,8 +8,7 @@ import zipfile
 from pathlib import Path
 from typing import Any, Iterable
 
-from sidecar.ai.error_codes import CMP_TOOL_RICH_FILES_UNSUPPORTED
-from sidecar.ai.tools.contracts import ToolExecutionFailure
+from sidecar.ai.tools.builtins.rich_files.base import integer_cap  # noqa: F401
 from sidecar.ai.tools.sanitization import (
     sanitize_tool_output,
     sanitize_tool_output_no_truncate,
@@ -184,26 +183,6 @@ def sorted_numbered_parts(
         if name.startswith(prefix) and name.endswith(suffix) and "/_rels/" not in name
     ]
     return sorted(candidates, key=_numbered_part_key)
-
-
-def integer_cap(
-    arguments: dict[str, object],
-    key: str,
-    *,
-    default: int,
-    maximum: int,
-    tool_name: str,
-) -> int:
-    value = arguments.get(key)
-    if value is None:
-        return default
-    if isinstance(value, bool) or not isinstance(value, int) or value < 1 or value > maximum:
-        raise ToolExecutionFailure(
-            code=CMP_TOOL_RICH_FILES_UNSUPPORTED,
-            message=f"{tool_name} argument '{key}' must be an integer from 1 to {maximum}",
-            retryable=False,
-        )
-    return value
 
 
 def _numbered_part_key(part_name: str) -> tuple[str, int, str]:

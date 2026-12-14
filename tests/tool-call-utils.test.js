@@ -512,3 +512,40 @@ test('scheduled-check rows name what Jenny did by the action alone, with the che
   assert.equal(utils.formatToolResultMeta('schedule_list', { result_kind: 'schedule_list', status: 'ok', check_count: 1 }), '1 check');
   assert.equal(utils.formatToolResultMeta('schedule_list', { result_kind: 'schedule_list', status: 'ok', check_count: 'x' }), '');
 });
+
+test('data-file rows name the file or a count; the row count is header meta from dataset results only (row 238)', () => {
+  const utils = require('../renderer/chat/tool-call-utils');
+  assert.equal(utils.formatToolCallSummary('dataset_inspect', { paths: ['data/2026/sales.parquet'] }), 'Inspect sales.parquet');
+  assert.equal(utils.formatToolCallSummary('dataset_inspect', { paths: ['a.csv', 'b.csv', 'c.csv'] }), 'Inspect 3 data files');
+  const query = { sources: [{ name: 'sales', path: 'data\\sales.parquet' }], sql: 'SELECT 1' };
+  const withRows = { metadata: { result_kind: 'dataset', row_count: 42, truncated: false } };
+  assert.equal(utils.formatToolCallSummary('dataset_query', query, withRows), 'Query sales.parquet', 'the label never carries the count');
+  assert.equal(utils.formatToolCallSummary('dataset_query', { sources: [{ path: 'a.csv' }, { path: 'b.csv' }] }), 'Query 2 data files');
+  assert.equal(utils.formatToolResultMeta('dataset_query', withRows.metadata), '42 rows');
+  assert.equal(utils.formatToolResultMeta('dataset_query', { result_kind: 'dataset', row_count: 1 }), '1 row');
+  assert.equal(utils.formatToolResultMeta('dataset_query', { result_kind: 'dataset', row_count: 50, truncated: true }), 'first 50 rows');
+  for (const metadata of [{ row_count: 9 }, { result_kind: 'dataset', row_count: -1 }, { result_kind: 'dataset', row_count: '9' }, { result_kind: 'dataset', row_count: 1.5 }, { result_kind: 'dataset', row_count: 2 ** 53 }]) {
+    assert.equal(utils.formatToolResultMeta('dataset_query', metadata), '', JSON.stringify(metadata));
+  }
+  assert.equal(utils.formatToolResultMeta('dataset_inspect', withRows.metadata), '');
+  // Hostile input never throws, never prints an object, and shows direction characters as markers.
+  for (const paths of ['not-a-list', null, [{ a: 1 }], [7, null], [Object.create(null)]]) {
+    assert.equal(utils.formatToolCallSummary('dataset_inspect', { paths }), 'Inspect data files', JSON.stringify(paths));
+  }
+  for (const sources of [null, {}, [{ path: {} }], [null], [{ path: ['x.csv'] }]]) {
+    assert.equal(utils.formatToolCallSummary('dataset_query', { sources }), 'Query data files', JSON.stringify(sources));
+  }
+  assert.equal(utils.formatToolCallSummary('dataset_inspect', { paths: ['data/x\u202Etxt.csv'] }), 'Inspect x\u27E8U+202E\u27E9txt.csv');
+  assert.ok(utils.formatToolCallSummary('dataset_inspect', { paths: ['a'.repeat(100000) + '.csv'] }).length < 200);
+  assert.equal(utils.getToolIcon('dataset_inspect'), utils.getToolIcon('dataset_query'));
+});
+
+test('row 145 C8: a command result with an exit code and no command key is summarized as an exit, never as its raw first line', () => {
+  const { summarizeToolFailure } = require('../renderer/chat/tool-call-utils');
+  const fail = (outputText) => summarizeToolFailure({ isError: true, status: 'errored', outputText });
+  assert.equal(fail('{"stdout":"x","stderr":"y","exit_code":2}'), 'failed, exit 2');
+  assert.equal(fail(JSON.stringify({ stdout: 'a', stderr: '', exit_code: 1, timed_out: true })), 'timed out');
+  assert.equal(fail('{"stdout":"x","timed_out":true}'), 'timed out');
+  assert.equal(fail('{"command":"npm test","stderr":"npm ERR! bad","exit_code":1}'), 'npm ERR! bad', 'the desktop shape with a command key is unchanged');
+  assert.notEqual(fail('{"exit_code":"1","stdout":"x"}'), 'failed, exit 1');
+});

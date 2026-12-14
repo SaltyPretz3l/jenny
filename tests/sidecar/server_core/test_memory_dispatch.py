@@ -670,11 +670,12 @@ def test_reflection_methods_route_inline_and_reflect_on_the_inference_family() -
     from sidecar.runtime import server_auxiliary_workers as workers
 
     assert workers.AUXILIARY_FAMILY_BY_METHOD[MEMORY_REFLECT_METHOD] == "inference"
+    assert workers.AUXILIARY_FAMILY_BY_METHOD[MEMORY_REFLECTION_STATE_METHOD] == "memory"
     assert workers.DEFAULT_MAX_WORKERS_BY_FAMILY["inference"] == 1
-    for method in (MEMORY_APPLY_METHOD, MEMORY_POLICY_EPOCH_METHOD,
-                   MEMORY_REFLECTION_STATE_METHOD):
+    for method in (MEMORY_APPLY_METHOD, MEMORY_POLICY_EPOCH_METHOD):
         assert method not in workers.AUXILIARY_WORKER_METHODS
         assert method in INBOUND_VERSIONED_REQUEST_METHODS
+    assert MEMORY_REFLECTION_STATE_METHOD in INBOUND_VERSIONED_REQUEST_METHODS
     assert MEMORY_REFLECT_METHOD in INBOUND_VERSIONED_REQUEST_METHODS
 
 

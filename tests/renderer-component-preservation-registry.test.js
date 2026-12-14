@@ -335,3 +335,41 @@ test('a Show more expansion after 70 tool rows survives a whole-timeline capture
   assert.equal(root.querySelectorAll('.tool-call-row').length, 70);
   dom.window.close();
 });
+
+test('an open Other field and its text survive a rebuilt question block', () => {
+  const dom = new JSDOM(`<!doctype html><body><div id="root">${renderQuestions()}</div></body>`);
+  const root = dom.window.document.getElementById('root');
+  const registry = createComponentPreservationRegistry();
+  const row = () => root.querySelector('[data-user-question-id="multi"] .user-questions-other-option');
+  assert.equal(row().dataset.open, 'false');
+  row().dataset.open = 'true';
+  row().querySelector('[data-user-question-other-toggle]').checked = true;
+  row().querySelector('[data-user-question-other-input]').value = 'Three';
+  const snapshot = registry.capture(root);
+  assert.equal(snapshot.entries[0].value.find((entry) => entry.id === 'multi').otherOpen, true);
+
+  root.innerHTML = renderQuestions();
+  assert.equal(row().dataset.open, 'false', 'a fresh card starts folded');
+  registry.restore(root, snapshot);
+  assert.equal(row().dataset.open, 'true');
+  assert.equal(row().querySelector('[data-user-question-other-input]').value, 'Three');
+  assert.equal(root.querySelector('[data-user-question-id="single"] .user-questions-other-option'), null);
+  dom.window.close();
+});
+
+test('an expanded answered stamp stays open across a transcript morph', () => {
+  const { renderUserQuestionsReceipt } = require('../renderer/chat/renderer-user-questions-block');
+  const stamp = () => `<article data-message-id="m1">${renderUserQuestionsReceipt({
+    toolCallId: 'call-1', resultKind: 'user_questions_answered',
+    questions: [{ id: 'q', prompt: 'Which?', header: 'Pick', options: ['A'] }],
+    answers: [{ id: 'q', value: 'A' }],
+  })}</article>`;
+  const dom = new JSDOM(`<!doctype html><body><div id="root">${stamp()}</div></body>`);
+  const root = dom.window.document.getElementById('root');
+  const details = root.querySelector('details.user-questions-stamp');
+  details.open = true;
+  setChildrenHtmlPreservingKeyedNodes(root, stamp());
+  assert.strictEqual(root.querySelector('details.user-questions-stamp'), details);
+  assert.equal(root.querySelector('details.user-questions-stamp').open, true);
+  dom.window.close();
+});

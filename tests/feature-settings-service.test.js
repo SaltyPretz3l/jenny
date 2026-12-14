@@ -45,6 +45,7 @@ test('feature settings payload exposes declarative tool config fields', () => {
     subagents: true,
     lsp: true,
     computer: true,
+    dataset: true,
   });
   const web = payload.toolConfig.fields.find((field) => field.key === 'web');
   assert.ok(web);
@@ -69,30 +70,30 @@ test('feature settings payload exposes declarative tool config fields', () => {
     managedSidecarRequired: false,
     electronOnly: true,
     workspaceRootRequired: true,
-    enabled: false,
+    enabled: false, blockedBy: 'workspace_root',
   });
   assert.deepEqual(payload.availability.tools.richFiles, {
     managedSidecarRequired: true,
     workspaceRootRequired: true,
-    enabled: false,
+    enabled: false, blockedBy: 'workspace_root',
   });
   assert.deepEqual(payload.availability.tools.subagents, {
     managedSidecarRequired: true,
     workspaceRootRequired: true,
-    enabled: false,
+    enabled: false, blockedBy: 'workspace_root',
   });
   assert.deepEqual(payload.availability.tools.lsp, {
     managedSidecarRequired: true,
     workspaceRootRequired: true,
-    enabled: false,
+    enabled: false, blockedBy: 'workspace_root',
   });
 });
 
-function buildPlatformAvailability(platform) {
+function buildPlatformAvailability(platform, workspaceRootStatus = { state: 'missing' }) {
   return buildFeatureStatePayload({
     shellConfigService: {
       getState: () => ({ tools: {}, featureOverrides: {} }),
-      getWorkspaceRootStatus: () => ({ state: 'missing' }),
+      getWorkspaceRootStatus: () => workspaceRootStatus,
     },
     env: {},
     platform,
@@ -117,7 +118,7 @@ test('python runtime is unavailable on macOS', () => {
   assert.deepEqual(availability.tools.pythonRuntime, {
     managedSidecarRequired: true,
     platforms: ['win32', 'linux'],
-    enabled: false,
+    enabled: false, blockedBy: 'platform',
   });
   assert.equal(availability.runtime.platform, 'darwin');
   assert.equal(availability.runtime.windowsOnly, false);
@@ -581,4 +582,17 @@ test('the subagent catalog lists every enabled API provider model by namespaced 
     { configService: { getState: () => ({ apiProviders }) }, hostMode: 'server' }, {}]) {
     assert.deepEqual(build(unavailable), { models: [], stale: false, available: false });
   }
+});
+
+test('data file queries are greyed out off Windows and with no project folder, never hidden (row 238)', () => {
+  const ready = { state: 'ready' };
+  assert.deepEqual(buildPlatformAvailability('win32', ready).tools.dataset, {
+    managedSidecarRequired: true,
+    platforms: ['win32'],
+    workspaceRootRequired: true,
+    enabled: true,
+  });
+  assert.equal(buildPlatformAvailability('linux', ready).tools.dataset.enabled, false, 'Windows only');
+  assert.equal(buildPlatformAvailability('darwin', ready).tools.dataset.enabled, false, 'Windows only');
+  assert.equal(buildPlatformAvailability('win32').tools.dataset.enabled, false, 'needs a project folder');
 });

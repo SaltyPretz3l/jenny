@@ -11,7 +11,7 @@ const assert = require('node:assert/strict');
 const { P1, P2, P3, S1, S2, S3, OTHER, project, listAnswer, rulesAnswer, openProjects: openHarness, projectRow, region, flush, memberTeam } = require('./helpers/team-project-renderer-host');
 const { shell, heldAnswers, chatPush, chatChannel } = require('./helpers/team-settings-harness');
 const prefs = require('../renderer/team/renderer-team-list-prefs');
-const { escapeHtml } = require('../renderer/shared/string-utils');
+const { escapeHtml } = require('../shared/string-utils');
 
 // The list's folds are kept per team in the page's localStorage and held for the run: each case starts from none.
 const openProjects = async (options) => { prefs.reset(); return openHarness(options); };
@@ -30,7 +30,9 @@ test('a writer: Projects sits between direct messages and the people; the first 
   assert.equal(kids(h, P1).dataset.open, 'true', 'the first project is open');
   assert.equal(kids(h, P2).dataset.open, 'false', 'the others are folded');
   const p1 = kids(h, P1);
-  assert.ok(p1.querySelector(`[data-team-channel="chan_${P1}"]`).textContent.includes('jenny-site'), 'the project channel, named by the project');
+  const defaultChan = p1.querySelector(`[data-team-channel="chan_${P1}"]`);
+  assert.equal(defaultChan.querySelector('.team-row__name').textContent, 'general', 'default project channel displays as # general inside the tree');
+  assert.equal(defaultChan.getAttribute('title'), '#general in jenny-site');
   assert.deepEqual([...p1.querySelectorAll('[data-team-tab-action="conv-open"]')].map((el) => el.textContent), ['Palette loader cleanup', 'Blog post draft']);
   assert.ok(p1.querySelector('[data-team-tab-action="conv-new"]'), 'a writer starts conversations');
   for (const button of h.view.qa('.team-projects button')) assert.ok(button.getAttribute('title'), 'every button has a tooltip: ' + button.outerHTML.slice(0, 80));
@@ -377,7 +379,8 @@ test('a project channel the chat rows do not hold is drawn as a row that is not 
   assert.equal(kids(h, P2).querySelector(`[data-team-channel="chan_${P2}"]`), null, 'no link to a channel that cannot open');
   assert.equal(loading().getAttribute('aria-disabled'), 'true');
   assert.equal(loading().getAttribute('title'), 'This channel is still loading.');
-  assert.ok(loading().textContent.includes('palette-tools'), 'named by the project');
+  assert.equal(loading().querySelector('.team-row__name').textContent, 'general', 'loading default channel shows general');
+  assert.match(loading().getAttribute('aria-label'), /#general in palette-tools/);
   const shown = () => h.view.q('[data-team-channel][aria-current="true"]')?.dataset.teamChannel ?? null;
   const before = shown();
   loading().click();

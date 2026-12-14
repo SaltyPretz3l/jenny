@@ -40,14 +40,7 @@ test('notifyEngineActivity writes a fire-and-forget engine.activity notification
   assert.equal(body.id, undefined, 'a notification must carry no id (no response expected)');
   assert.deepEqual(body.params, {});
 
-  // Batch4 transport off (older sidecar): the notification is suppressed —
-  // the multiplexer is the only inbound router that understands it.
-  client._setSidecarFeatureFlags({ multiplexer: false, chat_cancel: true });
-  client.notifyEngineActivity();
-  assert.equal(writes.length, 1, 'no engine.activity without the multiplexer transport');
-
   // Detached client: silent no-op, never a throw (heartbeats are best-effort).
-  client._setSidecarFeatureFlags({ multiplexer: true, chat_cancel: true });
   client.detachProcess();
   client.notifyEngineActivity();
   assert.equal(writes.length, 1);
@@ -107,9 +100,6 @@ test('notifySessionMailArrived writes the mid-turn rows for the live request and
   }
   proc.stdin.write = () => { throw new Error('pipe closed'); };
   assert.equal(client.notifySessionMailArrived({ sessionId: 's', requestId: 'r', rows }), false, 'a throwing write is not a hand-off');
-  client._setSidecarFeatureFlags({ multiplexer: false, chat_cancel: true });
-  assert.equal(client.notifySessionMailArrived({ sessionId: 's', requestId: 'r', rows }), false, 'never without the multiplexer');
-  client._setSidecarFeatureFlags({ multiplexer: true, chat_cancel: true });
   client.detachProcess();
   assert.equal(client.notifySessionMailArrived({ sessionId: 's', requestId: 'r', rows }), false);
   assert.equal(writes.length, 1);
@@ -148,9 +138,6 @@ test('notifyUserSteerArrived and notifyUserSteerWithdrawn write id-less steering
   }
   proc.stdin.write = () => { throw new Error('pipe closed'); };
   assert.equal(client.notifyUserSteerArrived({ sessionId: 's', requestId: 'r', items }), false, 'a throwing write is not a hand-off');
-  client._setSidecarFeatureFlags({ multiplexer: false, chat_cancel: true });
-  assert.equal(client.notifyUserSteerWithdrawn({ sessionId: 's', requestId: 'r', itemIds: ['a'] }), false, 'never without the multiplexer');
-  client._setSidecarFeatureFlags({ multiplexer: true, chat_cancel: true });
   client.detachProcess();
   assert.equal(client.notifyUserSteerArrived({ sessionId: 's', requestId: 'r', items }), false);
   assert.equal(writes.length, 2);
@@ -182,9 +169,6 @@ test('notifyJobSettled writes the mid-turn background-job notice for the live re
   }
   proc.stdin.write = () => { throw new Error('pipe closed'); };
   assert.equal(notifyJobSettled(client, { sessionId: 's', requestId: 'r', jobs }), false, 'a throwing write is not a hand-off');
-  client._setSidecarFeatureFlags({ multiplexer: false, chat_cancel: true });
-  assert.equal(notifyJobSettled(client, { sessionId: 's', requestId: 'r', jobs }), false, 'never without the multiplexer');
-  client._setSidecarFeatureFlags({ multiplexer: true, chat_cancel: true });
   client.detachProcess();
   assert.equal(notifyJobSettled(client, { sessionId: 's', requestId: 'r', jobs }), false);
   assert.equal(writes.length, 1);

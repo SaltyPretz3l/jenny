@@ -327,5 +327,6 @@ def _record_prefix_reuse(call: _StepCall, prefix_observation: Any) -> None:
             engine_type=kernel._config.engine_type,
             model=kernel._config.model,
             iteration=getattr(runtime, "current_iteration", None),
+            source_key=call.source_key,
         ),
     )

@@ -7,17 +7,23 @@ import time
 from typing import Any
 
 from sidecar.ai.routing.sub_agent_invocation import SubAgentIdentity
-from sidecar.ai.routing.subagent_contracts import (
-    SUBAGENT_BATCH_TOOL_NAME,
-    SubagentBatchRequest,
-    safe_batch_text,
-)
 from sidecar.ai.routing.subagent_telemetry import selected_route as _selected_route
+from sidecar.ai.tools.sanitization import sanitize_tool_output
 from sidecar.protocol import AGENT_PROGRESS_METHOD
 from sidecar.runtime.diagnostics import log_event
 from sidecar.runtime.rpc import notification
 
 logger = logging.getLogger("sidecar.ai.routing.subagent_batch")
+
+SUBAGENT_BATCH_TOOL_NAME = "subagent_batch"
+
+
+def safe_batch_text(value: Any, *, max_chars: int) -> str:
+    return sanitize_tool_output(
+        value,
+        max_chars=max_chars,
+        tool_name=SUBAGENT_BATCH_TOOL_NAME,
+    ).strip()
 
 
 def selected_route(router: Any | None) -> dict[str, str]:
@@ -113,9 +119,9 @@ def emit_progress(  # noqa: PLR0913 - agent.progress payload is fixed.
         if terminal_reason:
             payload["terminal_reason"] = terminal_reason
         if activity is not None:
-            payload['child_activity'] = activity
+            payload["child_activity"] = activity
         if reasoning_effort:
-            payload['reasoning_effort'] = safe_batch_text(reasoning_effort, max_chars=16)
+            payload["reasoning_effort"] = safe_batch_text(reasoning_effort, max_chars=16)
         writer(
             notification(
                 AGENT_PROGRESS_METHOD,
@@ -129,44 +135,8 @@ def emit_progress(  # noqa: PLR0913 - agent.progress payload is fixed.
             event="ai.router.subagent_batch_progress_write_failed",
             level=logging.WARNING,
             status="degraded",
-            request=None,
             started_at=time.monotonic(),
         )
-
-
-def log_batch_task_issue(  # noqa: PLR0913 - fixed diagnostic fields.
-    runtime: Any,
-    batch_identity: SubAgentIdentity,
-    task_identity: SubAgentIdentity,
-    *,
-    request: SubagentBatchRequest,
-    started_at: float,
-    status: str,
-    error: dict[str, Any] | None,
-    tasks_started: int,
-    tasks_completed: int,
-    iterations_used: int,
-    tool_results_used: int,
-    event: str = "ai.router.subagent_batch_task_failed",
-) -> None:
-    """Emit a redacted task-scoped lifecycle diagnostic."""
-
-    log_batch_event(
-        runtime,
-        batch_identity,
-        event=event,
-        level=logging.WARNING,
-        status=status,
-        request=request,
-        started_at=started_at,
-        task_id=task_identity.task_id,
-        ordinal=int(task_identity.task_id.rsplit(":", 1)[-1]),
-        tasks_started=tasks_started,
-        tasks_completed=tasks_completed,
-        iterations_used=iterations_used,
-        tool_results_used=tool_results_used,
-        error_code=str((error or {}).get("code") or "").strip() or None,
-    )
 
 
 def log_batch_event(  # noqa: PLR0913 - fixed diagnostic fields.
@@ -176,7 +146,6 @@ def log_batch_event(  # noqa: PLR0913 - fixed diagnostic fields.
     event: str,
     level: int,
     status: str,
-    request: SubagentBatchRequest | None,
     started_at: float,
     task_id: str | None = None,
     ordinal: int | None = None,
@@ -201,15 +170,13 @@ def log_batch_event(  # noqa: PLR0913 - fixed diagnostic fields.
             "batch_id": identity.invocation_id,
             "task_id": task_id,
             "ordinal": ordinal,
-            "task_count": len(request.tasks) if request else 0,
+            "task_count": 0,
             "tasks_started": max(0, tasks_started),
             "tasks_completed": max(0, tasks_completed),
             "iterations_used": max(0, iterations_used),
             "tool_results_used": max(0, tool_results_used),
-            "remaining_steps": max(0, request.max_total_steps - iterations_used) if request else 0,
-            "remaining_runtime_ms": (
-                max(0, request.max_total_runtime_ms - elapsed) if request else 0
-            ),
+            "remaining_steps": 0,
+            "remaining_runtime_ms": 0,
             "error_code": error_code,
             "allocator": _allocator_snapshot(runtime),
         },
@@ -242,6 +209,5 @@ __all__ = [
     "elapsed_ms",
     "emit_progress",
     "log_batch_event",
-    "log_batch_task_issue",
     "task_percent",
 ]

@@ -18,7 +18,6 @@ const path = require('node:path');
 
 const { ClientRegistry } = require('../../server/client-registry');
 const { loadHostConfig } = require('../../server/config');
-const { ControlLeases } = require('../../server/control-leases');
 const { createHostCore } = require('../../server/host-core');
 const { createAuthorizer } = require('../../server/team/authorize');
 const { decodeBase64url, keyPairFromSeed } = require('../../server/team/ids');
@@ -128,7 +127,7 @@ async function createHostEnv(t, clock, bridge, { projects = null } = {}) {
   // lookup); unset, it answers undefined and a conversation is visible to nobody, as team-main.js fails closed.
   const dmParticipants = (channelId) => env.dmParticipants?.(channelId);
   const parts = projects ? await createProjectParts(t, { fx, store, config, logger: fx.logger, core: () => live?.core ?? null,
-    leases: () => live?.leases ?? null, dmParticipants, files: projects === true ? {} : projects }) : null;
+    dmParticipants, files: projects === true ? {} : projects }) : null;
   const { authorize, sessionScope } = parts ? parts.authorizer : createAuthorizer({ directory: store.directory, dmParticipants });
   const realInvites = createInviteService({ store, clock, logger: fx.logger });
   const redeemCalls = [];
@@ -143,7 +142,7 @@ async function createHostEnv(t, clock, bridge, { projects = null } = {}) {
     const active = bridge();
     return bytes && active ? active.drop(bytes) : 0;
   };
-  // The parts a host restart replaces (a new boot epoch, client registry, leases, events and listener).
+  // The parts a host restart replaces (a new boot epoch, client registry, events and listener).
   let live = null;
   const unsubscribe = store.onMembershipChange((event) => {
     if (!REVOKE_EVENT_KINDS.has(event.kind) || !live) return;
@@ -152,7 +151,6 @@ async function createHostEnv(t, clock, bridge, { projects = null } = {}) {
       const device = devices.find((entry) => entry.device_id === deviceId);
       if (device) dropKey(device.public_key);
       live.clients.revokeDevice(deviceId);
-      live.leases.revokeDevice(deviceId);
       live.core.events.revokeDevice(deviceId);
     }
   });
@@ -167,8 +165,7 @@ async function createHostEnv(t, clock, bridge, { projects = null } = {}) {
   const dropAfterAnswer = (text) => { setTimeout(() => dropKey(text), 50).unref(); return 0; };
   async function startCore() {
     const clients = new ClientRegistry({ capacity: 64, perDeviceCapacity: 4 });
-    const leases = new ControlLeases();
-    const core = createHostCore({ config, clients, leases, authorize, guardRequired: true, maxEventClients: 64,
+    const core = createHostCore({ config, clients, authorize, guardRequired: true, maxEventClients: 64,
       logger: fx.logger, createBackend: parts ? parts.createBackend : fx.createBackend, teamCommands,
       ...(parts ? parts.coreOptions : {}) });
     const detach = parts ? parts.attach(core) : [];
@@ -189,14 +186,14 @@ async function createHostEnv(t, clock, bridge, { projects = null } = {}) {
     } } });
     const context = Object.freeze({
       config, bootEpoch: core.bootEpoch, bootSecret, store, directory, invites, authorize, clients,
-      leases, events: core.events, router, assetRoutes: parts ? parts.routes(core) : core.assetRoutes,
+      events: core.events, router, assetRoutes: parts ? parts.routes(core) : core.assetRoutes,
       ...(parts ? { onMemberStream: parts.onMemberStream } : {}),
       resourceLimits: config.resourceLimits, isReady: () => true, addresses, dropKey: dropAfterAnswer,
       notifyMembership: () => {},
       logger: fx.logger, sessionScope,
     });
     const listener = await createTeamListener(context);
-    live = { clients, leases, core, listener, detach };
+    live = { clients, core, listener, detach };
     Object.assign(env, { core, context, port: listener.port, bootSecret });
   }
   async function stopCore() {

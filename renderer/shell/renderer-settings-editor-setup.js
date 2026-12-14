@@ -20,7 +20,7 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
-  const { escapeHtml } = globalThis.stringUtils || require('../shared/string-utils');
+  const { escapeHtml } = globalThis.stringUtils || require('../../shared/string-utils');
   const hintsLib = globalThis.rendererIdeToolHints || (typeof require === 'function' ? require('../features/renderer-ide-tool-hints') : null);
 
   const HEADING_ID = 'settingsEditorSetupHeading';

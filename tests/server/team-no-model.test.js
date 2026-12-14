@@ -65,11 +65,8 @@ test('E19: a team host with no model endpoint reaches ready and spawns no sideca
     boot_epoch: context.bootEpoch, params, ...extra }, dispatchContext);
   // A General conversation seeded in the store: on a team host sessions.create makes none (E70).
   const sessionId = composition.backend.sessionStore.createSession({ title: 'No model' }).id;
-  const lease = await send('control.acquire', { takeover: false }, { session_id: sessionId });
-  assert.equal(lease.ok, true, JSON.stringify(lease));
   const begun = Date.now();
-  const sent = await send('chat.send', { prompt: 'hello' }, { session_id: sessionId,
-    control_generation: lease.lease.generation, expected_revision: context.router.snapshot(sessionId).session.revision });
+  const sent = await send('chat.send', { prompt: 'hello' }, { session_id: sessionId });
   const failure = sent.ok ? await waitForStreamFailure(composition.backend, sessionId) : sent.error;
   assert.ok(Date.now() - begun < 10_000, 'answered at once, no hang');
   // The failure a host gives when its sidecar is down; no new error code.

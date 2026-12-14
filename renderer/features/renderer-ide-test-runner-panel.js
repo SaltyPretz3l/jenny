@@ -51,7 +51,7 @@
   // List/header controls whose data attribute names the equivalent control across a re-render.
   const FOCUS_ATTRS = ['run', 'abort', 'remove', 'show-output', 'gate-config', 'gate-mode'].map((name) => `data-test-runner-${name}`);
 
-  const defaultEscapeHtml = (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+  const defaultEscapeHtml = (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
   function isStopUnconfirmed(state, configId) {
     const last = lastRecord(state, configId);

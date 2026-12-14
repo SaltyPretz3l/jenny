@@ -32,7 +32,7 @@ const ids = Object.freeze({
   printable: idOf(/^[!-~]{1,512}$/u),
 });
 
-const isRecord = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+const { isRecord } = require('../value-utils');
 const list = (value, max) => (Array.isArray(value) ? value.slice(0, max) : []);
 const count = (value) => (Number.isSafeInteger(value) && value > 0 ? value : 0);
 const stamp = (value) => (typeof value === 'string' && value.length <= 40 ? cleanText(value, 40) : '');

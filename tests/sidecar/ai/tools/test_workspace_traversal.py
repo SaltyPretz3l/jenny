@@ -397,3 +397,55 @@ def test_unicode_path_names_do_not_crash(guard: WorkspaceGuard, payload: str) ->
     with pytest.raises(ToolExecutionFailure) as excinfo:
         guard.resolve_read_path(payload)
     assert excinfo.value.code == CMP_TOOL_INVALID_PATH
+
+
+# ── Containment before existence (session review 2026-12-14, F4) ─────
+
+
+def test_missing_outside_absolute_path_says_outside_not_missing(
+    guard: WorkspaceGuard, outside_file: Path
+) -> None:
+    missing = outside_file.parent / "never-created" / "notes.md"
+
+    for resolve in (guard.resolve_read_path, guard.resolve_list_path):
+        with pytest.raises(ToolExecutionFailure) as excinfo:
+            resolve(str(missing))
+        assert excinfo.value.code == CMP_TOOL_OUTSIDE_WORKSPACE
+        assert "does not exist" not in excinfo.value.message
+        assert "list_dir" not in excinfo.value.message
+
+
+def test_existing_and_missing_outside_paths_get_the_same_answer(
+    guard: WorkspaceGuard, outside_file: Path
+) -> None:
+    answers = []
+    for path in (outside_file, outside_file.parent / "missing.txt"):
+        with pytest.raises(ToolExecutionFailure) as excinfo:
+            guard.resolve_read_path(str(path))
+        answers.append((excinfo.value.code, excinfo.value.message))
+
+    assert answers[0] == answers[1]
+
+
+def test_missing_absolute_path_escaping_by_dotdot_says_outside(
+    guard: WorkspaceGuard, tmp_path: Path
+) -> None:
+    escaping = tmp_path / "sub" / ".." / ".." / "elsewhere" / "x.txt"
+
+    with pytest.raises(ToolExecutionFailure) as excinfo:
+        guard.resolve_read_path(str(escaping))
+
+    assert excinfo.value.code == CMP_TOOL_OUTSIDE_WORKSPACE
+
+
+@pytest.mark.parametrize("relative", [False, True])
+def test_missing_inside_path_still_says_missing(
+    guard: WorkspaceGuard, tmp_path: Path, relative: bool
+) -> None:
+    requested = "src/missing.py" if relative else str(tmp_path / "src" / "missing.py")
+
+    with pytest.raises(ToolExecutionFailure) as excinfo:
+        guard.resolve_read_path(requested)
+
+    assert excinfo.value.code == CMP_TOOL_INVALID_PATH
+    assert "path does not exist" in excinfo.value.message

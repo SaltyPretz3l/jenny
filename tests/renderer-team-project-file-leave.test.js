@@ -8,6 +8,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { JSDOM } = require('jsdom');
 
+const { settle, trackFrames } = require('./helpers/team-settings-harness');
 const panes = require('../renderer/team/renderer-team-project-file-pane');
 
 const TEAM = 'team_BBBBBBBBBBBBBBBBBBBBBB';
@@ -19,10 +20,11 @@ const LIST = { ok: true, entries: ENTRIES, next_cursor: null, total: ENTRIES.len
 const OFFLINE = 'You are offline. Save when the team host is back.';
 const textRead = (path, text) => ({ ok: true, path, size: Buffer.byteLength(text), text, truncated: false, binary: false });
 
-async function flush(rounds = 4) { for (let i = 0; i < rounds; i += 1) await new Promise((resolve) => setTimeout(resolve, 0)); }
+async function flush(rounds = 4) { for (let i = 0; i < rounds; i += 1) await settle(); }
 
 function mount(t, { mode = 'column', state = { online: true } } = {}) {
   const dom = new JSDOM('<!doctype html><body><div id="root"></div></body>', { pretendToBeVisual: true });
+  const untrackFrames = trackFrames(dom.window); // the pane draws on an animation frame, which `flush` waits for
   const saved = ['window', 'document', 'inventory', 'inventoryTextField'].map((k) => [k, globalThis[k]]);
   globalThis.window = dom.window;
   globalThis.document = dom.window.document;
@@ -42,6 +44,7 @@ function mount(t, { mode = 'column', state = { online: true } } = {}) {
     writes: { mayWrite: () => true, online: () => state.online }, onClose: () => closed.push(true) });
   t.after(() => {
     pane.dispose();
+    untrackFrames();
     for (const [k, v] of saved) { if (v === undefined) delete globalThis[k]; else globalThis[k] = v; }
   });
   const h = {

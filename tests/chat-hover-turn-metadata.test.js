@@ -7,9 +7,10 @@ const format = value => value;
 const { JSDOM } = require('jsdom');
 const { createTranscriptActionRenderer } = require('../renderer/chat/renderer-transcript-actions');
 const { buildMessageActionModel } = require('../renderer/chat/chat-bubble-action-utils');
-const { escapeHtml } = require('../renderer/shared/string-utils');
+const { escapeHtml } = require('../shared/string-utils');
 const { buildTurnEventFromStreamPayload } = require('../renderer/chat/renderer-turn-reducer');
-const { projectTurnTree } = require('../renderer/chat/renderer-turn-tree-projector');
+const { projectTurnTree } = require('../shared/renderer-turn-tree-projector');
+const { assertDeclares, loadCascade } = require('./helpers/css-cascade');
 
 test('long metadata is focusable, fully exposed, escaped, and retains action targets', () => {
   const renderer = createTranscriptActionRenderer({ buildMessageActionModel, escapeHtml });
@@ -27,9 +28,9 @@ test('long metadata is focusable, fully exposed, escaped, and retains action tar
     for (const button of dom.window.document.querySelectorAll('[data-message-action]')) {
       assert.equal(button.dataset.messageId, 'reply');
     }
-    const css = require('fs').readFileSync(require('path').join(__dirname, '../styles/chat-hover-actions-v2.css'), 'utf8');
-    assert.match(css, /\.chat-hover-meta:focus\s*\{[^}]*white-space: normal;[^}]*overflow-wrap: anywhere;/);
-    assert.match(css, /\.chat-entry:focus-within \.chat-hover-row/);
+    const css = loadCascade();
+    assertDeclares(css, '.chat-hover-meta:focus', { 'white-space': 'normal', 'overflow-wrap': 'anywhere' });
+    assert.ok(css.rulesFor('.chat-entry:focus-within .chat-hover-row').length > 0, 'a focused entry shows its hover row');
   } finally { dom.window.close(); }
 });
 const { createArticleMarkupPipeline } = require('../renderer/chat/renderer-render-pipeline-article-markup');

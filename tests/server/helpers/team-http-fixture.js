@@ -13,7 +13,6 @@ const net = require('node:net');
 const { command } = require('../../helpers/command-router-fixture');
 const { loadHostConfig } = require('../../../server/config');
 const { ClientRegistry } = require('../../../server/client-registry');
-const { ControlLeases } = require('../../../server/control-leases');
 const { createHostCore } = require('../../../server/host-core');
 const { createAuthorizer } = require('../../../server/team/authorize');
 const { createInviteService } = require('../../../server/team/invites');
@@ -49,7 +48,6 @@ async function createTeamHttpFixture(t, {
   const opened = store.open();
   if (!opened.ok) throw new Error(`store open failed: ${opened.error.reason}`);
   const clients = new ClientRegistry({ capacity: 64, perDeviceCapacity: 4 });
-  const leases = new ControlLeases();
   // As team-main.js wires it: a conversation's project from the host's own session index.
   let core = null;
   let chat = null;
@@ -75,7 +73,7 @@ async function createTeamHttpFixture(t, {
     publish: (type, payload, options) => core.events.publish(type, payload, options) }) : null;
   const teamCommands = withChat || models ? createTeamCommands({ store, invites: realInvites, directory: store.directory,
     clock, logger: fx.logger, chat: chat?.commands ?? null, models: models?.commands ?? null }) : undefined;
-  core = createHostCore({ config, clients, leases, authorize, guardRequired: true, maxEventClients: 64,
+  core = createHostCore({ config, clients, authorize, guardRequired: true, maxEventClients: 64,
     logger: fx.logger, createBackend: fx.createBackend, teamCommands, sessionScope });
   if (chat) await chat.start();
   const modelUnsubscribes = models ? models.attach() : [];
@@ -86,7 +84,7 @@ async function createTeamHttpFixture(t, {
   const memberStreamCalls = [];
   const context = Object.freeze({
     config, bootEpoch: core.bootEpoch, bootSecret, store, directory: store.directory, invites, authorize, clients,
-    leases, events: core.events, router: core.router,
+    events: core.events, router: core.router,
     assetRoutes: models ? async (ctx) => await core.assetRoutes(ctx) || await models.routes(ctx) : core.assetRoutes,
     resourceLimits: { ...config.resourceLimits, ...(resourceLimits || {}) }, isReady: () => ready,
     addresses: () => ['192.0.2.7:4242'],
@@ -225,6 +223,8 @@ function pause(ms) {
 }
 
 async function waitUntil(predicate, { attempts = 100, interval = 20 } = {}) {
+  // Left on the real clock on purpose (row 241): tests outside tests/server use this through team-client-host and
+  // depend on a real timer tick passing between two polls (team-force-local-transitions, team-connection-lifecycle).
   for (let index = 0; index < attempts; index += 1) {
     if (predicate()) return true;
     await pause(interval);

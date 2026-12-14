@@ -11,7 +11,6 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, NamedTuple
 
-from sidecar.ai.feature_flags import FEATURE_CANONICAL_TURN_EVENTS, is_feature_flag_enabled
 from sidecar.ai.routing.iteration_limits import effective_chunk_inactivity_seconds
 from sidecar.ai.routing.mutation_change_set_lifecycle import bind_run_context
 from sidecar.ai.tools.plan_artifact_policy import PLAN_ARTIFACT_WRITE_ARG
@@ -52,10 +51,6 @@ def _resume_event_writer(
     *, plan: ApprovalPlan, stack: Any, notification_writer: Any, seq_state: dict[str, int],
 ) -> Callable[[Any], None]:
     """Return the streaming emit that writes each loop event, plus its canonical turn event."""
-    canonical_turn_events_enabled = is_feature_flag_enabled(
-        stack.config.feature_flags or {},
-        FEATURE_CANONICAL_TURN_EVENTS,
-    )
 
     def _serialize_and_write(event: Any) -> None:
         msg = _serialize_loop_event(
@@ -67,19 +62,18 @@ def _resume_event_writer(
         )
         if msg is not None:
             notification_writer(msg)
-        if canonical_turn_events_enabled:
-            next_seq = int(seq_state.get("seq", 0)) + 1
-            canonical_msg = _serialize_turn_event(
-                event,
-                plan.request_id,
-                trace_id=plan.trace_id,
-                session_id=plan.session_id,
-                turn_id=plan.request_context.logical_turn_id or plan.request_id,
-                seq=next_seq,
-            )
-            if canonical_msg is not None:
-                seq_state["seq"] = next_seq
-                notification_writer(canonical_msg)
+        next_seq = int(seq_state.get("seq", 0)) + 1
+        canonical_msg = _serialize_turn_event(
+            event,
+            plan.request_id,
+            trace_id=plan.trace_id,
+            session_id=plan.session_id,
+            turn_id=plan.request_context.logical_turn_id or plan.request_id,
+            seq=next_seq,
+        )
+        if canonical_msg is not None:
+            seq_state["seq"] = next_seq
+            notification_writer(canonical_msg)
 
     return _serialize_and_write
 
@@ -151,6 +145,7 @@ def build_resume_runtime(  # noqa: PLR0913 - the closure's request inputs, passe
         cancel_handle=cancel_handle,
         observation_store=getattr(stack, "tool_observations", None),
         request_context=plan.request_context,
+        prompt_execution_context=getattr(plan, "prompt_execution_context", None),
         sub_agent_slot_allocator=getattr(stack, "sub_agent_slot_allocator", None),
         tool_call_limit=tool_call_limit,
         tool_calls_consumed=consumed_tool_calls,
@@ -159,9 +154,11 @@ def build_resume_runtime(  # noqa: PLR0913 - the closure's request inputs, passe
     effective_runtime.recall_history = build_recall_history(
         canonical_session_messages, (live_params or {}).get("messages"),
     )
-    from sidecar.ai.routing.quota_runtime import restore_runtime_quota
     if getattr(plan, "quota_state_json", None) is not None:
-        restore_runtime_quota(effective_runtime, stack.config, plan.quota_state_json)
+        _resume_hub.restore_quota_or_refuse(
+            effective_runtime, stack.config, plan.quota_state_json,
+            request_ids=(plan.request_id, plan.trace_id, plan.session_id),
+        )
 
     # Preserve the paused turn's tool-call namespace across approval resume.
     for _plan_call in plan.tool_calls:

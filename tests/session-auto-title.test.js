@@ -17,8 +17,7 @@ const {
   beginRuntimeInferenceInitialization,
   completeRuntimeInferenceInitialization,
 } = require('../services/session-runtime/inference-protocol');
-const { deriveSessionTitleFromMessage } = require('../renderer/shared/string-utils');
-const { buildFeatureFlagDefaults, INTERNAL_FEATURE_FLAG_KEYS } = require('../services/feature-flags');
+const { deriveSessionTitleFromMessage } = require('../shared/string-utils');
 const { REQUEST_TIMEOUT_MS_BY_METHOD } = require('../services/backend/sidecar-request-timeouts');
 const { AUTHORITY, createAdapterHarness, request, waitFor } = require('./helpers/session-runtime-chat-adapter-harness');
 const {
@@ -88,8 +87,6 @@ test('skips, in order, each with its own reason and no sidecar call', async (t) 
   const infer = fakeInference({ title: 'Resumable streams' });
   const run = (patch) => maybeGenerateSessionTitle({ ...service, ...patch }, id, { requestInference: infer });
 
-  assert.deepEqual(await run({ featureFlags: { session_model_titles: false } }),
-    { applied: false, reason: 'flag_off' });
   assert.deepEqual(await run({ hostMode: 'server' }), { applied: false, reason: 'hosted_mode' });
   assert.deepEqual(await run({ sidecarClient: null }), { applied: false, reason: 'sidecar_unavailable' });
   assert.deepEqual(await run({ sidecarManager: { getStatus: () => ({ phase: 'starting' }) } }),
@@ -99,8 +96,6 @@ test('skips, in order, each with its own reason and no sidecar call', async (t) 
   store.appendMessage(id, { role: 'user', content: 'second' });
   assert.deepEqual(await run({}), { applied: false, reason: 'not_eligible' });
   assert.equal(infer.calls.length, 0);
-  // Order: the flag is checked before everything else.
-  assert.equal((await run({ featureFlags: { session_model_titles: false }, hostMode: 'server', sidecarClient: null })).reason, 'flag_off');
   assert.equal((await run({ hostMode: 'server', sidecarClient: null })).reason, 'hosted_mode');
 });
 
@@ -432,12 +427,11 @@ test('every way an eligible chat goes unnamed leaves a log line', async (t) => {
   ]);
 });
 
-test('a turn that was never eligible, or a chat with the flag off, logs nothing', async (t) => {
+test('a turn that was never eligible logs nothing', async (t) => {
   const { store, service, logs } = fixture(t);
   const secondTurn = seedChat(store, { title: 'Chosen by hand' });
   await maybeGenerateSessionTitle(service, secondTurn, { requestInference: fakeInference({ title: 'x' }) });
   await maybeGenerateSessionTitle({ ...service, currentModel: '', currentStatus: {} }, secondTurn, { requestInference: fakeInference({ title: 'x' }) });
-  await maybeGenerateSessionTitle({ ...service, featureFlags: { session_model_titles: false } }, seedChat(store), { requestInference: fakeInference({ title: 'x' }) });
   assert.deepEqual(logs, []);
 });
 
@@ -496,10 +490,4 @@ test('without a session runtime the local-only method fails closed, since no rou
 
 test('the request timeout row exists', () => {
   assert.equal(REQUEST_TIMEOUT_MS_BY_METHOD['session.generate_title'], 20_000);
-});
-
-test('session_model_titles is an internal default-on flag with env rollback', () => {
-  assert.equal(buildFeatureFlagDefaults({}).session_model_titles, true);
-  assert.equal(buildFeatureFlagDefaults({ JENNY_ENABLE_SESSION_MODEL_TITLES: '0' }).session_model_titles, false);
-  assert.ok(INTERNAL_FEATURE_FLAG_KEYS.includes('session_model_titles'));
 });

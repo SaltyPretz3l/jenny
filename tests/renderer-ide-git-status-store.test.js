@@ -7,11 +7,7 @@ const { createIdeGitStatusStore, buildSnapshot } = require('../renderer/features
 
 const settle = (ms = 15) => new Promise((resolve) => setTimeout(resolve, ms));
 
-function deferred() {
-  let resolve;
-  const promise = new Promise((done) => { resolve = done; });
-  return { promise, resolve };
-}
+const { deferred } = require('./helpers/deferred');
 
 function repoResult(overrides) {
   return Object.assign({

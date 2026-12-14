@@ -20,11 +20,20 @@ from sidecar.ai.routing.iteration_limits import (
     BROWSER_USE_TOOL_ID,
     COMPUTER_USE_TOOL_ID,
     RUN_VIEW_RESTART_TOOL_ID,
+    tool_timeout_for_runtime,
 )
 from sidecar.ai.tools.models import ToolCallRequest
 
 # Electron's consent guard can extend a pending answer to 4 hours at most.
 _MAX_BROWSER_CONSENT_WAIT_SECONDS = 4 * 60 * 60.0
+
+
+def resolve_tool_timeout_for_runtime(
+    kernel: Any,
+    runtime: Any | None,
+    call: ToolCallRequest | None = None,
+) -> float | None:
+    return tool_timeout_for_runtime(kernel._config, runtime, call)
 
 
 def ask_user_wait_started_at(

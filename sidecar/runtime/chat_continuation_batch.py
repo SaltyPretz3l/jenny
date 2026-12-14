@@ -193,7 +193,7 @@ def _honor_approved_call(run: Any, result: Any, policy: Any, approval: Any) -> t
     )
     if not rest.tool_calls:
         return None, result
-    remaining, kept = _tool_loop.tool_loop_recovery.approval_with_recovery(
+    remaining, kept = _tool_loop.tool_loop_calls_phases.approval_with_recovery(
         run, rest, policy_decisions_by_call=policy.decisions_by_call
     )
     if kept.tool_calls != rest.tool_calls:
@@ -204,7 +204,7 @@ def _honor_approved_call(run: Any, result: Any, policy: Any, approval: Any) -> t
 def _check_approval(run: Any, result: Any, policy: Any, approvals: list[Any] | None) -> None:
     before_outcomes = tuple(run.outcomes)
     before_messages = [dict(item) for item in run.working_messages]
-    approval, approved = _tool_loop.tool_loop_recovery.approval_with_recovery(
+    approval, approved = _tool_loop.tool_loop_calls_phases.approval_with_recovery(
         run, result, policy_decisions_by_call=policy.decisions_by_call
     )
     granted_call_id = _approved_call_id(run)

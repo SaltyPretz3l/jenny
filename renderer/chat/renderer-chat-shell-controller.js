@@ -20,7 +20,7 @@
     if (['getSessionId', 'setSessionId', 'isCurrent'].every((key) => typeof injected[key] === 'function')) return injected;
     throw new TypeError('createChatShellController: sessionContext needs getSessionId, setSessionId and isCurrent.');
   }
-  const { isPrimarySessionId = () => false } = (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)) || {};
+  const { isPrimarySessionId = () => false } = (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)) || {};
   function createChatShellController(deps) {
     const { state, slashDependencies, compactionCoordinator } = deps;
     const sessionContext = resolvePaneSessionContext(deps);

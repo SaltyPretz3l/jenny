@@ -14,7 +14,7 @@ import pytest
 
 from sidecar.ai.host_policy import HOST_ALLOWED_RPC_METHODS
 from sidecar.ai.routing.mutation_change_set_lifecycle import MutationChangeSetLifecycle
-from sidecar.ai.tools.builtins import filesystem
+from sidecar.ai.tools.builtins import filesystem, filesystem_write
 from sidecar.ai.tools.contracts import ToolExecutionFailure, ToolHandlerResult
 from sidecar.ai.tools.workspace import WorkspaceGuard
 from sidecar.ai.tools.workspace_mutation_journal_contract import workspace_identity
@@ -398,7 +398,7 @@ def test_journaled_write_fault_inside_the_tool_rolls_back(
     def failing_bytes_write(*_args: object, **_kwargs: object) -> None:
         raise ToolExecutionFailure(code="CMP-TOOL-0006", message="injected", retryable=True)
 
-    monkeypatch.setattr(filesystem, "write_hosted_bytes_after_read", failing_bytes_write)
+    monkeypatch.setattr(filesystem_write, "write_hosted_bytes_after_read", failing_bytes_write)
     result = env.apply(
         [
             _replace("s-1", "first.txt", "two", "2", _hash_file(first)),

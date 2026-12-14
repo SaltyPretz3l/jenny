@@ -11,7 +11,6 @@
   root.rendererSetupSceneUtils = factory(root);
 })(typeof globalThis !== 'undefined' ? globalThis : this, function (root) {
   'use strict';
-  var jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   function resolveDependency(globalKey, requirePath) {
     if (root && typeof root[globalKey] !== 'undefined') {
       return root[globalKey];
@@ -30,80 +29,37 @@
     return resolveDependency('inventoryStepModal', '../../inventory/step-modal');
   }
 
-  var escapeHtml = resolveDependency('stringUtils', '../../shared/string-utils').escapeHtml;
+  var escapeHtml = resolveDependency('stringUtils', '../../../shared/string-utils').escapeHtml;
 
   // Canonical renderer setup registry. Tile order, persistence names, and
   // user-facing counts are projections of this one table so adding an optional
   // step cannot silently drift another surface.
+  // The saved setup steps (row 191: the first-run sheet draws none of them). Kept for the stored state's keys
+  // and the health rule: `snake` is the persisted name, `health` says what the step counts toward.
   var SETUP_STEP_REGISTRY = Object.freeze([
-    Object.freeze({ id: 'workspaceRoot', snake: 'workspace_root', order: 0,
-      title: jt('setup.common.workspaceRootTitle', 'Choose workspace root'), description: jt('setup.common.workspaceRootDescription', 'Pick the folder Jenny should treat as your working project.'),
-      tile: true, health: 'workspace' }),
-    Object.freeze({ id: 'localModel', snake: 'local_model', order: 1,
-      title: jt("sceneUtils.useOllamaOnThisComputer", "Use Ollama on this computer"), description: jt("sceneUtils.installOrSelectAModelHereOrConnectAn", "Install or select a model here, or connect an existing server below."),
-      tile: true, health: 'model' }),
-    Object.freeze({ id: 'endpoint', snake: 'endpoint', order: 2,
-      title: jt("sceneUtils.connectAnExistingServer", "Connect an existing server"), description: jt("sceneUtils.useALocalOrPrivateNetworkServerNoOllama", "Use a local or private-network server. No Ollama install or model download required."),
-      tile: true, health: 'model' }),
-    Object.freeze({ id: 'personality', snake: 'personality', order: 3,
-      title: jt('setup.common.personalityTitle', 'Personality & name'), description: jt('setup.common.personalityDescription', 'Pick a profile, name your assistant, and add custom flavor.'),
-      tile: true, health: 'optional' }),
-    Object.freeze({ id: 'skills', snake: 'skills', order: 4,
-      title: jt('setup.common.skillsTitle', 'Review skills & MCP'), description: jt('setup.common.skillsDescription', 'Glance at the skills and MCP tools Jenny will use.'),
-      tile: true, health: 'optional' }),
-    Object.freeze({ id: 'capabilities', snake: 'capabilities', order: 5,
-      title: jt('setup.common.capabilitiesTitle', 'Choose tools & permissions'), description: jt('setup.common.capabilitiesDescription', 'Review network, workspace, and memory capabilities.'),
-      tile: true, health: 'optional' }),
+    Object.freeze({ id: 'workspaceRoot', snake: 'workspace_root', order: 0, health: 'workspace' }),
+    Object.freeze({ id: 'localModel', snake: 'local_model', order: 1, health: 'model' }),
+    Object.freeze({ id: 'endpoint', snake: 'endpoint', order: 2, health: 'model' }),
+    Object.freeze({ id: 'personality', snake: 'personality', order: 3, health: 'optional' }),
+    Object.freeze({ id: 'skills', snake: 'skills', order: 4, health: 'optional' }),
+    Object.freeze({ id: 'capabilities', snake: 'capabilities', order: 5, health: 'optional' }),
   ]);
   var STEPS = Object.freeze(SETUP_STEP_REGISTRY.reduce(function buildStepMap(result, spec) {
     result[spec.id] = spec;
     return result;
   }, {}));
-  // Bump only when the disclosure text changes materially.
-  var DISCLOSURE_VERSION = '1';
+  // Bump only when the disclosure text changes materially (canonical source: shared/setup-disclosure.js).
+  var setupDisclosure = resolveDependency('jennySetupDisclosure', '../../../shared/setup-disclosure');
+  var DISCLOSURE_VERSION = (setupDisclosure && setupDisclosure.DISCLOSURE_VERSION) || '1';
   var STEP_ORDER = Object.freeze(SETUP_STEP_REGISTRY.map(function readId(spec) { return spec.id; }));
-  var STEP_SCENE = Object.freeze({
-    workspaceRoot: 'workspaceRoot',
-    localModel: 'modelLibrary',
-    endpoint: 'endpoint',
-    personality: 'personality',
-    skills: 'skills',
-    capabilities: 'capabilities',
-    // Derived engine row -> gate scene; this is not a persisted setup step or health input.
-    localEngine: 'ollamaEngine',
-  });
 
   function snakeStepKey(camelKey) {
     var spec = STEPS[camelKey];
     return spec ? spec.snake : String(camelKey || '');
   }
 
-  function setupStepEyebrow(stepId) {
-    var spec = STEPS[stepId];
-    return spec ? 'Setup · ' + (spec.order + 1) + ' of ' + STEP_ORDER.length : 'Setup';
-  }
-
-  var STATUS_META = Object.freeze({
-    done: { tone: 'success', label: jt('common.done', 'Done') },
-    skipped: { tone: 'muted', label: jt('setup.common.skipped', 'Skipped') },
-    error: { tone: 'danger', label: jt('setup.common.needsAttention', 'Needs attention') },
-    pending: { tone: 'pending', label: jt('setup.common.pending', 'Pending') },
-  });
-
-  function statusMeta(status) {
-    return STATUS_META[String(status || '')] || STATUS_META.pending;
-  }
-
   function isTerminalStatus(status) {
     return status === 'done' || status === 'skipped';
-  }
-
-  function countCompletedSteps(steps) {
-    var done = 0;
-    for (var i = 0; i < STEP_ORDER.length; i += 1) {
-      if (isTerminalStatus(steps && steps[STEP_ORDER[i]])) done += 1;
-    }
-    return done;
   }
 
   // UIUX-005: renderer-side twin of services/shell-config-setup-state.js's
@@ -190,13 +146,8 @@
     SETUP_STEP_REGISTRY: SETUP_STEP_REGISTRY,
     DISCLOSURE_VERSION: DISCLOSURE_VERSION,
     STEP_ORDER: STEP_ORDER,
-    STEP_SCENE: STEP_SCENE,
-    STATUS_META: STATUS_META,
-    statusMeta: statusMeta,
     snakeStepKey: snakeStepKey,
-    setupStepEyebrow: setupStepEyebrow,
     isTerminalStatus: isTerminalStatus,
-    countCompletedSteps: countCompletedSteps,
     computeSetupHealth: computeSetupHealth,
   };
 });

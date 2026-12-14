@@ -660,7 +660,7 @@ def live_stack(
         ("MemoryStore", lambda _path: MagicMock()),
         ("ContextBuilder", lambda *_args, **_kwargs: MagicMock()),
         ("MCPClient", lambda **_kwargs: MagicMock()),
-        ("ChatRouter", lambda **_kwargs: MagicMock()),
+        ("AgentKernel", lambda **_kwargs: MagicMock()),
         ("HarnessSnapshotBuilder", lambda **_kwargs: MagicMock()),
         ("resolve_memory_db_path", lambda _config: str(tmp_path / "memory.db")),
         ("resolve_background_runtime_root", lambda _config: tmp_path / "runtime"),

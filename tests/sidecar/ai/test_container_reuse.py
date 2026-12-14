@@ -101,7 +101,7 @@ def fakes(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     monkeypatch.setattr(container_mod, "MonitorManager", _Monitor)
     monkeypatch.setattr(container_mod, "MCPClient", _Client)
     monkeypatch.setattr(container_mod, "ContextBuilder", lambda *a, **kw: MagicMock())
-    monkeypatch.setattr(container_mod, "ChatRouter", lambda **kw: MagicMock())
+    monkeypatch.setattr(container_mod, "AgentKernel", lambda **kw: MagicMock())
     monkeypatch.setattr(container_mod, "HarnessSnapshotBuilder", lambda **kw: MagicMock())
     monkeypatch.setattr(
         container_mod, "resolve_memory_db_path", lambda cfg: cfg.memory_db_path or "memory-default"
@@ -279,7 +279,7 @@ def test_a_failure_after_a_rebuild_closes_only_what_the_candidate_built(
     def fail(**_kwargs: Any) -> Any:
         raise RuntimeError("router failed")
 
-    monkeypatch.setattr(container_mod, "ChatRouter", fail)
+    monkeypatch.setattr(container_mod, "AgentKernel", fail)
     with pytest.raises(RuntimeError, match="router failed"):
         container.configure(_config(memory_db_path="b.db", model="model-b"))
 

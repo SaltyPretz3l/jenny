@@ -9,63 +9,16 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 RENDERER = ROOT / "renderer"
 INVENTORY = RENDERER / "inventory"
-TAG_RE = re.compile(r"<\s*(button|input|select)\b", flags=re.IGNORECASE)
+TAG_RE = re.compile(r"<(button|input|select)(?=[\s/>]|$)", flags=re.IGNORECASE)
 CREATE_ELEMENT_RE = re.compile(
     r"\bcreateElement\(\s*['\"](button|input|select)['\"]", flags=re.IGNORECASE
 )
 HTML_SUFFIXES = {".tsx", ".jsx", ".html"}
 JS_SUFFIXES = {".js", ".mjs"}
 LEGACY_RAW_PRIMITIVE_ALLOWLIST = {
-    # Active root-shell legacy debt. The cap is a ceiling (count <= cap passes), so
-    # it never self-tightens: after markup is removed, re-measure and lower it here
-    # rather than leaving stale headroom behind. It only ever moves down.
-    "index.html": {"html_tag": 38},
-    # Active root renderer markup/string-template debt tracked by the same finding.
-    "renderer/chat/renderer-approval-block.js": {"html_tag": 3},
-    "renderer/chat/renderer-user-questions-block.js": {"html_tag": 6},
-    "renderer/chat/renderer-artifact-card-utils.js": {"html_tag": 1},
-    "renderer/features/renderer-artifacts-render.js": {"html_tag": 3},
-    "renderer/features/renderer-interactive-panel-utils.js": {"html_tag": 7},
-    "renderer/chat/renderer-render-pipeline-render-effects.js": {"create_element": 1},
-    "renderer/chat/renderer-render-pipeline-thread-dom.js": {"html_tag": 1},
-    "renderer/shell/renderer-sidebar-utils.js": {"html_tag": 2},
-    # Nav-overhaul top rail: the rail's tab-button template is permanent
-    # infrastructure (the sole view-switch nav); tracked under REV-20260424-RENDERER-048.
-    "renderer/shell/renderer-toprail-utils.js": {"html_tag": 1},
-    # Settings nav rail: the section/disclosure tab-button templates are permanent
-    # infrastructure (the sole Settings-section nav, generated from the section
-    # registry). Same rationale as the top rail — net moved here from index.html.
-    "renderer/shell/renderer-settings-nav-utils.js": {"html_tag": 2},
-    # Ollama engine gate: copied native install opt-in checkbox; inventory has no
-    # form-input primitive. Measured one raw input and no other raw primitives;
-    # the total numeric allowlist budget measures 114 after the wizard scene exits.
-    "renderer/features/setup-scenes/ollama-engine-gate.js": {"html_tag": 1},
-    "renderer/features/renderer-skills-utils.js": {"html_tag": 1},
-    # renderer/shell/renderer-toast-utils.js held {"html_tag": 2} for the
-    # dismiss and action <button> string templates. The redesign builds both
-    # with createElement + textContent instead of hand-escaped markup, so the
-    # same two buttons are now create_element -- identical debt, safer form,
-    # and it drops the escaping the old templates had to get right by hand.
-    # Revisit with the rest when an inventory `button` primitive ships.
-    "renderer/shell/renderer-toast-utils.js": {"create_element": 2},
-    "renderer/chat/renderer-transcript-actions.js": {"html_tag": 1},
-    "renderer/chat/renderer-transcript-interactions.js": {"html_tag": 4},
-    "renderer/chat/renderer-turn-row-render-utils.js": {"html_tag": 1},
-    "renderer/features/renderer-mermaid-utils.js": {"create_element": 4},
-    "renderer/shell/renderer-workspace-chrome-utils.js": {"create_element": 9},
-    "renderer/features/renderer-artifact-document-render.js": {"html_tag": 2, "create_element": 2},
-    # Phase 6F observability surfacing — buttons/selects emitted as static markup
-    # for new UI surfaces that have no inventory equivalent. Tracked separately
-    # from REV-20260424-RENDERER-048 as scoped UI debt; revisit when an
-    # inventory `button` / `select` primitive ships.
-    "renderer/shell/renderer-health-pill-markup-utils.js": {"html_tag": 1},
-    "renderer/chat/renderer-approval-batch-utils.js": {"html_tag": 3},
-    # -2 (3->1): the message-level "Copy reasoning" button was removed (the
-    # reasoning block no longer carries a copy affordance), and the group
-    # expand-all toggle went with it -- the file has no expand-all markup left.
-    # The remaining 1 is the per-phase `reasoning-row-header` toggle <button>;
-    # revisit when an inventory `button` primitive ships.
-    "renderer/chat/renderer-transcript-reasoning-v2.js": {"html_tag": 1},
+    # Active root-shell legacy debt. Self-tightening: count == cap passes, count < cap
+    # fails so removed raw primitives cannot leave stale headroom behind. Moves down only.
+    "index.html": {"html_tag": 33},
 }
 EXCLUDED_TOP_LEVEL_DIRS = {
     ".git",
@@ -143,8 +96,9 @@ def allowed_count(relative_path: str, kind: str) -> int:
 
 
 def find_violations() -> list[str]:
+    occurrences = collect_occurrences()
     violations: list[str] = []
-    for (relative_path, kind), locations in sorted(collect_occurrences().items()):
+    for (relative_path, kind), locations in sorted(occurrences.items()):
         allowed = allowed_count(relative_path, kind)
         if len(locations) <= allowed:
             continue
@@ -152,6 +106,14 @@ def find_violations() -> list[str]:
         if allowed:
             suffix = f" (allowed legacy {kind}: {allowed})"
         violations.extend(f"{location} [{kind}]{suffix}" for location in locations[allowed:])
+    for relative_path, allowances in sorted(LEGACY_RAW_PRIMITIVE_ALLOWLIST.items()):
+        for kind, cap in sorted(allowances.items()):
+            actual = len(occurrences.get((relative_path, kind), ()))
+            if cap > actual:
+                violations.append(
+                    f"{relative_path} [{kind}]: allowlist cap {cap} exceeds actual count "
+                    f"{actual}; lower LEGACY_RAW_PRIMITIVE_ALLOWLIST (or remove entry at 0)"
+                )
     return violations
 
 

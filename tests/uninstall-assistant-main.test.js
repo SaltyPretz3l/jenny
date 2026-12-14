@@ -3,10 +3,14 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
+const os = require('node:os');
+const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 
 const { REMOVAL_CHOICES } = require('../services/data-lifecycle/data-lifecycle-service');
-const { UNINSTALL_EXIT_CODES } = require('../services/data-lifecycle/uninstall-contract');
+const { UNINSTALL_CHANNELS, UNINSTALL_EXIT_CODES } = require('../services/data-lifecycle/uninstall-contract');
 const {
+  UNINSTALL_DOCUMENT_PATH,
   createUninstallAssistantWindow,
   exitCodeForRemovalMode,
   isUninstallAssistantMode,
@@ -93,4 +97,110 @@ test('uninstall window projects appearance and the resolved UI language into its
     if (previousOverride === undefined) delete process.env.JENNY_UI_LANGUAGE;
     else process.env.JENNY_UI_LANGUAGE = previousOverride;
   }
+});
+
+// JB-006: the assistant's archive (its own createArchive and the archive step of
+// prepareRemoval) writes only to the default root or the folder picked in main's dialog,
+// and a plain archive needs main's own warning answered with its first button.
+const PICKED_ROOT = path.join(os.tmpdir(), 'jenny-uninstall-picked');
+const DEFAULT_ARCHIVE_ROOT = path.join(os.tmpdir(), 'Jenny Archives');
+
+function assistantHarness({ response = 0, throwing = false } = {}) {
+  const handlers = new Map();
+  const calls = [];
+  const shown = [];
+  let clock = 1_000;
+  const service = new EventEmitter();
+  service.createArchive = async (options) => { calls.push({ kind: 'archive', options }); return { ok: true, status: 'archive_verified' }; };
+  service.prepareRemoval = async (options) => { calls.push({ kind: 'removal', options }); return { ok: true, status: 'removed', removalMode: options.choice }; };
+  createUninstallAssistantWindow({
+    app: { exit() {} },
+    BrowserWindow: FakeBrowserWindow,
+    ipcMain: { handle: (channel, handler) => handlers.set(channel, handler) },
+    dialog: {
+      showOpenDialog: async () => ({ canceled: false, filePaths: [PICKED_ROOT] }),
+      showMessageBox: async (_window, options) => {
+        shown.push(options);
+        if (throwing) throw new Error('no dialog');
+        return { response };
+      },
+    },
+    service,
+    rootDir: process.cwd(),
+    getDefaultArchiveRoot: () => DEFAULT_ARCHIVE_ROOT,
+    now: () => clock,
+  });
+  const window = FakeBrowserWindow.created;
+  const url = pathToFileURL(UNINSTALL_DOCUMENT_PATH).href;
+  window.webContents.mainFrame = { url };
+  window.webContents.getURL = () => url;
+  const event = { sender: window.webContents, senderFrame: window.webContents.mainFrame };
+  const invoke = (channel, payload) => handlers.get(channel)(event, payload);
+  return {
+    calls,
+    shown,
+    advance: (ms) => { clock += ms; },
+    choose: () => invoke(UNINSTALL_CHANNELS.chooseArchiveDestination),
+    create: (payload) => invoke(UNINSTALL_CHANNELS.createArchive, payload),
+    removeWithArchive: (archive) => invoke(UNINSTALL_CHANNELS.prepareRemoval, {
+      choice: REMOVAL_CHOICES.ARCHIVE_AND_REMOVE, archive,
+    }),
+  };
+}
+
+const encryptedTo = (destinationRoot) => ({
+  encrypted: true, passphrase: 'correct horse', passphraseConfirmation: 'correct horse', destinationRoot,
+});
+
+test('the assistant archives only to the default root or the folder picked in main\'s dialog', async () => {
+  const harness = assistantHarness();
+  for (const attempt of [() => harness.create(encryptedTo(PICKED_ROOT)), () => harness.removeWithArchive(encryptedTo(PICKED_ROOT))]) {
+    const refused = await attempt();
+    assert.equal(refused.ok, false);
+    assert.equal(refused.error.reason, 'destination_not_chosen');
+    assert.equal(refused.error.code, 'CMP-DATA-0001');
+  }
+  assert.equal(harness.calls.length, 0, 'the service never ran');
+  assert.equal((await harness.create(encryptedTo(''))).ok, true);
+  assert.equal((await harness.create(encryptedTo(DEFAULT_ARCHIVE_ROOT))).ok, true);
+  const chosen = await harness.choose();
+  assert.equal(chosen.status, 'selected');
+  assert.equal(chosen.destinationRoot, PICKED_ROOT);
+  assert.equal((await harness.create(encryptedTo(PICKED_ROOT))).ok, true);
+  assert.equal((await harness.removeWithArchive(encryptedTo(PICKED_ROOT))).ok, true);
+  assert.deepEqual(harness.calls.map((call) => call.kind), ['archive', 'archive', 'archive', 'removal']);
+  assert.equal(harness.shown.length, 0, 'an encrypted archive asks nothing more');
+});
+
+test('the assistant refuses an expired pick', async () => {
+  const harness = assistantHarness();
+  await harness.choose();
+  harness.advance(10 * 60 * 1000 + 1);
+  assert.equal((await harness.create(encryptedTo(PICKED_ROOT))).error.reason, 'destination_not_chosen');
+  assert.equal(harness.calls.length, 0);
+});
+
+test('a plain assistant archive runs only when the owner answers main\'s warning with its first button', async () => {
+  const declined = assistantHarness({ response: 1 });
+  for (const attempt of [
+    () => declined.create({ encrypted: false, destinationRoot: '' }),
+    () => declined.removeWithArchive({ encrypted: false, destinationRoot: '' }),
+  ]) {
+    const result = await attempt();
+    assert.equal(result.ok, true);
+    assert.equal(result.status, 'canceled');
+  }
+  assert.equal(declined.calls.length, 0);
+  assert.equal(declined.shown[0].type, 'warning');
+  assert.equal(declined.shown[0].cancelId, 1);
+  assert.ok(declined.shown[0].detail.includes(DEFAULT_ARCHIVE_ROOT));
+
+  const accepted = assistantHarness({ response: 0 });
+  assert.equal((await accepted.create({ encrypted: false, destinationRoot: '' })).status, 'archive_verified');
+  assert.equal((await accepted.removeWithArchive({ encrypted: false, destinationRoot: '' })).status, 'removed');
+  assert.equal(accepted.calls.length, 2);
+
+  const throwing = assistantHarness({ throwing: true });
+  assert.equal((await throwing.create({ encrypted: false, destinationRoot: '' })).status, 'canceled');
+  assert.equal(throwing.calls.length, 0);
 });

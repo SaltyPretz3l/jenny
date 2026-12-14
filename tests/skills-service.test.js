@@ -5,12 +5,9 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const { ShellConfigService } = require('../services/shell-config-service');
-const {
-  SkillsService,
-  buildEntryFromFile,
-  listSkillFiles,
-  parseFrontmatter,
-} = require('../services/skills-service');
+const { SkillsService } = require('../services/skills-service');
+const { parseFrontmatter } = require('../services/skills/skills-frontmatter');
+const { buildEntryFromFile, listSkillFiles } = require('../services/skills/skills-scope-scanner');
 const {
   cleanupTrackedResources,
   trackDirectory,
@@ -429,8 +426,10 @@ test('skills service emits changed when skill folders change on disk', async () 
     bundledRoot,
     homedir: () => userDataPath,
     featureEnabled: true,
-    watchIntervalMs: 25,
+    watchIntervalMs: 60_000,
+    watchDebounceMs: 20,
   });
+  service.getState(); // the first scan binds the watchers
 
   const changedState = await new Promise((resolve, reject) => {
     const timeout = setTimeout(() => {
@@ -489,6 +488,7 @@ test('unchanged skills use one stat-only walk and a changed tree reparses', () =
     fsImpl,
     readFileImpl: fsImpl.readFileSync,
   });
+  service.getState(); // the constructor no longer scans: the first read parses
   walkedPaths.length = 0;
   skillReads = 0;
 
@@ -539,6 +539,7 @@ test('bundled skills are resolved once and reused for later refreshes', () => {
     fsImpl,
     readFileImpl: fsImpl.readFileSync,
   });
+  service.getState(); // the first read resolves the bundled tree once
   walkedPaths.length = 0;
   skillReads = 0;
   writeSkill(bundledRoot, 'later', '---\nname: Later\n---\nBody');
@@ -592,7 +593,7 @@ test('F4: force:true busts the bundled skills cache so an edited/deleted skill i
   assert.deepEqual(afterDelete.entries, [], 'force:true must observe a deleted bundled root too');
 });
 
-test('skills service defaults the fallback poll interval to 5000 ms', () => {
+test('skills service defaults the fallback poll interval to 60000 ms', () => {
   const userDataPath = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-skills-service-interval-'));
   trackDirectory(userDataPath);
   const configService = new ShellConfigService({ userDataPath });
@@ -603,7 +604,7 @@ test('skills service defaults the fallback poll interval to 5000 ms', () => {
     featureEnabled: true,
   });
 
-  assert.equal(service.watchIntervalMs, 5000);
+  assert.equal(service.watchIntervalMs, 60_000);
   service.dispose();
 });
 
@@ -631,37 +632,45 @@ test('skills service skips a second poll scan while one is in flight', () => {
   service.dispose();
 });
 
-test('skills service polls only while the feature is enabled', () => {
+test('skills service watches only while the feature is enabled', () => {
   const userDataPath = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-skills-service-disabled-watch-'));
   const bundledRoot = path.join(userDataPath, 'bundled-skills');
+  const userRoot = path.join(userDataPath, '.companion', 'skills');
   trackDirectory(userDataPath);
   fs.mkdirSync(bundledRoot, { recursive: true });
+  fs.mkdirSync(userRoot, { recursive: true });
 
   const configService = new ShellConfigService({ userDataPath });
+  configService.updateSkillsSettings({ userEnabled: true });
   const service = new SkillsService({
     configService,
     bundledRoot,
     homedir: () => userDataPath,
     featureEnabled: false,
-    watchIntervalMs: 25,
+    watchIntervalMs: 60_000,
   });
 
-  assert.equal(service._watchTimer, null);
+  service.getState();
+  assert.deepEqual(service._watcher.snapshot().watched, [], 'a disabled feature binds no watcher');
   service.setFeatureEnabled(true);
-  assert.notEqual(service._watchTimer, null);
+  assert.deepEqual(service._watcher.snapshot().watched, [userRoot], 'the user root is watched, never the bundle');
   service.setFeatureEnabled(false);
-  assert.equal(service._watchTimer, null);
+  assert.deepEqual(service._watcher.snapshot().watched, []);
   service.dispose();
 });
 
-test('skills service stops polling while the window is hidden and rescans once on show', () => {
+test('skills service releases its watchers while the window is hidden and rescans once on show', () => {
   const userDataPath = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-skills-service-hidden-watch-'));
   const bundledRoot = path.join(userDataPath, 'bundled-skills');
+  const userRoot = path.join(userDataPath, '.companion', 'skills');
   trackDirectory(userDataPath);
   fs.mkdirSync(bundledRoot, { recursive: true });
+  fs.mkdirSync(userRoot, { recursive: true });
 
+  const configService = new ShellConfigService({ userDataPath });
+  configService.updateSkillsSettings({ userEnabled: true });
   const service = new SkillsService({
-    configService: new ShellConfigService({ userDataPath }),
+    configService,
     bundledRoot,
     homedir: () => userDataPath,
     featureEnabled: true,
@@ -670,25 +679,31 @@ test('skills service stops polling while the window is hidden and rescans once o
   let polls = 0;
   const poll = service._pollForChanges;
   service._pollForChanges = () => { polls += 1; return poll(); };
+  const watched = () => service._watcher.snapshot().watched;
 
-  assert.notEqual(service._watchTimer, null);
   service.setWindowVisible(false);
-  assert.equal(service._watchTimer, null, 'no timer while hidden or minimised');
+  service.setWindowVisible(true);
+  assert.equal(polls, 0, 'a show before the first scan has nothing to catch up on');
+  service.setWindowVisible(false);
+
+  service.getState();
+  assert.deepEqual(watched(), [], 'a read while hidden binds nothing');
   service.setFeatureEnabled(false);
   service.setFeatureEnabled(true);
-  assert.equal(service._watchTimer, null, 'enabling the feature while hidden stays paused');
+  assert.deepEqual(watched(), [], 'enabling the feature while hidden stays paused');
   assert.equal(polls, 0);
 
   service.setWindowVisible(true);
-  assert.notEqual(service._watchTimer, null, 'resumed on show');
+  assert.deepEqual(watched(), [userRoot], 'resumed on show');
   assert.equal(polls, 1, 'one immediate scan so the Skills UI catches up');
   service.setWindowVisible(true);
   assert.equal(polls, 1, 'an unchanged visibility is a no-op');
 
-  service.setFeatureEnabled(false);
   service.setWindowVisible(false);
+  assert.deepEqual(watched(), [], 'hidden again: every watcher is released');
+  service.setFeatureEnabled(false);
   service.setWindowVisible(true);
-  assert.equal(service._watchTimer, null, 'a show never starts the poll for a disabled feature');
+  assert.deepEqual(watched(), [], 'a show never starts watching for a disabled feature');
   assert.equal(polls, 1);
   service.dispose();
 });

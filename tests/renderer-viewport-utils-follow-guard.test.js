@@ -58,6 +58,22 @@ test('unattributed upward movement releases follow-latest (the latch bug)', () =
   }
 });
 
+test('a release logs chat.follow_released once, naming the rule that decided it', () => {
+  const harness = createViewportControllerHarness({ deriveFollowLatestFromScroll });
+  try {
+    harness.state.ui.followLatest = true;
+    harness.controller.syncThreadScrollState(makeDetachedUpSnapshot());
+    harness.controller.syncThreadScrollState(makeDetachedUpSnapshot({ scrollTop: 250 }));
+    const released = harness.clientLogs.filter((entry) => entry.event === 'chat.follow_released');
+    assert.equal(released.length, 1, 'only the turn from on to off is logged');
+    assert.equal(released[0].details.why, 'scroll_sync_unattributed');
+    assert.equal(released[0].details.direction, 'up');
+    assert.equal(released[0].details.programmaticReason, null);
+  } finally {
+    harness.restore();
+  }
+});
+
 test('virtualizer anchor-restore compensation keeps follow latched (regression trap)', () => {
   // restoreReaderAnchor() writes container.scrollTop directly after mount/unmount
   // mutations, frequently DECREASING it as compensation. That is direction 'up'

@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 from typing import Any, Mapping, Sequence, cast
 
+from sidecar.ai.tools.workspace_durable_io import is_junction, utc_now_iso
 from sidecar.ai.tools.workspace_mutation_journal_contract import EMPTY_SHA256, PathSignature
 from sidecar.ai.tools.workspace_restore_io import link as guarded_link
 from sidecar.ai.tools.workspace_restore_io import make_parents
@@ -264,9 +265,138 @@ def _same_file(left: Path, right: Path) -> bool:
         return False
 
 
+def _receipt(record: Mapping[str, Any], *, only: set[str] | None = None) -> dict[str, object]:
+    from sidecar.ai.tools.workspace_restore import _inverse_plan, _safe_path, _signature
+
+    restore = cast(Mapping[str, Any], record["restore"])
+    decisions = cast(list[dict[str, Any]], restore["decisions"])
+    decision_by_id = {item["inverse_step_id"]: item for item in decisions}
+    restored: list[dict[str, object]] = []
+    skipped: list[dict[str, object]] = []
+    renamed: list[dict[str, object]] = []
+    root = Path(cast(str, record["workspace"]["real_path"]))
+    for item in _inverse_plan(record):
+        step = cast(dict[str, Any], item["step"])
+        step_id = step["step_id"]
+        if only is not None and step_id not in only:
+            continue
+        relative = step["to_relative_path"] or step["from_relative_path"]
+        decision = decision_by_id.get(step_id)
+        parent_cleanup_skipped = (
+            step["kind"] == "remove_empty_parent"
+            and _signature(_safe_path(root, cast(str, relative))).kind != "missing"
+        )
+        if parent_cleanup_skipped or (decision and decision["outcome"] == "skip"):
+            skipped.append({"inverse_step_id": step_id, "relative_path": relative})
+        elif decision and decision["outcome"] == "alternate_name":
+            renamed.append(
+                {
+                    "inverse_step_id": step_id,
+                    "relative_path": relative,
+                    "restored_relative_path": decision["alternate_relative_path"],
+                }
+            )
+        else:
+            restored.append({"inverse_step_id": step_id, "relative_path": relative})
+    protected = [
+        {
+            "object_id": item["object_id"],
+            "workspace_relative_path": item["workspace_relative_path"],
+            "signature": copy.deepcopy(item["signature"]),
+        }
+        for item in cast(list[dict[str, Any]], restore["protected_occupants"])
+    ]
+    return {
+        "change_set_id": record["change_set_id"],
+        "status": restore["status"],
+        "restored": restored,
+        "skipped": skipped,
+        "renamed_to": renamed,
+        "protected": protected,
+        "outside_undo_set": _outside_undo_set(record),
+    }
+
+
+def _sync_retention(record: dict[str, Any]) -> None:
+    objects: dict[str, dict[str, Any]] = {}
+    for operation in cast(list[dict[str, Any]], record["operations"]):
+        for recovery in cast(list[dict[str, Any]], operation["recovery_objects"]):
+            objects[cast(str, recovery["object_id"])] = recovery
+    for recovery in cast(list[dict[str, Any]], record["restore"]["protected_occupants"]):
+        objects[cast(str, recovery["object_id"])] = recovery
+    retention = cast(dict[str, Any], record["retention"])
+    retention["referenced_object_ids"] = sorted(objects)
+    retention["reserved_entries"] = len(objects)
+    retention["reserved_bytes"] = sum(
+        cast(int, item["signature"]["byte_size"]) for item in objects.values()
+    )
+
+
+def _partial_result(conflicts: int, record: Mapping[str, Any]) -> dict[str, object]:
+    return {
+        "restored": 0,
+        "skipped": 0,
+        "alternate_name": 0,
+        "protected_then_replaced": 0,
+        "conflicts": conflicts,
+        "warning": str(record["coverage"]["warning"])[:512],
+    }
+
+
+def _outside_undo_set(record: Mapping[str, Any] | None) -> dict[str, object]:
+    events = [] if record is None else list(record["coverage"]["known_unjournaled_events"])
+    warning = (
+        "Approved shell mutations and Explorer renames may be outside this recovery set."
+        if record is None
+        else str(record["coverage"]["warning"])
+    )
+    return {
+        "shell_mutations": "not_journaled_approval_gated",
+        "explorer_rename": "not_journaled_until_wo_27_item_2",
+        "known_unjournaled_events": events,
+        "warning": warning[:512],
+    }
+
+
+def _change_set_summary(record: Mapping[str, Any]) -> dict[str, object]:
+    return {
+        "change_set_id": record["change_set_id"],
+        "state": record["state"],
+        "session_id": record["session_id"],
+        "turn_id": record["turn_id"],  # a suggested-change apply's id
+        "restore_status": record["restore"]["status"],
+        "operation_count": record["operation_count"],
+        "updated_at": record["wall_time"]["updated_at"],
+        # When the undo finished; retention touches move updated_at.
+        "restore_completed_at": record["restore"]["completed_at"],
+        "partially_undoable": record["coverage"]["partially_undoable"],
+        "warning": record["coverage"]["warning"],
+    }
+
+
+def _public_step(item: Mapping[str, Any]) -> dict[str, object]:
+    step = cast(Mapping[str, Any], item["step"])
+    return {
+        "sequence": item["sequence"],
+        "inverse_step_id": step["step_id"],
+        "kind": step["kind"],
+        "from_relative_path": step["from_relative_path"],
+        "to_relative_path": step["to_relative_path"],
+        "expected_current_signature": copy.deepcopy(step["expected_current_signature"]),
+    }
+
+
 __all__ = [
+    "_change_set_summary",
+    "_outside_undo_set",
+    "_partial_result",
+    "_public_step",
+    "_receipt",
     "_resume_preflight",
     "_stage_move_sources",
+    "_sync_retention",
     "_validate_completed_step",
     "_validate_resume_state",
+    "is_junction",
+    "utc_now_iso",
 ]

@@ -5,7 +5,7 @@
   if (typeof module === 'object' && module.exports) {
     let capability;
     try { capability = require('../shared/model-capability-utils'); } catch (_err) { capability = null; }
-    module.exports = factory(capability, require('../shared/async-fence'), require('./renderer-composer-v2-state'), require('../../reasoning-effort-profiles'));
+    module.exports = factory(capability, require('../shared/async-fence'), require('./renderer-composer-v2-state'), require('../../shared/reasoning-effort-profiles'));
     return;
   }
   root.rendererChatEventSettingsBindings = factory(root.modelCapabilityUtils, root.rendererAsyncFence, root.rendererComposerV2State, root.reasoningEffortProfiles);

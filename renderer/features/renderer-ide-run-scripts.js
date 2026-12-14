@@ -112,7 +112,7 @@
     const isActivePanel = typeof options.isActivePanel === 'function' ? options.isActivePanel : () => false;
     const escapeHtml = typeof options.escapeHtml === 'function'
       ? options.escapeHtml
-      : (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+      : (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
     const editorHost = options.editorHost || null;
     const getWorkspaceFsApi = typeof options.getWorkspaceFsApi === 'function' ? options.getWorkspaceFsApi : () => null;
     // Falls back to the real bridge namespace directly so the controller does not
@@ -143,7 +143,7 @@
     const appendClientLog = typeof options.appendClientLog === 'function' ? options.appendClientLog : noop;
     const showToastMessage = typeof options.showToastMessage === 'function' ? options.showToastMessage : noop;
     const actionButton = resolveModule('inventoryActionButton', '../inventory/action-button');
-    const ansiStreamUtils = resolveModule('rendererAnsiStreamUtils', '../shared/ansi-stream-utils');
+    const ansiStreamUtils = resolveModule('rendererAnsiStreamUtils', '../../shared/ansi-stream-utils');
     const terminalStreamUtils = resolveModule('rendererTerminalStreamUtils', '../shared/terminal-stream-utils');
     // R1: file:line references in process output paint as link buttons (rootPath = the project folder).
     const outputLinks = resolveModule('rendererIdeOutputLinks', './renderer-ide-output-links');

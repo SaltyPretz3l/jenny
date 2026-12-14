@@ -47,11 +47,7 @@ function toolbarBtn(harness, action) {
   return panelOf(harness).querySelector(`[data-ide-replace-action="${action}"]`);
 }
 
-function deferred() {
-  let resolve;
-  const promise = new Promise((resolvePromise) => { resolve = resolvePromise; });
-  return { promise, resolve };
-}
+const { deferred } = require('./helpers/deferred');
 
 function versionedFileOperations(api) {
   return {

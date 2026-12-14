@@ -214,7 +214,7 @@ test('a bad payload is refused in main with zero host requests', async (t) => {
     ['projectList', { team_id: teamId, extra: 1 }], ['projectList', null],
     ['projectCreate', { team_id: teamId, name: '' }], ['projectCreate', { team_id: teamId, name: 'x'.repeat(81) }],
     ['projectRename', { team_id: teamId, project_id: 'project_../x', name: 'A' }],
-    ['projectDelete', { team_id: teamId, project_id: 42 }],
+    ['projectDelete', { team_id: teamId, project_id: 42 }], ['projectExecutionSet', { team_id: teamId, project_id: projectId, expected_rev: 0, mode: 'docker' }], ['projectEnvPrepare', { team_id: teamId, project_id: projectId, extra: 1 }],
     ['projectAddMember', { team_id: teamId, project_id: projectId, member_id: 'member_x', role: 'owner' }],
     ['projectSetMember', { team_id: teamId, project_id: projectId, member_id: 'device_x', role: 'writer' }],
     ['projectJoin', { team_id: teamId, project_id: projectId }],

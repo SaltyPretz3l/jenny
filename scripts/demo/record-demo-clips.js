@@ -25,10 +25,13 @@ const {
 const { OVERLAY_INSTALL_SCRIPT, DEMO_STYLE_CSS, typingDelays } = require('./demo-presentation');
 const { seedDemoProfile, seedDemoBoard, cleanupDemoProfile } = require('./demo-profile');
 const { resolveDateTokens } = require('./demo-dates');
+const { startFixtureWebServer, startMockLocalLlmServer } = require('./demo-local-servers');
+const { resolveTokens, setupTeamDemo, setupRemotePhoneDemo } = require('./demo-scene-drivers');
 const { trackDirectory, trackProcess } = require('../../tests/helpers/resource-cleanup');
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const DEFAULT_OUTPUT_DIR = path.join(REPO_ROOT, 'artifacts', 'demo');
+const DEFAULT_MEDIA_DIR = path.join(REPO_ROOT, 'docs', 'media');
 const DEFAULT_READY_TIMEOUT_MS = 90_000;
 const FRESH_CHAT_ASSIGN_TIMEOUT_MS = 15_000;
 let preloadBuildPromise = null;
@@ -123,17 +126,35 @@ async function assignFreshChatProject(page, {
 
 async function runScene(scene, {
   outputDir = DEFAULT_OUTPUT_DIR,
+  mediaDir = DEFAULT_MEDIA_DIR,
   readyTimeoutMs = DEFAULT_READY_TIMEOUT_MS,
+  clean = false,
 } = {}) {
   assertScenesValid([scene]);
-  // One clock for the profile's seeded history and every date token in the
-  // scene's text, so "Thursday" in the prompt is the Thursday on the calendar.
-  const seeded = seedDemoProfile(scene);
-  const { base, profile, replayScriptPath, projectId, now } = seeded;
-  const withDates = (text) => resolveDateTokens(text, now);
+  let fixtureServer = null;
+  let mockLlmServer = null;
+  let phoneSession = null;
+  if (scene.startMockLlm === true) {
+    mockLlmServer = await startMockLocalLlmServer();
+  }
+  const seeded = seedDemoProfile(scene, {
+    mockLlmBaseUrl: mockLlmServer ? mockLlmServer.baseUrl : null,
+    mockLlmModel: mockLlmServer ? mockLlmServer.modelId : null,
+  });
+  const { base, profile, workspace, projectId, now } = seeded;
+  let { replayScriptPath } = seeded;
+  const sceneTokens = {};
   let app = null;
   let failureSnapshot = null;
   try {
+    if (scene.startFixtureServer === true) {
+      fixtureServer = await startFixtureWebServer(workspace);
+      sceneTokens.fixtureUrl = fixtureServer.url;
+      // Re-materialize the replay script with the live ephemeral loopback URL.
+      const { materializeReplayScript } = require('./demo-profile');
+      replayScriptPath = materializeReplayScript(scene, base, now, sceneTokens);
+    }
+    const withTokens = (text) => resolveTokens(resolveDateTokens(text, now), sceneTokens);
     await ensurePreloadBundle();
     trackDirectory(profile);
     if (scene.seedBoard === true) await seedDemoBoard(profile, projectId);
@@ -199,7 +220,7 @@ async function runScene(scene, {
           activeView: document.querySelector('.main-view:not(.hidden)')?.id || '',
           composerValue: document.getElementById('chatInput')?.value || '',
           toolRows: document.querySelectorAll('#chatTimeline .tool-call-row').length,
-          approvalBlocks: document.querySelectorAll('#chatTimeline .tool-approval-block').length,
+          approvalBlocks: document.querySelectorAll('.approval-dock[data-approval-dock] .tool-approval-block, #chatTimeline .tool-approval-block').length,
           timelineTail: (document.getElementById('chatTimeline')?.innerText || '').slice(-1200),
         }));
       } catch (snapshotError) {
@@ -240,7 +261,8 @@ async function runScene(scene, {
           // cursor and the hidden replay-only chrome never pop mid-clip.
           await page.addStyleTag({ content: DEMO_STYLE_CSS });
           await page.evaluate(OVERLAY_INSTALL_SCRIPT);
-          const pinned = await page.evaluate(({ crossfade, telemetry, modelLabel, x, y }) => {
+          const pinned = await page.evaluate(({ crossfade, cleanMode, telemetry, modelLabel, x, y }) => {
+            window.__demoPresentation.setCleanMode(cleanMode);
             window.__demoPresentation.setCrossfade(crossfade);
             window.__demoPresentation.show(x, y);
             return {
@@ -249,6 +271,7 @@ async function runScene(scene, {
             };
           }, {
             crossfade: scene.presentation.crossfade,
+            cleanMode: clean === true,
             telemetry: PRESENTATION_DEFAULTS.telemetry,
             modelLabel: PRESENTATION_DEFAULTS.modelLabel,
             x: Math.round(width * 0.9),
@@ -259,6 +282,9 @@ async function runScene(scene, {
           }
           await page.mouse.move(Math.round(width * 0.9), Math.round(height * 0.55));
           await page.waitForTimeout(350);
+          if (phoneSession) {
+            await phoneSession.startRecording();
+          }
           await page.screencast.start({
             path: webmPath,
             size: { width: captureWidth, height: captureHeight },
@@ -270,7 +296,7 @@ async function runScene(scene, {
           await navigateToView(page, step.view);
           break;
         case 'send-prompt': {
-          const sent = await page.evaluate((text) => window.__jennyAgent.sendPrompt(text), withDates(step.text));
+          const sent = await page.evaluate((text) => window.__jennyAgent.sendPrompt(text), withTokens(step.text));
           if (sent !== true) {
             throw new Error(`scene ${scene.id}: sendPrompt returned ${sent} (composer not mounted?)`);
           }
@@ -311,7 +337,7 @@ async function runScene(scene, {
           await page.keyboard.press(step.key);
           break;
         case 'type': {
-          const text = withDates(step.text);
+          const text = withTokens(step.text);
           const delays = typingDelays(text, step.delayMs || 0, step.seed);
           const chars = Array.from(text);
           for (let index = 0; index < chars.length; index += 1) {
@@ -381,8 +407,47 @@ async function runScene(scene, {
           }, { selector: step.selector, block: step.block, top: step.top });
           break;
         case 'caption':
-          await page.evaluate((text) => window.__demoPresentation.setCaption(text), withDates(step.text));
+          await page.evaluate((text) => window.__demoPresentation.setCaption(text), withTokens(step.text));
           break;
+        case 'screenshot': {
+          fs.mkdirSync(mediaDir, { recursive: true });
+          const shotPath = path.join(mediaDir, path.basename(step.output));
+          await page.screenshot({ path: shotPath });
+          console.log(`captured still ${scene.id} -> ${shotPath}`);
+          break;
+        }
+        case 'setup-team':
+          await setupTeamDemo(page);
+          break;
+        case 'setup-remote-phone':
+          phoneSession = await setupRemotePhoneDemo(page, {
+            outputDir,
+            phoneBasename: scene.outputBasename,
+          });
+          break;
+        case 'phone-wait-selector':
+          if (!phoneSession) throw new Error(`scene ${scene.id}: phone-wait-selector requires setup-remote-phone`);
+          await phoneSession.phonePage.waitForSelector(step.selector, {
+            state: 'visible',
+            timeout: step.timeoutMs,
+          });
+          break;
+        case 'phone-click':
+          if (!phoneSession) throw new Error(`scene ${scene.id}: phone-click requires setup-remote-phone`);
+          if (step.optional === true && !(await phoneSession.phonePage.$(step.selector))) break;
+          await phoneSession.phonePage.click(step.selector);
+          break;
+        case 'phone-type': {
+          if (!phoneSession) throw new Error(`scene ${scene.id}: phone-type requires setup-remote-phone`);
+          const text = withTokens(step.text);
+          const delays = typingDelays(text, step.delayMs || 0, step.seed);
+          const chars = Array.from(text);
+          for (let index = 0; index < chars.length; index += 1) {
+            await phoneSession.phonePage.keyboard.type(chars[index]);
+            if (delays[index] > 0) await phoneSession.phonePage.waitForTimeout(delays[index]);
+          }
+          break;
+        }
         case 'select-option': {
           // DOM-level so the control can be driven while its dialog is closed
           // (the palette reel picks the first palette in Quick Settings, then
@@ -416,6 +481,9 @@ async function runScene(scene, {
     }
 
     await page.screencast.stop();
+    if (phoneSession) {
+      await phoneSession.stopRecording();
+    }
     const recordedMs = Date.now() - recordStartedAt;
     const metaPath = path.join(outputDir, `${scene.outputBasename}.meta.json`);
     const metadata = {
@@ -424,6 +492,8 @@ async function runScene(scene, {
       leadInMs: scene.leadInMs,
       tailHoldMs: scene.tailHoldMs,
       recordedMs,
+      clean: clean === true,
+      ...(phoneSession ? { phoneRecording: path.basename(phoneSession.phoneWebmPath) } : {}),
       width: captureWidth,
       height: captureHeight,
       viewport: { width, height },
@@ -447,6 +517,9 @@ async function runScene(scene, {
     }
     throw error;
   } finally {
+    if (phoneSession) {
+      await phoneSession.close();
+    }
     if (app) {
       try {
         await app.close();
@@ -454,13 +527,25 @@ async function runScene(scene, {
         // Already closed.
       }
     }
+    if (fixtureServer) await fixtureServer.close();
+    if (mockLlmServer) await mockLlmServer.close();
     cleanupDemoProfile(seeded);
   }
 }
 
+function parseRecorderArgs(argv = process.argv.slice(2)) {
+  let clean = false;
+  const requestedIds = [];
+  for (const arg of argv) {
+    if (arg === '--clean') clean = true;
+    else requestedIds.push(arg);
+  }
+  return { clean, requestedIds };
+}
+
 async function main() {
   assertScenesValid(DEMO_SCENES);
-  const requestedIds = process.argv.slice(2);
+  const { clean, requestedIds } = parseRecorderArgs(process.argv.slice(2));
   const validIds = DEMO_SCENES.map((scene) => scene.id);
   const unknownIds = requestedIds.filter((id) => !validIds.includes(id));
   if (unknownIds.length > 0) {
@@ -476,7 +561,7 @@ async function main() {
   const failures = [];
   for (const scene of scenes) {
     try {
-      await runScene(scene, { outputDir, readyTimeoutMs: DEFAULT_READY_TIMEOUT_MS });
+      await runScene(scene, { outputDir, readyTimeoutMs: DEFAULT_READY_TIMEOUT_MS, clean });
     } catch (error) {
       const message = error && error.message ? error.message : String(error);
       failures.push({ id: scene.id, message });
@@ -490,8 +575,10 @@ async function main() {
 
 module.exports = {
   runScene,
+  parseRecorderArgs,
   assignFreshChatProject,
   DEFAULT_OUTPUT_DIR,
+  DEFAULT_MEDIA_DIR,
   FRESH_CHAT_ASSIGN_TIMEOUT_MS,
   scrubbedJennyEnv,
 };

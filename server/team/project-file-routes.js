@@ -20,7 +20,7 @@
 const { hostFailure } = require('../api-contract');
 const { json } = require('../http-server');
 const { PROJECT_ID_PATTERN } = require('./member-schema');
-const { LENGTH, authorized, bodyRule, createInFlight, createRefuser, readExactly } = require('./raw-route-body');
+const { authorized, bodyRule, createInFlight, createRefuser, parseDeclaredLength, readExactly } = require('./raw-route-body');
 const { routeDenial } = require('./route-guard');
 const { safeLogger } = require('./safe-logger');
 const { TRANSFER_LIMITS } = require('./transfer-manifest');
@@ -54,12 +54,13 @@ function createProjectFileRoutes({ files, logger = null } = {}) {
     const cap = found.record?.partSize ?? TRANSFER_LIMITS.maxPartBytes;
     const early = (failure) => refuse(ctx, failure, { close: true, body: bodyRule(ctx, cap) });
     if (found.failure) return early(found.failure);
-    const declaredText = ctx.request.headers?.['content-length'];
-    if (typeof declaredText !== 'string' || !LENGTH.test(declaredText) || Number(declaredText) === 0) {
-      return early(hostFailure('invalid', 'team_upload_manifest_invalid'));
+    const parsedLength = parseDeclaredLength(ctx.request.headers, cap);
+    if (!parsedLength.ok) {
+      return early(parsedLength.reason === 'too_large'
+        ? hostFailure('limit', 'team_upload_size_limit')
+        : hostFailure('invalid', 'team_upload_manifest_invalid'));
     }
-    const declared = Number(declaredText);
-    if (declared > cap) return early(hostFailure('limit', 'team_upload_size_limit'));
+    const declared = parsedLength.declared;
     const body = await readExactly(ctx.request, declared);
     if (!body) return refuse(ctx, hostFailure('limit', 'team_upload_size_limit'), { close: true });
     // Removed, re-roled, revoked or dropped while the body arrived: refused, and nothing is written.

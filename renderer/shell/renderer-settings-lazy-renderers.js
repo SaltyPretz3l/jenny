@@ -7,14 +7,16 @@
   root.rendererSettingsLazyRenderers = factory();
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
+  // CommonJS only: in the page, once the IDE has opened, a global `require` is Monaco's AMD loader and throws.
+  const canRequire = typeof module === 'object' && module.exports && typeof require === 'function';
   // Render inventory switches into a stable .settings-toggle-list container.
   // Dependencies resolve at call time so this UMD module remains lightweight.
   function renderToggleListInto(target, fields, escapeHtml) {
     if (!target) { return; }
     const support = (typeof globalThis !== 'undefined' && globalThis.rendererSettingsSupport)
-      || (typeof require === 'function' ? require('./renderer-settings-support') : null);
+      || (canRequire ? require('./renderer-settings-support') : null);
     const toggleSwitch = (typeof globalThis !== 'undefined' && globalThis.inventory && globalThis.inventory.toggleSwitch)
-      || (typeof require === 'function' ? require('../inventory/toggle-switch').toggleSwitch : null);
+      || (canRequire ? require('../inventory/toggle-switch').toggleSwitch : null);
     target.innerHTML = support && typeof support.buildSettingsToggleListMarkup === 'function'
       ? support.buildSettingsToggleListMarkup({ fields, escapeHtml, toggleSwitch })
       : '';
@@ -56,9 +58,10 @@
   // Resolved at call time so this UMD module stays dependency-free, matching
   // renderToggleListInto above. One preview instance for the process.
   let surfaceEffectPreview = null;
+  let pendingPreviewOptions = null; // the latest render while the effect scripts load on first use (row 236)
   function resolveSurfaceEffectPreviewModule() {
     return (typeof globalThis !== 'undefined' && globalThis.rendererSurfaceEffectPreview)
-      || (typeof require === 'function' ? require('./renderer-surface-effect-preview') : null);
+      || (canRequire ? require('./renderer-surface-effect-preview') : null);
   }
 
   function renderSurfaceEffectPreview(options) {
@@ -66,7 +69,18 @@
     if (!host) { return null; }
     if (!surfaceEffectPreview) {
       const previewModule = resolveSurfaceEffectPreviewModule();
-      if (!previewModule || typeof previewModule.createSurfaceEffectPreview !== 'function') { return null; }
+      if (!previewModule || typeof previewModule.createSurfaceEffectPreview !== 'function') {
+        const loader = windowRef?.rendererFeatureScriptManifest?.sharedLoader?.(windowRef);
+        if (loader && !pendingPreviewOptions) {
+          loader.ensureGroup('surfaceEffects').then(() => {
+            const latest = pendingPreviewOptions;
+            pendingPreviewOptions = null;
+            if (latest) renderSurfaceEffectPreview(latest);
+          }, () => { pendingPreviewOptions = null; });
+        }
+        if (loader) pendingPreviewOptions = options;
+        return null;
+      }
       surfaceEffectPreview = previewModule.createSurfaceEffectPreview({
         windowRef, documentRef, reducedMotionQuery,
       });
@@ -78,6 +92,7 @@
   // Called from the settings renderer's dispose(): the preview must never
   // outlive the panel, or it keeps a rAF alive behind a closed Settings view.
   function disposeSurfaceEffectPreview() {
+    pendingPreviewOptions = null;
     if (surfaceEffectPreview) {
       surfaceEffectPreview.dispose();
       surfaceEffectPreview = null;

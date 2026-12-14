@@ -99,7 +99,7 @@ def _check(
         asked.append(tuple(call.call_id for call in generated.tool_calls))
         return verdicts[len(asked) - 1], generated
 
-    monkeypatch.setattr(batch._tool_loop.tool_loop_recovery, "approval_with_recovery", _recovery)
+    monkeypatch.setattr(batch._tool_loop.tool_loop_calls_phases, "approval_with_recovery", _recovery)
     approvals: list[Any] = []
     result = GenerationResult(content="", tool_calls=hydrated.tool_calls())
     batch._check_approval(run, result, SimpleNamespace(decisions_by_call={}), approvals)
@@ -140,7 +140,7 @@ def test_a_consent_free_resume_still_stops_on_a_needed_approval(
     run = _preflight_run(monkeypatch, _descriptor())
     run.request_context.runtime_continuation_resume = hydrated
     monkeypatch.setattr(
-        batch._tool_loop.tool_loop_recovery,
+        batch._tool_loop.tool_loop_calls_phases,
         "approval_with_recovery",
         lambda _run, generated, **_kwargs: (_approval("call_1"), generated),
     )

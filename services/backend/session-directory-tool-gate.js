@@ -45,7 +45,7 @@ function hasSpawnedChild(service, sessionId) {
 
 function directoryToolsOffered(service, { sessionId, session } = {}) {
   const flags = service?.featureFlags;
-  if (flags?.session_directory_tool_gate === false || flags?.tools_session_directory_enabled === false) return true;
+  if (flags?.tools_session_directory_enabled === false) return true;
   return isPrimaryChatTurn(service, session) || parentOf(session) !== null
     || hasSpawnedChild(service, sessionId || session?.id);
 }

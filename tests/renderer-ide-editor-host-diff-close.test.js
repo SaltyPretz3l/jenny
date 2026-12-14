@@ -11,11 +11,10 @@
 
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const { JSDOM } = require('jsdom');
 
 const { createIdeEditorHost } = require('../renderer/features/renderer-ide-editor-host');
+const { assertDeclares, loadCascade } = require('./helpers/css-cascade');
 
 function makeFakeMonaco() {
   let diffEditorInstance = null;
@@ -163,7 +162,5 @@ test('diff placeholder follows word wrap and remains selectable', async (t) => {
   host.setEditorOptions({ wordWrap: 'on' });
   assert.equal(placeholder.classList.contains('nowrap'), false, 'persisted preference apply updates placeholder');
 
-  const css = fs.readFileSync(path.join(__dirname, '../styles/ide-view.css'), 'utf8');
-  const rule = css.match(/\.ide-diff-placeholder\s*\{([^}]*)\}/)?.[1] || '';
-  assert.match(rule, /^\s*user-select:\s*text;/m);
+  assertDeclares(loadCascade(), '.ide-diff-placeholder', { 'user-select': 'text' });
 });

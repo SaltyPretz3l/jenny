@@ -104,6 +104,7 @@
         rightStackUtils: win.rendererChatRightStack,
         jt,
         newChat: () => doc.getElementById('newChatButton')?.click?.(),
+        panelMenuItems: () => win.rendererChatsPanelMenuItems?.() || [],
         focusComposer: () => {
           const input = focusedPane()?.querySelector?.('[data-chat-node="chatInput"]');
           if (!input || typeof input.focus !== 'function') return false;
@@ -171,7 +172,8 @@
       isFullAuto: (sessionId) => win.rendererPrimaryChatStore?.peekDefaultPrimaryChatStore?.()?.fullAutoFor?.(sessionId) === 'armed',
       // Row 204: the hub's Project button and its links into Settings (absent: the control is disabled with a reason).
       getProjectSwitcher: typeof o.getProjectSwitcher === 'function' ? () => o.getProjectSwitcher() : null,
-      openSettings: typeof o.openSettingsSection === 'function' ? (section) => o.openSettingsSection(section) : null,
+      openSettings: typeof o.openSettingsSection === 'function' ? (...args) => o.openSettingsSection(...args) : null,
+      showToast: typeof o.showToast === 'function' ? (...args) => o.showToast(...args) : null,
       // Row 206 C25, the Context table: the bridge Settings saves a model's auto-compact point through, the chat's model
       // (as the composer ring names it), and the titles of the always-on memories in the preview (only those ids).
       getModelTuning: () => win.jennyShell?.modelTuning || null,

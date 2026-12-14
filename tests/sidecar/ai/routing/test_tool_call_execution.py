@@ -185,8 +185,9 @@ def test_coerced_side_effecting_call_preserves_stable_error_contract() -> None:
         "effects": "unknown",
         "failure_class": "bad_arguments",
     }
-    assert [type(event) for event in events] == [ToolExecutingEvent, ToolResultEvent]
-    assert events[-1].error_code == CMP_TOOL_COERCED_ARGS_REJECTED
+    tool_events = [event for event in events if isinstance(event, (ToolExecutingEvent, ToolResultEvent))]
+    assert [type(event) for event in tool_events] == [ToolExecutingEvent, ToolResultEvent]
+    assert tool_events[-1].error_code == CMP_TOOL_COERCED_ARGS_REJECTED
 
 
 def test_missing_contract_entry_falls_back_to_read_only_client_descriptor() -> None:
@@ -290,7 +291,8 @@ def test_sequential_dispatch_preserves_model_order_and_result_pairing() -> None:
     assert [outcome.tool_name for outcome in outcomes] == kernel.executed
     assert [call.tool_id for call in iteration_calls] == kernel.executed
     assert len(messages) == 4
-    assert [type(event) for event in events] == [
+    tool_events = [event for event in events if isinstance(event, (ToolExecutingEvent, ToolResultEvent))]
+    assert [type(event) for event in tool_events] == [
         ToolExecutingEvent,
         ToolResultEvent,
         ToolExecutingEvent,

@@ -10,13 +10,12 @@ import pytest
 from sidecar.ai.config import RuntimeConfig
 from sidecar.ai.context.builder import ContextBuilder
 from sidecar.ai.context.compaction import CompactionResult
-from sidecar.ai.feature_flags import FEATURE_PHASE_EVENTS
 from sidecar.ai.routing import tool_call_retry, tool_loop, tool_loop_compaction
 from sidecar.ai.routing.generation_runtime_stream import stream_generate_with_tools
 from sidecar.ai.routing.loop_events import PhaseStartedEvent
 from sidecar.ai.routing.loop_runtime import LoopRuntime
 from sidecar.ai.routing.provider_tool_limits import MAX_TOOL_CALL_ARGUMENT_BYTES
-from sidecar.ai.routing.router import ChatRouter, ToolExecutionOutcome
+from sidecar.ai.routing.router import AgentKernel, ToolExecutionOutcome
 from sidecar.ai.routing.thinking_checkpoint import (
     CHECKPOINT_CONTINUATION_BUDGET_SCALE,
     build_checkpoint_messages,
@@ -125,7 +124,7 @@ def _run_results(  # noqa: PLR0913
         ),
         mode="assist",
     )
-    router = ChatRouter(
+    router = AgentKernel(
         config=config,
         engine=engine,
         mcp_client=_MCPClient(),
@@ -497,7 +496,7 @@ def test_length_at_context_window_after_tool_results_compacts_instead_of_winding
 
     assert decision.response_text == "Recovered after compaction."
     assert compaction_calls == [True]
-    assert run.post_tool_continuation_attempted is False
+    assert run.post_tool_continuations == 0
     assert len(engine.calls) == 2
 
 
@@ -728,7 +727,7 @@ def test_phase_summary_set_and_consumed_once(monkeypatch: pytest.MonkeyPatch) ->
         _config=SimpleNamespace(
             temperature=0.0,
             reasoning_effort=None,
-            feature_flags={FEATURE_PHASE_EVENTS: True},
+            feature_flags={},
             engine_type="ollama",
             model="qwen",
         ),

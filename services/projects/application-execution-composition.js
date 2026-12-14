@@ -42,7 +42,7 @@ function initializeSessionExecutionAuthority(service) {
     // Row 102: live read of the host flag; the same key reaches the sidecar as feature_flags.read_only_commands.
     isReadOnlyCommandsEnabled: () => service.featureFlags?.read_only_commands !== false,
     // Row 184 W3: writing helpers get desktop worktrees only; a hosted or Team server has none.
-    resolveWorktreeService: () => (service.hostMode === 'server' || service.featureFlags?.helper_worktrees === false
+    resolveWorktreeService: () => (service.hostMode === 'server'
       ? null : service.worktreeService || null),
     logger: (level, event, details) => service._emitServiceLog?.(level, event, details),
     // Row 224: desktop only; a hosted or Team server never hands a command a host environment.
@@ -68,7 +68,7 @@ function initializeSessionExecutionAuthority(service) {
   service.projectApplicationService = new ProjectApplicationService({
     projectService: service.projectService, projectStore: service.projectStore,
     projectAuthority: service.projectAuthority, sessionStore: service.sessionStore,
-    shadowStore: service.shadowStore, permissionStore,
+    permissionStore,
     isSessionBusy: sessionId => isSessionBusy(service, sessionId),
     resolveWorkspaceProject: () => service.ensureWorkspaceProject(
       getConfiguredToolsWorkspaceRoot(service), 'session_adopt_workspace'

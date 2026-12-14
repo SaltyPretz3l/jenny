@@ -12,7 +12,7 @@ const assert = require('node:assert/strict');
 
 const { ElectronSessionStore } = require('../services/backend/electron-session-store');
 const { normalizeChatMessages } = require('../renderer/chat/chat-message-utils');
-const { projectTurnTree } = require('../renderer/chat/renderer-turn-tree-projector');
+const { projectTurnTree } = require('../shared/renderer-turn-tree-projector');
 const {
   cleanupTrackedResources,
   trackDirectory,

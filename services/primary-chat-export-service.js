@@ -19,7 +19,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { buildMarkdown } = require('../renderer/shared/conversation-format-utils');
+const { buildMarkdown } = require('../shared/conversation-format-utils');
 const { redactExportSecrets, redactTranscriptExportContent } = require('./backend/transcript-export-redaction');
 
 const LIMITS = Object.freeze({

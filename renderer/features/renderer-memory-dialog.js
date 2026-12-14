@@ -12,7 +12,7 @@
    newer read started, is dropped. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('../shared/string-utils'), require('../inventory/action-button'), require('../inventory/badge'), require('./renderer-memory-shared-utils'), require('./renderer-memory-page-view-utils'));
+    module.exports = factory(require('../../shared/string-utils'), require('../inventory/action-button'), require('../inventory/badge'), require('./renderer-memory-shared-utils'), require('./renderer-memory-page-view-utils'));
     return;
   }
   root.rendererMemoryDialog = factory(root.stringUtils, root.inventoryActionButton, root.inventoryBadge, root.rendererMemorySharedUtils, root.rendererMemoryPageViewUtils);

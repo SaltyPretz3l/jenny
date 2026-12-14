@@ -533,48 +533,9 @@ class BackendService extends EventEmitter {
     return _getOllamaModelBlob(this, modelId);
   }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
   async runBackgroundTask(task, params = {}) {
     return _runBackgroundTask(this, task, params);
   }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
   async inspectHarness(options = {}) {
     return _inspectHarness(this, options);
@@ -608,20 +569,6 @@ class BackendService extends EventEmitter {
   async resetPhasePercentiles() {
     return this.phasePercentilesAggregator.reset();
   }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
   async _initializeManagedSidecar(options = {}) {
     return _initializeManagedSidecarWithTimeout(this, options);
@@ -660,16 +607,8 @@ class BackendService extends EventEmitter {
 
 // The chat, memory and session delegates live in backend-service-*-methods.js;
 // install them on the prototype so the class surface (and test stubs on it) is unchanged.
-for (const methods of [chatMethods, memoryMethods, sessionMethods]) {
-  for (const [name, method] of Object.entries(methods)) {
-    Object.defineProperty(BackendService.prototype, name, {
-      value: method,
-      writable: true,
-      configurable: true,
-      enumerable: false,
-    });
-  }
-}
+const { installPrototypeMethods } = require('../shared/install-prototype-methods');
+installPrototypeMethods(BackendService.prototype, chatMethods, memoryMethods, sessionMethods);
 
 module.exports = {
   BackendService,

@@ -21,7 +21,6 @@ const channelWith = (over = {}) => ({ channel_id: CHAN, kind: 'team', archived: 
 const pushRow = (h, over) => push(h, { type: 'channels', partial: true, channels: [channelWith(over)] });
 const withThread = (unread, over = {}) => ({ unread, threads: unread ? [{ root_id: ROOT, unread, mention: false }] : [], ...over });
 const threadMarks = (h) => h.sent('chatMarkRead').filter((call) => call.payload.thread_root_id).map((call) => call.payload.seq);
-const wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 
 test('the link says "N new" in its own span while a followed thread has unseen replies; its name has the same words', async (t) => {
   const { h } = await openThreadChat({ channel: channelWith(withThread(1)) });
@@ -64,6 +63,7 @@ test('no sign on a thread the row does not list, or with a hostile count; a dele
 });
 
 test('the thread counts as read once its end is on screen in a focused window, not while it is scrolled up', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() }); // the store's 2 s mark window runs on the mock clock
   const many = Array.from({ length: 20 }, (_, n) => reply(n + 3));
   const { h, box } = await openThreadChat({ channel: channelWith(withThread(20)), focused: false,
     answers: { chatThread: () => threadAnswer({ replies: many, root: rootMsg({ reply_count: 20 }) }) } });
@@ -84,7 +84,7 @@ test('the thread counts as read once its end is on screen in a focused window, n
   box.scroll(log, box.max(log));
   await flush();
   assert.deepEqual(thread().map((call) => call.payload.seq), [22], 'paced: the store holds it for its window');
-  await new Promise((resolve) => { setTimeout(resolve, 2100); });
+  t.mock.timers.tick(2100);
   await flush();
   assert.deepEqual(thread().map((call) => call.payload.seq), [22, 23]);
   assert.equal(h.sent('chatMarkRead').filter((call) => !call.payload.thread_root_id && call.payload.seq > 4).length, 0,
@@ -96,7 +96,7 @@ test('the thread counts as read once its end is on screen in a focused window, n
   box.scroll(log, box.max(log));
   await flush();
   push(h, { type: 'messages', channel_id: CHAN, messages: [reply(24, { author: { kind: 'member', member_id: msgId(1).replace('msg_', 'member_') } })] });
-  await new Promise((resolve) => { setTimeout(resolve, 2100); });
+  t.mock.timers.tick(2100);
   await flush();
   assert.equal(thread().length, 2);
 });
@@ -191,6 +191,7 @@ test('a followed thread the row does not list is marked when its page shows repl
 });
 
 test('a reply in the open thread and its row push: in either order the thread ends marked to that reply', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.now() });
   for (const order of ['reply first', 'row first']) {
     const { h } = await openThreadChat({ channel: channelWith(withThread(0)) });
     await openFrom(h);
@@ -201,7 +202,7 @@ test('a reply in the open thread and its row push: in either order the thread en
     // The row push and the reply each reach the column's pass (renderer-team-tab.js hands every change to it), and
     // each pass checks the mark: a row push after the reply sends 5 at once; a row push before it sends the newest
     // shown then (4), and 5 follows at the end of the store's 2 s window.
-    if (order === 'row first') await wait(2100);
+    if (order === 'row first') t.mock.timers.tick(2100);
     await flush();
     assert.equal(threadMarks(h).at(-1), 5, `${order}: ${threadMarks(h)}`);
     h.restore();

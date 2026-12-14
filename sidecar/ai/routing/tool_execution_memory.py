@@ -528,14 +528,17 @@ def _execute_memory_tool(  # noqa: PLR0913 - the uniform synthetic-handler signa
             context=context, runtime=runtime,
         ))
     error_code = None if result.success else CMP_TOOL_EXECUTION_FAILED
+    sanitized_output = sanitize_tool_output(
+        result.output, max_chars=MAX_RESPONSE_CHARS, tool_name=TOOL_NAME
+    )
     audit_settled(
         runtime, call, TOOL_NAME, succeeded=result.success, error_code=error_code,
         summary=f"tool_execution_observed memory {action} {result.status}",
+        output=sanitized_output,
     )
     return outcome_type(
         tool_name=TOOL_NAME,
-        output=sanitize_tool_output(result.output, max_chars=MAX_RESPONSE_CHARS,
-                                    tool_name=TOOL_NAME),
+        output=sanitized_output,
         success=result.success,
         tool_input=visible_tool_arguments,
         error_code=error_code,

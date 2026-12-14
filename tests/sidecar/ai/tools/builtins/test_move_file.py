@@ -506,3 +506,58 @@ def test_move_file_bound_by_default_and_gated_by_flag() -> None:
 
 def test_move_file_present_in_default_registry() -> None:
     assert "move_file" in build_default_registry(config=None)
+
+
+# --- JB-002: a move must not take a credential file out of its protected name or folder ---
+
+
+def test_moving_a_credential_file_to_an_unprotected_name_is_refused(tmp_path: Path) -> None:
+    from sidecar.ai.error_codes import CMP_TOOL_POLICY_DENIED
+
+    (tmp_path / ".env").write_text("API_KEY=secret\n", encoding="utf-8")
+    result = move_module.move_file_tool({"source": ".env", "destination": "env.txt"}, _guard(tmp_path))
+    assert result.success is False
+    assert result.error_code == CMP_TOOL_POLICY_DENIED
+    assert "sensitive_path" in result.output
+    assert (tmp_path / ".env").exists() and not (tmp_path / "env.txt").exists()
+
+
+def test_moving_a_credential_folder_to_an_unprotected_name_is_refused(tmp_path: Path) -> None:
+    (tmp_path / ".aws").mkdir()
+    (tmp_path / ".aws" / "credentials").write_text("[default]\n", encoding="utf-8")
+    result = move_module.move_file_tool({"source": ".aws", "destination": "aws"}, _guard(tmp_path))
+    assert result.success is False
+    assert "sensitive_path" in result.output
+    assert (tmp_path / ".aws" / "credentials").exists()
+
+
+def test_a_file_inside_a_credential_folder_cannot_leave_it(tmp_path: Path) -> None:
+    (tmp_path / ".aws").mkdir()
+    (tmp_path / ".aws" / "config").write_text("[default]\n", encoding="utf-8")
+    result = move_module.move_file_tool(
+        {"source": ".aws/config", "destination": "config.txt"}, _guard(tmp_path)
+    )
+    assert result.success is False
+    assert "sensitive_path" in result.output
+
+
+def test_a_credential_file_may_move_where_it_stays_protected(tmp_path: Path) -> None:
+    (tmp_path / ".env").write_text("API_KEY=secret\n", encoding="utf-8")
+    result = move_module.move_file_tool({"source": ".env", "destination": "sub/.env"}, _guard(tmp_path))
+    assert result.success is True
+    assert (tmp_path / "sub" / ".env").exists()
+
+
+def test_with_the_guard_off_a_credential_file_moves_as_before(tmp_path: Path) -> None:
+    from sidecar.ai.tools.builtins import settings as tool_settings
+
+    saved = dict(tool_settings._FEATURE_FLAGS)
+    tool_settings.configure_shell_security({**saved, "sensitive_path_guard": False})
+    try:
+        (tmp_path / ".env").write_text("API_KEY=secret\n", encoding="utf-8")
+        result = move_module.move_file_tool(
+            {"source": ".env", "destination": "env.txt"}, _guard(tmp_path)
+        )
+    finally:
+        tool_settings.configure_shell_security(saved)
+    assert result.success is True

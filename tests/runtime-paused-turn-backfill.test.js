@@ -13,7 +13,7 @@ const {
   isCancelledPausedWork,
   repairCancelledPausedTurns,
 } = require('../services/backend/runtime-paused-turn-backfill');
-const rowProjector = require('../renderer/chat/renderer-turn-row-projector');
+const rowProjector = require('../renderer/chat/renderer-stream-rehydrate');
 
 const SESSION = 'sess_backfill';
 const TURN = 'turn_backfill';
@@ -68,8 +68,7 @@ const cancelledPaused = {
 
 test('a cancelled paused turn gets exactly its missing tool_use events', () => {
   const store = makeStore();
-  const orphanedBefore = JSON.stringify(rowProjector.projectTurnRows(store.events, {})).match(/orphan_/g) || [];
-  assert.equal(orphanedBefore.length, 1);
+  assert.equal(store.events.some((event) => event.kind === 'tool_use'), false);
 
   assert.equal(backfillCancelledPausedTurnEvents(store, cancelledPaused), 1);
   assert.deepEqual(store.appended.map((event) => [event.kind, event.tool_call_id]), [['tool_use', CALL]]);

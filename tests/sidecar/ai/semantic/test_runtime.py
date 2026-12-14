@@ -128,3 +128,15 @@ def test_tool_registry_build_syncs_the_catalog(tmp_path: Path) -> None:
     build_tool_bindings(config=parse_runtime_config({}))
 
     assert runtime.current_catalog() is None
+
+def test_the_vector_matrix_cache_flag_reaches_the_cache_from_the_config(tmp_path: Path) -> None:
+    from sidecar.ai.semantic.vectors import VECTOR_MATRIX_CACHE
+
+    try:
+        off = parse_runtime_config({"feature_flags": {"vector_matrix_cache": False}})
+        build_tool_bindings(config=off)
+        assert VECTOR_MATRIX_CACHE.enabled is False
+        build_tool_bindings(config=_config(tmp_path))
+        assert VECTOR_MATRIX_CACHE.enabled is True
+    finally:
+        VECTOR_MATRIX_CACHE.configure(enabled=True)

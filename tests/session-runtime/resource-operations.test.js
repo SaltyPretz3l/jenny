@@ -521,10 +521,29 @@ test('a waiting admission logs the tool, the blocking class and the holder owner
   })).status, 'waiting');
   assert.deepEqual(logs.map(entry => [entry.level, entry.event]), [['INFO', 'tool_resource.admission_waiting']]);
   assert.deepEqual(logs[0].details, { tool: 'write_file', resource_class: 'filesystem', holder_count: 1,
-    holders: [{ owner: 'git:3f1c', status: 'active', session_id: null }] });
+    holders: [{ owner: 'git:3f1c', status: 'active', session_id: null, job_id: null, what: null, pid: null }] });
   assert.equal(JSON.stringify(logs[0].details).includes(harness.workspace), false);
   assert.equal(JSON.stringify(logs[0].details).includes('secret-name'), false);
   harness.broker.release(blocker.lease, { producerSettled: true });
+});
+
+test('a work-lease wait names the blocking background job, its work and its process, at most four holders', t => {
+  const harness = createHarness(t, { limits: { native_processes: 1 } });
+  const logs = [];
+  const { gateway, trusted } = harness.createGateway('request-job-wait',
+    { log: (level, event, details) => logs.push({ level, event, details }) });
+  const held = harness.broker.tryAcquire({ ownerId: 'holder', resources: [capacityResource('native_processes')] });
+  const holders = Array.from({ length: 6 }, (_unused, index) => ({ session_id: 'session-other', status: 'active',
+    app: 'jenny', label: 'npm test', ours: true, pid: 4000 + index, what: 'tests', job_id: `job${index}` }));
+  harness.broker.describeWait = () => ({ resource_class: 'work', holders });
+  assert.equal(gateway.handle(admit(trusted, { tool_name: 'run_temp_script', arguments: { script: 'echo ok' } })).status,
+    'waiting');
+  assert.equal(logs[0].details.holder_count, 6);
+  assert.equal(logs[0].details.holders.length, 4);
+  assert.deepEqual(logs[0].details.holders[0], { owner: null, status: 'active', session_id: 'session-other',
+    job_id: 'job0', what: 'tests', pid: 4000 });
+  assert.equal(JSON.stringify(logs[0].details).includes('npm test'), false);
+  harness.broker.release(held.lease, { producerSettled: true });
 });
 
 test('the per-request operation bound sits above the largest turn and still refuses past it', t => {

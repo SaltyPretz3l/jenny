@@ -30,7 +30,7 @@
  */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('./renderer-turn-normalization-utils'));
+    module.exports = factory(require('../../shared/renderer-turn-normalization-utils'));
     return;
   }
   root.rendererRowIdentityUtils = factory(root.rendererTurnNormalizationUtils || {});

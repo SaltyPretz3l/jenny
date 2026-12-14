@@ -24,19 +24,17 @@ const { removeFileSync } = require('../fs-remove-no-follow');
 const { LIMITS } = require('./board-model');
 const ids = require('./board-ids');
 const { MIME_BY_EXT, imageInfo } = require('./board-image-info');
+const {
+  CLOCKS_MAX: INDEX_MAX_ENTRIES,
+  parseAssetClocks,
+  serializeAssetClocks,
+} = require('./board-asset-clocks');
+const { assetFileName, validateImageBytes } = require('./board-asset-io');
 
-const INDEX_SCHEMA_VERSION = 1;
-const INDEX_MAX_ENTRIES = 20000;
 const INDEX_READ_BYTES = 2 * 1024 * 1024;
 
 const fail = (reason) => ({ ok: false, reason });
 const codeOf = (error) => String(error?.code || error?.name || 'failed').slice(0, 40);
-
-function asBytes(value) {
-  if (value instanceof Uint8Array) return value;
-  if (value instanceof ArrayBuffer) return new Uint8Array(value);
-  return null;
-}
 
 function createBoardAssetStore({
   userDataPath,
@@ -117,13 +115,10 @@ function createBoardAssetStore({
   }
 
   function add(value) {
-    const bytes = asBytes(value);
-    if (!bytes) return fail('invalid');
-    if (bytes.byteLength > maxBytes) return fail('too_large');
-    const info = imageInfo(bytes);
-    if (!info.ok) return fail(info.reason);
-    const asset = crypto.createHash('sha256').update(bytes).digest('hex');
-    const name = `${asset}.${info.ext}`;
+    const checked = validateImageBytes(value, { maxBytes });
+    if (!checked.ok) return fail(checked.reason);
+    const { bytes, hash: asset, info } = checked;
+    const name = assetFileName(asset, info.ext);
     const done = { ok: true, asset, ext: info.ext, mime: info.mime, width: info.width, height: info.height, bytes: bytes.byteLength };
     try {
       ensureRoot();
@@ -186,24 +181,14 @@ function createBoardAssetStore({
    * corrupt or a foreign file is empty with rebuilt: true (the sweep writes a fresh one). Bounded to INDEX_MAX_ENTRIES.
    */
   function readIndex() {
-    const since = {};
     try {
-      if (rootState() !== 'ok') return { since, rebuilt: false };
+      if (rootState() !== 'ok') return { since: {}, rebuilt: false };
       const stat = statOrNull(indexPath);
-      if (!stat) return { since, rebuilt: false };
-      if (stat.isSymbolicLink() || !stat.isFile() || stat.size > INDEX_READ_BYTES) return { since, rebuilt: true };
+      if (!stat) return { since: {}, rebuilt: false };
+      if (stat.isSymbolicLink() || !stat.isFile() || stat.size > INDEX_READ_BYTES) return { since: {}, rebuilt: true };
       const value = JSON.parse(fs.readFileSync(indexPath, 'utf8'));
-      if (!value || value.schema_version !== INDEX_SCHEMA_VERSION || !value.since || typeof value.since !== 'object' || Array.isArray(value.since)) {
-        return { since, rebuilt: true };
-      }
-      let count = 0;
-      let rebuilt = false;
-      for (const [asset, ms] of Object.entries(value.since)) {
-        if (count >= INDEX_MAX_ENTRIES || !ids.isAssetId(asset) || !Number.isSafeInteger(ms) || ms < 0) { rebuilt = true; continue; }
-        since[asset] = ms;
-        count += 1;
-      }
-      return { since, rebuilt };
+      const parsed = parseAssetClocks(value, { format: 'ms' });
+      return { since: Object.fromEntries(parsed.since), rebuilt: parsed.rebuilt };
     } catch (_error) {
       return { since: {}, rebuilt: true };
     }
@@ -213,10 +198,8 @@ function createBoardAssetStore({
   function writeIndex(since) {
     try {
       ensureRoot();
-      const bounded = {};
-      for (const [asset, ms] of Object.entries(since || {}).slice(0, INDEX_MAX_ENTRIES)) bounded[asset] = ms;
       fileStoreFactory(indexPath, { logger, redactReadErrors: true, compact: true })
-        .writeImmediate({ schema_version: INDEX_SCHEMA_VERSION, since: bounded });
+        .writeImmediate(serializeAssetClocks(since, { format: 'ms' }));
       return true;
     } catch (error) {
       log('WARN', 'boards.asset_index_write_failed', { code: codeOf(error) });

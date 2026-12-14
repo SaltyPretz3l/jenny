@@ -30,13 +30,9 @@
 
   const FRAME_URL = 'jenny-sketch://frame/sketch-frame.html';
   const STYLESHEET_HREF = 'styles/markdown-sketch.css';
-  const BOUNDS = Object.freeze({ chars: 16384, lines: 400 });
   const LOAD_TIMEOUT_MS = 10000;
   const LAYOUT_TIMEOUT_MS = 5000;
   const INITIAL_HEIGHT_PX = 120;
-  const MIN_HEIGHT_PX = 60;
-  const MAX_HEIGHT_PX = 10000;
-  const MAX_POSITIONS_CHARS = 65536;
   const MAX_EARLIER = 4;
   /** Each frame holds tens of MB (plan 5.2), so only this many stay up; see parkFarthest. */
   const MAX_LIVE_FRAMES = 8;
@@ -45,7 +41,7 @@
   // The frame's messages, checked, and its problems as words. The loader brings it in first.
   const messages = globalThis.rendererSketchFrameMessages
     || (typeof require === 'function' ? require('./renderer-sketch-frame-messages') : null);
-  const { readProblems, describeProblem, describeChip, buildFixText, failureNote } = messages;
+  const { readProblems, describeProblem, describeChip, buildFixText, failureNote, overBounds, clampHeight, readPositions, isSourceOnly, createSourceToggle } = messages;
   const CHIP_RESET_MS = 1600;
   const WARN_ICON = '<svg class="markdown-sketch-problems-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"'
     + ' stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M8 2.2 14.2 13H1.8Z"/><path d="M8 6.5v3M8 11.4v.1"/></svg>';
@@ -128,12 +124,18 @@
   /** Puts a control in a drawn block's action row; a lower `order` sits further left. */
   function addAction(block, element, order) {
     const state = live.get(block);
-    if (!element || !state || state.released || state.settled !== 'drawn') return false;
+    if (!element || !state || state.released || state.settled !== 'drawn' || state.sourceOnly) return false;
     const actions = ensureRow(block).querySelector(':scope > .markdown-sketch-actions');
     element.setAttribute('data-sketch-order', String(order));
     const after = Array.from(actions.children).find((child) => Number(child.getAttribute('data-sketch-order')) > order);
     actions.insertBefore(element, after || null);
     return true;
+  }
+
+  /** Source toggle for read-only surfaces (Team): shows or hides the sketch's code block, nothing else. */
+  function addSourceToggle(state) {
+    const toggle = createSourceToggle(state.block, button);
+    if (toggle) ensureRow(state.block).querySelector(':scope > .markdown-sketch-actions').appendChild(toggle);
   }
 
   function sourceOf(block) {
@@ -142,6 +144,7 @@
   }
 
   function dispatch(state, payload) {
+    if (state.sourceOnly) return;
     const handler = state.settled === 'drawn' ? messageHandlers.get(payload.type) : null;
     const message = handler ? messages.readFrameMessage(payload) : null;
     if (!message) return;
@@ -183,31 +186,6 @@
     } catch (_error) { /* diagnostics are best-effort */ }
   }
 
-  function overBounds(source) {
-    if (source.length > BOUNDS.chars) return 'too_long';
-    let lines = 1;
-    for (let index = source.indexOf('\n'); index !== -1; index = source.indexOf('\n', index + 1)) {
-      lines += 1;
-      if (lines > BOUNDS.lines) return 'too_many_lines';
-    }
-    return '';
-  }
-
-  function clampHeight(value) {
-    const height = Math.ceil(Number(value));
-    return Number.isFinite(height) ? Math.max(MIN_HEIGHT_PX, Math.min(MAX_HEIGHT_PX, height)) : MIN_HEIGHT_PX;
-  }
-
-  function readPositions(value) {
-    if (!value || typeof value !== 'object') return null;
-    try {
-      const text = JSON.stringify(value);
-      return text.length <= MAX_POSITIONS_CHARS ? JSON.parse(text) : null;
-    } catch (_error) {
-      return null;
-    }
-  }
-
   /* ── One block ── */
 
   function clearTimer(state) {
@@ -245,6 +223,7 @@
     block.style.minHeight = '';
     block.classList.remove('markdown-sketch-block');
     block.removeAttribute('data-sketch-rendered');
+    block.removeAttribute('data-sketch-source');
     block.removeAttribute('role');
     block.removeAttribute('aria-label');
   }
@@ -258,7 +237,7 @@
   /** A refused drawing: the problems and Fix, listed under the note and above the source. */
   function showProblems(state, problems, reason) {
     const ownerDocument = state.block.ownerDocument;
-    const fixText = buildFixText(problems, reason);
+    const fixText = state.sourceOnly ? '' : buildFixText(problems, reason);
     if (!problems.length && !fixText) return;
     const list = ownerDocument.createElement('div');
     list.className = 'markdown-sketch-problems';
@@ -328,7 +307,7 @@
     block.insertBefore(note, block.firstChild);
     // The held state is gone, so a later scan leaves a failed block alone until its row is rebuilt.
     live.set(block, { block, released: true, settled: 'failed' });
-    showProblems({ block, after: note }, problems || [], reason);
+    showProblems({ block, after: note, sourceOnly: state.sourceOnly }, problems || [], reason);
     logFailure(reason);
   }
 
@@ -343,6 +322,11 @@
     block.setAttribute('data-sketch-rendered', 'true');
     block.setAttribute('role', 'figure');
     block.setAttribute('aria-label', jt('markdown.sketch.frameLabel', 'Diagram'));
+    if (state.sourceOnly) {
+      addSourceToggle(state);
+      parkFarthest(state);
+      return;
+    }
     showProblemsChip(state, readProblems(payload.problems));
     const drawn = { block, source: state.source, width: Math.max(0, Math.ceil(Number(payload.width)) || 0), counts: payload.counts || null };
     for (const listener of Array.from(drawnListeners)) {
@@ -474,10 +458,12 @@
     const windowRef = ownerDocument && ownerDocument.defaultView;
     if (!source.trim() || !windowRef) return;
     ensureStylesheet(ownerDocument);
+    const sourceOnly = isSourceOnly(block, options);
     const state = {
       block, source, windowRef, iframe: null, timer: 0, settled: '', released: false, positions: null,
+      sourceOnly,
       previous: (options && options.previous) || null,
-      earlier: options && options.previous ? [] : earlierFor(block, source),
+      earlier: sourceOnly || (options && options.previous) ? [] : earlierFor(block, source),
       requestId: 'sketch-' + (++requestSequence) + '-' + Math.random().toString(36).slice(2, 10),
     };
     live.set(block, state);
@@ -547,10 +533,11 @@
       }, { rootMargin: '200px 0px' });
     }
     blocks.forEach(function (block, index) {
+      if (options && options.sketchActions === 'source') block.setAttribute('data-sketch-actions', 'source');
       if (block.classList.contains('markdown-sketch-block') && !live.has(block)) resetBlock(block);
       if (live.has(block) || (isStreaming && index === blocks.length - 1)) return;
       if (!lazyObserver) {
-        renderBlock(block);
+        renderBlock(block, options);
         return;
       }
       lazyObserver.observe(block);

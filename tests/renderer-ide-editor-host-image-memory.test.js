@@ -57,6 +57,42 @@ test('opening an image tab renders through a real blob: object URL, not a retain
   assert.equal(created[0].size, 10);
 });
 
+test('an image tab hides the code editor under it, so its minimap cannot paint over the picture (gate 2026-12-12)', async (t) => {
+  const dom = new JSDOM('<!doctype html><body><div id="ideEditorHost"></div></body>');
+  dom.window.URL.createObjectURL = () => 'blob:fake';
+  dom.window.URL.revokeObjectURL = () => {};
+  const editorHost = dom.window.document.getElementById('ideEditorHost');
+  const node = dom.window.document.createElement('div');
+  const model = { getValue: () => '', setValue() {}, getAlternativeVersionId: () => 1, getLanguageId: () => 'python', dispose() {} };
+  const editor = {
+    addCommand() {}, onDidChangeModelContent() {}, onDidChangeCursorPosition() {}, onDidChangeCursorSelection() {},
+    setModel() {}, saveViewState: () => null, restoreViewState() {}, dispose() {}, updateOptions() {}, layout() {},
+    getDomNode: () => node,
+  };
+  const api = {
+    KeyMod: { CtrlCmd: 2048 }, KeyCode: { KeyS: 49 }, Uri: { parse: (v) => ({ toString: () => String(v), path: '/x' }) },
+    editor: {
+      create: () => { editorHost.appendChild(node); return editor; }, getModel: () => null, createModel: () => model,
+      onDidChangeMarkers: () => ({ dispose() {} }), getModelMarkers: () => [],
+    },
+  };
+  const host = createIdeEditorHost({
+    getDom: () => ({ ideEditorHost: editorHost }),
+    monacoUtils: { ...require('../renderer/features/renderer-monaco-editor-utils'), ensureMonacoEditorApi: async () => api, normalizeEditorLanguage: () => 'python' },
+    imageHostUtils,
+  });
+  t.after(() => host.dispose());
+  await host.openDocument({ path: 'main.py', content: 'print(1)\n' });
+  host.activateDocument('main.py');
+  assert.equal(node.classList.contains('hidden'), false, 'a code tab shows the editor');
+  host.openImageDocument({ path: 'a.png', base64: tenByteBase64('a'), mime: 'image/png', size: 10, mtimeMs: 1 });
+  host.activateDocument('a.png');
+  assert.equal(node.classList.contains('hidden'), true, 'the editor is hidden under the image pane');
+  assert.equal(editorHost.classList.contains('hidden'), false, 'the host stays: the panes live inside it');
+  host.activateDocument('main.py');
+  assert.equal(node.classList.contains('hidden'), false, 'back on the code tab the editor shows again');
+});
+
 test('closing an image tab revokes its object URL', async (t) => {
   const { host, revoked, created } = makeHost();
   t.after(() => host.dispose());

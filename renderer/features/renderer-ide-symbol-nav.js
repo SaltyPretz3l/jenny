@@ -36,6 +36,29 @@
   const MAX_SYMBOL_RESULTS = 200;
   const MAX_NAV_TREE_CACHE_ENTRIES = 64;
 
+  // bridge -> Map(uri -> { versionId, promise }): the server's documentSymbol answer per model version,
+  // shared by the breadcrumbs, the picker index, the Outline and `@` quick-open, so an edit costs one
+  // request. A failed request (null) is kept too: it is not retried until the next edit.
+  const lspSymbolCaches = new WeakMap();
+
+  function cachedDocumentSymbols(helper, model, path, lang) {
+    if (!path || !helper.readyLanguageFor?.(lang)) return Promise.resolve(null);
+    const bridge = helper.getBridge?.() || null;
+    const uri = model.uri.toString();
+    const versionId = model.getVersionId ? model.getVersionId() : null;
+    let cache = bridge ? lspSymbolCaches.get(bridge) : null;
+    const cached = versionId !== null && cache ? cache.get(uri) : null;
+    if (cached && cached.versionId === versionId) return cached.promise;
+    const promise = helper.requestDocumentSymbols(path, lang);
+    if (versionId !== null && bridge) {
+      if (!cache) lspSymbolCaches.set(bridge, cache = new Map());
+      cache.delete(uri);
+      cache.set(uri, { versionId, promise });
+      while (cache.size > MAX_NAV_TREE_CACHE_ENTRIES) cache.delete(cache.keys().next().value);
+    }
+    return promise;
+  }
+
   // Breadcrumbs show names only; picker rows include the kind so ambiguous names
   // remain distinguishable. Unmapped kinds pass through verbatim.
   const KIND_LABEL = {
@@ -206,7 +229,7 @@
     const appendClientLog = typeof options.appendClientLog === 'function' ? options.appendClientLog : function noop() {};
     const escapeHtml = typeof options.escapeHtml === 'function'
       ? options.escapeHtml
-      : (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+      : (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
     const setTimeoutFn = typeof options.setTimeoutFn === 'function'
       ? options.setTimeoutFn
       : (typeof setTimeout === 'function' ? setTimeout : null);
@@ -246,10 +269,6 @@
     const navTreeInFlight = new Map();
     let navTreeCacheHits = 0;
     let navTreeCacheMisses = 0;
-    // uri -> { versionId, promise }: the server's documentSymbol answer per model version, so the
-    // breadcrumbs (a caret move) and the picker index ask once per edit. A failed request (null) is
-    // kept too: it is not retried until the next edit.
-    const lspSymbolCache = new Map();
 
     function handleMonacoReady(api) {
       monacoApi = api || null;
@@ -361,20 +380,12 @@
     // The ready server's documentSymbol answer for a model (array), or null when there is no
     // ready server for its language or the request failed - the caller keeps its own source.
     function serverDocumentSymbols(model, path, lang) {
-      if (!path || !lspSymbols().readyLanguageFor?.(lang)) return Promise.resolve(null);
-      const uri = model.uri.toString();
-      const versionId = model.getVersionId ? model.getVersionId() : null;
-      const cached = versionId !== null ? lspSymbolCache.get(uri) : null;
-      if (cached && cached.versionId === versionId) return cached.promise;
-      const promise = lspSymbols().requestDocumentSymbols(path, lang);
-      if (versionId !== null) {
-        lspSymbolCache.delete(uri);
-        lspSymbolCache.set(uri, { versionId, promise });
-        while (lspSymbolCache.size > MAX_NAV_TREE_CACHE_ENTRIES) {
-          lspSymbolCache.delete(lspSymbolCache.keys().next().value);
-        }
-      }
-      return promise;
+      return cachedDocumentSymbols(lspSymbols(), model, path, lang);
+    }
+
+    function forgetServerSymbols() {
+      const bridge = lspSymbols().getBridge?.() || null;
+      if (bridge) lspSymbolCaches.get(bridge)?.clear();
     }
 
     // The Outline view (row 82 O1) reads the same cached tree: null until Monaco is live.
@@ -753,7 +764,7 @@
       symbols = null;
       navTreeCache.clear();
       navTreeInFlight.clear();
-      lspSymbolCache.clear();
+      forgetServerSymbols();
       indexing = false;
       renderToken += 1;
       clearCrumb();
@@ -793,7 +804,7 @@
       symbols = null;
       navTreeCache.clear();
       navTreeInFlight.clear();
-      lspSymbolCache.clear();
+      forgetServerSymbols();
       navTreeCacheHits = 0;
       navTreeCacheMisses = 0;
     }
@@ -802,6 +813,7 @@
       handleMonacoReady,
       render: scheduleRender,
       getNavigationTree,
+      serverDocumentSymbols,
       openPicker,
       bindEvents,
       dispose,
@@ -815,6 +827,7 @@
 
   return {
     createIdeSymbolNav,
+    cachedDocumentSymbols,
     // Pure helpers exported for unit tests (no Monaco dependency).
     findBreadcrumbPath,
     flattenNavigationTree,

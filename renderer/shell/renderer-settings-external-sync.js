@@ -49,7 +49,7 @@
   const normalizeUnattendedGuardMinutes = (value) => normalizeBoundedCount(value, 120, 0);
   const normalizeAutoApproveStreakCap = (value) => normalizeBoundedCount(value, 500, 250);
   // Row 86 digest quiet hours: the one normalizer main uses too (renderer/shared/string-utils.js).
-  const { normalizeDigestQuietStart, normalizeDigestQuietEnd } = globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : {});
+  const { normalizeDigestQuietStart, normalizeDigestQuietEnd } = globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : {});
 
   // Row 88 D6: a chatUi / windowUi / workspace-IDE preferences commit made in main by any
   // writer (the Jenny chat's settings tool, its Undo, another window) arrives on three bridge

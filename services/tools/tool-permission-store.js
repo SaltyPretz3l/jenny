@@ -1,13 +1,17 @@
 'use strict';
 
 const fs = require('node:fs');
+const { isDeepStrictEqual } = require('node:util');
 const { FileJsonStore } = require('../backend/file-json-store');
 const { normalizePolicySnapshot } = require('./tool-policy-evaluator');
 const { deriveCommandScope } = require('./command-prefix');
+const { grantIdScope } = require('./tool-permission-protection');
 const {
   authoritiesMatch,
   createEmptyPermissionDocument,
   GLOBAL_DECISIONS,
+  GRANT_PROTECTIONS,
+  grantCoversCommands,
   MAX_MATCH_TEXT_CHARS,
   MAX_REVIEW_HISTORY_COUNT,
   MAX_RULE_COUNT,
@@ -174,13 +178,30 @@ function matchForReviewedGrant(record) {
   return matchForToolGrant(record.tool_name, record.path_prefix);
 }
 
-function buildScopedGrant(toolName, match, authority, now) {
+// Row 214 S6: a grant that can let a command run records the protection it was given under
+// (host, isolated copy or synced) and applies only there. A host grant keeps the id it had
+// before protections were recorded.
+function buildScopedGrant(toolName, match, authority, now, protection) {
   const pathPrefix = match.path_prefix || null;
-  const scope = { tool_name: toolName, match, authority };
+  const commands = grantCoversCommands(toolName);
+  if (commands && !protection) {
+    throw new ToolPermissionStoreError(
+      'permission_protection_unknown',
+      'Where commands run could not be read, so this can only be allowed once.'
+    );
+  }
   return {
-    id: stableId('grant', scope), tool_name: toolName, path_prefix: pathPrefix,
+    id: stableId('grant', grantIdScope(toolName, match, authority, protection)), tool_name: toolName, path_prefix: pathPrefix,
     match: { ...match }, authority: { ...authority }, source: 'user', created_at: now,
+    ...(commands ? { protection } : {}),
   };
+}
+
+// The stored grant with the same reach under the same protection (a stamped host grant keeps an older id).
+function findSameGrant(grants, grant) {
+  return grants.find((item) => item.protection === grant.protection && (item.id === grant.id
+    || (item.tool_name === grant.tool_name && isDeepStrictEqual(item.match, grant.match)
+      && authoritiesMatch(item.authority, grant.authority))));
 }
 
 function reviewRule(record, decision) {
@@ -237,12 +258,16 @@ function commitDocument(instance, document) {
   instance._document = validatedDocument;
   instance._snapshotCache = null;
   instance._authoritySnapshots.clear();
+  for (const listener of [...instance._changeListeners]) {
+    try { listener(); } catch (_error) { /* a listener never undoes a stored decision */ }
+  }
 }
 
 // Idempotent: the same tool, match and authority is one grant id.
 function persistScopedGrant(instance, toolName, match, authority) {
-  const grant = buildScopedGrant(toolName, match, authority, new Date().toISOString());
-  if (instance._document.scoped_grants.some((item) => item.id === grant.id)) return grant.id;
+  const grant = buildScopedGrant(toolName, match, authority, new Date().toISOString(), instance._protection());
+  const stored = findSameGrant(instance._document.scoped_grants, grant);
+  if (stored) return stored.id;
   if (instance._document.scoped_grants.length >= MAX_SCOPED_GRANT_COUNT) {
     throw new ToolPermissionStoreError(
       'permission_capacity_exceeded', 'Scoped permission grant capacity has been reached.'
@@ -280,10 +305,13 @@ function permissionFileStatus(filePath) {
 class ToolPermissionStore {
   constructor(filePath, options = {}) {
     this._logger = typeof options.logger === 'function' ? options.logger : null;
+    // Where a command runs now: 'host', 'copy' or 'synced'. A store given no reader is a host profile.
+    this._currentProtection = typeof options.currentProtection === 'function' ? options.currentProtection : () => 'host';
     this._store = new FileJsonStore(filePath, { logger: this._logger });
     this._document = createEmptyPermissionDocument();
     this._snapshotCache = null;
     this._authoritySnapshots = new Map();
+    this._changeListeners = new Set();
     this._readOnlyReason = null;
     this._blanketRuleRetired = false;
     this._retiredInspectDenySeen = false;
@@ -311,7 +339,7 @@ class ToolPermissionStore {
       }
       return;
     }
-    const migrated = migratePermissionDocument(read.value);
+    const migrated = migratePermissionDocument(read.value, { protection: this._protection() || 'host' });
     if (!migrated.ok) {
       markReadOnly(this, migrated.reason || 'incompatible_document');
       return;
@@ -328,6 +356,20 @@ class ToolPermissionStore {
     } else {
       this._document = migrated.document;
     }
+  }
+
+  // Null when it cannot be read: no command grant applies and none is stored.
+  _protection() {
+    let protection = null;
+    try { protection = this._currentProtection(); } catch (_error) { /* unknown: fails closed */ }
+    return GRANT_PROTECTIONS.includes(protection) ? protection : null;
+  }
+
+  // Called after every stored change (row 214 S6: a running job re-checks its rule); returns the unsubscribe.
+  onChange(listener) {
+    if (typeof listener !== 'function') return () => {};
+    this._changeListeners.add(listener);
+    return () => { this._changeListeners.delete(listener); };
   }
 
   getDefaults() {
@@ -441,10 +483,11 @@ class ToolPermissionStore {
       const normalizedAuthority = assertAuthority(authority);
       const match = matchForReviewedGrant(record);
       const grant = buildScopedGrant(
-        record.tool_name, match, normalizedAuthority, new Date().toISOString()
+        record.tool_name, match, normalizedAuthority, new Date().toISOString(), this._protection()
       );
-      scopedGrantId = grant.id;
-      if (!next.scoped_grants.some((item) => item.id === grant.id)) {
+      const stored = findSameGrant(next.scoped_grants, grant);
+      scopedGrantId = stored ? stored.id : grant.id;
+      if (!stored) {
         if (next.scoped_grants.length >= MAX_SCOPED_GRANT_COUNT) {
           throw new ToolPermissionStoreError(
             'permission_capacity_exceeded', 'Scoped permission grant capacity has been reached.'
@@ -521,8 +564,10 @@ class ToolPermissionStore {
     const base = this._snapshotCache;
     if (!normalizedAuthority) return base;
     // Per-authority snapshots are memoised until the next commit: every tool
-    // call evaluates against one, and the document rarely changes.
-    const cacheKey = authoritySnapshotKey(normalizedAuthority);
+    // call evaluates against one, and the document rarely changes. The protection is part
+    // of the key: a change of sandbox mode must not serve the other mode's grants.
+    const protection = this._protection();
+    const cacheKey = `${protection}|${authoritySnapshotKey(normalizedAuthority)}`;
     const cached = this._authoritySnapshots.get(cacheKey);
     if (cached) return cached;
     const snapshot = normalizePolicySnapshot({
@@ -531,7 +576,8 @@ class ToolPermissionStore {
       rules: [
         ...base.rules,
         ...this._document.scoped_grants
-          .filter((grant) => authoritiesMatch(grant.authority, normalizedAuthority))
+          .filter((grant) => authoritiesMatch(grant.authority, normalizedAuthority)
+            && (!grantCoversCommands(grant.tool_name) || grant.protection === protection))
           .map(scopedGrantRule),
       ],
     });

@@ -1,5 +1,74 @@
 # Release Notes
 
+## 1.12.0 - 2026-12-14
+
+Everything landed since 1.11.3, through private `main` on 2026-12-14, and
+the first published release since 1.11.2: it also carries the 1.11.3 fixes
+listed below, which were never published as a download of their own. The
+headlines: Jenny starts working before the model has loaded, a new first-run
+sheet picks where replies come from, and long chats and long turns are much
+faster. The model can now query large data files, see video as stills, and
+keep its edits clear of a project's credentials and key files. Also new:
+question cards and Jenny's checklist redone, per-chat Git worktrees, a
+Changed settings page, GPU use in the Performance panel, a local helper
+role, and the first part of project commands on a team host. A
+security bug hunt was fixed in full, and all 18 languages are level with
+English again.
+
+### Changelog
+
+**Features**
+
+- Data file queries (row 238): two read-only tools, `dataset_inspect` and `dataset_query`, let the model look at and query CSV, TSV, Parquet and JSON-lines files in a project with one SQL `SELECT` at a time, through an embedded DuckDB engine that streams from disk, so a file can be far larger than memory. On by default on Windows (Settings > Tools > Files > Data file queries; `JENNY_ENABLE_TOOLS_DATASET=0` turns it off); the Limits page gains a time limit, a memory cap and a disk spill for one query. The first data query after installing or upgrading sets up Jenny's Python runtime from the bundled wheels, now about 94 MB with DuckDB, which can take up to ten minutes (about 20 seconds on a fast PC); later queries reuse it.
+- First-run sheet (row 191): one sheet over Chat replaces the accept screen and the setup checklist, with "How Jenny works" beside "Where replies come from": Ollama, Jenny's built-in engine, or a server on your network. The built-in engine offers the largest model that fits your graphics memory, from three Gemma 4 sizes up to Qwen3.8 27B. Under Local only, Ollama install and pull refuse. Chat's no-model screen offers "Set up a model".
+- Video attachments (row 143): a picked or dropped video (mp4, m4v, mov, webm, mkv; up to 200 MB and two hours) is sent as eight stills with a note naming the video and its length; its sound is not sent. In the message box a video shows its first still and length, a sent audio clip gets Jenny's own player, and a sent video opens the viewer on its stills. Files the chosen model cannot take are greyed with the reason, and a model switch repaints them. Kill switch `JENNY_ENABLE_MEDIA_ATTACHMENTS=0`.
+- Per-chat Git worktrees (row 237): a chat can work in a Git worktree of its project, including one made outside Jenny with `git worktree add`. The Session column's Branch row switches worktree (with Undo), the switch holds mid-turn, and a missing worktree offers a way back.
+- Question cards redone (row 243): a full-width list with descriptions, tags and a Recommended pill, number keys, an Other row, and Submit that waits for every required question. Typing while a card waits sends your picks with the text as a note, and an answered card folds to a one-line stamp. Options up to 240 characters, refused rather than cut when longer. Jenny's checklist shows each step as to do, now, paused or done (no more forever-pulsing "Now"), with a done/total count and a small progress bar.
+- Changed settings (row 202): a page under Settings > Readiness lists every setting that differs from its default, with a link to it, a put-back arrow, Copy as text and Reset all.
+- GPU use in the Session column's Performance panel (row 187): the programs using the GPU, and per loaded local model its memory split into weights, context and other.
+- Local helper in Settings (row 179): Settings > Models > Model roles gains a local helper role, each cloud provider's helper list offers "Local helper", and Tools > Subagents can allow it. A task set to the helper fails plainly when the helper is not ready and never falls back to the paid chat model.
+- Team project commands, first part (row 145): Settings > Team > Project commands gains "Let Jenny run commands in team projects" for the host owner, a Commands section on each project page for its admins, and the approval card and live output line they will use. Commands will run in a locked Docker box on the host with no internet, on a copy of the project's files, and a person allows every command, every time. Commands do not run on a team host in this release yet; that arrives with the run path in a later release.
+- Credentials and key files stay out of the model's reach (row 214): read and search tools refuse or skip a project's `.env`, private keys and credentials folders (and say how many they skipped), as does the context Jenny adds herself; a write to such a file shows "Contents hidden (sensitive file)" in the approval card and Changes; and the command sandbox leaves those files out of its copy. Kill switches `JENNY_ENABLE_SENSITIVE_PATH_GUARD=0` and `JENNY_ENABLE_SANDBOX_OMIT_SENSITIVE=0`.
+- Command sandbox by default on new profiles: a new profile starts with commands in the Docker sandbox when Docker answers; an existing profile is asked once, in a toast, and keeps its setting otherwise. An "Always allow" rule for a command now applies only where commands ran when it was given (this computer, isolated copy or synced workspace). Kill switch `JENNY_ENABLE_SANDBOX_DEFAULT_ON=0`.
+- Fewer approval cards: a `cd` into the project, `findstr`, `git grep`, `git merge-base`, `git worktree list` and `--version` checks run without one, "Always allow" on a pytest, unittest or `node --test` run covers that runner with any arguments, and browser use opens a local server the chat itself started without a new-site card.
+- Model tools: a project's `AGENTS.md` is read when it has no `agentj.md` (the Instructions dialog shows it read-only); after `edit_file` or `write_file` saves a Python or JSON file that no longer parses, the result says where (`JENNY_ENABLE_EDIT_SYNTAX_CHECK=0`); a tool result cut for length keeps its full text in `.jenny/tool-results/` for `read_file`; and the model gets `.jenny/scratch/` for its own scratch files, swept after seven days or past 256 MiB, with Storage usage showing the rest of `.jenny/`.
+- Remote Control phone page: a richer chat view with a read-only list of the files a chat changed, copy reply, jump to latest, the chat's images and audio, and live thinking while the phone is connected.
+
+**Reworks**
+
+- Startup no longer waits for the model (row 233): chats, Team, Remote Control and Settings are ready in about a second and a half while the model keeps loading; cloud and team sends go at once, and local sends wait in the outbox until the model is in. A Settings change saved during a load says so if it could not be applied. Kill switch `JENNY_ENABLE_DECOUPLED_STARTUP_LOAD=0`.
+- Faster app (row 236): lazy stylesheets and screens at boot, long chats reopen at their newest messages first (`JENNY_ENABLE_CHAT_TAIL_FIRST_REOPEN=0` mounts them whole), a chat you come back to opens where you left it, faster file preview, search and memory recall, change pictures, tool start, and IDE git, outline, language-server and debug-console work. Large file backups are stored compressed.
+- Long turns stay quick (row 239): a turn with a thousand tool rows renders several times faster, typing on it no longer restyles the page, and a large Preview no longer stalls each streamed chunk.
+- Leaner prompts (row 234): a local coding turn's system prompt is about 60% shorter, and the prompt cache holds across turns, approvals and the context preview on every engine. On the Claude API route the full tool list is sent every turn to keep the cache (`JENNY_ENABLE_API_FIXED_TOOL_LIST=0`).
+- Small context windows (row 242): below a 64K window, situational tools wait behind `tool_search` until they fit, so a long tool turn no longer compacts at nearly every step. Kill switch `JENNY_ENABLE_SMALL_WINDOW_TOOL_TRIM=0`.
+- The thinking tray: the live thought opens by default, sits above the tool rows under its own Last thought heading, spans the chat width, and earlier thoughts stay readable in order in the Thinking view.
+- The Changes panel's This chat view shows inline diffs like Working tree, with slim turn headers, Undo and Redo, and a step picker for a file edited several times in one turn.
+- Models: downloaded llama-server models are listed, with their effort controls, before one is loaded, and Move and Add put a model in Jenny's models folder, never in the first library folder.
+- Team: project Settings in six groups shown one at a time (row 231); Team conversations read at Local Chat size with diagrams, sketches and math rendered, a clickable project name, the default channel named `# general`, and a foldable GPUs list (row 240).
+
+**Fixes**
+
+- Stuck tool loops: repeating patterns of up to four calls and long directory walks are caught; a local model that only reads for a long run is asked to report (`JENNY_ENABLE_EXPLORATION_CHECKPOINT=0`); a stalled reply can be retried again after progress.
+- Compaction: a mid-task summary is kept even when it covers none of the turn's calls, the compaction point leaves room for the real tool schemas on a small window, and a summary no longer starts with an echo of the request.
+- Approvals and paused turns: a turn's own `git init` no longer cancels its next approval (a turn stopped for that reason offers Continue); a resource wait after a long read can pause instead of failing; a turn whose limits changed while paused says so plainly; Undo restores a large file a turn edited twice.
+- A reply interrupted by a restart shows as "Interrupted by a restart" with Discard; background test runs show the test viewer on their row; Jenny records how the previous run ended, and a console signal inside a command no longer reaches Jenny.
+- Qwen-family tool-call markup no longer shows raw in the live reply; a chat title no longer leaks the model's planning text; screenshots in a long turn no longer break the prompt cache.
+- Commands: a plain `git diff` failure hints `--no-ext-diff`, `git_show` pages long files, cmd.exe caret and pipe mistakes get a hint, git commit, merge, rebase and push wait up to 300 seconds, and approved test suites keep the repository's own git settings. A workspace path with a space prints whole in tool output, and a missing path outside the project says "outside the workspace". The managed Python runtime skips its 24-second check on restart when nothing changed.
+- Knowledge folders show in Settings > Tools, greyed with a reason when no project chat is open; pairing QR pictures draw after an editor has opened; Settings > Appearance works after the IDE has loaded; pinned Scratchpad tabs return after a restart; Discard All discards every changed open file.
+- Layout: the composer row no longer runs past Send, the Changes header stays under the drawer controls, the model-load clock stays whole beside a long model name, the gap above the Chats list is gone, and follow-up cards dock after the reply.
+- Long uptime: old records, idle timers, database journals and a team host's log stay bounded (`JENNY_TEAM_HOST_LOG=0` stops the host log file). Team: a folder import also leaves out dependency and build folders when Git answers, Escape closes the Delete confirm, and composer, approval menu and narrow-width layouts hold.
+- Security fixes from an internal bug hunt: an MCP server test asks in a native dialog first; tighter checks on moving, editing and suggesting changes to credential files, on attachment and archive paths, on synced write-back, on dependency preparation and on `tool_search`; Remote Control pairing, revocation and uploads are tightened; a phone leaving no longer closes Desktop's team view.
+- Translations: all 18 languages are level with English again.
+
+### Migration and qualification
+
+- Shell configuration moves from 62 to 63 (`commandSandbox.intro`: a new profile may start in the command sandbox; an existing profile keeps its setting and is offered the choice once). Tool permission documents move from schema 2 to 3: a saved command rule is stamped once with where commands ran under the profile's setting. On a team host, the Team audit log moves from 7 to 8 and the project audit log from 4 to 5 (project command records); the new command and dependency stores start at version 1; the channel schema and rules file are unchanged. Canonical sessions stay at 30 (a chat's worktree is an optional field, no version move), the memory store stays at 10, and the sidecar `API_VERSION` stays `2026-10-15`; Electron and its sidecar still ship together.
+- File backups over 256 KiB are now stored compressed (`.bak.gz`); an older Jenny cannot restore those.
+- New default-on flags with kill switches (each as `JENNY_ENABLE_<KEY>=0`): `TOOLS_DATASET`, `DECOUPLED_STARTUP_LOAD`, `CHAT_TAIL_FIRST_REOPEN`, `VECTOR_MATRIX_CACHE`, `BACKUP_GZIP`, `CHANGE_PICTURES_PARALLEL_CAPTURE`, `EXPLORATION_CHECKPOINT`, `SMALL_WINDOW_TOOL_TRIM`, `API_FIXED_TOOL_LIST`, `CHATGPT_TRAILING_TURN_CONTEXT`, `EDIT_SYNTAX_CHECK`, `SENSITIVE_PATH_GUARD`, `SANDBOX_OMIT_SENSITIVE` and `SANDBOX_DEFAULT_ON`. Retired: 37 flags whose behaviour is now always on (among them `FETCH_MAIN_CONTENT` and `GREP_GROUPED_OUTPUT`); their environment names are accepted and ignored until 2.1.0.
+- Translations remain level with English (`check_i18n_catalogs.py --strict` passes).
+- Gates: the full local gate (`run_ci.py`) on the cut tree passed policy, Python and JavaScript lint, mypy, the backend contract tests, 20,032 sidecar tests and the packaged Windows smoke, and 3,827 of 3,828 Node test files; the one red file was a layout test reading an animation mid-way, fixed after the run and passing 10 of 10. Before the cut the boot import graph was brought back under its ceiling (375 modules).
+- Windows remains unsigned. Linux packages and the Apple Silicon build remain experimental.
+
 ## 1.11.3 - 2026-12-09
 
 Patch release carrying security updates for shipped and build dependencies

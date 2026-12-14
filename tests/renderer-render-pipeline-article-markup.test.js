@@ -9,7 +9,7 @@ const {
   createTurnRowRenderUtils,
 } = require('../renderer/chat/renderer-turn-row-render-utils');
 const { createTurnRowListUtils } = require('../renderer/chat/renderer-turn-row-list-utils');
-const stringUtils = require('../renderer/shared/string-utils');
+const stringUtils = require('../shared/string-utils');
 const {
   resolveResumeTailAssistantMessageId,
 } = require('../renderer/chat/renderer-message-index-utils');
@@ -528,17 +528,14 @@ test('legacy article bubbles take the direction of their text', () => {
   }
 });
 
-test('source_citations: the per-message fallback strips settled [web:N] markers only when the flag is on', () => {
-  const markupFor = (enabled) => {
-    const pipeline = createArticleMarkupPipeline({
-      state: { currentSessionId: 'session-1', features: { featureFlags: { source_citations: enabled } } },
-    });
-    const message = { id: 'assistant-1', role: 'assistant', status: 'complete', content: 'Built in 1889 [web:1].' };
-    return pipeline.buildMessageInnerMarkup(message, [message], 'assistant-other').innerHtml;
-  };
-  assert.match(markupFor(true), /Built in 1889\./);
-  assert.doesNotMatch(markupFor(true), /web:1/);
-  assert.match(markupFor(false), /Built in 1889 \[web:1\]\./);
+test('source_citations: the per-message fallback strips settled [web:N] markers', () => {
+  const pipeline = createArticleMarkupPipeline({
+    state: { currentSessionId: 'session-1', features: { featureFlags: {} } },
+  });
+  const message = { id: 'assistant-1', role: 'assistant', status: 'complete', content: 'Built in 1889 [web:1].' };
+  const markup = pipeline.buildMessageInnerMarkup(message, [message], 'assistant-other').innerHtml;
+  assert.match(markup, /Built in 1889\./);
+  assert.doesNotMatch(markup, /web:1/);
 });
 
 // Row 131, D5: the live turn's prediction overshoots, and under a followed reader the overshoot
@@ -583,4 +580,21 @@ test('the live turn prediction reads the pane’s own follow state', (t) => {
   paneFollows = false;
   ui.followLatest = true;
   assert.ok(buildAnswersTurnArticle(pipeline, 'thinking', 'turn-1').predictedHeight > 0, 'this pane scrolled away, pane 0 follows');
+});
+
+// Row 239 F4: every message of a long turn asks whether the turn renders as one article.
+test('the one-article check reads a turn\'s rows once per render, not once per message', () => {
+  let kindReads = 0;
+  const rows = Array.from({ length: 200 }, (_, index) => ({ id: `row-${index}`, get kind() { kindReads += 1; return 'tool_call'; } }));
+  const messages = Array.from({ length: 50 }, (_, index) => ({ id: `result-${index}`, role: 'tool', kind: 'tool_result' }));
+  const turnById = new Map([['turn-1', { turn_id: 'turn-1', primary_assistant_message_id: 'assistant-1' }]]);
+  const projectionContext = { turnIdByMessageId: new Map(messages.map((message) => [message.id, 'turn-1'])), turnById, rowsByTurnId: new Map([['turn-1', rows]]) };
+  const pipeline = createArticleMarkupPipeline({ state: { currentSessionId: 'session-1', ui: {} }, callbacks: {} });
+  const build = (message) => pipeline.buildMessageArticleMarkup(message, messages, '', '', '', null, projectionContext);
+  for (const message of messages) assert.match(build(message), /data-thread-compat-anchor="true"/);
+  assert.ok(kindReads <= rows.length * 2, `rows were read ${kindReads} times for ${messages.length} messages`);
+  rows.push({ id: 'row-new', kind: 'not_a_turn_row_kind' });
+  assert.equal(build(messages[0]), '', 'a turn that gains a row is asked again: the new row decides');
+  rows[rows.length - 1] = { id: 'row-swapped', kind: 'tool_call' };
+  assert.match(build(messages[0]), /data-thread-compat-anchor="true"/, 'so is one whose last row changes in place, as a live turn\'s can');
 });

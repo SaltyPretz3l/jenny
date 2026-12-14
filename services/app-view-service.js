@@ -24,7 +24,7 @@ const { ToolPathPolicy } = require('./tools/tool-path-policy');
 const ACTIONS = Object.freeze(['settings', 'chat', 'file', 'terminal', 'activity', 'chat_panel', 'close', 'split', 'sidebar']);
 // Mirrors SETTINGS_SECTION_DEFINITIONS in renderer/shell/renderer-settings-section-registry.js (pinned by
 // tests/app-view-service.test.js; the renderer UMD and services cannot share an import).
-const SETTINGS_SECTIONS = Object.freeze(['readiness', 'models', 'offline', 'permissions', 'tools', 'skills', 'memories',
+const SETTINGS_SECTIONS = Object.freeze(['readiness', 'changes', 'models', 'offline', 'permissions', 'tools', 'skills', 'memories',
   'personality', 'general', 'appearance', 'chat', 'context', 'editor', 'home', 'notifications', 'jennyChat', 'dictation',
   'runtime', 'usage', 'extensions', 'account', 'dataPrivacy', 'aboutUpdates', 'advanced', 'runtimeLimits', 'team', 'remote']);
 // Mirrors the surfaces of renderer/features/renderer-chat-workspace-detail.js.

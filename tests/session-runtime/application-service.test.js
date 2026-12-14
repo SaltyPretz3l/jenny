@@ -229,7 +229,7 @@ test('work detail projects attempt and recovery state without durable private co
   assert.equal(result.work.recovery, null);
   assert.deepEqual(Object.keys(result.work), [
     'work_id', 'project_id', 'session_id', 'turn_id', 'purpose', 'status', 'revision',
-    'submission_sequence', 'created_at', 'updated_at', 'admission_wait', 'resumable', 'prompt_preview', 'attempt', 'checkpoint',
+    'submission_sequence', 'created_at', 'updated_at', 'admission_wait', 'resumable', 'started', 'recovery_kind', 'prompt_preview', 'attempt', 'checkpoint',
     'control', 'recovery',
   ]);
   const serialized = JSON.stringify(result);

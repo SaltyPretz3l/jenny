@@ -51,7 +51,7 @@
   const actionButton = resolveModule('inventoryActionButton', '../inventory/action-button');
   const langClassFor = (globalRef.rendererIdeMapAtlasLayout && globalRef.rendererIdeMapAtlasLayout.langClassFor)
     || require('./renderer-ide-map-atlas-layout').langClassFor;
-  const defaultEscapeHtml = (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+  const defaultEscapeHtml = (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
   const STATUS_LIMIT = 6;
   // A leaf lists its files a page at a time ("Show N more files").

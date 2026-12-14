@@ -12,6 +12,7 @@ const { createBackgroundJobTracker } = require('./background-job-tracker');
 const { createSuggestedChangesService } = require('../backend/suggested-changes-wiring');
 const { resolveChromiumSandboxStatus } = require('./chromium-sandbox-status');
 const { BACKEND_UP_PHASES } = require('./packaged-smoke');
+const { isBackendRuntimeReady } = require('../backend/backend-observed-status');
 const { getStorageRoot, hasSeparateStorageRoot } = require('./storage-roots'); // row 216
 const { shouldBroadcastFeatureState } = require('./main-process-policy');
 const { createChatStreamBridge } = require('../chat-stream-bridge');
@@ -29,6 +30,7 @@ const { createModelFitObserver } = require('../model-fit-observer');
 const { formatDateKey } = require('../personality-workspace-service');
 const { SchedulerService } = require('../scheduler-service');
 const { isTurnSettledEvent } = require('../chat-messaging-wake');
+const { attachBackendDiagnosticLogging } = require('../host/host-composition-utils');
 
 function createBackendServiceWithDeps({
   app,
@@ -56,7 +58,7 @@ function createBackendServiceWithDeps({
   // Managed llama-server manager getter (key + base URL for the secrets broker, diagnostics, engine switch).
   getLlamaServerManager = () => null,
   // The managed NInfer (row 54) and Strata (row 200) runtimes' managers; null while their flag is off.
-  getNinferManager = () => null, getStrataManager = () => null,
+  getNinferManager = () => null, getStrataManager = () => null, abortBootManagedServer = async () => {}, emitStartupAuditMark = () => {},
   buildEffectiveFeatureFlags = () => ({}),
   buildFeatureStatePayload = () => ({}),
   refreshGpuMemorySample = async () => null,
@@ -139,7 +141,7 @@ function createBackendServiceWithDeps({
     // Source setup forwards this process-only choice through start.js.
     skipOllamaAutoStart: Array.isArray(processRef.argv) && processRef.argv.includes('--existing-server'),
     chromiumSandbox,
-    userDataPath: app.getPath('userData'),
+    userDataPath: app.getPath('userData'), storageRoot: getStorageRoot(app),
     repoRoot: usePackagedSidecarRuntime ? undefined : (configuredRepoRoot || undefined),
     pythonExecutable: usePackagedSidecarRuntime ? undefined : (String(processRef.env.JENNY_BACKEND_PYTHON || '').trim() || undefined),
     pythonRuntimeBundleRoot,
@@ -152,7 +154,7 @@ function createBackendServiceWithDeps({
       : llamaServerSettings.profile,
     getLlamaServerManager,
     getNinferManager,
-    getStrataManager,
+    getStrataManager, abortBootManagedServer, emitStartupAuditMark,
     configService: shellConfigService,
     personalityWorkspace,
     safeStorage,
@@ -405,10 +407,7 @@ function createBackendServiceWithDeps({
     if (packagedSmokeController && status && status.phase === 'failed') {
       packagedSmokeController.markBackendFailed(status, status.detail || '');
     }
-    // start() can return while the startup model load still holds the phase
-    // at sidecar_spawned; the ready (or, without a model, model_unavailable)
-    // status that follows completes the smoke.
-    if (packagedSmokeController && status && BACKEND_UP_PHASES.has(status.phase)) {
+    if (packagedSmokeController && status && (BACKEND_UP_PHASES.has(status.phase) || isBackendRuntimeReady(status))) {
       packagedSmokeController.markBackendReady?.(status);
     }
     if (status && status.phase === 'ready') {
@@ -460,7 +459,7 @@ function createBackendServiceWithDeps({
   // Live inference metrics and GPU-pressure warnings (row 59 checkpoint 6): the intake the
   // notification router feeds, the shared GPU sampler and the bridge service. Desktop only.
   require('./performance-wiring').createPerformanceWiring({
-    backendService, shellConfigService, getNinferManager, sendBridgeEvent, log,
+    backendService, shellConfigService, getNinferManager, getLlamaServerManager, sendBridgeEvent, log,
   });
 
   backendService.on('auth-state', (state) => {
@@ -479,20 +478,7 @@ function createBackendServiceWithDeps({
     if (isTurnSettledEvent(event)) void backendService.chatMessages?.onTurnSettled?.(event.sessionId || event.session_id);
   });
 
-  const writeServiceLog = (entry) => log(entry.level || 'INFO', entry.event || 'backend.service', entry.details || {});
-  backendService.on('service-log', writeServiceLog);
-  backendService.drainEarlyServiceLogs?.().forEach(writeServiceLog);
-
-  backendService.on('diagnostic-entry', (entry) => {
-    if (entry?.event === 'sidecar.diagnostics.oversized_record') {
-      diagnosticLogService?.recordDrop?.('sidecar', Number(entry?.data?.dropped_count) || 1);
-    }
-    diagnosticLogService?.append?.(entry, { broadcast: true, persist: true });
-  });
-
-  backendService.on('diagnostic-drop', (drop) => {
-    diagnosticLogService?.recordDrop?.(drop?.source, drop?.count);
-  });
+  attachBackendDiagnosticLogging(backendService, { log, logStore: diagnosticLogService, broadcast: true });
 
   backendService.on('sidecar-crash', ({ detail }) => {
     void showSidecarCrashDialog({
@@ -503,6 +489,10 @@ function createBackendServiceWithDeps({
     }).catch(() => null);
   });
 
+  // Row 179 P5: the local helper's manager state changes re-send the feature state (runtime-shutdown.js).
+  backendService.broadcastFeatureState = () => {
+    try { sendBridgeEvent('features.onChanged', buildFeatureStatePayload()); } catch (_error) { /* advisory */ }
+  };
   shellConfigService.on('changed', async (_state, context = {}) => {
     if (
       context.reason === 'tools_worktree_enabled_updated'

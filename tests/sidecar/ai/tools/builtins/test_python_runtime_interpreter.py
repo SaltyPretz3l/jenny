@@ -16,11 +16,14 @@ import pytest
 
 import sidecar
 from sidecar.ai.tools.builtins.python_runtime import (
+    base_interpreter,
     bootstrap_lock,
     bootstrap_subprocess,
     bootstrap_telemetry,
     interpreter,
     pip_bootstrap,
+    runtime_venv_create,
+    runtime_wheelhouse,
     tool,
 )
 from sidecar.ai.tools.builtins.python_runtime.errors import (
@@ -49,8 +52,8 @@ def test_managed_runtime_invocations_disable_user_site(
 
     interpreter._interpreter_identity(python)
     interpreter._validate_runtime_imports(python)
-    interpreter._install_from_wheelhouse(python, wheelhouse)
-    interpreter._install_via_network_pip(python)
+    runtime_wheelhouse._install_from_wheelhouse(python, wheelhouse)
+    runtime_wheelhouse._install_via_network_pip(python)
     pip_bootstrap._probe_pip(python, timeout=1)
 
     assert calls
@@ -98,7 +101,7 @@ def test_default_wheelhouse_without_manifest_is_treated_as_absent(
     (wheelhouse / ".gitignore").write_text("*\n!.gitignore\n", encoding="utf-8")
     monkeypatch.setattr(interpreter, "DEFAULT_RUNTIME_WHEELHOUSE", wheelhouse)
 
-    assert interpreter._runtime_wheelhouse({}) is None
+    assert runtime_wheelhouse._runtime_wheelhouse({}) is None
 
 
 def test_runtime_fingerprint_binds_the_bundle_contract(tmp_path: Path) -> None:
@@ -117,7 +120,7 @@ def test_runtime_fingerprint_binds_the_bundle_contract(tmp_path: Path) -> None:
             ),
             encoding="utf-8",
         )
-        return interpreter._runtime_requirements_fingerprint_for_wheelhouse(
+        return runtime_wheelhouse._runtime_requirements_fingerprint_for_wheelhouse(
             wheelhouse
         )
 
@@ -145,20 +148,20 @@ def test_discover_base_interpreter_prefers_sys_executable_over_path(
     path_python.write_text("", encoding="utf-8")
     validated: list[Path] = []
 
-    monkeypatch.setattr(interpreter.sys, "executable", str(controlled))
-    monkeypatch.setattr(interpreter, "read_environment_value", lambda _key: None)
+    monkeypatch.setattr(base_interpreter.sys, "executable", str(controlled))
+    monkeypatch.setattr(base_interpreter, "read_environment_value", lambda _key: None)
     monkeypatch.setattr(interpreter.shutil, "which", lambda _command: str(path_python))
     monkeypatch.setattr(
-        interpreter,
+        base_interpreter,
         "_validated_interpreter",
         lambda candidate: validated.append(candidate) or candidate,
     )
 
-    result = interpreter.discover_base_interpreter({})
+    result = base_interpreter.discover_base_interpreter({})
 
     assert result == controlled
     assert validated == [controlled]
-    assert interpreter._VALIDATED_INTERPRETER_SOURCES[str(controlled)] == "sys_executable"
+    assert base_interpreter._VALIDATED_INTERPRETER_SOURCES[str(controlled)] == "sys_executable"
 
 
 def test_discover_base_interpreter_honours_config_then_trusted_env(
@@ -172,26 +175,26 @@ def test_discover_base_interpreter_honours_config_then_trusted_env(
         candidate.write_text("", encoding="utf-8")
     validated: list[Path] = []
 
-    monkeypatch.setattr(interpreter.sys, "executable", str(controlled))
-    monkeypatch.setattr(interpreter, "read_environment_value", lambda _key: str(env_python))
+    monkeypatch.setattr(base_interpreter.sys, "executable", str(controlled))
+    monkeypatch.setattr(base_interpreter, "read_environment_value", lambda _key: str(env_python))
     monkeypatch.setattr(interpreter.shutil, "which", lambda _command: str(path_python))
     monkeypatch.setattr(
-        interpreter,
+        base_interpreter,
         "_validated_interpreter",
         lambda candidate: validated.append(candidate) or candidate,
     )
 
-    configured_result = interpreter.discover_base_interpreter(
+    configured_result = base_interpreter.discover_base_interpreter(
         {"tools_python_runtime_interpreter": str(explicit)}
     )
     validated.clear()
-    env_result = interpreter.discover_base_interpreter({})
+    env_result = base_interpreter.discover_base_interpreter({})
 
     assert configured_result == explicit
     assert env_result == env_python
     assert validated == [env_python]
-    assert interpreter._VALIDATED_INTERPRETER_SOURCES[str(explicit)] == "config"
-    assert interpreter._VALIDATED_INTERPRETER_SOURCES[str(env_python)] == "env"
+    assert base_interpreter._VALIDATED_INTERPRETER_SOURCES[str(explicit)] == "config"
+    assert base_interpreter._VALIDATED_INTERPRETER_SOURCES[str(env_python)] == "env"
 
 
 def test_cp313_wheelhouse_rejects_python311_before_pip(
@@ -216,7 +219,7 @@ def test_cp313_wheelhouse_rejects_python311_before_pip(
     )
 
     with pytest.raises(interpreter.PythonRuntimeError) as caught:
-        interpreter._install_runtime_packages(
+        runtime_wheelhouse._install_runtime_packages(
             tmp_path / "python.exe",
             {"tools_python_runtime_wheelhouse_dir": str(wheelhouse)},
         )
@@ -256,7 +259,7 @@ def test_mixed_wheelhouse_rejects_python311_before_pip(
     )
 
     with pytest.raises(interpreter.PythonRuntimeError) as caught:
-        interpreter._install_runtime_packages(
+        runtime_wheelhouse._install_runtime_packages(
             tmp_path / "python.exe",
             {"tools_python_runtime_wheelhouse_dir": str(wheelhouse)},
         )
@@ -291,7 +294,7 @@ def test_abi3_wheel_does_not_reject_later_python(
         or subprocess.CompletedProcess(command, 0, "", ""),
     )
 
-    interpreter._install_runtime_packages(
+    runtime_wheelhouse._install_runtime_packages(
         tmp_path / "python.exe",
         {"tools_python_runtime_wheelhouse_dir": str(wheelhouse)},
     )
@@ -474,17 +477,17 @@ def test_discover_base_interpreter_skips_a_frozen_sys_executable(
     path_python.write_text("", encoding="utf-8")
     validated: list[Path] = []
 
-    monkeypatch.setattr(interpreter.sys, "executable", str(frozen_self))
-    monkeypatch.setattr(interpreter.sys, "frozen", True, raising=False)
-    monkeypatch.setattr(interpreter, "read_environment_value", lambda _key: None)
+    monkeypatch.setattr(base_interpreter.sys, "executable", str(frozen_self))
+    monkeypatch.setattr(base_interpreter.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(base_interpreter, "read_environment_value", lambda _key: None)
     monkeypatch.setattr(interpreter.shutil, "which", lambda _command: str(path_python))
     monkeypatch.setattr(
-        interpreter,
+        base_interpreter,
         "_validated_interpreter",
         lambda candidate: validated.append(candidate) or candidate,
     )
 
-    assert interpreter.discover_base_interpreter({}) == path_python
+    assert base_interpreter.discover_base_interpreter({}) == path_python
     assert validated == [path_python]
 
 
@@ -503,11 +506,11 @@ def test_validated_interpreter_probes_with_python_code_not_version_flag(
         return subprocess.CompletedProcess(argv, 0, "3.13.14\n", "")
 
     monkeypatch.setattr(bootstrap_subprocess, "run", fake_run)
-    interpreter._VALIDATED_INTERPRETER_CACHE.pop(str(candidate), None)
+    base_interpreter._VALIDATED_INTERPRETER_CACHE.pop(str(candidate), None)
 
-    assert interpreter._validated_interpreter(candidate) == candidate
+    assert base_interpreter._validated_interpreter(candidate) == candidate
     assert probes and probes[0][1] == "-c"
-    assert interpreter._VALIDATED_INTERPRETER_VERSIONS[str(candidate)] == "3.13.14"
+    assert base_interpreter._VALIDATED_INTERPRETER_VERSIONS[str(candidate)] == "3.13.14"
 
 
 def test_mixed_tag_wheelhouse_fails_fast_before_pip(
@@ -532,7 +535,7 @@ def test_mixed_tag_wheelhouse_fails_fast_before_pip(
     )
 
     with pytest.raises(interpreter.PythonRuntimeError) as exc_info:
-        interpreter._install_from_wheelhouse(tmp_path / "python.exe", wheelhouse)
+        runtime_wheelhouse._install_from_wheelhouse(tmp_path / "python.exe", wheelhouse)
 
     assert "scipy-1.17.1-cp312-cp312-win_amd64.whl" in str(exc_info.value)
     assert "cp312" in str(exc_info.value)
@@ -552,7 +555,7 @@ def test_retained_staging_from_another_interpreter_is_rebuilt(
     (staging_dir / interpreter.RUNTIME_INSTALL_SENTINEL).write_text(
         json.dumps(
             {
-                "requirements_fingerprint": interpreter._runtime_requirements_fingerprint(
+                "requirements_fingerprint": runtime_wheelhouse._runtime_requirements_fingerprint(
                     config
                 ),
                 "base_interpreter": str(tmp_path / "old-python.exe"),
@@ -571,8 +574,8 @@ def test_retained_staging_from_another_interpreter_is_rebuilt(
         python.write_text("", encoding="utf-8")
         return python
 
-    monkeypatch.setattr(interpreter, "discover_base_interpreter", lambda _config: new_python)
-    monkeypatch.setattr(interpreter, "_create_runtime_venv", fake_create)
+    monkeypatch.setattr(base_interpreter, "discover_base_interpreter", lambda _config: new_python)
+    monkeypatch.setattr(runtime_venv_create, "_create_runtime_venv", fake_create)
     monkeypatch.setattr(interpreter, "_validate_runtime_imports", lambda *_a, **_k: True)
     monkeypatch.setattr(interpreter, "_interpreter_identity", lambda _path: "3.13.14")
     interpreter._READY_VENV_CACHE.clear()

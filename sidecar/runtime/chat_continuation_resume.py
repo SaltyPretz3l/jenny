@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
-import re
 from dataclasses import dataclass
 from typing import Any, Callable, Mapping, NoReturn
 
@@ -13,7 +11,6 @@ from sidecar.ai.routing import loop_event_emit, mutation_change_set_lifecycle, p
 from sidecar.ai.routing import tool_loop as _tool_loop
 from sidecar.ai.routing.iteration_limits import resume_iteration_ceiling as _resume_cap
 from sidecar.ai.routing.iteration_limits import widen_turn_tool_budget
-from sidecar.ai.routing.quota_runtime import restore_runtime_quota
 from sidecar.ai.routing.tool_call_execution import execute_tool_calls_sequentially
 from sidecar.ai.routing.tool_execution_snapshots import split_visible_execution_arguments
 from sidecar.ai.routing.tool_loop_run import _ToolLoopRun
@@ -21,6 +18,7 @@ from sidecar.ai.routing.tool_resource_deferral import ToolLoopSuspended
 from sidecar.ai.routing.tool_restored_inputs import RestoredToolInputs
 from sidecar.ai.tools.contracts import ToolExecutionFailure
 from sidecar.ai.tools.models import GenerationResult, ToolCallRequest
+from sidecar.ai.utils.canonical_json import CanonicalJsonError, encode_canonical_json
 from sidecar.runtime.approval_input_bundle import decode_approval_inputs
 from sidecar.runtime.chat_continuation_batch import asks_fresh_consent, terminal_loop_result
 from sidecar.runtime.chat_continuation_batch import attention as _attention
@@ -32,6 +30,14 @@ from sidecar.runtime.continuation_codec import (
     MAX_CONTINUATION_TOOL_CALLS,
     decode_continuation_checkpoint,
 )
+from sidecar.runtime.continuation_codec_fields import (
+    _SHA256,
+    MIN_CONTINUATION_BODY_BYTES,
+    ContinuationCodecError,
+    _normalize_attempt,
+    decode_tool_batch_calls,
+    validate_checkpoint_ref,
+)
 from sidecar.runtime.continuation_context import ContinuationContext
 from sidecar.runtime.decision_restore import (
     build_restored_approval_result,
@@ -39,17 +45,7 @@ from sidecar.runtime.decision_restore import (
 )
 from sidecar.runtime.execution_context import ExecutionContext
 
-_MIN_ARTIFACT_BYTES = 2
-_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z")
-_TOOL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}\Z")
-_SHA256 = re.compile(r"[0-9a-f]{64}\Z")
-_CHECKPOINT_ID = re.compile(r"checkpoint_[0-9a-f]{64}\Z")
-_CHECKPOINT_REF_KEYS = frozenset({
-    "schema_version", "checkpoint_id", "sha256", "bytes", "source_attempt"})
-_ATTEMPT_KEYS = frozenset({"attempt_id", "stream_id", "incarnation", "authority_revision"})
-_CALL_KEYS = frozenset({
-    "call_id", "tool_id", "arguments", "idempotency_key", "coerced",
-    "malformed_arguments", "argument_repairs"})
+
 class ContinuationResumeError(ValueError):
     """A hydrated artifact or its fresh request binding is invalid."""
 
@@ -62,116 +58,74 @@ def _fail(code: str) -> NoReturn:
     raise ContinuationResumeError(code)
 
 
-def _record(value: Any, keys: frozenset[str], name: str) -> dict[str, Any]:
-    if (
-        not isinstance(value, Mapping)
-        or isinstance(value, (str, bytes, bytearray))
-        or any(not isinstance(key, str) for key in value)
-        or set(value) != keys
-    ):
-        _fail(f"invalid_{name}")
-    return dict(value)
-
-
 def _attempt(value: Any) -> dict[str, str]:
-    attempt = _record(value, _ATTEMPT_KEYS, "resolved_source_attempt")
-    if any(not isinstance(item, str) or _ID.fullmatch(item) is None for item in attempt.values()):
-        _fail("invalid_resolved_source_attempt")
-    return attempt
+    try:
+        return _normalize_attempt(value)
+    except ContinuationCodecError as error:
+        raise ContinuationResumeError("invalid_resolved_source_attempt") from error
 
 
 def _canonical_json(value: Any) -> bytes:
     try:
-        return json.dumps(
-            value, sort_keys=True, separators=(",", ":"), ensure_ascii=True,
-            allow_nan=False,
-        ).encode("utf-8")
-    except (TypeError, ValueError, OverflowError) as error:
+        return encode_canonical_json(value, ensure_ascii=True)
+    except CanonicalJsonError as error:
         raise ContinuationResumeError("invalid_continuation_artifact_json") from error
 
 
-def _reject_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-    value: dict[str, Any] = {}
-    for key, item in pairs:
-        if key in value:
-            _fail("duplicate_continuation_artifact_key")
-        value[key] = item
-    return value
+_TOOL_BATCH_ERROR_MAP = {
+    "tool_batch_invalid_bytes": "invalid_tool_batch_bytes",
+    "tool_batch_duplicate_key": "duplicate_continuation_artifact_key",
+    "tool_batch_invalid_number": "invalid_tool_batch_number",
+    "tool_batch_invalid_json": "invalid_tool_batch_json",
+    "tool_batch_noncanonical": "invalid_tool_batch_shape",
+}
 
 
 def _tool_calls(body: bytes, digest: str) -> tuple[ToolCallRequest, ...]:
-    if (
-        not isinstance(body, bytes)
-        or not _MIN_ARTIFACT_BYTES <= len(body) <= MAX_CONTINUATION_BODY_BYTES
-        or not isinstance(digest, str)
-        or _SHA256.fullmatch(digest) is None
-        or hashlib.sha256(body).hexdigest() != digest
-    ):
-        _fail("invalid_tool_batch_bytes")
     try:
-        decoded = json.loads(
-            body.decode("utf-8", errors="strict"),
-            object_pairs_hook=_reject_duplicate_keys,
-            parse_constant=lambda _value: _fail("invalid_tool_batch_number"),
+        calls = decode_tool_batch_calls(
+            body,
+            digest,
+            min_bytes=MIN_CONTINUATION_BODY_BYTES,
+            max_bytes=MAX_CONTINUATION_BODY_BYTES,
+            max_calls=MAX_CONTINUATION_TOOL_CALLS,
         )
-    except ContinuationResumeError:
-        raise
-    except (UnicodeDecodeError, json.JSONDecodeError) as error:
-        raise ContinuationResumeError("invalid_tool_batch_json") from error
-    if (
-        _canonical_json(decoded) != body
-        or not isinstance(decoded, dict)
-        or set(decoded) != {"calls"}
-    ):
-        _fail("invalid_tool_batch_shape")
-    calls = decoded["calls"]
-    if not isinstance(calls, list) or not 1 <= len(calls) <= MAX_CONTINUATION_TOOL_CALLS:
-        _fail("invalid_tool_batch_calls")
-    result: list[ToolCallRequest] = []
-    for item in calls:
-        call = _record(item, _CALL_KEYS, "tool_batch_call")
-        repairs = call["argument_repairs"]
-        if (
-            not isinstance(call["call_id"], str)
-            or _ID.fullmatch(call["call_id"]) is None
-            or not isinstance(call["tool_id"], str)
-            or _TOOL_ID.fullmatch(call["tool_id"]) is None
-            or not isinstance(call["arguments"], dict)
-            or not isinstance(call["idempotency_key"], str)
-            or not isinstance(call["coerced"], bool)
-            or not isinstance(call["malformed_arguments"], bool)
-            or not isinstance(repairs, list)
-            or any(not isinstance(repair, str) for repair in repairs)
-        ):
-            _fail("invalid_tool_batch_call")
-        result.append(ToolCallRequest(
-            call_id=call["call_id"], tool_id=call["tool_id"],
-            arguments=call["arguments"], idempotency_key=call["idempotency_key"],
+    except ContinuationCodecError as error:
+        code = _TOOL_BATCH_ERROR_MAP.get(error.code, error.code)
+        if code in ("invalid_tool_batch_call", "invalid_tool_batch_call_keys"):
+            code = "invalid_tool_batch_call"
+        raise ContinuationResumeError(code) from error
+    return tuple(
+        ToolCallRequest(
+            call_id=call["call_id"],
+            tool_id=call["tool_id"],
+            arguments=call["arguments"],
+            idempotency_key=call["idempotency_key"],
             coerced=call["coerced"],
             malformed_arguments=call["malformed_arguments"],
-            argument_repairs=tuple(repairs),
-        ))
-    return tuple(result)
+            argument_repairs=tuple(call["argument_repairs"]),
+        )
+        for call in calls
+    )
 
 
 def _checkpoint_ref(
     value: Any, *, checkpoint_body: bytes, checkpoint_sha256: str,
 ) -> dict[str, Any]:
-    ref = _record(value, _CHECKPOINT_REF_KEYS, "checkpoint_ref")
-    size = ref["bytes"]
-    if (
-        ref["schema_version"] != 1
-        or isinstance(ref["schema_version"], bool)
-        or not isinstance(ref["checkpoint_id"], str)
-        or _CHECKPOINT_ID.fullmatch(ref["checkpoint_id"]) is None
-        or ref["sha256"] != checkpoint_sha256
-        or isinstance(size, bool)
-        or not isinstance(size, int)
-        or size != len(checkpoint_body)
-        or not _MIN_ARTIFACT_BYTES <= size <= MAX_CONTINUATION_BODY_BYTES
-    ):
-        _fail("invalid_checkpoint_ref")
-    return {**ref, "source_attempt": _attempt(ref["source_attempt"])}
+    try:
+        return validate_checkpoint_ref(
+            value,
+            expected_sha256=checkpoint_sha256,
+            expected_bytes=len(checkpoint_body),
+            min_bytes=MIN_CONTINUATION_BODY_BYTES,
+            max_bytes=MAX_CONTINUATION_BODY_BYTES,
+        )
+    except ContinuationCodecError as error:
+        raise ContinuationResumeError(
+            "invalid_resolved_source_attempt"
+            if "source_attempt" in error.code
+            else "invalid_checkpoint_ref"
+        ) from error
 
 
 @dataclass(frozen=True, slots=True, init=False)
@@ -463,6 +417,19 @@ def _finish_pending_batch(
     return None
 
 
+def _sync_worktree_transition(run: _ToolLoopRun, runtime: Any) -> None:
+    if runtime.request_context is None or runtime.request_context is run.request_context:
+        return
+    previous_ec = getattr(run.request_context, "execution_context", None)
+    next_ec = getattr(runtime.request_context, "execution_context", None)
+    run.request_context = runtime.request_context
+    if getattr(previous_ec, "root_id", None) != getattr(next_ec, "root_id", None) or (
+        getattr(previous_ec, "root_path", None) != getattr(next_ec, "root_path", None)
+    ):
+        run.checkpoint_created = False
+        run.restore_point = None
+
+
 def resume_before_tool_dispatch(  # noqa: PLR0913
     *,
     hydrated: HydratedBeforeToolDispatchResume,
@@ -504,7 +471,10 @@ def resume_before_tool_dispatch(  # noqa: PLR0913
     config = getattr(kernel, "_config", None)
     _restore_runtime_position(runtime, checkpoint, _resume_cap(runtime, config, request_context))
     if "quota_state" in checkpoint:
-        restore_runtime_quota(runtime, config, checkpoint["quota_state"])
+        from sidecar.runtime.chat_resume import restore_quota_or_refuse
+
+        restore_quota_or_refuse(runtime, config, checkpoint["quota_state"], request_ids=(
+            request_id, getattr(request_context, "trace_id", None), session_id))
     elif is_resource_discipline_enabled(getattr(config, "feature_flags", None)):
         _fail("continuation_quota_state_unavailable")
     from sidecar.runtime.mutation_continuation import claim_mutation_checkpoint
@@ -563,6 +533,7 @@ def resume_before_tool_dispatch(  # noqa: PLR0913
             on_resource_deferral=resource_deferral_callback(
                 run, checkpoint["position"]["current_iteration"]),
         )
+        _sync_worktree_transition(run, runtime)
         run.completed_generations = checkpoint["position"]["completed_iterations"]
         if boundary is not None:  # a session proposal ended the turn: no further generation
             from sidecar.ai.routing.turn_boundary import finish_loop_at_boundary

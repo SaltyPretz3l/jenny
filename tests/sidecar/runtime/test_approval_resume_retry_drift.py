@@ -14,12 +14,14 @@ from typing import Any
 import pytest
 
 from sidecar.ai.config import RuntimeConfig
+from sidecar.ai.error_codes import CMP_CHAT_LIMITS_CHANGED
 from sidecar.runtime import chat as chat_hub
 from sidecar.runtime import chat_resume, chat_resume_prompt_states, chat_resume_snapshots
 from sidecar.runtime.approval_plan import (
     build_message_history_hash,
     describe_approval_plan_changes,
 )
+from sidecar.runtime.chat_models import ChatRequestError
 from sidecar.runtime.turn_retry import (
     InnerRetryableTurnError,
     append_retry_system_message,
@@ -254,7 +256,7 @@ def _parked_plan(limit: int = 230, remaining: int = 200) -> Any:
     ("tools", "expected_limit"),
     [((), 500), (("browser",), 530), (("browser", "computer"), 590)],
 )
-def test_plan_parked_across_the_budget_raise_is_tool_budget_drift_and_ends_preempted(
+def test_plan_parked_across_the_budget_raise_is_tool_budget_drift_and_says_limits_changed(
     live_context: dict[str, Any],
     monkeypatch: pytest.MonkeyPatch,
     tools: tuple[str, ...],
@@ -262,7 +264,8 @@ def test_plan_parked_across_the_budget_raise_is_tool_budget_drift_and_ends_preem
 ) -> None:
     # The resume check recomputes the turn limit from today's settings, so a plan recorded with
     # the old figure is drift: the limit is not silently adopted. After the inner retries it ends
-    # as the "Preempted" terminal state (subcode plan_drift); no CMP error code is raised.
+    # with the readable "limits changed, send your message again" refusal (CMP-CHAT-0003)
+    # instead of a bare "Preempted".
     monkeypatch.setattr(chat_resume, "_approval_resume_tool_budget", _REAL_RESUME_BUDGET)
     monkeypatch.setattr(chat_hub, "describe_approval_plan_changes", describe_approval_plan_changes)
     stack = live_context["brain"].stack
@@ -284,17 +287,20 @@ def test_plan_parked_across_the_budget_raise_is_tool_budget_drift_and_ends_preem
     assert error.retryable is True
     assert error.retry_prompt.endswith("Approval change summary: Internal state changed: tool_budget.")
 
-    result, attempts = _run_resume_retry_loop(live_context)
+    with pytest.raises(ChatRequestError) as refused:
+        _run_resume_retry_loop(live_context)
 
-    assert attempts == 3
-    assert result.result["status"] == TURN_STATE_PREEMPTED
-    assert result.result["terminal_subcode"] == "plan_drift"
+    assert refused.value.code == CMP_CHAT_LIMITS_CHANGED
+    assert refused.value.message == chat_resume.LIMITS_CHANGED_MESSAGE
+    assert refused.value.retryable is False
+    assert refused.value.session_id == plan.session_id
     drift_logs = [
         entry
         for entry in live_context["logged"]
         if entry.get("event") == "sidecar.runtime.chat_send.approval_plan_drift"
     ]
     assert drift_logs[0]["data"]["mismatch_components"] == ["tool_budget"]
+    assert drift_logs[0]["data"]["attempt_count"] == 3
 
 
 def test_plan_recorded_on_the_current_limit_still_resumes_after_the_raise(
@@ -306,3 +312,55 @@ def test_plan_recorded_on_the_current_limit_still_resumes_after_the_raise(
     live_context["plan"] = _parked_plan(limit=500, remaining=480)
 
     _validate(live_context, None)  # no drift: the plan froze today's limit
+
+
+def test_quota_policy_drift_on_restore_is_the_readable_limits_changed_refusal() -> None:
+    # The approval-plan resume (chat_resume_setup) and the checkpoint continuation
+    # (chat_continuation_resume) both restore through this helper.
+    from sidecar.ai.config import parse_runtime_config
+    from sidecar.ai.routing.loop_runtime import LoopRuntime
+    from sidecar.ai.routing.tool_quota_state import encode_quota_state
+    from sidecar.ai.routing.tool_quotas import ToolQuotaPolicy, ToolQuotaRegistry
+
+    parked = encode_quota_state(ToolQuotaRegistry(ToolQuotaPolicy(
+        max_web_tool_calls_per_turn=30, max_code_intelligence_tool_calls_per_turn=16,
+        max_tool_calls_per_session=2_000)).snapshot())
+    with pytest.raises(ChatRequestError) as refused:
+        chat_resume.restore_quota_or_refuse(
+            LoopRuntime(request_id="stream_2"), parse_runtime_config({}), parked,
+            request_ids=("stream_2", "trace_1", "session_1"))
+    assert (refused.value.code, refused.value.request_id, refused.value.trace_id,
+            refused.value.session_id) == (CMP_CHAT_LIMITS_CHANGED, "stream_2", "trace_1", "session_1")
+    with pytest.raises(ValueError):  # any other restore failure propagates unchanged
+        chat_resume.restore_quota_or_refuse(
+            LoopRuntime(request_id="stream_2"), parse_runtime_config({}), b"not a quota state",
+            request_ids=("stream_2", None, None))
+
+
+def test_limits_drift_covers_tool_budget_and_quota_policy_only() -> None:
+    def drift(*components: str) -> InnerRetryableTurnError:
+        return InnerRetryableTurnError(reason="drift", retry_prompt="", terminal_subcode="approval_plan_drift",
+                                       diagnostic_components=components)
+
+    assert chat_resume.is_limits_drift(drift("tool_budget"))
+    assert chat_resume.is_limits_drift(drift("system_prompt", "tool_budget"))
+    assert not chat_resume.is_limits_drift(drift("tool_contract"))
+    assert chat_resume.is_limits_drift(ValueError("quota_policy_changed"))
+    assert not chat_resume.is_limits_drift(ValueError("quota_accounting_unproven"))
+
+
+def test_dispatcher_plan_drift_branch_says_limits_changed_for_tool_budget_drift() -> None:
+    from sidecar.runtime import request_dispatch_chat_support as support
+
+    def outcome(*components: str) -> Any:
+        return support._post_approval_retryable_terminal_outcome(
+            initialized=True, message_id=7, request_id="stream_2",
+            error=InnerRetryableTurnError(reason="drift", retry_prompt="",
+                                          terminal_subcode="approval_plan_drift",
+                                          diagnostic_components=components))
+
+    refused = outcome("tool_budget").response
+    assert refused["error"]["data"]["code"] == CMP_CHAT_LIMITS_CHANGED
+    assert refused["error"]["message"] == chat_resume.LIMITS_CHANGED_MESSAGE
+    assert refused["error"]["data"]["retryable"] is False
+    assert outcome("tool_contract").response["result"]["status"] == TURN_STATE_PREEMPTED

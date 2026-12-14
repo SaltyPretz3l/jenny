@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from sidecar.ai.mcp import builtin_server
+from sidecar.ai.mcp import builtin_server, builtin_server_arguments
 from sidecar.ai.mcp.builtin_server import BuiltinTool
 from sidecar.ai.tools.builtins.skills import _reset_skill_tool_state
 from sidecar.ai.tools.workspace import WorkspaceGuard
@@ -20,7 +20,7 @@ TRANSPORT_ARGUMENTS = {
     key: {"_jenny_read_only": True, "_jenny_approved_plan": {"id": "plan_test"}}.get(
         key, f"{key}_test"
     )
-    for key in builtin_server.TRANSPORT_ARGUMENT_KEYS
+    for key in builtin_server_arguments.TRANSPORT_ARGUMENT_KEYS
 }
 assert {"_jenny_trace_id", "_jenny_session_id", "_jenny_read_only"} <= set(TRANSPORT_ARGUMENTS)
 
@@ -100,7 +100,7 @@ def test_prepare_call_arguments_preserves_transport_keys_for_strict_schemas(
     )
     arguments = {**_minimal_arguments(manifest_tool), **TRANSPORT_ARGUMENTS}
 
-    prepared, operation_id, _scope = builtin_server._prepare_call_arguments(
+    prepared, operation_id, _scope = builtin_server_arguments._prepare_call_arguments(
         tool,
         arguments,
         WorkspaceGuard(str(tmp_path)),

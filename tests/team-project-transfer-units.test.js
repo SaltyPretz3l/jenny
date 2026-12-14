@@ -413,6 +413,13 @@ test('row 225: the import plan reads the folder both ways, with Git or the fixed
   assert.deepEqual(names(withGit.off), ['README.md', 'dist/out.js', 'logs/run.log', 'node_modules/pkg/i.js', 'src/a.js']);
   assert.equal(withGit.off.bytes, 15);
 
+  // Owner D2: with Git the dependency and build folders still go, even when no .gitignore names them (gate 2026-12-12).
+  write('src/build.js', 'b');
+  const gitNoIgnore = await planImport(root, { git: async () => ['src/a.js', 'node_modules/pkg/i.js', 'dist/out.js', 'src/build.js'] });
+  assert.deepEqual(names(gitNoIgnore.on), ['src/a.js', 'src/build.js'], 'a file named like a folder on the list stays');
+  assert.deepEqual(names(gitNoIgnore.off).includes('node_modules/pkg/i.js'), true, 'off still copies everything');
+  fs.rmSync(path.join(root, 'src', 'build.js'));
+
   // No Git: dependency and build folders are left out by name; anything else stays.
   const noGit = await planImport(root, { git: async () => null });
   assert.deepEqual([noGit.git, names(noGit.on)], [false, ['README.md', 'logs/run.log', 'src/a.js']]);

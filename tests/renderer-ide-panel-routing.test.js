@@ -8,7 +8,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
-const layoutModel = require('../renderer/shared/workbench-layout-model');
+const layoutModel = require('../shared/workbench-layout-model');
 const { stk, editor, spl, ch, LEFT, BOTTOM, CHAT } = require('./helpers/workbench-layout-fixtures');
 const { createHarness, findMenuItem, openContextMenu, settle } = require('./helpers/renderer-ide-harness');
 

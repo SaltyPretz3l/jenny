@@ -4,25 +4,31 @@ Checkpoints self-lock through a per-thread reentrant registry. Dedupe uses
 content identity, metadata stores relative versioned snapshot names, and
 retention enforces count and byte quotas (active-use age only orders
 eviction) with metadata reconciliation and orphaned metadata/lock cleanup.
+Snapshots over 256 KiB are stored gzipped (``backup_snapshot_codec``).
 """
 
 from __future__ import annotations
 
 import hashlib
-import json
 import logging
 import os
 import stat as stat_module
 import threading
 import time
 from contextlib import contextmanager
-from dataclasses import dataclass
-from datetime import UTC, datetime
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Iterable, Iterator
+from typing import TYPE_CHECKING, Any, Callable, Iterable, Iterator
 
 from sidecar.ai.error_codes import CMP_TOOL_CAP_EXCEEDED, CMP_TOOL_IO_FAILED
-from sidecar.ai.tools.builtins.trash_maintenance import ActiveUseAgeSource
+from sidecar.ai.tools.builtins import checkpoint_records as records
+from sidecar.ai.tools.builtins.checkpoint_records import (
+    BACKUP_ROOT,
+    checkpoint_payload,
+    load_metadata,
+    snapshot_ref_from_metadata,
+    unchanged_snapshot,
+)
 from sidecar.ai.tools.contracts import ToolExecutionFailure
 from sidecar.ai.tools.workspace_store import (
     MAX_STORE_LIST_ENTRIES,
@@ -34,9 +40,11 @@ from sidecar.ai.tools.workspace_store import (
 )
 from sidecar.runtime.diagnostics import log_event
 
+if TYPE_CHECKING:
+    from sidecar.ai.tools.builtins.trash_maintenance import ActiveUseAgeSource
+
 logger = logging.getLogger(__name__)
 
-BACKUP_ROOT = Path(".jenny") / "backups"
 BACKUP_HASH_LENGTH = 16
 CONTENT_TOKEN_HASH_LENGTH = 32
 MAX_BACKUP_SNAPSHOTS = 100
@@ -49,6 +57,8 @@ _RECONCILE_LOCK_TIMEOUT_SECONDS = 2.0
 # to write its first snapshot; the orphan sweep leaves it for a later pass.
 ORPHAN_LOCK_MIN_AGE_NS = 60 * 1_000_000_000
 _MAX_STALE_METADATA_PER_PASS = 32
+# The plan's gzip pass is kept for the materialize that follows it, up to this size.
+_MAX_KEPT_ENCODING_BYTES = 16 * 1024 * 1024
 
 @dataclass(frozen=True)
 class CheckpointInfo:
@@ -83,6 +93,40 @@ class _ContentDigest:
     @property
     def content_token(self) -> str:
         return f"{self.byte_size}:{self.sha256[:CONTENT_TOKEN_HASH_LENGTH]}"
+
+
+@dataclass
+class PreReadSource:
+    """Bytes a tool already read and hashed from the target, with the stat they came from.
+
+    The first checkpoint call that finds the file at that size and mtime, under the
+    file's checkpoint lock, pins its ``(dev, ino, size, mtime_ns)``; later calls reuse
+    the bytes only while that identity is unchanged, and otherwise read the file."""
+
+    data: bytes
+    sha256: str
+    size: int
+    mtime_ns: int
+    identity: tuple[int, int, int, int] | None = field(default=None, compare=False)
+
+    @classmethod
+    def of(cls, data: bytes, read: Any) -> PreReadSource | None:
+        """From a full read snapshot (``sha256``, ``size_bytes``, ``mtime_ns``) of ``data``."""
+        sha256 = getattr(read, "sha256", None)
+        if not isinstance(sha256, str):
+            return None
+        return cls(data, sha256, int(read.size_bytes), int(read.mtime_ns))
+
+
+@dataclass(frozen=True)
+class _ResolvedObject:
+    """The recovery object for some content: ``payload`` is None when the newest
+    snapshot already holds it."""
+
+    snapshot_name: str
+    version: int
+    stored: _ContentDigest
+    payload: bytes | None
 
 
 def checkpoint_paths_for(target_path: Path, workspace_root: Path) -> CheckpointPaths:
@@ -173,6 +217,7 @@ def plan_checkpoint(
     workspace_root: Path,
     *,
     data: bytes | None = None,
+    pre_read: PreReadSource | None = None,
 ) -> CheckpointInfo:
     """Resolve the exact recovery object without creating it.
 
@@ -180,6 +225,9 @@ def plan_checkpoint(
     example ``existing_state.raw_bytes``) skip a second read. It only shapes
     the plan: ``materialize_checkpoint_plan`` re-reads the file and refuses
     when the on-disk content no longer matches the planned identity.
+    ``pre_read`` also carries the bytes' digest and stat; while the file still
+    matches it, neither this plan nor a materialize given the same object
+    reads or hashes the file again.
     """
     if not target_path.exists():
         return CheckpointInfo(created=False)
@@ -188,25 +236,43 @@ def plan_checkpoint(
     with _reentrant_checkpoint_lock(
         store, paths, timeout_seconds=CHECKPOINT_LOCK_TIMEOUT_SECONDS
     ):
-        if data is None or len(data) > MAX_CHECKPOINT_SOURCE_BYTES:
-            data = _read_checkpoint_source(store, target_path).data
-        metadata = _load_metadata(store, paths.metadata_ref)
-        digest = _ContentDigest.of(data)
-        if _should_skip_checkpoint(store, metadata, digest.content_token):
-            last_snapshot = metadata["last_snapshot"]
-            return _checkpoint_info(
-                snapshot_name=str(last_snapshot["snapshot_name"]),
-                version=int(last_snapshot["version"]),
-                digest=digest,
-                created=False,
-            )
-        version = _next_checkpoint_version(store, paths, metadata)
-        return _checkpoint_info(
-            snapshot_name=f"{paths.file_hash}@v{version}.bak",
-            version=version,
-            digest=digest,
-            created=True,
-        )
+        verified = _verified_pre_read(target_path, pre_read)
+        if verified is not None and pre_read is not None:
+            data, digest = pre_read.data, verified[0]
+        else:
+            if data is None or len(data) > MAX_CHECKPOINT_SOURCE_BYTES:
+                data = _read_checkpoint_source(store, target_path).data
+            digest = _ContentDigest.of(data)
+        metadata = load_metadata(store, paths.metadata_ref)
+        resolved = _resolve_object(store, paths, data, digest, metadata, keep_encoding=True)
+        return _checkpoint_info(resolved, created=resolved.payload is not None)
+
+
+def _verified_pre_read(
+    target_path: Path, pre_read: PreReadSource | None
+) -> tuple[_ContentDigest, os.stat_result] | None:
+    """The pre-read's digest and the file's stat while the file is still that read.
+
+    Runs under the file's checkpoint lock. Anything but the same regular file at the
+    same size and mtime (and, once pinned, the same dev and inode) returns None, and
+    the caller reads the file through the guarded store instead."""
+    if pre_read is None or len(pre_read.data) != pre_read.size:
+        return None
+    try:
+        current = os.stat(target_path, follow_symlinks=False)
+    except OSError:
+        return None
+    identity = (current.st_dev, current.st_ino, current.st_size, current.st_mtime_ns)
+    if (
+        not stat_module.S_ISREG(current.st_mode)
+        or current.st_size != pre_read.size
+        or current.st_mtime_ns != pre_read.mtime_ns
+        or pre_read.size > MAX_CHECKPOINT_SOURCE_BYTES
+        or pre_read.identity not in (None, identity)
+    ):
+        return None
+    pre_read.identity = identity
+    return _ContentDigest(byte_size=pre_read.size, sha256=pre_read.sha256), current
 
 
 def _read_checkpoint_source(store: GuardedWorkspaceStore, target_path: Path) -> StoreRead:
@@ -225,19 +291,21 @@ def checkpoint_matches_plan(actual: CheckpointInfo, planned: CheckpointInfo) -> 
     return actual == planned
 
 
-def materialize_checkpoint_plan(
+def materialize_checkpoint_plan(  # noqa: PLR0913 - explicit checkpoint controls.
     target_path: Path,
     workspace_root: Path,
     planned: CheckpointInfo,
     *,
     is_object_pinned: Callable[[str], bool] | None = None,
     apply_retention: bool = True,
+    pre_read: PreReadSource | None = None,
 ) -> CheckpointInfo:
     actual = create_checkpoint(
         target_path,
         workspace_root,
         is_object_pinned=is_object_pinned,
         apply_retention=apply_retention,
+        pre_read=pre_read,
     )
     if not checkpoint_matches_plan(actual, planned):
         raise ToolExecutionFailure(
@@ -254,6 +322,7 @@ def create_checkpoint(
     *,
     is_object_pinned: Callable[[str], bool] | None = None,
     apply_retention: bool = True,
+    pre_read: PreReadSource | None = None,
 ) -> CheckpointInfo:
     if not target_path.exists():
         return CheckpointInfo(created=False)
@@ -263,13 +332,20 @@ def create_checkpoint(
     with _reentrant_checkpoint_lock(
         store, paths, timeout_seconds=CHECKPOINT_LOCK_TIMEOUT_SECONDS
     ):
-        # Always the on-disk bytes: the snapshot must be what the file holds.
-        source = _read_checkpoint_source(store, target_path)
+        # Always the on-disk bytes: the snapshot must be what the file holds. A
+        # pre-read is those bytes while the file keeps its pinned identity.
+        verified = _verified_pre_read(target_path, pre_read)
+        if verified is not None and pre_read is not None:
+            data, digest, source_stat = pre_read.data, verified[0], verified[1]
+        else:
+            source = _read_checkpoint_source(store, target_path)
+            data, digest, source_stat = source.data, None, source.stat_result
         return _create_checkpoint_locked(
             store=store,
             paths=paths,
-            data=source.data,
-            source_stat=source.stat_result,
+            data=data,
+            source_stat=source_stat,
+            digest=digest,
             is_object_pinned=is_object_pinned,
             apply_retention=apply_retention,
         )
@@ -306,12 +382,14 @@ def _create_checkpoint_locked(  # noqa: PLR0913 - explicit checkpoint controls.
     paths: CheckpointPaths,
     data: bytes,
     source_stat: os.stat_result,
+    digest: _ContentDigest | None = None,
     is_object_pinned: Callable[[str], bool] | None = None,
     apply_retention: bool = True,
 ) -> CheckpointInfo:
-    metadata = _load_metadata(store, paths.metadata_ref)
-    digest = _ContentDigest.of(data)
-    if _should_skip_checkpoint(store, metadata, digest.content_token):
+    metadata = load_metadata(store, paths.metadata_ref)
+    digest = digest or _ContentDigest.of(data)
+    resolved = _resolve_object(store, paths, data, digest, metadata)
+    if resolved.payload is None:
         log_event(
             logger,
             logging.DEBUG,
@@ -321,17 +399,9 @@ def _create_checkpoint_locked(  # noqa: PLR0913 - explicit checkpoint controls.
             status="skipped",
             data={"path": paths.relative_path, "reason": "unchanged"},
         )
-        last_snapshot = metadata["last_snapshot"]
-        return _checkpoint_info(
-            snapshot_name=str(last_snapshot["snapshot_name"]),
-            version=int(last_snapshot["version"]),
-            digest=digest,
-            created=False,
-        )
+        return _checkpoint_info(resolved, created=False)
 
-    version = _next_checkpoint_version(store, paths, metadata)
-    snapshot_name = f"{paths.file_hash}@v{version}.bak"
-    snapshot_ref = store.resolve(WorkspaceStoreKind.BACKUPS, snapshot_name)
+    snapshot_ref = store.resolve(WorkspaceStoreKind.BACKUPS, resolved.snapshot_name)
     try:
         # Snapshot first, metadata second — both individually temp+rename
         # atomic. A crash between the two leaves an UNREFERENCED snapshot
@@ -339,7 +409,7 @@ def _create_checkpoint_locked(  # noqa: PLR0913 - explicit checkpoint controls.
         # missing snapshot.
         snapshot = store.write_bytes_atomic(
             snapshot_ref,
-            data,
+            resolved.payload,
             max_bytes=MAX_CHECKPOINT_SOURCE_BYTES,
             mode=stat_module.S_IMODE(source_stat.st_mode),
         )
@@ -350,15 +420,23 @@ def _create_checkpoint_locked(  # noqa: PLR0913 - explicit checkpoint controls.
             retryable=True,
         ) from error
 
-    payload = _checkpoint_payload(
-        paths=paths,
-        version=version,
-        snapshot_name=snapshot_name,
+    payload = checkpoint_payload(
+        relative_path=paths.relative_path,
+        file_hash=paths.file_hash,
+        version=resolved.version,
+        snapshot_name=resolved.snapshot_name,
         source_stat=source_stat,
-        digest=digest,
+        content_token=digest.content_token,
+        byte_size=digest.byte_size,
+        sha256=digest.sha256,
+        stored=None if resolved.stored is digest else (
+            resolved.stored.byte_size, resolved.stored.sha256),
     )
     store.write_json_atomic(paths.metadata_ref, payload)
-    if apply_retention:
+    if apply_retention and not records.sweep_can_skip(
+        store.cache_key, resolved.stored.byte_size,
+        max_snapshots=MAX_BACKUP_SNAPSHOTS, max_bytes=MAX_BACKUP_TOTAL_BYTES,
+    ):
         # Best-effort: the snapshot and its metadata are already durable, so
         # a retention failure (for example an over-cap listing) must never
         # turn this checkpoint, and the write it protects, into a failure.
@@ -370,6 +448,8 @@ def _create_checkpoint_locked(  # noqa: PLR0913 - explicit checkpoint controls.
             )
         except ToolExecutionFailure as error:
             _log_evict_failed("checkpoint-retention", type(error).__name__)
+    elif not apply_retention:  # a batch's snapshots stay out of the tally: sweep next time
+        records.forget_sweep_tally(store.cache_key)
     log_event(
         logger,
         logging.DEBUG,
@@ -377,136 +457,69 @@ def _create_checkpoint_locked(  # noqa: PLR0913 - explicit checkpoint controls.
         event="ai.tools.file_history.checkpoint_created",
         message=f"Created checkpoint for {paths.relative_path}",
         status="success",
-        data={"path": paths.relative_path, "checkpoint": snapshot.display_path, "version": version},
+        data={
+            "path": paths.relative_path,
+            "checkpoint": snapshot.display_path,
+            "version": resolved.version,
+        },
     )
-    return _checkpoint_info(
-        snapshot_name=snapshot_name,
+    return _checkpoint_info(resolved, created=True)
+
+
+def _resolve_object(  # noqa: PLR0913 - the checkpoint inputs, resolved once.
+    store: GuardedWorkspaceStore,
+    paths: CheckpointPaths,
+    data: bytes,
+    digest: _ContentDigest,
+    metadata: dict[str, Any],
+    *,
+    keep_encoding: bool = False,
+) -> _ResolvedObject:
+    """The object a checkpoint of ``data`` refers to: the newest snapshot when it holds
+    this content, else the next version, gzipped when large (its signature is then the
+    object's own bytes, which is what Undo verifies before it restores)."""
+    recorded = unchanged_snapshot(store, metadata, digest.content_token)
+    if recorded is not None:
+        stored = _ContentDigest(recorded.stored_byte_size, recorded.stored_sha256)
+        return _ResolvedObject(recorded.snapshot_name, recorded.version, stored, None)
+    payload, gzipped = _encode_snapshot(data, digest, keep=keep_encoding)
+    version = _next_checkpoint_version(store, paths, metadata)
+    return _ResolvedObject(
+        snapshot_name=records.snapshot_name(paths.file_hash, version, gzipped=gzipped),
         version=version,
-        digest=digest,
-        created=True,
+        stored=_ContentDigest.of(payload) if gzipped else digest,
+        payload=payload,
     )
 
 
-def _checkpoint_info(
-    *, snapshot_name: str, version: int, digest: _ContentDigest, created: bool
-) -> CheckpointInfo:
-    relative_path = f"{BACKUP_ROOT.as_posix()}/{snapshot_name}"
+_KEPT_ENCODING = threading.local()
+
+
+def _encode_snapshot(data: bytes, digest: _ContentDigest, *, keep: bool) -> tuple[bytes, bool]:
+    """``codec.encode_snapshot``; a plan keeps its gzip pass for the materialize that
+    follows it on this thread, which takes it (same content, same deterministic bytes)."""
+    kept = getattr(_KEPT_ENCODING, "entry", None)
+    _KEPT_ENCODING.entry = None
+    if kept is not None and kept[0] == digest:
+        return kept[1], True
+    from sidecar.ai.tools import backup_snapshot_codec as codec  # off the startup path
+
+    payload, gzipped = codec.encode_snapshot(data)
+    if keep and gzipped and len(payload) <= _MAX_KEPT_ENCODING_BYTES:
+        _KEPT_ENCODING.entry = (digest, payload)
+    return payload, gzipped
+
+
+def _checkpoint_info(resolved: _ResolvedObject, *, created: bool) -> CheckpointInfo:
+    relative_path = f"{BACKUP_ROOT.as_posix()}/{resolved.snapshot_name}"
     return CheckpointInfo(
         created=created,
-        version=version,
+        version=resolved.version,
         display_path=relative_path,
-        object_id=f"backup:{snapshot_name}",
+        object_id=f"backup:{resolved.snapshot_name}",
         workspace_relative_path=relative_path,
-        byte_size=digest.byte_size,
-        sha256=digest.sha256,
-    )
-
-
-# ── metadata ─────────────────────────────────────────────────────────────────
-
-
-def _checkpoint_payload(
-    *,
-    paths: CheckpointPaths,
-    version: int,
-    snapshot_name: str,
-    source_stat: os.stat_result,
-    digest: _ContentDigest,
-) -> dict[str, object]:
-    # Store only relative, versioned snapshot identity so a relocated workspace
-    # root keeps resolving its own history.
-    return {
-        "format": 2,
-        "path": paths.relative_path,
-        "file_hash": paths.file_hash,
-        "latest_version": version,
-        "last_snapshot": {
-            "version": version,
-            "snapshot_name": snapshot_name,
-            "content_token": digest.content_token,
-            "source_mtime_ns": source_stat.st_mtime_ns,
-            "source_size": source_stat.st_size,
-            "byte_size": digest.byte_size,
-            "sha256": digest.sha256,
-            "created_at": datetime.now(UTC).isoformat(),
-        },
-    }
-
-
-def _load_metadata(store: GuardedWorkspaceStore, ref: StoreRef) -> dict[str, Any]:
-    try:
-        raw = store.read_bytes(ref, max_bytes=1024 * 1024, missing_ok=True)
-    except ToolExecutionFailure as error:
-        if error.code != CMP_TOOL_CAP_EXCEEDED:
-            raise
-        log_event(
-            logger,
-            logging.WARNING,
-            component="ai.tools.file_history",
-            event="ai.tools.file_history.metadata_ignored",
-            message="Ignored oversized checkpoint metadata",
-            status="degraded",
-            data={"reason": "oversized"},
-        )
-        return {}
-    if raw is None:
-        return {}
-    try:
-        payload = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
-        return {}
-    return payload if isinstance(payload, dict) else {}
-
-
-def _snapshot_ref_from_metadata(
-    store: GuardedWorkspaceStore,
-    last_snapshot: dict[str, Any],
-) -> StoreRef | None:
-    snapshot_name = last_snapshot.get("snapshot_name")
-    if isinstance(snapshot_name, str) and snapshot_name:
-        try:
-            return store.resolve(WorkspaceStoreKind.BACKUPS, snapshot_name)
-        except ToolExecutionFailure:
-            return None
-    # Format-1 compatibility: derive from the persisted display path.
-    display_path = last_snapshot.get("display_path")
-    if isinstance(display_path, str):
-        return _backup_ref_from_display_path(store, display_path)
-    return None
-
-
-def _should_skip_checkpoint(
-    store: GuardedWorkspaceStore,
-    metadata: dict[str, Any],
-    content_token: str,
-) -> bool:
-    last_snapshot = metadata.get("last_snapshot")
-    if not isinstance(last_snapshot, dict):
-        return False
-    recorded_token = last_snapshot.get("content_token")
-    if not isinstance(recorded_token, str) or recorded_token != content_token:
-        # Includes format-1 metadata (no token): dedupe by CONTENT identity
-        # only — mtime/size can lie (same-size timestamp-preserving edits).
-        return False
-    recorded_size = last_snapshot.get("byte_size")
-    recorded_sha256 = last_snapshot.get("sha256")
-    if type(recorded_size) is not int or not isinstance(recorded_sha256, str):
-        return False
-    snapshot_ref = _snapshot_ref_from_metadata(store, last_snapshot)
-    if snapshot_ref is None:
-        return False
-    try:
-        snapshot = store.read(
-            snapshot_ref,
-            max_bytes=MAX_CHECKPOINT_SOURCE_BYTES,
-            missing_ok=True,
-        )
-    except ToolExecutionFailure:
-        return False
-    return (
-        snapshot is not None
-        and len(snapshot.data) == recorded_size
-        and hashlib.sha256(snapshot.data).hexdigest() == recorded_sha256
+        byte_size=resolved.stored.byte_size,
+        sha256=resolved.stored.sha256,
     )
 
 
@@ -523,10 +536,11 @@ def _next_checkpoint_version(
     else:
         highest = _highest_listed_version(store, paths.file_hash)
     next_version = highest + 1
-    while store.exists(
-        store.resolve(
-            WorkspaceStoreKind.BACKUPS,
-            f"{paths.file_hash}@v{next_version}.bak",
+    while any(
+        store.exists(store.resolve(WorkspaceStoreKind.BACKUPS, name))
+        for name in (
+            records.snapshot_name(paths.file_hash, next_version, gzipped=False),
+            records.snapshot_name(paths.file_hash, next_version, gzipped=True),
         )
     ):
         next_version += 1
@@ -542,26 +556,12 @@ def _highest_listed_version(store: GuardedWorkspaceStore, file_hash: str) -> int
             raise
         return 0  # Over-cap directory: the caller's exists loop still finds a free name.
     prefix = f"{file_hash}@v"
-    return max(
-        (
-            _parse_snapshot_version(candidate.name)
-            for candidate in candidates
-            if candidate.name.startswith(prefix) and candidate.name.endswith(".bak")
-        ),
-        default=0,
+    versions = (
+        records.snapshot_version(candidate.name)
+        for candidate in candidates
+        if candidate.name.startswith(prefix) and records.is_snapshot_name(candidate.name)
     )
-
-
-def _parse_snapshot_version(candidate_name: str) -> int:
-    stem = Path(candidate_name).stem
-    marker = "@v"
-    if marker not in stem:
-        return 0
-    version_text = stem.rsplit(marker, 1)[-1]
-    if not version_text.isdigit():
-        return 0
-    version = int(version_text)
-    return version if version <= MAX_CHECKPOINT_VERSION else 0
+    return max((v for v in versions if v <= MAX_CHECKPOINT_VERSION), default=0)
 
 
 # ── retention (count + bytes) and metadata reconcile ─────────────────────────
@@ -605,6 +605,7 @@ def _apply_backup_retention(
     quotas remain unconditional.
     """
     source = active_use_age_source or _default_active_use_source(store)
+    records.forget_sweep_tally(store.cache_key)  # re-seeded once this sweep's listing is known
     listing = store.list_entries(
         store.resolve(WorkspaceStoreKind.BACKUPS),
         max_entries=MAX_STORE_LIST_ENTRIES,
@@ -613,7 +614,7 @@ def _apply_backup_retention(
         (
             candidate
             for candidate in listing
-            if "@v" in candidate.name and candidate.name.endswith(".bak")
+            if records.is_snapshot_name(candidate.name)
         ),
         key=lambda candidate: (candidate.mtime_ns, candidate.name),
     )
@@ -646,6 +647,7 @@ def _apply_backup_retention(
     flush = getattr(source, "flush", None)
     if callable(flush):
         flush()
+    records.seed_sweep_tally(store.cache_key, len(snapshots) - len(evicted), total_bytes)
     evicted_set = set(evicted)
     snapshot_hashes = {
         _snapshot_file_hash(entry.name) for entry in snapshots if entry.name not in evicted_set
@@ -741,10 +743,10 @@ def _trim_orphaned_last_snapshot(
     carries a version counter and is deleted so ``.jenny/backups`` does not
     grow one file per path ever edited.
     """
-    metadata = _load_metadata(store, metadata_ref)
+    metadata = load_metadata(store, metadata_ref)
     last_snapshot = metadata.get("last_snapshot")
     if isinstance(last_snapshot, dict):
-        snapshot_ref = _snapshot_ref_from_metadata(store, last_snapshot)
+        snapshot_ref = snapshot_ref_from_metadata(store, last_snapshot)
         if snapshot_ref is not None and store.exists(snapshot_ref):
             return False
     if not has_remaining_snapshots:
@@ -826,21 +828,6 @@ def _log_evict_failed(name: str, error_type: str) -> None:
         status="failure",
         data={"path": name, "error_type": error_type},
     )
-
-
-def _backup_ref_from_display_path(
-    store: GuardedWorkspaceStore,
-    display_path: str,
-) -> StoreRef | None:
-    normalized = display_path.replace("\\", "/")
-    prefix = f"{BACKUP_ROOT.as_posix()}/"
-    if not normalized.startswith(prefix):
-        return None
-    suffix = normalized[len(prefix) :]
-    try:
-        return store.resolve(WorkspaceStoreKind.BACKUPS, suffix)
-    except ToolExecutionFailure:
-        return None
 
 
 def _workspace_relative_path(path: Path, root: Path) -> str:

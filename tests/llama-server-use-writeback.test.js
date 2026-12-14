@@ -38,11 +38,7 @@ const KEY = 'ternary-bonsai-2-27b-pq2-0';
 const GEMMA_TAG = 'gemma4:12b';
 const GEMMA_KEY = 'gemma4-12b';
 
-function deferred() {
-  let resolve;
-  const promise = new Promise((done) => { resolve = done; });
-  return { promise, resolve };
-}
+const { deferred } = require('./helpers/deferred');
 
 function setup() {
   const userDataPath = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-use-writeback-'));

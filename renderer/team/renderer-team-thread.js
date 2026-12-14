@@ -50,7 +50,7 @@
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   const jtn = (globalThis.jennyI18n && globalThis.jennyI18n.tn) || function (k, count, params, one, other) { return jt.call(null, k, count === 1 ? one : other, Object.assign({ count }, params || {})); };
   const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
-    || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+    || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
   const BACK = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 3.5L5 8l4.5 4.5"/></svg>';
   const BELL = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 11V7.5a4 4 0 0 1 8 0V11l1 1.5H3zM6.5 14h3"/></svg>';
   const CLOSE = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
@@ -213,6 +213,7 @@
         else if (item.role) node.setAttribute('role', item.role);
         else node.removeAttribute('role');
         node.innerHTML = item.html;
+        rows.hydrateRichBlocks(node);
         return;
       }
       node.className = 'team-msg';
@@ -224,6 +225,7 @@
         node.removeAttribute('data-pending');
       }
       node.innerHTML = rows.rowInnerHtml(item, ctx());
+      rows.hydrateRichBlocks(node);
     }
 
     // One pass: the log brought to what it should hold (renderer-team-message-row.js `patchRows`), the bell.

@@ -165,7 +165,7 @@ function createTeamProjects({
     return answer;
   }
 
-  async function call(method, value) {
+  async function call(method, value, options = {}) {
     if (isHeld()) return forceLocalFailure();
     const entry = teams.get(value.team_id);
     if (!entry || stopped) return invalidRequest('team_not_found');
@@ -192,7 +192,7 @@ function createTeamProjects({
       return answer;
     }
     if (REDO_METHODS.has(method)) return redoTurn(entry, method, value);
-    if (method.startsWith('conversation') && method !== 'conversationCreate') return entry.conversations.call(method, value);
+    if (method.startsWith('conversation') && method !== 'conversationCreate') return entry.conversations.call(method, value, options);
     if (TRANSFER_METHODS.has(method)) return entry.transfers.call(method, value);
     // Row 223 Phase 6: a text save whose JSON would pass the command body cap goes by the single-file route instead.
     if (method === 'projectFileWrite' && textSaveTooLarge(hostParams(value))) return entry.transfers.call('projectFileSaveText', value);

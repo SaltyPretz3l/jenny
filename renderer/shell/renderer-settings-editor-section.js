@@ -17,7 +17,7 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
-  const { escapeHtml } = globalThis.stringUtils || require('../shared/string-utils');
+  const { escapeHtml } = globalThis.stringUtils || require('../../shared/string-utils');
 
   // Section-specific UI option list (not a config concept; the config only
   // bounds fontSize via min/max, which clampFontSize() reuses).
@@ -203,8 +203,8 @@
   // options list, so the rendered control, edit validation (an Off value of ''
   // is a listed option), hydration and the "Default:" label read one list.
   // `form` returns the current form (the font list keeps an off-list size).
-  function editorDescriptors(form) {
-    const sources = {
+  function editorOptionSources(form) {
+    return {
       editorFontSizes: () => {
         const current = form().fontSize;
         const sizes = FONT_SIZES.includes(current) ? FONT_SIZES : [...FONT_SIZES, current].sort((a, b) => a - b);
@@ -220,6 +220,9 @@
       editorRulers: () => RULER_OPTIONS,
       terminalProfiles: () => terminalProfileOptions(form().terminalDefaultProfile),
     };
+  }
+  function editorDescriptors(form) {
+    const sources = editorOptionSources(form);
     devcontainer().ensureDescriptor(fieldModules().descriptors);
     return fieldModules().descriptors.listSettingDescriptors({ adapterId: 'workspaceIde' }).map((d) => {
       const source = typeof d.options === 'string' ? sources[d.options.slice('source:'.length)] : null;
@@ -384,6 +387,9 @@
     // One coordinator per app state across bind generations (Settings closed and
     // reopened while a write is in flight); the adapter reaches the current
     // binding's abort signal, re-render, toast, log and hydration guard through `live`.
+    // Registered by name too, so a value on another page (Changed settings) reads as its option's label.
+    const sources = editorOptionSources(() => readForm(state.ui && state.ui.ide));
+    Object.keys(sources).forEach((name) => fieldModules().descriptors?.registerOptionSource?.(name, sources[name]));
     const shared = binding.sharedRegistryFor(state, 'workspaceIde');
     const live = Object.assign(shared.live, { signal, rerender, showError, log, touched });
     const registry = shared.registry;

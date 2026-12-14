@@ -5,10 +5,11 @@
 // A model in a long agentic turn had no figure to check and stopped a seven-wave plan on a
 // "close to the context limit" guess while it sat at 57% of a 256K window with automatic
 // compaction already running. The sidecar's mid-turn `context.usage` notification carries
-// the same reading the composer ring shows; the latest one per session is kept here (bounded,
-// in memory, never persisted) and falls back to the session record's last terminal reading.
+// the same reading the composer ring shows; the latest one per session is kept here (bounded, in
+// memory) and falls back to the session record's last terminal reading. It is persisted only as a
+// fallback: a turn that ends with no chat.done usage stores it (persistMidTurnContextUsageFallback).
 
-const { buildSessionContextUsageRecord } = require('./session-context-usage');
+const { buildSessionContextUsageRecord, writeContextUsageRecord } = require('./session-context-usage');
 
 const MAX_LIVE_SESSIONS = 32;
 
@@ -57,4 +58,25 @@ function contextBudgetFor(service, sessionId) {
   };
 }
 
-module.exports = { MAX_LIVE_SESSIONS, contextBudgetFor, noteLiveContextUsage };
+// Terminal-settle seam (chat-stream-managed-terminal-settlement.js): a turn the sidecar ended as
+// preempted, timed out or cancelled sends no chat.done usage, so the stored reading would stay at
+// the previous turn's figure. Store the latest mid-turn one instead, marked `reading_source:
+// 'mid_turn'`. It never overwrites a chat.done reading (no write once `ctx.turnUsage` is set, and
+// none when the stored record is at least as new), and it is fail-soft like the chat.done write.
+function persistMidTurnContextUsageFallback(ctx) {
+  if (ctx?.turnUsage) return false;
+  const sessionId = String(ctx?.resolvedSessionId || '').trim();
+  const live = sessionId ? liveMap(ctx.service)?.get(sessionId) : null;
+  if (!live) return false;
+  try {
+    const stored = ctx.service?.sessionStore?.getSessionSummary?.(sessionId)?.context_usage;
+    if (Date.parse(String(stored?.updated_at || '')) >= Date.parse(String(live.updated_at || ''))) return false;
+  } catch {
+    // An unreadable stored record is no reason to skip the write; the write below reports its own failure.
+  }
+  return writeContextUsageRecord(ctx, { ...live, reading_source: 'mid_turn' });
+}
+
+module.exports = {
+  MAX_LIVE_SESSIONS, contextBudgetFor, noteLiveContextUsage, persistMidTurnContextUsageFallback,
+};

@@ -3,6 +3,7 @@
 const { hostFailure } = require('../api-contract');
 const { LIMITS, PULSE_EVENTS } = require('./collab-contract');
 const { PROJECT_BUCKET } = require('./event-scope');
+const { depsView: depsReport } = require('./execution/execution-store');
 const { validateProtectedPaths } = require('./protected-paths');
 const { CARRIABLE_NAMES, carriedKeys, isCarriedNames } = require('./path-segments');
 const { projectAudience } = require('./project-visibility');
@@ -22,7 +23,10 @@ const { safeLogger } = require('./safe-logger');
 // `pulseOf` is what the milestone pulse reads (milestone-pulse.js): any failure reads as no pulse. Logs and audit
 // entries carry ids, counts and reason words only: never a path, a model name or a person's name.
 
-const OPERATIONS = Object.freeze({ get: 'team.project.settings.get', set: 'team.project.settings.set' });
+const OPERATIONS = Object.freeze({ get: 'team.project.settings.get', set: 'team.project.settings.set', execution: 'team.project.execution.set' });
+// Row 145 E1: the execution mode's audit number (off, copy, synced) and the dependency report of no prepare.
+const MODE_NUMBER = Object.freeze({ off: 0, copy: 1, synced: 2 });
+const NO_DEPS = Object.freeze({ state: 'none', prepared_at: null, prepared_by: null, reason: null });
 const CHANGED_EVENT = 'team_project_settings_changed';
 const noPulse = () => ({ enabled: false, events: [] });
 const SECOND_EYES = 'second_eyes';
@@ -38,13 +42,16 @@ function modelLabel(value) {
   return length >= 1 && length <= MODEL_MAX_CHARS && !CONTROL.test(label) ? label : undefined;
 }
 
-function createProjectSettings({ store, directory, logger = null, clock = Date.now, audit = null, writersOf = () => 0 } = {}) {
+// Row 145 E1 ports: `executionEnabled()` is the host switch (absent: off), `onModeChanged(projectId, mode)` tells the
+// coordinator, `depsOf(projectId)` is the dependency report the settings read carries (absent or failing: none).
+function createProjectSettings({ store, directory, logger = null, clock = Date.now, audit = null, writersOf = () => 0,
+  executionEnabled = () => false, onModeChanged = null, depsOf = null } = {}) {
   if (!store || typeof store.read !== 'function' || typeof store.write !== 'function') {
     throw new TypeError('createProjectSettings requires a store.');
   }
   const log = safeLogger(logger);
 
-  const handles = (operation) => operation === OPERATIONS.get || operation === OPERATIONS.set;
+  const handles = (operation) => Object.values(OPERATIONS).includes(operation);
   const isRead = (operation) => operation === OPERATIONS.get;
   const publicView = ({ schema_version: _version, ...rest }) => rest;
 
@@ -57,9 +64,18 @@ function createProjectSettings({ store, directory, logger = null, clock = Date.n
     }
   }
 
+  function depsView(projectId) {
+    try {
+      return typeof depsOf === 'function' ? depsReport(depsOf(projectId)) : { ...NO_DEPS };
+    } catch {
+      return { ...NO_DEPS };
+    }
+  }
+  const readView = (projectId, settings) => ({ ...publicView(settings), deps: depsView(projectId) });
+
   function get(params) {
     const read = store.read(params.project_id);
-    return read.ok ? { ok: true, settings: publicView(read.settings) } : read;
+    return read.ok ? { ok: true, settings: readView(params.project_id, read.settings) } : read;
   }
 
   // The next document: the current one with only the fields the params carry changed, or a refusal.
@@ -136,9 +152,62 @@ function createProjectSettings({ store, directory, logger = null, clock = Date.n
     return { ok: true, settings: publicView(next) };
   }
 
+  // Row 145 E1: a project admin's execution mode. Order: rev, the host switch (anything but off needs it on), unchanged,
+  // the project audit FIRST (`execution_mode_changed`, the mode as a number), the write, the announce, the coordinator.
+  function setExecution(params, call) {
+    const read = store.read(params.project_id);
+    if (!read.ok) return read;
+    const current = read.settings;
+    if (params.expected_rev !== current.rev) return hostFailure('conflict', 'team_settings_conflict');
+    let enabled;
+    try { enabled = executionEnabled() === true; } catch { enabled = false; }
+    if (params.mode !== 'off' && !enabled) return hostFailure('unavailable', 'team_execution_off');
+    if (!Object.hasOwn(MODE_NUMBER, params.mode)) return hostFailure('invalid', 'invalid_command_parameters');
+    if (current.execution_mode === params.mode) return { ok: true, settings: readView(params.project_id, current) };
+    const unavailable = hostFailure('unavailable', 'team_audit_unavailable');
+    let audited;
+    try {
+      audited = typeof audit === 'function' ? audit({ kind: 'execution_mode_changed', project_id: params.project_id,
+        actor_member_id: call.actor.member_id, detail: { mode: MODE_NUMBER[params.mode] } }) : null;
+    } catch {
+      audited = null;
+    }
+    if (audited?.ok !== true) return unavailable;
+    const next = { ...current, execution_mode: params.mode, rev: current.rev + 1, updated_by: call.actor.member_id,
+      updated_at: new Date(clock()).toISOString() };
+    const written = store.write(params.project_id, next);
+    if (!written.ok) return written;
+    announce(call, params.project_id, next.rev);
+    log('INFO', 'team_project_settings.execution_changed', { project_id: params.project_id, rev: next.rev });
+    try { onModeChanged?.(params.project_id, params.mode); } catch { log('WARN', 'team_project_settings.mode_note_failed', { project_id: params.project_id }); }
+    return { ok: true, settings: readView(params.project_id, next) };
+  }
+
   async function dispatch(command, call) {
     if (command.operation === OPERATIONS.get) return get(call.params);
+    if (command.operation === OPERATIONS.execution) return setExecution(call.params, call);
     return command.operation === OPERATIONS.set ? set(call.params, call) : hostFailure('invalid', 'unsupported_operation');
+  }
+
+  /** A project's execution mode and review mode for the coordinator; any failure reads as `{ ok: false }`. */
+  function executionOf(projectId) {
+    try {
+      const read = store.read(projectId);
+      if (read.ok !== true) return { ok: false };
+      return { ok: true, execution_mode: read.settings.execution_mode, review_mode: read.settings.review_mode };
+    } catch {
+      return { ok: false };
+    }
+  }
+
+  /** Tells a project's readers its settings view moved (a dependency prepare's state); outside a command. */
+  function notify(projectId, publish) {
+    try {
+      const read = store.read(projectId);
+      if (read.ok === true) announce({ publish }, projectId, read.settings.rev);
+    } catch {
+      log('WARN', 'team_project_settings.publish_failed', { project_id: projectId });
+    }
   }
 
   /** What the milestone pulse may do in this project; any failure reads as no pulse. */
@@ -176,7 +245,7 @@ function createProjectSettings({ store, directory, logger = null, clock = Date.n
   }
   const carriedOf = (projectId) => carriedKeys(carriedNamesOf(projectId));
 
-  return Object.freeze({ handles, isRead, dispatch, pulseOf, policyOf, carriedOf, carriedNamesOf });
+  return Object.freeze({ handles, isRead, dispatch, pulseOf, policyOf, carriedOf, carriedNamesOf, executionOf, notify });
 }
 
 module.exports = { createProjectSettings };

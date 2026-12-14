@@ -3,7 +3,7 @@ const {
   buildInteractiveRoundRecapTranscript,
 } = require('./interactive-session-utils');
 // The link popover marks the chats this picks (same rule, one helper).
-const { selectLinkedRecallSessions } = require('../../renderer/shared/string-utils');
+const { selectLinkedRecallSessions } = require('../../shared/string-utils');
 
 const EXCLUDED_KINDS = new Set([
   'tool_use',

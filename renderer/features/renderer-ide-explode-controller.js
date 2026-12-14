@@ -37,7 +37,7 @@
 
   const TSJS_RE = /\.(tsx|ts|jsx|js|mjs|cjs)$/i;
 
-  const defaultEscapeHtml = (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+  const defaultEscapeHtml = (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
   function createIdeExplodeController(deps) {
     const d = deps || {};

@@ -6,7 +6,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const {
-  loadRendererApp,
+  loadRendererTestApp,
   waitForUi,
 } = require('./helpers/renderer-shell-harness');
 
@@ -30,13 +30,6 @@ function buildSession(sessionId, overrides = {}) {
   };
 }
 
-async function loadRendererTestApp(t, options) {
-  const app = await loadRendererApp(options);
-  t.after(async () => {
-    await app.dispose();
-  });
-  return app;
-}
 
 async function runPlanApprovalScenario(t, {
   sessionId, streamId, turnId = streamId, rowModelEnabled, omitToolUseEvent,

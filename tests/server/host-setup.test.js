@@ -8,6 +8,7 @@ const { readSetup, saveSetup } = require('../../services/host/setup-config');
 const { AuthStore } = require('../../server/auth-store');
 const { AuthService } = require('../../server/auth-service');
 const path = require('node:path');
+require('./helpers/memo-scrypt').stubForFile();
 
 function prompts(access = '1', confirmAccessChange = true) {
   const output = [];
@@ -177,7 +178,9 @@ test('doctor reports corrupt owner and secret state independently and preserves 
   let httpsCalls = 0;
   const options = { configPath: fixture.configPath, say: (value) => output.push(value),
     probeModelsImpl: async () => { modelCalls += 1; return { ok: true, models: [fixture.source.model_endpoint.model] }; },
-    probeLocalHostImpl: async () => { httpsCalls += 1; return true; } };
+    probeLocalHostImpl: async () => { httpsCalls += 1; return true; },
+    // Nothing listens on the fixture's port: the real readiness probe is a refused connection, slow to be refused on Windows.
+    probeLocalReadyImpl: async () => false };
   assert.equal((await doctor(options)).ok, false);
   assert.equal(modelCalls, 1);
   assert.equal(httpsCalls, 1);

@@ -77,7 +77,6 @@ function measureProducerIpcAmplification(contents, {
     const timers = createQueuedTimerController();
     const { bridge, sent } = makeBridge(timers);
     const ctx = makeCtx({
-      canonicalBridgeEnabled: false,
       textSegmentIndex: 0,
       // The production eventBase (chat-stream-managed-runtime.js:101). streamId is
       // load-bearing here: the bridge coalesces deltas per stream, so without it

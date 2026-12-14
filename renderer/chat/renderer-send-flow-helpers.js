@@ -67,6 +67,21 @@
             assetPath: entry.assetPath,
             sourceKind: entry.sourceKind,
           }
+        : String(entry?.kind || '').trim() === 'video'
+          ? {
+              id: entry.id,
+              kind: 'video',
+              displayName: entry.displayName,
+              mimeType: entry.mimeType,
+              sizeBytes: entry.sizeBytes,
+              durationMs: entry.durationMs,
+              width: entry.width,
+              height: entry.height,
+              stillCount: entry.stillCount,
+              hasSound: entry.hasSound,
+              assetPath: entry.assetPath,
+              sourceKind: entry.sourceKind,
+            }
         : String(entry?.kind || '').trim() === 'audio'
           ? {
               id: entry.id,
@@ -263,9 +278,9 @@
     return String(failureMessage?.stream_error || '').trim().slice(0, 160);
   }
 
-  // Flag on: copied text drops the model's [web:N] markers (copying numbers and sources is deferred).
-  function stripCopyMarkers(text, featureFlags, role) {
-    if (featureFlags?.source_citations !== true || role !== 'assistant') return text;
+  // Copied assistant text drops the model's [web:N] markers (copying numbers and sources is deferred).
+  function stripCopyMarkers(text, _featureFlags, role) {
+    if (role !== 'assistant') return text;
     return (globalThis.rendererCitationChipsUtils || require('./renderer-citation-chips-utils')).stripCitationMarkers(text);
   }
 
@@ -462,30 +477,71 @@
 
   // A message typed while the card waits answers it in the user's own words.
   // Resolves true only when the waiter took it; otherwise the send goes on as usual.
-  const QUESTION_REPLY_MAX_CHARS = 2000; // ask-user-tool.js LIMITS.reply
-  async function replyToPendingUserQuestions({ questionRef, reply, chat }) {
+  // With clicked picks on the card (`answers`) the typed text rides along as a note instead.
+  const QUESTION_REPLY_MAX_CHARS = 2000; // ask-user-tool.js LIMITS.reply, LIMITS.note
+  async function replyToPendingUserQuestions({ questionRef, reply, chat, answers }) {
     const text = String(reply || '').trim();
-    if (!String(questionRef || '').trim() || !text || text.length > QUESTION_REPLY_MAX_CHARS
+    const picked = (Array.isArray(answers) ? answers : []).some((entry) => String((Array.isArray(entry?.value) ? entry.value.join('') : entry?.value) || entry?.other || '').trim());
+    if (!String(questionRef || '').trim() || (!text && !picked) || text.length > QUESTION_REPLY_MAX_CHARS
       || typeof chat?.answerUserQuestions !== 'function') return false;
     try {
-      return (await chat.answerUserQuestions(questionRef, { reply: text })) === true;
+      const payload = picked ? { answers, ...(text ? { note: text } : {}) } : { reply: text };
+      return (await chat.answerUserQuestions(questionRef, payload)) === true;
     } catch (_error) {
       return false;
     }
   }
 
+  // The live card in this pane (a pane root or the document): its picks so far, read through the
+  // card's own collectors (renderer-user-questions-actions.js). A busy or missing card reads as no picks.
+  function readActiveUserQuestionDraft(scope, questionRef) {
+    const none = { block: null, answers: [], pickCount: 0 };
+    const ref = String(questionRef || '').trim();
+    if (!ref || typeof scope?.querySelector !== 'function') return none;
+    let block;
+    try {
+      block = typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+        ? scope.querySelector(`.user-questions-block[data-question-ref="${CSS.escape(ref)}"]`)
+        : Array.from(scope.querySelectorAll('.user-questions-block')).find((node) => node.getAttribute('data-question-ref') === ref) || null;
+    } catch (_error) {
+      return none;
+    }
+    if (!block || block.getAttribute('aria-busy') === 'true') return none;
+    const actions = globalThis.rendererUserQuestionsActions
+      || (typeof require === 'function' ? tryRequire('./renderer-user-questions-actions') : null);
+    if (typeof actions?.collectUserQuestionAnswers !== 'function' || typeof actions?.countUserQuestionPicks !== 'function') return none;
+    try {
+      const answers = actions.collectUserQuestionAnswers(block);
+      return { block, answers: Array.isArray(answers) ? answers : [], pickCount: Number(actions.countUserQuestionPicks(block)) || 0 };
+    } catch (_error) {
+      return none;
+    }
+  }
+  // The card is locked while its answers are in flight (the card's own toggle).
+  function setUserQuestionsDraftBusy(block, busy) {
+    const actions = globalThis.rendererUserQuestionsActions
+      || (typeof require === 'function' ? tryRequire('./renderer-user-questions-actions') : null);
+    actions?.setUserQuestionsBlockBusy?.(block, busy);
+  }
+  function tryRequire(path) {
+    try { return require(path); } catch (_error) { return null; }
+  }
+
   // The default placeholder is kept while swapped out; anything that rewrites it
   // meanwhile (a locale or mode change) wins on restore.
-  function syncQuestionReplyPlaceholder(input, waiting) {
+  // Waiting with picks: the typed text is a note on them, not an answer of its own.
+  function syncQuestionReplyPlaceholder(input, waiting, pickCount = 0) {
     if (!input?.dataset) return;
-    const text = jt('chat.questions.composerPlaceholder', 'Or answer in your own words…');
+    const own = jt('chat.questions.composerPlaceholder', 'Or answer in your own words…');
+    const note = jt('chat.questions.composerNotePlaceholder', 'Add a note to your answers…');
+    const text = waiting && pickCount > 0 ? note : own;
     const swapped = Object.prototype.hasOwnProperty.call(input.dataset, 'questionReplyDefault');
     if (waiting) {
       if (!swapped) input.dataset.questionReplyDefault = input.placeholder || '';
-      else if (input.placeholder !== text) input.dataset.questionReplyDefault = input.placeholder || '';
+      else if (input.placeholder !== own && input.placeholder !== note) input.dataset.questionReplyDefault = input.placeholder || '';
       if (input.placeholder !== text) input.placeholder = text;
     } else if (swapped) {
-      if (input.placeholder === text) input.placeholder = input.dataset.questionReplyDefault || '';
+      if (input.placeholder === own || input.placeholder === note) input.placeholder = input.dataset.questionReplyDefault || '';
       delete input.dataset.questionReplyDefault;
     }
   }
@@ -507,9 +563,11 @@
     getQueuedSendFromState,
     getOrCreateSendOutbox,
     QUESTION_REPLY_MAX_CHARS,
+    readActiveUserQuestionDraft,
     reconcileAcceptedRegenerate,
     replyToPendingUserQuestions,
     resolveMessageCopyText,
+    setUserQuestionsDraftBusy,
     stashQueuedSendInState,
     summarizeDurableFailurePreview,
     syncQuestionReplyPlaceholder,

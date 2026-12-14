@@ -40,7 +40,7 @@ const MAX_ASSET_BYTES = 8 * 1024 ** 3;
 const MAX_ARCHITECTURES = 1024;
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
-const isPlain = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+const { isRecord: isPlain } = require('./value-utils');
 
 // reads_from (optional): architecture -> the first build a person saw load it.
 // A build's library can carry an architecture's name before the build can load

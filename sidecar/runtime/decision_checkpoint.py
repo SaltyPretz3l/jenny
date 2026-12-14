@@ -25,6 +25,7 @@ from sidecar.ai.routing.tool_resource_deferral import (
 )
 from sidecar.ai.tools.contracts import ToolExecutionFailure
 from sidecar.ai.tools.models import ToolCallRequest
+from sidecar.ai.utils.canonical_json import encode_canonical_json
 from sidecar.runtime.approval_input_bundle import checkpoint_approval_input, encode_approval_inputs
 from sidecar.runtime.continuation_checkpoint import _exchange, _request_params
 from sidecar.runtime.continuation_codec import encode_continuation_checkpoint
@@ -42,8 +43,7 @@ _MAX_CALLS = 256
 
 
 def _json(value: Any) -> bytes:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"),
-                      ensure_ascii=True, allow_nan=False).encode()
+    return encode_canonical_json(value, ensure_ascii=True)
 
 
 def _previous(context: Any) -> tuple[list[dict], dict | None]:

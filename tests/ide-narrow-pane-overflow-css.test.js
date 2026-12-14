@@ -8,54 +8,47 @@
 //   hover-row meta, overflowed the capped article and was clipped on the left.
 
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const test = require('node:test');
 
+const { SHEET_ORDER } = require('../renderer/shared/stylesheet-manifest');
+const { assertDeclares, loadCascade } = require('./helpers/css-cascade');
 const { loadRendererApp, waitForUi } = require('./helpers/renderer-shell-harness');
 
-function readStyle(name) {
-  return fs.readFileSync(path.join(__dirname, '..', 'styles', name), 'utf8');
-}
-
-function getRuleBody(css, selector) {
-  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  // Every top-level rule whose selector list ends with `selector`, joined.
-  const bodies = Array.from(css.matchAll(new RegExp(`(?:^|\\n)${escaped}\\s*\\{([^}]*)\\}`, 'g')), (m) => m[1]);
-  assert.ok(bodies.length > 0, `missing ${selector} rule`);
-  return bodies.join('\n');
-}
+// The cascade plus the IDE document-pane sheets, which the editor host loads on its own, outside the manifest.
+const appCascade = () => loadCascade({
+  sheets: [...SHEET_ORDER, ...['ide-document-pane', 'ide-pdf-pane', 'ide-docx-pane'].map((name) => `styles/${name}.css`)],
+});
 
 test('document panes clip to the editor column', () => {
-  const panes = [
-    // The PDF and DOCX panes share one rule (`.ide-pdf-pane, .ide-docx-pane`).
-    ['ide-document-pane.css', '.ide-docx-pane'],
-    ['ide-chrome.css', '.ide-image-pane'],
-  ];
-  for (const [file, selector] of panes) {
-    assert.match(getRuleBody(readStyle(file), selector), /overflow:\s*hidden;/, `${selector} must clip`);
+  const css = appCascade();
+  for (const selector of ['.ide-docx-pane', '.ide-image-pane']) {
+    assertDeclares(css, selector, { overflow: 'hidden' });
   }
-  assert.match(readStyle('ide-document-pane.css'), /(?:^|\n)\.ide-pdf-pane,\s*\.ide-docx-pane\s*\{/,
+  // The PDF and DOCX panes share one rule (`.ide-pdf-pane, .ide-docx-pane`).
+  assert.ok(css.rulesFor('.ide-pdf-pane').some((rule) => rule.selectors.includes('.ide-docx-pane')),
     'the PDF pane shares the clipping rule');
 });
 
 test('PDF and DOCX toolbars wrap by pane width, not window width', () => {
-  const pdf = readStyle('ide-pdf-pane.css');
-  assert.match(getRuleBody(pdf, '.ide-pdf-pane'), /container:\s*ide-pdf\s*\/\s*inline-size;/);
-  assert.match(getRuleBody(pdf, '.ide-pdf-toolbar-row'), /flex-wrap:\s*wrap;/);
-  assert.match(pdf, /@container ide-pdf \(max-width: 900px\)/);
-  assert.doesNotMatch(pdf, /@media[^{]*max-width/, 'a viewport query misses a dock-squeezed pane');
-  assert.match(getRuleBody(pdf, '.ide-pdf-note'), /min-width:\s*0;/);
+  const css = appCascade();
+  assertDeclares(css, '.ide-pdf-pane', { container: 'ide-pdf / inline-size' });
+  assertDeclares(css, '.ide-pdf-toolbar-row', { 'flex-wrap': 'wrap' });
+  assert.ok(css.rulesMatching(/\.ide-pdf/, { at: '@container ide-pdf (max-width: 900px)' }).length > 0,
+    'the PDF toolbar answers to the pane container at 900px');
+  assert.deepEqual(css.rulesMatching(/\.ide-pdf/, { at: /^@media[^{]*max-width/ }).map((rule) => rule.selector), [],
+    'a viewport query misses a dock-squeezed pane');
+  assertDeclares(css, '.ide-pdf-note', { 'min-width': '0' });
 
-  assert.match(getRuleBody(readStyle('ide-docx-pane.css'), '.ide-docx-toolbar'), /flex-wrap:\s*wrap;/);
-  assert.match(getRuleBody(readStyle('ide-chrome.css'), '.ide-image-meta'), /min-width:\s*0;/);
+  assertDeclares(css, '.ide-docx-toolbar', { 'flex-wrap': 'wrap' });
+  assertDeclares(css, '.ide-image-meta', { 'min-width': '0' });
 });
 
 test('every child of a rendered user article is capped to the article width', async (t) => {
-  const css = readStyle('chat-thread.css');
-  const guard = css.match(/((?:\.chat-entry\.user > [\w.-]+,?\s*)+)\{\s*max-width:\s*100%;\s*\}/);
-  assert.ok(guard, 'missing the user-article child max-width guard');
-  const guardedClasses = guard[1].split(',').map((part) => part.trim().replace('.chat-entry.user > .', ''));
+  // The guard is a rule that only lists `.chat-entry.user > .<child>` selectors and only sets max-width: 100%.
+  const guards = appCascade().rules.filter((rule) => rule.selectors.every((selector) => /^\.chat-entry\.user > \.[\w-]+$/.test(selector))
+    && rule.declarations.length === 1 && rule.declarations[0][0] === 'max-width' && rule.declarations[0][1] === '100%');
+  assert.ok(guards.length > 0, 'missing the user-article child max-width guard');
+  const guardedClasses = guards.flatMap((rule) => rule.selectors).map((selector) => selector.replace('.chat-entry.user > .', ''));
 
   const app = await loadRendererApp();
   t.after(async () => {

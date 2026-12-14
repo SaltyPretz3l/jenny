@@ -22,7 +22,7 @@ const {
   TERMINAL_STATUSES,
   IN_PROGRESS_STATUSES,
   DEFAULT_ROW_LIMIT,
-} = require('../renderer/shell/renderer-away-digest-model');
+} = require('../shared/renderer-away-digest-model');
 
 const DAY = 24 * 60 * 60 * 1000;
 const NOW = Date.parse('2026-09-16T12:00:00.000Z');

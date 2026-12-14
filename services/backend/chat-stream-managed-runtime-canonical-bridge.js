@@ -17,7 +17,12 @@ const {
   reduceToTurnEventKind,
   validateTurnEvent,
 } = require('./canonical-turn-event');
-const { attachWorkspaceIdentityToCanonicalEvent, mergeLocalGeneratedArtifactPaths, opensNewToolRow } = require('./chat-stream-tool-payload-utils');
+const {
+  attachWorkspaceIdentityToCanonicalEvent,
+  buildScopedApprovalId,
+  mergeLocalGeneratedArtifactPaths,
+  opensNewToolRow,
+} = require('./chat-stream-tool-payload-utils');
 const { withIngestedAttachmentRefs } = require('./tool-result-attachments');
 const {
   buildStreamToolResultMessageId,
@@ -215,10 +220,10 @@ function applyCanonicalBridgeEvent(ctx, event, {
   touchProgress,
 } = {}) {
   const {
-    service, streamId, canonicalBridgeEnabled, transcriptCollector,
+    service, streamId, transcriptCollector,
     persistCurrentTextSegment, noteDiagnosticToolEvent,
   } = ctx;
-  if (!canonicalBridgeEnabled || !event || typeof event !== 'object') {
+  if (!event || typeof event !== 'object') {
     return false;
   }
   const eventType = normalizeRuntimeToken(event.type);
@@ -261,7 +266,7 @@ function applyCanonicalBridgeEvent(ctx, event, {
   }
   if (eventType === 'reasoning_delta') {
     if (typeof touchProgress === 'function') touchProgress();
-    const thinkingId = payload.thinking_id || event.part_id;
+    const thinkingId = payload.thinking_id || ctx.currentThinkingPhaseId || event.part_id;
     if (!isPairedReasoningDelta(ctx, 'canonical', payload.delta, thinkingId)) {
       appendProviderReasoningDelta(ctx, payload.delta, event.ts || new Date().toISOString(), thinkingId, payload);
     }
@@ -356,6 +361,34 @@ function withLocalGeneratedArtifactPaths(ctx, event) {
     : { ...event, payload: { ...payload, generated_artifacts: merged } };
 }
 
+function withScopedApprovalId(ctx, params) {
+  const eventType = normalizeRuntimeToken(params?.type);
+  if (eventType !== 'tool_approval_requested' && eventType !== 'tool_approval_resolved') {
+    return params;
+  }
+  const payload = params?.payload && typeof params.payload === 'object' && !Array.isArray(params.payload)
+    ? params.payload
+    : {};
+  if (normalizeRuntimeToken(payload.approval_id || payload.approvalId)) {
+    return params;
+  }
+  const callId = normalizeRuntimeToken(params.tool_call_id || payload.tool_call_id || payload.toolCallId);
+  if (!callId) {
+    return params;
+  }
+  return {
+    ...params,
+    payload: {
+      ...payload,
+      approval_id: buildScopedApprovalId({
+        sessionId: ctx.resolvedSessionId,
+        streamId: ctx.streamId,
+        callId,
+      }),
+    },
+  };
+}
+
 // The `turn.event` branch of handleNotification.
 function handleCanonicalTurnEvent(ctx, params, {
   toolContext,
@@ -363,20 +396,19 @@ function handleCanonicalTurnEvent(ctx, params, {
   touchProgress,
 }) {
   const {
-    service, streamId, turnMetrics, turnEventCollector, canonicalBridgeEnabled,
+    service, streamId, turnMetrics, turnEventCollector,
     persistCurrentTextSegment,
   } = ctx;
-  if (!canonicalBridgeEnabled && service.featureFlags?.canonical_turn_events !== true) return;
   if (ctx.turnLease && params.turn_id !== streamId && params.turn_id !== ctx.turnId) {
     turnMetrics?.recordDroppedCanonicalEvent?.();
     return;
   }
-  const identityStampedParams = withIngestedAttachmentRefs(ctx, withLocalGeneratedArtifactPaths(ctx,
+  const identityStampedParams = withScopedApprovalId(ctx, withIngestedAttachmentRefs(ctx, withLocalGeneratedArtifactPaths(ctx,
     attachWorkspaceIdentityToCanonicalEvent(
       ctx.turnId && params.turn_id === streamId ? { ...params, turn_id: ctx.turnId } : params,
       service,
       toolContext?.workspaceRoot
-    )));
+    ))));
   const validation = validateTurnEvent(identityStampedParams);
   if (
     validation.status !== 'accepted'

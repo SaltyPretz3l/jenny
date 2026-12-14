@@ -461,7 +461,7 @@ test('a kill that leaves the process alive escalates to a forceful kill after th
 
 // Row 96: live test-run progress read from progress.json while a job runs.
 test('progress appears in getSessionJobs while running, changes emit, and finishing drops it', (t) => {
-  let progress = { percent: 10, done: 100, total: 1000, totalUnit: 'tests', failed: 0, failureMarks: [] };
+  let progress = { percent: 10, done: 100, total: 1000, totalUnit: 'tests', failed: 0, failureMarks: [], view: { runner: 'pytest', done: 100 } };
   const seen = [];
   const { tracker, bridgeEvents, statusByPath, statusPath } = makeTracker(t, {
     readProgressFileImpl: (progressPath, options) => {

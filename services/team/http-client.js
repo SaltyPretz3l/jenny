@@ -59,46 +59,99 @@ const SINGLE_FILE_MS_PER_MIB = 4_000;
 const SINGLE_FILE_TIMEOUT_MAX_MS = 600_000;
 const singleFileTimeoutMs = (byteLength) => Math.min(SINGLE_FILE_TIMEOUT_MAX_MS,
   SINGLE_FILE_TIMEOUT_FLOOR_MS + Math.ceil(byteLength / (1024 * 1024)) * SINGLE_FILE_MS_PER_MIB);
-// The two part routes of a project's files (server/team/project-file-routes.js), ids in the host's own shapes.
+// Declarative table of raw-body routes (row 235 W3.4).
+// Each entry owns its path regex, allowed methods, byte/timeout caps, request
+// Content-Type rule, allowed binary response types, and optional bulk-port flag.
+const CHANNEL = '(?:chan_team|chan_project_[A-Za-z0-9_-]{1,128}|chan_dm_[a-f0-9]{64}|chan_c_[a-z2-7]{16})';
 const PART_PATH = /^\/api\/v1\/projects\/project_[A-Za-z0-9_-]{1,128}\/(uploads|downloads)\/[A-Za-z0-9_-]{1,128}\/files\/(?:0|[1-9][0-9]{0,8})\/parts\/(?:0|[1-9][0-9]{0,8})$/u;
-// One part (the host's TRANSFER_LIMITS.maxPartBytes); a part route's JSON answer is a few fields.
 const MAX_PART_BYTES = 4 * 1024 * 1024;
 const MAX_PART_ANSWER_BYTES = 64 * 1024;
-// Slice 2c renderer: the chat attachment routes (server/team/chat-attachment-routes.js), channel and id in the host's
-// own shapes (services/host/team-chat-schema.js CHANNEL_PATTERNS, PATTERNS.attachment); a file is at most 4 MiB.
-const CHANNEL = '(?:chan_team|chan_project_[A-Za-z0-9_-]{1,128}|chan_dm_[a-f0-9]{64}|chan_c_[a-z2-7]{16})';
-const CHAT_UPLOAD_PATH = new RegExp(`^/api/v1/team/chat/uploads/${CHANNEL}$`, 'u');
-// Row 223 Phase 1: the host's asset upload, staged for a project conversation's next ask.
-const SESSION_UPLOAD_PATH = /^\/api\/v1\/attachments$/u;
-const CHAT_FILE_PATH = new RegExp(`^/api/v1/team/chat/attachments/${CHANNEL}/att_[0-9A-HJKMNP-TV-Z]{26}$`, 'u');
-// Row 223 L73/L74.2: one attachment of a Project Chat (a sent ask's file or a side-thread reply's file), named by its
-// conversation (server/asset-routes.js; the host's id rule `[A-Za-z0-9_-]{1,128}`, a session id `sess_` + at most 123).
-const CONVERSATION_FILE_PATH = /^\/api\/v1\/sessions\/sess_[A-Za-z0-9_-]{1,123}\/attachments\/[A-Za-z0-9_-]{1,128}$/u;
-// Slice 6-5: one model part, ids in the relay's shapes (server/team/model-relay-core.js), at most 8 files per offer.
-const MODEL_PART_PATH = /^\/api\/v1\/team\/models\/transfers\/mxfer_[A-Za-z0-9_-]{22}\/files\/[0-7]\/parts\/(?:0|[1-9][0-9]{0,8})$/u;
-// Row 151 T6: one board picture, named by its project, its board and the SHA-256 of its bytes; at most 10 MiB.
-const BOARD_ASSET_PATH = /^\/api\/v1\/projects\/project_[A-Za-z0-9_-]{1,128}\/boards\/board_[0-9a-f-]{36}\/assets\/[0-9a-f]{64}$/u;
 const MAX_BOARD_ASSET_BYTES = 10 * 1024 * 1024;
-const PICTURE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
-// Row 151 T7: a board copied into a project, at most a board document's 2 MiB.
-const BOARD_IMPORT_PATH = /^\/api\/v1\/projects\/project_[A-Za-z0-9_-]{1,128}\/boards\/import$/u;
 const MAX_BOARD_IMPORT_BYTES = 2 * 1024 * 1024;
-// Row 223 Phase 6: one file into a project's folder, at most the host's LIMITS.SINGLE_FILE_MAX_BYTES (64 MiB).
-const SINGLE_FILE_PATH = /^\/api\/v1\/projects\/project_[A-Za-z0-9_-]{1,128}\/files\/single$/u;
 const MAX_SINGLE_FILE_BYTES = 64 * 1024 * 1024;
-// The most raw bytes a route takes when it is not one part's 4 MiB.
-const RAW_MOST = Object.freeze({ board_asset: MAX_BOARD_ASSET_BYTES, board_import: MAX_BOARD_IMPORT_BYTES,
-  single_file: MAX_SINGLE_FILE_BYTES });
 const RAW_TYPE = /^[a-z0-9][a-z0-9.+-]{0,62}\/[a-z0-9][a-z0-9.+-]{0,62}$/u;
-// The answer types a chat file may come back as: the host sends an image's own type, octet-stream for anything else.
+const PICTURE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
 const FILE_TYPES = new Set(['application/octet-stream', 'image/png', 'image/jpeg', 'image/webp']);
-// A Project Chat's file: the host serves exactly these four (server/asset-routes.js UPLOAD_TYPES), a picture's own type or text.
 const CONVERSATION_FILE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp', 'text/plain']);
-// Slice 6-6: the model part routes above, PUT and GET, are the only requests that use the bridge's bulk port.
 
-// True for a request that carries a model part's bytes: its body (PUT) or its answer (GET).
+const RAW_ROUTES = Object.freeze({
+  single_file: Object.freeze({
+    pattern: /^\/api\/v1\/projects\/project_[A-Za-z0-9_-]{1,128}\/files\/single$/u,
+    writeMethod: 'PUT',
+    maxRequestBytes: MAX_SINGLE_FILE_BYTES,
+    requestType: 'application/octet-stream',
+    maxTimeoutMs: SINGLE_FILE_TIMEOUT_MAX_MS,
+  }),
+  model: Object.freeze({
+    pattern: /^\/api\/v1\/team\/models\/transfers\/mxfer_[A-Za-z0-9_-]{22}\/files\/[0-7]\/parts\/(?:0|[1-9][0-9]{0,8})$/u,
+    writeMethod: 'PUT',
+    allowGet: true,
+    allowEmpty204: true,
+    useBulkPort: true,
+    maxRequestBytes: MAX_PART_BYTES,
+    maxDownloadBytes: MAX_PART_BYTES,
+    requestType: 'application/octet-stream',
+  }),
+  board_asset: Object.freeze({
+    pattern: /^\/api\/v1\/projects\/project_[A-Za-z0-9_-]{1,128}\/boards\/board_[0-9a-f-]{36}\/assets\/[0-9a-f]{64}$/u,
+    writeMethod: 'PUT',
+    allowGet: true,
+    maxRequestBytes: MAX_BOARD_ASSET_BYTES,
+    maxDownloadBytes: MAX_BOARD_ASSET_BYTES,
+    requestType: 'application/octet-stream',
+    responseTypes: PICTURE_TYPES,
+  }),
+  board_import: Object.freeze({
+    pattern: /^\/api\/v1\/projects\/project_[A-Za-z0-9_-]{1,128}\/boards\/import$/u,
+    writeMethod: 'POST',
+    maxRequestBytes: MAX_BOARD_IMPORT_BYTES,
+    requestType: 'application/json',
+  }),
+  chat_upload: Object.freeze({
+    pattern: new RegExp(`^(?:/api/v1/team/chat/uploads/${CHANNEL}|/api/v1/attachments)$`, 'u'),
+    writeMethod: 'POST',
+    maxRequestBytes: MAX_PART_BYTES,
+    dynamicRequestType: true,
+  }),
+  chat_file: Object.freeze({
+    pattern: new RegExp(`^/api/v1/team/chat/attachments/${CHANNEL}/att_[0-9A-HJKMNP-TV-Z]{26}$`, 'u'),
+    allowGet: true,
+    maxDownloadBytes: MAX_PART_BYTES,
+    responseTypes: FILE_TYPES,
+  }),
+  conversation_file: Object.freeze({
+    pattern: /^\/api\/v1\/sessions\/sess_[A-Za-z0-9_-]{1,123}\/attachments\/[A-Za-z0-9_-]{1,128}$/u,
+    allowGet: true,
+    maxDownloadBytes: MAX_PART_BYTES,
+    responseTypes: CONVERSATION_FILE_TYPES,
+  }),
+  uploads: Object.freeze({
+    pattern: null,
+    writeMethod: 'PUT',
+    maxRequestBytes: MAX_PART_BYTES,
+    requestType: 'application/octet-stream',
+  }),
+  downloads: Object.freeze({
+    pattern: null,
+    allowGet: true,
+    maxDownloadBytes: MAX_PART_BYTES,
+  }),
+});
+
+const RAW_ROUTE_ENTRIES = Object.entries(RAW_ROUTES).filter(([, spec]) => spec.pattern !== null);
+
+function matchRawRoute(path) {
+  if (typeof path !== 'string') return null;
+  for (const [name, spec] of RAW_ROUTE_ENTRIES) {
+    if (spec.pattern.test(path)) return { name, spec };
+  }
+  const partMatch = PART_PATH.exec(path);
+  return partMatch ? { name: partMatch[1], spec: RAW_ROUTES[partMatch[1]] } : null;
+}
+
 function isModelPart(method, path) {
-  return (method === 'PUT' || method === 'GET') && typeof path === 'string' && MODEL_PART_PATH.test(path);
+  if (method !== 'PUT' && method !== 'GET') return false;
+  return matchRawRoute(path)?.spec.useBulkPort === true;
 }
 
 function fail(reason, reset = false) {
@@ -109,21 +162,8 @@ function validPath(path) {
   return typeof path === 'string' && PATH.test(path) && !path.includes('//');
 }
 
-// 'uploads' or 'downloads' for a part route, 'chat_upload' or 'chat_file' for a chat attachment route, 'conversation_file'
-// for a Project Chat's attachment route, 'model' for a
-// model part route, 'board_asset' for a board picture route, 'board_import' for the board import route,
-// 'single_file' for a project's one-file route, else null.
 function partRoute(path) {
-  if (typeof path !== 'string') return null;
-  if (SINGLE_FILE_PATH.test(path)) return 'single_file';
-  if (MODEL_PART_PATH.test(path)) return 'model';
-  if (BOARD_ASSET_PATH.test(path)) return 'board_asset';
-  if (BOARD_IMPORT_PATH.test(path)) return 'board_import';
-  if (CHAT_UPLOAD_PATH.test(path) || SESSION_UPLOAD_PATH.test(path)) return 'chat_upload';
-  if (CHAT_FILE_PATH.test(path)) return 'chat_file';
-  if (CONVERSATION_FILE_PATH.test(path)) return 'conversation_file';
-  const match = PART_PATH.exec(path);
-  return match ? match[1] : null;
+  return matchRawRoute(path)?.name ?? null;
 }
 
 // A caller's per-call limit, clamped to its ceiling; anything that is not a positive integer is the default.
@@ -158,27 +198,27 @@ function createTeamHttp({
 
   // `raw` (a Buffer, PUT to an upload part route only) is sent as it is; `body` is JSON. A PUT anywhere else, a GET
   // with a body or a raw body on another method is refused before any socket opens.
-  // `rawType` (the chat upload only) is the file's own type, in the host's pattern.
   function send(method, path, { body, raw, rawType, headers = {}, maxRequestBytes } = {}) {
-    const part = partRoute(path);
-    const bothWays = part === 'model' || part === 'board_asset'; // one path takes PUT raw bytes and GET
-    const rawPost = part === 'chat_upload' || part === 'board_import';
-    const putOnly = part === 'uploads' || part === 'single_file';
-    const rawMethod = putOnly || (bothWays && method === 'PUT') ? 'PUT' : rawPost ? 'POST' : null;
-    if (method === 'PUT' && !((putOnly || bothWays) && raw !== undefined)) return { error: fail('team_request_invalid') };
-    if (raw !== undefined && method !== rawMethod) return { error: fail('team_request_invalid') };
-    if (rawMethod && raw === undefined) return { error: fail('team_request_invalid') };
-    if (method === 'GET' && part && body !== undefined) return { error: fail('team_request_invalid') };
-    if (!part && !validPath(path)) return { error: fail('team_path_invalid') };
-    if (part && method !== (rawMethod || 'GET')) return { error: fail('team_request_invalid') };
-    if (part === 'chat_upload' && !(typeof rawType === 'string' && RAW_TYPE.test(rawType))) return { error: fail('team_request_invalid') };
+    const matched = matchRawRoute(path);
+    const spec = matched?.spec ?? null;
+    const isRawWrite = Boolean(spec?.writeMethod && method === spec.writeMethod);
+    if (method === 'PUT' && !(isRawWrite && raw !== undefined)) return { error: fail('team_request_invalid') };
+    if (raw !== undefined && !isRawWrite) return { error: fail('team_request_invalid') };
+    if (isRawWrite && raw === undefined) return { error: fail('team_request_invalid') };
+    if (method === 'GET' && spec && body !== undefined) return { error: fail('team_request_invalid') };
+    if (!spec && !validPath(path)) return { error: fail('team_path_invalid') };
+    if (spec && !isRawWrite && !(spec.allowGet && method === 'GET')) return { error: fail('team_request_invalid') };
+    if (spec?.dynamicRequestType && !(typeof rawType === 'string' && RAW_TYPE.test(rawType))) {
+      return { error: fail('team_request_invalid') };
+    }
     let payload;
     let type = null;
     if (raw !== undefined) {
-      const most = Object.hasOwn(RAW_MOST, part) ? RAW_MOST[part] : MAX_PART_BYTES;
-      if (!Buffer.isBuffer(raw) || raw.length === 0 || raw.length > most) return { error: fail('team_request_too_large') };
+      if (!Buffer.isBuffer(raw) || raw.length === 0 || raw.length > spec.maxRequestBytes) {
+        return { error: fail('team_request_too_large') };
+      }
       payload = raw;
-      type = part === 'chat_upload' ? rawType : part === 'board_import' ? 'application/json' : 'application/octet-stream';
+      type = spec.dynamicRequestType ? rawType : spec.requestType;
     } else {
       payload = body === undefined ? '' : JSON.stringify(body);
       if (Buffer.byteLength(payload) > clamped(maxRequestBytes, MAX_REQUEST_BYTES, CEILINGS.maxRequestBytes)) {
@@ -269,70 +309,50 @@ function createTeamHttp({
     });
   }
 
-  /** Slice 3-9: PUT one upload part (raw bytes, at most one part); resolves { status, json }. Slice 6-5: or one model part. */
-  function putPart(path, bytes, { headers = {}, timeoutMs: callTimeout, signal = null } = {}) {
-    if (!['uploads', 'model'].includes(partRoute(path))) return Promise.reject(fail('team_request_invalid'));
-    return exchange(send('PUT', path, { raw: bytes, headers }),
-      { timeout: clamped(callTimeout, timeoutMs, CEILINGS.timeoutMs), maxBytes: MAX_PART_ANSWER_BYTES, signal });
+  function sendRawUpload(allowedRoutes, path, bytes, { type, headers = {}, timeoutMs: callTimeout, signal = null } = {}) {
+    const matched = matchRawRoute(path);
+    if (!matched || !allowedRoutes.includes(matched.name) || !matched.spec.writeMethod) {
+      return Promise.reject(fail('team_request_invalid'));
+    }
+    const { spec } = matched;
+    return exchange(
+      send(spec.writeMethod, path, { raw: bytes, ...(spec.dynamicRequestType ? { rawType: type } : {}), headers }),
+      {
+        timeout: clamped(callTimeout, timeoutMs, spec.maxTimeoutMs ?? CEILINGS.timeoutMs),
+        maxBytes: MAX_PART_ANSWER_BYTES,
+        signal,
+      }
+    );
   }
 
-  /** Slice 3-9: GET one download part; resolves { status, bytes } (at most `maxBytes`, one part) or { status, json }. */
-  // Slice 6-5: or one model part, whose 204 resolves { status: 204, empty: true }.
-  function getPart(path, { headers = {}, timeoutMs: callTimeout, maxBytes = MAX_PART_BYTES, signal = null } = {}) {
-    const route = partRoute(path);
-    if (route !== 'downloads' && route !== 'model') return Promise.reject(fail('team_request_invalid'));
-    return exchange(send('GET', path, { headers }), { timeout: clamped(callTimeout, timeoutMs, CEILINGS.timeoutMs),
-      maxBytes: clamped(maxBytes, MAX_PART_BYTES, MAX_PART_BYTES), binary: true, signal, empty: route === 'model' });
+  function sendRawDownload(allowedRoutes, path, { headers = {}, timeoutMs: callTimeout, maxBytes, signal = null } = {}) {
+    const matched = matchRawRoute(path);
+    if (!matched || !allowedRoutes.includes(matched.name) || !matched.spec.allowGet) {
+      return Promise.reject(fail('team_request_invalid'));
+    }
+    const { spec } = matched;
+    const downloadCap = maxBytes === undefined
+      ? spec.maxDownloadBytes
+      : clamped(maxBytes, spec.maxDownloadBytes, spec.maxDownloadBytes);
+    return exchange(send('GET', path, { headers }), {
+      timeout: clamped(callTimeout, timeoutMs, CEILINGS.timeoutMs),
+      maxBytes: downloadCap,
+      binary: true,
+      signal,
+      ...(spec.responseTypes ? { types: spec.responseTypes } : {}),
+      ...(spec.allowEmpty204 ? { empty: true } : {}),
+    });
   }
 
-  /** Slice 2c renderer: POST one chat attachment (raw bytes, 1 byte to 4 MiB, its type); resolves { status, json }. */
-  function postChatUpload(path, bytes, { type, headers = {}, timeoutMs: callTimeout, signal = null } = {}) {
-    if (partRoute(path) !== 'chat_upload') return Promise.reject(fail('team_request_invalid'));
-    return exchange(send('POST', path, { raw: bytes, rawType: type, headers }),
-      { timeout: clamped(callTimeout, timeoutMs, CEILINGS.timeoutMs), maxBytes: MAX_PART_ANSWER_BYTES, signal });
-  }
-
-  /** Slice 2c renderer: GET one attached chat file; resolves { status, bytes, type } (at most 4 MiB) or { status, json }. */
-  function getChatFile(path, { headers = {}, timeoutMs: callTimeout, signal = null } = {}) {
-    if (partRoute(path) !== 'chat_file') return Promise.reject(fail('team_request_invalid'));
-    return exchange(send('GET', path, { headers }), { timeout: clamped(callTimeout, timeoutMs, CEILINGS.timeoutMs),
-      maxBytes: MAX_PART_BYTES, binary: true, signal, types: FILE_TYPES });
-  }
-
-  /** Row 223 L73/L74.2: GET one attachment of a Project Chat; resolves { status, bytes, type } (at most 4 MiB, a picture or text) or { status, json }. */
-  function getConversationFile(path, { headers = {}, timeoutMs: callTimeout, signal = null } = {}) {
-    if (partRoute(path) !== 'conversation_file') return Promise.reject(fail('team_request_invalid'));
-    return exchange(send('GET', path, { headers }), { timeout: clamped(callTimeout, timeoutMs, CEILINGS.timeoutMs),
-      maxBytes: MAX_PART_BYTES, binary: true, signal, types: CONVERSATION_FILE_TYPES });
-  }
-
-  /** Row 151 T6: PUT one board picture (raw bytes, 1 byte to 10 MiB); resolves { status, json }. */
-  function putBoardAsset(path, bytes, { headers = {}, timeoutMs: callTimeout, signal = null } = {}) {
-    if (partRoute(path) !== 'board_asset') return Promise.reject(fail('team_request_invalid'));
-    return exchange(send('PUT', path, { raw: bytes, headers }),
-      { timeout: clamped(callTimeout, timeoutMs, CEILINGS.timeoutMs), maxBytes: MAX_PART_ANSWER_BYTES, signal });
-  }
-
-  /** Row 151 T6: GET one board picture; resolves { status, bytes, type } (at most 10 MiB, an image type) or { status, json }. */
-  function getBoardAsset(path, { headers = {}, timeoutMs: callTimeout, signal = null } = {}) {
-    if (partRoute(path) !== 'board_asset') return Promise.reject(fail('team_request_invalid'));
-    return exchange(send('GET', path, { headers }), { timeout: clamped(callTimeout, timeoutMs, CEILINGS.timeoutMs),
-      maxBytes: MAX_BOARD_ASSET_BYTES, binary: true, signal, types: PICTURE_TYPES });
-  }
-
-  /** Row 151 T7: POST one board as a .jennyboard text (raw bytes, 1 byte to 2 MiB); resolves { status, json }. */
-  function postBoardImport(path, bytes, { headers = {}, timeoutMs: callTimeout, signal = null } = {}) {
-    if (partRoute(path) !== 'board_import') return Promise.reject(fail('team_request_invalid'));
-    return exchange(send('POST', path, { raw: bytes, headers }),
-      { timeout: clamped(callTimeout, timeoutMs, CEILINGS.timeoutMs), maxBytes: MAX_PART_ANSWER_BYTES, signal });
-  }
-
-  /** Row 223 Phase 6: PUT one file into a project's folder (raw bytes, 1 byte to 64 MiB); resolves { status, json }. */
-  function putSingleFile(path, bytes, { headers = {}, timeoutMs: callTimeout, signal = null } = {}) {
-    if (partRoute(path) !== 'single_file') return Promise.reject(fail('team_request_invalid'));
-    return exchange(send('PUT', path, { raw: bytes, headers }),
-      { timeout: clamped(callTimeout, timeoutMs, SINGLE_FILE_TIMEOUT_MAX_MS), maxBytes: MAX_PART_ANSWER_BYTES, signal });
-  }
+  const putPart = (path, bytes, options) => sendRawUpload(['uploads', 'model'], path, bytes, options);
+  const getPart = (path, options) => sendRawDownload(['downloads', 'model'], path, options);
+  const postChatUpload = (path, bytes, options) => sendRawUpload(['chat_upload'], path, bytes, options);
+  const getChatFile = (path, options) => sendRawDownload(['chat_file'], path, options);
+  const getConversationFile = (path, options) => sendRawDownload(['conversation_file'], path, options);
+  const putBoardAsset = (path, bytes, options) => sendRawUpload(['board_asset'], path, bytes, options);
+  const getBoardAsset = (path, options) => sendRawDownload(['board_asset'], path, options);
+  const postBoardImport = (path, bytes, options) => sendRawUpload(['board_import'], path, bytes, options);
+  const putSingleFile = (path, bytes, options) => sendRawUpload(['single_file'], path, bytes, options);
 
   /**
    * A long-lived GET (the event stream). Resolves { status, close(), closed } once

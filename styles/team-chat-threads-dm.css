@@ -1,0 +1,548 @@
+/* Row 226: a channel's bar takes the Project Chat's Tools chip, model pill and Ask Jenny (their classes, team-projects-tools-files.css): the hint keeps the free space between the two. */
+.team-composer__slot {
+  display: contents;
+}
+
+.team-composer__bar:has(.team-composer__slot) {
+  flex-wrap: wrap;
+  row-gap: var(--space-2);
+  /* A wrapped row (Ask Jenny and Send in a narrow thread) keeps them at the end, as on one line (gate run 2026-12-12). */
+  justify-content: flex-end;
+}
+
+.team-composer__bar .team-conv-ctl {
+  position: relative;
+  flex: none;
+}
+
+.team-composer__bar .team-conv-ctl--model {
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  margin-inline-start: auto;
+}
+
+.team-composer__bar :is([data-team-composer="ask"], [data-team-composer="send"]) {
+  flex: none;
+}
+
+.team-composer__bar:has(.team-composer__slot) .team-composer__hint {
+  flex: 1 1 140px;
+  min-inline-size: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.team-composer--closed {
+  padding-block-start: 12px;
+  border: 0;
+  border-block-start: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+  font-size: var(--font-size-footnote);
+  color: var(--text-muted);
+}
+
+/* the mention list, above the composer */
+.team-menu {
+  position: absolute;
+  z-index: 6;
+  min-width: 220px;
+  max-height: 260px;
+  overflow-y: auto;
+  padding: 4px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-soft);
+}
+
+.team-menu[hidden] {
+  display: none;
+}
+
+.team-menu--mention {
+  inset-block-end: calc(100% + 6px);
+  inset-inline-start: 0;
+}
+
+.team-menu .team-row--link {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding-block: 4px;
+  padding-inline: 8px;
+}
+
+.team-menu .team-row--link[aria-selected="true"] {
+  background: var(--rail-hover-bg);
+  color: var(--text-primary);
+}
+
+.team-row__note {
+  margin-inline-start: auto;
+  font-size: var(--font-size-caption);
+  color: var(--text-muted);
+}
+
+/* compact density: one line per message, no avatars */
+/* The time column holds "12:17 PM" (live run 2026-11-25: 56px held "7:33 PM" with nothing to spare). */
+:root[data-team-density="compact"] .team-msg {
+  grid-template-columns: 64px minmax(0, 1fr);
+  column-gap: 8px;
+  padding-block: 0;
+}
+
+/* The avatar is gone, so a first row has no gutter cell: its body still takes the second column. */
+:root[data-team-density="compact"] .team-msg__body {
+  grid-column: 2;
+}
+
+:root[data-team-density="compact"] .team-msg[data-first="true"] {
+  margin-block-start: 2px;
+}
+
+:root[data-team-density="compact"] .team-avatar {
+  display: none;
+}
+
+:root[data-team-density="compact"] .team-acts {
+  inset-inline-end: 18px;
+}
+
+:root[data-team-density="compact"] .team-msg__gutter-time {
+  margin-inline-end: 0;
+  color: var(--text-decorative);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+:root[data-team-density="compact"] .team-msg__meta {
+  display: inline;
+  margin-inline-end: 6px;
+}
+
+/* Inline, the meta's flex gap is gone: the name and the time keep a space between them. */
+:root[data-team-density="compact"] .team-msg__meta > * + * {
+  margin-inline-start: 6px;
+}
+
+:root[data-team-density="compact"] .team-msg__role {
+  display: none;
+}
+
+:root[data-team-density="compact"] .team-msg__text,
+:root[data-team-density="compact"] .team-msg__text > p:first-child {
+  display: inline;
+}
+
+:root[data-team-density="compact"] .team-pruned,
+:root[data-team-density="compact"] .team-timeline-error {
+  padding-inline-start: 78px;
+}
+
+:root[data-team-density="compact"] .team-empty {
+  margin-inline-start: 78px;
+}
+
+/* empty channel: words at the foot of the timeline, where the first message will land */
+.team-empty {
+  margin-block: auto 10px;
+  margin-inline: 60px 18px;
+  max-width: 560px;
+  font-size: var(--font-size-body);
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+.team-empty b {
+  display: block;
+  margin-bottom: 2px;
+  font-size: var(--font-size-heading);
+  color: var(--text-primary);
+}
+
+.team-empty .btn {
+  display: flex;
+  margin-top: var(--space-4);
+}
+
+.team-scroll:has(> .team-empty) {
+  display: flex;
+  flex-direction: column;
+}
+
+/* ---- thread column (2a-6a): the root, a count rule, the replies, then its own typing line and composer ---- */
+.team-thread {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border-inline-start: 1px solid var(--line);
+  background: var(--bg-base);
+}
+
+.team-head--thread {
+  gap: var(--space-3);
+  padding-inline: var(--space-6) var(--space-3);
+}
+
+.team-thread__note {
+  flex: none;
+  margin: 0;
+  padding: var(--space-3) var(--space-6);
+  border-bottom: 1px solid var(--line);
+  font-size: var(--font-size-footnote);
+  color: var(--text-danger-soft);
+}
+
+.team-thread__count {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 10px 18px 6px;
+  font-size: var(--font-size-caption);
+  color: var(--text-muted);
+}
+
+.team-thread__count::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+}
+
+.team-thread__capped,
+.team-thread-gone {
+  margin-block: 6px;
+  margin-inline: 60px 18px;
+  font-size: var(--font-size-footnote);
+  color: var(--text-muted);
+}
+
+.team-thread__error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4);
+  margin-block: 8px;
+  margin-inline: 60px 18px;
+  font-size: var(--font-size-footnote);
+  color: var(--text-danger-soft);
+}
+
+.team-thread__error p {
+  margin: 0;
+}
+
+.team-thread .team-msg {
+  padding-inline: 14px;
+}
+
+.team-thread .team-msg__gutter-time {
+  margin-inline-end: -11px;
+}
+
+.team-thread .team-acts {
+  inset-inline-end: 14px;
+}
+
+.team-thread .team-typing,
+.team-thread .team-composer {
+  margin-inline: 14px;
+}
+
+/* Under 980px the thread floats over the channel, at the inline end, with a shadow. */
+@container teamview (max-width: 980px) {
+  .team-shell[data-thread="side"] {
+    grid-template-columns: var(--team-list-w) minmax(0, 1fr);
+  }
+
+  .team-thread {
+    position: absolute;
+    inset-block: 0;
+    inset-inline-end: 0;
+    z-index: 4;
+    width: min(380px, 100%);
+    box-shadow: var(--shadow-soft);
+  }
+}
+
+/* ---- direct messages (slice 2d, owner picks 2026-11-12, mockup team-dm) ---- */
+/* The Direct messages label carries one quiet New message button; a row leads with a presence dot or the people count. */
+.team-panel__label .team-icon-btn {
+  margin-inline-start: auto;
+}
+
+.team-dm-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.team-dm-row .team-row__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A conversation's header: the dot before the names, the names cut with an ellipsis, the standing line in the sub line's place.
+   The names give way first: the standing line never shrinks, so its whole sentence shows (owner pick 2). */
+.team-head > .team-dot {
+  margin-inline-end: -2px;
+}
+
+.team-head__name[title] {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The standing line keeps its whole sentence: beside the names when it fits, else on a row of its own (also in the 3-column layout
+   with a thread open, where the header is narrow although the view is not). */
+.team-head:has(> .team-head__sub[data-standing="true"]) {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+
+.team-head__sub[data-standing="true"] {
+  flex: 0 0 auto;
+  min-width: 0;
+  max-width: 100%;
+  overflow: visible;
+  white-space: normal;
+}
+
+.team-head__actions {
+  margin-inline-start: auto;
+}
+
+/* The New message view: the To line and the people list take the place of the timeline and composer. */
+.team-pick-root {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.team-to {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: var(--space-4) var(--space-6) var(--space-3);
+  border-block-end: 1px solid var(--line-soft, var(--line-strong));
+}
+
+.team-to__label {
+  color: var(--text-muted);
+  font-size: var(--font-size-footnote);
+}
+
+.team-to__chips {
+  display: contents;
+}
+
+.team-to__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 4px 1px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-pill);
+  font-size: var(--font-size-footnote);
+  color: var(--text-primary);
+}
+
+.team-to__chip .team-icon-btn {
+  width: 18px;
+  height: 18px;
+}
+
+.team-to__field {
+  flex: 1;
+  min-width: 120px;
+  margin: 0;
+}
+
+.team-to__field .inv-text-field-control {
+  border: 0;
+  background: transparent;
+  padding: 3px 0;
+  box-shadow: none;
+}
+
+.team-pick {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-3) var(--space-4);
+}
+
+.team-pick .team-row--link {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding-block: 5px;
+  padding-inline: 8px;
+}
+
+.team-pick .team-row--link[aria-selected="true"] {
+  background: var(--rail-hover-bg);
+  color: var(--text-primary);
+}
+
+.team-pick__tick {
+  margin-inline-start: auto;
+  width: 14px;
+  color: var(--accent);
+}
+
+.team-pick__note {
+  margin: var(--space-3) 8px 0;
+  font-size: var(--font-size-caption);
+  color: var(--text-muted);
+}
+
+.team-pick__bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-3) var(--space-6) var(--space-4);
+}
+
+.team-pick__hint {
+  margin-inline-end: auto;
+  color: var(--text-muted);
+  font-size: var(--font-size-caption);
+}
+
+.team-pick__error {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+/* ---- widths ---- */
+/* Under 720px the list, the channel and an open thread are screens with a Back control (the thread since 2a-6a).
+   This replaces the People toggle of slice 1g-2. */
+@container teamview (max-width: 720px) {
+  .team-back {
+    display: inline-flex;
+  }
+
+  .team-shell[data-screen="list"] > .team-panel {
+    display: flex;
+  }
+
+  .team-shell[data-screen="list"] > .team-main {
+    display: none;
+  }
+
+  .team-shell[data-screen="channel"] > .team-main {
+    flex: 1;
+  }
+
+  .team-shell > .team-thread {
+    display: none;
+  }
+
+  .team-shell[data-screen="thread"] > .team-main {
+    display: none;
+  }
+
+  .team-shell[data-screen="thread"] > .team-thread {
+    position: relative;
+    display: flex;
+    flex: 1;
+    width: auto;
+    border-inline-start: 0;
+    box-shadow: none;
+  }
+
+  .team-shell > .team-preview {
+    display: none;
+  }
+
+  .team-shell[data-screen="preview"] > .team-main,
+  .team-shell[data-screen="preview"] > .team-thread {
+    display: none;
+  }
+
+  .team-shell[data-screen="preview"] > .team-preview {
+    position: relative;
+    display: flex;
+    flex: 1;
+    width: auto;
+    border-inline-start: 0;
+    box-shadow: none;
+  }
+
+  .team-msg {
+    padding-inline: 12px;
+  }
+
+  .team-day,
+  .team-new {
+    padding-inline: 12px;
+  }
+
+  .team-pruned,
+  .team-timeline-error {
+    padding-inline: 54px 12px;
+  }
+
+  .team-msg__gutter-time {
+    margin-inline-end: -12px;
+  }
+
+  .team-head__sub {
+    display: none;
+  }
+
+  /* The standing line of a direct conversation stays (owner pick 2), on a row of its own under the names. */
+  .team-head:has(> .team-head__sub[data-standing="true"]) {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+
+  .team-head__sub[data-standing="true"] {
+    display: inline;
+    order: 1;
+    flex-basis: 100%;
+    min-width: 0;
+    white-space: normal;
+  }
+
+  .team-head__name {
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+/* Slice 2a-6c: the export line, one status row under the channel head with its actions. */
+.team-export {
+  display: flex;
+  align-items: center;
+  gap: var(--space-5);
+  padding: var(--space-2) var(--space-8);
+  border-bottom: 1px solid var(--line);
+  min-width: 0;
+}
+
+.team-export .inv-status-row {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.team-export .btn {
+  flex: none;
+}
+
+/* A row in the team menu that cannot run now says why, in the row's own description. */
+.inv-context-menu-item:disabled .inv-context-menu-description {
+  color: var(--text-muted);
+}

@@ -415,3 +415,52 @@ def test_mid_turn_window_normalises_role_case() -> None:
     assert window.applicable is True
     assert window.tail[0]["role"] != "TOOL"
     assert window.covered_through_tool_call_id is not None
+
+
+class _SmallWindowEngine:
+    """A 32,768-token llama-server window that fits max_tokens to the room left."""
+
+    fits_output_to_window = True
+
+    def get_model_context_length(self) -> int:
+        return 32_768
+
+    def get_model_max_output_tokens(self) -> int:
+        return 1_024
+
+
+class _SmallWindowConfig:
+    context_length = 32_768
+    max_tokens = 1_024
+    model = "qwen4"
+    token_budget_tool_overhead = None
+
+
+def _big_tool_schema(index: int) -> dict[str, object]:
+    return {
+        "name": f"tool_{index:02d}",
+        "description": "Reads a thing from the workspace and returns it. " * 36,
+        "parameters": {"type": "object", "properties": {}, "required": []},
+    }
+
+
+def test_compaction_threshold_stays_inside_the_window_when_the_tool_schemas_are_large() -> None:
+    """Gate 2026-12-12 (Qwen4, 32,768 window): the meter stored 33,848 and a turn was sent at
+    32,230 with no compaction, because the tool reserve was capped at a quarter of the window
+    while the measured schemas took more than half of it."""
+    from sidecar.ai.context.token_budget import apply_budget_check
+
+    schemas = [_big_tool_schema(index) for index in range(40)]
+    _messages, budget, tracker = apply_budget_check(
+        [], _SmallWindowConfig(), _SmallWindowEngine(), num_tools=len(schemas),  # type: ignore[arg-type]
+        tool_payload=schemas, token_scale=1.0, scale_source="calibrated",
+    )
+    assert budget is not None and tracker is not None
+    tracker.charge_tool_schemas(schemas, len(schemas))
+    assert tracker.tool_schema_tokens > budget.context_window // 4  # the case under test
+    ceiling = 32_768 - budget.reply_floor()
+
+    # The tick the meter stores never passes the window less the reply reserve.
+    assert 0 < tracker.meter_compact_threshold() <= ceiling
+    # A prompt of messages at the compaction point plus the real schemas never reaches it either.
+    assert budget.auto_compact_threshold(len(schemas)) + tracker.tool_schema_tokens <= ceiling

@@ -24,12 +24,12 @@ test('read once with the project ids; the brief with its words, its markdown and
   const h = open(t);
   assert.deepEqual(h.calls.map((c) => [c.method, c.payload]), [['projectBriefGet', { team_id: TEAM, project_id: PROJECT }], ['projectDecisionsList', { team_id: TEAM, project_id: PROJECT }]]);
   await flush();
-  assert.equal(h.q('[data-team-project-section="brief"] > h3').textContent.replace(/\s+/g, ' '), 'Brief for Jenny Maya · 2026-12-05');
+  assert.equal(h.q('[data-team-project-section="brief"] > h4').textContent.replace(/\s+/g, ' '), 'Brief for Jenny Maya · 2026-12-05');
   assert.match(h.root.textContent, /Jenny reads this in every Project Chat here and when someone asks @Jenny in this project’s channels\./);
   assert.equal(h.q('.team-brief__text.chat-bubble-markdown strong').textContent, 'Jenny’s', 'the brief is markdown');
   assert.equal(h.act('brain-edit').textContent, 'Edit brief');
   assert.equal(h.act('brain-edit').disabled, false);
-  assert.equal(h.q('[data-team-project-section="decisions"] > h3').textContent.replace(/\s+/g, ' '), 'Decisions 4 of 30', 'the archived one counts toward the 30');
+  assert.equal(h.q('[data-team-project-section="decisions"] > h4').textContent.replace(/\s+/g, ' '), 'Decisions 4 of 30', 'the archived one counts toward the 30');
   assert.match(h.root.textContent, /What the team agreed\. Jenny reads them, newest first\./);
   assert.deepEqual(h.rows(), ['The docs site builds with Vite', 'Node 22 is the floor', 'One change per pull request']);
   const facts = h.qa('[data-team-project-section="decisions"] > ul .team-set-person__fact').map((el) => el.textContent);
@@ -42,8 +42,10 @@ test('read once with the project ids; the brief with its words, its markdown and
   assert.match(fold.textContent, /Archived decisions no longer reach Jenny\./);
   const md = h.q(MD);
   assert.equal(md.getAttribute('aria-checked'), 'true');
-  assert.equal(h.q('.inv-toggle-label').textContent, 'Also read JENNY.md from the project folder');
-  assert.equal(h.q('.inv-toggle-description').textContent, 'JENNY.md at the top of jenny-site’s files, up to 8 KB.');
+  assert.ok(md.closest('[data-settings-field="teamBrainMdRow"]'), 'the switch is a Settings row');
+  assert.equal(h.q('[data-settings-field="teamBrainMdRow"] .settings-field-title').textContent, 'Also read JENNY.md from the project folder');
+  assert.equal(md.getAttribute('aria-labelledby'), h.q('[data-settings-field="teamBrainMdRow"] .settings-field-title').id);
+  assert.equal(h.q('[data-settings-field="teamBrainMdRow"] .settings-field-help').textContent, 'JENNY.md at the top of jenny-site’s files, up to 8 KB.');
 });
 
 test('empty states: no brief and no decisions; no heading date and no archived fold', async (t) => {
@@ -51,8 +53,8 @@ test('empty states: no brief and no decisions; no heading date and no archived f
   await flush();
   assert.match(h.root.textContent, /No brief yet\. Tell Jenny what this project is, its conventions and what to avoid\./);
   assert.match(h.root.textContent, /No decisions yet\. Save one from a message’s menu, or add one here\./);
-  assert.equal(h.q('[data-team-project-section="brief"] > h3 .team-set-count'), null, 'no date while empty');
-  assert.equal(h.q('[data-team-project-section="decisions"] > h3').textContent.replace(/\s+/g, ' '), 'Decisions 0 of 30');
+  assert.equal(h.q('[data-team-project-section="brief"] > h4 .team-set-count'), null, 'no date while empty');
+  assert.equal(h.q('[data-team-project-section="decisions"] > h4').textContent.replace(/\s+/g, ' '), 'Decisions 0 of 30');
   assert.equal(h.q('details.team-brain__archived'), null);
 });
 
@@ -161,10 +163,26 @@ test('the JENNY.md switch saves at once with the saved text unchanged; it is gre
   const reason = 'This team’s host offers no project files, so there is no JENNY.md to read.';
   assert.equal(none.q(MD).disabled, true);
   assert.equal(none.q('.inv-toggle').getAttribute('title'), reason);
-  assert.match(none.root.textContent, new RegExp(reason));
+  assert.equal(none.q('[data-settings-field="teamBrainMdRow"] .settings-field-help').firstChild.textContent, reason, 'the precondition is the row’s help place');
+  assert.ok(none.q('[data-settings-field="teamBrainMdRow"]').classList.contains('settings-field--unavailable'));
   none.q(MD).click();
   await flush();
   assert.deepEqual(none.sentOf('projectBriefSet'), []);
+});
+
+test('no project files: the JENNY.md row’s help is the no-files reason for an admin and for a reader alike; a reader’s tooltip stays the role reason', async (t) => {
+  const reason = 'This team’s host offers no project files, so there is no JENNY.md to read.';
+  for (const options of [{ admin: true }, { admin: false, write: false }]) {
+    const h = open(t, { ...options, answers: { projectBriefGet: briefAnswer(7, {}, false) } });
+    await flush();
+    const row = h.q('[data-settings-field="teamBrainMdRow"]');
+    assert.equal(row.querySelector('.settings-field-help').firstChild.textContent, reason, JSON.stringify(options));
+    assert.equal(row.querySelector('.settings-field-help-original').textContent.trim(), 'JENNY.md at the top of jenny-site’s files, up to 8 KB.', 'the help stays for the screen reader');
+    assert.equal(h.q(MD).disabled, true);
+  }
+  const reader = open(t, { admin: false, write: false, answers: { projectBriefGet: briefAnswer(7, {}, false) } });
+  await flush();
+  assert.equal(reader.q('.inv-toggle').getAttribute('title'), 'Only jenny-site’s writers and admins can change the brief.');
 });
 
 test('the switch does not make an open editor stale; the editor still saves at its own revision after it', async (t) => {
@@ -209,9 +227,9 @@ test('a reader sees every write control greyed with its reason and a click makes
   const decisions = 'Only jenny-site’s writers and admins can change decisions.';
   assert.equal(h.act('brain-edit').disabled, true);
   assert.equal(h.act('brain-edit').title, brief);
-  assert.match(h.q('[data-team-project-section="brief"]').textContent, new RegExp(brief + '$|' + brief + '.*'), 'the same sentence as a fact line');
-  assert.ok(h.qa('[data-team-project-section="brief"] .team-page__fact').some((el) => el.textContent === brief));
+  assert.equal(h.qa('.team-page__fact, .team-set-note').some((el) => el.textContent.includes('Only jenny-site’s writers and admins')), false, 'the role reason is the page’s group line: no visible line here');
   assert.equal(h.q(MD).disabled, true);
+  assert.equal(h.q('[data-settings-field="teamBrainMdRow"] .settings-field-help').textContent, 'JENNY.md at the top of jenny-site’s files, up to 8 KB.', 'a role reason does not take the help’s place');
   assert.equal(h.q('.inv-toggle').getAttribute('title'), brief);
   for (const [name, id] of [['decision-edit', 'dec_new'], ['decision-archive', 'dec_new'], ['decision-new', ''], ['decision-restore', 'dec_gone'], ['decision-delete', 'dec_gone']]) {
     assert.equal(h.act(name, id).disabled, true, name);
@@ -233,7 +251,7 @@ test('New decision is greyed at 30 with the full sentence and sends nothing', as
   await flush();
   const full = words.errorText({ reason: 'team_brain_full' });
   assert.match(full, /30 decisions/);
-  assert.equal(h.q('[data-team-project-section="decisions"] > h3').textContent.replace(/\s+/g, ' '), 'Decisions 30 of 30');
+  assert.equal(h.q('[data-team-project-section="decisions"] > h4').textContent.replace(/\s+/g, ' '), 'Decisions 30 of 30');
   assert.equal(h.act('decision-new').disabled, true);
   assert.equal(h.act('decision-new').title, full);
   assert.match(h.q('[data-team-project-section="decisions"]').textContent, new RegExp(full.slice(0, 40)));
@@ -533,7 +551,7 @@ test('on the open project page: the brain is first under the lede, read when the
   assert.deepEqual(h.sent('projectBriefGet').map((c) => c.payload), [{ team_id: OTHER, project_id: P1 }]);
   assert.deepEqual(h.sent('projectDecisionsList').map((c) => c.payload), [{ team_id: OTHER, project_id: P1 }]);
   const parts = [...h.view.qa('[data-team-region="project"] [data-page-part]')].map((el) => el.dataset.pagePart);
-  assert.ok(parts.indexOf('brain') === parts.indexOf('home') + 1 && parts.indexOf('members') === parts.indexOf('brain') + 1, parts.join(','));
+  assert.ok(parts.indexOf('home') < parts.indexOf('brain') && parts.indexOf('brain') < parts.indexOf('members'), parts.join(',')); // the group strip and headings sit between
   const sections = [...h.view.qa('[data-team-region="project"] [data-team-project-section]')].map((el) => el.dataset.teamProjectSection);
   assert.deepEqual(sections.slice(0, 3), ['brief', 'decisions', 'members']);
   assert.equal(pageSection(h, 'brief').querySelector('[data-project-action="brain-edit"]').disabled, false, 'this member is a writer');

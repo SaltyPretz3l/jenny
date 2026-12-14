@@ -841,3 +841,15 @@ test('row 194: the default model is never a cloud model; the save refuses it wit
   await service.updateSettings({ preferredLocalModel: 'llava:7b' });
   assert.deepEqual(patches, [{ preferredLocalModel: 'llava:7b' }]);
 });
+
+test('row 233: OfflineIntelligenceService probes local catalog while model_loading if runtime_phase is ready', async () => {
+  const backend = createBackendService();
+  backend.getBackendStatus = () => ({ phase: 'model_loading', runtime_phase: 'ready', model_state: 'loading' });
+  const service = new OfflineIntelligenceService({
+    configService: createConfigService({ mode: 'disabled', preferredLocalModel: 'qwen3.5:9b' }),
+    backendService: backend,
+  });
+  const state = await service.getState();
+  assert.equal(state.managedSidecar.ready, true);
+  assert.equal(state.localCatalog.available, true);
+});

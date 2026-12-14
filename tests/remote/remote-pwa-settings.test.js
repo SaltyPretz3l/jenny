@@ -133,3 +133,24 @@ test('the alerts note says they pass through the browser push service and carry 
   const lan = await open({ transportName: 'lan_http' });
   assert.doesNotMatch(lan.text(), /push service/, 'no alert switch on Wi-Fi, so no push note');
 });
+
+test('v1.1: Appearance controls update Theme and Text size preferences through state', async () => {
+  const { createRemoteState } = require('../../renderer/remote/remote-state');
+  const dom = new JSDOM('<!doctype html><body><div id="root"></div></body>');
+  const data = new Map();
+  const storage = { getItem: (k) => (data.has(k) ? data.get(k) : null), setItem: (k, v) => data.set(k, v), removeItem: (k) => data.delete(k) };
+  const state = createRemoteState({ storage });
+  state.set({ session: { transport: 'loopback_https', capabilities: { web_push: false } }, connection: 'open' });
+  const root = dom.window.document.getElementById('root');
+  const view = createSettingsView({ state, transport: { session: async () => ({ capabilities: {} }), command: async () => ({}) }, nav: { signedOut() {} }, jt, env: {} });
+  view.mount(root);
+  assert.equal(root.querySelector('[data-theme-choice="system"]').getAttribute('aria-pressed'), 'true');
+  assert.equal(root.querySelector('[data-size-choice="default"]').getAttribute('aria-pressed'), 'true');
+  root.querySelector('[data-theme-choice="light"]').click();
+  root.querySelector('[data-size-choice="compact"]').click();
+  assert.equal(state.theme(), 'light');
+  assert.equal(state.textSize(), 'compact');
+  assert.equal(root.querySelector('[data-theme-choice="light"]').getAttribute('aria-pressed'), 'true');
+  assert.equal(root.querySelector('[data-size-choice="compact"]').getAttribute('aria-pressed'), 'true');
+  view.unmount();
+});

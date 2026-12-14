@@ -5,11 +5,7 @@ const assert = require('node:assert/strict');
 
 const { createIdeFileOperations } = require('../renderer/features/renderer-ide-file-operations');
 
-function deferred() {
-  let resolve;
-  const promise = new Promise((resolvePromise) => { resolve = resolvePromise; });
-  return { promise, resolve };
-}
+const { deferred } = require('./helpers/deferred');
 
 function readResult(path, fileVersion = 'vf2_open') {
   return {

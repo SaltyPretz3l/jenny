@@ -36,7 +36,9 @@ const PAGE_SCRIPT_TIMEOUT_MS = 1000;
 const MAX_LISTED_OPTIONS = 20;
 const CLICK_TRIES = 2;
 const SHOT_PAINT_CAP_MS = 500;
-const SCREEN_ASLEEP_HINT = 'This can happen while the screen is asleep. Try again, or ask the user to wake the screen.';
+const DOWNLOAD_REFUSED_MESSAGE = 'Refused: this address is a file download (the server sent it as a file, not a page), '
+  + 'and downloads are turned off. To look at an image, open an http page that shows it in an <img> tag.';
+const SCREEN_ASLEEP_HINT ='This can happen while the screen is asleep. Try again, or ask the user to wake the screen.';
 
 class PageUnavailable extends Error {}
 
@@ -187,6 +189,10 @@ function createPageActions({ webContents, reader, gate, settler, logger, onTarge
   function withBlocked(result) {
     const blocked = gate.takeBlockedNavigation?.();
     if (!blocked) return result;
+    // A load that failed only because it was a download is a refusal with a way round, not a broken tool.
+    if (blocked.reason === 'download' && result.status === 'load_failed') {
+      return { ...result, status: 'download_refused', message: DOWNLOAD_REFUSED_MESSAGE, blockedNavigation: blocked };
+    }
     const note = blocked.reason === 'download'
       ? 'The page tried to download a file, and downloads are turned off.'
       : `The page tried to open ${brief(blocked.host)} and it was blocked. Use navigate if you want to ask the user about it.`;
@@ -323,6 +329,7 @@ function createPageActions({ webContents, reader, gate, settler, logger, onTarge
       await settle('navigation', signal);
       // A failure that arrived with the last poll may still be queued.
       await Promise.race([loading, new Promise(setImmediate)]);
+      cues.fire('openingEnd');
       if (loadError && !replacedByPage(loadError, urlBefore)) {
         // A redirect the guard stopped surfaces here as ERR_ABORTED, so say why.
         return withBlocked(fail('load_failed', `The page failed to load (${describeFailureCode(loadError)}).`));

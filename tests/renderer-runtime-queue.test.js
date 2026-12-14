@@ -295,3 +295,32 @@ test('a paused row the runtime cannot continue offers Discard alone and says why
   }
   dom.window.close();
 });
+
+// 2026-12-14 review F2: a reply a restart interrupted is not a queued message.
+test('an interrupted reply says why it stopped, offers Discard, and Resume only when the runtime can continue it', () => {
+  const dom = mount();
+  const node = host(dom);
+  const interrupted = row({ key: 'work:work_1', position: null, status: 'paused', admitted: true, detached: true,
+    queued: true, interrupted: true, recoveryKind: 'restart_paused', resumable: false });
+  const actions = { withdraw() {}, resume() {} };
+  renderRuntimeQueue({ state: state(), host: node, rows: [interrupted], actions });
+  const status = node.querySelector('.runtime-queue__status');
+  assert.equal(status.textContent, 'Interrupted by a restart');
+  assert.match(status.title, /no saved checkpoint to continue from/);
+  assert.equal(node.querySelector('.runtime-queue__action--resume'), null);
+  assert.equal(node.querySelector('.runtime-queue__action--withdraw').textContent, 'Discard');
+  assert.equal(node.querySelector('.runtime-queue__summary').textContent, 'Interrupted');
+  assert.equal(/Queued|#\d|Runs next/.test(node.querySelector('.runtime-queue__row').textContent), false,
+    'an interrupted reply never reads as queued');
+
+  renderRuntimeQueue({ state: state(), host: node, rows: [{ ...interrupted, recoveryKind: 'transition_repaired', resumable: true }], actions });
+  assert.equal(node.querySelector('.runtime-queue__status').textContent, 'Interrupted');
+  assert.equal(node.querySelector('.runtime-queue__status').title, '');
+  assert.equal(node.querySelector('.runtime-queue__action--resume').title, 'Resume this paused reply');
+
+  // A reply the owner paused has no recovery kind: it reads as paused, not interrupted.
+  renderRuntimeQueue({ state: state(), host: node, rows: [{ ...interrupted, recoveryKind: null, resumable: true }], actions });
+  assert.equal(node.querySelector('.runtime-queue__status').textContent, 'Paused');
+  assert.notEqual(node.querySelector('.runtime-queue__summary').textContent, 'Interrupted');
+  dom.window.close();
+});

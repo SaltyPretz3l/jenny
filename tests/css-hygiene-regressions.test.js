@@ -230,7 +230,7 @@ test('retired feature and dead utility selectors stay removed', () => {
       '.mcp-servers-clear-btn',
       '.mcp-servers-gate-footer',
     ],
-    'styles/settings-extensions.css': [
+    'styles/settings-grid.css': [
       '.plugins-settings-eligibility',
       '.plugins-settings-row-id',
       '.plugins-install-slot',

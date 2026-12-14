@@ -23,8 +23,12 @@ from typing import Any
 
 from sidecar.ai.routing.mutation_change_set_lifecycle import MutationChangeSetLifecycle
 from sidecar.ai.tools.builtins.edit_file import edit_file_tool
-from sidecar.ai.tools.builtins.file_state import load_existing_text_state_for_mutation
-from sidecar.ai.tools.builtins.filesystem import current_max_edit_file_bytes, write_file_tool
+from sidecar.ai.tools.builtins.file_state import (
+    is_reserved_internal_path,
+    load_existing_text_state_for_mutation,
+)
+from sidecar.ai.tools.builtins.filesystem import write_file_tool
+from sidecar.ai.tools.builtins.filesystem_common import current_max_edit_file_bytes
 from sidecar.ai.tools.builtins.structured_diff import (
     compute_structured_diff,
     normalize_diff_input_text,
@@ -292,7 +296,7 @@ def _resolve_target(root: Path, raw: str) -> tuple[Path, str]:
     relative = Path(os.path.relpath(real, root)).as_posix()
     if relative in {"", "."}:
         raise _Refusal("refused", "path_invalid")
-    if relative.split("/", 1)[0].casefold() == ".jenny":
+    if is_reserved_internal_path(relative):
         raise _Refusal("refused", "reserved_path")
     return real, relative
 

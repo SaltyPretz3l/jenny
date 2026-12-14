@@ -1,7 +1,7 @@
 /* Owns composer Tools hydration and the focus-preserving chat panel. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('./renderer-composer-v2-model'), require('./renderer-composer-v2-toggle'), require('../shared/string-utils'));
+    module.exports = factory(require('./renderer-composer-v2-model'), require('./renderer-composer-v2-toggle'), require('../../shared/string-utils'));
     return;
   }
   root.rendererComposerToolsSlot = factory(root.rendererComposerV2Model, root.rendererComposerV2Toggle, root.stringUtils);
@@ -50,7 +50,17 @@
     const focusInside = (node) => node.contains(slot.ownerDocument.activeElement);
     // The Computer row's extras from the bridge: Electron's status and this chat's granted programs (null: unknown).
     const computer = { status: null, grants: null, sessionId: '', watching: false };
+    let toolsListScopeKey = null;
+    let toolsListGeneration = 0;
     const chatId = () => String(state.currentSessionId || '').trim();
+    const activeScope = () => {
+      const sessionId = chatId();
+      const session = sessionId
+        ? state.sessions?.find((entry) => String(entry?.id || '').trim() === sessionId)
+        : null;
+      const projectId = String(session?.project_id || '').trim();
+      return { sessionId, projectId, key: sessionId + '\u0000' + projectId };
+    };
     const bridge = () => windowRef.jennyShell?.computerUse;
     const ask = async (method, args) => { try { return await bridge()?.[method]?.(args); } catch (_error) { return null; } };
     function hydrate(force = false) {
@@ -93,6 +103,7 @@
       const reason = row.reason || row.members?.find((member) => !member.usable)?.reason || '';
       if (vm.lockdown && row.state === 'blocked') return { text: jt('composer.chatPanel.offlineReason', 'Offline for this chat') };
       // Exact sidecar reason constants (sidecar/ai/tools/assembly.py); any other reason shows as sent.
+      if (row.id === 'knowledge' && reason === 'config disabled') return { text: jt('composer.chatPanel.noKnowledgeFolders', 'No knowledge folders'), fix: 'knowledge', label: jt('composer.chatPanel.addFolder', 'Add folder') };
       if (reason === 'config disabled') return { text: jt('composer.chatPanel.offSettings', 'Off in Settings'), fix: 'settings', label: jt('composer.chatPanel.turnOn', 'Turn on') };
       if (reason === 'workspace requirement missing') return { text: jt('composer.chatPanel.needsProject', 'Needs a project'), fix: 'project', label: jt('composer.chatPanel.chooseProject', 'Choose project') };
       return { text: reason };
@@ -207,6 +218,11 @@
       const id = hydrate();
       if (!panel || !controller || !windowRef.inventory?.actionButton) return;
       if (computer.sessionId !== id) computer.grants = null;
+      const scope = activeScope();
+      if (toolsListScopeKey !== null && toolsListScopeKey !== scope.key) {
+        toolsListScopeKey = scope.key;
+        void refresh();
+      }
       const vm = withComputer(controller.getViewModel());
       const rows = rowsFor(vm);
       const browserRow = rows.find((row) => row.id === 'browser_use');
@@ -351,8 +367,17 @@
     };
     async function refresh() {
       if (!controller || !windowRef.jennyShell?.tools?.list) return;
+      const scope = activeScope();
+      toolsListScopeKey = scope.key;
+      const generation = ++toolsListGeneration;
+      const payload = (scope.sessionId || scope.projectId)
+        ? { ...(scope.sessionId ? { sessionId: scope.sessionId } : {}), ...(scope.projectId ? { projectId: scope.projectId } : {}) }
+        : undefined;
       try {
-        const list = await windowRef.jennyShell.tools.list();
+        const list = payload
+          ? await windowRef.jennyShell.tools.list(payload)
+          : await windowRef.jennyShell.tools.list();
+        if (generation !== toolsListGeneration) return;
         controller.setAvailableTools(extractToolEntries(list));
         controller.hydrateFromToolSettings(state.features?.tools);
         hydrate(true); render();

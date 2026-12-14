@@ -31,7 +31,7 @@ def _turn_events(logical_turn_id: str | None) -> list[dict[str, Any]]:
         latest_user_content="Answer the question.",
         canonical_session_messages=[],
         session_title="",
-        brain_container=_brain(engine=engine, feature_flags={"canonical_turn_events": True}),
+        brain_container=_brain(engine=engine),
         decision=_decision_for("stop"),
     )
     return [

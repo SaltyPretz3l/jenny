@@ -23,7 +23,6 @@ const {
 const { ELECTRON_BRIDGE_TOOL_NAMES } = require('../services/backend/electron-tool-bridge');
 const {
   buildFeatureFlags,
-  INTERNAL_FEATURE_FLAG_KEYS,
   FEATURE_OVERRIDE_KEYS,
   normalizeFeatureOverrides,
 } = require('../services/feature-flags');
@@ -109,7 +108,7 @@ test('tools_preview_test_enabled is an internal default-on flag rolled back only
   assert.equal(defaults.tools_preview_test_enabled, true);
   assert.equal(enabled.tools_preview_test_enabled, true);
   assert.equal(disabled.tools_preview_test_enabled, false);
-  assert.ok(INTERNAL_FEATURE_FLAG_KEYS.includes('tools_preview_test_enabled'));
+  assert.equal(FEATURE_OVERRIDE_KEYS.includes('tools_preview_test_enabled'), false);
   assert.ok(!FEATURE_OVERRIDE_KEYS.includes('tools_preview_test_enabled'));
   assert.deepEqual(
     normalizeFeatureOverrides({ tools_preview_test_enabled: true }),

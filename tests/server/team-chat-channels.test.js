@@ -25,6 +25,7 @@ const { CHANNEL_SCHEMA_VERSION, LIMITS } = require('../../services/host/team-cha
 const { chatAudit, chatRoster, createTeamChatHost } = require('../../services/host/team-chat-host');
 const { createFixture } = require('./helpers/team-store-fixture');
 const { createChatFixture, ALICE, BOB, ALICE_DEVICE } = require('./helpers/team-chat-fixture');
+require('./helpers/no-disk-flush').stubForFile();
 
 const CUSTOM_ID = /^chan_c_[a-z2-7]{16}$/u;
 const PROFILE_KEYS = ['archived_by', 'changes', 'created_by', 'name', 'topic'];

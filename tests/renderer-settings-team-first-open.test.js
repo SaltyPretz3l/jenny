@@ -23,7 +23,7 @@ function loadAsBrowserScript() {
   const sandbox = {
     console,
     require: (name) => { amdRequireCalls.push(name); throw new Error(`Check dependency list! Synchronous require cannot resolve module '${name}'.`); },
-    appearanceUtils: require('../renderer/shared/appearance-utils'),
+    appearanceUtils: require('../shared/appearance-utils'),
     rendererSettingsSupport: require('../renderer/shell/renderer-settings-support'),
     rendererSettingsCoreRenderers: require('../renderer/shell/renderer-settings-core-renderers'),
     rendererSettingsSectionRegistry: require('../renderer/shell/renderer-settings-section-registry'),

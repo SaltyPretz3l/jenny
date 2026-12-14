@@ -17,7 +17,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const { createControllerHarness } = require('./helpers/send-controller-harness');
-const { normalizePaneLayout } = require('../renderer/shell/renderer-pane-model');
+const { normalizePaneLayout } = require('../shared/renderer-pane-model');
 const { resolvePaneSessionId } = require('../renderer/chat/renderer-pane-visibility-utils');
 const { createComposerV2FlowController } = require('../renderer/chat/renderer-composer-v2-flow');
 const composerState = require('../renderer/chat/renderer-composer-v2-state');
@@ -373,7 +373,7 @@ test('shell controller: the one-pane default, in Node and in browser load order'
     vm.runInContext(fs.readFileSync(file, 'utf8'), context, { filename: file });
   };
   const context = vm.createContext({
-    stringUtils: require('../renderer/shared/string-utils'),
+    stringUtils: require('../shared/string-utils'),
     rendererPaneVisibilityUtils: require('../renderer/chat/renderer-pane-visibility-utils'),
   });
   runScript(context, 'renderer/chat/renderer-pane-session-context.js');

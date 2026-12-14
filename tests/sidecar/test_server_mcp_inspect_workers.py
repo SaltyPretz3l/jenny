@@ -41,14 +41,12 @@ def test_mcp_inspect_worker_is_nonblocking_bounded_and_cancellable() -> None:
     assert server_auxiliary_workers.route_auxiliary_request(
         method=MCP_INSPECT_METHOD,
         message={"jsonrpc": "2.0", "id": 71, "method": MCP_INSPECT_METHOD},
-        multiplexer=None,
-        direct_transport=transport,
+        multiplexer=transport,
         hardware_worker_threads=set(),
         compact_worker_threads=set(),
         mcp_worker_threads=workers,
         request_runner=request_runner,
         send_outcome=lambda outcome, **_kwargs: transport.send_control(outcome.response),
-        write_outcome_direct=lambda outcome: transport.send_control(outcome.response),
         logger=logging.getLogger(__name__),
     )
     assert time.monotonic() - began < 0.25
@@ -56,14 +54,12 @@ def test_mcp_inspect_worker_is_nonblocking_bounded_and_cancellable() -> None:
     assert server_auxiliary_workers.route_auxiliary_request(
         method=MCP_INSPECT_METHOD,
         message={"jsonrpc": "2.0", "id": 71, "method": MCP_INSPECT_METHOD},
-        multiplexer=None,
-        direct_transport=transport,
+        multiplexer=transport,
         hardware_worker_threads=set(),
         compact_worker_threads=set(),
         mcp_worker_threads=workers,
         request_runner=request_runner,
         send_outcome=lambda outcome, **_kwargs: transport.send_control(outcome.response),
-        write_outcome_direct=lambda outcome: transport.send_control(outcome.response),
         logger=logging.getLogger(__name__),
     ) is False
     assert transport.controls[0]["error"]["code"] == -32600
@@ -72,14 +68,12 @@ def test_mcp_inspect_worker_is_nonblocking_bounded_and_cancellable() -> None:
     assert server_auxiliary_workers.route_auxiliary_request(
         method=MCP_INSPECT_METHOD,
         message={"jsonrpc": "2.0", "id": 72, "method": MCP_INSPECT_METHOD},
-        multiplexer=None,
-        direct_transport=transport,
+        multiplexer=transport,
         hardware_worker_threads=set(),
         compact_worker_threads=set(),
         mcp_worker_threads=workers,
         request_runner=request_runner,
         send_outcome=lambda outcome, **_kwargs: transport.send_control(outcome.response),
-        write_outcome_direct=lambda outcome: transport.send_control(outcome.response),
         logger=logging.getLogger(__name__),
     ) is False
     assert transport.controls[1]["error"]["data"]["reason"] == "too_many_mcp_inspect_requests"

@@ -10,7 +10,6 @@ const {
   resolveTerminalRouting,
   resolveTerminalStatusFromErrorPayload,
 } = require('../services/backend/chat-stream-terminal-utils');
-const { SessionShadowStore } = require('../services/backend/session-shadow-store');
 const { createFakeSafeStorage } = require('./helpers/fake-safe-storage');
 const {
   cleanupTrackedResources,

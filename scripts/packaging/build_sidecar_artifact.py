@@ -50,9 +50,16 @@ BUNDLED_DATA_FILES: tuple[tuple[Path, str], ...] = (
     (ROOT / "services" / "tools" / "plan-mode-contract.json", "services/tools"),
     # Same bundled-root read for the Plan Plus Propose-mode overlay.
     (ROOT / "services" / "tools" / "propose-mode-contract.json", "services/tools"),
+    (ROOT / "services" / "tools" / "sensitive-paths.json", "services/tools"),
     # Every journaled workspace write validates against this schema; without it
     # the packaged write_file failed "Workspace journal schema is unavailable".
     (ROOT / "config" / "workspace-mutation-journal-v1.schema.json", "config"),
+    # Row 238: the dataset worker is launched as a script file in the managed
+    # runtime, so it must exist on disk beside its frozen launcher module.
+    (
+        ROOT / "sidecar" / "ai" / "tools" / "builtins" / "dataset" / "worker.py",
+        "sidecar/ai/tools/builtins/dataset",
+    ),
 )
 PYINSTALLER_EXCLUDED_MODULES: tuple[str, ...] = (
     # These optional stacks may be installed in a dev environment, but the

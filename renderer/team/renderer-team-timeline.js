@@ -63,7 +63,7 @@
 
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
-    || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+    || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
   const MAX_ROWS = 400;
   const NEAR_TOP_PX = 80;
   const BOTTOM_SLACK_PX = 24;
@@ -225,6 +225,7 @@
         if (item.kind === 'day' || item.kind === 'new') el.setAttribute('role', 'separator');
         else if (item.role) el.setAttribute('role', item.role);
         el.innerHTML = item.html;
+        rows.hydrateRichBlocks(el);
         return;
       }
       el.className = 'team-msg';
@@ -236,6 +237,7 @@
         el.removeAttribute('data-pending');
       }
       el.innerHTML = rows.rowInnerHtml(item, ctx());
+      rows.hydrateRichBlocks(el);
     }
 
     // Brings the page to `items` (renderer-team-message-row.js `patchRows`).

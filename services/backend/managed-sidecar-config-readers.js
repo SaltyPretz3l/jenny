@@ -131,6 +131,11 @@ function getConfiguredToolsComputerUseEnabled(service) {
   return readConfigState(service, (state) => state.tools?.computer !== false);
 }
 
+// On unless the owner switched it off (row 238): a saved `false` is kept.
+function getConfiguredToolsDatasetEnabled(service) {
+  return readConfigState(service, (state) => state.tools?.dataset !== false);
+}
+
 function getConfiguredToolsTodoEnabled(service) {
   return true;
 }
@@ -362,6 +367,7 @@ module.exports = {
   getConfiguredToolsLspEnabled,
   getConfiguredToolsPythonRuntimeEnabled,
   getConfiguredToolsComputerUseEnabled,
+  getConfiguredToolsDatasetEnabled,
   getConfiguredToolsRichFilesEnabled,
   getConfiguredToolsSubagentsEnabled,
   getConfiguredToolsTodoEnabled,

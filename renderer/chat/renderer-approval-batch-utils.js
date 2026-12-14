@@ -1,6 +1,6 @@
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('../shared/string-utils'));
+    module.exports = factory(require('../../shared/string-utils'));
     return;
   }
   root.rendererApprovalBatchUtils = factory(root.stringUtils);
@@ -59,6 +59,8 @@
     const safeCount = escapeHtml(String(count));
     const safeTurn = escapeHtml(turnId);
     const phrase = jtn('approval.batch.waitingTools', count, { count: count }, '1 tool waiting for approval', '{count} tools waiting for approval');
+    const actionBtn = (typeof globalThis !== 'undefined' && globalThis.inventoryActionButton)
+      || (typeof require === 'function' ? require('../inventory/action-button') : null);
     return ''
       + '<div class="' + BATCH_BANNER_CLASS + '" ' + BATCH_BANNER_DATA + '="' + safeTurn + '"'
       + ' data-pending-count="' + safeCount + '"'
@@ -68,12 +70,18 @@
       + '<span class="approval-batch-banner-title">' + escapeHtml(phrase) + '</span>'
       + '</div>'
       + '<div class="approval-batch-banner-actions">'
-      + '<button type="button" class="approval-batch-action approval-batch-action--allow-once"'
-      + ' data-approval-batch-action="approve-all-once"'
-      + ' data-turn-id="' + safeTurn + '">' + escapeHtml(jt('approval.batch.allowAllOnce', 'Allow all once')) + '</button>'
-      + '<button type="button" class="approval-batch-action approval-batch-action--deny"'
-      + ' data-approval-batch-action="deny-all"'
-      + ' data-turn-id="' + safeTurn + '">' + escapeHtml(jt('approval.batch.denyAll', 'Deny all')) + '</button>'
+      + actionBtn({
+        plain: true,
+        className: 'approval-batch-action approval-batch-action--allow-once',
+        label: jt('approval.batch.allowAllOnce', 'Allow all once'),
+        dataset: { 'approval-batch-action': 'approve-all-once', 'turn-id': turnId },
+      })
+      + actionBtn({
+        plain: true,
+        className: 'approval-batch-action approval-batch-action--deny',
+        label: jt('approval.batch.denyAll', 'Deny all'),
+        dataset: { 'approval-batch-action': 'deny-all', 'turn-id': turnId },
+      })
       + '</div>'
       + '</div>';
   }

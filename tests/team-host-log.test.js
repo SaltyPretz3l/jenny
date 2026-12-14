@@ -388,3 +388,27 @@ test('drain: lines written after the exit and before the stream ends are kept; a
   assert.equal(silent.sink.resources().reading, false);
   assert.equal(lines().at(-1).event, 'team.host_log.closed');
 });
+
+test('standalone headless logger mirrors filtered lines to <logPath>/host.log and preserves baseLogger', async (t) => {
+  const { createStandaloneHostLogger } = require('../server/team/standalone-log');
+  const base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-standalone-log-')));
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const logsDir = path.join(base, 'logs');
+  const echoed = [];
+  const logger = createStandaloneHostLogger({
+    logsDir,
+    baseLogger: (level, event, fields) => echoed.push({ level, event, fields }),
+    now: () => NOW,
+  });
+  t.after(() => logger.close());
+  logger.log('INFO', 'team.listening', { boot_epoch: crypto.randomUUID(), secret: crypto.randomBytes(32).toString('base64url') });
+  logger.log('WARN', 'team.reach_judge_failed', { reason: 'timeout' });
+  await settle();
+  logger.close();
+  assert.equal(echoed.length, 2, 'stdout/baseLogger receives every line');
+  const saved = fs.readFileSync(path.join(logsDir, 'host.log'), 'utf8').trim().split('\n').map((s) => JSON.parse(s));
+  assert.deepEqual(saved.map((e) => e.event), ['team.listening', 'team.reach_judge_failed', 'team.host_log.closed']);
+  assert.equal(saved[0].secret, undefined, 'E51 filter strips key-like fields before disk');
+  assert.equal(saved[0].dropped_fields, 1);
+  assert.equal(saved.at(-1).kept, 2);
+});

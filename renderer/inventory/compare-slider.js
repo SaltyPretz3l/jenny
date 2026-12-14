@@ -17,7 +17,7 @@
   'use strict';
 
   const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
-    || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+    || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
   var CHANGE_EVENT = 'inventory-compare-slider-change';
   var DEFAULT_POSITION = 50;

@@ -147,6 +147,7 @@ class MemoryStore(
     def _write_transaction(self) -> Iterator[None]:
         with _transaction(self._connection):
             yield
+            self._bump_write_revision()
         self._record_successful_mutation()
 
     def _record_successful_mutation(self) -> None:
@@ -227,6 +228,7 @@ class MemoryStore(
         removed = {table: 0 for table, _timestamp in _RETENTION_TABLES}
         try:
             with _transaction(self._connection):
+                self._bump_write_revision()
                 removed.update(
                     self._lifecycle_retention(apply_age_retention=apply_age_retention)
                 )
@@ -306,16 +308,6 @@ class MemoryStore(
             "physical_bytes": physical_bytes,
         }
 
-    def _database_physical_bytes(self) -> int:
-        total = 0
-        for suffix in ("", "-wal", "-shm"):
-            candidate = Path(f"{self._db_path}{suffix}")
-            try:
-                total += candidate.stat().st_size
-            except OSError:
-                continue
-        return total
-
     def _quarantine_malformed_row(
         self,
         *,
@@ -337,6 +329,7 @@ class MemoryStore(
         row_id = str(values[0] if values else "")[:64]
 
         def _insert() -> None:
+            self._bump_write_revision()
             self._connection.execute(
                 """
                 INSERT INTO memory_quarantine (
@@ -479,24 +472,6 @@ class MemoryStore(
                 self._connection.rollback()
             logger.warning("memory_recall_index_unavailable error_type=DatabaseError")
             return False
-
-    def _database_live_bytes(self) -> int:
-        page_size_row = self._connection.execute("PRAGMA page_size").fetchone()
-        page_count_row = self._connection.execute("PRAGMA page_count").fetchone()
-        free_count_row = self._connection.execute("PRAGMA freelist_count").fetchone()
-        page_size = int(page_size_row[0] if page_size_row else 0)
-        page_count = int(page_count_row[0] if page_count_row else 0)
-        free_count = int(free_count_row[0] if free_count_row else 0)
-        return max(0, page_count - free_count) * max(0, page_size)
-
-    def _checkpoint_and_vacuum(self) -> None:
-        try:
-            checkpoint = self._connection.execute("PRAGMA wal_checkpoint(PASSIVE)").fetchone()
-            if checkpoint and int(checkpoint[0] or 0) > 0:
-                logger.warning("%s memory_checkpoint_busy", CMP_MEMORY_FAILED)
-            self._connection.execute("PRAGMA incremental_vacuum")
-        except sqlite3.DatabaseError:
-            logger.warning("%s memory_reclamation_failed", CMP_MEMORY_FAILED)
 
     @_locked
     def status_snapshot(

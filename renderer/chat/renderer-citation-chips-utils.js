@@ -12,7 +12,7 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
 
-  const fallbackEscapeHtml = (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+  const fallbackEscapeHtml = (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   const jtn = globalThis.jennyI18n?.tn || ((k, count, params, one, other) => jt.call(null, k, count === 1 ? one : other, params));
 
@@ -35,9 +35,7 @@
     return stripCitationMarkers(text).replace(PARTIAL_CITATION_MARKER_TAIL, '');
   }
 
-  // Flag off renders the marker exactly as before.
-  function stripCitationMarkersForFlags(text, featureFlags, options) {
-    if (featureFlags?.source_citations !== true) return text;
+  function stripCitationMarkersForFlags(text, _featureFlags, options) {
     return options?.streaming ? stripCitationMarkersForStreaming(text) : stripCitationMarkers(text);
   }
 

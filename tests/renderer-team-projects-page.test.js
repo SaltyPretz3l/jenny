@@ -32,8 +32,8 @@ test('a writer\'s page: the header, the lede, Members read-only, Always allowed 
   assert.equal(h.view.q('.team-head__name').textContent, 'jenny-site');
   assert.equal(h.view.q('.team-head__sub').textContent, 'Shared project · 3 members · you are a writer');
   assert.equal(region(h).querySelector('[data-project-action="rename"]'), null, 'only an admin renames');
-  assert.match(text(region(h)), /Who is in jenny-site, what Jenny may do here without asking, and how changes are reviewed\. Admins change these; everyone can read them\./);
-  assert.deepEqual(sections(h), ['brief', 'members', 'rules', 'review', 'pulse', 'commands']); // the brain's and the settings' reads have no answer here: each its heading and the reason
+  assert.match(text(region(h)), /What Jenny knows here, who works in jenny-site, and what Jenny may do here without asking\./);
+  assert.deepEqual(sections(h), ['brief', 'members', 'rules', 'review', 'pulse', 'commands', 'leave']); // the brain's and the settings' reads have no answer here: each its heading and the reason
   assert.equal(region(h).querySelector('select[data-project-input="member-role"]'), null, 'roles are text for a writer');
   assert.equal(act(h, 'member-add'), null);
   assert.ok(act(h, 'leave'));
@@ -41,13 +41,13 @@ test('a writer\'s page: the header, the lede, Members read-only, Always allowed 
   assert.match(text(pageSection(h, 'rules')), /edit_file\s*in docs only · set by Maya/);
   assert.equal(act(h, 'rule-remove'), null);
   // A switch's tooltip is its label's (the inventory switch puts it there, over the track too).
-  for (const button of region(h).querySelectorAll('button')) assert.ok(button.getAttribute('title') || (button.getAttribute('role') === 'switch' && button.closest('label[title]')), button.outerHTML.slice(0, 90));
+  for (const button of region(h).querySelectorAll('button:not([role="radio"])')) assert.ok(button.getAttribute('title') || (button.getAttribute('role') === 'switch' && button.closest('label[title]')), button.outerHTML.slice(0, 90));
 });
 
 test('an admin\'s page: rename, role selects (a read-only member capped), Add someone, Remove, Activity and Delete', async (t) => {
   const { h } = await openPage(P2);
   t.after(h.restore);
-  assert.deepEqual(sections(h), ['brief', 'members', 'rules', 'review', 'pulse', 'commands', 'activity', 'delete']);
+  assert.deepEqual(sections(h), ['brief', 'members', 'rules', 'review', 'pulse', 'commands', 'activity', 'leave', 'delete']);
   const lena = region(h).querySelector(`select[data-member-id="${LENA}"]`);
   assert.equal(lena.disabled, true, 'a read-only member stays a reader');
   assert.match(text(pageSection(h, 'members')), /read-only in the team, so Reader here/);
@@ -74,7 +74,7 @@ test('H21.1: Remove and Leave this project ask first with an inline confirm; Can
   const { h } = await openPage(P2, { answers: { projectLeave: { ok: true } } });
   t.after(h.restore);
   const doc = h.window.document;
-  const confirmIn = () => pageSection(h, 'members').querySelector('.team-set-confirm');
+  const confirmIn = (name = 'members') => pageSection(h, name).querySelector('.team-set-confirm');
   assert.equal(confirmIn(), null, 'no confirm at rest');
   const remove = act(h, 'member-remove', `[data-member-id="${MAYA}"]`);
   remove.click();
@@ -89,9 +89,9 @@ test('H21.1: Remove and Leave this project ask first with an inline confirm; Can
   assert.equal(confirmIn(), null, 'Escape closes it');
   act(h, 'leave').click();
   assert.equal(h.sent('projectLeave').length, 0, 'Leave asks first');
-  assert.match(text(confirmIn()), /Leave palette-tools\?/);
+  assert.match(text(confirmIn('leave')), /Leave palette-tools\?/);
   act(h, 'leave-cancel').click();
-  assert.equal(confirmIn(), null);
+  assert.equal(confirmIn('leave'), null);
   assert.equal(doc.activeElement, act(h, 'leave'), 'the focus returns to Leave this project');
   assert.equal(h.sent('projectRemoveMember').length + h.sent('projectLeave').length, 0, 'nothing was sent');
   act(h, 'leave').click();
@@ -115,7 +115,7 @@ test('Add someone offers the team members not in the project; Leave as the last 
   act(h, 'leave').click();
   act(h, 'leave-go').click();
   await flush();
-  assert.match(text(pageSection(h, 'members')), /A project always has an admin\. Make someone else an admin first\./);
+  assert.match(text(pageSection(h, 'leave')), /A project always has an admin\. Make someone else an admin first\./);
   assert.ok(region(h), 'the page stays');
 });
 
@@ -130,6 +130,16 @@ test('delete: the confirm with the count, the call, and the busy refusal naming 
   await flush();
   assert.deepEqual(h.sent('projectDelete').map((c) => c.payload), [{ team_id: OTHER, project_id: P2 }]);
   assert.match(text(pageSection(h, 'delete')), /palette-tools cannot be deleted while a turn is running or an approval is waiting in it \(“Contrast checker” is running\)\. Try again when they have finished\./);
+});
+
+// Gate 2026-12-12 (row 231): the Leave or delete group named "Delete this project" twice, as a hidden heading and as the row's title.
+test('the Leave or delete group names Delete this project once, like Leave this project', async (t) => {
+  const { h } = await openPage(P2);
+  t.after(h.restore);
+  const named = (name, label) => text(pageSection(h, name)).split(label).length - 1;
+  assert.equal(pageSection(h, 'delete').querySelectorAll('h4').length, 0);
+  assert.equal(named('delete', 'Delete this project'), 1);
+  assert.ok(act(h, 'delete'), 'the Delete button stays');
 });
 
 test('a refusal that says deleting marks the page and the row; nothing to rename while it is being deleted', async (t) => {
@@ -361,7 +371,7 @@ test('C20: Leave is greyed with its reason for the only admin and not for anyone
   const leave = act(only.h, 'leave');
   assert.deepEqual([leave.disabled, leave.title], [true, 'A project always has an admin.']);
   leave.dispatchEvent(new only.h.window.MouseEvent('click', { bubbles: true, cancelable: true }));
-  assert.equal(pageSection(only.h, 'members').querySelector('.team-set-confirm'), null, 'no confirm opens');
+  assert.equal(pageSection(only.h, 'leave').querySelector('.team-set-confirm'), null, 'no confirm opens');
   const shared = await openPage(P2, { answers: { projectMembers: members([[DOT, 'admin'], [MAYA, 'admin']]) } });
   t.after(shared.h.restore);
   assert.equal(act(shared.h, 'leave').disabled, false, 'a second admin: Leave as before');
@@ -394,58 +404,124 @@ test('C19: Remove takes effect at once and leaves "Rule removed." with Undo in t
   assert.equal(act(h, 'rule-undo'), null, 'another change to the list drops it');
 });
 
-const fold = (h, id) => region(h).querySelector(`details[data-team-fold="${id}"]`);
 const summary = (h) => [...region(h).querySelectorAll('.team-set-summary a')].map((a) => `${a.querySelector('span').textContent}: ${a.querySelector('b').textContent}`).join(' | ');
+const strip = (h) => [...region(h).querySelectorAll('.team-group-tabs [role="radio"]')];
+const shown = (h) => [...region(h).querySelectorAll('[data-team-group]')].filter((el) => !el.hidden).map((el) => el.dataset.teamGroup);
+const inShown = (h) => [...region(h).querySelectorAll('[data-team-group]:not([hidden]) [data-team-project-section]')].map((el) => el.dataset.teamProjectSection);
+const pick = (h, group) => region(h).querySelector(`.team-group-tabs [data-value="${group}"]`).click();
+const heading = (h, name) => pageSection(h, name).querySelector('h4, h3');
+const SETTINGS = { projectSettingsGet: { ok: true, settings: { project_id: P2, rev: 1, pulse: { enabled: false, events: [] }, review_mode: 'any_writer', protected_paths: [], approval_ttl_ms: 604800000, default_model: null, updated_by: null, updated_at: null } } }; // the summary waits for the review mode
 
-test('D2: an admin\'s page opens with a summary of three facts; Always allowed, Activity and Delete are folds, closed; Members stays open', async (t) => {
+test('groups: an admin\'s Settings has the new lede, the three-fact summary, a strip of six with What Jenny knows chosen, one group shown and no fold', async (t) => {
+  const { h } = await openPage(P2, { answers: SETTINGS });
+  t.after(h.restore);
+  assert.match(text(region(h).querySelector('.team-page__lede')), /^What Jenny knows here, who works in palette-tools, and what Jenny may do here without asking\./);
+  assert.equal(summary(h), 'Members: 3 · you are an admin | Approvals: Standard · 1 rule | Activity: Nothing yet');
+  assert.deepEqual(strip(h).map((b) => [b.dataset.value, b.textContent.trim(), b.getAttribute('aria-checked')]), [['knows', 'What Jenny knows', 'true'], ['people', 'People', 'false'],
+    ['approvals', 'Approvals', 'false'], ['workspace', 'Model, channel and files', 'false'], ['activity', 'Activity', 'false'], ['leave', 'Leave or delete', 'false']]);
+  assert.deepEqual(shown(h), ['knows']);
+  assert.equal(region(h).querySelector('details[data-team-fold]'), null);
+});
+
+test('groups: choosing Approvals shows its sections and hides the rest; Home and back, and a page built again for the project, keep it', async (t) => {
   const { h } = await openPage(P2);
   t.after(h.restore);
-  assert.equal(summary(h), 'Members: 3 · you are an admin | Always allowed: 1 rule | Activity: Nothing yet');
-  assert.deepEqual(['rules', 'activity', 'delete'].map((id) => [id, Boolean(fold(h, id)), fold(h, id) && fold(h, id).open]), [['rules', true, false], ['activity', true, false], ['delete', true, false]]);
-  assert.deepEqual([...fold(h, 'rules').querySelector('summary').childNodes].map((n) => n.textContent), ['Always allowed', '1 rule'], 'the rule count sits beside the heading');
-  assert.equal(pageSection(h, 'members').closest('details'), null);
-  const reads = ['projectRules', 'projectAudit'].map((m) => h.sent(m).length);
-  region(h).querySelector('[data-project-action="summary-jump"][data-jump="rules"]').click();
+  pick(h, 'approvals');
+  assert.deepEqual([shown(h), inShown(h)], [['approvals'], ['rules', 'review']]);
+  assert.equal(text(region(h).querySelector('.team-group:not([hidden]) .team-group__who')), 'Admins change these');
+  region(h).querySelector('.team-page-switch [data-value="home"]').click();
+  assert.deepEqual(shown(h), [], 'Home shows no group');
+  region(h).querySelector('.team-page-switch [data-value="settings"]').click();
+  assert.deepEqual(shown(h), ['approvals']);
+  projectRow(h, P1).click();
   await flush();
-  assert.equal(fold(h, 'rules').open, true, 'the fact opens its section');
-  assert.equal(h.window.document.activeElement, fold(h, 'rules').querySelector('summary'), 'and moves the focus to its visible heading');
-  assert.deepEqual(['projectRules', 'projectAudit'].map((m) => h.sent(m).length), reads, 'opening asks the host for nothing');
-  assert.match(fold(h, 'rules').outerHTML, /rule-add/);
+  region(h).querySelector('.team-page-switch [data-value="settings"]').click();
+  assert.deepEqual(shown(h), ['knows'], 'another project has its own choice');
+  projectRow(h, P2).click();
+  await flush();
+  assert.deepEqual(shown(h), ['approvals'], 'a fresh page for the project keeps its group');
 });
 
-test('D2: a fold stays as the person left it through redraws; a confirm, an error note or an undo row opens its fold by itself', async (t) => {
-  const answers = { projectDelete: { ok: false, error: { reason: 'team_project_busy' } } };
-  const { h, push } = await openPage(P2, { answers });
-  t.after(h.restore);
-  fold(h, 'activity').open = true;
-  fold(h, 'activity').dispatchEvent(new h.window.Event('toggle'));
-  push({ type: 'projects' });
-  await flush();
-  assert.equal(fold(h, 'activity').open, true, 'opened by the person, kept across a redraw');
-  assert.equal(fold(h, 'delete').open, false);
-  act(h, 'delete').click();
-  assert.equal(fold(h, 'delete').open, true, 'the confirm opens Delete by itself');
-  act(h, 'delete-cancel').click();
-  fold(h, 'delete').open = false;
-  fold(h, 'delete').dispatchEvent(new h.window.Event('toggle'));
-  act(h, 'delete').click();
-  act(h, 'delete-go').click();
-  await flush();
-  assert.match(text(fold(h, 'delete')), /cannot be deleted while a turn is running/, 'the refusal note shows');
-  assert.equal(fold(h, 'delete').open, true, 'the error note opens it');
-  fold(h, 'rules').open = true;
-  fold(h, 'rules').dispatchEvent(new h.window.Event('toggle'));
-  act(h, 'rule-remove', '[data-rule-seq="1"]').click();
-  await flush();
-  assert.ok(act(h, 'rule-undo') && fold(h, 'rules').open, 'the undo row is in an open fold');
-});
-
-test('D2: a writer\'s page has no summary line and no fold; a waiting request opens Always allowed for the admin', async (t) => {
+test('groups: a waiting request puts its count and name on Approvals; a writer has five groups and no count', async (t) => {
   const asked = await openPage(P2, { answers: { projectRules: rulesAnswer({ project_id: P2, requests: [request()] }) } });
-  assert.equal(fold(asked.h, 'rules').open, true, 'a request an admin must answer is not left in a closed fold');
+  t.after(asked.h.restore);
+  const approvals = strip(asked.h).find((b) => b.dataset.value === 'approvals');
+  assert.equal(approvals.querySelector('.inv-segmented-count').textContent, '1');
+  assert.equal(approvals.getAttribute('aria-label'), 'Approvals, 1 request waits for you');
   asked.h.restore();
   const { h } = await openPage(P1);
   t.after(h.restore);
-  assert.equal(region(h).querySelector('.team-set-summary'), null);
-  assert.equal(region(h).querySelector('details'), null);
+  assert.deepEqual(strip(h).map((b) => b.dataset.value), ['knows', 'people', 'approvals', 'workspace', 'leave']);
+  assert.equal(strip(h).pop().textContent.trim(), 'Leave', 'a writer may not delete');
+  assert.equal(region(h).querySelector('.inv-segmented-count'), null);
+});
+
+test('groups: a summary link shows its group and moves the focus to the section\'s heading, asking the host for nothing new', async (t) => {
+  const { h } = await openPage(P2, { answers: SETTINGS });
+  t.after(h.restore);
+  const reads = ['projectRules', 'projectAudit', 'projectMembers'].map((m) => h.sent(m).length);
+  for (const [jump, group, section] of [['rules', 'approvals', 'rules'], ['activity', 'activity', 'activity'], ['members', 'people', 'members']]) {
+    region(h).querySelector(`[data-project-action="summary-jump"][data-jump="${jump}"]`).click();
+    await flush();
+    assert.deepEqual(shown(h), [group], jump);
+    assert.equal(h.window.document.activeElement, heading(h, section), jump);
+  }
+  assert.deepEqual(['projectRules', 'projectAudit', 'projectMembers'].map((m) => h.sent(m).length), reads);
+});
+
+test('groups: Leave and Delete are rows of the last group; the only admin\'s Leave is greyed with its reason as help; the confirms open in place and give the focus back', async (t) => {
+  const only = await openPage(P2, { answers: { projectMembers: members([[DOT, 'admin'], [MAYA, 'writer']]) } });
+  t.after(only.h.restore);
+  pick(only.h, 'leave');
+  assert.deepEqual([shown(only.h), inShown(only.h)], [['leave'], ['leave', 'delete']]);
+  const leaveRow = pageSection(only.h, 'leave').querySelector('.settings-field--row');
+  assert.equal(act(only.h, 'leave').disabled, true);
+  assert.match(leaveRow.querySelector('.settings-field-help').textContent, /^A project always has an admin\. Make someone else its admin first\./);
+  const { h } = await openPage(P2, { answers: { projectMembers: members([[DOT, 'admin'], [MAYA, 'admin']]) } });
+  t.after(h.restore);
+  pick(h, 'leave');
+  const doc = h.window.document;
+  act(h, 'leave').click();
+  assert.equal(doc.activeElement, act(h, 'leave-cancel'), 'the confirm opens in the row group, Cancel has the focus');
+  act(h, 'leave-cancel').click();
+  assert.equal(doc.activeElement, act(h, 'leave'));
+  act(h, 'leave').click();
+  act(h, 'leave-cancel').dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  assert.equal(pageSection(h, 'leave').querySelector('.team-set-confirm'), null, 'Escape closes it');
+  assert.equal(doc.activeElement, act(h, 'leave'));
+  act(h, 'delete').click();
+  assert.equal(doc.activeElement, act(h, 'delete-cancel'));
+  act(h, 'delete-cancel').click();
+  assert.equal(doc.activeElement, act(h, 'delete'));
+  // Gate 2026-12-12: Escape closes the Delete confirm too, and gives the focus back.
+  act(h, 'delete').click();
+  act(h, 'delete-cancel').dispatchEvent(new h.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  assert.equal(act(h, 'delete-cancel'), null, 'Escape closes the Delete confirm');
+  assert.equal(doc.activeElement, act(h, 'delete'));
+});
+
+test('groups: a rule form being typed in keeps its node and value when the strip goes to People and back', async (t) => {
+  const { h } = await openPage(P2);
+  t.after(h.restore);
+  pick(h, 'approvals');
+  act(h, 'rule-add').click();
+  choose(h, region(h).querySelector('#teamRuleWhere'), 'folder');
+  const folder = region(h).querySelector('#teamRuleFolder');
+  type(h, folder, 'posts/dra');
+  pick(h, 'people');
+  pick(h, 'approvals');
+  await flush();
+  assert.equal(region(h).querySelector('#teamRuleFolder'), folder, 'the same node');
+  assert.equal(folder.value, 'posts/dra');
+});
+
+test('groups: a project row whose role is owner reads as an admin for the strip and the shown group alike; a failed settings read keeps the summary, rules only', async (t) => {
+  const owner = await openPage(P2, { list: listAnswer({ projects: [project(P2, 'palette-tools', 'owner')] }) });
+  t.after(owner.h.restore);
+  assert.equal(strip(owner.h).length, 6, 'Activity is offered');
+  pick(owner.h, 'activity');
+  assert.deepEqual([shown(owner.h), strip(owner.h).find((b) => b.getAttribute('aria-checked') === 'true').dataset.value], [['activity'], 'activity'], 'the strip and the page agree');
+  const { h } = await openPage(P2, { answers: { projectSettingsGet: { ok: false, error: { reason: 'team_unavailable' } } } });
+  t.after(h.restore);
+  assert.equal(summary(h), 'Members: 3 · you are an admin | Approvals: 1 rule | Activity: Nothing yet');
 });

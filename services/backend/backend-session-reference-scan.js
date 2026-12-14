@@ -33,37 +33,12 @@ function listCanonicalSessionIds(service) {
   return sessions.map((session) => String(session?.id || '').trim()).filter(Boolean);
 }
 
-function listShadowSessionIds(service) {
-  if (!service.shadowStore) {
-    return [];
-  }
-  if (typeof service.shadowStore.summarize !== 'function') {
-    throw new Error('Shadow session enumeration is unavailable.');
-  }
-  const summaries = service.shadowStore.summarize();
-  if (!summaries || typeof summaries !== 'object' || Array.isArray(summaries)) {
-    throw new Error('Shadow session enumeration returned an invalid result.');
-  }
-  return Object.entries(summaries)
-    .map(([sessionId, session]) => String(session?.id || sessionId || '').trim())
-    .filter(Boolean);
-}
-
-// The payload analogue of collectDeletedSessionAssetPaths / the Remaining one
-// below. Both stores are read for the same reason the asset collectors read
-// both: a session can carry messages in the shadow store that the canonical
-// store does not have, and `collectRemainingSessionIds` already unions ids from
-// BOTH -- so reading every one of those ids from the canonical store alone
-// silently answers `[]` for shadow-only sessions and under-counts references.
 function collectDeletedSessionPayloadKeys(service, sessionId) {
-  return new Set([
-    ...payloadPathsFromMessages(
+  return new Set(
+    payloadPathsFromMessages(
       readStoreMessages(service.sessionStore, 'getSessionMessages', sessionId)
-    ),
-    ...payloadPathsFromMessages(
-      readStoreMessages(service.shadowStore, 'getMessages', sessionId)
-    ),
-  ]);
+    )
+  );
 }
 
 // Fail closed on an incomplete read. `getSessionMessages` turns a missing,
@@ -93,16 +68,6 @@ function collectRemainingReferencedPayloadKeys(service, deletedSessionId) {
       referenced.add(key);
     }
   }
-  for (const sessionId of listShadowSessionIds(service)) {
-    if (sessionId === deletedSessionId) {
-      continue;
-    }
-    for (const key of payloadPathsFromMessages(
-      readStoreMessages(service.shadowStore, 'getMessages', sessionId)
-    )) {
-      referenced.add(key);
-    }
-  }
   return referenced;
 }
 
@@ -110,6 +75,5 @@ module.exports = {
   collectDeletedSessionPayloadKeys,
   collectRemainingReferencedPayloadKeys,
   listCanonicalSessionIds,
-  listShadowSessionIds,
   readStoreMessages,
 };

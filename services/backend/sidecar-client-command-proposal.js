@@ -24,7 +24,7 @@ async function commandExecuteProposal(client, params, {
   onRuntimeOperation,
   timeoutMs,
   signal,
-  drainMs = CANCEL_DRAIN_MS,
+  drainMs = client?.cancelDrainMs ?? CANCEL_DRAIN_MS,
 } = {}) {
   const requestId = String(params && params.request_id || '').trim();
   if (!requestId) {
@@ -50,10 +50,6 @@ async function commandExecuteProposal(client, params, {
   let drainTimer = null;
   const onOuterAbort = () => {
     if (drainTimer || inner.signal.aborted) return;
-    if (!client._batch4TransportEnabled()) {
-      inner.abort(signal.reason);
-      return;
-    }
     // A recorded key also refuses any approval request that arrives after the stop.
     client._recordCancelledRequestKey(requestId);
     client._sendBestEffortChatCancel({

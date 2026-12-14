@@ -56,7 +56,7 @@
     const getDom = typeof deps?.getDom === 'function' ? deps.getDom : () => ({});
     const escapeHtml = typeof deps?.escapeHtml === 'function'
       ? deps.escapeHtml
-      : (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+      : (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
     const callbacks = deps?.callbacks || {};
     const {
       getWorkspaceFsApi = () => null,
@@ -199,13 +199,27 @@
         : '';
     }
 
+    function modelForPath(path) {
+      const monaco = globalRef.monaco || null;
+      if (!path || !monaco) return null;
+      try {
+        return monaco.editor.getModel(monaco.Uri.parse(monacoEditorUtils.workspacePathToMonacoUriString(path)));
+      } catch (_error) {
+        return null;
+      }
+    }
+
     // The active file's symbols from its language server when that server is ready (row 224 C13):
     // rows, 'stale' when the editor moved on meanwhile, or null (no ready server, or the request
     // failed) so the caller keeps today's source.
     async function fetchServerSymbols(path, lang, epoch) {
       const helper = lspSymbols();
       if (!path || !helper.readyLanguageFor || !helper.readyLanguageFor(lang)) return null;
-      const answer = await helper.requestDocumentSymbols(path, lang);
+      // Shared with the breadcrumbs and the Outline: one request per model version.
+      const model = modelForPath(path);
+      const answer = model && typeof symbolNav.cachedDocumentSymbols === 'function'
+        ? await symbolNav.cachedDocumentSymbols(helper, model, path, lang)
+        : await helper.requestDocumentSymbols(path, lang);
       if (epoch !== workspaceEpoch || activeEditorPath() !== path) return 'stale';
       return answer ? quickOpenSymbols().serverSymbolRows(helper, answer, path) : null;
     }
@@ -238,12 +252,7 @@
           symbolsForPath = path;
           return;
         }
-        let model = null;
-        try {
-          model = monaco.editor.getModel(monaco.Uri.parse(monacoEditorUtils.workspacePathToMonacoUriString(path)));
-        } catch (_error) {
-          model = null;
-        }
+        const model = modelForPath(path);
         if (!model) {
           activeSymbols = [];
           symbolsForPath = path;

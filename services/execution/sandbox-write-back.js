@@ -15,6 +15,7 @@ const { sandboxError } = require('./sandbox-errors');
 const { removeFile } = require('../fs-remove-no-follow');
 const { validateRelativePath, isProtected } = require('./sandbox-protected-paths');
 const { sameFile } = require('./sandbox-mirror-sync');
+const { isOmittedEntry } = require('./desktop-workspace-snapshot');
 
 const WRITE_BACK_LIMITS = Object.freeze({ bytes: 256 * 1024 * 1024, entries: 10000, manifestBytes: 16 * 1024 * 1024,
   reviewFileBytes: 512 * 1024, reviewTotalBytes: 8 * 1024 * 1024 });
@@ -187,6 +188,11 @@ async function applyWriteBack({ root, outbox, jobId, stage, signal = null, fsImp
     if (isProtected(relative, stage.policy)) {
       const { root: listed, tree } = protectedRoot(checked.components, stage.policy);
       refuse(listed, 'protected', tree); continue;
+    }
+    // JB-008: what sync-in leaves out (credential files and folders) is never written back either, so a
+    // command cannot plant an .npmrc, .env or .ssh/authorized_keys in the folder.
+    if (stage.omitSensitive === true && isOmittedEntry(entry.kind === 'directory', checked.components.at(-1), relative)) {
+      refuse(relative, 'sensitive'); continue;
     }
     if (entry.refused) { refuse(relative, entry.refused); continue; }
     const target = path.join(root, ...checked.components);

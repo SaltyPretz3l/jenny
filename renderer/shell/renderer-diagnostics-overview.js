@@ -50,7 +50,7 @@
   var jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   var jtn = (globalThis.jennyI18n && globalThis.jennyI18n.tn) || function (k, count, params, one, other) { return jt.call(null, k, count === 1 ? one : other, params); };
   var escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
-    || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+    || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
   var formatNumber = format.formatNumber;
   var paintMarkup = page.paintMarkup;
   var announce = page.announce;
@@ -197,7 +197,8 @@
       return { tone: 'error', title: jt('diagnostics.status.modelNotAvailable', '{model} isn’t available', { model: missing }), text: reasonOf(backend) };
     }
     var since = momentOf(snapshot.active_run && snapshot.active_run.started_at);
-    if (!counts.errors && !counts.warnings && phase !== 'ready') {
+    var runtimeReady = Boolean(loadFailureUtils && typeof loadFailureUtils.isBackendRuntimeReady === 'function' && loadFailureUtils.isBackendRuntimeReady(backend));
+    if (!counts.errors && !counts.warnings && phase !== 'ready' && !runtimeReady) {
       return { tone: 'pending', title: jt('diagnostics.status.checking', 'Checking…'), text: jt('diagnostics.status.waitingToReport', 'Waiting for Jenny to report its state.') };
     }
     return issuesStatus(state, counts, phase, since);

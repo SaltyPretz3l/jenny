@@ -32,7 +32,7 @@ from sidecar.runtime.chat_normalization import (
 from sidecar.runtime.vision_attachments import normalize_media_attachments
 
 if TYPE_CHECKING:
-    from sidecar.ai.engines.media_input import AudioClip
+    from sidecar.ai.engines.media_input import AudioClip, VideoStills
     from sidecar.runtime.chat_continuation_resume import HydratedBeforeToolDispatchResume
     from sidecar.runtime.continuation_context import ContinuationContext
     from sidecar.runtime.execution_context import ExecutionContext
@@ -51,6 +51,7 @@ class _ChatSendInputs(NamedTuple):
     latest_user_content: str
     image_attachments: list[dict[str, object]]
     audio_clips: tuple[AudioClip, ...]
+    videos: tuple[VideoStills, ...]
     plan_mode: bool
     approved_plan: dict[str, Any] | None
     propose_mode: bool
@@ -96,7 +97,7 @@ def _read_chat_send_inputs(
     # exactly why the old splice-into-history overlays were inert.
     context_blocks = normalize_context_blocks(params.get("context_blocks"))
     latest_user_content = extract_latest_user_content(params.get("messages"))
-    image_attachments, audio_clips, _videos = normalize_media_attachments(
+    image_attachments, audio_clips, videos = normalize_media_attachments(
         params.get("attachments"), config=config
     )
     plan_mode = plan_mode_from_params(params)
@@ -120,6 +121,7 @@ def _read_chat_send_inputs(
         latest_user_content=latest_user_content,
         image_attachments=image_attachments,
         audio_clips=tuple(audio_clips),
+        videos=tuple(videos),
         plan_mode=plan_mode,
         approved_plan=approved_plan,
         propose_mode=propose_mode,

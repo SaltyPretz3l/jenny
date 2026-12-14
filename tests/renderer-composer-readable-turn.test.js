@@ -335,7 +335,7 @@ test('an approval waiting turns the line into a polite question and keeps Send t
   assert.equal(document.getElementById('sendButton').textContent, '↑');
 });
 
-test('a pending question card keeps Send the arrow (a typed send answers it)', (t) => {
+test('a pending question card keeps Send the arrow (a typed send answers it) and adds no waiting line of its own', (t) => {
   globalThis.rendererSendFlowHelpers = { findPendingUserQuestionRef: () => ({ id: 'q1' }), syncQuestionReplyPlaceholder: () => {} };
   t.after(() => { delete globalThis.rendererSendFlowHelpers; });
   const { document, pipeline } = createHarness(t, { sendBusy: true, ownsActiveStream: true });
@@ -343,6 +343,43 @@ test('a pending question card keeps Send the arrow (a typed send answers it)', (
   const sendButton = document.getElementById('sendButton');
   assert.equal(sendButton.textContent, '↑');
   assert.equal(sendButton.classList.contains('composer-send-queue'), false);
+  assert.equal(statusLine(document), null, 'the card above already says it waits');
+});
+
+// ask_user overhaul (C10/C11): clicked picks change what a typed send means; the composer says so.
+const QUESTION_CARD = '<div class="user-questions-block" data-question-ref="question_ref_1"></div>';
+function questionPickHarness(t, { picks, ...options }) {
+  const flow = require('../renderer/chat/renderer-send-flow-helpers');
+  globalThis.rendererSendFlowHelpers = { ...flow, findPendingUserQuestionRef: () => 'question_ref_1' };
+  globalThis.rendererUserQuestionsActions = { collectUserQuestionAnswers: () => [], countUserQuestionPicks: () => picks };
+  t.after(() => { delete globalThis.rendererSendFlowHelpers; delete globalThis.rendererUserQuestionsActions; });
+  const harness = createHarness(t, { sendBusy: true, ownsActiveStream: true, timelineHtml: QUESTION_CARD, ...options });
+  harness.document.getElementById('chatInput').placeholder = 'Message Jenny...';
+  harness.pipeline.renderComposerState();
+  return harness;
+}
+
+test('a waiting question card with no picks shows no status line and the own-words placeholder', (t) => {
+  const { document } = questionPickHarness(t, { picks: 0 });
+  assert.equal(statusLine(document), null);
+  assert.equal(document.getElementById('chatInput').placeholder, 'Or answer in your own words…');
+});
+
+test('picks on a waiting card turn the placeholder into a note and the status line into a merge hint', (t) => {
+  const empty = questionPickHarness(t, { picks: 2, draftText: '' });
+  assert.equal(empty.document.getElementById('chatInput').placeholder, 'Add a note to your answers…');
+  assert.equal(statusLine(empty.document).textContent, 'Anything you type is sent with your 2 picks');
+  const one = questionPickHarness(t, { picks: 1, draftText: '' });
+  assert.equal(statusLine(one.document).textContent, 'Anything you type is sent with your 1 pick');
+  const typed = questionPickHarness(t, { picks: 2, draftText: 'but not on Fridays' });
+  assert.equal(statusLine(typed.document).textContent, 'Sends with your 2 picks');
+  const typedOne = questionPickHarness(t, { picks: 1, draftText: 'but not on Fridays' });
+  assert.equal(statusLine(typedOne.document).textContent, 'Sends with your 1 pick');
+  assert.equal(typedOne.document.getElementById('sendButton').textContent, '↑', 'Send stays the arrow');
+});
+
+test('a tool approval waiting beside a question card keeps the waiting line', (t) => {
+  const { document } = questionPickHarness(t, { picks: 2, approvalPending: true });
   assert.equal(statusLine(document).textContent, 'Waiting for your answer above.');
 });
 

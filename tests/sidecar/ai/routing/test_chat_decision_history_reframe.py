@@ -15,38 +15,11 @@ from typing import Any
 
 from sidecar.ai.config import RuntimeConfig
 from sidecar.ai.context.builder import ContextBuilder
-from sidecar.ai.routing.router import ChatRouter
+from sidecar.ai.routing.router import AgentKernel
 from sidecar.ai.tools.models import GenerationResult
 from sidecar.runtime.chat_models import ChatRequestContext
-
-
-class _StubEngine:
-    def __init__(self, result: GenerationResult) -> None:
-        self._result = result
-        self.last_kwargs: dict[str, Any] = {}
-
-    def generate_with_tools(self, **kwargs: Any) -> GenerationResult:
-        self.last_kwargs = kwargs
-        return self._result
-
-    def get_model_max_output_tokens(self) -> int | None:
-        return None
-
-    def get_model_context_length(self) -> int | None:
-        return None
-
-
-class _StubMCPClient:
-    @property
-    def available_tools(self) -> list[Any]:
-        return []
-
-    def tool_descriptor(self, _tool_name: str) -> Any | None:
-        return None
-
-    def execute_tool(self, *_args: Any, **_kwargs: Any) -> Any:
-        raise AssertionError("no tool calls are expected in this test")
-
+from tests.sidecar.fakes import StubEngine as _StubEngine
+from tests.sidecar.fakes import StubMCPClient as _StubMCPClient
 
 _HISTORY = [
     {"role": "user", "content": "read the file"},
@@ -75,7 +48,7 @@ def _run_turn(*, envelope_enabled: bool) -> _StubEngine:
     if config.mode == "chat":
         config = replace(config, mode="assist")
     config = replace(config, tool_result_envelope_enabled=envelope_enabled)
-    router = ChatRouter(
+    router = AgentKernel(
         config=config,
         engine=engine,
         mcp_client=_StubMCPClient(),

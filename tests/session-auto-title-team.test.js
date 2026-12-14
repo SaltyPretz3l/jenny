@@ -19,7 +19,7 @@ const { ElectronSessionStore } = require('../services/backend/electron-session-s
 const { ALLOWED_NODES_PREFERENCE } = require('../services/backend/session-allowed-nodes');
 const { API_VERSION } = require('../services/backend/sidecar-client');
 const { isTitleEligible, maybeGenerateSessionTitle } = require('../services/backend/session-auto-title');
-const { deriveSessionTitleFromMessage } = require('../renderer/shared/string-utils');
+const { deriveSessionTitleFromMessage } = require('../shared/string-utils');
 const { BOOT, BackendHarness } = require('./helpers/command-router-fixture');
 
 const FIRST = 'Please refactor the renderer stream handler to support resumable sessions';
@@ -111,21 +111,6 @@ test('a team host names the conversation through its own route and tells the aud
   assert.deepEqual(changed, [{ session_ids: [id] }]);
   assert.deepEqual(released, [{ ok: true }], 'the lease is released once, as used');
   assert.ok(logs.some((entry) => entry.event === 'session_title.generated'));
-});
-
-test('the team-titles switch off skips quietly, with no lease and no call', async (t) => {
-  const { store, service, logs, acquired } = teamFixture(t);
-  const id = seedChat(store);
-  const infer = fakeInference({ title: 'Resumable streams' });
-  assert.deepEqual(await maybeGenerateSessionTitle({ ...service, featureFlags: { team_titles: false } }, id,
-    { requestInference: infer }), { applied: false, reason: 'team_titles_off' });
-  const saved = process.env.JENNY_ENABLE_TEAM_TITLES;
-  process.env.JENNY_ENABLE_TEAM_TITLES = '0';
-  t.after(() => { if (saved === undefined) delete process.env.JENNY_ENABLE_TEAM_TITLES; else process.env.JENNY_ENABLE_TEAM_TITLES = saved; });
-  assert.deepEqual(await maybeGenerateSessionTitle(service, id, { requestInference: infer }),
-    { applied: false, reason: 'team_titles_off' }, 'the kill switch reads through the feature-flag owner');
-  assert.deepEqual([acquired.length, infer.calls.length, logs.length], [0, 0, 0]);
-  assert.equal(store.getSession(id).title, deriveSessionTitleFromMessage(FIRST));
 });
 
 test('a hosted server without a turn route still skips as hosted_mode', async (t) => {
@@ -266,5 +251,44 @@ test('row 223: teammate messages around the first ask neither count as prompts n
   const team = (id) => ({ id, role: 'user', kind: 'team_message', content: 'morning all', author: { kind: 'member', member_id: 'member_bob' } });
   const messages = [team('t1'), { id: 'u1', role: 'user', content: FIRST }, team('t2'), { id: 'a1', role: 'assistant', content: REPLY, status: 'complete' }];
   assert.equal(isTitleEligible({ title: 'New Chat', messages }), true);
-  assert.equal(isTitleEligible({ title: 'New Chat', messages: [...messages, { id: 'u2', role: 'user', content: 'and?' }] }), false, 'a second ask still ends it');
+  assert.equal(isTitleEligible({ title: 'New Chat', messages: [...messages, { id: 'u2', role: 'user', content: 'and?' }] }), false, 'a second ask still ends desktop eligibility');
+  assert.equal(isTitleEligible({ title: 'New Chat', messages: [...messages, { id: 'u2', role: 'user', content: 'and?' }] }, { teamHost: true }), true, 'team host allows retry up to 3 asks');
+});
+
+test('C2: team host retries auto-titling on turn 2 after turn-1 pool_busy, stops after turn 3, and never overwrites a rename', async (t) => {
+  let busy = true;
+  const acquire = async () => {
+    if (busy) throw Object.assign(new Error('busy'), { reason: 'pool_busy' });
+    return { token: TOKEN, model: { id: 'alpha', context_length: 8192 }, release: () => {} };
+  };
+  const { store, service } = teamFixture(t, { acquire });
+  const id = seedChat(store, { prompt: '@Jenny Hi jenny, help set up the deploy script' });
+  const infer = fakeInference({ title: 'Deploy script setup' });
+
+  // Turn 1 skips quietly on pool_busy
+  assert.deepEqual(await maybeGenerateSessionTitle(service, id, { requestInference: infer }), { applied: false, reason: 'pool_busy' });
+  assert.equal(infer.calls.length, 0);
+
+  // Turn 2 succeeds once pool is free
+  busy = false;
+  store.appendMessage(id, { role: 'user', content: 'Also add retries', author: { kind: 'member', member_id: MEMBER } });
+  store.appendMessage(id, { role: 'assistant', content: 'Added retries.' });
+  assert.deepEqual(await maybeGenerateSessionTitle(service, id, { requestInference: infer }), { applied: true, reason: 'applied' });
+  assert.equal(store.getSession(id).title, 'Deploy script setup');
+
+  // A manually renamed chat is never overwritten on turn 2 or 3
+  const renamedId = seedChat(store, { prompt: FIRST });
+  store.renameSession(renamedId, 'Custom team title');
+  store.appendMessage(renamedId, { role: 'user', content: 'Follow up', author: { kind: 'member', member_id: MEMBER } });
+  store.appendMessage(renamedId, { role: 'assistant', content: 'Done.' });
+  assert.deepEqual(await maybeGenerateSessionTitle(service, renamedId, { requestInference: infer }), { applied: false, reason: 'not_eligible' });
+  assert.equal(store.getSession(renamedId).title, 'Custom team title');
+
+  // Turn 4 is past the 3-turn retry cap and does nothing
+  const oldId = seedChat(store, { prompt: FIRST });
+  for (let i = 2; i <= 4; i += 1) {
+    store.appendMessage(oldId, { role: 'user', content: 'Turn ' + i, author: { kind: 'member', member_id: MEMBER } });
+    store.appendMessage(oldId, { role: 'assistant', content: 'Reply ' + i });
+  }
+  assert.deepEqual(await maybeGenerateSessionTitle(service, oldId, { requestInference: infer }), { applied: false, reason: 'not_eligible' });
 });

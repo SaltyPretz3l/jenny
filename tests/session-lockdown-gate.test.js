@@ -25,7 +25,10 @@ test('lockdown classification covers every manifest tool exactly once', () => {
   const manifestNames = manifest.tools.map((tool) => tool.name).sort();
   const classifiedNames = Object.keys(TOOL_NETWORK_CLASSIFICATION).sort();
 
-  assert.equal(manifestNames.length, 91);
+  assert.equal(manifestNames.length, 93);
+  // Row 238: the dataset worker reads only the named files, with DuckDB's external access off.
+  assert.equal(TOOL_NETWORK_CLASSIFICATION.dataset_inspect, 'none');
+  assert.equal(TOOL_NETWORK_CLASSIFICATION.dataset_query, 'none');
   // Row 224 B6: the target list reads project files only.
   assert.equal(TOOL_NETWORK_CLASSIFICATION.list_build_targets, 'none');
   // Row 196: a driven program can reach the network.

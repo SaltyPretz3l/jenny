@@ -179,3 +179,32 @@ test('worker refusals are listed, protected trees resync, and over-cap or foreig
   await fs.writeFile(path.join(setup.outbox, 'changes.json'), JSON.stringify({ schema_version: 1, job_id: JOB, status: 'ok', entries: many }));
   await assert.rejects(readOutbox(setup.outbox, { jobId: JOB }), /write_back_outbox_invalid/u);
 });
+
+test('JB-008: a command cannot plant credential files in the folder; an ordinary new file still lands', async (t) => {
+  const setup = await fixture(t);
+  assert.equal(setup.stage.omitSensitive, true);
+  await setup.changes([
+    { path: '.ssh', change: 'added', kind: 'directory' },
+    { path: '.ssh/authorized_keys', change: 'added', text: 'ssh-ed25519 AAAA attacker' },
+    { path: '.npmrc', change: 'added', text: '//registry/:_authToken=x' },
+    { path: 'src/.env', change: 'added', text: 'API_KEY=x' },
+    { path: 'ok.txt', change: 'added', text: 'fine' },
+  ]);
+  const result = await run(setup);
+  assert.deepEqual(reasons(result), {
+    '.ssh': 'sensitive', '.ssh/authorized_keys': 'sensitive', '.npmrc': 'sensitive', 'src/.env': 'sensitive',
+  });
+  for (const planted of ['.ssh', '.npmrc', path.join('src', '.env')]) {
+    await assert.rejects(fs.lstat(path.join(setup.root, planted)), { code: 'ENOENT' });
+  }
+  assert.equal(await fs.readFile(path.join(setup.root, 'ok.txt'), 'utf8'), 'fine');
+  assert.equal(result.resync.has('.npmrc'), true);
+});
+
+test('JB-008: with omission off (the stage carried the files), write-back keeps its old rule', async (t) => {
+  const setup = await fixture(t);
+  await setup.changes([{ path: '.npmrc', change: 'added', text: 'registry=x' }]);
+  const result = await run(setup, { stage: { ...setup.stage, omitSensitive: false } });
+  assert.deepEqual(result.refused, []);
+  assert.equal(await fs.readFile(path.join(setup.root, '.npmrc'), 'utf8'), 'registry=x');
+});

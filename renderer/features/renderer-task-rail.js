@@ -16,7 +16,7 @@
     ? taskBriefUtils.buildTaskBrief : (task) => String(task?.title || '');
   function noop() {}
 
-  const fallbackEscapeHtml = (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+  const fallbackEscapeHtml = (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
   function createTaskRail(deps) {
     const d = deps || {};
@@ -161,8 +161,7 @@
       const sessionId = String(state.currentSessionId || '').trim();
       const messages = state.messagesBySession instanceof Map
         ? state.messagesBySession.get(sessionId) || [] : [];
-      return typeof render.buildSessionChecklist === 'function'
-        ? render.buildSessionChecklist(messages) : { items: [], updatedAt: '' };
+      return buildSessionChecklist(messages);
     }
 
     function isTasksMode() {
@@ -596,5 +595,6 @@
   // The side the owner last chose for a project ('tasks', 'notes' or ''): the tab strip reopens on it.
   const preferredSide = (projectId, storage) => (typeof render.preferredSide === 'function' ? render.preferredSide(projectId, storage) : '');
 
-  return { createTaskRail, preferredSide };
+  const buildSessionChecklist = (messages) => (typeof render.buildSessionChecklist === 'function' ? render.buildSessionChecklist(messages) : { items: [], updatedAt: '' }); // the Session tab's checklist, via the shell bridge
+  return { createTaskRail, preferredSide, buildSessionChecklist };
 });

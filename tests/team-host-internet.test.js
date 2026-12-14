@@ -13,7 +13,14 @@ const test = require('node:test');
 
 const { HOST_RELAY_TOKEN_NAME } = require('../services/team/host/host-key-store');
 const { loadHostConfig } = require('../server/config');
-const { BOUNDS, createFakeFork, createTestHostController, healthyHostScript } = require('./helpers/team-host-fakes');
+const fakes = require('./helpers/team-host-fakes');
+const { BOUNDS, createFakeFork } = fakes;
+// A fake host that never sends an owner invite makes the controller wait out its whole invite bound
+// before it answers "missing"; the answer is the same at any bound, so those cases use a short one.
+const NO_INVITE_BOUNDS = { ...fakes.BOUNDS, ownerInviteMs: 1 };
+const healthyHostScript = (options = {}) => Object.assign(fakes.healthyHostScript(options), { noInvite: !options.invite });
+const createTestHostController = (t, options = {}) => fakes.createTestHostController(t, {
+  ...(options.script?.noInvite && !options.bounds ? { bounds: NO_INVITE_BOUNDS } : {}), ...options });
 const { createMemorySecureStore, readTree, tempProfile } = require('./helpers/team-client-host');
 
 const DEPLOY = Object.freeze({ name: 'Studio', display_name: 'Olive Owner', label: 'Desk' });
@@ -56,7 +63,7 @@ async function deployed(t, { stop = true, script = healthyHostScript({ teamId: '
   const secureStore = options.secureStore ?? createMemorySecureStore();
   const fake = createFakeFork({ script });
   const fork = (...args) => { events.push('fork'); return fake.fork(...args); };
-  const made = createTestHostController(t, { userDataPath, secureStore, fork, ...options });
+  const made = createTestHostController(t, { userDataPath, secureStore, fork, script, ...options });
   assert.equal((await made.controller.handle('hostDeploy', { ...DEPLOY })).ok, true);
   if (stop) assert.equal((await made.controller.handle('hostStop', {})).ok, true);
   return { ...made, fake, events, userDataPath, secureStore };

@@ -1,5 +1,5 @@
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) { module.exports = factory(require('../shared/log-contract-utils')); return; }
+  if (typeof module === 'object' && module.exports) { module.exports = factory(require('../../shared/log-contract-utils')); return; }
   root.rendererDiagnosticsViewState = factory(root.logContractUtils || {});
 })(typeof globalThis !== 'undefined' ? globalThis : this, function (logContractUtils) {
   'use strict';

@@ -10,7 +10,7 @@ from typing import Any
 import httpx
 import pytest
 
-from sidecar.ai.engines.base import EMPTY_ASSISTANT_CONTENT_PLACEHOLDER, ModelModality
+from sidecar.ai.engines.base import EMPTY_ASSISTANT_CONTENT_PLACEHOLDER, ModelModality, VideoNote
 from sidecar.ai.engines.media_input import AudioClip
 from sidecar.ai.engines.provider_http import ProviderHttpService
 from sidecar.ai.engines.vision_input import VisionImage
@@ -2007,3 +2007,47 @@ class TestBuildMessagesAudio:
                 ],
             }
         ]
+
+
+class TestBuildMessagesVideoNote:
+    @staticmethod
+    def _jpeg(data: bytes) -> VisionImage:
+        return VisionImage("image/jpeg", 1, 1, 1, data)
+
+    @staticmethod
+    def _url(image: VisionImage) -> dict[str, Any]:
+        return {"type": "image_url", "image_url": {"url": image.as_data_uri()}}
+
+    def test_the_note_sits_between_the_hand_images_and_the_stills(self) -> None:
+        hand, still_a, still_b = self._jpeg(b"hand"), self._jpeg(b"a"), self._jpeg(b"b")
+        clip = AudioClip(duration_ms=1000, data=b"RIFF-clip")
+
+        result = _build_messages(
+            prompt="",
+            system="",
+            messages=[
+                {
+                    "role": "user",
+                    "content": "what happens",
+                    "images": [hand, still_a, still_b],
+                    "audio": [clip],
+                    "video_note": VideoNote("NOTE", 2),
+                }
+            ],
+        )
+
+        assert result[0]["content"] == [
+            self._url(hand),
+            {"type": "text", "text": "NOTE"},
+            self._url(still_a),
+            self._url(still_b),
+            {"type": "text", "text": "what happens"},
+            {"type": "input_audio", "input_audio": {"data": clip.as_base64(), "format": "wav"}},
+        ]
+
+    def test_a_note_that_cannot_split_serializes_as_no_note(self) -> None:
+        row = {"role": "user", "content": "look", "images": [self._jpeg(b"hand"), self._jpeg(b"a")]}
+
+        assert _build_messages(
+            prompt="", system="", messages=[{**row, "video_note": VideoNote("NOTE", 3)}]
+        ) == _build_messages(prompt="", system="", messages=[row])

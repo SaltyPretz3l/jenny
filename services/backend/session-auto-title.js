@@ -11,7 +11,6 @@
 // queued or running in that conversation, skips the name and the clipped first question stays. The lease
 // token rides as `route_token`. The team-engine route is never used. Kill switch JENNY_ENABLE_TEAM_TITLES=0.
 
-const { buildFeatureFlagDefaults } = require('../feature-flags');
 const { API_VERSION } = require('./sidecar-client');
 const { acquireTurnRoute } = require('./turn-route');
 const { normalizeMessageAuthor } = require('./message-author');
@@ -19,7 +18,7 @@ const { requestRuntimeInference } = require('./backend-runtime-inference');
 const { isDefaultSessionTitle } = require('./interactive-session-utils');
 const { PLUGIN_SESSION_TYPE, readSessionType } = require('./session-type');
 // The title rule the send path applies, so the stored title can be recognised.
-const { deriveSessionTitleFromMessage } = require('../../renderer/shared/string-utils');
+const { deriveSessionTitleFromMessage } = require('../../shared/string-utils');
 const { stubBoardBlocks } = require('../boards/board-fence');
 
 const METHOD = 'session.generate_title';
@@ -28,7 +27,7 @@ const inFlight = new WeakMap();
 // These answer from a script: an extra call would take the next scripted reply.
 const SCRIPTED_ENGINES = new Set(['mock', 'replay']);
 // Not faults, and they would repeat after every turn.
-const QUIET_SKIPS = new Set(['flag_off', 'scripted_engine', 'team_titles_off']);
+const QUIET_SKIPS = new Set(['scripted_engine']);
 // A team host's naming call that finds no free slot or a busy conversation says nothing: the next turn retries.
 const QUIET_TEAM_REASONS = new Set(['pool_busy', 'conversation_busy']);
 // Statuses of a queued (not yet started) turn in the session runtime.
@@ -46,14 +45,16 @@ function isUsableAssistant(message) {
 }
 
 // Fails closed: anything unexpected is "not eligible", so nothing is overwritten.
-function isTitleEligible(session) {
+// On a team host, retries are allowed up to turn 3 after a busy skip while the title is still untouched.
+function isTitleEligible(session, { teamHost = false } = {}) {
   if (!session || typeof session !== 'object') return false;
   if (session.session_role === 'primary' || readSessionType(session) === PLUGIN_SESSION_TYPE) return false;
   if (session.spawned_from) return false;
   const messages = (Array.isArray(session.messages) ? session.messages : []).filter((m) => m?.role !== 'context');
   // Row 223: a teammate's message is no prompt, so it neither counts nor names the conversation.
   const users = messages.filter((m) => m?.role === 'user' && m.kind !== 'team_message' && m.kind !== 'team_message_rejected');
-  if (users.length !== 1 || !messages.some(isUsableAssistant)) return false;
+  const maxUsers = teamHost ? 3 : 1;
+  if (users.length < 1 || users.length > maxUsers || !messages.some(isUsableAssistant)) return false;
   if (isDefaultSessionTitle(session.title)) return true;
   const firstUser = users[0].content;
   return typeof firstUser === 'string' && session.title === deriveSessionTitleFromMessage(firstUser);
@@ -72,19 +73,13 @@ function isTeamHost(service) {
   return service?.hostMode === 'server' && Boolean(service.turnRoute);
 }
 
-function teamTitlesOn(service) {
-  const set = service?.featureFlags?.team_titles;
-  return typeof set === 'boolean' ? set : buildFeatureFlagDefaults().team_titles !== false;
-}
-
 function hostedSkip(service) {
   if (service?.hostMode !== 'server') return null;
   if (!service.turnRoute) return 'hosted_mode';
-  return teamTitlesOn(service) ? null : 'team_titles_off';
+  return null;
 }
 
 function skipReason(service) {
-  if (service?.featureFlags?.session_model_titles === false) return 'flag_off';
   const hosted = hostedSkip(service);
   if (hosted) return hosted;
   if (SCRIPTED_ENGINES.has(String(service?.currentEngineType || '').trim().toLowerCase())) return 'scripted_engine';
@@ -109,7 +104,7 @@ async function maybeGenerateSessionTitle(service, sessionId, { requestInference 
     const skipped = skipReason(service);
     if (skipped) {
       // Runs after every turn: only a chat that would have been named is worth a line.
-      if (!QUIET_SKIPS.has(skipped) && isTitleEligible(readSession(service, sessionId))) {
+      if (!QUIET_SKIPS.has(skipped) && isTitleEligible(readSession(service, sessionId), { teamHost: isTeamHost(service) })) {
         log(service, 'INFO', 'session_title.skipped', { sessionId, reason: skipped });
       }
       return { applied: false, reason: skipped };
@@ -168,9 +163,10 @@ async function acquireTeamRoute(service, sessionId, session) {
 
 async function generate(service, sessionId, requestInference) {
   const session = readSession(service, sessionId);
-  if (!isTitleEligible(session)) return { applied: false, reason: 'not_eligible' };
+  const teamHost = isTeamHost(service);
+  if (!isTitleEligible(session, { teamHost })) return { applied: false, reason: 'not_eligible' };
   let route = null;
-  if (isTeamHost(service)) {
+  if (teamHost) {
     route = await acquireTeamRoute(service, sessionId, session);
     if (route.reason) {
       if (!QUIET_TEAM_REASONS.has(route.reason)) log(service, 'INFO', 'session_title.skipped', { sessionId, reason: route.reason });
@@ -201,7 +197,7 @@ async function requestTitle(service, sessionId, session, requestInference, route
       return;
     }
     // A rename (or a follow-up send) during the call wins.
-    if (!isTitleEligible(readSession(service, sessionId))) {
+    if (!isTitleEligible(readSession(service, sessionId), { teamHost: isTeamHost(service) })) {
       outcome = { applied: false, reason: 'not_eligible' };
       return;
     }

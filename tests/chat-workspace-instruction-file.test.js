@@ -29,14 +29,14 @@ async function put(root, name, content) {
   return full;
 }
 
-test('the four files are read by their word, with the name, the size and the edit time, and never a path', async (t) => {
+test('the files are read by their word, with the name, the size and the edit time, and never a path', async (t) => {
   t.after(cleanupTrackedResources);
   const root = createTrackedTempDir('jenny-instruction-files-');
   await put(root, 'agentj.md', 'Be brief.\r\nUse metric units.\r\n');
   await put(root, 'BOOTSTRAP/IDENTITY.md', 'identity');
   await put(root, 'BOOTSTRAP/SOUL.md', 'soul');
   await put(root, 'BOOTSTRAP/USER.md', 'user');
-  assert.deepEqual(INSTRUCTION_FILE_WORDS, ['agentj', 'bootstrap_identity', 'bootstrap_soul', 'bootstrap_user']);
+  assert.deepEqual(INSTRUCTION_FILE_WORDS, ['agentj', 'bootstrap_identity', 'bootstrap_soul', 'bootstrap_user', 'agents_md']);
   const agentj = await readInstructionFile(root, 'agentj');
   assert.deepEqual({ ...agentj, modified_at: null }, {
     ok: true, file: 'agentj', name: 'agentj.md', text: 'Be brief.\nUse metric units.\n', truncated: false,
@@ -45,7 +45,7 @@ test('the four files are read by their word, with the name, the size and the edi
   });
   assert.ok(Math.abs(Date.parse(agentj.modified_at) - Date.now()) < 60_000);
   const names = [];
-  for (const word of INSTRUCTION_FILE_WORDS.slice(1)) {
+  for (const word of INSTRUCTION_FILE_WORDS.slice(1, 4)) {
     const result = await readInstructionFile(root, word);
     assert.deepEqual([result.ok, result.max_bytes, result.truncated], [true, MAX_BOOTSTRAP_FILE_BYTES, false], word);
     names.push([result.name, result.text]);
@@ -350,4 +350,47 @@ test('the methods read and write the session’s bound root only, answer closed 
   assert.equal(/SECRET/u.test(logged), false, 'no file text in a log');
   assert.equal(logged.includes(path.basename(root)), false, 'no path in a log');
   assert.deepEqual(service.logs, [['INFO', 'chat_workspace.instruction_file_written', { created: false }]]);
+});
+
+// ---- AGENTS.md: the read-only fallback Jenny reads when the folder has no agentj.md ----
+
+test('AGENTS.md is read by its word under the same 8192-byte cap, and is never written', async (t) => {
+  t.after(cleanupTrackedResources);
+  const root = createTrackedTempDir('jenny-instruction-files-');
+  await put(root, 'AGENTS.md', 'Run the tests.\r\nBe brief.\r\n');
+  const read = await readInstructionFile(root, 'agents_md');
+  assert.deepEqual({ ...read, modified_at: null }, {
+    ok: true, file: 'agents_md', name: 'AGENTS.md', text: 'Run the tests.\nBe brief.\n', truncated: false,
+    size_bytes: 27, max_bytes: MAX_AGENTJ_BYTES, modified_at: null,
+    fingerprint: createHash('sha256').update('Run the tests.\r\nBe brief.\r\n').digest('hex'),
+  });
+  await put(root, 'AGENTS.md', 'a'.repeat(MAX_AGENTJ_BYTES + 10));
+  const over = await readInstructionFile(root, 'agents_md');
+  assert.deepEqual([over.truncated, over.text.length, over.fingerprint], [true, MAX_AGENTJ_BYTES, null]);
+  assert.deepEqual(await writeInstructionFile(root, 'agents_md', { text: 'x', fingerprint: null }), { ok: false, reason: 'file_refused' });
+  assert.equal((await fs.stat(path.join(root, 'AGENTS.md'))).size, MAX_AGENTJ_BYTES + 10, 'the file is untouched');
+  const bare = createTrackedTempDir('jenny-instruction-files-');
+  assert.deepEqual(await readInstructionFile(bare, 'agents_md'), { ok: false, reason: 'file_missing' });
+  assert.deepEqual(await writeInstructionFile(bare, 'agents_md', { text: 'x', fingerprint: null }), { ok: false, reason: 'file_refused' });
+  assert.deepEqual(await fs.readdir(bare), [], 'a refused write creates nothing');
+});
+
+test('an AGENTS.md that is a junction, a symlink or a folder is refused like agentj.md', async (t) => {
+  t.after(cleanupTrackedResources);
+  const base = createTrackedTempDir('jenny-instruction-files-');
+  const outside = path.join(base, 'outside');
+  await put(outside, 'AGENTS.md', 'outside instructions');
+  const junctioned = path.join(base, 'junctioned');
+  await fs.mkdir(junctioned);
+  linkDirectory(outside, path.join(junctioned, 'AGENTS.md'));
+  assert.deepEqual(await readInstructionFile(junctioned, 'agents_md'), { ok: false, reason: 'file_refused' });
+  const folder = path.join(base, 'folder');
+  await fs.mkdir(path.join(folder, 'AGENTS.md'), { recursive: true });
+  assert.deepEqual(await readInstructionFile(folder, 'agents_md'), { ok: false, reason: 'file_refused' });
+  if (!fileSymlinkSkip()) {
+    const linked = path.join(base, 'linked');
+    await fs.mkdir(linked);
+    await fs.symlink(path.join(outside, 'AGENTS.md'), path.join(linked, 'AGENTS.md'), 'file');
+    assert.deepEqual(await readInstructionFile(linked, 'agents_md'), { ok: false, reason: 'file_refused' });
+  }
 });

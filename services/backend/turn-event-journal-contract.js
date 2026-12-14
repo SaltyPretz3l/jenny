@@ -6,9 +6,7 @@ const MAX_JOURNAL_STARTUP_BYTES = 256 * 1024 * 1024;
 const MAX_JOURNAL_PARTITION_BYTES = 32 * 1024 * 1024;
 const MAX_JOURNAL_EVENTS_PER_TURN = 20_000;
 
-function isRecord(value) {
-  return value && typeof value === 'object' && !Array.isArray(value);
-}
+const { isRecord } = require('../value-utils');
 
 function validateLegacyJournal(payload) {
   if (!isRecord(payload)) {

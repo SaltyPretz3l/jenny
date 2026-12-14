@@ -12,7 +12,7 @@ const test = require('node:test');
 const { dmChannelId } = require('../services/host/team-chat-schema');
 const channelMenu = require('../renderer/team/renderer-team-channel-menu');
 const {
-  OTHER, ME, DOT, MAYA, CHAN, flush, memberTeam, harness, layout, chatChannel, chatMember, message, overview, key, type, menu, searchField, searchMatch,
+  OTHER, ME, DOT, MAYA, CHAN, flush, elapse, SEARCH_WAIT_MS, memberTeam, harness, layout, chatChannel, chatMember, message, overview, key, type, menu, searchField, searchMatch,
 } = require('./helpers/team-settings-harness');
 
 const SAM = 'member_sam';
@@ -540,9 +540,7 @@ test('switching channel while a field is open drops it without sending', async (
 test('a search result in a custom channel shows that channel first', async (t) => {
   const h = await open({ team: asOwner(), answers: { chatSearch: { ok: true, matches: [searchMatch(1, { channel_id: DESIGN })], next_cursor: null } } });
   t.after(h.restore);
-  type(h, 'message', searchField(h));
-  await new Promise((resolve) => { setTimeout(resolve, 350); });
-  await flush();
+  await elapse(SEARCH_WAIT_MS, () => type(h, 'message', searchField(h)));
   h.view.q('.team-result').click();
   await flush();
   assert.equal(head(h).querySelector('.team-head__name').textContent, '#design');

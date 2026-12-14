@@ -2,77 +2,38 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const crypto = require('node:crypto');
 const { MAX_INDEX_BYTES } = require('./contracts');
+const { readDurableBytes, writeAtomicSync } = require('../shared/durable-fs');
 
 const STALE_TEMP_PATTERN = /^\.runtime-[0-9a-f]{24}\.tmp$/u;
 
 function createRuntimeStoreIO({ fsImpl = fs, pathImpl = path } = {}) {
   function readJson(filePath, { maxBytes = MAX_INDEX_BYTES } = {}) {
-    let descriptor;
     try {
-      const beforePath = fsImpl.lstatSync(filePath);
-      const resolvedPath = fsImpl.realpathSync(filePath);
-      if (!beforePath.isFile() || beforePath.isSymbolicLink() || beforePath.nlink !== 1) {
-        throw new Error('invalid_runtime_document');
-      }
-      const flags = fsImpl.constants.O_RDONLY | (fsImpl.constants.O_NOFOLLOW || 0)
-        | (fsImpl.constants.O_NONBLOCK || 0);
-      descriptor = fsImpl.openSync(filePath, flags);
-      const stat = fsImpl.fstatSync(descriptor);
-      const sameIdentity = (left, right) => !left.ino || !right.ino
-        ? left.size === right.size && left.mtimeMs === right.mtimeMs && left.ctimeMs === right.ctimeMs
-        : left.dev === right.dev && left.ino === right.ino;
-      if (!stat.isFile() || stat.nlink !== 1 || stat.size > maxBytes || !sameIdentity(beforePath, stat)) {
-        throw new Error('invalid_runtime_document');
-      }
-      const buffer = Buffer.allocUnsafe(stat.size + 1);
-      let offset = 0;
-      while (offset < buffer.length) {
-        const count = fsImpl.readSync(descriptor, buffer, offset, buffer.length - offset, null);
-        if (!count) break;
-        offset += count;
-      }
-      const after = fsImpl.fstatSync(descriptor);
-      const afterPath = fsImpl.lstatSync(filePath);
-      if (offset !== stat.size || after.size !== stat.size || after.mtimeMs !== stat.mtimeMs
-        || after.ctimeMs !== stat.ctimeMs || after.nlink !== 1 || afterPath.isSymbolicLink()
-        || !afterPath.isFile() || afterPath.nlink !== 1 || !sameIdentity(after, afterPath)
-        || fsImpl.realpathSync(filePath) !== resolvedPath) {
-        throw new Error('runtime_document_changed_during_read');
-      }
-      return { status: 'ok', value: JSON.parse(buffer.subarray(0, offset).toString('utf8')) };
+      const bytes = readDurableBytes(filePath, {
+        fsImpl,
+        maxBytes,
+        verifyPathIdentity: true,
+        invalidFileError: 'invalid_runtime_document',
+        changedError: 'runtime_document_changed_during_read',
+      });
+      if (bytes === null) return { status: 'missing' };
+      return { status: 'ok', value: JSON.parse(bytes.toString('utf8')) };
     } catch (error) {
       if (error?.code === 'ENOENT') return { status: 'missing' };
       return { status: 'corrupt', error };
-    } finally {
-      if (descriptor !== undefined) fsImpl.closeSync(descriptor);
     }
   }
   function writeJsonAtomic(filePath, value) {
-    const directory = pathImpl.dirname(filePath);
-    fsImpl.mkdirSync(directory, { recursive: true, mode: 0o700 });
-    const directoryStat = fsImpl.lstatSync(directory);
-    if (!directoryStat.isDirectory() || directoryStat.isSymbolicLink()) {
-      throw new Error('invalid_runtime_store_directory');
-    }
-    const tempPath = pathImpl.join(directory, `.runtime-${crypto.randomBytes(12).toString('hex')}.tmp`);
-    let descriptor;
-    try {
-      descriptor = fsImpl.openSync(tempPath, 'wx', 0o600);
-      fsImpl.writeFileSync(descriptor, JSON.stringify(value), 'utf8');
-      fsImpl.fsyncSync(descriptor);
-      fsImpl.closeSync(descriptor);
-      descriptor = undefined;
-      fsImpl.renameSync(tempPath, filePath);
-      if (process.platform !== 'win32') {
-        const directoryDescriptor = fsImpl.openSync(directory, 'r');
-        try { fsImpl.fsyncSync(directoryDescriptor); } finally { fsImpl.closeSync(directoryDescriptor); }
-      }
-    } finally {
-      if (descriptor !== undefined) fsImpl.closeSync(descriptor);
-      try { fsImpl.unlinkSync(tempPath); } catch (_error) { /* Best-effort cleanup. */ }
-    }
+    writeAtomicSync(filePath, JSON.stringify(value), {
+      fsImpl,
+      pathImpl,
+      chmodDir: false,
+      tempPrefix: '.runtime-',
+      tempRandomBytes: 12,
+      dirError: 'invalid_runtime_store_directory',
+      cleanupAggregateError: false,
+    });
   }
   function listJson(directory) {
     try {

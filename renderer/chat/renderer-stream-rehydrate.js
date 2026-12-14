@@ -2,7 +2,7 @@
   if (typeof module === 'object' && module.exports) {
     module.exports = factory(
       require('./renderer-turn-reducer'),
-      require('./renderer-turn-normalization-utils'),
+      require('../../shared/renderer-turn-normalization-utils'),
       require('./renderer-stream-terminal-state')
     );
     return;
@@ -25,6 +25,25 @@
       const v = Array.isArray(value) ? value : [0, 0, 0];
       return [Number(v[0]) || 0, Number(v[1]) || 0, Number(v[2]) || 0];
       };
+  const sortKeyCompare = turnNormalizationUtils.sortKeyCompare;
+  function traceEventCompare(left, right) {
+    const hasLeftKey = Array.isArray(left && left.sort_key) && left.sort_key.length >= 3;
+    const hasRightKey = Array.isArray(right && right.sort_key) && right.sort_key.length >= 3;
+    if (hasLeftKey && hasRightKey) {
+      const byKey = sortKeyCompare(left.sort_key, right.sort_key);
+      if (byKey !== 0) return byKey;
+    }
+    const rawLeftSeq = left && left.event_seq;
+    const rawRightSeq = right && right.event_seq;
+    const leftSeq = rawLeftSeq != null && rawLeftSeq !== '' ? Number(rawLeftSeq) : NaN;
+    const rightSeq = rawRightSeq != null && rawRightSeq !== '' ? Number(rawRightSeq) : NaN;
+    const hasLeftSeq = Number.isInteger(leftSeq) && leftSeq >= 0;
+    const hasRightSeq = Number.isInteger(rightSeq) && rightSeq >= 0;
+    if (hasLeftSeq && hasRightSeq && leftSeq !== rightSeq) {
+      return leftSeq - rightSeq;
+    }
+    return sortKeyCompare(left && left.sort_key, right && right.sort_key);
+  }
   const resolveTerminalPresentation = terminalStateUtils.resolveTerminalPresentation;
   if (typeof resolveTerminalPresentation !== 'function') {
     throw new Error('renderer-stream-terminal-state must load before renderer-stream-rehydrate');
@@ -146,7 +165,9 @@
         ? ''
         : normalizeId(persistedEvent.primary_message_id),
       source_message_ids: sourceMessageIds,
-      sort_key: cloneSortKey([ordinal, 0, 0]),
+      sort_key: Array.isArray(persistedEvent.sort_key) && persistedEvent.sort_key.length >= 3
+        ? cloneSortKey(persistedEvent.sort_key)
+        : cloneSortKey([ordinal, 0, 0]),
       payload,
     };
     if (persistedEvent.phase_id) {
@@ -157,6 +178,12 @@
     }
     if (persistedEvent.status) {
       event.status = normalizeId(persistedEvent.status);
+    }
+    if (persistedEvent.assistant_phase) {
+      event.assistant_phase = normalizeId(persistedEvent.assistant_phase);
+    }
+    if (persistedEvent.segment_group_index != null && Number.isInteger(Number(persistedEvent.segment_group_index))) {
+      event.segment_group_index = Math.max(0, Math.floor(Number(persistedEvent.segment_group_index)));
     }
     // assistant_error joins the terminal kinds because the fold now reads
     // event.terminal_status off it to settle the turn -- the job the remap onto
@@ -304,12 +331,131 @@
     return reducerState;
   }
 
+  const DIRECT_RENDER_OWNER_ROW_KINDS = new Set([
+    'user_bubble',
+    'assistant_text',
+    'tool_step',
+    'tool_call',
+    'tool_result',
+    'approval_gap',
+    'system_notice',
+    'agent_progress',
+    'batch',
+    'recap',
+    'suggestion',
+    'slash_output',
+    'attachment',
+    'plan_object',
+    'plan_document',
+    'plan_proposal',
+  ]);
+
+  function assignRenderMessageIds(rows) {
+    const sourceRows = Array.isArray(rows) ? rows : [];
+    const directOwners = sourceRows.map((row) => {
+      if (!row || typeof row !== 'object') return '';
+      return DIRECT_RENDER_OWNER_ROW_KINDS.has(normalizeId(row.kind))
+        ? normalizeId(row.primary_message_id)
+        : '';
+    });
+    const nextOwners = new Array(sourceRows.length);
+    let nextOwner = '';
+    for (let index = sourceRows.length - 1; index >= 0; index -= 1) {
+      nextOwners[index] = nextOwner;
+      if (directOwners[index]) {
+        nextOwner = directOwners[index];
+      }
+    }
+    let previousOwner = '';
+    for (let index = 0; index < sourceRows.length; index += 1) {
+      const row = sourceRows[index];
+      if (!row || typeof row !== 'object') continue;
+      const directOwner = directOwners[index];
+      if (directOwner) {
+        row.render_message_id = directOwner;
+        previousOwner = directOwner;
+        continue;
+      }
+      row.render_message_id = nextOwners[index] || previousOwner || normalizeId(row.primary_message_id);
+    }
+    return sourceRows;
+  }
+
+  let cachedViewModelFactory = undefined;
+  function resolveViewModelFactory() {
+    if (cachedViewModelFactory !== undefined) {
+      return cachedViewModelFactory;
+    }
+    const globalRef = typeof globalThis !== 'undefined' ? globalThis : {};
+    if (globalRef.rendererTurnViewModel && typeof globalRef.rendererTurnViewModel.buildTurnViewModel === 'function') {
+      cachedViewModelFactory = globalRef.rendererTurnViewModel.buildTurnViewModel;
+      return cachedViewModelFactory;
+    }
+    if (typeof require === 'function') {
+      try {
+        const mod = require('./renderer-turn-view-model');
+        cachedViewModelFactory = mod && typeof mod.buildTurnViewModel === 'function' ? mod.buildTurnViewModel : null;
+        return cachedViewModelFactory;
+      } catch (_error) {
+        cachedViewModelFactory = null;
+        return cachedViewModelFactory;
+      }
+    }
+    cachedViewModelFactory = null;
+    return cachedViewModelFactory;
+  }
+
+  function applyViewModelEnrichments(rows, viewModel) {
+    if (!Array.isArray(rows) || !viewModel || !Array.isArray(viewModel.toolCalls)) {
+      return;
+    }
+    const toolCallByCallId = new Map();
+    for (const toolCall of viewModel.toolCalls) {
+      const callId = normalizeId(toolCall && toolCall.toolCallId);
+      if (callId) toolCallByCallId.set(callId, toolCall);
+    }
+    if (!toolCallByCallId.size) return;
+    for (const row of rows) {
+      if (!row || !row.payload) continue;
+      const kind = row.kind;
+      if (kind === 'approval_gap') {
+        const call = toolCallByCallId.get(normalizeId(row.tool_call_id || row.payload.tool_call_id));
+        if (call && call.state === 'interrupted' && row.payload.state !== 'resolved') {
+          row.payload.state = 'interrupted';
+        }
+        continue;
+      }
+      if (kind !== 'tool_step' && kind !== 'tool_call' && kind !== 'tool_result') continue;
+      const callId = normalizeId(row.tool_call_id || (row.payload && row.payload.tool_call_id));
+      if (!callId) continue;
+      const canonical = toolCallByCallId.get(callId);
+      if (!canonical) continue;
+      const rawTerminal = normalizeId(canonical.rawTerminal);
+      if (rawTerminal && !Object.prototype.hasOwnProperty.call(row.payload, 'raw_terminal')) {
+        row.payload.raw_terminal = rawTerminal;
+      }
+      if (
+        (kind === 'tool_step' || kind === 'tool_call')
+        && canonical.state
+        && canonical.state !== row.payload.state
+      ) {
+        row.payload.state = canonical.state;
+      }
+    }
+  }
+
   function projectPersistedEventsWithReducer(persistedEvents, options = {}) {
     if (typeof createTurnReducerState !== 'function' || typeof applyTurnStreamEvent !== 'function') {
       return null;
     }
-    const reducerState = createTurnReducerState({ deterministicRowId: options.deterministicRowId === true });
-    replayPersistedEvents(reducerState, persistedEvents, options);
+    const reducerState = createTurnReducerState({
+      deterministicRowId: options.deterministicRowId === true,
+      replaying: true,
+    });
+    const orderedEvents = Array.isArray(persistedEvents)
+      ? persistedEvents.slice().sort(traceEventCompare)
+      : [];
+    replayPersistedEvents(reducerState, orderedEvents, options);
     const requestedTurnId = normalizeId(options.turnId || options.turn_id);
     const turnsById = reducerState && reducerState.turns_by_id ? reducerState.turns_by_id : {};
     const activeTurnId = normalizeId(reducerState.active_turn_id);
@@ -320,24 +466,96 @@
     if (!turn) {
       return null;
     }
+    // Stamp plan approval_variant on exit_plan_mode approval_gap rows when a
+    // pending plan_document row exists for the same tool call (in persisted logs
+    // the plan_document event often follows approval_requested).
+    const pendingPlanCallIds = new Set();
+    for (const row of Array.isArray(turn.rows) ? turn.rows : []) {
+      if (row && row.kind === 'plan_document' && row.payload && row.payload.state === 'pending') {
+        const planCallId = normalizeId(row.payload.tool_call_id || row.tool_call_id);
+        if (planCallId) pendingPlanCallIds.add(planCallId);
+      }
+    }
+    if (pendingPlanCallIds.size > 0) {
+      for (const row of Array.isArray(turn.rows) ? turn.rows : []) {
+        if (row && row.kind === 'approval_gap' && row.payload && !row.payload.approval_variant) {
+          const callId = normalizeId(row.tool_call_id || row.payload.tool_call_id);
+          if (callId && pendingPlanCallIds.has(callId) && normalizeId(row.payload.tool_name) === 'exit_plan_mode') {
+            row.payload.approval_variant = 'plan';
+          }
+        }
+      }
+    }
     // This entry point projects a COMPLETE persisted log, unlike
     // rehydrateSessionLiveState above, which restores live state for a turn that
     // may still be streaming. Only here can the fold conclude that a tool left
     // running never got a result -- so only here is it sealed.
-    if (typeof sealTurnRows === 'function') {
-      sealTurnRows(turn);
+    if (options.seal !== false && typeof sealTurnRows === 'function') {
+      sealTurnRows(turn, { sealPendingApprovals: options.sealPendingApprovals !== false });
     }
+    const rawRows = Array.isArray(turn.rows) ? turn.rows.slice() : [];
+    const rows = options.assignRenderMessageIds === true
+      ? assignRenderMessageIds(rawRows)
+      : rawRows;
     return {
       state: reducerState,
       turn,
-      rows: Array.isArray(turn.rows) ? turn.rows.slice() : [],
+      rows,
       viewModel: null,
     };
+  }
+
+  // Unified persisted-turn projection: folds turn.events through the canonical
+  // reducer and builds/applies the turn view-model in one pass. Cold-reopen
+  // callers default `sealPendingApprovals` to false so genuinely pending/parked
+  // approvals survive reload while `applyViewModelEnrichments` still seals
+  // mismatched or post-error approvals to `interrupted`.
+  function projectTurn(turn, options = {}) {
+    const opts = options || {};
+    const events = Array.isArray(turn && turn.events) ? turn.events : [];
+    const projection = projectPersistedEventsWithReducer(events, {
+      sessionId: opts.sessionId,
+      turnId: normalizeId(turn && turn.turn_id),
+      deterministicRowId: opts.deterministicRowId === true,
+      seal: opts.seal !== false,
+      sealPendingApprovals: opts.sealPendingApprovals === true,
+      assignRenderMessageIds: opts.assignRenderMessageIds !== false,
+      appendClientLog: opts.appendClientLog,
+    });
+    const rows = projection && Array.isArray(projection.rows) ? projection.rows : [];
+    const build = resolveViewModelFactory();
+    let viewModel = null;
+    if (typeof build === 'function') {
+      viewModel = build(turn, {
+        messageById: opts.messageById || null,
+        toolMessageIdsByCallId: opts.toolMessageIdsByCallId || null,
+      });
+      applyViewModelEnrichments(rows, viewModel);
+    }
+    return { rows, viewModel };
+  }
+
+  function projectTurnRows(persistedEvents, options = {}) {
+    const opts = options || {};
+    const projection = projectPersistedEventsWithReducer(persistedEvents, {
+      sessionId: opts.sessionId,
+      turnId: opts.turnId || opts.turn_id,
+      deterministicRowId: opts.deterministicRowId === true,
+      seal: opts.seal !== false,
+      sealPendingApprovals: opts.sealPendingApprovals === true,
+      assignRenderMessageIds: opts.assignRenderMessageIds !== false,
+      appendClientLog: opts.appendClientLog,
+    });
+    return projection && Array.isArray(projection.rows) ? projection.rows : [];
   }
 
   return Object.freeze({
     rehydrateSessionLiveState,
     projectPersistedEventsWithReducer,
+    projectTurn,
+    projectTurnRows,
+    assignRenderMessageIds,
+    applyViewModelEnrichments,
     shapePersistedEventForReducer,
     replayPersistedEvents,
     resolveInFlightTurnId,

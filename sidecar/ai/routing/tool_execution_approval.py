@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any
 from sidecar.ai import execution_policy as _execution_policy
 from sidecar.ai.error_codes import CMP_TOOL_POLICY_DENIED
 from sidecar.ai.tools import tool_actions as _tool_actions
+from sidecar.ai.tools.builtins import shell_security as _shell_security
 from sidecar.ai.tools.policy import (
     POLICY_DECISION_ASK,
     POLICY_DECISION_AUTO,
@@ -37,13 +38,47 @@ from sidecar.runtime.tool_execution_support import (
     CMP_MODE_TOOL_BLOCKED,
     CMP_TOOL_COMMAND_BLOCKED,
     CMP_TOOL_DISABLED,
+    FEATURE_SHELL_SECURITY,
     CommandVerdict,
     ToolCallRequest,
     ToolExecutionFailure,
+    escalate_out_of_root,
+    is_feature_flag_enabled,
 )
 
 if TYPE_CHECKING:
     from sidecar.runtime.tool_execution_support import ApprovalRequest
+
+
+def classify_run_command_for_approval(
+    kernel: Any,
+    call: ToolCallRequest,
+    *,
+    descriptor_name: str,
+    execution_context: Any | None = None,
+) -> Any | None:
+    if not is_feature_flag_enabled(kernel._config.feature_flags or {}, FEATURE_SHELL_SECURITY):
+        return None
+    raw_command = _shell_security.shell_command_for_tool(descriptor_name, call.arguments)
+    if raw_command is None:
+        return None
+    powershell = _shell_security.shell_command_uses_powershell(descriptor_name, call.arguments)
+    cwd = call.arguments.get("cwd")
+    # An ALLOWED read must not reach outside the request's root (security review item 1);
+    # a request context without a root binds none, so every path-like argument asks.
+    root = (
+        getattr(execution_context, "root_path", None)
+        if execution_context is not None
+        else getattr(kernel._config, "tools_workspace_root", None)
+    )
+    import sidecar.ai.routing.tool_execution as _te_hub
+
+    return escalate_out_of_root(
+        _te_hub.classify_command(raw_command, powershell=powershell),
+        root=root,
+        cwd=cwd if isinstance(cwd, str) else None,
+        powershell=powershell,
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -271,7 +306,7 @@ def _resolve_call_gate(  # noqa: PLR0913 - the gate's fixed per-turn inputs
             )
     auto_run = approval_mode == "auto_run" and not paranoid_mode
     strict_auto = auto_run and _te_hub.is_feature_flag_enabled(
-        kernel._config.feature_flags or {}, _te_hub._shell_security.FEATURE_STRICT_AUTO_RUN,
+        kernel._config.feature_flags or {}, _shell_security.FEATURE_STRICT_AUTO_RUN,
     )
     # Row 184 W4 (D2): on Auto, Python inside the project folder and a delete of a file this
     # turn wrote skip their mandatory card; strict auto and paranoid keep it.
@@ -373,7 +408,7 @@ def _policy_or_shell_request(gate: _CallGate) -> ApprovalRequest | None:
     import sidecar.ai.routing.tool_execution as _te_hub
 
     route_policy = _te_hub._route_policy_runtime
-    shell_security = _te_hub._shell_security
+    shell_security = _shell_security
     call = gate.call
     descriptor = gate.descriptor
     policy_decision = gate.policy_decision

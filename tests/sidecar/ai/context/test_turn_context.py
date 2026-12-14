@@ -67,35 +67,114 @@ def _api_config(transport: str) -> SimpleNamespace:
 def test_the_anthropic_api_key_lane_trails_with_its_own_kill_switch(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # Row 166 P2f: per-turn sections leave the cached prefix on the Messages transport.
+    # Row 166 P2f + Row 234 1B: all API-key transports trail under API kill switch,
+    # and ChatGPT trails under its own dedicated kill switch.
     monkeypatch.delenv(tc.API_TRAILING_TURN_CONTEXT_FLAG, raising=False)
+    monkeypatch.delenv(tc.CHATGPT_TRAILING_TURN_CONTEXT_FLAG, raising=False)
     assert tc.trailing_turn_context_enabled(_api_config("anthropic_messages_v1")) is True
-    # The chat-completions and Responses transports keep the leading layout.
-    assert tc.trailing_turn_context_enabled(_api_config("openai_chat_completions_v1")) is False
-    assert tc.trailing_turn_context_enabled(_api_config("openai_responses_v1")) is False
+    assert tc.trailing_turn_context_enabled(_api_config("openai_chat_completions_v1")) is True
+    assert tc.trailing_turn_context_enabled(_api_config("openai_responses_v1")) is True
+    assert tc.trailing_turn_context_enabled(_config("chatgpt")) is True
+    assert tc.trailing_turn_context_enabled(_config("codex-cli")) is False
+    assert tc.trailing_turn_context_enabled(_config("mock")) is False
     assert tc.trailing_turn_context_enabled(SimpleNamespace(engine_type="api-provider")) is False
     monkeypatch.setenv(tc.API_TRAILING_TURN_CONTEXT_FLAG, "0")
     assert tc.trailing_turn_context_enabled(_api_config("anthropic_messages_v1")) is False
+    assert tc.trailing_turn_context_enabled(_api_config("openai_chat_completions_v1")) is False
+    assert tc.trailing_turn_context_enabled(_api_config("openai_responses_v1")) is False
+    assert tc.trailing_turn_context_enabled(_config("chatgpt")) is True
     assert tc.trailing_turn_context_enabled(_config()) is True
+    monkeypatch.setenv(tc.CHATGPT_TRAILING_TURN_CONTEXT_FLAG, "0")
+    assert tc.trailing_turn_context_enabled(_config("chatgpt")) is False
     monkeypatch.setenv(tc.API_TRAILING_TURN_CONTEXT_FLAG, "1")
+    monkeypatch.setenv(tc.CHATGPT_TRAILING_TURN_CONTEXT_FLAG, "1")
     monkeypatch.setenv(tc.TRAILING_TURN_CONTEXT_FLAG, "0")
     assert tc.trailing_turn_context_enabled(_api_config("anthropic_messages_v1")) is False
+    assert tc.trailing_turn_context_enabled(_config("chatgpt")) is False
 
 
 @pytest.mark.usefixtures("flag_on")
-def test_only_personality_blocks_stay_leading() -> None:
+def test_only_leading_blocks_stay_leading() -> None:
     personality = {"kind": "personality", "content": "Warm."}
+    tool_notes = {"kind": "chat_tool_notes", "content": "The computer tool is off in this chat."}
     active_file = {"kind": "active_file", "content": "main.py"}
+    presentation = {"kind": "workspace_presentation", "content": "Opened preview."}
 
-    leading, trailing = tc.split_context_blocks(_config(), (personality, active_file))
+    leading, trailing = tc.split_context_blocks(
+        _config(), (personality, tool_notes, active_file, presentation)
+    )
 
-    assert leading == (personality,)
-    assert trailing == (active_file,)
+    assert leading == (personality, tool_notes)
+    assert trailing == (active_file, presentation)
+
+
+@pytest.mark.usefixtures("flag_on")
+def test_chat_tool_notes_stays_in_leading_system_run_across_turns() -> None:
+    # Regression for sess_1797024830763_010d1a2300ab: session-stable Browser/Computer
+    # off-notes must stay in the leading system run so they never reappear inside the
+    # trailing user-role `## Turn Context` row right before Turn 2 as if newly turned off.
+    from sidecar.ai.context.messages import build_context_block_system_messages
+    from sidecar.ai.routing.system_messages import (
+        build_request_system_messages,
+        render_turn_context_row,
+    )
+    from sidecar.runtime.local_engine.messages import merge_consecutive_system_messages
+
+    cfg = SimpleNamespace(engine_type="openai-compatible", tools_workspace_manifest_enabled=False)
+    builder = ContextBuilder(None)
+    kernel = SimpleNamespace(_config=cfg, _context_builder=builder)
+    raw_blocks = (
+        {"kind": "personality", "content": "Warm."},
+        {"kind": "chat_tool_notes", "content": "The computer tool is off in this chat."},
+    )
+
+    def _assemble(history: list[dict[str, object]]) -> list[dict[str, object]]:
+        leading_blocks, trailing_blocks = tc.split_context_blocks(cfg, raw_blocks)
+        leading_rows = build_context_block_system_messages(leading_blocks, agent_name="Jenny")
+        row = render_turn_context_row(
+            builder,
+            cfg,
+            tool_statuses=(),
+            latest_user_content=str(history[-1]["content"]),
+            trailing_context_blocks=trailing_blocks,
+            root_kwargs={},
+        )
+        assembled = build_request_system_messages(
+            kernel,
+            base_system_prompt="Base prompt",
+            tool_statuses=(),
+            personality_rendered=True,
+            context_block_messages=leading_rows,
+            history=history,
+            turn_context_row=row,
+        )
+        # Engine assembly drops empty trailing rows, then demotes and merges leading system rows.
+        non_empty = [
+            m for m in assembled if not (tc.is_turn_context_row(m) and not str(m.get("content") or ""))
+        ]
+        return merge_consecutive_system_messages(demote_non_leading_system_messages(non_empty))
+
+    turn1 = _assemble([{"role": "user", "content": "Find a playlist on YouTube"}])
+    turn2 = _assemble(
+        [
+            {"role": "user", "content": "Find a playlist on YouTube"},
+            {"role": "assistant", "content": "Opened a lofi one."},
+            {"role": "user", "content": "Would prefer a jazz one!"},
+        ]
+    )
+
+    assert [m["role"] for m in turn1] == ["system", "user"]
+    assert [m["role"] for m in turn2] == ["system", "user", "assistant", "user"]
+    assert "The computer tool is off in this chat." in str(turn1[0]["content"])
+    assert turn2[0] == turn1[0]
+    assert turn2[:2] == turn1  # Pure append: zero prefix-cache break between Turn 1 and Turn 2.
+    assert not any(tc.TURN_CONTEXT_HEADING in str(m.get("content") or "") for m in turn2)
 
 
 @pytest.mark.usefixtures("flag_on")
 def test_profile_overview_rides_the_trailing_row_locally_and_leads_on_cloud() -> None:
-    # Row 69: the primary chat's volatile overview is per-turn data.
+    # Row 69 + Row 234: volatile overview trails on local and prefix-cached cloud lanes;
+    # mock/codex-cli still keep leading layout.
     personality = {"kind": "personality", "content": "Warm."}
     overview = {"kind": "profile_overview", "content": "## Profile Overview\nProjects: 2"}
 
@@ -103,12 +182,14 @@ def test_profile_overview_rides_the_trailing_row_locally_and_leads_on_cloud() ->
     assert tc.split_context_blocks(_config("ollama"), (personality, overview)) == (
         (personality,), (overview,))
     assert tc.split_context_blocks(_config("chatgpt"), (personality, overview)) == (
+        (personality,), (overview,))
+    assert tc.split_context_blocks(_config("mock"), (personality, overview)) == (
         (personality, overview), ())
 
 
 @pytest.mark.usefixtures("flag_on")
 def test_board_block_rides_the_trailing_row_and_leaves_the_leading_run_alone() -> None:
-    # Row 150: the board section is per-turn. A turn sent from a board and a turn
+    # Row 150 + Row 234: the board section is per-turn. A turn sent from a board and a turn
     # sent from the chat page share every leading byte, so the prefix cache holds.
     personality = {"kind": "personality", "content": "Warm."}
     board = {"kind": "board", "content": "## Board\nBoard now:\nboard Plan\nnote n1 Ship it"}
@@ -119,6 +200,8 @@ def test_board_block_rides_the_trailing_row_and_leaves_the_leading_run_alone() -
     assert with_board == ((personality,), (board,))
     assert with_board[0] == without[0]
     assert tc.split_context_blocks(_config("chatgpt"), (personality, board)) == (
+        (personality,), (board,))
+    assert tc.split_context_blocks(_config("mock"), (personality, board)) == (
         (personality, board), ())
 
     history = [
@@ -188,26 +271,36 @@ def test_folding_runtime_overlays_is_idempotent() -> None:
 
 def test_deferred_prompt_moves_per_turn_sections_out() -> None:
     builder = ContextBuilder(None)
+    # Row 234 P4: Requested Tool Availability renders only for unavailable or not-loaded tools.
+    unavailable_statuses = [
+        RuntimeToolStatus(
+            name="worktree_list",
+            display_name="Worktree List",
+            available=False,
+            reason="config disabled",
+            tool_family="git",
+        )
+    ]
 
     full = builder.build_system_prompt(
-        "Base", tool_statuses=_STATUSES, latest_user_content=_ASK, cache_aware=True
+        "Base", tool_statuses=unavailable_statuses, latest_user_content=_ASK, cache_aware=True
     )
     deferred = builder.build_system_prompt(
         "Base",
-        tool_statuses=_STATUSES,
+        tool_statuses=unavailable_statuses,
         latest_user_content=_ASK,
         cache_aware=True,
         defer_turn_context=True,
     )
     other_turn = builder.build_system_prompt(
         "Base",
-        tool_statuses=_STATUSES,
+        tool_statuses=unavailable_statuses,
         latest_user_content="What is the weather in Paris today?",
         cache_aware=True,
         defer_turn_context=True,
     )
     sections = builder.build_turn_context_sections(
-        tool_statuses=_STATUSES, latest_user_content=_ASK
+        tool_statuses=unavailable_statuses, latest_user_content=_ASK
     )
 
     assert isinstance(full, StructuredSystemPrompt)
@@ -351,3 +444,58 @@ def test_a_custom_prompt_opening_with_the_heading_is_not_the_row() -> None:
     assert [m["role"] for m in demote_non_leading_system_messages(messages)] == ["system", "user"]
     assert recalled[0] == custom  # recall is its own row, not folded into the prompt
     assert str(recalled[1]["content"]).startswith(MEMORY_RECALL_HEADING)
+
+
+def test_sidecar_drops_codebase_block_when_grep_search_callable_and_keeps_when_deferred(
+    tmp_path,
+) -> None:
+    """Row 234 2A & 3C: sidecar backstop drops codebase blocks iff grep_search is callable,
+    and omits duplicate manifest Git: line when Electron git block is present."""
+    from sidecar.ai.routing.system_messages import render_turn_context_row
+
+    (tmp_path / "app.py").write_text("x = 1\n", encoding="utf-8")
+    builder = ContextBuilder(tmp_path)
+    cfg = SimpleNamespace(engine_type="openai-compatible", tools_workspace_manifest_enabled=True)
+    codebase_block = {"kind": "codebase", "content": "[Codebase grounding]\napp.py:1 x = 1"}
+    git_block = {"kind": "git", "content": "[Git workspace context]\nBranch: main\nM app.py"}
+
+    callable_statuses = (
+        RuntimeToolStatus(
+            name="grep_search", display_name="Grep Search", available=True, tool_family="filesystem"
+        ),
+    )
+    row_callable = render_turn_context_row(
+        builder,
+        cfg,
+        tool_statuses=callable_statuses,
+        latest_user_content="Inspect app.py",
+        trailing_context_blocks=(codebase_block, git_block),
+        root_kwargs={"request_workspace_root": tmp_path},
+    )
+    assert row_callable is not None
+    content_callable = str(row_callable["content"])
+    assert "[Codebase grounding]" not in content_callable
+    assert "[Git workspace context]" in content_callable
+    # Duplicate manifest Git: line is omitted when Electron git block is already present.
+    assert "\nGit: " not in content_callable
+
+    deferred_statuses = (
+        RuntimeToolStatus(
+            name="grep_search",
+            display_name="Grep Search",
+            available=False,
+            deferred=True,
+            tool_family="filesystem",
+        ),
+        RuntimeToolStatus(name="tool_search", display_name="Tool Search", available=True),
+    )
+    row_deferred = render_turn_context_row(
+        builder,
+        cfg,
+        tool_statuses=deferred_statuses,
+        latest_user_content="Inspect app.py",
+        trailing_context_blocks=(codebase_block,),
+        root_kwargs={"request_workspace_root": tmp_path},
+    )
+    assert row_deferred is not None
+    assert "[Codebase grounding]" in str(row_deferred["content"])

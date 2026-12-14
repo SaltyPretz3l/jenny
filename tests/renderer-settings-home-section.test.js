@@ -20,11 +20,7 @@ function harness() {
 }
 function registerListener(target, name, handler, options) { target.addEventListener(name, handler, options); }
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
-function deferred() {
-  let resolve;
-  const promise = new Promise((done) => { resolve = done; });
-  return { promise, resolve };
-}
+const { deferred } = require('./helpers/deferred');
 function completeHome(overrides = {}) {
   return {
     links: [],

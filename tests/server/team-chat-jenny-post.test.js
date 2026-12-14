@@ -8,6 +8,7 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 
 const { createTeamChatCommandsFixture } = require('./helpers/team-chat-commands-fixture');
+require('./helpers/no-disk-flush').stubForFile();
 
 // A port that records what the dispatcher asks; `refuse` makes admit answer that reason.
 function recordingPort() {

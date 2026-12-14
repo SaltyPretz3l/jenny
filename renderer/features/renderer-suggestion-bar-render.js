@@ -11,7 +11,7 @@
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
     module.exports = factory(
-      require('../shared/string-utils'),
+      require('../../shared/string-utils'),
       require('../inventory/action-button'),
       require('../inventory/inline-text-editor')
     );
@@ -24,7 +24,7 @@
 
   const escape = typeof stringUtils.escapeHtml === 'function'
     ? stringUtils.escapeHtml
-    : (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+    : (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
   function button(options) {
     return typeof actionButton === 'function' ? actionButton({ size: 'sm', ...options }) : '';

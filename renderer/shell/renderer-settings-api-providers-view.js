@@ -16,7 +16,7 @@
   'use strict';
 
   const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
-    || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+    || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
   function fill(template, params) {
     if (!params) return template;
     return String(template).replace(/\{(\w+)\}/g, (match, name) => (

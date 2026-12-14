@@ -18,11 +18,7 @@ function cleanup() {
   delete global.document;
 }
 
-function deferred() {
-  let resolve;
-  const promise = new Promise((done) => { resolve = done; });
-  return { promise, resolve };
-}
+const { deferred } = require('../helpers/deferred');
 
 function snapshotFor(sessionId, extra = {}) {
   return {

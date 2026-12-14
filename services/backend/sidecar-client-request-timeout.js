@@ -28,7 +28,7 @@ function isChatTurnMethod(method) {
 // sidecar must stop generating instead of keeping the GPU busy on a turn the
 // UI already failed.
 function sendPendingChatCancel(client, pending, cancelReason) {
-  if (!isChatTurnMethod(pending.method) || !pending.requestKey || !client._batch4TransportEnabled()) {
+  if (!isChatTurnMethod(pending.method) || !pending.requestKey) {
     return;
   }
   client._recordCancelledRequestKey(pending.requestKey);

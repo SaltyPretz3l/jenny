@@ -255,7 +255,7 @@ test('data lifecycle status is hidden when idle and visible when the summary is 
     window.inventoryTextField = require('../renderer/inventory/text-field');
     window.inventoryToggleSwitch = require('../renderer/inventory/toggle-switch');
     window.inventoryProgressBar = require('../renderer/inventory/progress-bar');
-    window.stringUtils = require('../renderer/shared/string-utils');
+    window.stringUtils = require('../shared/string-utils');
     window.dataLifecycleUtils = require('../renderer/features/renderer-data-lifecycle-utils');
     window.jennyShell = { dataLifecycle: {
       async getOverview() { return { ok }; }, async findRestoreCandidates() { return { ok: true }; },

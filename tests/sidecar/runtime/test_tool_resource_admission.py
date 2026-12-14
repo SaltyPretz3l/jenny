@@ -5,7 +5,11 @@ from typing import Any
 
 import pytest
 
-from sidecar.ai.error_codes import CMP_RESOURCE_EXCEEDED, CMP_TOOL_EXECUTION_FAILED
+from sidecar.ai.error_codes import (
+    CMP_RESOURCE_EXCEEDED,
+    CMP_TOOL_EXECUTION_FAILED,
+    CMP_TOOL_RESOURCE_ADMISSION,
+)
 from sidecar.ai.routing.tool_resource_deferral import ToolResourceDeferred
 from sidecar.ai.tools.contracts import ToolExecutionFailure
 from sidecar.runtime.operation_admission import build_operation_admission_callback
@@ -114,7 +118,7 @@ def test_resource_lease_uses_exact_admit_and_settle_wire() -> None:
     ("status", "error_code"),
     [
         ("waiting", CMP_RESOURCE_EXCEEDED),
-        ("rejected", CMP_TOOL_EXECUTION_FAILED),
+        ("rejected", CMP_TOOL_RESOURCE_ADMISSION),
     ],
 )
 def test_waiting_and_rejected_resource_admission_return_no_lease(
@@ -144,7 +148,7 @@ def test_a_rejection_reason_reaches_the_model_as_a_sentence() -> None:
     assert "answer from what you have" in known.message
     assert _failure("project_authority_stale").message.startswith("This call did not start")
     assert _failure("something_new").message == "Tool resource admission failed: something_new"
-    assert _failure("something_new").to_error_data() == {}
+    assert _failure("something_new").to_error_data()["effects"] == "none"
     assert "Retrying will not help in this turn" in _failure(
         "tool_resource_operation_capacity").message
     assert "repeat it unchanged" in _failure("busy", waiting=True).message
@@ -169,6 +173,7 @@ def test_a_refusal_that_lasts_the_turn_says_stop_not_fix_and_retry(reason: str) 
     from sidecar.runtime.tool_resource_admission import _failure
 
     failure = _failure(reason)
+    # A named refusal stays 0008, so a model that repeats it still meets cycle detection.
     assert failure.code == CMP_TOOL_EXECUTION_FAILED
     assert failure.retryable is False
     details = failure.to_error_data()
@@ -489,3 +494,70 @@ def test_resource_settlement_allows_only_monotonic_cleanup_confirmation() -> Non
     assert [message["params"].get("cleanup") for message in sent] == [
         None, "uncertain", "confirmed",
     ]
+
+
+_ADMISSION_REMEDIATION = (
+    "This call did not start due to a harness resource-admission error. Check "
+    "jenny_status or verify the active worktree binding before retrying."
+)
+
+
+def test_a_busy_wait_stays_a_transient_resource_exceeded_failure() -> None:
+    from sidecar.runtime.tool_resource_admission import _failure
+
+    failure = _failure("resource_capacity", waiting=True)
+    assert failure.code == CMP_RESOURCE_EXCEEDED
+    assert failure.retryable is True
+    assert failure.to_error_data()["failure_class"] == "transient"
+
+
+@pytest.mark.parametrize("reason", [
+    "tool_resource_authority_response_malformed",
+    "tool_resource_authority_bridge_unavailable",
+    "tool_resource_settlement_conflict",
+    "some_unknown_reason",
+])
+def test_a_non_waiting_admission_fault_is_a_harness_fault_that_started_nothing(
+    reason: str,
+) -> None:
+    from sidecar.runtime.tool_resource_admission import _failure
+
+    failure = _failure(reason)
+    assert failure.code == CMP_TOOL_RESOURCE_ADMISSION
+    assert failure.code == "CMP-TOOL-0050"
+    assert failure.retryable is False
+    assert reason in failure.message
+    assert failure.to_error_data() == {
+        "failure_class": "unavailable", "effects": "none", "remediation": _ADMISSION_REMEDIATION,
+    }
+
+
+def test_mid_turn_wait_metadata_after_the_sidecar_dropped_continuation_is_a_harness_fault() -> None:
+    """The host and the sidecar must agree on continuation after a worktree switch: wait
+    fields sent to a request that no longer opts in are refused as a 0050 fault, not 0008."""
+    result = {
+        "schema_version": 1, "operation_id": "call_7", "status": "waiting",
+        "reason": "resource_capacity", "resource_class": "work", "dependency_id": None,
+    }
+    with pytest.raises(ToolExecutionFailure, match="response_malformed") as caught:
+        acquire_tool_resource(_request(
+            [], lambda rpc_id, **_kwargs: _Reader({"id": rpc_id, "result": result}),
+            continuation_enabled=False,
+        ))
+    assert caught.value.code == CMP_TOOL_RESOURCE_ADMISSION
+    assert caught.value.to_error_data()["effects"] == "none"
+
+
+def test_a_legacy_wait_without_metadata_is_the_clean_transient_wait() -> None:
+    result = {
+        "schema_version": 1, "operation_id": "call_7", "status": "waiting",
+        "reason": "resource_capacity",
+    }
+    with pytest.raises(ToolExecutionFailure) as caught:
+        acquire_tool_resource(_request(
+            [], lambda rpc_id, **_kwargs: _Reader({"id": rpc_id, "result": result}),
+            continuation_enabled=False,
+        ))
+    assert caught.value.code == CMP_RESOURCE_EXCEEDED
+    assert caught.value.retryable is True
+    assert caught.value.to_error_data()["failure_class"] == "transient"

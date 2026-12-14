@@ -12,7 +12,7 @@ import pytest
 from sidecar.ai.config import RuntimeConfig
 from sidecar.ai.context import turn_context as tc
 from sidecar.ai.context.builder import ContextBuilder, SkillScope
-from sidecar.ai.routing.router import ChatRouter
+from sidecar.ai.routing.router import AgentKernel
 from sidecar.ai.tools.models import GenerationResult
 from sidecar.runtime.chat_models import ChatRequestContext
 
@@ -75,7 +75,7 @@ def _router_turn(
         mode="assist",
         skills_auto_index="off",
     )
-    router = ChatRouter(
+    router = AgentKernel(
         config=config,
         engine=engine,
         mcp_client=_NoTools(),

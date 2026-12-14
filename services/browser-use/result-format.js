@@ -48,12 +48,24 @@ function oneLine(text, maxChars) {
   return String(text ?? '').replace(/\s+/g, ' ').trim().slice(0, maxChars);
 }
 
+// A ref is a reader-made id (r12), never page text; only that shape is kept.
+const REF_ID = /^r\d{1,9}$/;
+const MAX_SUMMARY_REFS = 5;
+
+/** The refs a find returned, so a later review sees the model had a handle to click. */
+function matchRefs(matches) {
+  if (!Array.isArray(matches)) return '';
+  const refs = matches.map((match) => match?.ref).filter((ref) => typeof ref === 'string' && REF_ID.test(ref));
+  return refs.length ? ` Refs: ${refs.slice(0, MAX_SUMMARY_REFS).join(', ')}.` : '';
+}
+
 /**
  * What the chat keeps for one step: what happened and where. Page text and
- * find snippets stay out, so exports, transcripts and memory search never hold them.
+ * find snippets stay out (only find's ref ids are kept), so exports, transcripts
+ * and memory search never hold them.
  */
 function stepSummary(result) {
-  const message = oneLine(result.message, MAX_STEP_SUMMARY_CHARS);
+  const message = oneLine(`${result.message}${matchRefs(result.matches)}`, MAX_STEP_SUMMARY_CHARS);
   const page = result.page;
   if (!page?.url) return message;
   const title = oneLine(page.title, MAX_SUMMARY_TITLE_CHARS);

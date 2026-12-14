@@ -194,7 +194,7 @@
     const getDom = typeof deps?.getDom === 'function' ? deps.getDom : () => ({});
     const escapeHtml = typeof deps?.escapeHtml === 'function'
       ? deps.escapeHtml
-      : (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+      : (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
     const getGitDecoration = typeof deps?.getGitDecoration === 'function' ? deps.getGitDecoration : () => null;
     const actionButton = resolveActionButton();
     // A secondary editor group points its tabs at its own stage panel.

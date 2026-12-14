@@ -25,7 +25,7 @@ function registerConversationTransfer(ipcMain, { backendService, userDataPath, a
     const receiptStore = new ConversationTransferStore(root);
     service = new ConversationTransferService({ receiptStore, log, adapters: {
       jenny: new JennyConversationAdapter({ sessionStore: backendService.sessionStore,
-        shadowStore: backendService.shadowStore, transferAssetRoot: ownedDirectory(userDataPath, 'conversation-transfer-assets'), attachmentAssetStore: attachmentAssetStore || backendService.attachmentAssetStore,
+        transferAssetRoot: ownedDirectory(userDataPath, 'conversation-transfer-assets'), attachmentAssetStore: attachmentAssetStore || backendService.attachmentAssetStore,
         isBusy: (sessionId) => isSessionBusy(backendService, { sessionId, store: backendService.sessionStore }) }),
       codex: new CodexConversationAdapter({ env, receiptStore }),
     } });

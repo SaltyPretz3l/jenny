@@ -8,11 +8,7 @@ const test = require('node:test');
 
 const { FileJsonStore } = require('../services/backend/file-json-store');
 
-function deferred() {
-  let resolve;
-  const promise = new Promise((done) => { resolve = done; });
-  return { promise, resolve };
-}
+const { deferred } = require('./helpers/deferred');
 
 function fixture(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-fjs-coalescing-'));

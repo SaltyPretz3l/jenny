@@ -100,7 +100,8 @@ function createCommandRouter({
   if (!isRecord(clients) || typeof clients.authorize !== 'function') {
     throw new TypeError('Command router requires client registry.');
   }
-  if (!isRecord(leases) || typeof leases.owns !== 'function') {
+  const teamHost = typeof authorize === 'function';
+  if (!teamHost && (!isRecord(leases) || typeof leases.owns !== 'function')) {
     throw new TypeError('Command router requires control leases.');
   }
   if (!isRecord(receipts) || typeof receipts.run !== 'function') {
@@ -120,7 +121,6 @@ function createCommandRouter({
   const identity = createIdentityCheck({ clients, bootEpoch, disposed, authorize });
   // Slice 3-2: the per-row check behind the list and runtime filters, through the same function.
   const allows = createAccessCheck({ authorize });
-  const teamHost = typeof authorize === 'function';
   // Slice 3-5: a team host (built with `authorize`) names the actor as a user message's author (null, refused, without
   // a valid member id); the single-owner host's constant owner actor is never an author.
   const trustedAuthor = teamHost ? (context) => memberAuthor(context?.actor?.member_id) : () => undefined;
@@ -293,7 +293,7 @@ function createCommandRouter({
   }
 
   const listSessions = createSessionList({ backend, identity, allows, safeSession, safeBackendError, waitingCounts: teamHost });
-  const control = createControlHandlers({ leases, identity, allows, teamHost, trustedAuthor, backend, hasSession, publish });
+  const control = teamHost ? null : createControlHandlers({ leases, identity, hasSession, publish });
   // Slice 3-6b. The existence check of the decisions and `session.view` is cache-neutral (no transcript load).
   const sessionExists = (id) => (typeof backend.sessionStore?.peekSessionSummary === 'function'
     ? backend.sessionStore.peekSessionSummary(id) != null : hasSession(id));
@@ -319,7 +319,7 @@ function createCommandRouter({
     });
     if (!value) return hostFailure('conflict', 'session_not_found', command.request_id);
     if (value.ok === false) return hostFailure('invalid', value.reason, command.request_id);
-    value.control = leases.get(command.session_id);
+    value.control = teamHost ? null : leases.get(command.session_id);
     decisions.noteSnapshot(command.session_id, context);
     // Row 175 F18: a team host's snapshot names who views the conversation now.
     if (teamHost) {
@@ -569,9 +569,9 @@ function createCommandRouter({
         case 'sessions.create': return createSession(command, context);
         case 'sessions.snapshot': return snapshot(command, command.params, context);
         case 'session.view': return decisions.view(command, context);
-        case 'control.acquire': return control.acquire(command, context);
-        case 'control.heartbeat': return control.heartbeat(command, context);
-        case 'control.release': return control.release(command, context);
+        case 'control.acquire': return control ? control.acquire(command, context) : hostFailure('invalid', 'unsupported_operation', command.request_id);
+        case 'control.heartbeat': return control ? control.heartbeat(command, context) : hostFailure('invalid', 'unsupported_operation', command.request_id);
+        case 'control.release': return control ? control.release(command, context) : hostFailure('invalid', 'unsupported_operation', command.request_id);
         case 'sessions.rename': return renameSession(command, context);
         case 'sessions.preferences': return setPreferences(command, context);
         case 'sessions.delete': return deleteSession(command, context);
@@ -592,7 +592,7 @@ function createCommandRouter({
       revision: currentRevision(sessionId), options: { ...options, boot_epoch: bootEpoch }, prompterOf, teamFields,
       receiptsOf: receiptsReader(teamHost, approvals), reviewOf: teamHost ? approvals?.review?.snapshotOf : undefined });
     if (!value) return null;
-    value.control = leases.get(sessionId);
+    value.control = teamHost ? null : leases.get(sessionId);
     if (teamHost) value.queue = turnQueue.view(sessionId);
     if (threads) value.threads = threads.summaries(sessionId);
     return value;

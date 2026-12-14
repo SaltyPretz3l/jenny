@@ -18,51 +18,6 @@
     };
   }
 
-  function buildAgentProgressSnapshot(message, messages, durableEnabled) {
-    if (!durableEnabled) return null;
-    const liveSteps = Array.isArray(message && message.agent_status_steps) ? message.agent_status_steps : [];
-    if (!liveSteps.length) return null;
-    const terminalCalls = new Set((Array.isArray(messages) ? messages : []).flatMap((entry) => {
-      const result = entry && entry.tool_result;
-      const metadata = result && result.metadata;
-      const hasSingle = isValidatedSubagentReport(metadata && metadata.subagent_report);
-      const batch = metadata && metadata.subagent_batch_report;
-      const hasBatch = batch && typeof batch === 'object' && !Array.isArray(batch)
-        && String(batch.batch_id || '').trim() && isTerminalReportStatus(batch.status)
-        && Array.isArray(batch.tasks) && batch.tasks.length > 0
-        && batch.tasks.every(isValidatedSubagentReport);
-      const callId = String(result && result.call_id || '').trim();
-      return callId && (hasSingle || hasBatch) ? [callId] : [];
-    }));
-    const snapshot = liveSteps.filter((step) => {
-      const isSubagent = String(step?.taskType || step?.task_type || '') === 'sub_agent';
-      const callId = String(step?.toolCallId || step?.tool_call_id || '').trim();
-      return !isSubagent || !callId || !terminalCalls.has(callId);
-    });
-    return snapshot.length
-      ? snapshot.map((step) => {
-        if (!step || typeof step !== 'object') return step;
-        const copy = { ...step };
-        delete copy.childActivity;
-        delete copy.child_activity;
-        return copy;
-      })
-      : null;
-  }
-
-  function isTerminalReportStatus(value) {
-    return ['completed', 'partial', 'failed', 'cancelled', 'rejected', 'skipped_budget']
-      .includes(String(value || '').trim().toLowerCase());
-  }
-
-  function isValidatedSubagentReport(value) {
-    return Boolean(value && typeof value === 'object' && !Array.isArray(value)
-      && String(value.task_id || '').trim() && String(value.summary || '').trim()
-      && isTerminalReportStatus(value.status)
-      && Array.isArray(value.evidence) && Array.isArray(value.tools_used)
-      && Array.isArray(value.uncertainties));
-  }
-
   function createTerminalMergeUtils(deps = {}) {
     const {
       normalizeId = (value) => String(value || '').trim(),
@@ -461,5 +416,5 @@
     };
   }
 
-  return { buildAgentProgressSnapshot, createTerminalMergeUtils, normalizeUnsavedDurability };
+  return { createTerminalMergeUtils, normalizeUnsavedDurability };
 });

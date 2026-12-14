@@ -15,7 +15,7 @@ const {
   STORAGE_ENGINE_TUNING,
   getFieldDefinition,
   normalizeEngineTuningValue,
-} = require('../renderer/shared/engine-tuning-schema');
+} = require('../shared/engine-tuning-schema');
 
 /* Every schema field persists into this block - including `maxBudgetUsd`,
  * which the v48 migration folded in from its old bare top-level spelling. The

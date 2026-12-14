@@ -250,23 +250,27 @@ function teamRouter({ team = true } = {}) {
   const submit = backend.runtimeApplicationService.submit;
   backend.runtimeApplicationService.submit = (payload, options) => { calls.push({ payload, options }); return submit(payload, options); };
   const clients = new ClientRegistry();
-  const router = createCommandRouter({ backend, clients, leases: new ControlLeases(),
+  const router = createCommandRouter({ backend, clients, ...(team ? {} : { leases: new ControlLeases() }),
     receipts: new CommandReceipts({ filePath: path.join(root, 'receipts.json') }), bootEpoch: 'boot_test',
     eventStream: { publish() {} }, ...(team ? { authorize: () => ({ ok: true }) } : {}) });
   const auth = clients.register('device-a');
   const context = (memberId) => ({ deviceId: 'device-a', clientToken: auth.client_token, isAuthenticated: () => true,
     actor: memberId === SINGLE_OWNER_MEMBER_ID ? singleOwnerActor('device-a')
       : { ...(memberId ? { member_id: memberId } : {}), device_id: 'device-a', role: 'member', state: 'active' } });
-  return { backend, router, auth, calls, context, close() { router.dispose(); backend.dispose(); } };
+  return { backend, router, auth, calls, context, team, close() { router.dispose(); backend.dispose(); } };
 }
 
 async function send(h, memberId, params = { prompt: 'hello' }) {
   const ctx = h.context(memberId);
   const created = await h.router.dispatch(command(h.auth, 'sessions.create', { title: 'Team' }), ctx);
   const sessionId = created.session.session_id;
-  const lease = await h.router.dispatch(command(h.auth, 'control.acquire', { takeover: false }, { session_id: sessionId }), ctx);
-  const result = await h.router.dispatch(command(h.auth, 'chat.send', params, { session_id: sessionId,
-    control_generation: lease.lease.generation, expected_revision: `boot_test:1` }), ctx);
+  const extra = { session_id: sessionId };
+  if (!h.team) {
+    const lease = await h.router.dispatch(command(h.auth, 'control.acquire', { takeover: false }, { session_id: sessionId }), ctx);
+    extra.control_generation = lease.lease.generation;
+    extra.expected_revision = 'boot_test:1';
+  }
+  const result = await h.router.dispatch(command(h.auth, 'chat.send', params, extra), ctx);
   return { result, sessionId };
 }
 
@@ -296,18 +300,17 @@ async function teamRuntimeRouter(t) {
   const h = await runtimeFixture(t);
   h.service.runtimeApplicationService = h.app;
   const clients = new ClientRegistry();
-  const router = createCommandRouter({ backend: h.service, clients, leases: new ControlLeases(),
+  const router = createCommandRouter({ backend: h.service, clients,
     receipts: new CommandReceipts({ filePath: path.join(h.service.options.userDataPath, 'r.json') }),
     bootEpoch: 'boot_test', eventStream: { publish() {} }, authorize: () => ({ ok: true }) });
   t.after(() => router.dispose());
   const auth = clients.register('device_a');
   const ctx = (memberId) => ({ deviceId: 'device_a', clientToken: auth.client_token, isAuthenticated: () => true,
     actor: { ...(memberId ? { member_id: memberId } : {}), device_id: 'device_a', role: 'member', state: 'active' } });
-  const lease = await router.dispatch(command(auth, 'control.acquire', {}, { session_id: h.sessionId }), ctx(M));
-  const mutation = (operation, params, memberId, revision) => router.dispatch(command(auth, operation, params, {
-    session_id: h.sessionId, control_generation: lease.lease.generation, expected_revision: `boot_test:${revision}` }), ctx(memberId));
-  const start = (memberId, params = {}, revision = 0) => mutation('sessionRuntime.start', { prompt: 'Team task', purpose: 'Inspect',
-    limits: { inference_requests: 3, input_tokens: 96, output_tokens: 96 }, ...params }, memberId, revision);
+  const mutation = (operation, params, memberId) => router.dispatch(command(auth, operation, params, {
+    session_id: h.sessionId }), ctx(memberId));
+  const start = (memberId, params = {}) => mutation('sessionRuntime.start', { prompt: 'Team task', purpose: 'Inspect',
+    limits: { inference_requests: 3, input_tokens: 96, output_tokens: 96 }, ...params }, memberId);
   return { h, router, mutation, start };
 }
 
@@ -360,9 +363,8 @@ test('a team host refuses chat.send and sessionRuntime.start when the actor yiel
   const created = await h.router.dispatch(command(h.auth, 'sessions.create', { title: 'Team' }), ctx);
   const sessionId = created.session.session_id;
   const lease = await h.router.dispatch(command(h.auth, 'control.acquire', { takeover: false }, { session_id: sessionId }), ctx);
-  assert.equal(lease.error.reason, 'member_author_required', JSON.stringify(lease));
-  const result = await h.router.dispatch(command(h.auth, 'chat.send', { prompt: 'hello' }, { session_id: sessionId,
-    control_generation: 1, expected_revision: 'boot_test:1' }), ctx);
+  assert.equal(lease.error.reason, 'unsupported_operation', JSON.stringify(lease));
+  const result = await h.router.dispatch(command(h.auth, 'chat.send', { prompt: 'hello' }, { session_id: sessionId }), ctx);
   assert.equal(result.error.reason, 'member_author_required', JSON.stringify(result));
   assert.equal(h.calls.length, 0, 'nothing was submitted');
   const runtime = await teamRuntimeRouter(t);

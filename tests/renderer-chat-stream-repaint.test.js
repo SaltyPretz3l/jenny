@@ -320,23 +320,26 @@ test('live multi-tool stream: post-tool deltas keep painting, no mid-stream inte
   // time to run while the tool is still executing.
   await waitForUi(window, 100);
 
+  // The tool result lands before the next generation streams, the order a real sidecar sends:
+  // the backend splits text only where a tool opens, so text streamed while a tool ran would be
+  // saved after its result and move there at the terminal handoff (row 235 message-first fold).
+  await emit({ type: 'tool_result', callId: 'c1', toolName: 'write_file', summary: 'Write a.md', content: 'ok', isError: false, durationMs: 5 });
   // NOTE: the harness gotcha — `aggregate` is CUMULATIVE across tool
   // iterations (services/backend/tool-loop.js aggregate = assistantText +
   // iterationText), so every delta below carries the monotonic prefix.
   await emit({ type: 'delta', content: 'Sentence one. ', aggregate: 'Sentence one. ' });
   await emit({ type: 'delta', content: 'Sentence two. ', aggregate: 'Sentence one. Sentence two. ' });
-  await emit({ type: 'tool_result', callId: 'c1', toolName: 'write_file', summary: 'Write a.md', content: 'ok', isError: false, durationMs: 5 });
-  await waitForUi(window, 100);
+  await waitForUiState(window, () => /Sentence two\./.test(timeline.textContent), { timeoutMs: 5000 });
   assert.match(
     timeline.textContent,
     /Sentence two\./,
-    'pre-tool_result text must be painted once the tool result lands'
+    'text after the tool result must paint while the turn is live'
   );
 
   // The regression: deltas AFTER the first tool cycle stopped painting until
   // complete. Each one must now paint without needing another stream event.
   await emit({ type: 'delta', content: 'Sentence three. ', aggregate: 'Sentence one. Sentence two. Sentence three. ' });
-  await waitForUi(window, 100);
+  await waitForUiState(window, () => /Sentence three\./.test(timeline.textContent), { timeoutMs: 5000 });
   assert.match(
     timeline.textContent,
     /Sentence three\./,
@@ -344,7 +347,7 @@ test('live multi-tool stream: post-tool deltas keep painting, no mid-stream inte
   );
 
   await emit({ type: 'delta', content: 'Sentence four. ', aggregate: 'Sentence one. Sentence two. Sentence three. Sentence four. ' });
-  await waitForUi(window, 100);
+  await waitForUiState(window, () => /Sentence four\./.test(timeline.textContent), { timeoutMs: 5000 });
   assert.match(
     timeline.textContent,
     /Sentence four\./,

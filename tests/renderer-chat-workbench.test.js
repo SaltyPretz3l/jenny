@@ -10,7 +10,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { JSDOM } = require('jsdom');
 
-const model = require('../renderer/shared/workbench-layout-model');
+const model = require('../shared/workbench-layout-model');
 const ops = require('../renderer/shared/workbench-layout-ops');
 const workbenchUtils = require('../renderer/features/renderer-ide-workbench');
 const { createChatWorkbench } = require('../renderer/chat/renderer-chat-workbench');
@@ -75,6 +75,8 @@ function setup(opts = {}) {
     rail: () => rail.state(),
     isActivityAvailable: () => true,
     closeActivity: () => { calls.closeActivity += 1; doc.getElementById('chatContextPanel').classList.remove('activity-mode'); },
+    ...(opts.contextMenu ? { contextMenu: opts.contextMenu } : {}),
+    ...(opts.panelMenuItems ? { panelMenuItems: opts.panelMenuItems } : {}),
   });
   const q = (s) => doc.querySelector(s);
   return { dom, win, doc, storage, bench, rail, calls, setWidth: (w) => { width = w; }, q, icon: (id) => q(`.chat-right-rail [data-rail-view="${id}"]`) };
@@ -104,6 +106,20 @@ test('mount adopts the tab row and #chatView as the centre and the Chats content
   assert.equal(rig.doc.documentElement.dataset.chatWorkbench, undefined);
   assert.equal(rig.bench.toggle('chats'), false, 'an unmounted room answers no');
   assert.equal(rig.bench.mount(), true, 'and mounts again');
+});
+
+test('the Chats stack More menu lists the panel actions, then Reset layout (the panel header row is hidden)', () => {
+  let shown = null;
+  const contextMenu = { show: (o) => { shown = o; }, hide: () => {} };
+  const swept = [];
+  const rig = setup({ contextMenu, panelMenuItems: () => [{ label: 'Sweep empty chats', action: () => swept.push(1) }] });
+  assert.equal(rig.bench.mount(), true);
+  rig.q('[data-wb-stack] [data-wb-action="more"]').click();
+  assert.ok(shown, 'the More button opens the menu');
+  assert.deepEqual(shown.items.map((i) => (i.separator ? '---' : i.label)), ['Sweep empty chats', '---', 'Reset layout']);
+  shown.items[0].action();
+  assert.equal(swept.length, 1, 'the panel action runs from the stack menu');
+  rig.bench.unmount();
 });
 
 test('New chat is the Chats stack header action and the folded strip second button', () => {
@@ -545,4 +561,13 @@ test('composition badges: Changes counts without the Changes client, Artifacts d
   assert.equal(given.badges.artifacts(), null, 'no dot while Artifacts is on screen');
   cleanups.forEach((fn) => fn());
   assert.equal(onChanged, null, 'teardown unsubscribes');
+});
+
+// Row 239 F4: a flexed #chatView is laid out twice, and each pass restyles every hidden element under the
+// thread stage's size container (35 ms a keystroke at 1,978 rows); out of flow it is laid out once.
+test('the chat view fills the centre out of flow while it is the centre\'s only child', () => {
+  const { loadCascade, assertDeclares } = require('./helpers/css-cascade');
+  const css = loadCascade();
+  assertDeclares(css, '.chat-workbench-centre', { position: 'relative' });
+  assertDeclares(css, '.chat-workbench-centre > .chat-view:only-child', { position: 'absolute', inset: '0' });
 });

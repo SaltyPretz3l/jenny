@@ -348,7 +348,7 @@ test('runs and limits render translated strings in pseudo, RTL and CJK locales',
     const catalog = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'locales', `${tag}.json`), 'utf8'));
     const strings = catalog.strings || catalog;
     const context = vm.createContext({ inventoryActionButton: require('../renderer/inventory/action-button'), Intl,
-      stringUtils: require('../renderer/shared/string-utils'),
+      stringUtils: require('../shared/string-utils'),
       inventoryTextField: require('../renderer/inventory/text-field'), inventoryNumberInput: require('../renderer/inventory/number-input'),
       inventorySettingsField: require('../renderer/inventory/settings-field'), jennyI18n: { tag: () => tag === 'qps-ploc' ? 'en' : tag,
         t: (key, fallback, params) => String(strings[key] || fallback).replace(/\{(\w+)\}/g, (match, name) => params?.[name] ?? match) } });

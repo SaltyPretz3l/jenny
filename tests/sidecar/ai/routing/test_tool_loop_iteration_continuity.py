@@ -15,7 +15,6 @@ from __future__ import annotations
 from dataclasses import replace
 
 from sidecar.ai.config import ToolPolicyRule, ToolPolicyRuleMatch, ToolPolicySnapshot
-from sidecar.ai.feature_flags import FEATURE_PHASE_EVENTS
 from sidecar.ai.mcp.models import MCPToolDescriptor
 from sidecar.ai.routing.loop_events import IterationStartEvent, PhaseStartedEvent
 from sidecar.ai.routing.loop_runtime import LoopRuntime
@@ -60,7 +59,6 @@ def _pausing_router(engine: _ToolLoopEngine):
     router._config = replace(
         router._config,
         tool_policy_snapshot=_ask_read_policy(),
-        feature_flags={FEATURE_PHASE_EVENTS: True},
     )
     return router
 

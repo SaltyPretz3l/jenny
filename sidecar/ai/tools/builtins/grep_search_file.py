@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING
 
 from sidecar.ai.error_codes import CMP_TOOL_IO_FAILED
 from sidecar.ai.tools.builtins.file_state import open_regular_file
-from sidecar.ai.tools.builtins.filesystem import (
+from sidecar.ai.tools.builtins.filesystem_common import (
     SEARCH_IGNORE_DIRS,
     workspace_relative_path,
 )

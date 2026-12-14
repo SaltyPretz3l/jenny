@@ -14,6 +14,7 @@ const { exportSession } = require('../../services/backend/session-export-import'
 const { createArchive } = require('../../services/data-lifecycle/archive-service');
 const { assertImportComplete, importConversations } = require('../../services/host/maintenance-commands');
 const { readJson, writeJson } = require('../../services/host/durable-json');
+require('./helpers/memo-scrypt').stubForFile();
 
 class StoppedSidecar extends EventEmitter {
   getStatus() { return { phase: 'stopped' }; }
@@ -207,7 +208,7 @@ test('import preflight rejects future canonical stores, malformed payloads and d
   }
 });
 
-test('import rejects malformed UTF-8 and a nonempty shadow store before canonical mutation', async (t) => {
+test('import rejects malformed UTF-8 before canonical mutation', async (t) => {
   const root = tempRoot(t, 'jenny-host-import-strict-');
   const source = sourceSession(root, 'strict');
   const invalidArchive = await createPortableArchive(root, [{ ...source,
@@ -221,19 +222,6 @@ test('import rejects malformed UTF-8 and a nonempty shadow store before canonica
   assert.equal(invalid.error.reason, 'session_payload_invalid');
   assert.deepEqual(invalidBackend.sessionStore.getSessionIds(), []);
   assert.equal(fs.existsSync(path.join(invalidRoot, 'host-import.json')), false);
-
-  const validArchive = await createPortableArchive(root, [source], { name: 'shadow-check.jenny-archive' });
-  const shadowRoot = path.join(root, 'shadow-nonempty');
-  const shadowBackend = createBackend(shadowRoot);
-  t.after(() => closeBackend(shadowBackend));
-  shadowBackend.shadowStore.upsertSession('sess_shadow_only', { title: 'Preserve shadow', messages: [] });
-  const shadow = await importConversations({ backend: shadowBackend, userDataPath: shadowRoot,
-    archivePath: validArchive });
-  assert.equal(shadow.ok, false);
-  assert.equal(shadow.error.reason, 'profile_not_empty');
-  assert.deepEqual(shadowBackend.sessionStore.getSessionIds(), []);
-  assert.ok(shadowBackend.shadowStore.getSession('sess_shadow_only'));
-  assert.equal(fs.existsSync(path.join(shadowRoot, 'host-import.json')), false);
 });
 
 test('failed import-stage cleanup is diagnosed and retried on an exact receipt retry', async (t) => {

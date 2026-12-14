@@ -9,7 +9,7 @@ import pytest
 from sidecar.ai.config import RuntimeConfig
 from sidecar.ai.context.builder import ContextBuilder
 from sidecar.ai.routing.loop_runtime import LoopRuntime
-from sidecar.ai.routing.router import ChatRouter
+from sidecar.ai.routing.router import AgentKernel
 from sidecar.ai.tools.models import GenerationResult
 from sidecar.runtime.chat_decision_render import _chat_response_from_decision
 from sidecar.runtime.chat_models import ChatRequestContext
@@ -59,7 +59,7 @@ def _decision_for(
         ),
         mode="assist",
     )
-    router = ChatRouter(
+    router = AgentKernel(
         config=config,
         engine=_Engine(
             GenerationResult(

@@ -79,6 +79,11 @@ test('validateProtectedPaths bounds the list and refuses duplicates under case f
   assert.equal(validateProtectedPaths([...full, 'one-more']).ok, false);
   assert.equal(validateProtectedPaths(['Config', 'config']).ok, false);
   assert.equal(validateProtectedPaths(['a/B', 'A/b']).ok, false);
+  assert.equal(validateProtectedPaths(['config/ß', 'config/ss']).ok, false);
+  assert.equal(validateProtectedPaths(['straße', 'STRASSE']).ok, false);
+  assert.equal(validateProtectedPaths(['ǅ', 'ǆ']).ok, false);
+  assert.equal(validateProtectedPaths(['İ', 'i̇']).ok, false);
+  assert.deepEqual(validateProtectedPaths(['config/ß', 'config/ss2']), { ok: true });
   assert.equal(validateProtectedPaths(['a', 'a']).ok, false);
   assert.equal(validateProtectedPaths(['a', '.git']).ok, false);
   assert.equal(validateProtectedPaths(['a', null]).ok, false);

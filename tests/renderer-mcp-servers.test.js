@@ -8,6 +8,9 @@ const { resolveMcpServerBadge, mapMcpFailureMessage } = require('../renderer/she
 const { flush, discovery, pendingServer, harness, REA_COMMAND, openDrawer, saveEditor,
   drawerSwitch } = require('./helpers/renderer-mcp-servers-harness');
 
+// Destructive actions confirm in the app (h.confirms); a native dialog on the window is a regression.
+const nativeConfirms = (h) => { const hits = []; h.dom.window.confirm = () => hits.push(1); return hits; };
+
 test('prompt counts appear once in summary and Details, including zero without readiness', async t => {
   const h = harness(t, { initialState: discovery({ servers: [pendingServer({ name: 'rea', promptsCount: 2,
     readiness: { healthy: true, tools: 3, prompts: 99, checkedAt: '2026-10-14T12:00:00Z' } })] }) });
@@ -128,6 +131,7 @@ test('Edit stays in the drawer and preserves bounded stdio arguments', async (t)
 
 test('pending Review opens one drawer for inspection and approval', async (t) => {
   const h = harness(t, { initialState: discovery({ servers: [pendingServer()] }) });
+  const native = nativeConfirms(h);
   h.controller.bind();
   await flush();
   const trigger = h.extensionsCard.querySelector('[data-mcp-servers-action="details"]');
@@ -139,10 +143,11 @@ test('pending Review opens one drawer for inspection and approval', async (t) =>
   assert.equal(drawer.querySelector('[data-mcp-servers-action="approve"]').disabled, true);
   drawer.querySelector('[data-mcp-servers-action="test"]').click();
   await flush();
-  assert.match(h.confirms[0].title, /Inspect MCP connection/);
-  assert.match(h.confirms[0].message, /weather-mcp --stdio/);
-  assert.deepEqual(h.calls.slice(0, 2), [['test', { name: 'weather' }],
-    ['test', { name: 'weather', confirmed: true }]]);
+  // The page never confirms a stdio command itself, and never claims a confirmation (JB-001).
+  assert.deepEqual(h.confirms, []);
+  assert.deepEqual(native, []);
+  assert.deepEqual(h.calls.slice(0, 1), [['test', { name: 'weather' }]]);
+  assert.equal(h.calls.some((call) => call[0] === 'test' && 'confirmed' in call[1]), false);
   drawer = h.dom.window.document.getElementById('mcpServerDetailsDrawer');
   assert.match(drawer.textContent, /forecast/);
   assert.match(drawer.textContent, /Get a forecast/);
@@ -150,7 +155,7 @@ test('pending Review opens one drawer for inspection and approval', async (t) =>
   assert.equal(approve.disabled, false);
   approve.click();
   await flush();
-  assert.deepEqual(h.calls[2], ['approve', { name: 'weather' }]);
+  assert.deepEqual(h.calls[1], ['approve', { name: 'weather' }]);
 });
 
 test('in-progress drawer actions are visibly disabled and restored after failure', async (t) => {
@@ -197,6 +202,7 @@ test('approved switch uses inv-toggle-change and removal uses shared danger conf
   const approved = pendingServer({ trust: { status: 'approved', configuration_digest: 'a'.repeat(64),
     advertised_tools_digest: 'b'.repeat(64), reviewed_at: '2026-08-17T00:00:00Z' } });
   const h = harness(t, { initialState: discovery({ servers: [approved] }) });
+  const native = nativeConfirms(h);
   h.controller.bind();
   await flush();
   const toggle = h.extensionsCard.querySelector('[role="switch"]');
@@ -216,6 +222,7 @@ test('approved switch uses inv-toggle-change and removal uses shared danger conf
   await flush();
   assert.deepEqual(h.calls[1], ['remove', { name: 'weather' }]);
   assert.match(h.confirms[0].title, /Remove MCP connection/);
+  assert.deepEqual(native, [], 'the removal asks in the app, not through the window');
   assert.equal(h.dom.window.document.getElementById('mcpServerDetailsDrawer').hidden, true);
 });
 
@@ -318,7 +325,7 @@ test('in the app, where require is Monaco\'s AMD loader, the group renders befor
   dom.window.jennyShell = { mcpDiscovery: { getState: async () => discovery({ servers: [pendingServer()] }) },
     mcpAuth: { getStatus: async () => ({ loaded: true, store: { status: 'ready' }, servers: [] }) } };
   const sandbox = { console, setTimeout, clearTimeout, setImmediate,
-    stringUtils: require('../renderer/shared/string-utils'),
+    stringUtils: require('../shared/string-utils'),
     rendererMcpServersRea: require('../renderer/shell/renderer-mcp-servers-rea'),
     inventoryDrawer: require('../renderer/inventory/drawer'),
     inventoryActionButton: require('../renderer/inventory/action-button'), inventoryTextField: require('../renderer/inventory/text-field'),
@@ -334,13 +341,6 @@ test('in the app, where require is Monaco\'s AMD loader, the group renders befor
     assert.ok(group, 'the group is drawn');
     assert.equal(group.querySelector('[data-mcp-server-row]'), null, 'rows wait for the Models services');
   } finally { controller.dispose(); }
-});
-
-test('MCP controller does not use native window confirmation', () => {
-  const source = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'shell',
-    'renderer-mcp-servers.js'), 'utf8');
-  assert.doesNotMatch(source, /windowRef\.confirm|window\.confirm/);
-  assert.match(source, /confirmDanger/);
 });
 
 test('authenticated editor preserves the opaque credential reference', async (t) => {
@@ -471,10 +471,9 @@ test('the preset line is Windows-only, Add-only, and a blank Add carries no hidd
 
 test('review tags read-only claims and the switch sends a pending row back to review', async (t) => {
   const h = harness(t, { initialState: discovery({ servers: [pendingServer()] }), bridge: {
-    testServer: async (payload) => (payload.confirmed ? { ok: true, tool_count: 2, tools_digest: 'b'.repeat(64),
+    testServer: async () => ({ ok: true, tool_count: 2, tools_digest: 'b'.repeat(64),
       tools: [{ name: 'forecast', description: 'Get a forecast', schema_digest: 'c'.repeat(64), read_only_claim: true },
-        { name: 'alert', description: 'Send an alert', schema_digest: 'd'.repeat(64) }] }
-      : { ok: false, confirmation_required: true, command: 'weather-mcp', args: ['--stdio'] }),
+        { name: 'alert', description: 'Send an alert', schema_digest: 'd'.repeat(64) }] }),
   } });
   h.controller.bind();
   await flush();

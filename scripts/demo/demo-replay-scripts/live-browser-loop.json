@@ -1,0 +1,61 @@
+{
+  "version": 1,
+  "calls": [
+    {
+      "reasoning": "Open the local Ledger Live dashboard in the browser panel and inspect its rendered controls.",
+      "text": "Opening the live dashboard to verify its current state.",
+      "tool_calls": [
+        {
+          "tool_id": "browser",
+          "arguments": {
+            "action": "navigate",
+            "url": "{{fixtureUrl}}"
+          }
+        }
+      ]
+    },
+    {
+      "reasoning": "Click the Add lunch button to confirm the live total updates before promoting the status badge.",
+      "text": "Testing the interactive total button in the live view.",
+      "tool_calls": [
+        {
+          "tool_id": "browser",
+          "arguments": {
+            "action": "click",
+            "ref": "r1"
+          }
+        }
+      ]
+    },
+    {
+      "reasoning": "Now update the status badge in web/index.html from Draft to Live and reload to verify.",
+      "text": "The total updated cleanly. Promoting the status badge to Live:",
+      "tool_calls": [
+        {
+          "tool_id": "edit_file",
+          "arguments": {
+            "file_path": "web/index.html",
+            "old_string": "class=\"badge\">Draft",
+            "new_string": "class=\"badge ready\">Live"
+          }
+        }
+      ]
+    },
+    {
+      "reasoning": "Reload the live page so the updated green Live badge is verified visually.",
+      "text": "Reloading the browser panel to confirm the change.",
+      "tool_calls": [
+        {
+          "tool_id": "browser",
+          "arguments": {
+            "action": "navigate",
+            "url": "reload"
+          }
+        }
+      ]
+    },
+    {
+      "text": "Verified live: the status badge now reads **Live** in green and the interactive total calculation works as expected."
+    }
+  ]
+}

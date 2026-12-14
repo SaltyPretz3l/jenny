@@ -14,6 +14,7 @@ const { LIMITS } = require('../../server/team/collab-contract');
 const { brainScope, buildChannelContext, cutUtf8, sameAudience, systemText } = require('../../server/team/channel-jenny-context');
 const { channelProject } = require('../../services/host/team-chat-schema');
 const { createChatFixture, ALICE, BOB, ALICE_DEVICE, BOB_DEVICE } = require('./helpers/team-chat-fixture');
+require('./helpers/no-disk-flush').stubForFile();
 
 const NAMES = { [ALICE]: { name: 'Alice', role: 'owner' }, [BOB]: { name: 'Bob', role: 'member' } };
 const speakersOf = (id) => NAMES[id];

@@ -13,6 +13,7 @@ const test = require('node:test');
 const { LIMITS } = require('../../server/team/member-schema');
 const { dataFrames } = require('./helpers/session-scope-fixture');
 const { createTeamProjectFixture } = require('./helpers/team-project-fixture');
+require('./helpers/no-disk-flush').stubForFile();
 
 const changed = (projectId, reason) => ({ project_id: projectId, reason });
 

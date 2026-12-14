@@ -12,12 +12,13 @@ from types import ModuleType
 
 import pytest
 
-from sidecar.ai.tools.builtins.python_runtime import interpreter, pip_bootstrap
+from sidecar.ai.tools.builtins.python_runtime import interpreter, pip_bootstrap, runtime_wheelhouse
 
 ROOT = Path(__file__).resolve().parents[2]
 WHEEL_FILENAMES = (
     "contourpy-1.4.0-cp313-cp313-win_amd64.whl",
     "cycler-0.12.1-py3-none-any.whl",
+    "duckdb-2.0.1-cp312-abi3-win_amd64.whl",
     "fonttools-4.67.0-cp313-cp313-win_amd64.whl",
     "kiwisolver-1.5.1-cp313-cp313-win_amd64.whl",
     "matplotlib-3.10.8-cp313-cp313-win_amd64.whl",
@@ -358,6 +359,40 @@ def test_bundle_checker_rejects_corrupt_wheel(tmp_path: Path) -> None:
     assert any("checksum mismatch" in violation for violation in violations)
 
 
+@pytest.mark.parametrize(
+    "rejected_wheel",
+    [
+        "duckdb-2.0.1-cp314-abi3-win_amd64.whl",
+        "duckdb-2.0.1-cp312-abi3-manylinux_2_17_x86_64.whl",
+        "duckdb-2.0.1-pp312-abi3-win_amd64.whl",
+        "duckdb-2.0.1-cp3x-abi3-win_amd64.whl",
+    ],
+)
+def test_bundle_checker_rejects_stable_abi_wheel_outside_the_target(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    rejected_wheel: str,
+) -> None:
+    checker = _load_script("scripts/checks/check_python_runtime_bundle.py", "checker_abi3")
+    monkeypatch.setattr(
+        sys.modules[__name__],
+        "WHEEL_FILENAMES",
+        tuple(
+            rejected_wheel if name.startswith("duckdb-") else name for name in WHEEL_FILENAMES
+        ),
+    )
+    embed, wheelhouse = _build_valid_bundle(tmp_path)
+
+    violations = checker.validate_python_runtime_bundle(
+        tmp_path,
+        embed_dir=embed,
+        wheelhouse_dir=wheelhouse,
+        probe_python=False,
+    )
+
+    assert f"python runtime wheel targets the wrong platform: {rejected_wheel}" in violations
+
+
 def test_bundle_checker_fails_closed_when_generated_resources_are_absent(
     tmp_path: Path,
 ) -> None:
@@ -456,7 +491,7 @@ def test_embeddable_runtime_bootstraps_pip_from_verified_wheel(
         pip_bootstrap, "_probe_pip", lambda _python, **_kwargs: next(availability)
     )
 
-    interpreter._ensure_offline_pip(python_executable, wheelhouse)
+    pip_bootstrap._ensure_offline_pip(python_executable, wheelhouse)
 
     assert (runtime / "Lib" / "site-packages" / "pip" / "__init__.py").is_file()
     assert (runtime / "Lib" / "site-packages" / "pip-26.2.dist-info" / "METADATA").is_file()
@@ -487,10 +522,10 @@ def test_runtime_readiness_fingerprint_changes_with_transitive_lock(tmp_path: Pa
     manifest = wheelhouse / interpreter.WHEELHOUSE_MANIFEST_FILENAME
     config = {"tools_python_runtime_wheelhouse_dir": str(wheelhouse)}
     manifest.write_text(json.dumps({"runtime_lock_sha256": "a" * 64}), encoding="utf-8")
-    first = interpreter._runtime_requirements_fingerprint(config)
+    first = runtime_wheelhouse._runtime_requirements_fingerprint(config)
     manifest.write_text(json.dumps({"runtime_lock_sha256": "b" * 64}), encoding="utf-8")
 
-    second = interpreter._runtime_requirements_fingerprint(config)
+    second = runtime_wheelhouse._runtime_requirements_fingerprint(config)
 
     assert first != second
     assert interpreter._marker_matches_expected(

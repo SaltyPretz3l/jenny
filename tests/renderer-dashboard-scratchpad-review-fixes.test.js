@@ -152,3 +152,98 @@ test('the widget replaces "Saving…" with an error when the debounced save fail
   assert.equal(body.querySelector('[data-scratchpad-note]').dataset.state, 'error');
   widget.dispose();
 });
+
+// ---- shared renderer scratchpad limits (row 236 W2.3) ----
+
+const LIMITS_PATH = require.resolve('../renderer/features/renderer-scratchpad-limits.js');
+const LIMIT_CONSUMER_PATHS = [
+  '../renderer/features/renderer-dashboard-scratchpad-actions.js',
+  '../renderer/features/renderer-dashboard-widgets-scratchpad.js',
+  '../renderer/features/renderer-dashboard-widgets-scratchpad-markup.js',
+  '../renderer/features/renderer-dashboard-widgets-scratchpad-status.js',
+  '../renderer/features/renderer-dashboard-widgets-scratchpad-menus.js',
+  '../renderer/features/renderer-dashboard-widgets-scratchpad-events.js',
+  '../renderer/features/renderer-scratchpad-pin.js',
+  '../renderer/features/renderer-scratchpad-capture.js',
+].map((file) => require.resolve(file));
+
+// Loads every renderer consumer of the limits fresh, with the shared limits global replaced.
+function loadConsumersWithLimits(overrides) {
+  const shared = require('../renderer/features/renderer-scratchpad-limits.js');
+  const previous = globalThis.rendererScratchpadLimits;
+  globalThis.rendererScratchpadLimits = Object.freeze({ ...shared, ...overrides });
+  LIMIT_CONSUMER_PATHS.forEach((file) => { delete require.cache[file]; });
+  const [actions, widget, , , , , pin, capture] = LIMIT_CONSUMER_PATHS.map((file) => require(file));
+  return {
+    actions, widget, pin, capture,
+    restore() {
+      if (previous === undefined) delete globalThis.rendererScratchpadLimits;
+      else globalThis.rendererScratchpadLimits = previous;
+      LIMIT_CONSUMER_PATHS.forEach((file) => { delete require.cache[file]; });
+    },
+  };
+}
+
+test('the renderer scratchpad limits equal the main-process schema values', () => {
+  const limits = require(LIMITS_PATH);
+  const schema = require('../services/home-config-schema.js');
+  assert.deepEqual({ ...limits }, {
+    MAX_NOTES: schema.MAX_HOME_SCRATCHPAD_NOTES,
+    MAX_TITLE_CHARS: schema.MAX_HOME_SCRATCHPAD_TITLE_CHARS,
+    MAX_NOTE_CHARS: schema.MAX_HOME_SCRATCHPAD_CHARS,
+    MAX_PINS: schema.MAX_HOME_SCRATCHPAD_PINS,
+    ROWS_MIN: schema.HOME_SCRATCHPAD_ROWS_MIN,
+    ROWS_MAX: schema.HOME_SCRATCHPAD_ROWS_MAX,
+    ROWS_DEFAULT: schema.HOME_SCRATCHPAD_ROWS_DEFAULT,
+  });
+  assert.equal(Object.isFrozen(limits), true);
+});
+
+test('actions, widget, pin controller and capture popover all read the one shared limits object', async (t) => {
+  const loaded = loadConsumersWithLimits({ MAX_NOTES: 2, MAX_PINS: 1, MAX_NOTE_CHARS: 123 });
+  t.after(() => loaded.restore());
+
+  // actions: the note cap and the pin cap.
+  let current = { ...twoNotesActive('note-1'), pins: ['note-1'] };
+  const { shell } = createShellStub(() => current);
+  const actions = loaded.actions.createScratchpadActions({
+    shell, getScratchpad: () => current, nowProvider: () => FIXED_NOW, ...createTimerStub(),
+  });
+  t.after(() => actions.dispose());
+  assert.match((await actions.addNote()).error, /Up to 2 notes/);
+  assert.match((await actions.pinNote('note-2')).error, /Up to 1 pinned/);
+
+  // widget: the add button at the cap and the field's maxlength.
+  const dom = new JSDOM('<section id="body"></section><div id="pinnedNoteTabs"></div><div id="pinnedNoteLayer"></div>');
+  t.after(() => dom.window.close());
+  const body = dom.window.document.getElementById('body');
+  const widget = loaded.widget.createScratchpadWidget({ textField: inventoryTextField, actionButton: inventoryActionButton, actions: { flushSave() {} } });
+  t.after(() => widget.dispose());
+  widget.render(body, flagOnCtx(twoNotesActive('note-1')));
+  assert.equal(body.querySelector('[data-scratchpad-add]').disabled, true);
+  assert.equal(body.querySelector('#homeScratchpadInput').maxLength, 123);
+
+  // pin controller: the expanded editor's maxlength.
+  const state = { homeConfig: { scratchpad: { notes: twoNotesActive('note-1').notes, activeNoteId: 'note-1', settings: {}, pins: ['note-1'] } } };
+  const pin = loaded.pin.createScratchpadPinController({
+    documentRef: dom.window.document,
+    layerEl: dom.window.document.getElementById('pinnedNoteLayer'),
+    tabsEl: dom.window.document.getElementById('pinnedNoteTabs'),
+    actionButton: inventoryActionButton,
+    textField: inventoryTextField,
+    getState: () => state,
+    actions: {},
+  });
+  t.after(() => pin.dispose());
+  pin.render();
+  dom.window.document.querySelector('[data-pin-expand="note-1"]').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
+  assert.equal(dom.window.document.getElementById('scratchpadPinEditor').maxLength, 123);
+
+  // capture popover: the input's maxlength.
+  const capture = loaded.capture.createScratchpadCaptureController({
+    documentRef: dom.window.document, textField: inventoryTextField, onCapture: () => Promise.resolve({ ok: true }),
+  });
+  t.after(() => capture.dispose());
+  capture.open();
+  assert.equal(dom.window.document.getElementById('scratchpadCaptureInput').maxLength, 123);
+});

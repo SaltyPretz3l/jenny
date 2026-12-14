@@ -12,9 +12,9 @@ const inventory = {
   statusRow: require('../renderer/inventory/status-row'),
 };
 const settle = () => new Promise((resolve) => setImmediate(resolve));
-function harness({ fail = false, catalogs, delay, routing } = {}) {
+function harness({ fail = false, catalogs, delay, routing, helper } = {}) {
   const dom = new JSDOM('<div id="toolsConfigFieldList"><div data-subagent-routing-host></div></div>');
-  let features = { subagentRouting: normalizeSubagentRouting(routing), subagentModelCatalogs: catalogs || {
+  let features = { ...(helper ? { localSubagentEngine: helper } : {}), subagentRouting: normalizeSubagentRouting(routing), subagentModelCatalogs: catalogs || {
     chatgpt: { available: true, stale: false, models: [{ id: 'astra', label: 'Astra', reasoning_efforts: ['low', 'high'] },
       { id: 'luna', label: 'Luna', reasoning_efforts: ['medium'] }] },
     'codex-cli': { available: true, models: [{ id: 'codex-cli/default', reasoning_efforts: ['low', 'high'] }] },
@@ -79,13 +79,13 @@ test('Tools keeps the switch, then a read-only Helper models row that names the 
   const pointer = h.container.querySelector('.roles-pointer');
   assert.equal(h.container.querySelector('[data-subagent-routing-host] .settings-field'), pointer, 'first row of the routing host');
   assert.equal(pointer.querySelector('.settings-field-title').textContent, 'Helper models');
-  assert.equal(pointer.querySelector('.settings-field-help').textContent, 'ChatGPT chats hand side work to Luna.');
+  assert.equal(pointer.querySelector('.settings-field-help').textContent, 'ChatGPT chats hand side work to Luna. No local helper is set.');
   assert.equal(pointer.querySelector('[data-open-model-roles]').textContent, 'Change in Models');
   const provider = h.container.querySelector('[data-settings-field="subagent-routing-provider"]');
   assert.equal(provider.querySelector('.settings-field-title').textContent, 'Limits for');
   assert.equal(provider.querySelector('.settings-field-help').textContent, 'These apply to helpers under this provider. Changes save as you make them.');
   h.change('provider', 'codex-cli');
-  assert.equal(h.container.querySelector('.roles-pointer .settings-field-help').textContent, 'Codex CLI chats hand side work to the same model as the chat.');
+  assert.equal(h.container.querySelector('.roles-pointer .settings-field-help').textContent, 'Codex CLI chats hand side work to the same model as the chat. No local helper is set.');
   assert.deepEqual([...h.container.querySelectorAll('[data-settings-field] .settings-field-title')].map((el) => el.textContent).slice(0, 6),
     ['Helper models', 'Limits for', 'Default effort', 'Preferred models in order', 'Allowed models', 'Maximum effort']);
   assert.deepEqual([...h.container.querySelectorAll('[data-subagent-action]')].map((el) => el.dataset.subagentAction), ['reset', 'refresh']);
@@ -281,12 +281,82 @@ test('the provider select offers API providers and saves a namespaced allowed mo
   const options = [...h.container.querySelector('#subagent-provider').options].map((row) => row.value);
   assert.deepEqual(options, ['chatgpt', 'codex-cli', 'api-provider']);
   h.change('provider', 'api-provider');
-  assert.equal(h.container.querySelector('.roles-pointer .settings-field-help').textContent, 'API providers chats hand side work to Anthropic API · claude-sonnet-5-5.');
+  assert.equal(h.container.querySelector('.roles-pointer .settings-field-help').textContent, 'API providers chats hand side work to Anthropic API · claude-sonnet-5-5. No local helper is set.');
   h.change('effort', 'low');
   await settle();
   assert.deepEqual(h.writes[0].subagentRouting['api-provider'],
     { defaultModel: full, defaultEffort: 'low', preferredModels: [], allowedModels: [], maxEffort: '' });
   assert.equal(h.getFeatures().subagentRouting['api-provider'].defaultModel, full);
   assert.equal(normalizeFeatureState({ subagentRouting: { 'api-provider': { defaultModel: full } } }).subagentRouting['api-provider'].defaultModel, full);
+  h.controller.dispose();
+});
+
+const pointerText = (h) => h.container.querySelector('.roles-pointer .settings-field-help').textContent;
+const allowedOption = (h) => [...h.container.querySelector('#subagent-allowed').options].find((option) => option.value === 'local');
+
+test('row 179: the Helper models row names the picked local helper, the none case, and a local default', async () => {
+  const h = harness({ routing: { chatgpt: { defaultModel: 'luna' } }, helper: { engine: 'ninfer', model: 'Qwen4-35B-A3B' } });
+  await settle();
+  assert.equal(pointerText(h), 'ChatGPT chats hand side work to Luna. Local helper: Qwen4-35B-A3B on NInfer.');
+  assert.equal(h.container.querySelectorAll('.roles-pointer [data-open-model-roles]').length, 1);
+  h.getFeatures().localSubagentEngine = { engine: 'llama-server', model: 'gemma' }; sync(h.container);
+  assert.equal(pointerText(h), 'ChatGPT chats hand side work to Luna. Local helper: gemma on llama-server.');
+  h.getFeatures().localSubagentEngine = { engine: '', model: '' }; sync(h.container);
+  assert.equal(pointerText(h), 'ChatGPT chats hand side work to Luna. No local helper is set.');
+  h.getFeatures().localSubagentEngine = { engine: 'ninfer', model: 'Qwen4-35B-A3B' };
+  h.getFeatures().subagentRouting.chatgpt.defaultModel = 'local'; sync(h.container);
+  assert.equal(pointerText(h), 'ChatGPT chats hand side work to the local helper. Local helper: Qwen4-35B-A3B on NInfer.');
+  h.controller.dispose();
+});
+
+test('row 179: a saved default of local is never stale and the effort rows treat it as a model with no listed efforts', async () => {
+  const h = harness({ routing: { chatgpt: { defaultModel: 'local' } } });
+  await settle();
+  assert.doesNotMatch(h.container.textContent, /no longer available/);
+  assert.equal(h.container.querySelector('#subagent-effort').disabled, true);
+  assert.deepEqual([...h.container.querySelector('#subagent-effort').options].map((option) => option.value), ['']);
+  h.getFeatures().subagentRouting.chatgpt.defaultModel = 'missing'; sync(h.container);
+  assert.match(h.container.textContent, /Saved default is no longer available/);
+  h.controller.dispose();
+});
+
+test('row 179: Allowed models offers the local helper only once, disabled until a helper is picked', async () => {
+  const h = harness();
+  await settle();
+  assert.deepEqual([...h.container.querySelector('#subagent-allowed').options].map((option) => option.value), ['', 'astra', 'luna', 'local'], 'after the catalog models');
+  assert.equal(allowedOption(h).textContent, 'Local helper');
+  assert.equal(allowedOption(h).disabled, true, 'no helper is picked');
+  h.getFeatures().localSubagentEngine = { engine: 'llama-server', model: 'gemma' }; sync(h.container);
+  assert.equal(allowedOption(h).disabled, false);
+  h.change('allowed', 'local'); await settle();
+  assert.deepEqual(h.writes.at(-1).subagentRouting.chatgpt.allowedModels, ['local']);
+  assert.equal(allowedOption(h), undefined, 'left out once listed');
+  const entry = h.container.querySelector('[data-settings-field="subagent-allowed-0"]');
+  assert.equal(entry.querySelector('.settings-field-title').textContent, 'Local helper');
+  assert.equal(entry.querySelector('[data-subagent-action=remove]').textContent, 'Remove');
+  assert.equal(entry.querySelector('[data-subagent-action=remove]').getAttribute('aria-label'), 'Remove: Local helper');
+  h.click('remove', 0); await settle();
+  assert.deepEqual(h.writes.at(-1).subagentRouting.chatgpt.allowedModels, []);
+  assert.ok(allowedOption(h), 'removing it offers it again');
+  h.controller.dispose();
+});
+
+test('row 179: Allowed models and Maximum effort help say the local helper is covered', async () => {
+  const h = harness();
+  await settle();
+  const help = (id) => h.container.querySelector(`[data-settings-field="${id}"] .settings-field-help`).textContent;
+  assert.equal(help('subagent-routing-allowed'), 'An empty list allows every available model and the local helper. A populated list restricts every subagent to these models, the local helper included.');
+  assert.equal(help('subagent-routing-maximum'), 'This limit applies to explicit choices, defaults and inherited effort, on the local helper too. The primary agent cannot override it.');
+  h.controller.dispose();
+});
+
+test('row 179: the local alias saves as an allowed model for the API providers too', async () => {
+  const full = 'api-provider/anthropic-api/claude-sonnet-5-5';
+  const h = harness({ helper: { engine: 'ninfer', model: 'Qwen4-35B-A3B' }, catalogs: { chatgpt: { available: false, models: [] },
+    'api-provider': { available: true, models: [{ id: full, label: 'Claude', reasoning_efforts: ['low'] }] } } });
+  await settle();
+  h.change('provider', 'api-provider'); h.change('allowed', 'local'); await settle();
+  assert.deepEqual(h.writes.at(-1).subagentRouting['api-provider'].allowedModels, ['local']);
+  assert.deepEqual(h.getFeatures().subagentRouting['api-provider'].allowedModels, ['local']);
   h.controller.dispose();
 });

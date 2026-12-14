@@ -16,7 +16,7 @@
 
   function createIdeTabRestore(deps = {}) {
     const { editorHost, getDom = () => ({}), getWorkspaceFsApi = () => null, registerCleanup = () => {} } = deps;
-    const escapeHtml = deps.escapeHtml || (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : {})).escapeHtml;
+    const escapeHtml = deps.escapeHtml || (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : {})).escapeHtml;
     const actionButton = globalThis.inventoryActionButton || (typeof require === 'function' ? require('../inventory/action-button') : null);
     const activatedAt = new Map();
     const missing = new Set();

@@ -5,7 +5,7 @@
 
 const { JSDOM } = require('jsdom');
 
-const model = require('../../renderer/shared/workbench-layout-model');
+const model = require('../../shared/workbench-layout-model');
 const ops = require('../../renderer/shared/workbench-layout-ops');
 const { createIdeWorkbench } = require('../../renderer/features/renderer-ide-workbench');
 

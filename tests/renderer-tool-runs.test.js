@@ -10,6 +10,7 @@ const assert = require('node:assert/strict');
 const toolCallUtils = require('../renderer/chat/tool-call-utils');
 const { createTurnRowListUtils } = require('../renderer/chat/renderer-turn-row-list-utils');
 const toolRenderUtils = require('../renderer/chat/renderer-turn-row-tool-render-utils');
+const { loadCascade } = require('./helpers/css-cascade');
 
 test('search tools resolve to their Glob and Grep kinds', () => {
   assert.equal(toolCallUtils.normalizeToolKind('glob_files'), 'Glob');
@@ -69,6 +70,16 @@ test('summarizeToolRun writes one sentence in first-appearance order with plural
   assert.equal(summary.durationMs, 12100);
   assert.equal(toolCallUtils.formatToolRunDuration(summary.durationMs), '12s');
   assert.equal(toolCallUtils.toolRunState(summary), 'ok');
+});
+
+test('the two data-file tools fold into one "looked at data" phrase (row 238)', () => {
+  const summary = toolCallUtils.summarizeToolRun([
+    { tool: 'dataset_inspect', status: 'completed' },
+    { tool: 'dataset_query', status: 'completed' },
+    { tool: 'dataset_query', status: 'completed' },
+  ]);
+  assert.equal(summary.sentence, 'Looked at data 3 times');
+  assert.equal(toolCallUtils.summarizeToolRun([{ tool: 'dataset_query', status: 'completed' }]).sentence, 'Looked at data once');
 });
 
 test('a recovered failure counts without turning the run red; a final failure does', () => {
@@ -330,19 +341,15 @@ test('a status patch on a member refreshes its run summary in place (patch lane,
 });
 
 test('the rail stylesheet hides a collapsed run in Answers, shows it expanded, and never shows runs elsewhere', () => {
-  const fs = require('node:fs');
-  const path = require('node:path');
   const { JSDOM } = require('jsdom');
-  const css = fs.readFileSync(path.join(__dirname, '..', 'styles', 'chat-thread-rail.css'), 'utf8');
-  const rules = [...css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)]
-    .map((match) => ({ selector: match[1].trim().replace(/\s+/g, ' '), body: match[2].replace(/\s+/g, ' ').trim() }));
-  const ruleFor = (needle, declaration) => {
-    const hits = rules.filter((rule) => rule.selector.includes(needle) && rule.body.includes(declaration));
-    assert.equal(hits.length, 1, `exactly one rule for ${needle} { ${declaration} }`);
+  const css = loadCascade();
+  const ruleFor = (needle, prop, value) => {
+    const hits = css.rulesMatching((rule) => rule.selector.includes(needle) && rule.declarations.some(([name, got]) => name === prop && (value === undefined || got === value)));
+    assert.equal(hits.length, 1, `exactly one rule for ${needle} { ${prop}${value === undefined ? '' : `: ${value}`} }`);
     return hits[0].selector;
   };
-  const hideMembers = ruleFor('[data-run-member]:not([data-run-expanded="true"])', 'display: none');
-  const hideSummaryOutside = ruleFor('.chat-row[data-row-kind="tool_run"]', 'display: none');
+  const hideMembers = ruleFor('[data-run-member]:not([data-run-expanded="true"])', 'display', 'none');
+  const hideSummaryOutside = ruleFor('.chat-row[data-row-kind="tool_run"]', 'display', 'none');
   const indentExpanded = ruleFor('[data-run-member][data-run-expanded="true"]', 'padding-inline-start');
 
   const render = (expanded) => {

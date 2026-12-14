@@ -10,7 +10,7 @@
 // else is invented: no user_prompt (it would render after the assistant
 // rows), no text, no terminal marker.
 
-const { projectTurnTree } = require('../../renderer/chat/renderer-turn-tree-projector');
+const { projectTurnTree } = require('../../shared/renderer-turn-tree-projector');
 const { buildMessageIndex, buildPersistedTurnEvent } = require('./canonical-turn-event-collector-normalize');
 const { normalizeId } = require('./canonical-turn-event-normalization');
 

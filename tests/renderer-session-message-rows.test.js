@@ -11,13 +11,13 @@ const { JSDOM } = require('jsdom');
 
 const rows = require('../renderer/chat/renderer-session-message-rows');
 const { normalizeChatMessages } = require('../renderer/chat/chat-message-utils');
-const { projectTurnTree } = require('../renderer/chat/renderer-turn-tree-projector');
-const { buildTranscriptThreadTree } = require('../renderer/chat/renderer-thread-tree-utils');
+const { projectTurnTree } = require('../shared/renderer-turn-tree-projector');
+const { buildTranscriptThreadTree } = require('../shared/renderer-thread-tree-utils');
 const { createArticleMarkupPipeline } = require('../renderer/chat/renderer-render-pipeline-article-markup');
 const contextUsage = require('../renderer/chat/renderer-context-usage-model');
 const { isBranchableMessage } = require('../renderer/chat/renderer-chat-branch-utils');
 const { buildMessageActionModel } = require('../renderer/chat/chat-bubble-action-utils');
-const stringUtils = require('../renderer/shared/string-utils');
+const stringUtils = require('../shared/string-utils');
 
 const MESSAGE_ID = '3b1f8f0e-7a3c-4a55-9d0e-0a6f1f3f2c11';
 const SOURCE_ID = 'session-source';

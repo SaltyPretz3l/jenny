@@ -501,6 +501,13 @@ def _validate_embed_bundle(context: BundleContext, embed: Path) -> list[str]:
     return errors
 
 
+def _abi3_python_tag_fits(python_tag: str, bundle_abi: object) -> bool:
+    """True for a CPython 3 stable-ABI wheel tag (cp3N) built for N <= the bundle's minor."""
+    wheel_match = re.fullmatch(r"cp3(\d+)", python_tag)
+    bundle_match = re.fullmatch(r"cp3(\d+)", bundle_abi) if isinstance(bundle_abi, str) else None
+    return bool(wheel_match and bundle_match and int(wheel_match[1]) <= int(bundle_match[1]))
+
+
 def _validate_wheel_entries(
     entries: dict[str, str], runtime_lock: Path, context: BundleContext
 ) -> list[str]:
@@ -516,12 +523,18 @@ def _validate_wheel_entries(
             errors.append(f"python runtime wheelhouse duplicates distribution: {name}")
         wheel_pins[name] = version
         is_pure = abi_tag == "none" and platform_tag == "any"
+        on_target_platform = bool(set(platform_tag.split(".")) & set(context.platform_tags))
         is_target = (
             python_tag == context.python.get("abi")
             and abi_tag == context.python.get("abi")
-            and bool(set(platform_tag.split(".")) & set(context.platform_tags))
+            and on_target_platform
         )
-        if not is_pure and not is_target:
+        is_stable_abi_target = (
+            abi_tag == "abi3"
+            and _abi3_python_tag_fits(python_tag, context.python.get("abi"))
+            and on_target_platform
+        )
+        if not is_pure and not is_target and not is_stable_abi_target:
             errors.append(f"python runtime wheel targets the wrong platform: {filename}")
     bundled_version = context.python.get("version")
     architecture = context.python.get("architecture")

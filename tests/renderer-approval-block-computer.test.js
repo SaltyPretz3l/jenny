@@ -9,7 +9,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { JSDOM } = require('jsdom');
 
-const { escapeHtml } = require('../renderer/shared/string-utils');
+const { escapeHtml } = require('../shared/string-utils');
 const { renderApprovalBlock } = require('../renderer/chat/renderer-approval-block');
 
 const grant = (extra = {}) => ({ schema_version: 1, kind: 'grant', program_name: 'Notepad', program_path: 'C:\\Windows\\notepad.exe', view_only: false, ...extra });

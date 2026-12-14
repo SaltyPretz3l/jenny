@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from sidecar.ai.engines.base import EMPTY_ASSISTANT_CONTENT_PLACEHOLDER
+from sidecar.ai.engines.base import EMPTY_ASSISTANT_CONTENT_PLACEHOLDER, VideoNote
 from sidecar.ai.engines.media_input import AudioClip
 from sidecar.ai.engines.ollama import OllamaEngine
 from sidecar.ai.engines.vision_input import VisionImage
@@ -97,3 +97,36 @@ def test_build_messages_ignores_the_audio_key() -> None:
 
     assert with_audio == OllamaEngine._build_messages("", "", rows)
     assert "audio" not in with_audio[0]
+
+
+def _jpeg(data: bytes) -> VisionImage:
+    return VisionImage(mime_type="image/jpeg", width=8, height=8, frame_count=1, data=data)
+
+
+def test_build_messages_appends_the_video_note_as_the_last_line_of_content() -> None:
+    hand, still_a, still_b = _jpeg(b"hand"), _jpeg(b"a"), _jpeg(b"b")
+    note = VideoNote("NOTE", 2)
+
+    with_text = OllamaEngine._build_messages(
+        "",
+        "",
+        [
+            {
+                "role": "user",
+                "content": "what happens",
+                "images": [hand, still_a, still_b],
+                "video_note": note,
+            }
+        ],
+    )
+
+    assert with_text[0]["content"] == "what happens\n\nNOTE"
+    assert with_text[0]["images"] == [hand.as_base64(), still_a.as_base64(), still_b.as_base64()]
+
+
+def test_build_messages_ignores_a_video_note_that_cannot_split() -> None:
+    row = {"role": "user", "content": "look", "images": [_jpeg(b"hand"), _jpeg(b"a")]}
+
+    assert OllamaEngine._build_messages(
+        "", "", [{**row, "video_note": VideoNote("NOTE", 3)}]
+    ) == OllamaEngine._build_messages("", "", [row])

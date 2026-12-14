@@ -4,7 +4,7 @@ const {
   normalizeString,
   normalizeId,
   stripInlineMarkdownLabel,
-} = require('../renderer/shared/string-utils');
+} = require('../shared/string-utils');
 
 test('normalizeString coerces null and undefined to empty string', () => {
   assert.equal(normalizeString(null), '');
@@ -70,7 +70,7 @@ test('stripInlineMarkdownLabel unwraps whole-label single emphasis and parenthes
 });
 
 test('isPrimarySession and isPrimarySessionId match only the primary role', () => {
-  const { isPrimarySession, isPrimarySessionId } = require('../renderer/shared/string-utils');
+  const { isPrimarySession, isPrimarySessionId } = require('../shared/string-utils');
   assert.equal(isPrimarySession({ id: 'a', session_role: 'primary' }), true);
   assert.equal(isPrimarySession({ id: 'a', session_role: 'worker' }), false);
   assert.equal(isPrimarySession(null), false);
@@ -83,7 +83,7 @@ test('isPrimarySession and isPrimarySessionId match only the primary role', () =
 });
 
 test('digest quiet hours normalize to "HH:MM" on the half hour, else the default (row 86)', () => {
-  const { normalizeDigestQuietStart, normalizeDigestQuietEnd, DIGEST_QUIET_DEFAULTS } = require('../renderer/shared/string-utils');
+  const { normalizeDigestQuietStart, normalizeDigestQuietEnd, DIGEST_QUIET_DEFAULTS } = require('../shared/string-utils');
   assert.deepEqual({ ...DIGEST_QUIET_DEFAULTS }, { digestQuietStart: '22:00', digestQuietEnd: '07:00' });
   for (const value of ['00:00', '00:30', '07:00', '12:30', '23:30']) {
     assert.equal(normalizeDigestQuietStart(value), value);
@@ -93,4 +93,16 @@ test('digest quiet hours normalize to "HH:MM" on the half hour, else the default
     assert.equal(normalizeDigestQuietStart(value), '22:00', String(value));
     assert.equal(normalizeDigestQuietEnd(value), '07:00', String(value));
   }
+});
+
+test('deriveSessionTitleFromMessage strips leading @Jenny mentions before greeting removal (C2)', () => {
+  const { deriveSessionTitleFromMessage } = require('../shared/string-utils');
+  assert.equal(
+    deriveSessionTitleFromMessage('@Jenny Hi jenny, could you help me set this project up?'),
+    'could you help me set this project up?'
+  );
+  assert.equal(deriveSessionTitleFromMessage('<@jenny>: fix the build'), 'fix the build');
+  assert.equal(deriveSessionTitleFromMessage('@Jenny'), '@Jenny');
+  assert.equal(deriveSessionTitleFromMessage('@Jennyfer said hi'), '@Jennyfer said hi');
+  assert.equal(deriveSessionTitleFromMessage('Ask @Jenny to review the diff'), 'Ask @Jenny to review the diff');
 });

@@ -123,15 +123,6 @@
   gap: 16px;
 }
 
-.artifact-review-meta-section {
-  margin-top: 2px;
-}
-
-.artifact-review-detail-meta {
-  display: grid;
-  gap: 10px;
-}
-
 /* The rail speaks the Chats list's language (2026-09-27): uppercase group
    labels closed by a hairline, flat rows with the rail hover/selected fills,
    ghost icon buttons. No cards, badges, shadows or hover lift. */
@@ -141,94 +132,6 @@
 }
 .context-panel-scroll::-webkit-scrollbar { width: 6px; }
 .context-panel-scroll::-webkit-scrollbar-thumb { background: var(--widget-scrollbar-color); border-radius: var(--radius-pill); }
-
-.orbit-card:focus-visible,
-.orbit-card-jump:focus-visible {
-  outline: var(--focus-ring-width) solid var(--focus-ring-color);
-  outline-offset: calc(-1 * var(--focus-ring-width));
-}
-
-/* ── Artifact rows (orbit-card) ── */
-.context-artifact-list { display: flex; flex-direction: column; gap: var(--space-1); }
-.context-artifact-item {
-  position: relative;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  border-radius: var(--rail-item-radius);
-  transition: background-color var(--motion-duration-fast) var(--motion-ease-standard);
-}
-.context-artifact-item:is(:hover, :focus-within) { background: var(--rail-hover-bg); }
-
-.orbit-card {
-  display: grid;
-  grid-template-columns: 16px minmax(0, 1fr);
-  align-items: center;
-  column-gap: var(--space-5);
-  width: 100%;
-  min-width: 0;
-  padding: var(--space-4) var(--space-4);
-  border: 0;
-  border-radius: var(--rail-item-radius);
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  text-align: start;
-  cursor: pointer;
-}
-.orbit-card-icon {
-  display: grid;
-  place-items: center;
-  width: 16px;
-  height: 16px;
-  color: color-mix(in srgb, var(--accent) 70%, var(--text-secondary));
-}
-.orbit-card[data-tone="muted"] .orbit-card-icon { color: var(--text-muted); }
-.orbit-card-icon svg {
-  width: 16px; height: 16px;
-  fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round;
-}
-.orbit-card-body { display: block; min-width: 0; }
-.orbit-card-title,
-.orbit-card-meta {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.orbit-card-title {
-  font-size: var(--font-size-body);
-  font-weight: 500;
-  line-height: 1.35;
-  color: var(--text-secondary);
-  transition: color var(--motion-duration-fast) var(--motion-ease-standard);
-}
-.context-artifact-item:is(:hover, :focus-within) .orbit-card-title { color: var(--text-primary); }
-.orbit-card-meta {
-  margin-top: var(--space-1);
-  font-size: var(--font-size-sm);
-  line-height: 1.35;
-  color: var(--text-muted);
-}
-.orbit-card-status[data-tone="danger"] { color: var(--state-danger); }
-
-/* Jump to the source message: present for keyboard users, shown on row hover. */
-.orbit-card-jump {
-  display: grid; place-items: center;
-  width: var(--sidebar-icon-button-size); height: var(--sidebar-icon-button-size);
-  margin-inline-end: var(--space-2);
-  padding: 0; border: 0; border-radius: var(--rail-item-radius);
-  background: transparent; color: var(--text-muted); cursor: pointer;
-  opacity: 0;
-  transition: opacity var(--motion-duration-fast) var(--motion-ease-standard),
-    color var(--motion-duration-fast) var(--motion-ease-standard);
-}
-.context-artifact-item:is(:hover, :focus-within) .orbit-card-jump { opacity: 1; }
-.orbit-card-jump:hover { color: var(--text-primary); }
-.orbit-card-jump svg {
-  width: 15px; height: 15px;
-  fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round;
-}
 
 /* The artifact review rail's detail sections still use the boxed empty state. */
 .context-empty-state {
@@ -252,11 +155,6 @@
   line-height: 1.6;
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .orbit-card-jump,
-  .context-artifact-item { transition: none; }
-}
-
 /* ── CSS containment for performance ── */
 .chat-context-panel {
   contain: layout style paint;
@@ -274,5 +172,7 @@
 #artifactReviewPanel[data-artifact-review-mode="code_review"] .artifact-review-detail-panel {
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
+  min-block-size: 0;
+  block-size: 100%;
+  gap: 0;
 }

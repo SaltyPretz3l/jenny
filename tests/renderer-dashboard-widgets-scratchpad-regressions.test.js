@@ -9,11 +9,15 @@ const { twoNotesActive, flagOnCtx } = require('./helpers/scratchpad-fixtures.js'
 
 const SCRATCHPAD_ACTIONS_PATH = require.resolve('../renderer/features/renderer-dashboard-scratchpad-actions.js');
 const SCRATCHPAD_WIDGET_PATH = require.resolve('../renderer/features/renderer-dashboard-widgets-scratchpad.js');
+// The widget's parts that build localized strings load fresh with it.
+const SCRATCHPAD_WIDGET_PART_PATHS = ['markup', 'status', 'menus', 'events']
+  .map((part) => require.resolve(`../renderer/features/renderer-dashboard-widgets-scratchpad-${part}.js`));
 
 test.afterEach(() => {
   delete globalThis.jennyI18n;
   delete require.cache[SCRATCHPAD_ACTIONS_PATH];
   delete require.cache[SCRATCHPAD_WIDGET_PATH];
+  SCRATCHPAD_WIDGET_PART_PATHS.forEach((file) => { delete require.cache[file]; });
 });
 
 test('HOM-04 widget keeps the outgoing draft until a note switch is acknowledged', async (t) => {
@@ -73,7 +77,7 @@ test('HOM-04 widget and actions retry the visible draft before persisting a note
 });
 
 test('generated titles persist canonical English and translate only in the tab presentation', async () => {
-  const i18n = require('../renderer/shared/i18n-utils').createI18n();
+  const i18n = require('../shared/i18n-utils').createI18n();
   i18n.load({ tag: 'qps-ploc', strings: {
     'dashboard.scratchpad.actions.noteNumber': 'Åçţïøñ {number}',
     'dashboard.widgets.scratchpad.noteNumber': 'Ðïşþļåý {number}',
@@ -81,6 +85,7 @@ test('generated titles persist canonical English and translate only in the tab p
   globalThis.jennyI18n = i18n;
   delete require.cache[SCRATCHPAD_ACTIONS_PATH];
   delete require.cache[SCRATCHPAD_WIDGET_PATH];
+  SCRATCHPAD_WIDGET_PART_PATHS.forEach((file) => { delete require.cache[file]; });
   const { createScratchpadActions } = require(SCRATCHPAD_ACTIONS_PATH);
   const { createScratchpadWidget: createLocalizedWidget } = require(SCRATCHPAD_WIDGET_PATH);
   let state = {

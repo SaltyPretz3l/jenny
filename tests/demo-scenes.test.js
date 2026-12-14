@@ -5,7 +5,7 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 
 const { VIEW_TAB_ORDER } = require('../scripts/dev/capture-scenarios');
-const { getPalettePresets } = require('../renderer/shared/appearance-utils');
+const { getPalettePresets } = require('../shared/appearance-utils');
 const {
   DEMO_SCENES,
   STEP_TYPES,
@@ -23,7 +23,7 @@ test('the shipped demo scene table is valid and complete', () => {
   assert.strictEqual(assertScenesValid(DEMO_SCENES), true);
   assert.deepStrictEqual(
     DEMO_SCENES.map((scene) => scene.id),
-    ['streaming-tools', 'assistant-edit', 'calendar-week', 'ide-tour', 'palette-reel', 'board-map']
+    ['ide-toolchains', 'team-collab', 'remote-control', 'live-browser-loop', 'board-map']
   );
   assert.strictEqual(new Set(DEMO_SCENES.map((scene) => scene.id)).size, DEMO_SCENES.length);
 });
@@ -33,7 +33,7 @@ test('recording geometry and presentation defaults are the ones the docs describ
   assert.strictEqual(RECORDING.captureWidth, 1280);
   assert.strictEqual(RECORDING.maximized, true);
   assert.strictEqual(assertPresentationDefaultsValid(PRESENTATION_DEFAULTS), true);
-  assert.match(PRESENTATION_DEFAULTS.modelLabel, /^ornith15 /);
+  assert.match(PRESENTATION_DEFAULTS.modelLabel, /^qwen4 /);
   assert.throws(
     () => assertPresentationDefaultsValid({ ...PRESENTATION_DEFAULTS, telemetry: { ...PRESENTATION_DEFAULTS.telemetry, gpu: 140 } }),
     /<= 100/
@@ -55,15 +55,28 @@ test('every scene starts a fresh chat before recording (the seeded profile boots
   }
 });
 
-test('the calendar scene is the only one that speaks in relative dates, and the edit scene approves once', () => {
+test('the 1.11.3 scenes use docked one-off approvals, capture the hero still, and have clean pre-roll hooks', () => {
   const tokenScenes = DEMO_SCENES.filter((scene) => scene.steps.some((step) => hasDateTokens(step.text)));
-  assert.deepStrictEqual(tokenScenes.map((scene) => scene.id), ['calendar-week']);
-  const edit = DEMO_SCENES.find((scene) => scene.id === 'assistant-edit');
-  const approveClicks = edit.steps.filter((step) => step.type === 'click' && /tool-approve-btn/.test(step.selector));
-  assert.strictEqual(approveClicks.length, 1);
-  assert.match(approveClicks[0].selector, /data-approval-scope="once"/, 'the demo never persists an always-allow rule');
-  const streaming = DEMO_SCENES.find((scene) => scene.id === 'streaming-tools');
-  assert.ok(streaming.steps.some((step) => step.type === 'assert-absent' && /tool-approval-block/.test(step.selector)));
+  assert.deepStrictEqual(tokenScenes, []);
+
+  const ide = DEMO_SCENES.find((scene) => scene.id === 'ide-toolchains');
+  const ideApproves = ide.steps.filter((step) => step.type === 'click' && /tool-approve-btn/.test(step.selector));
+  assert.strictEqual(ideApproves.length, 1);
+  assert.match(ideApproves[0].selector, /approval-dock/);
+  assert.match(ideApproves[0].selector, /data-approval-scope="once"/, 'the demo never persists an always-allow rule');
+  assert.ok(ide.steps.some((step) => step.type === 'screenshot' && step.output === 'hero-workbench.png'));
+
+  const remote = DEMO_SCENES.find((scene) => scene.id === 'remote-control');
+  assert.strictEqual(remote.enableRemoteControl, true);
+  assert.ok(remote.steps.some((step) => step.type === 'setup-remote-phone'));
+  assert.ok(remote.steps.some((step) => step.type === 'phone-click' && /allow-once/.test(step.selector)));
+
+  const team = DEMO_SCENES.find((scene) => scene.id === 'team-collab');
+  assert.strictEqual(team.startMockLlm, true);
+  assert.ok(team.steps.some((step) => step.type === 'setup-team'));
+
+  const browserLoop = DEMO_SCENES.find((scene) => scene.id === 'live-browser-loop');
+  assert.strictEqual(browserLoop.startFixtureServer, true);
 });
 
 test('scenes use current views, palettes, steps, and duration bounds', () => {

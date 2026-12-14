@@ -165,15 +165,36 @@ test('rail markup: server and command rows carry the run, a stop control and a t
   assert.equal(html.includes('session-rail-dot-pulse'), false, 'a type icon, not the running dot, leads a row');
 });
 
-test('Jenny\u2019s checklist: from getChecklist, "1 of 3 done", Done and Now second signals; absent without steps', () => {
+test('Jenny\u2019s checklist: from getChecklist, the fraction head, the meter, and streaming-aware step states; absent without steps', () => {
   const steps = [{ text: 'Load the ledger', state: 'done' }, { text: 'Compare to plan', state: 'now' }, { text: 'Chart FX', state: 'todo' }, { text: '', state: 'todo' }];
-  const vm = build({ getChecklist: () => steps });
+  const vm = build({ getChecklist: () => steps, hub: { streaming: true } });
   assert.deepEqual(keysOf(vm), ['this_chat', 'context', 'outputs', 'changes', 'checklist']);
   const list = byKey(vm, 'checklist');
   assert.equal(list.title, "Jenny's checklist");
-  assert.equal(list.valueText, '1 of 3 done');
+  assert.equal(list.valueText, '1/3');
+  assert.equal(list.valueAria, '1 of 3 done');
+  // The visible fraction is aria-hidden; the sr-only sentence is the one assistive tech reads (no double announcement).
+  const headHtml = render.valueHtml(list);
+  assert.match(headHtml, /class="[^"]*session-checklist-count[^"]*" aria-hidden="true"/);
+  assert.match(headHtml, /<span class="sr-only">1 of 3 done<\/span>/);
+  assert.deepEqual(list.checklistMeter, { pct: 33, allDone: false });
+  assert.equal(list.streaming, true);
   assert.equal(list.open, true);
-  assert.deepEqual(list.rows.map((row) => [row.text, row.meta, Boolean(row.dot)]), [['Load the ledger', 'Done', false], ['Compare to plan', 'Now', true], ['Chart FX', '', false]]);
+  assert.deepEqual(list.rows.map((row) => [row.kind, row.text, row.state, row.stateLabel]), [
+    ['checklist_step', 'Load the ledger', 'done', 'Completed'],
+    ['checklist_step', 'Compare to plan', 'now', 'In progress'],
+    ['checklist_step', 'Chart FX', 'todo', 'Not started'],
+  ]);
+  assert.equal(list.rows.some((row) => row.meta || row.dot), false, 'no Done/Now meta column, no running dot');
+  // F1: an in-progress step of an idle chat reads paused, never a pulsing "Now".
+  const idle = byKey(build({ getChecklist: () => steps }), 'checklist');
+  assert.deepEqual(idle.rows.map((row) => row.state), ['done', 'paused', 'todo']);
+  assert.equal(idle.streaming, false);
+  assert.equal(idle.rows[1].stateLabel, 'Paused');
+  // All done: the meter reports 100% and the all-done flag.
+  const doneVm = build({ getChecklist: () => [{ text: 'a', state: 'done' }, { text: 'b', state: 'done' }] });
+  assert.deepEqual(byKey(doneVm, 'checklist').checklistMeter, { pct: 100, allDone: true });
+  assert.equal(byKey(doneVm, 'checklist').valueText, '2/2');
   assert.equal(keysOf(build({ getChecklist: () => [] })).includes('checklist'), false);
   assert.equal(keysOf(build()).includes('checklist'), false, 'no reader, no section');
 });
@@ -204,7 +225,7 @@ const envRow = (vm, key) => byKey(vm, 'this_chat').rows.find((row) => row.key ==
 test('Environment (C19): the project with its host word and gear, folder, branch, Instructions, Memory, Run mode; open by default', () => {
   const env = byKey(build({ hub: { seams: { settings: true } } }), 'this_chat');
   assert.deepEqual([env.title, env.valueText, env.open, env.badge], ['Environment', '', true, undefined], 'open: no head value, and no badge');
-  assert.deepEqual(env.rows.map((row) => [row.kind, row.key]), [['project', 'project'], ['folder', 'path'], ['fact', 'branch'], ['link', 'context'], ['runmode', 'runmode']]);
+  assert.deepEqual(env.rows.map((row) => [row.kind, row.key]), [['project', 'project'], ['folder', 'path'], ['branch', 'branch'], ['link', 'context'], ['runmode', 'runmode']]);
   const [project, folder] = env.rows;
   assert.deepEqual([project.text, project.host, project.gearLabel, project.gearOff], ['jenny', 'Local', 'Project settings', '']);
   assert.match(project.hostTitle, /this computer/);
@@ -267,12 +288,13 @@ test('Environment says nothing about coverage for any input: no "Some sources" n
   }
 });
 
-test('Context (row 206): "64%" of the whole window with a small bar, open by default; one body row for the Context table', () => {
+test('Context (row 206): "64%" of the whole window with a small bar, collapsed by default (2026-12-14 spec); one body row for the Context table', () => {
   const ctx = byKey(build(), 'context');
   assert.equal(ctx.valueText, '64%');
   assert.deepEqual(ctx.meter, { pct: 64, tone: '' });
   assert.equal(ctx.dot, null);
-  assert.equal(ctx.open, true);
+  assert.equal(ctx.open, false, 'Context defaults to collapsed so the checklist sits in view');
+  assert.equal(ctx.defaultOpen, false);
   assert.deepEqual(ctx.rows.map((row) => [row.kind, row.usedText, row.amountText, row.summarize.label]), [['context', '64% used', '20.5k / 32k', 'Compact now']]);
   const tone = (used) => model.buildSection('context', wrapper({ used_tokens: used, capacity_tokens: 1000, measurement: 'actual', scope: 'request' }), jtPlain).meter.tone;
   assert.deepEqual([tone(744), tone(745), tone(750), tone(944), tone(945), tone(950)], ['', 'warn', 'warn', 'warn', 'danger', 'danger'],
@@ -336,7 +358,7 @@ test('stale data keeps its value with the muted word and no live dot', () => {
 test('disclosures: persisted values win under the service keys; defaults apply only where null; overrides win for an unconfirmed toggle', () => {
   const rows = () => ROWS;
   const defaults = build({ getRunningRows: rows, getChecklist: () => [{ text: 'a', state: 'todo' }] });
-  assert.deepEqual(defaults.sections.map((section) => [section.key, section.open]), [['this_chat', true], ['context', true], ['outputs', true], ['changes', true], ['running_now', true], ['checklist', true]]);
+  assert.deepEqual(defaults.sections.map((section) => [section.key, section.open]), [['this_chat', true], ['context', false], ['outputs', true], ['changes', true], ['running_now', true], ['checklist', true]]);
   assert.deepEqual(model.PERSIST_KEY, { this_chat: 'environment', context: 'context', outputs: 'outputs', running_now: 'background_tasks' });
   const persisted = build({ getRunningRows: rows, workspaceView: { disclosures: { environment: false, context: true, outputs: false, background_tasks: false } } });
   assert.deepEqual(persisted.sections.map((section) => section.open), [false, true, false, true, false]);
@@ -344,7 +366,7 @@ test('disclosures: persisted values win under the service keys; defaults apply o
   assert.equal(byKey(override, 'context').open, false);
   assert.equal(byKey(override, 'this_chat').open, false);
   const junk = build({ workspaceView: { disclosures: { context: 'yes', environment: 1 } } });
-  assert.equal(byKey(junk, 'context').open, true, 'non-boolean persisted values are ignored');
+  assert.equal(byKey(junk, 'context').open, false, 'non-boolean persisted values are ignored, the collapsed default stands');
   assert.equal(byKey(junk, 'this_chat').open, true);
   assert.equal(model.isDisclosureOpen(defaults, 'running_now'), true);
 });
@@ -366,7 +388,8 @@ test('copy resolves through the supplied translator with parameters', () => {
   const stray = [...new Set(seen)].filter((key) => !/^(sessionRail\.|chat\.sessionRail\.|chat\.backgroundJobs\.|composer\.runMode\.)/.test(key));
   assert.deepEqual(stray, []);
   assert.match(byKey(vm, 'context').rows[0].usedText, /chat\.sessionRail\.context\.used/);
-  assert.match(byKey(vm, 'checklist').valueText, /sessionRail\.checklistDone/);
+  assert.match(byKey(vm, 'checklist').valueText, /sessionRail\.checklistFraction/);
+  assert.match(byKey(vm, 'checklist').valueAria, /sessionRail\.checklistDone/);
 });
 
 test('Outputs and Changes (C21): drawn only when available or stale with something in them; another chat\u2019s never', () => {

@@ -26,7 +26,7 @@
 
   function resolveStringUtils() {
     return (root && root.stringUtils)
-      || (typeof require === 'function' ? require('../shared/string-utils') : null)
+      || (typeof require === 'function' ? require('../../shared/string-utils') : null)
       || {};
   }
 
@@ -36,7 +36,7 @@
       || null;
   }
 
-  var escapeHtml = resolveStringUtils().escapeHtml || (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+  var escapeHtml = resolveStringUtils().escapeHtml || (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
   function boundedStatusMessage(value, fallback) {
     var message = String(value && value.message ? value.message : value || '').trim();

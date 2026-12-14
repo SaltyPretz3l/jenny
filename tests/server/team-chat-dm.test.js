@@ -14,6 +14,7 @@ const { createChatFixture, assertFailure } = require('./helpers/team-chat-fixtur
 const { createTeamDirectoryFixture } = require('./helpers/team-directory-fixture');
 const { chatFrames, connectMember: connect, createTeamHttpFixture, pause, waitUntil } = require('./helpers/team-http-fixture');
 const { NO_SUCH_DM, SOME_MESSAGE, bytesOf, createDmFixture, dmIdOf } = require('./helpers/team-dm-fixture');
+require('./helpers/no-disk-flush').stubForFile();
 
 const MARKER = 'zebra-marker-7431';
 const FORBIDDEN = 'CMP-HOST-0003';

@@ -16,7 +16,7 @@
   const jtn = (globalThis.jennyI18n && globalThis.jennyI18n.tn)
     || function (k, count, params, one, other) { return jt.call(null, k, count === 1 ? one : other, Object.assign({ count: count }, params || {})); };
   const _stringUtils = typeof globalThis !== 'undefined' && typeof globalThis.stringUtils !== 'undefined' ? globalThis.stringUtils
-    : typeof require === 'function' ? require('../shared/string-utils')
+    : typeof require === 'function' ? require('../../shared/string-utils')
     : { normalizeString: function (v) { return String(v || '').trim(); } };
   const { normalizeString } = _stringUtils;
   const _toolApprovalFacts = typeof globalThis !== 'undefined' && typeof globalThis.toolApprovalFacts !== 'undefined'
@@ -78,10 +78,12 @@
     Glob: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><circle cx="7" cy="7" r="4.5" stroke="currentColor" stroke-width="1.2"/><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/><path d="M5 7h4M7 5v4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>',
     Grep: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><circle cx="7" cy="7" r="4.5" stroke="currentColor" stroke-width="1.2"/><path d="M10.5 10.5L14 14" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>',
     python_execute: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M8.3 1.5c2.7 0 2.6 1.2 2.6 1.2v1.3H5.8c-1.2 0-2.1 1-2.1 2.1v3.2c0 1.1.9 2.1 2.1 2.1h1.4V9.5c0-1.1.9-2.1 2.1-2.1h3.5c1.1 0 2.1-.9 2.1-2.1V2.7s.4-1.2-2.6-1.2H8.3Z" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/><path d="M7.7 14.5c-2.7 0-2.6-1.2-2.6-1.2V12h5.1c1.2 0 2.1-1 2.1-2.1V6.7c0-1.1-.9-2.1-2.1-2.1H8.8v1.9c0 1.1-.9 2.1-2.1 2.1H3.2c-1.1 0-2.1.9-2.1 2.1v2.6s-.4 1.2 2.6 1.2h4Z" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/><circle cx="9.7" cy="2.7" r=".7" fill="currentColor"/><circle cx="6.3" cy="13.3" r=".7" fill="currentColor"/></svg>',
+    dataset_query: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><ellipse cx="8" cy="3.5" rx="5.5" ry="2" stroke="currentColor" stroke-width="1.2"/><path d="M2.5 3.5v9c0 1.1 2.5 2 5.5 2s5.5-.9 5.5-2v-9M2.5 8c0 1.1 2.5 2 5.5 2s5.5-.9 5.5-2" stroke="currentColor" stroke-width="1.2"/></svg>',
     web_search: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.2"/><path d="M2.5 8h11M8 2.5a9.5 9.5 0 0 1 2.5 5.5A9.5 9.5 0 0 1 8 13.5M8 2.5A9.5 9.5 0 0 0 5.5 8 9.5 9.5 0 0 0 8 13.5" stroke="currentColor" stroke-width="1"/></svg>',
     fetch_url: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M6 3H3v10h10v-3" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M9 2h5v5" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M14 2L7 9" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>',
     Mermaid: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M2 3.5h12v9H2z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M4.5 6.25h2.5l1.2 1.5 1.3-1.5h2" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M4.5 10h7" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>',
   };
+  TOOL_ICONS.dataset_inspect = TOOL_ICONS.dataset_query; // row 238: one data-file icon for both tools
 
   const DEFAULT_ICON = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg"><circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.2"/><path d="M8 5v3l2 2" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
@@ -149,38 +151,14 @@
     statusToneFor, formatToolDurationMs, escapeHtml: _stringUtils.escapeHtml, jt, jtn,
   });
 
-  // The action enum alone picks the words: every other input field can hold untrusted page text.
-  function browserRowLabel(action) {
-    switch (action) {
-      case 'navigate': return jt('browserUse.row.navigate', 'Opened a page');
-      case 'read': return jt('browserUse.row.read', 'Read the page');
-      case 'find': return jt('browserUse.row.find', 'Searched the page');
-      case 'click': return jt('browserUse.row.click', 'Clicked');
-      case 'type': return jt('browserUse.row.type', 'Typed');
-      case 'select': return jt('browserUse.row.select', 'Chose an option');
-      case 'scroll': return jt('browserUse.row.scroll', 'Scrolled');
-      case 'press': return jt('browserUse.row.press', 'Pressed a key');
-      case 'screenshot': return jt('browserUse.row.screenshot', 'Looked at the page');
-      case 'wait': return jt('browserUse.row.wait', 'Watched the page');
-      default: return getToolDisplayName('browser');
-    }
-  }
-
   // Row 215: a scheduled-check transcript row reads "Scheduled checks"; its approval card keeps the tool name.
   function getToolRowDisplayName(toolName, catalogDisplayName) {
     return /^schedule_(change|list)$/.test(normalizeString(toolName)) ? jt('chat.toolCall.scheduledChecks', 'Scheduled checks') : getToolDisplayName(toolName, catalogDisplayName);
   }
 
-  function scheduleChangeLabel(action) { // Row 215: fixed words chosen by the action enum alone, never model text.
-    switch (action) {
-      case 'create': return jt('chat.toolCall.scheduleAdded', 'Added a check');
-      case 'update': return jt('chat.toolCall.scheduleChanged', 'Changed a check');
-      case 'enable': return jt('chat.toolCall.scheduleTurnedOn', 'Turned a check on');
-      case 'disable': return jt('chat.toolCall.scheduleTurnedOff', 'Turned a check off');
-      case 'cancel': return jt('chat.toolCall.scheduleDeleted', 'Deleted a check');
-      default: return getToolRowDisplayName('schedule_change');
-    }
-  }
+  const { browserRowLabel, scheduleChangeLabel, datasetRowLabel, datasetResultMeta } = _toolCallStatus.createToolRowLabels({
+    jt, jtn, normalizeString, clipLabel, showInvisible: _toolApprovalFacts.showInvisible, getToolDisplayName, getToolRowDisplayName,
+  });
 
   /**
    * Human-readable one-liner for a tool call.
@@ -269,6 +247,7 @@
         return browserRowLabel(input.action);
       case 'schedule_change': return scheduleChangeLabel(input.action);
       case 'schedule_list': return jt('chat.toolCall.scheduleListed', 'Looked at your checks');
+      case 'dataset_inspect': case 'dataset_query': return datasetRowLabel(normalizedToolName, input);
       default: {
         // For unknown tools, try to extract a meaningful subject from common input fields
         const subject = normalizeString(
@@ -291,6 +270,7 @@
   function formatToolResultMeta(toolName, metadata) {
     const meta = metadata && typeof metadata === 'object' && !Array.isArray(metadata) ? metadata : null;
     if (!meta) return '';
+    if (normalizeToolKind(toolName) === 'dataset_query') return datasetResultMeta(meta); // row 238: "42 rows"
     // Command sandbox execution is intentionally nested and scoped to the
     // foreground run_command result. Other tools may carry metadata of their
     // own, but must never inherit a Docker badge from a shared formatter.

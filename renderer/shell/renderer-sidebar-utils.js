@@ -13,6 +13,29 @@
   'use strict';
 
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
+  // Row 143 S4: a pending placeholder knows only its name, so its media kind comes from the
+  // extension. These lists equal the keys of services/attachment-asset-store.js (video wins `.webm`);
+  // tests/renderer-sidebar-utils.test.js pins the parity.
+  const VIDEO_EXTENSIONS = ['.mp4', '.m4v', '.mov', '.webm', '.mkv'];
+  const AUDIO_EXTENSIONS = ['.wav', '.mp3', '.m4a', '.ogg', '.oga', '.opus', '.flac'];
+
+  function pendingMediaKind(entry) {
+    if (entry?.kind === 'image') return 'image';
+    const name = String(entry?.name || '').trim().toLowerCase();
+    const extension = name.lastIndexOf('.') >= 0 ? name.slice(name.lastIndexOf('.')) : '';
+    if (VIDEO_EXTENSIONS.includes(extension)) return 'video';
+    return AUDIO_EXTENSIONS.includes(extension) ? 'audio' : '';
+  }
+
+  // The gate's { kinds, reasons } for the tray, or null when nothing is blocked.
+  function normalizeMediaBlock(block) {
+    return block && Array.isArray(block.kinds) && block.kinds.length ? block : null;
+  }
+
+  function blockSignature(block) {
+    return block ? block.kinds.map((kind) => `${kind}:${block.reasons?.[kind] || ''}`).join('\u0000') : '';
+  }
+
   function createSidebarController(deps) {
     const { state } = deps;
     const { chatView, attachmentTray, attachmentNotice } = deps.dom;
@@ -20,6 +43,8 @@
     let overheadRefreshPromise = null;
     // W2-2b: the last rendered signature (ids, chips, placeholders) per tray.
     const paneTraySignatures = new WeakMap();
+    // Trays whose poster-failure listener is bound (one capture-phase listener per tray element).
+    const posterTrays = new WeakSet();
     let overheadLastRefreshedAt = 0;
     const OVERHEAD_STALE_MS = 15000;
 
@@ -64,7 +89,11 @@
     }
 
     function updateTokenDisplay() {
-      const backendReady = state.backend?.phase === 'ready';
+      const runtimeHelper = globalThis.jennyModelLoadFailure
+        || (typeof require === 'function' ? require('../shared/model-load-failure') : null);
+      const backendReady = runtimeHelper?.isBackendRuntimeReady
+        ? runtimeHelper.isBackendRuntimeReady(state.backend)
+        : state.backend?.phase === 'ready';
       if (!backendReady || overheadRefreshPromise || Date.now() - overheadLastRefreshedAt <= OVERHEAD_STALE_MS) {
         return;
       }
@@ -119,6 +148,16 @@
         : jt('sidebar.attachments.metaFile', '{type} · {size}', params);
     }
 
+    function videoStillCount(entry) {
+      return Number.isInteger(entry?.stillCount) && entry.stillCount > 0 ? entry.stillCount : 8;
+    }
+
+    function formatVideoMeta(entry, count) {
+      return entry?.durationMs
+        ? jt('sidebar.attachments.metaVideoNoSound', '{duration} · {count} stills, no sound', { duration: formatAudioDuration(entry.durationMs), count })
+        : jt('sidebar.attachments.metaVideoNoSoundNoDuration', '{count} stills, no sound', { count });
+    }
+
     // "{source} · {width} × {height}": the image's caption in its tooltip and in the image viewer.
     function imageCaption(entry) {
       const source = formatSourceLabel(entry);
@@ -148,6 +187,7 @@
       const imagePromptHtml = imagePromptChipsHtml(getPaneZeroSessionId());
       const depth = Number(state.attachments.dragDepth) || 0;
       const pending = pendingFor((sessionId) => isLiveQueueSession(sessionId));
+      const block = normalizeMediaBlock(state.ui?.composerMediaBlock);
       getPaneZeroRoot().classList.toggle('chat-drop-active', depth > 0);
       const empty = !queuedAttachments.length && !pending.length && !pendingSkill && !pendingPrompt && !imagePromptHtml;
       attachmentTray.classList.toggle('hidden', empty);
@@ -155,7 +195,7 @@
       attachmentNotice.textContent = '';
       // Row 153: the same markup is never written twice. A drag only toggles chat-drop-active
       // (the composer's drop hint is CSS), so it never rewrites the tray.
-      const signature = traySignature(getPaneZeroSessionId(), queuedAttachments, pending, pendingSkill, pendingPrompt, imagePromptHtml);
+      const signature = traySignature(getPaneZeroSessionId(), queuedAttachments, pending, pendingSkill, pendingPrompt, imagePromptHtml, block);
       if (paneTraySignatures.get(attachmentTray) === signature) return;
       paneTraySignatures.set(attachmentTray, signature);
       if (empty) {
@@ -163,7 +203,8 @@
         return;
       }
       attachmentTray.innerHTML = imagePromptHtml + skillChipHtml(pendingSkill, 'composerSkillChip') + promptChipHtml(pendingPrompt)
-        + attachmentItemsHtml(queuedAttachments, pending);
+        + attachmentItemsHtml(queuedAttachments, pending, block);
+      bindPosterFallback(attachmentTray);
       bindImagePromptChips(attachmentTray, getPaneZeroSessionId(), () => { paneTraySignatures.delete(attachmentTray); renderAttachmentTray(); });
       attachmentTray.querySelector('[data-inv-chip="prompt_pending"]')?.addEventListener('click', () => {
         if (skillState?.clearPendingPromptBlock?.(state)) renderAttachmentTray();
@@ -174,7 +215,8 @@
     }
 
     // The session is part of it: the chip listeners bound with the markup act on that session.
-    function traySignature(sessionId, queued, pending, pendingSkill, pendingPrompt, imagePromptHtml) {
+    // The gate's block is part of it: a model switch greys or un-greys tiles without changing the queue.
+    function traySignature(sessionId, queued, pending, pendingSkill, pendingPrompt, imagePromptHtml, block) {
       return [
         String(sessionId || ''),
         queued.map((entry) => String(entry?.id || '')).join('\u0000'),
@@ -182,6 +224,7 @@
         pendingSkill ? pendingSkill.id : '',
         JSON.stringify(pendingPrompt),
         imagePromptHtml,
+        blockSignature(block),
       ].join('|');
     }
 
@@ -251,12 +294,53 @@
         ariaLabel: jt('sidebar.attachments.removeLabel', 'Remove {name}', { name }), title: jt('sidebar.attachments.removeTitle', 'Remove attachment'), trustedHtml: REMOVE_ICON });
     }
 
-    function imageItemHtml(entry, overLimit, maxImages) {
+    function splitName(name) {
+      const utils = globalThis.rendererTranscriptAttachmentsUtils
+        || (typeof require === 'function' ? require('../chat/renderer-transcript-attachments') : null);
+      return typeof utils?.splitAttachmentName === 'function' ? utils.splitAttachmentName(name) : [String(name || ''), ''];
+    }
+
+    // The name keeps its extension visible: the stem may be shortened by CSS, the extension never.
+    function nameHtml(name, withTitle) {
+      const [stem, extension] = splitName(name);
+      return `<span class="composer-attachment-name" dir="auto"${withTitle ? ` title="${escapeHtml(name)}"` : ''}>`
+        + `<span class="attachment-name-stem">${escapeHtml(stem)}</span>`
+        + `${extension ? `<span class="attachment-name-ext">${escapeHtml(extension)}</span>` : ''}</span>`;
+    }
+
+    // The gate's refusal for a kind: the greyed class and the reason as the tile's tooltip.
+    function blockedReason(block, kind) {
+      return block && kind && block.kinds.includes(kind) ? String(block.reasons?.[kind] || '') : null;
+    }
+
+    function blockedClass(reason) {
+      return reason === null ? '' : ' composer-attachment--blocked';
+    }
+
+    function fileIconHtml(name) {
+      return `<span class="composer-attachment-icon" aria-hidden="true">${FILE_ICON.replace('{type}', () => escapeHtml(fileTypeLabel(name)))}</span>`;
+    }
+
+    // A poster that fails to load falls back to the file icon (one capture-phase listener per tray).
+    function bindPosterFallback(tray) {
+      if (posterTrays.has(tray)) return;
+      posterTrays.add(tray);
+      tray.addEventListener('error', (event) => {
+        const img = event.target;
+        const poster = img?.tagName === 'IMG' ? img.closest?.('.composer-attachment-poster') : null;
+        if (!poster) return;
+        const name = poster.closest('.composer-attachment')?.querySelector('.composer-attachment-name')?.getAttribute('title') || '';
+        poster.outerHTML = fileIconHtml(name);
+      }, true);
+    }
+
+    function imageItemHtml(entry, overLimit, maxImages, block) {
       const name = String(entry?.displayName || '');
       const caption = imageCaption(entry);
       const title = jt('sidebar.attachments.imageTitle', '{name} · {caption}', { name, caption });
-      const tip = overLimit ? jt('sidebar.attachments.overLimitTitle', '{title} · over the {max}-image limit', { title, max: maxImages }) : title;
-      return `<div class="composer-attachment composer-attachment--image${overLimit ? ' composer-attachment--over' : ''}" data-attachment-id="${escapeHtml(entry.id)}">`
+      const reason = blockedReason(block, 'image');
+      const tip = reason !== null ? reason : overLimit ? jt('sidebar.attachments.overLimitTitle', '{title} · over the {max}-image limit', { title, max: maxImages }) : title;
+      return `<div class="composer-attachment composer-attachment--image${overLimit ? ' composer-attachment--over' : ''}${blockedClass(reason)}" data-attachment-id="${escapeHtml(entry.id)}">`
         + actionButton({ plain: true, className: 'composer-attachment-thumb', title: tip,
           dataset: { 'attachment-open': String(entry?.id || ''), 'attachment-title': name, 'attachment-caption': caption },
           ariaLabel: jt('sidebar.attachments.openLabel', 'Open {name}', { name }),
@@ -264,38 +348,62 @@
         + removeButtonHtml(entry) + '</div>';
     }
 
-    function fileItemHtml(entry, kind) {
+    function fileItemHtml(entry, kind, block) {
       const name = String(entry?.displayName || '');
-      const icon = kind === 'audio' ? AUDIO_ICON : FILE_ICON.replace('{type}', () => escapeHtml(fileTypeLabel(name)));
-      return `<div class="composer-attachment composer-attachment--${kind === 'audio' ? 'audio' : 'file'}" data-attachment-id="${escapeHtml(entry.id)}">`
-        + `<span class="composer-attachment-icon" aria-hidden="true">${icon}</span>`
-        + `<span class="composer-attachment-copy"><span class="composer-attachment-name" dir="auto" title="${escapeHtml(name)}">${escapeHtml(name)}</span>`
+      const reason = kind === 'audio' ? blockedReason(block, 'audio') : null;
+      const icon = kind === 'audio'
+        ? `<span class="composer-attachment-icon" aria-hidden="true">${AUDIO_ICON}</span>`
+        : fileIconHtml(name);
+      return `<div class="composer-attachment composer-attachment--${kind === 'audio' ? 'audio' : 'file'}${blockedClass(reason)}" data-attachment-id="${escapeHtml(entry.id)}"${reason ? ` title="${escapeHtml(reason)}"` : ''}>`
+        + icon
+        + `<span class="composer-attachment-copy">${nameHtml(name, true)}`
         + `<span class="composer-attachment-meta">${escapeHtml(formatAttachmentMeta(entry))}</span></span>`
         + removeButtonHtml(entry) + '</div>';
     }
 
-    function pendingItemHtml(entry) {
+    // A video: its first still as the poster (the file icon without one), "no sound" in the meta.
+    function videoItemHtml(entry, block) {
+      const name = String(entry?.displayName || '');
+      const count = videoStillCount(entry);
+      const reason = blockedReason(block, 'video');
+      const title = reason || jt('sidebar.attachments.videoTitle', '{name} · Jenny sends {count} stills from this video. Its sound is not sent.', { name, count });
+      const url = toImageAssetUrl(entry?.assetPath);
+      const lead = url
+        ? `<span class="composer-attachment-poster" aria-hidden="true"><img src="${escapeHtml(url)}" alt="" decoding="async" draggable="false"></span>`
+        : fileIconHtml(name);
+      return `<div class="composer-attachment composer-attachment--video${blockedClass(reason)}" data-attachment-id="${escapeHtml(entry.id)}" title="${escapeHtml(title)}">`
+        + lead
+        + `<span class="composer-attachment-copy">${nameHtml(name, true)}`
+        + `<span class="composer-attachment-meta">${escapeHtml(formatVideoMeta(entry, count))}</span></span>`
+        + removeButtonHtml(entry) + '</div>';
+    }
+
+    function pendingItemHtml(entry, block) {
       const label = escapeHtml(jt('sidebar.attachments.preparingLabel', 'Preparing {name}', { name: entry.name }));
+      const reason = blockedReason(block, pendingMediaKind(entry));
+      const cls = blockedClass(reason);
+      const tip = reason ? ` title="${escapeHtml(reason)}"` : '';
       if (entry.kind === 'image') {
-        return `<div class="composer-attachment composer-attachment--pending composer-attachment--image" role="status"><span class="inv-spinner composer-attachment-spinner" aria-hidden="true"></span><span class="sr-only">${label}</span></div>`;
+        return `<div class="composer-attachment composer-attachment--pending composer-attachment--image${cls}"${tip} role="status"><span class="inv-spinner composer-attachment-spinner" aria-hidden="true"></span><span class="sr-only">${label}</span></div>`;
       }
-      return `<div class="composer-attachment composer-attachment--pending composer-attachment--file" role="status" aria-label="${label}"><span class="inv-spinner composer-attachment-spinner" aria-hidden="true"></span>`
-        + `<span class="composer-attachment-copy"><span class="composer-attachment-name" dir="auto">${escapeHtml(entry.name)}</span>`
+      return `<div class="composer-attachment composer-attachment--pending composer-attachment--file${cls}"${tip} role="status" aria-label="${label}"><span class="inv-spinner composer-attachment-spinner" aria-hidden="true"></span>`
+        + `<span class="composer-attachment-copy">${nameHtml(String(entry.name || ''), false)}`
         + `<span class="composer-attachment-meta">${escapeHtml(jt('sidebar.attachments.preparing', 'Preparing…'))}</span></span></div>`;
     }
 
     // Row 153: the queued items (images past the per-message image limit marked), the placeholders,
     // "Clear all" from three items ("{count} of {max}" before it at the cap).
-    function attachmentItemsHtml(queued, pending) {
+    function attachmentItemsHtml(queued, pending, block) {
       const maxImages = Number(globalThis.rendererComposerVisionGate?.MAX_IMAGE_ATTACHMENTS) || 4;
       const maxQueued = Number(globalThis.rendererComposerSessionState?.ATTACHMENT_CAP) || 8;
       let images = 0;
       const items = queued.map((entry) => {
         const kind = String(entry?.kind || '').trim();
-        if (kind !== 'image') return fileItemHtml(entry, kind);
+        if (kind === 'video') return videoItemHtml(entry, block);
+        if (kind !== 'image') return fileItemHtml(entry, kind, block);
         images += 1;
-        return imageItemHtml(entry, images > maxImages, maxImages);
-      }).join('') + pending.map(pendingItemHtml).join('');
+        return imageItemHtml(entry, images > maxImages, maxImages, block);
+      }).join('') + pending.map((entry) => pendingItemHtml(entry, block)).join('');
       const count = queued.length >= maxQueued
         ? `<span class="composer-attachment-count">${escapeHtml(jt('sidebar.attachments.countAtCap', '{count} of {max}', { count: queued.length, max: maxQueued }))}</span>`
         : '';
@@ -332,10 +440,12 @@
         notice.classList.add('hidden');
         notice.textContent = '';
       }
-      const signature = traySignature(sessionId, queuedAttachments, pending, pendingSkill, pendingPrompt, imagePromptHtml);
+      const block = normalizeMediaBlock(target.mediaBlock);
+      const signature = traySignature(sessionId, queuedAttachments, pending, pendingSkill, pendingPrompt, imagePromptHtml, block);
       if (paneTraySignatures.get(tray) === signature) return;
       paneTraySignatures.set(tray, signature);
-      tray.innerHTML = imagePromptHtml + skillChipHtml(pendingSkill, '') + promptChipHtml(pendingPrompt) + attachmentItemsHtml(queuedAttachments, pending);
+      tray.innerHTML = imagePromptHtml + skillChipHtml(pendingSkill, '') + promptChipHtml(pendingPrompt) + attachmentItemsHtml(queuedAttachments, pending, block);
+      bindPosterFallback(tray);
       bindImagePromptChips(tray, sessionId, () => { paneTraySignatures.delete(tray); renderPaneAttachmentTray(target); });
       tray.querySelector('[data-inv-chip="attached-skill"]')?.addEventListener('click', () => {
         if (skillState?.clearPendingSkillInvocation?.(state)) renderPaneAttachmentTray(target);
@@ -348,5 +458,5 @@
     return { updateTokenDisplay, refreshContextOverhead, renderAttachmentTray };
   }
 
-  return { createSidebarController };
+  return { createSidebarController, VIDEO_EXTENSIONS, AUDIO_EXTENSIONS, pendingMediaKind };
 });

@@ -19,6 +19,7 @@ const { BATCH_MAX_BYTES, createTeamBoardCommands } = require('../../server/team/
 const { createBoardRoutes } = require('../../server/team/boards/board-routes');
 const { batch, must, note, tree } = require('./helpers/team-board-kit');
 const { createTeamProjectFixture } = require('./helpers/team-project-fixture');
+require('./helpers/no-disk-flush').stubForFile();
 
 const READ = ['team.board.list', 'team.board.history'];
 const WRITE = ['team.board.create', 'team.board.rename', 'team.board.apply'];

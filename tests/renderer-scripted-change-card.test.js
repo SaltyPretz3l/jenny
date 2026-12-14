@@ -12,7 +12,7 @@ const { JSDOM } = require('jsdom');
 const toolCallUtils = require('../renderer/chat/tool-call-utils');
 const detailBody = require('../renderer/chat/renderer-tool-detail-body');
 const fileDiffBindings = require('../renderer/chat/renderer-file-diff-bindings');
-const { escapeHtml } = require('../renderer/shared/string-utils');
+const { escapeHtml } = require('../shared/string-utils');
 const { withInventory } = require('./helpers/inventory-harness');
 const { createTranscriptToolCallRenderer } = require('../renderer/chat/renderer-transcript-tool-calls');
 const { createTurnRowToolRenderUtils } = require('../renderer/chat/renderer-turn-row-tool-render-utils');
@@ -336,5 +336,20 @@ test('a synced write-back that failed or was too large says what happened to the
     assert.deepEqual(noticeTexts(large), ['Too many changes to copy back; your folder was not changed'], label);
     const failed = render(SCRIPTED_MODELS.run_command({ scripted_change_review: review({ ...base, state: 'unavailable', reason: 'write_back_failed' }) }));
     assert.deepEqual(noticeTexts(failed), ["Changes couldn't be copied back to your folder"], label);
+  }
+});
+
+test('row 145 C8: a failed command with a parsed result shows no second Error section; one without keeps it', (t) => {
+  for (const [label, render] of renderers(t)) {
+    const parsed = render(SCRIPTED_MODELS.run_command({}, { isError: true, status: 'errored', metadata: { exit_code: 1 },
+      outputText: JSON.stringify({ stdout: 'PASS a\n', stderr: 'FAIL b\n', exit_code: 1 }) }));
+    assert.deepEqual(kickers(parsed).filter((name) => /Error/.test(name)), [], `${label}: the result is shown once (${kickers(parsed)})`);
+    assert.ok(kickers(parsed).includes('Command'), label);
+    assert.match(parsed.querySelector('.bash-exit-badge').textContent, /exit 1/, label);
+    assert.match(parsed.body.textContent, /FAIL b/, label);
+    const refused = render(SCRIPTED_MODELS.run_command({}, { isError: true, status: 'errored', metadata: {},
+      outputText: 'The command was not run: this project does not allow commands.' }));
+    assert.ok(kickers(refused).some((name) => /Error/.test(name)), `${label}: a refusal keeps its Error section (${kickers(refused)})`);
+    assert.match(refused.body.textContent, /does not allow commands/, label);
   }
 });

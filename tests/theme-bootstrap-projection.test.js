@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-const appearanceUtils = require('../renderer/shared/appearance-utils');
+const appearanceUtils = require('../shared/appearance-utils');
 
 const BOOTSTRAP_SOURCE = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'shared', 'theme-bootstrap.js'), 'utf8');
 const STORAGE_KEY = 'jenny.appearance.v2';

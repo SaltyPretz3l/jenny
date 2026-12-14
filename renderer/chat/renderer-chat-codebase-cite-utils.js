@@ -604,7 +604,7 @@
       enabled = Boolean(
         state && state.featureFlags && state.featureFlags.workspace_codebase_context === true
       );
-      absoluteLinks = Boolean(state && state.featureFlags && state.featureFlags.absolute_path_links !== false);
+      absoluteLinks = Boolean(state && state.featureFlags);
       ensureAttached();
     }
 

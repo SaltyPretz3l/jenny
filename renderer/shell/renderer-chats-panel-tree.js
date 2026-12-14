@@ -18,7 +18,7 @@
   var jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   var jtn = (globalThis.jennyI18n && globalThis.jennyI18n.tn) || function (k, count, params, one, other) { return jt.call(null, k, count === 1 ? one : other, params); };
   var stringUtils = (typeof globalThis !== 'undefined' && globalThis.stringUtils)
-    || (typeof require === 'function' ? require('../shared/string-utils') : null);
+    || (typeof require === 'function' ? require('../../shared/string-utils') : null);
   var escapeHtml = stringUtils.escapeHtml;
   var resolveDefaultTitle = stringUtils.resolveDefaultTitle;
 
@@ -37,17 +37,29 @@
   /** The profile-wide primary chat ("Jenny", row 69): always first, never in a date bucket. */
   var isPrimarySession = stringUtils.isPrimarySession;
 
+  function compareEntries(left, right) {
+    return (right.primary - left.primary) || (right.pinned - left.pinned) || (right.ts - left.ts)
+      || String(left.session && left.session.id || '').localeCompare(String(right.session && right.session.id || ''));
+  }
+
+  /** True when no neighbour pair is out of order: an ordered list (the common refresh) is never sorted. */
+  function isOrdered(list, compare) {
+    for (var index = 1; index < list.length; index += 1) {
+      if (compare(list[index - 1], list[index]) > 0) return false;
+    }
+    return true;
+  }
+
   /**
    * Primary chat first, then pinned, then newest, then id; each timestamp parsed once
    * (a summary patch leaves the list unsorted). Returns a new array.
    */
   function sortSessions(sessions) {
-    return sessions.map(function (session) {
+    var entries = sessions.map(function (session) {
       return { session: session, primary: Number(isPrimarySession(session)), pinned: Number(session && session.pinned === true), ts: sessionTimestamp(session) };
-    }).sort(function (left, right) {
-      return (right.primary - left.primary) || (right.pinned - left.pinned) || (right.ts - left.ts)
-        || String(left.session && left.session.id || '').localeCompare(String(right.session && right.session.id || ''));
-    }).map(function (entry) { return entry.session; });
+    });
+    if (!isOrdered(entries, compareEntries)) entries.sort(compareEntries);
+    return entries.map(function (entry) { return entry.session; });
   }
 
   /** Pinned chats and the primary Jenny chat sit in the Pinned group, never under a date or project header. */
@@ -199,6 +211,7 @@
     };
     var nodes = new Map();
     var childrenOf = new Map();
+    var visitOrder = [];
     var shown = new Map(sessions.map(function (s) { return [s.id, s]; }));
     var roots = [];
 
@@ -208,6 +221,7 @@
         descendantActive: false, descendantUnread: false, descendantIds: [], last: true, through: [], origin: null,
       };
       nodes.set(session.id, node);
+      visitOrder.push(session.id);
       return node;
     }
 
@@ -231,12 +245,13 @@
         roots.push(session);
       }
     });
-    childrenOf.forEach(function (list) { list.sort(compareChildren); });
+    childrenOf.forEach(function (list) { if (!isOrdered(list, compareChildren)) list.sort(compareChildren); });
 
     // ancestorOpen: the ancestor levels whose thread still runs through this row; the row's own
     // level runs through too unless it is the last sibling (which draws its own short segment instead).
     function visit(session, depth, parentId, ancestorOpen, last) {
       var node = newNode(session);
+      var firstDescendant = visitOrder.length;
       node.depth = depth;
       node.parentId = parentId;
       node.last = last;
@@ -248,20 +263,19 @@
       var count = 0;
       var active = false;
       var unread = false;
-      var descendantIds = [];
       kids.forEach(function (child, index) {
         var sub = visit(child, depth + 1, session.id, node.through, index === kids.length - 1);
         count += 1 + sub.childCount;
         active = active || isActive(child.id) || sub.descendantActive;
         unread = unread || unreadOf(child) || sub.descendantUnread;
-        descendantIds.push(child.id);
-        for (var i = 0; i < sub.descendantIds.length; i += 1) descendantIds.push(sub.descendantIds[i]);
       });
       node.hasChildren = kids.length > 0;
       node.childCount = count;
       node.descendantActive = active;
       node.descendantUnread = unread;
-      node.descendantIds = descendantIds;
+      // The ids visited after this node are its descendants: one slice of the visit order, not a copy
+      // pushed through every ancestor in script.
+      node.descendantIds = visitOrder.slice(firstDescendant);
       node.expanded = session.children_expanded !== false;
       if (parentId) node.parentTitle = sessionTitle(shown.get(parentId));
       return node;

@@ -444,6 +444,17 @@
         handleComposerPaste(event);
       }, listenerOptions);
 
+      // A pick on a waiting ask_user card changes what a typed send means (a note on the picks):
+      // the composer's placeholder and status line follow (renderer-user-questions-block.js).
+      let questionsRenderQueued = false;
+      registerListener(chatTimeline, 'jenny:user-questions-changed', () => {
+        const frame = globalThis.requestAnimationFrame;
+        if (typeof frame !== 'function') { renderComposerState(); return; }
+        if (questionsRenderQueued) return;
+        questionsRenderQueued = true;
+        frame(() => { questionsRenderQueued = false; renderComposerState(); });
+      }, listenerOptions);
+
       // Composer right-click: clipboard items plus (when the preload exposes the
       // spellcheck bridge) Chromium's corrections for the word under the cursor.
       // The builder lives in the interactive-composer bindings sibling because

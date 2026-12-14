@@ -9,7 +9,7 @@ const test = require('node:test');
 const {
   ENGINE_TUNING_FIELDS,
   ENGINE_TUNING_GROUPS,
-} = require('../renderer/shared/engine-tuning-schema');
+} = require('../shared/engine-tuning-schema');
 const { createHarness, fire } = require('./helpers/settings-advanced-section-harness');
 
 // SW1-2 / F14: an edit refused during a reply stored activeStream:true, and

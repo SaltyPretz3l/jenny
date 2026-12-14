@@ -18,15 +18,7 @@ const MODEL = 'C:\\Models\\Embed\\EmbeddingGemma-300M.Q8_0.gguf';
 const OTHER_MODEL = 'C:\\Models\\Embed\\nomic-embed-text-v1.5.gguf';
 const STAT = Object.freeze({ size: 328_000_000, mtimeMs: 1_790_000_000_000 });
 
-function deferred() {
-  let resolve;
-  let reject;
-  const promise = new Promise((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
-}
+const { deferred } = require('./helpers/deferred');
 
 function createHarness(overrides = {}) {
   const launches = [];

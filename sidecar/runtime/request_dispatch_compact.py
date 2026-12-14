@@ -31,7 +31,6 @@ session and never against another session's.
 from __future__ import annotations
 
 import logging
-import sys
 from dataclasses import dataclass
 from typing import Any, Callable
 
@@ -52,7 +51,6 @@ from sidecar.ai.context.token_budget import (
     estimate_messages_tokens,
 )
 from sidecar.ai.engines.admitted import InferenceAdmissionError
-from sidecar.ai.error_codes import CMP_PROTO_VERSION_MISMATCH
 from sidecar.ai.feature_flags import (
     FEATURE_PROMPT_CACHE,
     is_feature_flag_enabled,
@@ -60,22 +58,18 @@ from sidecar.ai.feature_flags import (
 from sidecar.ai.routing.loop_runtime import LoopRuntime
 from sidecar.protocol import CHAT_COMPACT_METHOD, CONTEXT_COMPACTED_METHOD
 from sidecar.runtime.chat_helpers import notification_context
-from sidecar.runtime.diagnostics import log_event, sanitize_diagnostic_text
-from sidecar.runtime.inference_admission import (
-    build_auxiliary_inference_admission_callback,
-    inference_context_from_params,
-)
+from sidecar.runtime.diagnostics import sanitize_diagnostic_text
 from sidecar.runtime.outcomes import ProcessOutcome
-from sidecar.runtime.rpc import (
-    error_response,
-    notification,
-    result_response,
-    validate_accept_version,
+from sidecar.runtime.request_dispatch_common import (
+    emit_dispatch_log_event as _emit_log_event,
 )
-
-INVALID_PARAMS_CODE = -32602
-NOT_INITIALIZED_CODE = -32002
-PROTOCOL_VERSION_MISMATCH = CMP_PROTO_VERSION_MISMATCH
+from sidecar.runtime.request_dispatch_common import (
+    outcome as _outcome,
+)
+from sidecar.runtime.request_dispatch_common import (
+    prepare_auxiliary_rpc,
+)
+from sidecar.runtime.rpc import notification, result_response
 
 _ERROR_DETAIL_MAX_CHARS = 300
 
@@ -96,29 +90,6 @@ class _CompactRequestContext:
     session_id: str | None
     request_id: str
     inference_admission: Any | None
-
-
-def _emit_log_event(logger: logging.Logger, level: int, **kwargs: Any) -> None:
-    # Route through request_dispatch's ``log_event`` symbol when present so a test
-    # that monkeypatches the parent module's logger also captures this helper's
-    # events; fall back to the directly-imported ``log_event`` otherwise. Mirrors
-    # the sibling request_dispatch_* dispatchers.
-    request_dispatch_module = sys.modules.get("sidecar.runtime.request_dispatch")
-    log_event_fn = getattr(request_dispatch_module, "log_event", log_event)
-    log_event_fn(logger, level, **kwargs)
-
-
-def _outcome(
-    initialized: bool,
-    response: dict[str, Any] | None,
-    notifications: list[dict[str, Any]] | None = None,
-) -> ProcessOutcome:
-    return ProcessOutcome(
-        initialized=initialized,
-        shutdown_requested=False,
-        response=response,
-        notifications=notifications or [],
-    )
 
 
 def _error_result(
@@ -172,7 +143,7 @@ def _session_breaker(context: _CompactRequestContext) -> Any:
     return context.brain_container.stack.router._compaction_breakers.for_key(context.session_id)
 
 
-def process_compact_method(  # noqa: PLR0911, PLR0913 -- uniform dispatch hook contract
+def process_compact_method(  # noqa: PLR0913 -- uniform dispatch hook contract
     method: str,
     message_id: Any,
     params: Any,
@@ -189,84 +160,32 @@ def process_compact_method(  # noqa: PLR0911, PLR0913 -- uniform dispatch hook c
     """
     if method != CHAT_COMPACT_METHOD:
         return None
-
-    version_error = validate_accept_version(
+    prepared, early = prepare_auxiliary_rpc(
         method=method,
         message_id=message_id,
         params=params,
-        invalid_params_code=INVALID_PARAMS_CODE,
-        version_mismatch_code=PROTOCOL_VERSION_MISMATCH,
+        initialized=initialized,
+        logger=logger,
+        write_message=write_message,
+        response_reader_factory=response_reader_factory,
+        version_before_notification=True,
+        check_initialized_before_context=True,
+        match_legacy_identity_label="compact",
+        default_request_id_prefix="manual_compact",
     )
-    if version_error is not None:
-        return _outcome(initialized, version_error)
-
-    if message_id is None:
-        return _outcome(initialized, None)
-
-    if not initialized:
-        return _outcome(
-            initialized,
-            error_response(
-                message_id,
-                code=NOT_INITIALIZED_CODE,
-                message="Sidecar not initialized — engine unavailable.",
-            ),
-        )
-
-    safe_params = params if isinstance(params, dict) else {}
-    try:
-        inference_context = inference_context_from_params(safe_params)
-    except ValueError as error:
-        return _outcome(
-            initialized,
-            error_response(
-                message_id,
-                code=INVALID_PARAMS_CODE,
-                message="invalid inference_context",
-                data={"detail": str(error)},
-            ),
-        )
-    legacy_session_id = str(safe_params.get("session_id") or "").strip() or None
-    legacy_request_id = str(safe_params.get("request_id") or "").strip() or None
-    if inference_context is not None and (
-        inference_context.session_id != legacy_session_id
-        or inference_context.request_id != legacy_request_id
-    ):
-        return _outcome(
-            initialized,
-            error_response(
-                message_id,
-                code=INVALID_PARAMS_CODE,
-                message="invalid inference_context",
-                data={"detail": "inference_context must match compact request identity"},
-            ),
-        )
-    session_id = (
-        inference_context.session_id
-        if inference_context is not None
-        else legacy_session_id
-    )
-    request_id = (
-        inference_context.request_id
-        if inference_context is not None
-        else legacy_request_id
-        or f"manual_compact_{session_id or 'unknown'}"
-    )
+    if early is not None or prepared is None:
+        return early
 
     return _process_compact_request(
         _CompactRequestContext(
             initialized=initialized,
             message_id=message_id,
-            params=safe_params,
+            params=prepared.params,
             brain_container=brain_container,
             logger=logger,
-            session_id=session_id,
-            request_id=request_id,
-            inference_admission=build_auxiliary_inference_admission_callback(
-                context=inference_context,
-                write_message=write_message,
-                response_reader_factory=response_reader_factory,
-            ),
+            session_id=prepared.session_id,
+            request_id=prepared.request_id or "manual_compact_unknown",
+            inference_admission=prepared.inference_admission,
         )
     )
 

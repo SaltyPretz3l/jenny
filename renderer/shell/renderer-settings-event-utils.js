@@ -280,7 +280,7 @@
     // ('custom' when none does); a bundle id composed onto it is a bundle choice.
     const appearanceModel = (typeof appearanceUtils?.normalizeAppearancePreferences === 'function' && appearanceUtils)
       || globalThis.appearanceUtils
-      || (typeof require === 'function' ? require('../shared/appearance-utils') : null);
+      || (typeof require === 'function' ? require('../../shared/appearance-utils') : null);
     function createAppearanceAdapter() {
       const storedOf = (view) => appearanceModel.normalizeAppearancePreferences({ ...view, composerHoloId: view?.composerHoloId === false ? 'off' : view?.composerHoloId });
       const bundleIdOf = (preferences) => appearanceModel.detectActiveThemeBundle(preferences)?.id || 'custom';
@@ -368,8 +368,11 @@
       if (!settingsRegistry.has('chatUi')) {
         [createChatUiAdapter, createFeaturesAdapter, createEnginesAdapter, createRuntimePreferencesAdapter, createAppearanceAdapter, createWindowUiAdapter]
           .forEach((create) => settingsRegistry.register(create()));
-        // Row 59 cp6: the performance rows write through window.jennyShell.performance, not through state.
-        if (globalThis.rendererPerformanceSettings) settingsRegistry.register(globalThis.rendererPerformanceSettings.createAdapter({ confirmError }));
+      }
+      // Row 59 cp6: the performance rows write through window.jennyShell.performance, not through state.
+      // Registered lazily once renderer-performance-settings.js loads with the Settings manifest.
+      if (globalThis.rendererPerformanceSettings && !settingsRegistry.has('performance')) {
+        settingsRegistry.register(globalThis.rendererPerformanceSettings.createAdapter({ confirmError }));
       }
       return fieldBinding.bindSettingFields({
         container,
@@ -706,11 +709,8 @@
           }
         });
       }
-      // If the flag is already on when Settings binds (not just flipped on via a
-      // provider change), hydrate the configured-key hints once up front.
-      if (state.features?.featureFlags?.web_search_providers === true) {
-        ensureWebSearchSecretStatus();
-      }
+      // Hydrate the configured-key hints once up front when Settings binds.
+      ensureWebSearchSecretStatus();
       registerListener(toolsConfigFieldList, 'click', (event) => {
         const testButton = event.target?.closest?.('[data-web-search-test]');
         if (testButton) {

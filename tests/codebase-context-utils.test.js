@@ -394,6 +394,26 @@ describe('getCodebaseContext — bounds and skips', () => {
     }
   });
 
+  test('skips docs/archive, *.egg-info, *.dist-info, and cache directories', async () => {
+    const dir = makeTempDir('skip-noise');
+    try {
+      writeFile(dir, 'a_pkg.egg-info/SOURCES.txt', 'routing pipeline widget\n');
+      writeFile(dir, 'b_pkg.dist-info/METADATA', 'routing pipeline widget\n');
+      writeFile(dir, 'docs/archive/old_plan.md', 'routing pipeline widget\n');
+      writeFile(dir, 'htmlcov/index.html', 'routing pipeline widget\n');
+      writeFile(dir, 'src/router.js', 'function routingPipelineWidget() { return true; }\n');
+      const out = await getCodebaseContext(dir, 'routing pipeline widget');
+      assert.ok(out, 'expected source match');
+      assert.ok(out.includes('src/router.js'), `source file missing:\n${out}`);
+      assert.ok(!out.includes('egg-info'), `egg-info leaked:\n${out}`);
+      assert.ok(!out.includes('dist-info'), `dist-info leaked:\n${out}`);
+      assert.ok(!out.includes('docs/archive'), `docs/archive leaked:\n${out}`);
+      assert.ok(!out.includes('htmlcov'), `htmlcov leaked:\n${out}`);
+    } finally {
+      removeTempDir(dir);
+    }
+  });
+
   test('does not follow symlinked or junctioned directories', async () => {
     const dir = makeTempDir('symlink');
     try {
@@ -497,6 +517,48 @@ describe('getCodebaseContext — cached candidates stay inside the workspace', (
         try { fs.rmdirSync(nested); } catch { /* not a link/dir */ }
       }
       removeTempDir(base);
+    }
+  });
+});
+
+describe('getCodebaseContext — credential files (row 214 S3)', () => {
+  // `.env` itself has no scanned extension; these are the credential-named files that do.
+  const CREDENTIAL_FILES = ['.env.json', 'config/.ENV.yml', 'keys/id_rsa.txt', 'nested/deep/.env.production.md'];
+
+  test('a credential file is never read or cited, while src/secrets.py still grounds', async () => {
+    const dir = makeTempDir('sensitive');
+    try {
+      CREDENTIAL_FILES.forEach((rel, index) => writeFile(dir, rel, `const zephyrquartz${index} = 'hunter2';\n`));
+      writeFile(dir, 'src/secrets.py', 'zephyrquartz_salt = 12\n');
+      for (let pass = 0; pass < 2; pass += 1) { // the second pass is served from the candidate cache
+        const result = await getCodebaseContext(dir, 'zephyrquartz0 zephyrquartz1 zephyrquartz2 zephyrquartz3 zephyrquartz_salt');
+        assert.ok(result.includes('src/secrets.py:1'), result);
+        assert.ok(!result.includes('hunter2'), `credential text leaked:\n${result}`);
+        assert.ok(!/\.env|id_rsa/i.test(result), `credential path cited:\n${result}`);
+      }
+    } finally {
+      removeTempDir(dir);
+    }
+  });
+
+  test('a credential file holding the only keyword hit yields no block', async () => {
+    const dir = makeTempDir('sensitive-only');
+    try {
+      writeFile(dir, '.env.json', '{"zephyrquartz": "hunter2"}\n');
+      assert.equal(await getCodebaseContext(dir, 'zephyrquartz'), null);
+    } finally {
+      removeTempDir(dir);
+    }
+  });
+
+  test('JENNY_ENABLE_SENSITIVE_PATH_GUARD=0 restores the old behaviour', async () => {
+    const dir = makeTempDir('sensitive-off');
+    try {
+      writeFile(dir, '.env.json', '{"zephyrquartz": "hunter2"}\n');
+      const result = await getCodebaseContext(dir, 'zephyrquartz', { env: { JENNY_ENABLE_SENSITIVE_PATH_GUARD: '0' } });
+      assert.ok(result.includes('.env.json:1'), result);
+    } finally {
+      removeTempDir(dir);
     }
   });
 });

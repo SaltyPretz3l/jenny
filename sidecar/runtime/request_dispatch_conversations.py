@@ -14,7 +14,6 @@ not in ``HOST_ALLOWED_RPC_METHODS``.
 from __future__ import annotations
 
 import logging
-import math
 import sqlite3
 from collections.abc import Callable
 from typing import Any
@@ -23,7 +22,6 @@ from sidecar.ai.container import BrainContainer
 from sidecar.ai.conversations import runtime as conversation_runtime
 from sidecar.ai.conversations import search as conversation_search
 from sidecar.ai.conversations import store as conversation_store
-from sidecar.ai.error_codes import CMP_PROTO_VERSION_MISMATCH
 from sidecar.ai.semantic import runtime as semantic_runtime
 from sidecar.protocol import (
     CONVERSATIONS_EMBED_STEP_METHOD,
@@ -34,10 +32,23 @@ from sidecar.protocol import (
 )
 from sidecar.runtime.diagnostics import log_event
 from sidecar.runtime.outcomes import ProcessOutcome
-from sidecar.runtime.rpc import error_response, result_response, validate_accept_version
+from sidecar.runtime.request_dispatch_common import (
+    INTERNAL_ERROR_CODE,
+    INVALID_PARAMS_CODE,
+    accept_version_gate,
+    parse_bounded_seconds,
+)
+from sidecar.runtime.request_dispatch_common import (
+    outcome as _outcome,
+)
+from sidecar.runtime.request_dispatch_common import (
+    parse_bounded_int as _bounded_int,
+)
+from sidecar.runtime.request_dispatch_common import (
+    require_params_dict as _mapping,
+)
+from sidecar.runtime.rpc import error_response, result_response
 
-INVALID_PARAMS_CODE = -32602
-INTERNAL_ERROR_CODE = -32000
 MAX_QUERY_CHARS = 500
 MAX_EXCLUDED_SESSIONS = 50
 MAX_PURGE_IDS = 500
@@ -53,14 +64,6 @@ UNAVAILABLE: dict[str, Any] = {"ok": False, "reason": "index_unavailable"}
 _STORE_ERRORS = (conversation_store.ConversationIndexError, sqlite3.Error, OSError)
 
 ConversationCall = Callable[[conversation_store.ConversationStore], dict[str, Any]]
-
-
-def _mapping(params: Any) -> dict[str, Any]:
-    if params is None:
-        return {}
-    if not isinstance(params, dict):
-        raise ValueError("params must be an object")
-    return params
 
 
 def _text(value: Any, *, field: str, maximum: int, required: bool = True) -> str:
@@ -80,24 +83,14 @@ def _id_list(value: Any, *, field: str, maximum: int) -> list[str]:
     return [_id(item, field=field) for item in value]
 
 
-def _bounded_int(value: Any, *, field: str, default: int, maximum: int) -> int:
-    if value is None:
-        return default
-    if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= maximum:
-        raise ValueError(f"{field} must be an integer between 1 and {maximum}")
-    return value
-
-
 def _seconds(value: Any) -> float:
-    if value is None:
-        return DEFAULT_BUDGET_SECONDS
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        raise ValueError("budget_seconds must be a number")
-    seconds = float(value)
-    if not math.isfinite(seconds) or not MIN_BUDGET_SECONDS <= seconds <= MAX_BUDGET_SECONDS:
-        raise ValueError(
-            f"budget_seconds must be between {MIN_BUDGET_SECONDS} and {MAX_BUDGET_SECONDS}")
-    return seconds
+    return parse_bounded_seconds(
+        value,
+        field="budget_seconds",
+        default=DEFAULT_BUDGET_SECONDS,
+        minimum=MIN_BUDGET_SECONDS,
+        maximum=MAX_BUDGET_SECONDS,
+    )
 
 
 def _message(value: Any) -> conversation_store.MessageInput:
@@ -197,12 +190,6 @@ _PARSERS: dict[str, Callable[[dict[str, Any]], ConversationCall]] = {
 }
 
 
-def _outcome(initialized: bool, response: dict[str, Any] | None) -> ProcessOutcome:
-    return ProcessOutcome(
-        initialized=initialized, shutdown_requested=False, response=response, notifications=[]
-    )
-
-
 def process_conversations_method(  # noqa: PLR0913 - mirrors the dispatcher boundary.
     method: str,
     message_id: Any,
@@ -215,17 +202,9 @@ def process_conversations_method(  # noqa: PLR0913 - mirrors the dispatcher boun
     parser = _PARSERS.get(method)
     if parser is None:
         return None
-    version_error = validate_accept_version(
-        method=method,
-        message_id=message_id,
-        params=params,
-        invalid_params_code=INVALID_PARAMS_CODE,
-        version_mismatch_code=CMP_PROTO_VERSION_MISMATCH,
-    )
-    if version_error is not None:
-        return _outcome(initialized, version_error)
-    if message_id is None:
-        return _outcome(initialized, None)
+    refusal = accept_version_gate(method, message_id, params, initialized)
+    if refusal is not None:
+        return refusal
     try:
         call = parser(_mapping(params))
     except ValueError as error:

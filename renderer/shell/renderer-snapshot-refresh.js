@@ -130,8 +130,11 @@
       } catch (_error) {
         // Keep the previous settings snapshot.
       }
+      const runtimeHelper = globalThis.jennyModelLoadFailure
+        || (typeof require === 'function' ? require('../shared/model-load-failure') : null);
       const backendPhase = state.backend?.phase;
-      if (backendPhase !== 'ready' && backendPhase !== 'model_unavailable') return;
+      const runtimeReady = Boolean(runtimeHelper?.isBackendRuntimeReady?.(state.backend));
+      if (!runtimeReady && backendPhase !== 'ready' && backendPhase !== 'model_unavailable') return;
       if (state.auth?.authenticated !== true) {
         commitWhen(stillUseful, render);
         return;

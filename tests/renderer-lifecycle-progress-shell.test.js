@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { JSDOM } = require('jsdom');
 const {
   createLifecycleProgressController,
   presentStartupOverlayFatalError,
@@ -10,9 +11,13 @@ const {
 } = require('../renderer/shell/renderer-lifecycle-progress-utils.js');
 
 const {
-  loadRendererApp,
+  loadRendererTestApp,
   waitForUi,
 } = require('./helpers/renderer-shell-harness');
+const { assertDeclares, loadCascade } = require('./helpers/css-cascade');
+
+// startup-overlay.css is linked from index.html ahead of the app cascade, so it is loaded by name.
+const startupOverlayCascade = () => loadCascade({ sheets: ['styles/startup-overlay.css'] });
 
 function createClassListHost(initialClasses = [], options = {}) {
   const classes = new Set(initialClasses);
@@ -83,13 +88,6 @@ async function flushMicrotasks(times = 6) {
   }
 }
 
-async function loadRendererTestApp(t, options) {
-  const app = await loadRendererApp(options);
-  t.after(async () => {
-    await app.dispose();
-  });
-  return app;
-}
 
 test('startup overlay fails open after the max visible timeout elapses', async (t) => {
   const { window } = await loadRendererTestApp(t, {
@@ -106,28 +104,27 @@ test('startup overlay fails open after the max visible timeout elapses', async (
 });
 
 test('startup overlay uses the quiet-curtain tokens and plain text status host', () => {
-  const startupCss = fs.readFileSync(
-    path.join(__dirname, '..', 'styles', 'startup-overlay.css'),
-    'utf8'
-  );
+  const startupCss = startupOverlayCascade();
 
-  const rootTokenBlock = startupCss.match(/:root\s*\{[\s\S]*?\}/)?.[0] || '';
-  assert.deepEqual((rootTokenBlock.match(/--startup-[a-z-]+:/g) || []), [
-    '--startup-bg:', '--startup-text:', '--startup-text-secondary:', '--startup-cyan:', '--startup-accent:',
-    '--startup-fade-ms:', '--startup-arrive-ms:',
+  const rootTokenBlock = startupCss.rulesFor(':root', { at: null })[0];
+  assert.deepEqual(rootTokenBlock.declarations.map(([prop]) => prop).filter((prop) => /^--startup-[a-z-]+$/.test(prop)), [
+    '--startup-bg', '--startup-text', '--startup-text-secondary', '--startup-cyan', '--startup-accent',
+    '--startup-fade-ms', '--startup-arrive-ms',
   ]);
-  assert.match(startupCss, /transition: opacity var\(--startup-fade-ms\)/);
-  assert.doesNotMatch(startupCss, /startup-overlay-status-row/);
+  assert.ok(startupCss.rules.some((rule) => rule.declarations.some(([prop, value]) => prop === 'transition' && /opacity var\(--startup-fade-ms\)/.test(value))));
+  assert.equal(startupCss.rulesMatching(/startup-overlay-status-row/).length, 0);
 });
 
 test('startup overlay markup has no progress bar and names the line as its label', () => {
-  const indexMarkup = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
-  const curtainMarkup = indexMarkup.slice(indexMarkup.indexOf('id="startupOverlay"'), indexMarkup.indexOf('id="appShell"'));
+  const { document } = new JSDOM(fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8')).window;
+  const curtain = document.getElementById('startupOverlay');
+  assert.ok(curtain, 'the curtain is in index.html');
+  const parts = [curtain, ...curtain.querySelectorAll('*')];
 
-  assert.doesNotMatch(curtainMarkup, /role="progressbar"/);
-  assert.doesNotMatch(curtainMarkup, /startupOverlayProgress/);
-  assert.match(curtainMarkup, /aria-labelledby="startupOverlaySublabel"/);
-  assert.match(curtainMarkup, /data-i18n="setup\.startup\.restoringChats"/);
+  assert.equal(curtain.querySelector('[role="progressbar"]'), null);
+  assert.equal(parts.some((el) => [...el.attributes].some((attr) => attr.name.includes('startupOverlayProgress') || attr.value.includes('startupOverlayProgress'))), false);
+  assert.ok(parts.some((el) => el.getAttribute('aria-labelledby') === 'startupOverlaySublabel'));
+  assert.ok(curtain.querySelector('[data-i18n="setup.startup.restoringChats"]'));
 });
 
 test('curtain message ignores detail, and load facts are read from phase keys, never sentences', () => {
@@ -232,12 +229,10 @@ test('slow state adds the second line without re-centring: the action row is res
     assert.equal(startupOverlaySecondary.textContent, 'Taking longer than usual');
     assert.equal(actions.classList.contains('startup-overlay-actions'), true, 'the same reserved row carries Continue anyway');
 
-    const css = fs.readFileSync(path.join(__dirname, '..', 'styles', 'startup-overlay.css'), 'utf8');
-    const rowRule = css.match(/\.startup-overlay-actions\s*\{([\s\S]*?)\}/)?.[1] || '';
-    assert.match(rowRule, /min-height:\s*32px/);
-    assert.doesNotMatch(css, /\.startup-overlay-actions:empty/, 'the row never collapses, so nothing re-centres');
-    const secondaryRule = css.match(/\.startup-overlay-secondary\s*\{([\s\S]*?)\}/)?.[1] || '';
-    assert.match(secondaryRule, /min-height:/);
+    const css = startupOverlayCascade();
+    assertDeclares(css, '.startup-overlay-actions', { 'min-height': '32px' });
+    assert.equal(css.rulesMatching(/\.startup-overlay-actions:empty/).length, 0, 'the row never collapses, so nothing re-centres');
+    assertDeclares(css, '.startup-overlay-secondary', { 'min-height': /./ });
   } finally {
     global.setTimeout = previousSetTimeout;
     global.clearTimeout = previousClearTimeout;

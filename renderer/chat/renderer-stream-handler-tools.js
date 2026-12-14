@@ -1,7 +1,7 @@
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
     module.exports = factory(
-      require('./renderer-turn-normalization-utils'),
+      require('../../shared/renderer-turn-normalization-utils'),
       require('./renderer-stream-text-cursor'),
       require('./renderer-stream-handler-reducer-wiring')
     );
@@ -242,11 +242,7 @@
     function queueToolSessionRender(payload, eventType, flags, options = {}) {
       let livePatchAccepted = false;
       if (options.allowLivePatch !== false) {
-        try {
-          livePatchAccepted = scheduleLiveToolPatch(payload, { eventType }) === true;
-        } catch (_error) {
-          livePatchAccepted = false;
-        }
+        try { livePatchAccepted = scheduleLiveToolPatch(payload, { eventType }) === true; } catch (_error) { /* patch is best-effort */ }
       }
       queueSessionRender(payload.sessionId, {
         ...flags,
@@ -814,6 +810,9 @@
         try {
           globalThis.rendererTaskRailActions?.refreshChecklist?.({ sessionId: payload.sessionId });
         } catch (_error) { /* optional task-rail affordance only */ }
+        try {
+          globalThis.rendererSessionRail?.refreshChecklist?.(payload.sessionId);
+        } catch (_error) { /* optional Session rail repaint only */ }
       }
       clearSessionComposerNotice(payload.sessionId);
       queueToolSessionRender(payload, 'tool_result', {
@@ -865,6 +864,21 @@
       return { buffered: false, terminal: false };
     }
 
+    // A background-job receipt: one quiet system row where the job finished; the open reply segment closes first.
+    async function handleBackgroundJobNotice(payload) {
+      const message = payload && payload.message;
+      const messageId = String(message && message.id || '').trim();
+      if (!messageId || !Array.isArray(message.background_job_notice?.jobs)) return { buffered: false, terminal: false };
+      applyLiveTurnPayload(payload);
+      finishAssistantSegment(payload);
+      const known = getSessionMessages(payload.sessionId);
+      if (!known.some((entry) => entry && entry.id === messageId)) {
+        setSessionMessages(payload.sessionId, [...known, createNormalizedMessage('system', '', { ...message, status: MESSAGE_STATUS.COMPLETE })], `session_${payload.sessionId}`);
+      }
+      queueToolSessionRender(payload, 'background_job_notice', { messages: true }, { allowLivePatch: false });
+      return { buffered: false, terminal: false };
+    }
+
     async function handleUserSteerReleased(payload) {
       try {
         state.sendSteerController?.handleReleased?.(payload);
@@ -878,8 +892,7 @@
       handleUserQuestionsRequested,
       handleToolOutputChunk,
       handleToolResult,
-      handleUserSteer,
-      handleUserSteerReleased,
+      handleUserSteer, handleUserSteerReleased, handleBackgroundJobNotice,
     };
   }
 

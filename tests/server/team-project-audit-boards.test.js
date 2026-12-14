@@ -44,7 +44,7 @@ test('each board kind stores its entry with the board, and the board is the only
   const fx = createFixture(t);
   const audit = openAudit(fx);
   Object.keys(VALID).forEach((kind, index) => assert.deepEqual(audit.append(valid(kind)), { ok: true, seq: index + 1 }, kind));
-  assert.equal(disk(fx).schema_version, 4);
+  assert.equal(disk(fx).schema_version, 5); // schema 5 (row 145) added kinds only
   const saved = openAudit(fx).read({ projectId: P }).entries;
   assert.deepEqual(saved.map((entry) => entry.kind), Object.keys(VALID));
   for (const entry of saved) {
@@ -96,7 +96,7 @@ test('a schema 2 file is read with a null board on every entry, and the next app
   assert.deepEqual(audit.read({ projectId: P }).entries.map((entry) => [entry.seq, entry.board_id]), [[1, null], [2, null]]);
   assert.equal(disk(fx).schema_version, 2, 'a read writes nothing');
   assert.deepEqual(audit.append(valid('board_deleted')), { ok: true, seq: 3 });
-  assert.equal(disk(fx).schema_version, 4);
+  assert.equal(disk(fx).schema_version, 5); // schema 5 (row 145) added kinds only
   assert.deepEqual(disk(fx).entries.map((entry) => entry.board_id), [null, null, BOARD]);
   assert.deepEqual(openAudit(fx).read({ projectId: P }).entries.map((entry) => entry.kind),
     ['approval_decided', 'approval_decided', 'board_deleted']);
@@ -143,7 +143,7 @@ test('a schema 3 file upgrades to schema 4 on the next append and keeps every en
   assert.equal(disk(fx).schema_version, 3, 'a read writes nothing');
   assert.deepEqual(audit.append(fresh({ ...ids, plan_decision: 'accepted' })), { ok: true, seq: 4 });
   const stored = disk(fx);
-  assert.deepEqual([stored.schema_version, stored.project_floors, stored.entries.length], [4, { project_q: 2 }, 4]);
+  assert.deepEqual([stored.schema_version, stored.project_floors, stored.entries.length], [5, { project_q: 2 }, 4]);
   assert.deepEqual(stored.entries.slice(0, 3), three.map((entry) => ({ ...entry, ...NO_IDS })), 'every old entry kept');
   const reopened = openAudit(fx).read({ projectId: P }).entries;
   assert.deepEqual([reopened.length, reopened[3].approval_id, reopened[3].call_id, reopened[3].plan_decision],

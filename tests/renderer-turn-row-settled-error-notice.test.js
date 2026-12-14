@@ -13,7 +13,7 @@ const { normalizeChatMessages } = require('../renderer/chat/chat-message-utils')
 const { projectRows } = require('./helpers/renderer-turn-row-projector-helpers');
 const { createTurnRowRenderUtils } = require('../renderer/chat/renderer-turn-row-render-utils');
 const { createTranscriptThinkingRenderer } = require('../renderer/chat/renderer-transcript-thinking');
-const { escapeHtml } = require('../renderer/shared/string-utils');
+const { escapeHtml } = require('../shared/string-utils');
 
 test('settled plugin interruption text renders in exactly one projected row', () => {
   const content = 'The plugin operation was interrupted before it finished.';

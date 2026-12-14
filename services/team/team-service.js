@@ -46,23 +46,22 @@
 // Slice 4b member wiring: every manager change goes to `teamEngine` (team-engine.js), which runs that team's engine port.
 // Slice 4e: every manager change also goes to `teamSharing` (node/team-sharing.js, this PC's GPU) and the pool view
 // (node/pool-view.js, the team's GPUs); both ride the state push (`sharing`, `pools`) and leave with their team.
-// Slice 5-6: a team its owner deleted (the host's `team_deleted` event) is a kept `deleted` row with no manager, and a
-// marked team is probed once at each start (team-deleted.js); Remove this team removes it like a needs_repair row.
 // E64 (force-local-hold.js): while held addManager, the one choke point, builds nothing and notes the team as a
 // `force_local` row the release starts from its file (team-service-hold.js); a join or recovery reads the gate before
 // each dial, and one the host accepted first is kept and answers ok, held.
 // Slice 3-9: shared projects (team-projects.js) take every manager change like the pool view; their pushes go to `sendProject`.
 // Slice 6-5: model sharing (team-models.js, required on the first model call) likewise; its pushes go to `sendModel`. Row 151 T3: team boards (team-board-clients.js, first board call) the same, to `sendBoard`.
 // Review round two (R10-F02): Remove team takes the order dropRevoked has, and a file whose key is gone is a needs_repair row.
+// Row 145 E1: a host's `team_execution_status` event (the owner's command switch and its state) is checked (admin-answers.js
+// `checkedExecution`) and kept per team; it rides the state push as `executions` and leaves with its team.
 
-const { adminAnswer, checkedTeam } = require('./admin-answers');
+const { adminAnswer, checkedExecution, checkedTeam } = require('./admin-answers');
 const { createDeviceFingerprints } = require('./device-fingerprint');
 const { createDeviceKeyStore } = require('./device-key-store');
 const {
   clientFileProblem, listTeamIds, loadClientFile, removeMembership, saveClientFile, saveDeviceRecord,
 } = require('./client-file');
 const { createConnectionManager } = require('./connection-manager');
-const { createDeletedTeams } = require('./team-deleted');
 const {
   HOST_OPERATIONS, POOL_OPERATIONS, PROJECT_DRAFT_METHODS, PROJECT_OPERATIONS, SHARE_METHODS, hostParams, isBoardMethod, isChatMethod, isModelMethod, validatePayload,
 } = require('./ipc-methods');
@@ -108,18 +107,18 @@ function createTeamService({
   const repairs = new Map();
   // Teams whose removeTeam or leave is awaiting: a recover, a reconnect code and a join for them are refused.
   const removing = new Set();
-  const deleted = createDeletedTeams({ userDataPath, log: say, now });
   const heldTeams = createHeldTeams(), drafts = createProjectDrafts({ userDataPath, log: say }); // drafts: the conversation box's unsent text, on this PC only (row 175 F6)
   const isHeld = () => gate?.held() === true;
   const halt = () => (isHeld() ? forceLocalFailure() : null);
   const heldAnswer = (teamId) => ({ ok: true, team: heldTeams.rows(true).find((row) => row.team_id === teamId) });
-  const heldCount = () => managers.size + repairs.size + deleted.size() + heldTeams.size();
+  const heldCount = () => managers.size + repairs.size + heldTeams.size();
   const chats = createTeamChats({ userDataPath, log: say, now, ...(chatTimers ? { timers: chatTimers } : {}),
     sendChat: (payload) => { if (!stopped) sendChat(payload); }, attachmentOptions: chatAttachmentOptions });
   // The manager copies its record; only adoptDevice hands over the live one, which a label repair updates.
   const ownRecords = new WeakMap();
   const labelTried = new WeakSet();
   const pools = createPoolView({ log: say, onChange: () => push() });
+  const executions = new Map(); // team id -> the last checked `team_execution_status`
   const projects = createTeamProjects({ log: say, isHeld, push: (payload) => { if (!stopped) sendProject(payload); },
     links: createProjectLinks({ userDataPath, log: say }), ...projectOptions });
   const models = lazyModels({ userDataPath, managerOf: (teamId) => managers.get(teamId) || null, isHeld, log: say, ...modelOptions,
@@ -129,11 +128,12 @@ function createTeamService({
 
   function snapshot() {
     const rows = [...repairs].map(([teamId, reason]) => ({ team_id: teamId, state: 'needs_repair', reason }));
-    const live = [...managers.values()].filter((manager) => !deleted.has(manager.teamId));
+    const live = [...managers.values()];
     const forceLocal = isHeld();
-    const held = heldTeams.rows(forceLocal).filter((row) => !deleted.has(row.team_id)); // the deleted row wins
-    return { teams: [...live.map(teamOf), ...rows, ...deleted.rows(), ...held], sharing: teamSharing ? teamSharing.snapshot() : null,
-      pools: pools.snapshot(), ...(forceLocal ? { force_local: true } : {}) };
+    const held = heldTeams.rows(forceLocal);
+    return { teams: [...live.map(teamOf), ...rows, ...held], sharing: teamSharing ? teamSharing.snapshot() : null,
+      pools: pools.snapshot(), executions: Object.fromEntries([...executions].filter(([teamId]) => managers.has(teamId))),
+      ...(forceLocal ? { force_local: true } : {}) };
   }
 
   // The name a manager's host gave, checked; null when it cannot be read.
@@ -162,7 +162,7 @@ function createTeamService({
       record, deviceKeys, saveRecord: (next) => saveClientFile(userDataPath, next), log: say,
       adoptDevice: (own, deviceId) => { ownRecords.set(manager, own); return adoptDevice(own, deviceId); },
       onChange: () => {
-        if (probeEnded(record.team_id, manager) || keyGone(record.team_id, manager)) return;
+        if (keyGone(record.team_id, manager)) return;
         push(); chats.connectionChanged(record.team_id); teamEngine?.connectionChanged(record.team_id, manager);
         pools.connectionChanged(record.team_id, manager); teamSharing?.connectionChanged(record.team_id, manager);
         projects.connectionChanged(record.team_id, manager); models.connectionChanged(record.team_id, manager); boards.connectionChanged(record.team_id, manager);
@@ -170,26 +170,20 @@ function createTeamService({
       spawnChild, appVersion, protocolVersion, requestTimeoutMs, now, createBridge, timers, backoff, pendingPollMs, refusedCooldownMs,
     });
     managers.set(record.team_id, manager);
-    manager.onEvent((event) => onNotice(record.team_id, manager, event));
+    manager.onEvent?.((event) => keepExecution(record.team_id, manager, event));
     chats.attach(record.team_id, manager, { revoked: record.state_seen === 'revoked' });
     manager.start();
     return manager;
   }
 
-  // The owner deleted the team: the row stays, deleted, and its manager stops (team-deleted.js).
-  function onNotice(teamId, manager, event) {
-    if (event?.event_type !== 'team_deleted' || managers.get(teamId) !== manager) return;
-    const facts = deleted.noted(teamId, event, manager.snapshot().team_name);
-    if (!facts) return;
-    deleted.show(teamId, facts);
-    void stopHeld(teamId, manager).then(push, push);
-  }
-
-  // A marked team's start-up probe whose first try failed shows its deleted row again; true when it ended.
-  function probeEnded(teamId, manager) {
-    if (deleted.probeChanged(teamId, manager.snapshot().state) !== 'deleted') return false;
-    void stopHeld(teamId, manager).then(push, push);
-    return true;
+  // A `team_execution_status` of the manager held for the team: kept and pushed when it differs from the last one.
+  function keepExecution(teamId, manager, event) {
+    if (stopped || isHeld() || managers.get(teamId) !== manager || event?.event_type !== 'team_execution_status') return;
+    const checked = checkedExecution(event);
+    if (!checked) { say('WARN', 'team.execution.event_refused', { team_id: teamId }); return; }
+    if (JSON.stringify(checked) === JSON.stringify(executions.get(teamId))) return;
+    executions.set(teamId, checked);
+    push();
   }
 
   // A manager that found no key for its file (a removal from before review round two took the key first): it stops
@@ -241,7 +235,7 @@ function createTeamService({
       const loaded = loadClientFile(userDataPath, teamId);
       if (!loaded.ok && loaded.reason === 'team_client_missing') { cleanHalfSaved({ userDataPath, deviceKeys, teamId, log: say }); continue; }
       if (heldCount() >= MAX_TEAMS) { say('WARN', 'team.client_file.skipped', { team_id: teamId, reason: 'team_limit_reached' }); continue; }
-      if (loaded.ok) { deleted.startProbe(teamId); addManager(loaded.record); continue; }
+      if (loaded.ok) { addManager(loaded.record); continue; }
       repairs.set(teamId, loaded.reason);
       say('WARN', 'team.client_file.needs_repair', { team_id: teamId, reason: loaded.reason });
     }
@@ -279,7 +273,7 @@ function createTeamService({
     if (managers.get(teamId) !== manager) return null;
     chats.drop(teamId); drafts.forget(teamId); // row 175 F6: a rejoin never gets the removed membership's box text back
     void teamEngine?.drop(teamId);
-    pools.drop(teamId); projects.drop(teamId); models.drop(teamId); boards.drop(teamId);
+    pools.drop(teamId); projects.drop(teamId); models.drop(teamId); boards.drop(teamId); executions.delete(teamId);
     teamSharing?.drop(teamId);
     const removed = removeMembership({ userDataPath, deviceKeys, teamId, key, log: say });
     managers.delete(teamId);
@@ -395,7 +389,7 @@ function createTeamService({
     await manager.stop();
     if (managers.get(teamId) === manager) {
       managers.delete(teamId);
-      pools.drop(teamId); projects.drop(teamId); models.drop(teamId); boards.drop(teamId);
+      pools.drop(teamId); projects.drop(teamId); models.drop(teamId); boards.drop(teamId); executions.delete(teamId);
       if (!sharingFirst) teamSharing?.drop(teamId);
       await teamEngine?.drop(teamId, { quiet: pause });
     }
@@ -490,47 +484,36 @@ function createTeamService({
   }
 
   /** True when this Jenny holds a key, a directory or a manager for the team; throws when the secure store is unavailable. */
-  const holds = (teamId) => managers.has(teamId) || deleted.has(teamId) || flow.alreadyHeld(teamId);
-  // Main, when this PC's own host starts running: that team's wait between dials ends (not a deleted team, nor while held: E64).
-  const retryTeam = (teamId, reason) => { const manager = stopped || isHeld() || deleted.has(teamId) ? null : managers.get(teamId);
+  const holds = (teamId) => managers.has(teamId) || flow.alreadyHeld(teamId);
+  // Main, when this PC's own host starts running: that team's wait between dials ends (nor while held: E64).
+  const retryTeam = (teamId, reason) => { const manager = stopped || isHeld() ? null : managers.get(teamId);
     if (manager?.retryNow?.() === true) say('INFO', 'team.connection.retry_now', { team_id: teamId, reason }); };
 
   // A needs_repair row: its file is read once more. One that loads now starts its manager and the removal is
   // refused (the caller refreshes and sees the team); otherwise its directory and then its key are removed. A row with
   // a sticky reason (STICKY_REPAIRS) is removed as it is (team-service-repair.js).
-  const removeRepair = createRepairRemoval({ userDataPath, deviceKeys, repairs, deleted, heldTeams, chats, drafts, addManager, push, say });
-
-  // A deleted row is dialled again (team-deleted.js): a delete that failed after its notice clears itself.
-  function recheckDeleted() {
-    const due = deleted.due(now());
-    if (due.length === 0 || isHeld()) return; // E64: no probe while held, and the row's recheck time is not spent
-    for (const teamId of due) {
-      const loaded = managers.has(teamId) ? null : loadClientFile(userDataPath, teamId);
-      if (loaded?.ok && deleted.recheck(teamId, now())) addManager(loaded.record);
-    }
-  }
+  const removeRepair = createRepairRemoval({ userDataPath, deviceKeys, repairs, heldTeams, chats, drafts, addManager, push, say });
 
   async function removeTeam(teamId) {
     if (replacing === teamId) return invalidRequest('team_join_in_progress');
-    if (deleted.has(teamId) && managers.has(teamId)) await stopHeld(teamId, managers.get(teamId));
-    if (repairs.has(teamId) || deleted.has(teamId) || heldTeams.has(teamId)) return removeRepair(teamId);
+    if (repairs.has(teamId) || heldTeams.has(teamId)) return removeRepair(teamId);
     const manager = managers.get(teamId);
     if (!manager) return invalidRequest('team_not_found');
     return removingTeam(teamId, async () => (await dropRevoked(teamId, 'team.remove.finished')) || { ok: true });
   }
 
-  async function run(method, value) {
+  async function run(method, value, options = {}) {
     // E64: a call that dials or sends to a team is refused while held; status, removal and shareStatus still answer.
     if ((['join', 'teamReconnectCode'].includes(method) || Object.hasOwn(POOL_OPERATIONS, method) || Object.hasOwn(PROJECT_OPERATIONS, method)
       || Object.hasOwn(HOST_OPERATIONS, method) || (method === 'shareSet' && value.on === true)) && isHeld()) return forceLocalFailure();
     if (method === 'join') return join(value);
     if (method === 'pairPreview') return pairJoin.preview(value.code);
-    if (method === 'status') { healRepairs(); recheckDeleted(); return { ok: true, ...snapshot() }; }
+    if (method === 'status') { healRepairs(); return { ok: true, ...snapshot() }; }
     if (method === 'removeTeam') return removeTeam(value.team_id);
     if (method === 'teamReconnectCode') return exclusive(() => runReconnect(value));
     if (SHARE_METHODS.includes(method)) return shareCall(teamSharing, method, value);
     if (Object.hasOwn(POOL_OPERATIONS, method)) return managers.has(value.team_id) ? pools.call(method, value) : invalidRequest('team_not_found');
-    if (Object.hasOwn(PROJECT_OPERATIONS, method)) return managers.has(value.team_id) ? projects.call(method, value) : invalidRequest('team_not_found');
+    if (Object.hasOwn(PROJECT_OPERATIONS, method)) return managers.has(value.team_id) ? projects.call(method, value, options) : invalidRequest('team_not_found');
     if (isModelMethod(method)) return models.call(method, value); // team-models.js answers off, held and unknown teams itself
     if (isBoardMethod(method)) return boards.call(method, value); // team-board-clients.js answers held and unknown teams itself
     // Closed by default (defence): a method with no host operation never reaches a manager.
@@ -554,14 +537,16 @@ function createTeamService({
     return answer;
   }
 
-  async function handle(method, payload) {
+  // `options.holder` is set only by main-process callers (Remote Control passes 'remote'); the renderer's IPC handler
+  // passes two arguments, so a page cannot name a holder.
+  async function handle(method, payload, options = {}) {
     const chat = isChatMethod(method);
     const checked = chat ? null : validatePayload(method, payload);
     if (checked && !checked.ok) return invalidRequest();
     if (stopped) return teamFailure('HOST_STOPPED', 'team_connection_stopped');
     let answer;
     try {
-      answer = chat ? await chats.handle(method, payload) : PROJECT_DRAFT_METHODS.includes(method) ? drafts.call(method, checked.value) : await run(method, checked.value);
+      answer = chat ? await chats.handle(method, payload) : PROJECT_DRAFT_METHODS.includes(method) ? drafts.call(method, checked.value) : await run(method, checked.value, options);
     } catch (error) {
       answer = failureOf(error);
     }

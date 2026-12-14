@@ -4,11 +4,7 @@ const { createComposerV2ToggleController, sessionToolOverrideEchoMatches, countR
 const model = require('../renderer/chat/renderer-composer-v2-model');
 const entry = (surfaceFamily, name = surfaceFamily, extra = {}) => ({ name, surfaceFamily, available: true, lockdownAvailable: true, ...extra });
 const maps = (categories = {}, connections = {}) => ({ tool_category_overrides: categories, tool_connection_overrides: connections });
-function deferred() {
-  let resolve, reject;
-  const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
-  return { promise, resolve, reject };
-}
+const { deferred } = require('./helpers/deferred');
 function setup(deps = {}, entries = [entry('files'), entry('terminal'), entry('web')]) {
   const state = deps.state || { currentSessionId: 'a' };
   const controller = createComposerV2ToggleController({ ...deps, state });

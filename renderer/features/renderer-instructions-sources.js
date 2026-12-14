@@ -1,8 +1,8 @@
 /* renderer/features/renderer-instructions-sources.js - the data side of the Instructions dialog (row 206 wave 7, C36, UMD).
 
-   What shapes Jenny's answers in this chat, as plain rows: agentj.md, the BOOTSTRAP files the folder has, the personality,
-   the workspace manifest and each skill in use. No DOM here. Files come from chatWorkspace.getInstructionFile (four reads in
-   parallel), the personality from personality.getState, the manifest and skills (with their sizes) from the latest context
+   What shapes Jenny's answers in this chat, as plain rows: agentj.md (or, with none, the AGENTS.md she reads instead), the BOOTSTRAP files the folder has, the personality,
+   the workspace manifest and each skill in use. No DOM here. Files come from chatWorkspace.getInstructionFile (one read
+   per file, in parallel), the personality from personality.getState, the manifest and skills (with their sizes) from the latest context
    preview, and an inline skill's source from skills.getState, which is read only when one needs it. A source that fails
    leaves its rows out; nothing here throws. Every text is the folder's or a model's: it is carried as data and drawn as text
    by the dialog. */
@@ -15,17 +15,18 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
-  const FILES = Object.freeze(['agentj', 'bootstrap_identity', 'bootstrap_soul', 'bootstrap_user']);
-  const NAMES = Object.freeze({ agentj: 'agentj.md', bootstrap_identity: 'BOOTSTRAP/IDENTITY.md', bootstrap_soul: 'BOOTSTRAP/SOUL.md', bootstrap_user: 'BOOTSTRAP/USER.md' });
+  const FILES = Object.freeze(['agentj', 'agents_md', 'bootstrap_identity', 'bootstrap_soul', 'bootstrap_user']);
+  const NAMES = Object.freeze({ agentj: 'agentj.md', agents_md: 'AGENTS.md', bootstrap_identity: 'BOOTSTRAP/IDENTITY.md', bootstrap_soul: 'BOOTSTRAP/SOUL.md', bootstrap_user: 'BOOTSTRAP/USER.md' });
   const SCOPES = Object.freeze(['bundled', 'user', 'project']);
   const AGENTJ_ITEM = 'workspace_instructions';
+  const AGENTS_ITEM = 'workspace_instructions_fallback';
   const MANIFEST_ITEM = 'workspace_manifest';
 
   const estimate = (chars) => (Number.isFinite(chars) && chars >= 0 ? Math.ceil(chars / 4) : null);
   const tokensOf = (value) => (Number.isSafeInteger(value) && value >= 0 ? value : null);
   const requestOf = (chat, extra) => ({ schema_version: 1, session_id: chat?.sessionId, ...extra });
 
-  /* Bytes of the UTF-8 encoding: agentj.md's limit is 8192 of them, not characters. */
+  /* Bytes of the UTF-8 encoding: the 8192-byte limit of agentj.md and AGENTS.md counts them, not characters. */
   function utf8Bytes(text) {
     const value = String(text == null ? '' : text);
     let bytes = 0;
@@ -51,14 +52,15 @@
     return result && typeof result === 'object' ? result : null;
   }
 
-  /* One file row from a read (null when the file is not a row: missing BOOTSTRAP, or a read that failed some other way). */
+  /* One file row from a read (null when the file is not a row: missing BOOTSTRAP, an AGENTS.md that does not read, or a read that failed some other way). */
   function fileRow(file, read, itemTokens) {
     const name = NAMES[file];
     const base = { id: `file:${file}`, kind: 'file', group: 'folder', file, name, label: name, tokens: null, disabled: false, title: '', data: null };
     if (read?.ok === true && typeof read.text === 'string') {
-      const tokens = file === 'agentj' && tokensOf(itemTokens) !== null ? itemTokens : estimate(read.text.length);
+      const tokens = (file === 'agentj' || file === 'agents_md') && tokensOf(itemTokens) !== null ? itemTokens : estimate(read.text.length);
       return { ...base, tokens, data: { text: read.text, truncated: read.truncated === true, size_bytes: read.size_bytes, max_bytes: read.max_bytes, modified_at: read.modified_at || '', fingerprint: read.fingerprint || null } };
     }
+    if (file === 'agents_md') return null; // listed only when it reads: it is a fallback, not a file the folder must have
     if (read?.reason === 'file_refused') return { ...base, disabled: true, title: jt('chat.instructions.refused', 'Jenny cannot read this file.') };
     if (read?.reason === 'file_missing' && file === 'agentj') {
       return { ...base, label: jt('chat.instructions.noAgentj', 'No agentj.md in this folder'), missing: true, data: { text: '', truncated: false, size_bytes: 0, max_bytes: 8192, modified_at: '', fingerprint: null } };
@@ -139,9 +141,10 @@
       note = jt('chat.instructions.noFolder', 'This chat has no folder, so it has no instruction files.');
     } else {
       if (agentjRead && (agentjRead.ok === true || ['file_missing', 'file_refused'].includes(agentjRead.reason))) folder = 'present';
-      const agentjItem = instructionItems.find((item) => item.id === AGENTJ_ITEM);
+      const itemTokens = { agentj: instructionItems.find((item) => item.id === AGENTJ_ITEM)?.tokens, agents_md: instructionItems.find((item) => item.id === AGENTS_ITEM)?.tokens };
       FILES.forEach((file, index) => {
-        const row = fileRow(file, reads[index], agentjItem?.tokens);
+        if (file === 'agents_md' && agentjRead?.reason !== 'file_missing') return; // Jenny reads AGENTS.md only when the folder has no agentj.md
+        const row = fileRow(file, reads[index], itemTokens[file]);
         if (row) rows.push(row);
       });
     }

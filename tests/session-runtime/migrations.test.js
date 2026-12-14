@@ -12,7 +12,6 @@ const {
   normalizeSession,
 } = require('../../services/backend/electron-session-store');
 const { migrateStorePayload } = require('../../services/backend/session-store-migrations');
-const { SessionShadowStore, STORE_SCHEMA_VERSION: SHADOW_SCHEMA_VERSION } = require('../../services/backend/session-shadow-store');
 const { forkSession } = require('../../services/backend/session-branching');
 const { SessionTemplateStore } = require('../../services/backend/session-templates');
 const { exportSession, importSession } = require('../../services/backend/session-export-import');
@@ -111,17 +110,6 @@ test('public backend session creation forwards explicit trusted project identity
     (error) => error.code === 'CMP-PROJECT-0001'
   );
   assert.equal(calls.length, 1);
-});
-
-test('shadow schema 9 defaults legacy rows and roundtrips explicit project ids', () => {
-  assert.equal(SHADOW_SCHEMA_VERSION, 9);
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-project-shadow-'));
-  trackDirectory(directory);
-  const shadow = new SessionShadowStore(path.join(directory, 'session-shadow.json'));
-  assert.equal(shadow.upsertSession('legacy', { title: 'Legacy' }).project_id, GENERAL_PROJECT_ID);
-  assert.equal(shadow.upsertSession('explicit', { title: 'Explicit', project_id: 'project_alpha' }).project_id, 'project_alpha');
-  assert.equal(shadow.summarize().explicit.project_id, 'project_alpha');
-  shadow.dispose();
 });
 
 test('branches and templates preserve explicit project attribution', () => {

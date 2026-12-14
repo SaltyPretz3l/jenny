@@ -6,12 +6,7 @@ const { createHealthPillController } = require('../renderer/shell/renderer-healt
 function snapshot(state = 'ready', server = {}) {
   return { runtime: { lifecycle: { available: true, state }, llama_server: server } };
 }
-function deferred() {
-  let resolve;
-  let reject;
-  const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
-  return { promise, resolve, reject };
-}
+const { deferred } = require('./helpers/deferred');
 async function settle() {
   for (let i = 0; i < 12; i += 1) await Promise.resolve();
 }

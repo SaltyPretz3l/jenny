@@ -10,7 +10,7 @@ const assert = require('node:assert/strict');
 const { JSDOM } = require('jsdom');
 
 const { createIdeEditorGroupView, TAB_MIME } = require('../renderer/features/renderer-ide-editor-group-view');
-const { escapeHtml } = require('../renderer/shared/string-utils');
+const { escapeHtml } = require('../shared/string-utils');
 
 function makeEditor() {
   let counter = 0;

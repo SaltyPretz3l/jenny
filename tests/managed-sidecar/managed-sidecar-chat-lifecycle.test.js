@@ -584,8 +584,10 @@ test('managed sidecar promotes tool observations from rpc error data into assist
 
 test('managed sidecar preserves streamed reasoning chronology around tool events', async () => {
   const service = createManagedChatServiceStub();
+  const { buildCanonicalTurnEvent } = require('../../services/backend/canonical-turn-event');
   service.sidecarClient = {
-    chatSend: async (_params, options = {}) => {
+    chatSend: async (params, options = {}) => {
+      const turnId = params.request_id;
       options.onNotification({
         method: 'chat.thinking',
         params: {
@@ -596,12 +598,49 @@ test('managed sidecar preserves streamed reasoning chronology around tool events
         },
       });
       options.onNotification({
+        method: 'turn.event',
+        params: buildCanonicalTurnEvent({
+          type: 'tool_call_requested',
+          turn_id: turnId,
+          stream_id: turnId,
+          seq: 1,
+          tool_call_id: 'call_reasoning_order',
+          payload: { tool_name: 'inspect_harness', tool_input: { sections: ['tools'] } },
+        }),
+      });
+      options.onNotification({
+        method: 'turn.event',
+        params: buildCanonicalTurnEvent({
+          type: 'tool_execution_started',
+          turn_id: turnId,
+          stream_id: turnId,
+          seq: 2,
+          tool_call_id: 'call_reasoning_order',
+          payload: { tool_name: 'inspect_harness', tool_input: { sections: ['tools'] } },
+        }),
+      });
+      options.onNotification({
         method: 'tool.executing',
         params: {
           tool_call_id: 'call_reasoning_order',
           tool_name: 'inspect_harness',
           tool_input: { sections: ['tools'] },
         },
+      });
+      options.onNotification({
+        method: 'turn.event',
+        params: buildCanonicalTurnEvent({
+          type: 'tool_execution_completed',
+          turn_id: turnId,
+          stream_id: turnId,
+          seq: 3,
+          tool_call_id: 'call_reasoning_order',
+          payload: {
+            tool_name: 'inspect_harness',
+            tool_output_summary: '{"tools":{"items":[]}}',
+            success: true,
+          },
+        }),
       });
       options.onNotification({
         method: 'tool.result',
@@ -744,7 +783,6 @@ test('managed sidecar settles running tool rows before accepting completed termi
 // message plus the resend's fresh user_<streamId> row).
 test('edit-resend with editedMessageId reuses the edited user message as the turn anchor', async (t) => {
   const service = createManagedChatServiceStub({
-    featureFlags: { canonical_bridge: true, canonical_turn_events: true },
   });
   const sessionId = 'session_edit_anchor_reuse';
   service.sessionStore.createSessionWithId(sessionId, {

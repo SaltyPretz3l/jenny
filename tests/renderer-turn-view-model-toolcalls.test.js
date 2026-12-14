@@ -10,9 +10,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { projectTurnRows, projectTurn } = require('../renderer/chat/renderer-turn-row-projector');
+const { projectTurnRows, projectTurn } = require('../renderer/chat/renderer-stream-rehydrate');
 const { buildTurnViewModel } = require('../renderer/chat/renderer-turn-view-model');
-const { projectTurnTree } = require('../renderer/chat/renderer-turn-tree-projector');
+const { projectTurnTree } = require('../shared/renderer-turn-tree-projector');
 const { normalizeChatMessages } = require('../renderer/chat/chat-message-utils');
 
 function buildViewModelFromMessages(messages) {
@@ -426,7 +426,7 @@ test('buildTurnViewModel/toolCalls: generated artifacts normalize and flow into 
 
 
 test('reopening a turn that failed after an approval request settles the call and its card (A4 F7)', () => {
-  const { projectTurn } = require('../renderer/chat/renderer-turn-row-projector');
+  const { projectTurn } = require('../renderer/chat/renderer-stream-rehydrate');
   const quiet = { stream_error: '', terminal_status: '', terminal_subcode: '', status: 'complete', parent_stream_id: '' };
   const user = { ...quiet, id: 'user_stream_f7', role: 'user', content: 'Write a4-five.txt' };
   const toolUse = { ...quiet, id: 'tool_use_stream_f7', role: 'assistant', kind: 'tool_use', content: '',

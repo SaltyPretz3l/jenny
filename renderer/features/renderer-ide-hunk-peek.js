@@ -31,7 +31,7 @@
       require('./renderer-ide-gutter-diff'),
       require('../inventory/popover'),
       require('../inventory/action-button'),
-      require('../shared/string-utils')
+      require('../../shared/string-utils')
     );
     return;
   }

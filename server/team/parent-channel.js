@@ -54,11 +54,7 @@ const PING = Object.freeze({ type: 'ping' });
 // not required here so the desktop's supervisor loads no model module).
 const MAX_RELAY_FLOWING = 4;
 
-function isPlainRecord(value) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
-}
+const { isPlainObject: isPlainRecord } = require('../../services/value-utils');
 
 // Returns a frozen copy of a valid inbound message, or null.
 function parseInbound(value) {

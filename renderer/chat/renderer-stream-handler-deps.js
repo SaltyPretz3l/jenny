@@ -18,7 +18,7 @@
     return null;
   }
 
-  const _stringUtils = resolveDependencyModule('stringUtils', '../shared/string-utils');
+  const _stringUtils = resolveDependencyModule('stringUtils', '../../shared/string-utils');
   if (!_stringUtils || typeof _stringUtils.normalizeString !== 'function' || typeof _stringUtils.normalizeId !== 'function') {
     throw new Error('string-utils must load before renderer/chat/renderer-stream-handler.js');
   }

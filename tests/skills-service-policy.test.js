@@ -112,7 +112,7 @@ test('skills listing rejects oversized UTF-8 files and discovers depth eight', (
 });
 
 test('skill directory enumeration stops at the entry budget and reports partial discovery', () => {
-  const { listSkillFiles } = require('../services/skills-service');
+  const { listSkillFiles } = require('../services/skills/skills-scope-scanner');
   let reads = 0;
   let closed = false;
   const fsImpl = {
@@ -132,7 +132,7 @@ test('skill directory enumeration stops at the entry budget and reports partial 
 
 
 test('packaged bundled skills retain ASAR directory reads on Electron 43', () => {
-  const { listSkillFiles } = require('../services/skills-service');
+  const { listSkillFiles } = require('../services/skills/skills-scope-scanner');
   let opened = false;
   const files = listSkillFiles('C:/Jenny/app.asar/skills', { bundled: true, fsImpl: {
     readdirSync: () => [{ name: 'SKILL.md', isFile: () => true, isDirectory: () => false }],

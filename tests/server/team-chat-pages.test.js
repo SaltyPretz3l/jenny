@@ -11,6 +11,7 @@ const test = require('node:test');
 
 const { boundPage, fitOne, overviewChannels } = require('../../services/host/team-chat-pages');
 const { createTeamChatCommandsFixture } = require('./helpers/team-chat-commands-fixture');
+require('./helpers/no-disk-flush').stubForFile();
 
 const size = (value) => Buffer.byteLength(JSON.stringify(value));
 let next = 0;

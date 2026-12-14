@@ -31,7 +31,6 @@ test('parallel-only drops hosted-unsafe suites while local runs retain sequentia
     'tests/gui-smoke-harness-launch-failure.test.js',
     'tests/managed-sidecar/managed-model-acquisition.test.js',
     'tests/process-utils.test.js',
-    'tests/plugins/lifecycle/real-store-e2e.test.js',
     'tests/renderer-chat-segment-text-blanking.test.js',
     'tests/renderer-chat-stream-repaint.test.js',
     'tests/renderer-home-followups.test.js',
@@ -64,7 +63,28 @@ test('parallel-only drops hosted-unsafe suites while local runs retain sequentia
   assert.deepEqual(hosted.sequentialArgs, []);
 
   const local = safeRunnerSupport.selectRunGroups({ childArgs, parallelOnly: false });
-  const realStoreE2e = 'tests/plugins/lifecycle/real-store-e2e.test.js';
-  assert.deepEqual(local.parallelArgs, childArgs.filter((file) => file !== realStoreE2e));
-  assert.deepEqual(local.sequentialArgs, [realStoreE2e]);
+  assert.deepEqual(local.parallelArgs, childArgs);
+  assert.deepEqual(local.sequentialArgs, []);
+});
+
+test('pure-unit batch classifier accepts stateless unit tests and rejects stateful ones', () => {
+  const pureBatch = require('../scripts/run-node-tests-safe-pure-batch');
+  const pureSource = "const test = require('node:test');\nconst assert = require('node:assert/strict');\ntest('adds', () => assert.equal(1 + 1, 2));\n";
+  assert.equal(pureBatch.isPureUnitTestSource(pureSource), true);
+  assert.equal(pureBatch.isPureUnitTestSource(pureSource + "const { JSDOM } = require('jsdom');\n"), false);
+  assert.equal(pureBatch.isPureUnitTestSource(pureSource + "const { spawn } = require('child_process');\n"), false);
+  assert.equal(pureBatch.isPureUnitTestSource(pureSource + "process.env.FOO = '1';\n"), false);
+  assert.equal(pureBatch.isPureUnitTestSource(pureSource + "globalThis.x = 1;\n"), false);
+  assert.equal(pureBatch.isPureUnitTestSource(pureSource + "t.mock.timers.enable();\n"), false);
+  assert.equal(pureBatch.isPureUnitTestSource(pureSource + "require('electron');\n"), false);
+
+  const partitioned = pureBatch.partitionPureBatches(
+    ['tests/string-utils.test.js', 'tests/board-canvas-format.test.js', 'tests/run-node-tests-safe.test.js'],
+    { batchSize: 2, verifyOrder: true }
+  );
+  assert.deepEqual(partitioned.pureFiles, ['tests/string-utils.test.js', 'tests/board-canvas-format.test.js']);
+  assert.deepEqual(partitioned.remainingArgs, ['tests/run-node-tests-safe.test.js']);
+  assert.equal(partitioned.batches.length, 2);
+  assert.deepEqual(partitioned.batches[0].files, ['tests/string-utils.test.js', 'tests/board-canvas-format.test.js']);
+  assert.deepEqual(partitioned.batches[1].files, ['tests/board-canvas-format.test.js', 'tests/string-utils.test.js']);
 });

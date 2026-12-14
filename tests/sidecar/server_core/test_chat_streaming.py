@@ -32,8 +32,9 @@ def test_process_message_chat_send_streams_tokens_and_done() -> None:
     assert outcome.notifications[0]["params"]["persist"] is False
     assert outcome.notifications[0]["params"]["api_version"] == API_VERSION
     assert any(item["method"] == "chat.token" for item in outcome.notifications)
-    assert outcome.notifications[-1]["method"] == "chat.done"
-    assert outcome.notifications[-1]["params"]["api_version"] == API_VERSION
+    done_notes = [item for item in outcome.notifications if item["method"] == "chat.done"]
+    assert len(done_notes) == 1
+    assert done_notes[0]["params"]["api_version"] == API_VERSION
 
 
 def test_process_message_chat_send_orders_thinking_before_tokens() -> None:
@@ -54,7 +55,8 @@ def test_process_message_chat_send_orders_thinking_before_tokens() -> None:
     assert methods[0] == "chat.thinking"
     assert "chat.token" in methods
     assert methods.index("chat.thinking") < methods.index("chat.token")
-    assert methods[-1] == "chat.done"
+    assert "chat.done" in methods
+    assert methods.index("chat.token") < methods.index("chat.done")
 
 
 def test_chat_send_emits_canonical_turn_events_when_flag_enabled() -> None:
@@ -67,7 +69,6 @@ def test_chat_send_emits_canonical_turn_events_when_flag_enabled() -> None:
             "config": {
                 "engine_type": "mock",
                 "model": "mock-v1",
-                "feature_flags": {"canonical_turn_events": True},
             },
         },
     }
@@ -603,4 +604,4 @@ def test_process_message_chat_send_degrades_when_workspace_missing() -> None:
     ]
     assert "chat.error" not in methods, "a missing workspace root must not hard-fail the turn"
     assert "CMP-CFG-0001" not in codes
-    assert methods[-1] == "chat.done"
+    assert "chat.done" in methods

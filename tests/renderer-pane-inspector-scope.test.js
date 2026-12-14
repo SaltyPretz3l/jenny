@@ -21,11 +21,10 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 
 const { loadRendererApp, waitForUi } = require('./helpers/renderer-shell-harness');
 const { installSmoothScrollModel, stubRect } = require('./helpers/smooth-scroll-model');
+const { loadCascade } = require('./helpers/css-cascade');
 
 function buildSummary(id, title) {
   return {
@@ -231,14 +230,18 @@ test('one pane: the monitor takes the artifact panel column and leaves the chat 
 });
 
 test('the monitor CSS carries no stage-grid classes, no view or pane-root column overrides and no fixed-height body', () => {
-  const css = fs.readFileSync(path.join(__dirname, '..', 'styles', 'chat-subagent-monitor.css'), 'utf8')
-    .replace(/\/\*[\s\S]*?\*\//g, '');
-  assert.equal(/subagent-monitor-(stage|open|compact)/.test(css), false, 'no stage or pane-root open marks');
-  assert.equal(/\.chat-view\b/.test(css), false, 'no #chatView column override');
-  assert.equal(/calc\(100% - 52px\)/.test(css), false, 'no fixed-height body');
-  assert.equal(/subagent-monitor-(master|detail)\b/.test(css), false, 'no two-column body');
-  assert.equal(/(?:border-inline-start|border-left)[^;]*(?:accent|state-)/.test(css), false, 'no highlight bar');
-  assert.ok(css.includes('#artifactReviewPanel[data-artifact-review-mode="subagents"] .artifact-panel-header'), 'the V3 header is hidden in this mode');
+  const app = loadCascade();
+  // The monitor sheet is the subject of the rest of the checks, so they keep its file scope.
+  const monitor = loadCascade({ sheets: ['styles/chat-subagent-monitor.css'] });
+  assert.ok(monitor.rules.length > 10, 'the monitor sheet parsed');
+  const mentions = (cascade, pattern) => cascade.rules.filter((rule) => pattern.test(rule.selector)
+    || rule.declarations.some(([prop, value]) => pattern.test(`${prop}: ${value}`)));
+  assert.deepEqual(mentions(app, /subagent-monitor-(stage|open|compact)/), [], 'no stage or pane-root open marks');
+  assert.deepEqual(monitor.rules.filter((rule) => /\.chat-view\b/.test(rule.selector)), [], 'no #chatView column override');
+  assert.deepEqual(mentions(monitor, /calc\(100% - 52px\)/), [], 'no fixed-height body');
+  assert.deepEqual(mentions(monitor, /subagent-monitor-(master|detail)\b/), [], 'no two-column body');
+  assert.deepEqual(mentions(monitor, /^(?:border-inline-start|border-left)[^;]*(?:accent|state-)/), [], 'no highlight bar');
+  assert.ok(app.rulesFor('#artifactReviewPanel[data-artifact-review-mode="subagents"] .artifact-panel-header').length > 0, 'the V3 header is hidden in this mode');
 });
 
 test('the monitor in the panel carries no duplicate id; pane 1\'s trigger controls the panel and its disclosures resolve inside the monitor', async (t) => {

@@ -47,6 +47,8 @@
     const openInWorkspace = typeof deps.openInWorkspace === 'function' ? deps.openInWorkspace : null;
     const openInGit = typeof deps.openInGit === 'function' ? deps.openInGit : null;
     const onScopeChange = typeof deps.onScopeChange === 'function' ? deps.onScopeChange : null;
+    const getThisChatState = typeof deps.getThisChatState === 'function' ? deps.getThisChatState : null;
+    const onThisChatTool = typeof deps.onThisChatTool === 'function' ? deps.onThisChatTool : null;
     // The paths this chat changed (a Set), or null while they are not known; with the subscription for when they load.
     const getChatChangedPaths = typeof deps.getChatChangedPaths === 'function' ? deps.getChatChangedPaths : null;
     const subscribeChatChanges = typeof deps.subscribeChatChanges === 'function' ? deps.subscribeChatChanges : null;
@@ -115,10 +117,12 @@
 
     const visibleFiles = () => scopeData.visibleFiles(cur(), filter);
 
-    // Review findings are shown on the Working tree only.
+    // Review findings are shown on the Working tree only; This chat supplies its own header counts/tools.
     function buildModel() {
       return scopeData.pageModel(cur(), {
-        scope, filter, filterOpen, openMenu, branchAvailable: branchTabShown(), review: scope === 'working_tree' ? review : null,
+        scope, filter, filterOpen, openMenu, branchAvailable: branchTabShown(),
+        review: scope === 'working_tree' ? review : null,
+        thisChat: scope === 'this_chat' && getThisChatState ? getThisChatState() : (scope === 'this_chat' ? { fileCount: 0 } : null),
       });
     }
 
@@ -371,8 +375,8 @@
       const tool = target.closest(HEADER_TOOLS.map((attr) => `[${attr}]`).join(', '));
       if (tool) {
         if (tool.disabled) return;
-        if (tool.hasAttribute('data-changes-wt-filter-toggle')) toggleFilter();
-        else if (tool.hasAttribute('data-changes-wt-expand-all')) toggleExpandAll();
+        if (tool.hasAttribute('data-changes-wt-filter-toggle')) { if (scope === 'this_chat') { onThisChatTool?.('filter'); renderScopeRow(buildModel()); } else toggleFilter(); }
+        else if (tool.hasAttribute('data-changes-wt-expand-all')) { if (scope === 'this_chat') { onThisChatTool?.('expand'); renderScopeRow(buildModel()); } else toggleExpandAll(); }
         else toggleMenu(tool.hasAttribute('data-changes-more') ? 'more' : 'scope');
         return;
       }
@@ -581,6 +585,7 @@
       setReviewFindings,
       getScope: () => scope,
       getFileHunks: (path) => (cur().diffs.get(path)?.state === 'ready' ? cur().diffs.get(path).hunks : null),
+      refreshHeader: () => { if (!disposed && scopeEl) renderScopeRow(buildModel()); },
       refresh: () => load(),
       getState: () => {
         const slice = cur();

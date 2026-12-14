@@ -7,6 +7,7 @@
 // test of one module.
 
 const assert = require('node:assert/strict');
+const http = require('node:http');
 const net = require('node:net');
 const test = require('node:test');
 
@@ -41,6 +42,52 @@ async function askApproval(ctx, phone, sessionId) {
   assert.equal(snapshot.status, 200, JSON.stringify(snapshot.json));
   return { answer, card: snapshot.json.data.pending.approvals[0], snapshot: snapshot.json.data };
 }
+
+const CUSTOM_HOST = 'jenny.example.net';
+const CUSTOM = `https://${CUSTOM_HOST}`;
+const ON_CUSTOM = { ...JSON_POST, Host: CUSTOM_HOST, Origin: CUSTOM };
+
+// The phone's second address: the owner's own HTTPS proxy, joined to the same device.
+async function pairOnCustom(ctx, phone) {
+  const opened = await ctx.service.handle('openPairing', { origin: CUSTOM, for_device_id: phone.deviceId });
+  assert.equal(opened.ok, true, JSON.stringify(opened));
+  const token = new URL(opened.pairing.url).hash.slice('#pair='.length);
+  const answer = await call(ctx.port, { method: 'POST', path: `${API}/pair`, headers: ON_CUSTOM, body: { token, device_label: 'Phone' } });
+  assert.equal(answer.status, 200, JSON.stringify(answer.json));
+  return { cookie: String(answer.headers['set-cookie'][0]).split(';')[0], csrf: answer.json.csrf_token };
+}
+
+// An open GET /events on the custom address; `ended` turns true when the server cuts it.
+function openCustomStream(t, port, cookie) {
+  return new Promise((resolve, reject) => {
+    const state = { ended: false };
+    const request = http.request({
+      host: '127.0.0.1', port, path: `${API}/events`, agent: false, headers: { Host: CUSTOM_HOST, Cookie: cookie },
+    }, (response) => {
+      assert.equal(response.statusCode, 200);
+      response.resume();
+      response.on('close', () => { state.ended = true; });
+      response.on('error', () => { state.ended = true; });
+      resolve(state);
+    });
+    request.on('error', (err) => { if (state.ended) return; state.ended = true; reject(err); });
+    request.end();
+    t.after(() => request.destroy());
+  });
+}
+
+async function twoAddresses(t) {
+  const ctx = await setup(t);
+  assert.equal((await ctx.service.handle('updateSettings', { custom_https_origin: CUSTOM })).ok, true);
+  const phone = await pairPhone(ctx);
+  const custom = await pairOnCustom(ctx, phone);
+  const serveStream = await openEvents(t, ctx.port, phone);
+  const customStream = await openCustomStream(t, ctx.port, custom.cookie);
+  return { ctx, phone, custom, serveStream, customStream };
+}
+
+// A cut of the wrong address would already have landed by now: cuts are synchronous on the server.
+const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
 
 function resolveParams(sessionId, card, decision) {
   return {
@@ -328,6 +375,36 @@ test('revoking a device ends its event stream and its next command answers 401',
   const session = await call(ctx.port, { path: `${API}/session`, headers: { Cookie: phone.cookie } });
   assert.equal(session.status, 401);
   assert.equal((await ctx.service.handle('getState', {})).state.devices.length, 0);
+});
+
+test('JB-014: signing out on one address leaves the phone streaming on its other address', async (t) => {
+  const { ctx, phone, custom, serveStream, customStream } = await twoAddresses(t);
+  const out = await call(ctx.port, {
+    method: 'POST', path: `${API}/command`, headers: { ...ON_CUSTOM, Cookie: custom.cookie, 'x-jenny-csrf': custom.csrf },
+    body: { v: 1, request_id: 'req_90001_sign_out', operation: 'device.sign_out', params: {} },
+  });
+  assert.equal(out.status, 200, JSON.stringify(out.json));
+  await waitUntil(() => customStream.ended, 'the custom address stream to end');
+  await settle();
+  assert.equal(serveStream.state.ended, false, 'the Serve stream stays open');
+  assert.equal((await command(ctx, phone, 'remote.bootstrap')).status, 200);
+  assert.equal(ctx.service.snapshot().devices[0].connected, true);
+});
+
+test('JB-010: re-pairing an address or dropping it from the table ends only that address\'s streams', async (t) => {
+  const { ctx, phone, serveStream, customStream } = await twoAddresses(t);
+  // Paired again on the custom address: the old cookie's stream ends there.
+  const again = await pairOnCustom(ctx, phone);
+  await waitUntil(() => customStream.ended, 'the replaced session stream to end');
+  const second = await openCustomStream(t, ctx.port, again.cookie);
+  await settle();
+  assert.equal(serveStream.state.ended, false, 'the Serve stream stays open');
+  // The custom address leaves the origin table: its open stream ends at once, not at its next request.
+  assert.equal((await ctx.service.handle('updateSettings', { custom_https_origin: '' })).ok, true);
+  await waitUntil(() => second.ended, 'the dropped address stream to end');
+  await settle();
+  assert.equal(serveStream.state.ended, false, 'the Serve stream stays open');
+  assert.equal((await command(ctx, phone, 'remote.bootstrap')).status, 200);
 });
 
 test('Force local refuses at once, stops listening on reconcile and serves again with a new boot epoch', async (t) => {

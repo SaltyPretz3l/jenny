@@ -22,6 +22,11 @@ const {
   WorktreePathPolicy,
   normalizeComparablePath,
 } = require('./worktree-path-policy');
+const {
+  decorateGitWorktreeRow,
+  decorateRegistryOnlyEntry,
+  resolveSelectableWorktreeForService,
+} = require('./worktree-selection');
 
 const DEFAULT_GIT_TIMEOUT_MS = 30000;
 const GIT_OUTPUT_LIMIT_BYTES = 1024 * 1024;
@@ -78,7 +83,7 @@ class WorktreeService {
     this._deletePromisesByWorktreeId = new Map();
   }
 
-  async listWorktrees({ workspaceRoot, signal = null, abortSignal = null } = {}) {
+  async listWorktrees({ workspaceRoot, currentRoot = '', signal = null, abortSignal = null } = {}) {
     const gitSignal = normalizeAbortSignal({ signal, abortSignal });
     const repo = await this._resolveRepositoryRoot(workspaceRoot, { signal: gitSignal });
     if (!repo.success) {
@@ -93,17 +98,11 @@ class WorktreeService {
     }
 
     const now = new Date().toISOString();
-    const allRegistryEntries = this._registryService
-      && typeof this._registryService.listAll === 'function'
-      ? this._registryService.listAll()
-      : [];
-    const normalizedRepo = normalizeComparablePath(repo.repository_root);
-    const registryEntries = allRegistryEntries.filter(
-      (entry) => normalizeComparablePath(entry.repository_root) === normalizedRepo
-    );
+    const registryEntries = this._registryForRepository(repo.repository_root);
     const registryByPath = new Map(
       registryEntries.map((entry) => [normalizeComparablePath(entry.worktree_path), entry])
     );
+    const activeRoot = normalizeString(currentRoot) || workspaceRoot;
     const seenPaths = new Set();
     const worktrees = [];
 
@@ -111,18 +110,12 @@ class WorktreeService {
       const normalizedPath = normalizeComparablePath(row.path);
       seenPaths.add(normalizedPath);
       const registry = registryByPath.get(normalizedPath) || null;
-      worktrees.push({
-        path: path.resolve(row.path),
-        branch: row.branch,
-        head: row.head,
-        detached: row.detached,
-        bare: row.bare,
-        status: 'available',
-        source: 'git',
-        registry_id: registry?.id || null,
-        registry_status: registry?.status || null,
-        last_checked_at: now,
-      });
+      worktrees.push(decorateGitWorktreeRow(row, {
+        repositoryRoot: repo.repository_root,
+        currentRoot: activeRoot,
+        registry,
+        now,
+      }));
     }
 
     const registryOnlyWorktrees = await Promise.all(
@@ -130,18 +123,7 @@ class WorktreeService {
         .filter((entry) => !seenPaths.has(normalizeComparablePath(entry.worktree_path)))
         .map(async (entry) => {
           const exists = await statOrNull(entry.worktree_path);
-          return {
-            path: path.resolve(entry.worktree_path),
-            branch: entry.branch,
-            head: '',
-            detached: false,
-            bare: false,
-            status: exists ? 'stale' : 'missing',
-            source: 'registry',
-            registry_id: entry.id,
-            registry_status: entry.status,
-            last_checked_at: now,
-          };
+          return decorateRegistryOnlyEntry(entry, { exists: Boolean(exists), now });
         })
     );
     worktrees.push(...registryOnlyWorktrees);
@@ -293,79 +275,21 @@ class WorktreeService {
     };
   }
 
-  async resolveSelectableWorktree({ workspaceRoot, worktreeId, signal = null, abortSignal = null } = {}) {
-    const repo = await this._resolveRepositoryRoot(workspaceRoot, {
+  async resolveSelectableWorktree({
+    workspaceRoot,
+    projectRoot = '',
+    worktreeId = '',
+    branch = '',
+    signal = null,
+    abortSignal = null,
+  } = {}) {
+    return resolveSelectableWorktreeForService(this, {
+      workspaceRoot,
+      projectRoot,
+      worktreeId,
+      branch,
       signal: normalizeAbortSignal({ signal, abortSignal }),
     });
-    if (!repo.success) {
-      return repo;
-    }
-    const normalizedId = normalizeString(worktreeId);
-    if (!normalizedId) {
-      return this._failure('A worktree id is required.', {
-        reason: 'worktree_id_missing',
-        errorCode: TOOL_ERROR_CODES.DISABLED,
-      });
-    }
-    const entry = this._registryForRepository(repo.repository_root).find(
-      (row) => row.id === normalizedId
-    );
-    if (!entry) {
-      return this._failure('Worktree was not found in the registry.', {
-        reason: 'worktree_not_found',
-        errorCode: TOOL_ERROR_CODES.DISABLED,
-      });
-    }
-    const stat = await statOrNull(entry.worktree_path);
-    if (!stat) {
-      return this._failure('Worktree path is missing.', {
-        reason: 'worktree_missing',
-        errorCode: TOOL_ERROR_CODES.DISABLED,
-      });
-    }
-    try {
-      await this._pathPolicy.validateExistingWorktreePath({
-        repositoryRoot: repo.repository_root,
-        worktreePath: entry.worktree_path,
-        worktreeStat: stat,
-      });
-    } catch (error) {
-      this._logger('WARN', 'worktree.select_path_policy_rejected', {
-        reason: error?.code || 'WORKTREE_PATH_POLICY',
-        message: error?.message || String(error),
-      });
-      return this._failure(error?.message || 'Worktree path was rejected.', {
-        reason: 'path_policy_rejected',
-        errorCode: TOOL_ERROR_CODES.DISABLED,
-      });
-    }
-    const gitList = await this._worktreeListFor(repo, {
-      signal: normalizeAbortSignal({ signal, abortSignal }),
-    });
-    if (!gitList.success) {
-      return this._failure('git worktree list failed.', {
-        reason: gitResultWasAborted(gitList) ? 'aborted' : 'git_list_failed',
-        details: gitList.message,
-      });
-    }
-    const selectedPath = await fs.realpath(entry.worktree_path);
-    const liveRows = parsePorcelainWorktreeList(gitList.stdout).filter((row) => row.prunable !== true);
-    const livePaths = await Promise.all(liveRows.map(
-      async (row) => fs.realpath(row.path).catch(() => null)
-    ));
-    if (!livePaths.some((livePath) => livePath
-      && normalizeComparablePath(livePath) === normalizeComparablePath(selectedPath))) {
-      return this._failure('Worktree is no longer registered with Git.', {
-        reason: 'worktree_stale', errorCode: TOOL_ERROR_CODES.DISABLED,
-      });
-    }
-    return {
-      success: true,
-      result_kind: 'worktree_select',
-      repository_root: repo.repository_root,
-      worktree_path: path.resolve(entry.worktree_path),
-      worktree: entry,
-    };
   }
 
   // `beforeRemove` (optional) runs after the ownership, path-policy and dirty

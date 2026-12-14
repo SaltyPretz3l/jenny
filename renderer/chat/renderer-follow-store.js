@@ -3,7 +3,7 @@
   if (typeof module === 'object' && module.exports) {
     module.exports = factory(
       require('./renderer-follow-argument-decoder'),
-      require('./renderer-turn-normalization-utils'),
+      require('../../shared/renderer-turn-normalization-utils'),
       require('./renderer-stream-activity-tail')
     );
     return;

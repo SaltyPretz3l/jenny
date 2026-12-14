@@ -231,3 +231,67 @@ test('a chat column width change forces a viewport sync; the first width and a h
     assert.equal(syncCalls.length, 1, 'the force is spent by one measurement');
   });
 });
+
+// Row 236: the three custom properties inherit into the whole chat subtree, so writing a new value
+// restyles every descendant. A one-pixel move (hero layout to thread layout) is noise: it waits until
+// the frame that paints a chat switch is done; a real move is written at once.
+test('a one-pixel safe-offset change is written after the next paint; a larger one at once', () => {
+  const dom = new JSDOM('<main id="chatView"><section id="stage"></section><form id="composer"></form></main>');
+  const documentRef = dom.window.document;
+  const [chatView, chatThreadStage, composerWrap] = ['chatView', 'stage', 'composer'].map((id) => documentRef.getElementById(id));
+  setRect(chatView, { height: 600 });
+  setRect(chatThreadStage, { top: 0, bottom: 400, height: 400 });
+  const moveComposer = (top) => setRect(composerWrap, { top, height: 80 });
+  const layout = createViewportLayoutUtils({
+    state: { currentSessionId: 's1', ui: { activeView: 'chat', chatMode: 'thread' } },
+    dom: { chatView, chatThreadStage, composerWrap },
+    callbacks: { scheduleMessageViewportSync() {} },
+  });
+  const offsetProperty = () => chatView.style.getPropertyValue('--composer-safe-offset');
+  const originalTimeout = global.setTimeout;
+  const originalClear = global.clearTimeout;
+  const timers = new Map();
+  let nextTimer = 1;
+  global.setTimeout = (callback) => { timers.set(nextTimer, callback); return nextTimer++; };
+  global.clearTimeout = (handle) => { timers.delete(handle); };
+  const runTimers = () => { for (const [handle, callback] of [...timers]) { timers.delete(handle); callback(); } };
+  try {
+    withFakeResizeObserverAndRaf((raf) => {
+      moveComposer(420);
+      layout.updateComposerSafeOffset({ force: true });
+      assert.equal(offsetProperty(), '48px', 'the first measurement is written at once');
+
+      moveComposer(421);
+      layout.updateComposerSafeOffset({ force: true });
+      assert.equal(layout.getComposerSafeOffset(), 49, 'the measured value is current');
+      assert.equal(offsetProperty(), '48px', 'the write waits for the paint');
+      raf.flushFrames();
+      assert.equal(offsetProperty(), '48px', 'the paint frame is not the time to restyle');
+      runTimers();
+      assert.equal(offsetProperty(), '49px', 'it lands right after the paint');
+      assert.equal(chatView.style.getPropertyValue('--empty-hero-stage-bottom'), '49px');
+
+      moveComposer(441);
+      layout.updateComposerSafeOffset({ force: true });
+      assert.equal(offsetProperty(), '69px', 'a visible move is written at once');
+      moveComposer(442);
+      layout.updateComposerSafeOffset({ force: true });
+      moveComposer(443);
+      layout.updateComposerSafeOffset({ force: true });
+      raf.flushFrames();
+      runTimers();
+      assert.equal(offsetProperty(), '71px', 'a burst of small moves ends on the latest value');
+
+      moveComposer(444);
+      layout.updateComposerSafeOffset({ force: true });
+      layout.disposeComposerLayoutObserver();
+      raf.flushFrames();
+      runTimers();
+      assert.equal(offsetProperty(), '71px', 'dispose drops the pending write');
+    });
+  } finally {
+    layout.disposeComposerLayoutObserver();
+    global.setTimeout = originalTimeout;
+    global.clearTimeout = originalClear;
+  }
+});

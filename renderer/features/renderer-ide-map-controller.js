@@ -32,6 +32,9 @@
  * commit tears the old root's map down BEFORE the new root's scan; empty/
  * error/no-root results PHYSICALLY clear rendered surfaces.
  *
+ * Row 236 W3.4 split: -mount builds the stage, -search the file search, -watchers the
+ * fs/git watchers and hidden-map gate, -graph the scan-result application and selection.
+ *
  * Public: createIdeMapController(deps) → { bindEvents, dispose,
  * syncVisibility, openFileMap, handleWorkspaceRootCommitted,
  * revealInMap ('revealed'|'not-in-map'|'unavailable'), showBlastRadius,
@@ -49,39 +52,20 @@
   'use strict';
 
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
-  const jtn = (globalThis.jennyI18n && globalThis.jennyI18n.tn) || function (k, count, params, one, other) { return jt.call(null, k, count === 1 ? one : other, params); };
   const globalRef = typeof globalThis !== 'undefined' ? globalThis : {};
-  // Sibling presentation modules resolve lazily (per controller/mount) so a
-  // missing one degrades to {}; the hard dependencies below load earlier in
-  // the IDE script manifest and resolve directly.
-  function resolveModule(globalName, requirePath) {
-    if (globalRef[globalName]) {
-      return globalRef[globalName];
-    }
-    if (typeof require === 'function') {
-      try {
-        return require(requirePath);
-      } catch (_error) {
-        /* unavailable */
-      }
-    }
-    return {};
-  }
-
   const { isMapTabId } = globalRef.rendererIdeState || require('./renderer-ide-state');
   const {
-    defaultEscapeHtml, resolveTimers, queryDependentsLocal, createNeighborIndex, rankSearchMatches,
-    buildScanSummaryStatus, computeGraphRenderSignature, createFileMapBridge, defaultFilterState,
+    defaultEscapeHtml, resolveTimers, createFileMapBridge, defaultFilterState,
     observeViewportResize, collectGitStatusByPath, createChooseFolderHandler, createContentInteractions,
     panNodeToCenter: panNodeToCenterIn, zoomToDistrict: zoomToDistrictIn,
   } = globalRef.rendererIdeMapControllerUtils || require('./renderer-ide-map-controller-utils');
   const scanCoordModule = globalRef.rendererIdeMapScanCoordinator || require('./renderer-ide-map-scan-coordinator');
+  const { resolveModule, buildMapParts } = globalRef.rendererIdeMapControllerMount || require('./renderer-ide-map-controller-mount');
+  const { createMapSearch } = globalRef.rendererIdeMapControllerSearch || require('./renderer-ide-map-controller-search');
+  const { createMapWatchers } = globalRef.rendererIdeMapControllerWatchers || require('./renderer-ide-map-controller-watchers');
+  const { createMapGraphSession } = globalRef.rendererIdeMapControllerGraph || require('./renderer-ide-map-controller-graph');
 
   function noop() {}
-
-  const RESCAN_DEBOUNCE_MS = 400;
-  const EMPTY_LAYOUT = Object.freeze({ districts: [], positions: {}, buckets: [], bounds: null });
-  const EMPTY_FOOTER = Object.freeze({ buckets: [], districts: [], hasTests: false });
 
   function createIdeMapController(deps) {
     const d = deps || {};
@@ -108,15 +92,10 @@
     let disposed = false;
     let bound = false;
     let mounted = false;
-    let lastGraph = null;
-    let lastRenderSignature = '';
-    let neighborsOf = null;
 
     let viewportEl = null;
     let contentEl = null;
-    let controlsHostEl = null;
     let findingsHostEl = null;
-    let footerHostEl = null;
     let measureLabel = null;
     let footer = null;
 
@@ -132,24 +111,9 @@
     let activityUi = null;
 
     let prefs = null;
-    let { hideTests, searchText, layers, lens } = defaultFilterState();
-    let searchMatches = [];
-    let searchIndex = -1;
-    let blastActive = false;
-    let selectedId = null;
-    let hasFittedOnce = false;
-    let lastBounds = null;
+    let { hideTests, layers, lens } = defaultFilterState();
     let stopResizeWatch = null;
-    let activityTurnActive = false;
-    let pendingScanResult = null;
-    let rescanDebounceId = null;
     let interactions = null;
-    let unsubscribeWorkspaceFs = null;
-    let unsubscribeGit = null;
-    // Visibility gating: watcher/git work arriving while hidden is deferred.
-    let mapVisible = false;
-    let rescanWhileHidden = false;
-    let gitWhileHidden = false;
     // The automatic first scan runs once per mount (a failed scan must not
     // restart on every visibility sync); explicit Generate/Retry still scan.
     let scanAttempted = false;
@@ -169,10 +133,47 @@
     // Persistence keys follow the tracker's binding: right after a root
     // commit it holds the COMMITTED root while the state accessor may lag.
     const currentRootId = () => bindingTracker.getBinding().rootId;
+    const getParts = () => ({
+      viewportEl, measureLabel, transform, view, states, a11y, findings, footer, controls, overview, componentsLens, activityUi,
+    });
+    const search = createMapSearch({
+      getParts,
+      getGraph: () => graph.getGraph(),
+      getLens: () => lens,
+      selectNode: (id) => graph.selectNode(id),
+      panNodeToCenter: (id) => panNodeToCenter(id),
+    });
+    const graph = createMapGraphSession({
+      getParts,
+      getFilters: () => ({ hideTests, layers }),
+      isDisposed: () => disposed,
+      isMounted: () => mounted,
+      search,
+      layoutModule,
+      labelMeasureModule,
+      appendClientLog,
+      applyGitDecorations: () => applyGitDecorationsFromSource(),
+    });
+    const watchers = createMapWatchers({
+      timers,
+      windowRef,
+      subscribeGitChange,
+      isDisposed: () => disposed,
+      acceptFsChange: (payload) => {
+        const decision = scanCoordModule.classifyWorkspaceInvalidation?.(payload, bindingTracker.getBinding())
+          || { accepted: true };
+        if (!decision.accepted) return false;
+        bindingTracker.noteMutation();
+        return true;
+      },
+      applyGitDecorations: () => applyGitDecorationsFromSource(),
+      refreshScan: () => refreshScan(),
+      refreshActivity: () => activityUi?.refresh?.(),
+    });
     const scanCoordinator = scanCoordModule.createMapScanCoordinator({
       getBinding: () => bindingTracker.getBinding(),
       execute: (kind, binding) => beginScanFetch(kind, binding),
-      applyResult: (result) => applyScanResult(result),
+      applyResult: (result) => graph.applyScanResult(result),
       onDropped: () => controls?.clearStatus?.(),
       appendClientLog,
     });
@@ -193,121 +194,37 @@
       prefs = resolveModule('rendererIdeMapPrefs', './renderer-ide-map-prefs')
         .createMapPrefs?.({ storage: d.storage, windowRef, getWorkspaceId: currentRootId }) || null;
       if (prefs) ({ hideTests, layers, lens } = prefs.restore());
-      const documentRef = hostEl.ownerDocument;
-      hostEl.innerHTML = '';
-
-      viewportEl = documentRef.createElement('div');
-      viewportEl.className = 'ide-map-viewport';
-      viewportEl.tabIndex = 0;
-
-      contentEl = documentRef.createElement('div');
-      contentEl.className = 'ide-map-content';
-      viewportEl.appendChild(contentEl);
-
-      const stateHostEl = documentRef.createElement('div');
-      stateHostEl.className = 'ide-map-state-host';
-
-      controlsHostEl = documentRef.createElement('div');
-      controlsHostEl.className = 'ide-map-controls';
-
-      findingsHostEl = documentRef.createElement('div');
-      findingsHostEl.className = 'ide-map-findings';
-
-      footerHostEl = Object.assign(documentRef.createElement('div'), { className: 'ide-map-footer' });
-
-      hostEl.appendChild(viewportEl);
-      hostEl.appendChild(stateHostEl);
-      viewportEl.appendChild(controlsHostEl);
-      viewportEl.appendChild(findingsHostEl);
-      viewportEl.appendChild(footerHostEl);
-
-      transform = resolveModule('rendererIdeMapTransform', './renderer-ide-map-transform')
-        .createMapTransform?.({
-          viewportEl,
-          contentEl,
-          workspaceId: currentRootId(),
-          capFit: true, // the Atlas fit stops just past the tiles tier
-          getTopInset: () => (controlsHostEl ? controlsHostEl.offsetTop + controlsHostEl.offsetHeight : 0),
-        }) || null;
-
-      measureLabel = labelMeasureModule.createLabelMeasurer?.(contentEl) || null;
-      view = atlasViewModule.createAtlasView?.({ contentEl, escapeHtml, measureLabel }) || null;
-
-      states = resolveModule('rendererIdeMapStates', './renderer-ide-map-states')
-        .createMapStates?.({
-          hostEl: stateHostEl,
-          onGenerate: () => runScan(),
-          onRetry: () => runScan(),
+      ({
+        viewportEl, contentEl, findingsHostEl,
+        transform, measureLabel, view, states, a11y, findings, footer, controls, lod, overview, componentsLens,
+      } = buildMapParts({
+        hostEl,
+        escapeHtml,
+        timers,
+        windowRef,
+        appendClientLog,
+        atlasViewModule,
+        labelMeasureModule,
+        workspaceId: currentRootId(),
+        initialState: { hideTests, layers, search: search.getText(), lens },
+        getGraph: graph.getGraph,
+        handlers: {
+          runScan,
+          refreshScan,
           onChooseFolder: handleChooseFolder,
-        }) || null;
-
-      a11y = resolveModule('rendererIdeMapA11y', './renderer-ide-map-a11y')
-        .createMapA11y?.({
-          viewportEl,
-          contentEl,
-          view,
-          transform,
-          getGraph: () => lastGraph,
           onOpenFile: (nodeId) => onOpenFile(nodeId),
-          onFocusFilter: () => controls?.focusSearch?.(),
-        }) || null;
-
-      findings = resolveModule('rendererIdeMapFindings', './renderer-ide-map-findings')
-        .createMapFindings?.({
-          hostEl: findingsHostEl,
-          view,
-          transform,
-        }) || null;
-      footer = resolveModule('rendererIdeMapFooter', './renderer-ide-map-footer')
-        .createMapFooter?.({ hostEl: footerHostEl, documentRef, escapeHtml }) || null;
-      footer?.adoptFindings?.(findingsHostEl);
-
-      controls = resolveModule('rendererIdeMapControls', './renderer-ide-map-controls')
-        .createMapControls?.({
-          hostEl: controlsHostEl,
-          onSearchChange: handleSearchChange,
-          onSearchSubmit: handleSearchSubmit,
-          onSearchClear: handleSearchClear,
+          onSearchChange: search.change,
+          onSearchSubmit: search.submit,
+          onSearchClear: search.clear,
           onLayerToggle: handleLayerToggle,
           onHideTestsChange: handleHideTestsChange,
-          onGenerate: () => runScan(),
-          onRefresh: () => refreshScan(),
-          onOverviewToggle: () => toggleOverview(),
-          onLensChange: (next) => setLens(next, 'controls'),
-          timers,
-        }) || null;
-      controls?.setState?.({ hideTests, layers, search: searchText, lens });
-
-      lod = resolveModule('rendererIdeMapLod', './renderer-ide-map-lod')
-        .createMapLod?.({
-          transform,
-          view,
-          viewportEl,
-          timers,
-          getGraph: () => lastGraph,
+          toggleOverview,
+          setLens,
           onLodChange: handleLodChange,
-        }) || null;
-
-      const overviewHostEl = documentRef.createElement('div');
-      overviewHostEl.className = 'ide-map-overview hidden';
-      viewportEl.appendChild(overviewHostEl);
-      overview = resolveModule('rendererIdeMapOverview', './renderer-ide-map-overview')
-        .createMapOverview?.({
-          hostEl: overviewHostEl,
-          escapeHtml,
-          onAsk: (payload) => handleOverviewAsk(payload),
-        }) || null;
-      overview?.hide?.();
-      componentsLens = resolveModule('rendererIdeMapComponentsLens', './renderer-ide-map-components-lens')
-        .createComponentsLens?.({
-          viewportEl,
-          controlsEl: controlsHostEl,
-          escapeHtml,
-          windowRef,
-          log: appendClientLog,
-          onRevealFile: (path) => revealInMap(path),
-          onShowAtlas: () => setLens('atlas'),
-        }) || null;
+          onOverviewAsk: handleOverviewAsk,
+          revealInMap,
+        },
+      }));
       setLens(lens, 'restore');
 
       // Activity presenter (heat/trail painting + rail + layout freeze).
@@ -322,8 +239,8 @@
             viewportEl,
             escapeHtml,
             timers,
-            isHostVisible: () => mapVisible,
-            onTurnActiveChange: setActivityTurnActive,
+            isHostVisible: () => watchers.isVisible(),
+            onTurnActiveChange: graph.setActivityTurnActive,
             onRowClick: (nodeId) => revealInMap(nodeId),
           }) || null
         : null;
@@ -334,8 +251,7 @@
       view?.setLayerState?.(layers);
       syncHealthChrome();
 
-      subscribeWorkspaceFsChange();
-      subscribeGitDecorations();
+      watchers.start();
 
       bindContentDelegation();
       // Retry the first fit when the viewport gains real size (mount while
@@ -348,8 +264,7 @@
 
     function handleViewportResize() {
       if (disposed || !mounted || !transform) return;
-      // A hidden first apply laid out against a 0×0 viewport: lay out again at the real size (that apply fits).
-      if (!hasFittedOnce && lastGraph) return void applyScanResultNow({ ok: true, graph: lastGraph });
+      if (graph.retryFirstFit()) return;
       transform.reclampToBounds?.('resize');
     }
 
@@ -360,7 +275,7 @@
         controls?.setOverviewPressed?.(false);
         return;
       }
-      overview.update(lastGraph);
+      overview.update(graph.getGraph());
       overview.show();
       controls?.setOverviewPressed?.(true);
     }
@@ -386,13 +301,13 @@
       viewportEl?.classList?.toggle('is-components', lens === 'components');
       if (lens === 'components') componentsLens?.show?.();
       else componentsLens?.hide?.();
-      if (searchText.trim()) handleSearchChange(searchText); // the status line follows the lens
+      if (search.getText().trim()) search.change(search.getText()); // the status line follows the lens
       if (from === 'restore') return;
       if (from !== 'controls') controls?.setState?.({ lens });
       persistPrefs();
     }
 
-    // ── layers / hide-tests / search ────────────────────────────────────────
+    // ── layers / hide-tests ─────────────────────────────────────────────────
     function persistPrefs() {
       prefs?.persistPrefs?.({ hideTests, layers, lens });
     }
@@ -414,7 +329,7 @@
       syncHealthChrome();
       if (name === 'activity') activityUi?.setVisible?.(layers.activity);
       if (name === 'deps' && !layers.deps) {
-        selectNode(null);
+        graph.selectNode(null);
       }
     }
 
@@ -423,90 +338,12 @@
       persistPrefs();
       view?.setHideTests?.(hideTests);
       footer?.setHideTests?.(hideTests);
-      if (selectedId && view?.isNodeNavigable?.(selectedId) === false) selectNode(null);
-      rerankSearch();
-      a11y?.refreshSummary?.(lastGraph);
+      const selectedId = graph.getSelectedId();
+      if (selectedId && view?.isNodeNavigable?.(selectedId) === false) graph.selectNode(null);
+      search.rerank();
+      a11y?.refreshSummary?.(graph.getGraph());
       a11y?.syncRovingFocus?.();
-      updateTestCounts();
-    }
-
-    function updateTestCounts() {
-      if (!lastGraph) return;
-      const nodes = Array.isArray(lastGraph.nodes) ? lastGraph.nodes : [];
-      const totalTests = nodes.filter((n) => n && n.isTest && !n.bucket).length;
-      controls?.setTestCounts?.(hideTests ? totalTests : 0, totalTests);
-    }
-
-    // Re-rank an active search (fresh graph / hide-tests change); restarts
-    // Enter-cycling from the best match.
-    function rerankSearch() {
-      if (!searchText.trim()) return;
-      searchMatches = lastGraph
-        ? rankSearchMatches(lastGraph.nodes, searchText, (id) => view?.isNodeNavigable?.(id) !== false)
-        : [];
-      searchIndex = -1;
-    }
-
-    function handleSearchChange(value) {
-      searchText = String(value || '');
-      searchIndex = -1;
-      componentsLens?.setSearch?.(searchText);
-      if (!searchText.trim()) {
-        searchMatches = [];
-        controls?.clearStatus?.();
-        return;
-      }
-      rerankSearch();
-      // The lens marks its own matches; Enter-cycling is the atlas's.
-      if (lens === 'components') return controls?.clearStatus?.();
-      controls?.setStatus?.(
-        searchMatches.length > 0
-          ? jtn('ide.map.searchMatches', searchMatches.length, { count: searchMatches.length }, '{count} match — Enter to cycle', '{count} matches — Enter to cycle')
-          : jt('ide.map.noSearchMatches', 'No files match “{query}”', { query: searchText }),
-        { tone: 'default' }
-      );
-    }
-
-    // Enter with an unchanged query advances the cycle; only a new query (or
-    // one with no matches yet) re-ranks and restarts it.
-    function handleSearchSubmit(value) {
-      if (value !== undefined && (String(value || '') !== searchText || !searchMatches.length)) {
-        handleSearchChange(value);
-      }
-      if (!searchMatches.length || lens === 'components') return;
-      searchIndex = (searchIndex + 1) % searchMatches.length;
-      const id = searchMatches[searchIndex];
-      panNodeToCenter(id);
-      selectNode(id);
-      controls?.setStatus?.(
-        `${searchIndex + 1}/${searchMatches.length} · ${id}`,
-        { tone: 'default' }
-      );
-    }
-
-    function handleSearchClear() {
-      searchText = '';
-      searchMatches = [];
-      searchIndex = -1;
-      controls?.clearStatus?.();
-      componentsLens?.setSearch?.('');
-      selectNode(null);
-    }
-
-    // ── selection / hover ───────────────────────────────────────────────────
-    function selectNode(id) {
-      if (!view || !lastGraph) return;
-      const next = id == null ? null : id;
-      // Re-hovering the selected node is a no-op (no ray rebuild); a shown
-      // blast still gets replaced.
-      if (next === selectedId && !blastActive) return;
-      selectedId = next;
-      if (next == null) {
-        view.setSelection(null);
-        return;
-      }
-      blastActive = false;
-      view.setSelection(next, neighborsOf(next));
+      graph.updateTestCounts();
     }
 
     function panNodeToCenter(id) {
@@ -517,196 +354,16 @@
       zoomToDistrictIn(view, transform, key);
     }
 
-    // ── scan pipeline ───────────────────────────────────────────────────────
-    // WIDE-030: empty/error/no-root results and root switches PHYSICALLY
-    // clear graph DOM, bounds, findings chips, Overview content, a11y state.
-    function clearRenderedSurfaces() {
-      lastGraph = null;
-      neighborsOf = null;
-      lastBounds = null;
-      lastRenderSignature = '';
-      blastActive = false;
-      selectedId = null;
-      pendingScanResult = null;
-      searchMatches = [];
-      searchIndex = -1;
-      controls?.clearPersistentStatus?.();
-      controls?.setHasMap?.(false);
-      view?.renderAtlas?.({ nodes: [] }, EMPTY_LAYOUT);
-      transform?.setBounds?.(null);
-      findings?.clear?.();
-      overview?.update?.(null);
-      componentsLens?.update?.(null);
-      a11y?.reset?.();
-      footer?.update?.(EMPTY_FOOTER);
-    }
-
     // Coordinator `execute` seam. First scan uses the full-screen loading
     // state; a refresh keeps the drawn map (chip only) — never blanks it.
     function beginScanFetch(kind, binding) {
-      if (!lastGraph) {
+      if (!graph.getGraph()) {
         states?.render('loading');
       }
       controls?.setStatus?.('Rescanning…', { spinner: true });
       return kind === 'refresh'
         ? fileMapBridge.refresh(binding.rootId)
         : fileMapBridge.getGraph(binding.rootId);
-    }
-
-    // Coordinator `applyResult` seam: runs ONLY for a fresh, non-disposed
-    // completion. While a turn is active AND a map is drawn, the result is
-    // HELD (layout freeze); first-ever results apply immediately.
-    function applyScanResult(result) {
-      controls?.clearStatus?.();
-      if (disposed || !mounted) {
-        return;
-      }
-      if (activityTurnActive && lastGraph) {
-        pendingScanResult = result;
-        controls?.setStatus?.(jt('ide.map.updateHeld', 'Map update held while Jenny works…'), { tone: 'default' });
-        return;
-      }
-      applyScanResultNow(result);
-    }
-
-    // "Map updated · N files …" chip + the persistent partial-scan line.
-    function reportScanSummary(graph) {
-      const summary = buildScanSummaryStatus(graph);
-      if (summary.partialStatus) controls?.setPersistentStatus?.(summary.partialStatus, { tone: 'warning' });
-      else controls?.clearPersistentStatus?.();
-      controls?.setStatus?.(summary.message, { autoClearMs: 4000 });
-    }
-
-    function applyScanResultNow(result) {
-      if (disposed || !mounted) {
-        return;
-      }
-      if (!result || result.ok !== true || !result.graph) {
-        const reason = (result && (result.reason || result.error_code)) || 'unknown';
-        clearRenderedSurfaces();
-        if (reason === 'CMP-WORKSPACEFS-0001') {
-          states?.render('no-root');
-        } else {
-          appendClientLog('WARN', 'ide_map.scan_failed', {
-            reason,
-            message: (result && result.message) || '',
-          });
-          states?.render('error', { message: (result && result.message) || jt('ide.map.unknownError', 'Unknown error.') });
-        }
-        return;
-      }
-      const graph = {
-        nodes: Array.isArray(result.graph.nodes) ? result.graph.nodes : [],
-        edges: Array.isArray(result.graph.edges) ? result.graph.edges : [],
-        findings: result.graph.findings || { hubs: [], cycles: [], orphans: [] },
-        meta: result.graph.meta || {},
-        // Row 77: the drafted component tree (null when off or failed).
-        components: result.graph.components && typeof result.graph.components === 'object' ? result.graph.components : null,
-      };
-      const layOut = (g) => (typeof layoutModule.layout === 'function'
-        ? layoutModule.layout(g, labelMeasureModule.buildAtlasLayoutOptions?.(viewportEl, measureLabel)) : EMPTY_LAYOUT);
-      // A graph with no REAL files (empty, or bucket summary nodes only —
-      // e.g. a root whose every file is ignored) renders the empty state, but
-      // keeps the footer's not-mapped rows so what got excluded stays visible.
-      if (!graph.nodes.some((n) => n && !n.bucket)) {
-        const bucketsOnly = graph.nodes.length > 0 ? (layOut(graph).buckets || []) : [];
-        clearRenderedSurfaces();
-        footer?.update?.({ ...EMPTY_FOOTER, buckets: bucketsOnly });
-        states?.render('empty');
-        return;
-      }
-      states?.clear();
-      // Render-key skip. THREE guards, each load-bearing:
-      //   lastGraph     — an error/empty apply cleared the surfaces; never skip onto
-      //                   a blank map.
-      //   hasFittedOnce — a FAILED first fit (hidden 0×0 viewport) must still be
-      //                   retried on the next apply; skipping here would latch an
-      //                   unfitted camera forever (see the 'failed first fit' test).
-      //   signature     — '' from the helper never matches, so an unkeyable graph
-      //                   always takes the full path.
-      // The skip also keeps the ranked search (same graph, same matches).
-      const renderSignature = computeGraphRenderSignature(graph);
-      if (renderSignature && renderSignature === lastRenderSignature && lastGraph && hasFittedOnce) {
-        reportScanSummary(lastGraph);
-        return;
-      }
-      lastRenderSignature = '';
-      // Atlas layout renderer-side; positions BAKED onto lastGraph.nodes so
-      // every consumer (a11y nav, findings fit, reveal) reads one coord set.
-      const laid = layOut(graph);
-      const positions = laid.positions || {};
-      lastGraph = {
-        ...graph,
-        nodes: graph.nodes.map((node) => {
-          const p = node && positions[node.id];
-          return p ? { ...node, x: p.x, y: p.y } : node;
-        }),
-      };
-      neighborsOf = createNeighborIndex(lastGraph.edges);
-      // renderAtlas rebuilds the DOM without any spotlight or selection, so
-      // the controller's blast/selection state resets with it.
-      blastActive = false;
-      selectedId = null;
-      const bounds = view?.renderAtlas?.(lastGraph, laid) || laid.bounds || null;
-      lastBounds = bounds;
-      if (bounds) {
-        transform?.setBounds?.(bounds);
-        // Fit ONCE per mount: later rescans keep the user's viewpoint. Only
-        // latch when the fit actually applied (a hidden 0×0 viewport returns
-        // false) — the resize watcher retries it once the stage is visible.
-        if (!hasFittedOnce) {
-          hasFittedOnce = transform?.fitToContent?.(bounds) === true;
-        } else {
-          transform?.reclampToBounds?.('rescan');
-        }
-      }
-      view?.setHideTests?.(hideTests);
-      view?.setLayerState?.(layers);
-      applyGitDecorationsFromSource();
-      controls?.setHasMap?.(true);
-      footer?.update?.({ buckets: laid.buckets || [], districts: laid.districts || [], hasTests: graph.nodes.some((n) => n && !n.bucket && n.isTest) });
-      findings?.update?.(lastGraph);
-      a11y?.refreshSummary?.(lastGraph);
-      a11y?.syncRovingFocus?.();
-      // renderAtlas wiped heat classes + the trail overlay; repaint them.
-      activityUi?.refresh?.();
-      updateTestCounts();
-      if (overview?.isVisible?.()) {
-        overview.update(lastGraph);
-      }
-      // The render-skip path above keeps lastGraph, so the lens already has it.
-      componentsLens?.update?.(lastGraph);
-      rerankSearch();
-      reportScanSummary(lastGraph);
-      // Only latch once the view has actually rendered (this line is
-      // unreachable from the error/empty early-returns above).
-      lastRenderSignature = renderSignature;
-    }
-
-    // ── activity contract (wired by the activity bus, W3) ───────────────────
-    function setActivityTurnActive(active) {
-      const next = active === true;
-      if (next === activityTurnActive) return;
-      activityTurnActive = next;
-      if (!next && pendingScanResult) {
-        const held = pendingScanResult;
-        pendingScanResult = null;
-        applyScanResultNow(held);
-      }
-    }
-
-    // ── blast radius / reveal ───────────────────────────────────────────────
-    function showBlastRadius(relPath) {
-      if (disposed || !view) {
-        return;
-      }
-      if (!relPath || !lastGraph) {
-        blastActive = false;
-        view.setSpotlightSet?.(null, []);
-        return;
-      }
-      blastActive = true;
-      view.setSpotlightSet?.(relPath, queryDependentsLocal(lastGraph, relPath));
     }
 
     // Opens the map stage and frames relPath; returns 'revealed' |
@@ -717,10 +374,10 @@
       }
       openFileMap();
       if (lens === 'components') setLens('atlas');
-      if (!lastGraph) {
+      if (!graph.getGraph()) {
         await runScan();
       }
-      if (disposed || !lastGraph) {
+      if (disposed || !graph.getGraph()) {
         return 'unavailable';
       }
       if (!view?.getNodePosition?.(relPath)) {
@@ -742,7 +399,7 @@
       } else {
         view?.getNodeElement?.(relPath)?.focus?.();
       }
-      selectNode(relPath);
+      graph.selectNode(relPath);
       return 'revealed';
     }
 
@@ -769,7 +426,7 @@
 
     // First-show scan: once per mount, never while one is in flight.
     function autoScanIfNeeded() {
-      if (mounted && !lastGraph && !scanAttempted && !scanCoordinator.isInFlight()) {
+      if (mounted && !graph.getGraph() && !scanAttempted && !scanCoordinator.isInFlight()) {
         runScan();
       }
     }
@@ -799,13 +456,13 @@
         timers,
         onOpenFile: (id) => onOpenFile(id),
         zoomToDistrict,
-        selectNode,
-        getLastBounds: () => lastBounds,
-        isBlastActive: () => blastActive,
+        selectNode: graph.selectNode,
+        getLastBounds: () => graph.getBounds(),
+        isBlastActive: () => graph.isBlastActive(),
         isActive: () => mounted && !disposed,
-        hasSelection: () => selectedId != null,
-        clearSelection: () => selectNode(null),
-        clearBlast: () => showBlastRadius(null),
+        hasSelection: () => graph.getSelectedId() != null,
+        clearSelection: () => graph.selectNode(null),
+        clearBlast: () => graph.showBlastRadius(null),
         exitToEditor: () => activateStage('editor'),
       });
       for (const [type, name] of CONTENT_EVENTS) contentEl.addEventListener(type, interactions[name]);
@@ -819,75 +476,12 @@
       interactions = null;
     }
 
-    // ── decorations / subscriptions ─────────────────────────────────────────
     function applyGitDecorationsFromSource() {
+      const lastGraph = graph.getGraph();
       if (!view || !lastGraph || typeof getGitDecoration !== 'function') {
         return;
       }
       view.applyGitStatus(collectGitStatusByPath(lastGraph.nodes || [], getGitDecoration));
-    }
-
-    function subscribeGitDecorations() {
-      if (unsubscribeGit || typeof subscribeGitChange !== 'function') {
-        return;
-      }
-      unsubscribeGit = subscribeGitChange(() => {
-        if (!mapVisible) {
-          gitWhileHidden = true;
-          return;
-        }
-        applyGitDecorationsFromSource();
-      }) || null;
-    }
-
-    function subscribeWorkspaceFsChange() {
-      if (unsubscribeWorkspaceFs) {
-        return;
-      }
-      const api = (windowRef && windowRef.jennyShell && windowRef.jennyShell.workspaceFs) || null;
-      if (!api || typeof api.onChange !== 'function') {
-        return;
-      }
-      unsubscribeWorkspaceFs = api.onChange((payload) => {
-        const decision = scanCoordModule.classifyWorkspaceInvalidation?.(payload, bindingTracker.getBinding())
-          || { accepted: true };
-        if (!decision.accepted) return;
-        bindingTracker.noteMutation();
-        scheduleDebouncedRescan();
-      }) || null;
-    }
-
-    function scheduleDebouncedRescan() {
-      if (disposed) return;
-      if (rescanDebounceId != null) {
-        timers.clearTimeout(rescanDebounceId);
-        rescanDebounceId = null;
-      }
-      if (!mapVisible) {
-        rescanWhileHidden = true;
-        return;
-      }
-      rescanDebounceId = timers.setTimeout(() => {
-        rescanDebounceId = null;
-        if (!mapVisible) {
-          rescanWhileHidden = true;
-          return;
-        }
-        refreshScan();
-      }, RESCAN_DEBOUNCE_MS);
-    }
-
-    // One catch-up pass for work deferred while the map was hidden.
-    function catchUpAfterHidden() {
-      if (rescanWhileHidden) {
-        rescanWhileHidden = false;
-        refreshScan();
-      }
-      if (gitWhileHidden) {
-        gitWhileHidden = false;
-        applyGitDecorationsFromSource();
-      }
-      activityUi?.refresh?.();
     }
 
     const handleChooseFolder = createChooseFolderHandler(chooseWorkspaceRoot, appendClientLog);
@@ -910,12 +504,12 @@
         return;
       }
       const active = isMapTabId(activeTabPath);
-      const wasVisible = mapVisible;
-      mapVisible = active;
+      const wasVisible = watchers.isVisible();
+      watchers.setVisible(active);
       if (active) {
         ensureMounted();
         hostEl.classList.remove('hidden');
-        if (!wasVisible && mounted) catchUpAfterHidden();
+        if (!wasVisible && mounted) watchers.catchUp();
         autoScanIfNeeded();
       } else {
         hostEl.classList.add('hidden');
@@ -927,7 +521,7 @@
         return;
       }
       activateStage('file_map');
-      mapVisible = true;
+      watchers.setVisible(true);
       ensureMounted();
       autoScanIfNeeded();
     }
@@ -953,38 +547,28 @@
     // is the shell's and survives; deferred hidden work is moot after it.
     function unmountMap() {
       unbindContentDelegation();
-      if (rescanDebounceId != null) {
-        timers.clearTimeout(rescanDebounceId);
-        rescanDebounceId = null;
+      watchers.stop();
+      if (stopResizeWatch) {
+        try { stopResizeWatch(); } catch (_error) { /* already gone */ }
       }
-      for (const stop of [unsubscribeWorkspaceFs, unsubscribeGit, stopResizeWatch]) {
-        if (stop) {
-          try { stop(); } catch (_error) { /* already gone */ }
-        }
-      }
-      unsubscribeWorkspaceFs = null;
-      unsubscribeGit = null;
       stopResizeWatch = null;
       for (const part of [componentsLens, activityUi, overview, lod, footer, findings, controls, a11y, states, view, measureLabel, transform]) {
         part?.dispose?.();
       }
       componentsLens = activityUi = overview = lod = footer = findings = controls = a11y = states = view = measureLabel = transform = null;
-      viewportEl = contentEl = controlsHostEl = findingsHostEl = footerHostEl = null;
+      viewportEl = contentEl = findingsHostEl = null;
       const dom = getDom() || {};
       if (dom.ideMapHost && 'innerHTML' in dom.ideMapHost) {
         dom.ideMapHost.innerHTML = '';
       }
       mounted = false;
-      clearRenderedSurfaces(); // part refs are null: resets the plain state only
+      graph.reset(); // part refs are null: resets the plain state only
       prefs = null;
-      hasFittedOnce = false;
-      activityTurnActive = false;
       scanAttempted = false;
-      rescanWhileHidden = false;
-      gitWhileHidden = false;
       // UIUX-013: reset BEFORE the next root's conditional restore() so a
       // root with no persisted prefs never inherits the OLD root's state.
-      ({ hideTests, searchText, layers, lens } = defaultFilterState());
+      search.resetText();
+      ({ hideTests, layers, lens } = defaultFilterState());
     }
 
     function dispose() {
@@ -1004,8 +588,8 @@
       openFileMap,
       handleWorkspaceRootCommitted,
       revealInMap,
-      showBlastRadius,
-      setActivityTurnActive,
+      showBlastRadius: (relPath) => graph.showBlastRadius(relPath),
+      setActivityTurnActive: (active) => graph.setActivityTurnActive(active),
       refreshActivity: () => activityUi?.refresh?.(),
     };
   }

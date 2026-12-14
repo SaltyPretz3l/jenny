@@ -34,7 +34,9 @@
     replyToPendingUserQuestions,
     findPendingUserQuestionRef,
     QUESTION_REPLY_MAX_CHARS,
+    readActiveUserQuestionDraft,
     resolveMessageCopyText,
+    setUserQuestionsDraftBusy,
     stashQueuedSendInState,
     summarizeDurableFailurePreview,
   } = need(globalThis.rendererSendFlowHelpers || (canRequire ? require('./renderer-send-flow-helpers') : null), [
@@ -248,6 +250,19 @@
       releaseAssets,
       log: appendClientLog,
     });
+    // An accepted send has already put its chat's summary in place, and the turn's terminal refresh
+    // reconciles it with the one sessions.list() a send costs. Only a chat this renderer has not
+    // reconciled yet (the send created it, so it is still the optimistic copy) asks main now.
+    const refreshAfterAcceptedSend = (sessionId, refreshOptions) => {
+      const id = resolveSessionId(sessionId);
+      const summary = id && (state.sessions || []).find((session) => resolveSessionId(session?.id) === id);
+      if (!summary || summary.optimistic_local === true || summary.local_draft === true || refreshOptions?.reconcile === true) {
+        return refreshSessionSummaries(sessionId, refreshOptions);
+      }
+      patchSessionSummary(id, { updated_at: new Date().toISOString() });
+      renderSessions();
+      return Promise.resolve({ currentSessionId: resolveSessionId(state.currentSessionId), validSessionIds: new Set(state.sessions.map((session) => resolveSessionId(session?.id))) });
+    };
     const sendCompletion = createSendCompletion({
       state, sessionContext,
       navigationIntent,
@@ -276,7 +291,7 @@
         moveSessionPreflight,
         multiStreamController,
         patchSessionSummary,
-        refreshSessionSummaries,
+        refreshSessionSummaries: refreshAfterAcceptedSend,
         rekeySessionOrigin,
         rekeySessionState,
         renderComposerState,
@@ -408,14 +423,21 @@
           renderComposerState();
           return reject('question_reply_too_long', requestedSessionId);
         }
+        // Picks already clicked on the card ride with the typed text as its note; the card locks meanwhile.
+        const picks = readActiveUserQuestionDraft?.(chatInput.closest?.('.chat-pane') || chatInput.ownerDocument || null, questionRef)
+          || { block: null, answers: [], pickCount: 0 };
         // Clear first so a second Enter during the round trip has nothing to send.
         const draft = chatInput.value;
         chatInput.value = ''; syncComposerInputHeight(); syncComposerVisualState();
-        if (await replyToPendingUserQuestions({ questionRef, reply: normalizedPrompt, chat: window.jennyShell?.chat })) {
+        if (picks.pickCount > 0) setUserQuestionsDraftBusy?.(picks.block, true);
+        if (await replyToPendingUserQuestions({
+          questionRef, reply: normalizedPrompt, chat: window.jennyShell?.chat, answers: picks.pickCount > 0 ? picks.answers : undefined,
+        })) {
           renderComposerState();
-          appendClientLog('INFO', 'chat.questions_answered_from_composer', { sessionId: requestedSessionId.slice(0, 30) });
+          appendClientLog('INFO', 'chat.questions_answered_from_composer', { sessionId: requestedSessionId.slice(0, 30), picks: picks.pickCount });
           return null;
         }
+        if (picks.pickCount > 0) setUserQuestionsDraftBusy?.(picks.block, false);
         if (!String(chatInput.value || '').trim()) { chatInput.value = draft; syncComposerInputHeight(); syncComposerVisualState(); }
       }
       const attachmentBudget = buildAttachmentBudget(usesReplayImageAttachments ? settings.replayImageAttachments : queuedForSend);
@@ -444,7 +466,7 @@
         && attachmentBudget.accepted.some(
           (entry) => String(entry?.kind || '').trim() === 'audio'
         );
-      if (audioOnlyDraftBlocked && backendStartQueue.isBackendUsable() && state.auth.authenticated) {
+      if (audioOnlyDraftBlocked && backendStartQueue.isBackendUsable(requestedSessionId) && state.auth.authenticated) {
         // Audio clips carry no prompt content (voice transcription was
         // removed), so a clip-only draft has nothing to send. Say so
         // instead of silently ignoring the click/Enter.
@@ -464,7 +486,7 @@
       const queueUntilBackendReady = backendStartQueue.claim(requestedSessionId, Boolean(isEditRegenerate || normalizedInteractiveResponse || settings.outboxDispatch || pendingBatch));
       if (
         (!normalizedPrompt && !normalizedInteractiveResponse && !promptBearingAttachments.length)
-        || (!backendStartQueue.isBackendUsable() && !queueUntilBackendReady)
+        || (!backendStartQueue.isBackendUsable(requestedSessionId) && !queueUntilBackendReady)
         || !state.auth.authenticated
       ) {
         return null;

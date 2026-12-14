@@ -3,6 +3,9 @@
 // Remote Control uploads (row 229): content-sniffed types, caps, per-device ownership, single use, file text.
 
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const test = require('node:test');
 
 const { createRemoteAssets } = require('../../services/remote/remote-assets');
@@ -351,6 +354,28 @@ test('R5.2: a total byte cap holds across the waiting uploads of every device', 
   assert.ok(REMOTE_LIMITS.UPLOAD_PENDING_MAX_BYTES >= REMOTE_LIMITS.UPLOAD_IMAGE_MAX_BYTES);
 });
 
+test('JB-012: uploads still being read hold their bytes against the cap, two at a time per device', async () => {
+  const { assets } = setup({ maxPendingBytes: 1000 });
+  const first = assets.reserve(PHONE.device_id, 'image', 400);
+  const second = assets.reserve(PHONE.device_id, 'image', 400);
+  // A third body in flight for the same phone is refused before it is read.
+  assert.equal((await refusal(() => assets.reserve(PHONE.device_id, 'image', 1))).reason, 'rate_limited');
+  // Reserved bytes count against the cap for every device, stored or not.
+  assert.equal((await refusal(() => assets.reserve(OTHER.device_id, 'image', 300))).reason, 'payload_too_large');
+  assets.upload(OTHER, meta('image', 'a.png'), PNG);
+  assert.equal((await refusal(() => assets.reserve(OTHER.device_id, 'image', 200 - PNG.length + 1))).reason, 'payload_too_large');
+  // Release frees them, once: a second call gives nothing back twice.
+  first();
+  first();
+  const third = assets.reserve(OTHER.device_id, 'image', 400);
+  assert.equal((await refusal(() => assets.reserve(OTHER.device_id, 'image', 200))).reason, 'payload_too_large');
+  // A body with no declared length holds the kind's whole cap.
+  second();
+  third();
+  assert.equal((await refusal(() => assets.reserve(PHONE.device_id, 'file', undefined))).reason, 'payload_too_large');
+  assets.reserve(PHONE.device_id, 'image', 999 - PNG.length)();
+});
+
 test('R5.2: release deletes the images a failed turn saved, and only those', async () => {
   const { assets, store } = setup();
   const one = assets.upload(PHONE, meta('image', 'a.png'), PNG);
@@ -362,4 +387,78 @@ test('R5.2: release deletes the images a failed turn saved, and only those', asy
   assert.equal(assets.release([{ id: 'x' }, { assetPath: 7 }]), 0);
   store.deleteAssets = () => { throw new Error('locked'); };
   assert.equal(assets.release(taken.attachments), 1);
+});
+
+test('v1.1: readSessionImage serves verified images of visible chats and refuses hidden, unowned or non-image files', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-remote-img-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const goodPath = path.join(dir, 'ok.png');
+  const svgPath = path.join(dir, 'bad.svg');
+  fs.writeFileSync(goodPath, PNG);
+  fs.writeFileSync(svgPath, '<svg></svg>', 'utf8');
+  let visible = true;
+  const backendService = {
+    attachmentAssetStore: {
+      resolveManagedAssetRealPath: (p) => (p === goodPath || p === svgPath ? p : ''),
+    },
+    getSessionMessages: async (id) => (id === 's1' ? {
+      data: [{
+        id: 'm1', role: 'user', content: 'hi',
+        attachments: [
+          { id: 'image_ok', kind: 'image', assetPath: goodPath },
+          { id: 'image_svg', kind: 'image', assetPath: svgPath },
+          { id: 'image_escape', kind: 'image', assetPath: 'C:\\outside\\x.png' },
+        ],
+      }],
+    } : { data: [] }),
+  };
+  const assets = createRemoteAssets({ backendService, isVisibleSession: (id) => visible && id === 's1' });
+  const found = await assets.readSessionImage(PHONE, 's1', 'image_ok');
+  assert.equal(found.mime, 'image/png');
+  assert.equal(found.inline, true);
+  assert.deepEqual(found.bytes, PNG);
+  assert.equal((await refusal(() => assets.readSessionImage(PHONE, 's1', 'image_svg'))).reason, 'not_found');
+  assert.equal((await refusal(() => assets.readSessionImage(PHONE, 's1', 'image_escape'))).reason, 'not_found');
+  assert.equal((await refusal(() => assets.readSessionImage(PHONE, 's1', 'unknown'))).reason, 'not_found');
+  assert.equal((await refusal(() => assets.readSessionImage(PHONE, 's2', 'image_ok'))).reason, 'not_found');
+  visible = false;
+  assert.equal((await refusal(() => assets.readSessionImage(PHONE, 's1', 'image_ok'))).reason, 'not_found');
+});
+
+test('staged uploads arm an unref timer for expiry and clear it when empty or disposed', async () => {
+  const clock = { at: 1_800_000_000_000 };
+  const scheduled = [];
+  let unrefCalled = 0;
+  let cleared = 0;
+  const assets = createRemoteAssets({
+    backendService: { attachmentAssetStore: fakeStore(), featureFlags: { media_attachments: true } },
+    now: () => clock.at,
+    getAttachmentAuthority: () => fakeAuthority(),
+    setTimer: (fn, ms) => {
+      const handle = { fn, ms, cleared: false, unref() { unrefCalled += 1; } };
+      scheduled.push(handle);
+      return handle;
+    },
+    clearTimer: (handle) => { handle.cleared = true; cleared += 1; },
+  });
+  assert.equal(scheduled.length, 0, 'no timer armed when empty');
+  const uploaded = assets.upload(PHONE, meta('image', 'photo.png'), PNG);
+  assert.equal(scheduled.length, 1);
+  assert.equal(scheduled[0].ms, REMOTE_LIMITS.ASSET_TTL_MS);
+  assert.equal(unrefCalled, 1);
+  assert.equal(assets.size(), 1);
+  // Advancing past TTL and firing the timer frees abandoned uploads with zero further requests.
+  clock.at += REMOTE_LIMITS.ASSET_TTL_MS;
+  scheduled[0].fn();
+  assert.equal(assets.size(), 0);
+  assert.equal(scheduled.length, 1, 'no further timer armed once empty');
+  // Consuming via take() cancels the timer immediately.
+  const second = assets.upload(PHONE, meta('file', 'note.txt'), Buffer.from('hello', 'utf8'));
+  assert.equal(scheduled.length, 2);
+  await assets.take(PHONE, [second.asset_id], 's1');
+  assert.equal(scheduled[1].cleared, true);
+  assert.equal(assets.size(), 0);
+  assert.ok(cleared >= 1);
+  assert.ok(uploaded.asset_id);
+  assets.dispose();
 });

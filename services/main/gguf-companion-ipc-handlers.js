@@ -72,7 +72,7 @@ function registerGgufCompanions(ipcMainLike, {
     scanLocalGgufs: listLocalGgufs,
     getCatalog,
     getAccelerationCatalog,
-    isEnabled: () => featureFlags?.gguf_companions !== false,
+    isEnabled: () => true,
     isLocalOnly: () => shellConfigService?.getState?.()?.offlineIntelligence?.mode === 'local_only',
     logger: log,
   });

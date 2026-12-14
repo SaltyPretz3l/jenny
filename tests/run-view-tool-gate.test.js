@@ -7,7 +7,7 @@ const os = require('node:os');
 
 const { hiddenRunViewTools, withRunViewEngineGate, withRunViewToolGate } = require('../services/backend/run-view-tool-gate');
 const { managedToolPreferenceInput } = require('../services/backend/managed-sidecar-chat-helpers');
-const { buildFeatureFlags, INTERNAL_FEATURE_FLAG_KEYS } = require('../services/feature-flags');
+const { buildFeatureFlags, FEATURE_OVERRIDE_KEYS } = require('../services/feature-flags');
 const { buildManagedSidecarConfig } = require('../services/backend/managed-sidecar-config');
 
 const BOTH = ['run_view_look', 'run_view_restart'];
@@ -93,13 +93,39 @@ test('correctness review 4: the engine pass reads no project, and leaves fixed-l
   assert.equal(withRunViewEngineGate(service({ engine: 'openai', flags: { live_run_view: false } }), prefs), prefs);
 });
 
-test('review F2.1: the managed turn gates the look again right after the model is resolved', () => {
-  const src = require('node:fs').readFileSync(require('node:path').join(__dirname, '../services/backend/managed-sidecar-chat.js'), 'utf8');
-  const resolved = src.indexOf('lockdownRequest.assertResolvedEngine();');
-  // Row 196: the look's gate sits inside the combined line that also gates the computer tool.
-  const regate = src.indexOf('requestToolPreferences = withComputerEngineGate(service, withRunViewEngineGate(service, requestToolPreferences));');
-  const authority = src.indexOf('captureManagedExecutionAuthority(service, resolvedSessionId');
-  assert.ok(resolved > 0 && regate > resolved && authority > regate, 'resolve, then gate, then the execution authority');
+test('review F2.1: the managed turn gates the look again right after the model is resolved', async (t) => {
+  const { startManagedSidecarChatStream } = require('../services/backend/managed-sidecar-chat');
+  const { buildManagedChatRequest, createManagedChatServiceStub } = require('./helpers/managed-sidecar-chat-lifecycle-helpers');
+  const { cleanupTrackedResources } = require('./helpers/resource-cleanup');
+  t.after(() => cleanupTrackedResources());
+  const stub = createManagedChatServiceStub({ featureFlags: { tools_run_view_enabled: true, live_run_view: true } });
+  // A local engine runs until the resolver picks a cloud one; the gate must judge the engine it picks.
+  const order = [];
+  const authorityPreferences = [];
+  const base = service();
+  Object.assign(stub, { currentEngineType: 'ollama', runView: base.runView });
+  stub._resolveModel = async () => { order.push('resolve'); stub.currentEngineType = 'openai'; return 'cloud-model'; };
+  const captureSession = stub.sessionExecutionAuthority.captureSession.bind(stub.sessionExecutionAuthority);
+  stub.sessionExecutionAuthority.captureSession = (id, options) => {
+    order.push('authority');
+    authorityPreferences.push(options.toolPreferences);
+    return captureSession(id, options);
+  };
+  let sent = null;
+  stub.sidecarClient = {
+    async chatSend(params, options = {}) {
+      sent = params;
+      options.onNotification({ method: 'chat.done', params: { stop_reason: 'stop' } });
+      return { status: 'completed' };
+    },
+  };
+  const stream = await startManagedSidecarChatStream(stub, buildManagedChatRequest({ runtimePreferredModel: '' }));
+  await stub.activeStreams.get(stream.streamId)._pendingPromise;
+
+  assert.deepEqual(order, ['resolve', 'authority'], 'resolve, then gate, then the execution authority');
+  assert.ok(authorityPreferences[0].disabled_tools.includes('run_view_look'), 'the authority captures the gated preferences');
+  assert.equal(authorityPreferences[0].disabled_tools.includes('run_view_restart'), false);
+  assert.ok(sent.tool_preferences.disabled_tools.includes('run_view_look'), 'the sent turn hides the look on the resolved cloud engine');
 });
 
 test('with either flag off the tools are not registered, so the request is left alone', () => {
@@ -129,7 +155,7 @@ test('the turn path applies the gate to every ordinary turn', () => {
 test('the flag is internal and on by default, with a kill switch', () => {
   assert.equal(buildFeatureFlags({}).tools_run_view_enabled, true);
   assert.equal(buildFeatureFlags({ JENNY_ENABLE_TOOLS_RUN_VIEW: '0' }).tools_run_view_enabled, false);
-  assert.ok(INTERNAL_FEATURE_FLAG_KEYS.includes('tools_run_view_enabled'));
+  assert.equal(FEATURE_OVERRIDE_KEYS.includes('tools_run_view_enabled'), false);
 });
 
 function sidecarConfig(featureFlags, hostMode = 'desktop') {

@@ -7,9 +7,8 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 
+const { assertDeclares, loadCascade } = require('./helpers/css-cascade');
 const { shouldAutoExpandReasoningV2 } = require('../renderer/chat/reasoning-row-v2-utils');
 const toolCallUtils = require('../renderer/chat/tool-call-utils');
 const { createTurnRowListUtils } = require('../renderer/chat/renderer-turn-row-list-utils');
@@ -33,7 +32,7 @@ const {
   groupReasoningByPhase,
   shouldShowThinkingToggle,
 } = require('../renderer/chat/chat-thinking-utils');
-const { escapeHtml } = require('../renderer/shared/string-utils');
+const { escapeHtml } = require('../shared/string-utils');
 
 test.beforeEach(() => {
   clearReasoningStreamStateCache();
@@ -224,9 +223,9 @@ test('reasoning row: answers keeps a streaming phase collapsed (header-only prog
   assert.match(answers, /data-reasoning-live-tail="true"/);
   assert.match(answers, /data-default-expanded="false"/);
   // po-review C1: the header line is not clickable (no toggle, no focus stop, no override write).
-  assert.match(answers, /data-default-expanded="false" disabled\s/, 'the answers header renders disabled');
-  // TV-6: no toggle semantics on the plain line; its visible text is the name.
   const answersHeader = /<button[^>]*class="reasoning-row-header"[^>]*>/.exec(answers)[0];
+  assert.match(answersHeader, /\bdisabled\b/, 'the answers header renders disabled');
+  // TV-6: no toggle semantics on the plain line; its visible text is the name.
   for (const attr of ['aria-label', 'aria-expanded', 'aria-controls']) {
     assert.doesNotMatch(answersHeader, new RegExp(`\\s${attr}=`), `the answers header carries no ${attr}`);
   }
@@ -264,28 +263,21 @@ test('reasoning row: everything leaves a settled body-less phase collapsed (no c
 
 /* ── the answers stylesheet rules ── */
 
-test('chat-thread-rail.css hides settled reasoning rows in answers and keeps the live turn header-only', () => {
-  const css = fs.readFileSync(path.join(__dirname, '..', 'styles', 'chat-thread-rail.css'), 'utf8');
-  const compact = css.replace(/\s+/g, ' ');
-  assert.match(
-    compact,
-    /\.chat-timeline\[data-transcript-view="answers"\] \.turn-row-list:not\(\[data-turn-live="true"\]\) \.chat-row\[data-row-kind="reasoning"\] \{ display: none; \}/,
-    'settled reasoning rows hide'
-  );
-  assert.match(
-    compact,
-    /\.chat-timeline\[data-transcript-view="answers"\] \.turn-row-list\[data-turn-live="true"\] \.reasoning-row-panel, \.chat-timeline\[data-transcript-view="answers"\] \.turn-row-list\[data-turn-live="true"\] \.reasoning-row-caret \{ display: none; \}/,
-    'the live turn keeps the header and drops panel + caret'
-  );
+test('the stylesheets hide settled reasoning rows in answers and keep the live turn header-only', () => {
+  const css = loadCascade();
+  const answers = '.chat-timeline[data-transcript-view="answers"]';
+  assertDeclares(css, `${answers} .turn-row-list:not([data-turn-live="true"]) .chat-row[data-row-kind="reasoning"]`, { display: 'none' }); // settled reasoning rows hide
+  // The live turn keeps the header and drops panel + caret.
+  for (const part of ['.reasoning-row-panel', '.reasoning-row-caret']) {
+    assertDeclares(css, `${answers} .turn-row-list[data-turn-live="true"] ${part}`, { display: 'none' });
+  }
   // The legacy-path rules are matched against real markup in
   // tests/renderer-transcript-view-styles.test.js.
-  assert.match(
-    compact,
-    /\.chat-timeline\[data-transcript-view="answers"\] \.reasoning-row-header:disabled \{ cursor: default; background: transparent; color: var\(--text-secondary\); \}/,
-    'the disabled live header is a plain line'
-  );
-  assert.doesNotMatch(compact, /data-transcript-view="everything"/, 'Everything needs no rules');
+  // The disabled live header is a plain line.
+  assertDeclares(css, `${answers} .reasoning-row-header:disabled`, { cursor: 'default', background: 'transparent', color: 'var(--text-secondary)' });
+  assert.deepEqual(css.rulesMatching(/data-transcript-view="everything"/).map((rule) => rule.selector), [], 'Everything needs no rules');
   // Row 206: the Thinking view's folded turn has rules of its own, and every one of them is about the steps heading.
-  const thinkingRules = [...compact.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{[^{}]*\}/g)].map((match) => match[1]).filter((selector) => selector.includes('data-transcript-view="thinking"'));
-  assert.ok(thinkingRules.length > 0 && thinkingRules.every((selector) => selector.split(',').every((part) => part.includes('[data-row-kind="work_ledger"]'))));
+  // This is a claim about the rail sheet's own rules: the activity-row and machinery sheets style the live Thinking view.
+  const thinkingRules = css.rulesMatching(/data-transcript-view="thinking"/, { sheet: 'chat-thread-rail.css' });
+  assert.ok(thinkingRules.length > 0 && thinkingRules.every((rule) => rule.selectors.every((part) => part.includes('[data-row-kind="work_ledger"]'))));
 });

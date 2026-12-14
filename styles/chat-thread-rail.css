@@ -209,25 +209,6 @@
   padding-inline-start: 0;
 }
 
-.chat-thread-children::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  inset-inline-start: calc(var(--thread-dot-hit-size) + var(--space-5) + (var(--thread-dot-hit-size) / 2) - var(--thread-rail-width) / 2);
-  width: var(--thread-rail-width);
-  border-radius: var(--radius-pill);
-  background: var(--border-default);
-  opacity: var(--thread-rail-opacity);
-  pointer-events: none;
-}
-
-.chat-thread-root-user > .chat-thread-children::before,
-.chat-thread-root-assistant > .chat-thread-children::before,
-.chat-thread-node-nested > .chat-thread-children::before {
-  display: none;
-}
-
 .chat-thread-children[hidden] {
   display: none !important;
 }
@@ -396,15 +377,26 @@
 }
 
 .turn-row-list .chat-row[data-ledger-member]:not([data-ledger-show="true"]) + .chat-row[data-ledger-show="true"][data-row-kind="assistant_text"],
-.turn-row-list .chat-row[data-ledger-member]:not([data-ledger-show="true"]) + .chat-row:not([data-ledger-member]) {
+.turn-row-list .chat-row[data-ledger-member]:not([data-ledger-show="true"]) + .chat-row:not([data-ledger-member]):not([data-row-kind="now_line"]):not(:has(.chat-job-receipt)) {
   margin-block-start: var(--tl-cluster-gap);
 }
 
-/* Row 206 C2: under a closed heading one left edge for the heading, notes, run
-   lines, a step on its own and the answer; a step on its own has a run line's
-   height, so the last line only changes its words when a second step joins it. */
-.chat-timeline[data-transcript-view="thinking"] .chat-row[data-row-kind="work_ledger"][data-ledger-expanded="false"] ~ .chat-row[data-ledger-pin="true"],
+/* 2026-12-14: two machinery lines are never ledger members, so the rule above gave them the 16px prose break
+   (the live "Thinking 0:16" line, a "Background job ... finished" receipt): they keep the machinery gap, and the
+   receipt takes a machinery row's height so it sits on the same 32px pitch as the steps around it. */
+.turn-row-list .chat-row[data-row-kind="system_notice"]:has(.chat-job-receipt) {
+  display: flex;
+  align-items: center;
+  min-block-size: var(--tl-row-h);
+  padding-block: 0;
+}
+
+/* Row 206 C2 / 2026-12-11 F4: under a closed heading one left edge for the heading, notes, run
+   lines, standalone finished thoughts, a step on its own and the answer; a step on its own has a
+   run line's height, so the last line only changes its words when a second step joins it. */
+.chat-timeline[data-transcript-view="thinking"] .chat-row[data-row-kind="work_ledger"][data-ledger-expanded="false"] ~ .chat-row[data-ledger-pin="true"]:not([data-ledger-nested="true"]),
 .chat-timeline[data-transcript-view="thinking"] .chat-row[data-row-kind="work_ledger"][data-ledger-expanded="false"] ~ .chat-row[data-row-kind="tool_run"],
+.chat-timeline[data-transcript-view="thinking"] .chat-row[data-row-kind="work_ledger"][data-ledger-expanded="false"] ~ .chat-row[data-row-kind="reasoning"]:not([data-run-member]),
 .chat-timeline[data-transcript-view="thinking"] .chat-row[data-row-kind="work_ledger"][data-ledger-expanded="false"] ~ .chat-row[data-row-kind="tool_call"][data-ledger-member="step"]:not([data-run-member]) {
   padding-inline-start: 0;
 }

@@ -26,7 +26,7 @@
   const GOAL_LINE_RE = /^[ \t>]*(?:#{1,6}[ \t]*)?(?:[-*+][ \t]+)?(?:\d{1,2}[.):][ \t]*)?(?:\*\*|__)?[ \t]*Goal[ \t]*(?::[ \t]*)?(?:\*\*|__)?[ \t]*:?[ \t]*(.*)$/im;
 
   const { isPrimarySession = () => false, escapeRegExp = (value) => String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&') } = (root && root.stringUtils)
-    || (typeof require === 'function' ? require('../shared/string-utils') : null) || {};
+    || (typeof require === 'function' ? require('../../shared/string-utils') : null) || {};
   const WORD_CHAR = '[\\p{L}\\p{N}_]';
 
   function str(value) {

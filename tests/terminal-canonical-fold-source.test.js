@@ -77,12 +77,9 @@ function createHarness(t) {
         };
       },
     },
-    turnRowProjectorUtils: {
-      projectTurn: (turn) => ({ rows: rowsFromEvents(turn.events), viewModel: null }),
-      projectTurnRows: rowsFromEvents,
+    streamRehydrateUtils: {
+      projectPersistedEventsWithReducer: (events) => ({ rows: rowsFromEvents(events), viewModel: null }),
     },
-    streamRehydrateUtils: {},
-    isCanonicalRendererProjectionEnabled: () => false,
     isRenderTelemetryEnabled: () => true,
     recordChatTimelineRolloutSignal(sessionId, signal, details) {
       rolloutSignals.push({ sessionId, signal, details });

@@ -18,7 +18,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-from sidecar.ai.tools.builtins.filesystem import SEARCH_IGNORE_DIRS
+from sidecar.ai.tools.builtins.filesystem_common import SEARCH_IGNORE_DIRS
 from sidecar.ai.tools.builtins.grep_search_file import is_link_path
 
 MAX_FILES = 20_000

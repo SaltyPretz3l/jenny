@@ -443,6 +443,7 @@ function buildPreparedContextHistory(messages, _contextPreferences, options = {}
       if (
         kind === 'proactive_suggestion'
         || kind === 'memory_note'
+        || kind === 'system_notice' // a timeline receipt (background jobs), never model context
       ) {
         return false;
       }

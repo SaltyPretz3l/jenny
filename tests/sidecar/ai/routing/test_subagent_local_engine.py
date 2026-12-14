@@ -157,8 +157,10 @@ def test_a_child_on_another_engine_gets_no_parent_provider_descriptor(monkeypatc
         return SimpleNamespace(engine=engine, engine_type="mock", model="", fallback_from="x")
 
     monkeypatch.setattr(factory, "create_engine", fake_create_engine)
-    parent_engine = SimpleNamespace(provider_descriptor={"provider_id": "anthropic-api"},
-                                    _authority_check=lambda *_args: True)
+    def authority_check(*_args: object) -> bool:
+        return True
+
+    parent_engine = SimpleNamespace(_authority_check=authority_check)
     kernel = SimpleNamespace(_config=_parent(), _engine=parent_engine)
     helper = parse_local_subagent_engine(_raw())
     assert helper is not None
@@ -166,8 +168,8 @@ def test_a_child_on_another_engine_gets_no_parent_provider_descriptor(monkeypatc
         AgentKernel.create_subagent_router(kernel, local_child_config(_parent(), helper))
     with pytest.raises(RuntimeError, match="failed to initialize"):
         AgentKernel.create_subagent_router(kernel, _parent())
-    assert seen[0] == {"provider_descriptor": None, "provider_authority_check": None}
-    assert seen[1]["provider_descriptor"] == {"provider_id": "anthropic-api"}
+    assert seen[0] == {"provider_authority_check": None}
+    assert seen[1]["provider_authority_check"] is authority_check
     assert closed == ["openai-compatible", "api-provider"]
 
 
@@ -235,7 +237,7 @@ def test_a_local_task_without_a_ready_helper_fails_with_the_reason() -> None:
     from sidecar.ai.tools.contracts import ToolExecutionFailure
 
     config = _routed_parent(local_subagent_engine=None)
-    with pytest.raises(ToolExecutionFailure, match="local subagent engine is not ready"):
+    with pytest.raises(ToolExecutionFailure, match="The local helper is not ready"):
         resolve_subagent_model_route(_router(config), _context(), DelegateTask(1, "x", model="local"))
     with pytest.raises(ToolExecutionFailure, match="reasoning effort is unavailable"):
         resolve_subagent_model_route(
@@ -337,3 +339,173 @@ def test_a_local_helper_under_a_cloud_parent_runs_locally_with_the_shared_step_b
     # Local and cloud helpers read one setting, so the override passes through unclipped.
     assert seen["iteration_budget_override"] == 60
     assert seen["inference_provider"] == LOCAL_SUBAGENT_ENGINE_TYPE
+
+
+# -- P5: the local helper as the saved default, and the Settings limits on it --------------
+
+
+def _with_routing(provider: str, **row: Any) -> Any:
+    return replace(_context(), subagent_routing={provider: row})
+
+
+def _cloud_parent(engine_type: str, **extra: Any) -> Any:
+    models = {
+        "api-provider": "api-provider/anthropic-api/claude-haiku-5-5",
+        "chatgpt": "gpt-6",
+        "codex-cli": "codex-cli/default",
+    }
+    if engine_type == "api-provider":
+        return _routed_parent(**extra)
+    return parse_runtime_config({
+        "engine_type": engine_type, "model": models[engine_type],
+        "local_subagent_engine": _raw(), "local_subagent_api_key": "local-key", **extra,
+    })
+
+
+def _instance_parent() -> Any:
+    """An api-provider parent with its instance descriptor and enabled-model catalog."""
+    limits = {"context_length": 200_000, "max_output_tokens": 8_192, "tools": True, "vision": True,
+              "reasoning": True, "sources": {key: "preset" for key in (
+                  "context_length", "max_output_tokens", "tools", "vision", "reasoning")}}
+    return _routed_parent(
+        api_provider_descriptor={
+            "descriptor_schema_version": 6, "provider_id": "anthropic-api", "label": "Anthropic",
+            "endpoint": "https://api.anthropic.com/v1", "transport": "anthropic_messages_v1",
+            "auth_profile": "x_api_key", "token_limit_field": "max_tokens",
+        },
+        api_provider_model_limits=limits,
+        api_provider_subagent_models=[{"id": "claude-haiku-5-5", "limits": limits}],
+        context_length=200_000,
+    )
+
+
+@pytest.mark.parametrize("engine_type", ["api-provider", "chatgpt", "codex-cli"])
+def test_a_saved_local_default_routes_a_task_without_a_model_to_the_helper(engine_type: str) -> None:
+    from sidecar.ai.routing.delegate_contracts import DelegateTask
+    from sidecar.ai.routing.subagent_model_routing import resolve_subagent_model_route
+
+    route = resolve_subagent_model_route(
+        _router(_cloud_parent(engine_type)), _with_routing(engine_type, defaultModel="local"),
+        DelegateTask(1, "x"))
+    assert (route.local, route.model) == (True, "qwen3.8-27b")
+
+
+@pytest.mark.parametrize("engine_type", ["api-provider", "chatgpt", "codex-cli"])
+def test_a_saved_local_default_without_a_ready_helper_fails_and_never_uses_the_chat_model(
+    engine_type: str,
+) -> None:
+    from sidecar.ai.routing.delegate_contracts import DelegateTask
+    from sidecar.ai.routing.subagent_model_routing import resolve_subagent_model_route
+    from sidecar.ai.tools.contracts import ToolExecutionFailure
+
+    parent = _cloud_parent(engine_type, local_subagent_engine=None)
+    with pytest.raises(ToolExecutionFailure, match="The local helper is not ready"):
+        resolve_subagent_model_route(
+            _router(parent), _with_routing(engine_type, defaultModel="local"), DelegateTask(1, "x"))
+
+
+def test_an_explicit_model_still_wins_over_a_saved_local_default() -> None:
+    from sidecar.ai.routing.delegate_contracts import DelegateTask
+    from sidecar.ai.routing.subagent_model_routing import resolve_subagent_model_route
+
+    route = resolve_subagent_model_route(
+        _router(_instance_parent()), _with_routing("api-provider", defaultModel="local"),
+        DelegateTask(1, "x", model="claude-haiku-5-5"))
+    assert route.local is False
+    assert route.model == "api-provider/anthropic-api/claude-haiku-5-5"
+
+
+def test_an_allowed_list_without_local_refuses_a_helper_task() -> None:
+    from sidecar.ai.routing.delegate_contracts import DelegateTask
+    from sidecar.ai.routing.subagent_model_routing import resolve_subagent_model_route
+    from sidecar.ai.tools.contracts import ToolExecutionFailure
+
+    context = _with_routing(
+        "api-provider", allowedModels=["api-provider/anthropic-api/claude-haiku-5-5"])
+    with pytest.raises(ToolExecutionFailure, match="not in the allowed models"):
+        resolve_subagent_model_route(
+            _router(_routed_parent()), context, DelegateTask(1, "x", model="local"))
+    allowed = _with_routing("api-provider", allowedModels=["local"])
+    route = resolve_subagent_model_route(
+        _router(_routed_parent()), allowed, DelegateTask(1, "x", model="local"))
+    assert route.local is True
+
+
+def test_an_allowed_list_of_only_local_still_restricts_cloud_helpers() -> None:
+    from sidecar.ai.routing.delegate_contracts import DelegateTask
+    from sidecar.ai.routing.subagent_model_routing import resolve_subagent_model_route
+    from sidecar.ai.tools.contracts import ToolExecutionFailure
+
+    with pytest.raises(ToolExecutionFailure, match="outside the allowed models"):
+        resolve_subagent_model_route(
+            _router(_instance_parent()), _with_routing("api-provider", allowedModels=["local"]),
+            DelegateTask(1, "x", model="claude-haiku-5-5"))
+
+
+def test_the_maximum_effort_caps_an_explicit_effort_on_a_helper_task() -> None:
+    from sidecar.ai.routing.delegate_contracts import DelegateTask
+    from sidecar.ai.routing.subagent_model_routing import resolve_subagent_model_route
+    from sidecar.ai.tools.contracts import ToolExecutionFailure
+
+    context = _with_routing("api-provider", maxEffort="low")
+    with pytest.raises(ToolExecutionFailure, match="exceeds the maximum in Settings"):
+        resolve_subagent_model_route(
+            _router(_routed_parent()), context,
+            DelegateTask(1, "x", model="local", reasoning_effort="high"))
+    route = resolve_subagent_model_route(
+        _router(_routed_parent()), context,
+        DelegateTask(1, "x", model="local", reasoning_effort="low"))
+    assert route.reasoning_effort == "low"
+    # No explicit effort: the helper keeps its own default, so there is nothing to cap.
+    assert resolve_subagent_model_route(
+        _router(_routed_parent()), context, DelegateTask(1, "x", model="local"),
+    ).reasoning_effort is None
+
+
+def test_routing_settings_accept_the_local_alias_for_every_provider() -> None:
+    from sidecar.ai.config_models import normalize_subagent_routing
+
+    rows = {provider: {"defaultModel": "local", "allowedModels": ["local"]}
+            for provider in ("chatgpt", "codex-cli", "api-provider")}
+    normalized = normalize_subagent_routing(rows)
+    for provider in rows:
+        assert normalized[provider]["defaultModel"] == "local"
+        assert normalized[provider]["allowedModels"] == ["local"]
+
+
+def test_guidance_says_when_the_local_helper_is_the_default() -> None:
+    from sidecar.ai.routing.subagent_model_routing import render_subagent_model_guidance
+
+    guidance = render_subagent_model_guidance(
+        _routed_parent(), subagent_routing={"api-provider": {"defaultModel": "local"}})
+    assert "Settings make it the default" in guidance
+    assert "Use it only when the user asks" not in guidance
+
+
+def test_an_allowed_list_of_only_local_sends_a_task_without_a_model_to_the_helper() -> None:
+    from sidecar.ai.routing.delegate_contracts import DelegateTask
+    from sidecar.ai.routing.subagent_model_routing import resolve_subagent_model_route
+
+    route = resolve_subagent_model_route(
+        _router(_instance_parent()), _with_routing("api-provider", allowedModels=["local"]),
+        DelegateTask(1, "x"))
+    assert route.local is True
+
+
+def test_local_in_an_allowed_list_of_other_instances_keeps_the_parents_model_allowed() -> None:
+    from sidecar.ai.routing.delegate_contracts import DelegateTask
+    from sidecar.ai.routing.subagent_model_routing import resolve_subagent_model_route
+
+    context = _with_routing(
+        "api-provider", allowedModels=["api-provider/other/model-x", "local"])
+    route = resolve_subagent_model_route(_router(_instance_parent()), context, DelegateTask(1, "x"))
+    assert route.local is False
+    assert route.model == "api-provider/anthropic-api/claude-haiku-5-5"
+
+
+def test_guidance_says_writing_helpers_name_a_catalog_model_when_local_is_the_default() -> None:
+    from sidecar.ai.routing.subagent_model_routing import render_subagent_model_guidance
+
+    guidance = render_subagent_model_guidance(
+        _routed_parent(), subagent_routing={"api-provider": {"defaultModel": "local"}})
+    assert "A writing helper cannot run on the local helper" in guidance

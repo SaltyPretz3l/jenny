@@ -11,7 +11,7 @@ const {
   REPLAYABLE_KINDS,
 } = streamRehydrateUtils;
 const { createTurnReducerState } = require('../renderer/chat/renderer-turn-reducer');
-const { projectTurnRows } = require('../renderer/chat/renderer-turn-row-projector');
+const { projectTurnRows } = require('../renderer/chat/renderer-stream-rehydrate');
 const {
   indexRowsByRenderMessageId,
 } = require('../renderer/chat/renderer-render-message-index-utils');

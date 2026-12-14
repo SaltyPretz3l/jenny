@@ -9,7 +9,12 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from sidecar.ai.engines.base import EMPTY_ASSISTANT_CONTENT_PLACEHOLDER, EngineMessage
+from sidecar.ai.context.turn_context import is_turn_context_row
+from sidecar.ai.engines.base import (
+    EMPTY_ASSISTANT_CONTENT_PLACEHOLDER,
+    EngineMessage,
+    split_video_stills,
+)
 from sidecar.ai.engines.vision_input import VisionImage
 
 _ALLOWED_REASONING_EFFORTS = frozenset({"low", "medium", "high", "xhigh", "max"})
@@ -48,26 +53,31 @@ def non_empty_string(value: Any) -> str:
     return str(value).strip() if isinstance(value, str) else ""
 
 
+def _input_image_part(image: VisionImage) -> dict[str, Any]:
+    return {"type": "input_image", "image_url": image.as_data_uri(), "detail": "auto"}
+
+
 def _message_item(
     role: str,
     text: str,
     images: Any = (),
+    video_note: str = "",
+    stills: Any = (),
 ) -> dict[str, Any]:
     content_type = "output_text" if role == "assistant" else "input_text"
     content: list[dict[str, Any]] = []
-    has_images = role == "user" and bool(images)
+    has_images = role == "user" and bool(images or stills)
     if text or not has_images:
         content.append({"type": content_type, "text": text})
     if has_images:
-        for image in images:
-            if isinstance(image, VisionImage):
-                content.append(
-                    {
-                        "type": "input_image",
-                        "image_url": image.as_data_uri(),
-                        "detail": "auto",
-                    }
-                )
+        content.extend(
+            _input_image_part(image) for image in images if isinstance(image, VisionImage)
+        )
+        if video_note:
+            content.append({"type": "input_text", "text": video_note})
+            content.extend(
+                _input_image_part(image) for image in stills if isinstance(image, VisionImage)
+            )
     return {
         "type": "message",
         "role": role,
@@ -158,6 +168,8 @@ def split_leading_system_run(
     for message in messages:
         if non_empty_string(message.get("role")).lower() != "system":
             break
+        if is_turn_context_row(message):
+            break
         leading_system_texts.append(_text_content(message.get("content")))
         cursor += 1
     return leading_system_texts, list(messages[cursor:])
@@ -221,6 +233,7 @@ def build_input_items(
             continue
         if role in {"user", "assistant"}:
             images = message.get("images") or () if role == "user" else ()
+            hand, note, stills = split_video_stills(message, list(images))
             function_calls = (
                 _function_call_items(message.get("tool_calls")) if role == "assistant" else []
             )
@@ -233,7 +246,9 @@ def build_input_items(
                 bool(function_calls) and content == EMPTY_ASSISTANT_CONTENT_PLACEHOLDER
             )
             if (content or images) and not placeholder_only:
-                message_item = _message_item(role, content, images=images)
+                message_item = _message_item(
+                    role, content, images=hand, video_note=note, stills=stills
+                )
                 if message_item["content"]:
                     items.append(message_item)
             items.extend(function_calls)

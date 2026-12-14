@@ -254,3 +254,16 @@ test('portable export treats a missing lineage root as empty and still fails clo
   assert.throws(() => registered.store.exportPortableSnapshot(), { code: 'lineage_directory_changed' });
   assert.equal(registered.store.snapshot().read_only, true);
 });
+
+test('retireRoot retires a settled root without deleting its chat and refuses unsettled work', t => {
+  const { root, store } = fixture(t);
+  store.create(rootArgs());
+  assert.equal(store.retireRoot('root_1', () => false), false);
+  assert.equal(store.snapshot().root_record_count, 1);
+  assert.equal(store.retireRoot('root_1', () => true), true);
+  assert.equal(store.retireRoot('root_1', () => true), false);
+  assert.equal(store.snapshot().root_record_count, 0);
+  const reopened = new RuntimeLineageStore(root);
+  assert.equal(reopened.snapshot().read_only, false);
+  assert.equal(reopened.snapshot().root_record_count, 0);
+});

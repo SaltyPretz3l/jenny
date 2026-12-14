@@ -325,7 +325,7 @@ def _preflight_run(monkeypatch: pytest.MonkeyPatch, descriptor: Any) -> Any:
         lambda _kernel, calls, **_kwargs: (list(calls), []),
     )
     monkeypatch.setattr(
-        resume_batch._tool_loop.tool_loop_recovery,
+        resume_batch._tool_loop.tool_loop_calls_phases,
         "approval_with_recovery",
         lambda _run, result, **_kwargs: (None, result),
     )
@@ -731,7 +731,7 @@ def test_current_approval_requirement_stops_whole_batch_before_dispatch(
     run = _preflight_run(monkeypatch, _descriptor())
     result = GenerationResult(content="", tool_calls=_hydrated().tool_calls())
     monkeypatch.setattr(
-        resume_batch._tool_loop.tool_loop_recovery,
+        resume_batch._tool_loop.tool_loop_calls_phases,
         "approval_with_recovery",
         lambda _run, generated, **_kwargs: (object(), generated),
     )

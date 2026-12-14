@@ -10,7 +10,7 @@ const path = require('node:path');
 const { JSDOM } = require('jsdom');
 const { mountSessionBar, syncAll } = require('../renderer/chat/renderer-session-bar.js');
 const inventoryActionButton = require('../renderer/inventory/action-button.js');
-const stringUtils = require('../renderer/shared/string-utils.js');
+const stringUtils = require('../shared/string-utils.js');
 
 const ROOT = path.resolve(__dirname, '..');
 const read = (file) => fs.readFileSync(path.join(ROOT, file), 'utf8');
@@ -439,6 +439,68 @@ test('a remount replaces the diff control; syncAll still refreshes every bar', a
   syncAll();
   await flush();
   assert.equal(bridge.calls.at(-1).session_id, 'sess_b', 'syncAll re-reads the session');
+  api.dispose();
+});
+
+test('clears the stale branch and diff counts when a bound worktree is deleted on disk (Row 237 F2)', async () => {
+  const f = fixture();
+  let mode = 'active';
+  const { api, bridge } = await mountDiff(f, () => (mode === 'active'
+    ? available({ branch: 'wt/row236-int', additions: 24, deletions: 6 })
+    : envelope('unavailable', null, 'session_worktree_missing')));
+  assert.equal(f.diffNode().hidden, false);
+  assert.equal(diffText(f), 'wt/row236-int +24 \u22126');
+  mode = 'missing';
+  bridge.emit({ session_id: 'sess_a', revision: 2 });
+  await sleep(160); await flush();
+  assert.equal(f.diffNode().hidden, true, 'session_worktree_missing clears the stale branch pill');
+  assert.equal(f.diffNode().textContent, '');
+  api.dispose();
+});
+
+const worktreeEvent = (f, detail) => f.dom.window.dispatchEvent(new f.dom.window.CustomEvent('jenny:session-worktree-changed', { detail }));
+
+test('the rail learning the bound worktree is missing drops the stale branch in the same update, with no re-read (Row 237 F2)', async () => {
+  const f = fixture();
+  const { api, bridge } = await mountDiff(f, () => available({ branch: 'temp', additions: 2, deletions: 1 }));
+  assert.equal(diffText(f), 'temp +2 \u22121');
+  const reads = bridge.calls.length;
+  worktreeEvent(f, { sessionId: 'sess_other', status: 'missing' });
+  assert.equal(diffText(f), 'temp +2 \u22121', 'another chat\u2019s state is ignored');
+  worktreeEvent(f, { sessionId: 'sess_a', status: 'missing' });
+  assert.equal(f.diffNode().hidden, true, 'the stale branch goes in the same update (spec C8: the control hides)');
+  await sleep(160); await flush();
+  assert.equal(bridge.calls.length, reads, 'the rail already knows: no extra read');
+  api.dispose();
+});
+
+test('the bar follows the worktree coming back or the chat moving to another folder (Row 237 F2)', async () => {
+  const f = fixture();
+  let branch = 'temp';
+  const { api, bridge } = await mountDiff(f, () => available({ branch }));
+  worktreeEvent(f, { sessionId: 'sess_a', status: 'missing' });
+  assert.equal(f.diffNode().hidden, true);
+  const reads = bridge.calls.length;
+  branch = 'main'; // the chat was switched back to main
+  worktreeEvent(f, { sessionId: 'sess_a', status: '' });
+  await sleep(160); await flush();
+  assert.equal(bridge.calls.length, reads + 1, 'a non-missing change re-reads once');
+  assert.match(diffText(f), /^main /);
+  assert.equal(f.diffNode().hidden, false);
+  api.dispose();
+});
+
+test('a read in flight when the rail reports missing cannot repaint the old branch (Row 237 F2)', async () => {
+  const f = fixture();
+  const gate = defer();
+  let calls = 0;
+  const { api } = await mountDiff(f, () => { calls += 1; return calls === 1 ? available({ branch: 'temp' }) : gate.promise; });
+  worktreeEvent(f, { sessionId: 'sess_a', status: '' });
+  await sleep(160); await flush(); // the re-read is now pending
+  worktreeEvent(f, { sessionId: 'sess_a', status: 'missing' });
+  gate.resolve(available({ branch: 'temp' }));
+  await flush();
+  assert.equal(f.diffNode().hidden, true, 'the late answer for the old folder is dropped');
   api.dispose();
 });
 

@@ -60,6 +60,9 @@
       scrollThreadToTop: (...a) => scrollThreadToTop(...a), scrollThreadToBottom: (...a) => scrollThreadToBottom(...a),
       scrollMessageIntoView: (...a) => scrollMessageIntoView(...a), isSendBusy: (...a) => isSendBusy(...a), isAnySendBusy: (...a) => isAnySendBusy(...a),
       setFollowLatest: (...a) => setFollowLatest(...a), clearStalePendingQuestionBatch: (...a) => clearStalePendingQuestionBatch(...a),
+      // Pane 0's per-chat reading position across chat switches.
+      rememberSessionScroll: (id) => chatScrollCoordinator?.rememberSessionPosition?.(id) === true,
+      armSessionScrollRestore: (id) => chatScrollCoordinator?.armSessionRestore?.(id) === true,
       getPendingQuestionBatch: (...a) => getPendingQuestionBatch(...a), clearInteractiveDraft: (...a) => clearInteractiveDraft(...a),
       getScrollMetrics: (...a) => getScrollMetrics(...a), createNormalizedMessage: (...a) => createNormalizedMessage(...a), upsertSessionSummary: (...a) => upsertSessionSummary(...a),
       removeSessionState: (...a) => removeSessionState(...a),
@@ -349,9 +352,9 @@
       getSessionMessages: (sessionId) => getSessionMessages(sessionId),
       // A chat docked in the Workspace shows its review in the dock's Changes tab.
       revealInDock: (payload) => revealIdeChangesSafe({ turnId: payload?.turnId, fileKey: payload?.fileKey, scope: payload?.scope, toolCallId: payload?.toolCallId }),
-      openChangeInWorkspace: (changeId) => {
+      openChangeInWorkspace: (changeId, options) => {
         setActiveView('ide');
-        return openIdeChangeDiffSafe(changeId);
+        return openIdeChangeDiffSafe(changeId, options);
       },
       getWorkspaceId: () => String(ctx.state.workspace?.activeWorkspaceId || 'default'),
       showComposerActionError: (error, title) => showComposerActionError?.(error, title),
@@ -382,7 +385,8 @@
     chatWorkbench = win.rendererAppChatWorkbenchComposition?.composeChatWorkbench?.({
       state: ctx.state, windowRef: win, documentRef: ctx.document, getArtifactBridge: () => shellArtifactBridge,
       applyViewChrome: () => topNavShellController?.applyViewChrome?.(), appendClientLog: (...a) => appendClientLog(...a), registerCleanup: ctx.registerRendererCleanup,
-      getProjectSwitcher: () => getProjectSwitcher(), openSettingsSection: (section) => ctx.openSettingsSection(section), // row 204: the Session hub's seams
+      getProjectSwitcher: () => getProjectSwitcher(), openSettingsSection: (section) => ctx.openSettingsSection(section),
+      showToast: (...a) => showToastMessage(...a), // row 204 / 237: the Session hub's seams
     }) || null;
   })().catch((error) => appendClientLog('ERROR', 'chat_workbench.load_failed', { message: String(error?.message || error) }));
   ctx.window.rendererChatWorkspaceDetail?.configure?.({ openActivity: () => contextPanelController?.openActivity?.(), openInGit: async () => { setActiveView('ide'); return openIdeGitViewSafe(); } }); // session rail rows (row 59 cp2)
@@ -437,6 +441,9 @@
       notifySessionMessagesReplaced: (sessionId, messages) => {
         invalidateSessionArtifacts(sessionId, messages);
         pruneInteractiveRoundRecapExpansionState(sessionId, messages);
+        // F2: a history load or replace can finish after the focus event that would have synced the rail;
+        // repaint the session rail's checklist now so a saved list is never missed.
+        ctx.globalThis.rendererSessionRail?.refreshChecklist?.(sessionId);
       },
       appendClientLog: (...a) => appendClientLog(...a),
     },

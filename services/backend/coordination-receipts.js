@@ -24,13 +24,12 @@ const METHOD_RE = /^[A-Za-z][A-Za-z0-9_.:-]{0,63}$/;
 const KIND_RE = /^[a-z][a-z0-9_]{0,63}$/;
 const ID_MAX_CHARS = 512;
 
-const isPlainObject = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value)
-  && [Object.prototype, null].includes(Object.getPrototypeOf(value));
+const { isRecord } = require('../value-utils');
 const isIso = (value) => typeof value === 'string' && ISO_RE.test(value) && !Number.isNaN(Date.parse(value));
 const isId = (value) => typeof value === 'string' && value.length > 0 && value.length <= ID_MAX_CHARS;
 const nullOr = (value, check) => value === null || check(value);
 const isRevision = (value) => Number.isSafeInteger(value) && value >= 0;
-const hasExactKeys = (value) => isPlainObject(value) && Object.keys(value).length === RECEIPT_KEYS.length
+const hasExactKeys = (value) => isRecord(value) && Object.keys(value).length === RECEIPT_KEYS.length
   && RECEIPT_KEYS.every((key) => Object.hasOwn(value, key));
 
 function nowIso(now) {

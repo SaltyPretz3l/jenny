@@ -27,6 +27,7 @@ SIDECAR_INJECTED_ARG_KEYS: tuple[str, ...] = (
     "_jenny_tool_call_id",
     "_jenny_change_set_id",
     "_jenny_live_suggestions",
+    "_jenny_read_output_char_budget",
 )
 
 SIDECAR_HISTORY_HASH_FIELDS: tuple[str, ...] = (
@@ -284,6 +285,11 @@ class ApprovalPlan:
     # Set on resume only (excluded from ``approval_plan_hash``): the app refused the approved call
     # before any card, so it never runs and this text is its result.
     app_refusal: str = ""
+    # Row 237 (excluded from ``approval_plan_hash``): when a mid-turn worktree
+    # switch updated ``request_context.execution_context`` without re-rendering
+    # the turn's frozen system prompt, record the ExecutionContext the prompt
+    # was rendered under so later approvals in the same turn validate cleanly.
+    prompt_execution_context: Any | None = None
 
     def frozen_input_for_call(self, call_id: str) -> FrozenExecutionInputs | None:
         normalized = str(call_id or "").strip()
@@ -462,6 +468,7 @@ def build_approval_plan(
     remaining_tool_calls: int = 0,
     change_set_id: str = "",
     quota_state_json: bytes | None = None,
+    prompt_execution_context: Any | None = None,
 ) -> ApprovalPlan:
     from sidecar.ai.routing.mutation_change_set_lifecycle import (
         freeze_approval_tool_calls,
@@ -561,4 +568,5 @@ def build_approval_plan(
         approval_plan_hash=approval_plan_hash,
         quota_state_json=quota_state_json,
         change_set_id=str(change_set_id or "").strip(),
+        prompt_execution_context=prompt_execution_context,
     )

@@ -10,7 +10,7 @@ from sidecar.ai.context.builder import ContextBuilder
 from sidecar.ai.memory.contracts import build_text_digest
 from sidecar.ai.memory.store import MemoryStore
 from sidecar.ai.routing.harness_helpers import MAX_RESPONSE_CHARS
-from sidecar.ai.routing.router import ChatRouter
+from sidecar.ai.routing.router import AgentKernel
 from sidecar.ai.tools.models import ToolCallRequest
 from sidecar.protocol import API_VERSION
 from sidecar.runtime.harness_snapshot import HarnessSnapshotBuilder
@@ -622,7 +622,7 @@ def _retired_inspect_harness_synthetic_tool_uses_snapshot_provider() -> None:
             },
         }
 
-    router = ChatRouter(
+    router = AgentKernel(
         config=RuntimeConfig(engine_type="mock", model="mock-v1"),
         engine=_StubEngine(),
         mcp_client=_StubDiagnosticsClient(),
@@ -668,7 +668,7 @@ def _retired_inspect_harness_synthetic_tool_normalizes_malformed_options() -> No
             "tools": {"items": [], "counts": {"total": 0, "enabled": 0, "disabled": 0}},
         }
 
-    router = ChatRouter(
+    router = AgentKernel(
         config=RuntimeConfig(engine_type="mock", model="mock-v1"),
         engine=_StubEngine(),
         mcp_client=_StubDiagnosticsClient(),
@@ -703,7 +703,7 @@ def _retired_inspect_harness_synthetic_tool_normalizes_malformed_options() -> No
 
 
 def _retired_inspect_harness_synthetic_tool_returns_compact_json_when_snapshot_is_large() -> None:
-    router = ChatRouter(
+    router = AgentKernel(
         config=RuntimeConfig(engine_type="mock", model="mock-v1"),
         engine=_StubEngine(),
         mcp_client=_StubDiagnosticsClient(),
@@ -763,7 +763,7 @@ def _retired_inspect_harness_synthetic_tool_returns_compact_json_when_snapshot_i
 def _retired_inspect_harness_synthetic_tool_returns_valid_compact_json_when_snapshot_is_huge() -> (
     None
 ):
-    router = ChatRouter(
+    router = AgentKernel(
         config=RuntimeConfig(engine_type="mock", model="mock-v1"),
         engine=_StubEngine(),
         mcp_client=_StubDiagnosticsClient(),

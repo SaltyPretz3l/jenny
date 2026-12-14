@@ -7,11 +7,7 @@ const { getEventListeners } = require('node:events');
 const { Writable } = require('node:stream');
 const { downloadPinnedFile } = require('../services/pinned-download');
 
-function deferred() {
-  let resolve;
-  const promise = new Promise((done) => { resolve = done; });
-  return { promise, resolve };
-}
+const { deferred } = require('./helpers/deferred');
 
 function fixture(t, { chunks = [Buffer.from('x')], stall = 'drain', inactivityMs = 5000 } = {}) {
   const blocked = deferred();

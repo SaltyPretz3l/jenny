@@ -21,9 +21,7 @@ function hashAccountId(accountId) {
   return crypto.createHash('sha256').update(String(accountId || ''), 'utf8').digest('hex').slice(0, 16);
 }
 
-function isPlainRecord(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-}
+const { isRecord: isPlainRecord } = require('../value-utils');
 
 // createChatGptPlanUsageStore({ filePath, getAccountId, logger, now })
 //  - filePath: absolute path to chatgpt-plan-usage.json.

@@ -18,7 +18,7 @@
   function normalizeString(value) {
     return typeof value === 'string' ? value.trim() : '';
   }
-  const defaultEscapeHtml = (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+  const defaultEscapeHtml = (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
   // Web provider rows follow the Web tools switch in toolsWebList.
   const WEB_SEARCH_PROVIDERS = Object.freeze([
@@ -30,6 +30,9 @@
     Object.freeze({ value: 'google_pse', label: jt('settings.tools.webSearch.provider.googlePse', 'Google Programmable Search') }),
   ]);
   const WEB_SEARCH_PROVIDER_VALUES = WEB_SEARCH_PROVIDERS.map((entry) => entry.value);
+  // Registered by name, so the provider's revert and the Changed settings page name it ("DuckDuckGo"), not its id.
+  (globalThis.rendererSettingsFieldDescriptors || (typeof require === 'function' ? require('./renderer-settings-field-descriptors.js') : null))
+    ?.registerOptionSource?.('webSearchProviders', WEB_SEARCH_PROVIDERS);
   // Providers whose credential is a single secret-store key id matching the
   // provider id. google_pse additionally needs the cx field (handled inline).
   const WEB_SEARCH_KEY_PROVIDERS = Object.freeze(['brave', 'tavily', 'serper', 'google_pse']);

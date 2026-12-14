@@ -16,7 +16,7 @@
       require('./renderer-change-pictures-model'),
       require('../inventory/action-button'),
       require('../inventory/compare-slider'),
-      require('../shared/string-utils')
+      require('../../shared/string-utils')
     );
     return;
   }

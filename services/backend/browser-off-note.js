@@ -14,9 +14,12 @@ function browserOffNote(service, sessionId, { planMode = false } = {}) {
   return session && session.tool_category_overrides?.browser_use !== true ? BROWSER_OFF_NOTE : '';
 }
 
-// Row 196: the same line for the real mouse and keyboard.
-const COMPUTER_OFF_NOTE = 'The computer tool is off in this chat. If the user asks you to use a desktop program with the mouse '
-  + 'and keyboard, tell them they can turn on Computer in the tools menu by the message box, and do that before trying anything else.';
+// Row 196: the same line for the real mouse and keyboard. Kept distinct from Browser so models never
+// treat website or browser tasks as blocked when Computer is off while Browser is on.
+const COMPUTER_OFF_NOTE = 'The computer tool (for desktop programs outside the browser) is off in this chat. '
+  + 'It is separate from the browser tool — do not treat browser or website tasks as blocked by this. '
+  + 'Only if the user asks you to use a desktop program with the mouse and keyboard, '
+  + 'tell them they can turn on Computer in the tools menu by the message box, and do that before trying anything else.';
 
 /** The note, or '' when turning Computer on would not help (flag off, not Windows, not normal safety, sandbox on) or it is on. */
 function computerOffNote(service, sessionId, { planMode = false } = {}) {
@@ -28,4 +31,12 @@ function computerOffNote(service, sessionId, { planMode = false } = {}) {
   return session && session.tool_category_overrides?.computer_use !== true ? COMPUTER_OFF_NOTE : '';
 }
 
-module.exports = { BROWSER_OFF_NOTE, COMPUTER_OFF_NOTE, browserOffNote, computerOffNote };
+/** Combined session-level off-notes for leading system context (`chat_tool_notes`), or ''. */
+function chatToolOffNotes(service, sessionId, { planMode = false } = {}) {
+  return [
+    browserOffNote(service, sessionId, { planMode }),
+    computerOffNote(service, sessionId, { planMode }),
+  ].filter(Boolean).join('\n\n');
+}
+
+module.exports = { BROWSER_OFF_NOTE, COMPUTER_OFF_NOTE, browserOffNote, computerOffNote, chatToolOffNotes };

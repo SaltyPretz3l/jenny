@@ -141,7 +141,10 @@
       }
       // Mirror the hydrated projector's plan-variant stamp so the live and
       // canonical gap rows render the same buttonless plan variant.
-      const approvalVariant = normalizeId(body.approval_variant);
+      const approvalVariant = normalizeId(body.approval_variant)
+        || (typeof toolCallUtils.deriveApprovalVariant === 'function'
+          ? normalizeId(toolCallUtils.deriveApprovalVariant(payload.tool_name, false))
+          : '');
       if (approvalVariant) {
         payload.approval_variant = approvalVariant;
       }
@@ -265,17 +268,18 @@
       }
       const gapRow = getApprovalGapRow(turn, event);
       ensureRowEvent(gapRow, event);
-      if (gapRow.payload.state === 'resolved') {
+      const reopened = gapRow.payload.state === 'resolved';
+      if (reopened) {
         // The same call asked again: the receipt becomes a live card.
         gapRow.payload.state = 'awaiting_approval';
-        gapRow.payload.status = 'pending';
+        gapRow.payload.status = normalizeToolStatus(event && event.status) || 'pending';
         delete gapRow.payload.decision;
         delete gapRow.payload.approval_scope;
         delete gapRow.payload.always_allow_prefix;
       }
       const body = event && event.payload && typeof event.payload === 'object' ? event.payload : {};
       const approvalId = normalizeId(body.approval_id || body.approvalId);
-      if (approvalId && !gapRow.payload.approval_id) {
+      if (approvalId && (reopened || !gapRow.payload.approval_id)) {
         gapRow.payload.approval_id = approvalId;
       }
       const prompt = String(body.prompt || body.message || body.summary || '');
@@ -316,12 +320,15 @@
       // The plan variant usually arrives on the tool_approval_needed event
       // AFTER the pending tool_use created the gap row — stamp it on sync too
       // (lockstep with the hydrated projector's plan-variant stamp).
-      const approvalVariant = normalizeId(body.approval_variant);
-      if (approvalVariant && !gapRow.payload.approval_variant) {
-        gapRow.payload.approval_variant = approvalVariant;
-      }
       if (!gapRow.payload.tool_name && toolCallRow && toolCallRow.payload && toolCallRow.payload.tool_name) {
         gapRow.payload.tool_name = normalizeId(toolCallRow.payload.tool_name);
+      }
+      const approvalVariant = normalizeId(body.approval_variant)
+        || (typeof toolCallUtils.deriveApprovalVariant === 'function'
+          ? normalizeId(toolCallUtils.deriveApprovalVariant(gapRow.payload.tool_name, false))
+          : '');
+      if (approvalVariant && !gapRow.payload.approval_variant) {
+        gapRow.payload.approval_variant = approvalVariant;
       }
       pushDistinct(turn.source_message_ids, gapRow.primary_message_id);
     }

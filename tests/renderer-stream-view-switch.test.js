@@ -2,17 +2,10 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const {
-  loadRendererApp,
+  loadRendererTestApp,
 } = require('./helpers/renderer-shell-harness');
 const { waitForUiState } = require('./helpers/wait-for-ui-state');
 
-async function loadRendererTestApp(t, options) {
-  const app = await loadRendererApp(options);
-  t.after(async () => {
-    await app.dispose();
-  });
-  return app;
-}
 
 // Fixed waitForUi tick sleeps flake under the 12-worker lane: the send pipeline
 // and debounced/rAF stream renders can land after any fixed tick count. Wait on

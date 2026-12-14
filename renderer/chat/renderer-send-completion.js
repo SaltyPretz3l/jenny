@@ -34,7 +34,8 @@
       const resultSessionId = String(result?.sessionId || '').trim();
       if (!result || typeof result !== 'object' || !resultStreamId || !resultSessionId) {
         await cancelAcceptedEditStream();
-        await callbacks.refreshSessionSummaries(optimisticSessionId, { preserveCurrentSession: true }).catch(() => null);
+        // The start was not accepted: reread this chat's summary from main, whatever the renderer holds.
+        await callbacks.refreshSessionSummaries(optimisticSessionId, { preserveCurrentSession: true, reconcile: true }).catch(() => null);
         throw new Error('Chat start returned an incomplete acceptance receipt.');
       }
       if (!sendReceipts.isPending(sendReceipt)) {

@@ -87,7 +87,7 @@ const CASES = [
   [setupIpc.registerSetupIpcHandlers, 'ipcAuthorization', {},
     'setup.getState setup.updateState setup.complete setup.reset setup.factoryReset setup.validateEndpoint'
     + ' setup.saveEndpoint setup.startOllamaPull setup.cancelOllamaPull setup.detectOllama'
-    + ' setup.getOllamaInstallPlan setup.installOllama setup.cancelOllamaInstall'],
+    + ' setup.getOllamaInstallPlan setup.installOllama setup.cancelOllamaInstall setup.getBuiltinOffer'],
   [setupIpc.registerMcpIpcHandlers, 'ipcAuthorization', {},
     'mcpDiscovery.getState mcpDiscovery.refresh mcpDiscovery.createServer mcpDiscovery.updateServer'
     + ' mcpDiscovery.removeServer mcpDiscovery.testServer mcpDiscovery.checkReadiness mcpDiscovery.getPrompt'

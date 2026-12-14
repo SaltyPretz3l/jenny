@@ -362,33 +362,3 @@ test('project IDs, global IDs, and revision CAS fail closed', () => {
     { ok: false, reason: 'invalid_expected_revision' }
   );
 });
-
-test('feature-off construction and API calls perform no registry filesystem IO', () => {
-  const { userDataPath } = makePaths('knowledge-feature-off');
-  const touched = [];
-  const fsImpl = new Proxy(fs, {
-    get(target, property) {
-      if (['statSync', 'readFileSync', 'mkdirSync', 'writeFileSync', 'renameSync'].includes(property)) {
-        return () => {
-          touched.push(property);
-          throw new Error(`unexpected ${property}`);
-        };
-      }
-      return target[property];
-    },
-  });
-  const service = new KnowledgeService({
-    userDataPath,
-    fsImpl,
-    featureFlagProvider: () => ({ knowledge_layer: false }),
-  });
-
-  assert.equal(service.getStateSnapshot().enabled, false);
-  assert.deepEqual(service.getSidecarConfig(), {
-    tools_knowledge_enabled: false,
-    knowledge_roots: [],
-  });
-  assert.equal(service.addFolder({ path: userDataPath }).reason, 'feature_disabled');
-  assert.equal(service.removeFolder({ id: 'kbroot_any' }).reason, 'feature_disabled');
-  assert.deepEqual(touched, []);
-});

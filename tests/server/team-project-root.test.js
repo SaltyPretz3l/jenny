@@ -394,8 +394,30 @@ test('3-4b: the trash stamp is the shared one from bounded-log', async (t) => {
   assert.deepEqual(fs.readdirSync(trashRoot), [`${ID}-${utcStamp(NOW)}`]);
   assert.equal(utcStamp(NOW), stamp(NOW));
   assert.equal(utcStamp(Number.NaN), null);
-  assert.equal(require('node:fs').readFileSync(require.resolve('../../server/team/project-folders'), 'utf8')
-    .includes('toISOString'), false, 'no second copy of the stamp');
+
+  // The name must come from bounded-log's utcStamp, not a second copy of it: load a private copy of
+  // project-folders against a bounded-log whose utcStamp is a marker, and read the trash name it makes.
+  const boundedLog = require('../../server/team/bounded-log');
+  const foldersPath = require.resolve('../../server/team/project-folders');
+  const realStamp = boundedLog.utcStamp;
+  const cachedFolders = require.cache[foldersPath];
+  delete require.cache[foldersPath];
+  boundedLog.utcStamp = () => 'MARKER';
+  let marked;
+  try {
+    marked = require('../../server/team/project-folders');
+  } finally {
+    boundedLog.utcStamp = realStamp;
+    delete require.cache[foldersPath];
+    if (cachedFolders) require.cache[foldersPath] = cachedFolders;
+  }
+  const second = setup(t);
+  const markedFolders = marked.createProjectFolders({
+    projectsRoot: second.projectsRoot, trashRoot: second.trashRoot, clock: () => NOW, logger: () => {},
+  });
+  markedFolders.create(ID);
+  markedFolders.trash(ID);
+  assert.deepEqual(fs.readdirSync(second.trashRoot), [`${ID}-MARKER`], 'the trash stamp is the shared utcStamp');
 });
 
 test('readListed walks every folder on the way before it looks at the leaf: a link is never probed', async (t) => {

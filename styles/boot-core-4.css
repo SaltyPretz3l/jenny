@@ -1,0 +1,4 @@
+/* Boot core, part 4: its place in the cascade is renderer/shared/stylesheet-manifest.js. */
+@import url("./artifacts-studio.css");
+@import url("./artifact-document.css");
+@import url("./artifact-html-preview.css");

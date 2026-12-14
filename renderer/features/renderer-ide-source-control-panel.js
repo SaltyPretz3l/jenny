@@ -95,7 +95,7 @@
     const store = options.store || null;
     const escapeHtml = typeof options.escapeHtml === 'function'
       ? options.escapeHtml
-      : (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+      : (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
     const actionButton = typeof options.actionButton === 'function' ? options.actionButton : null;
     const textField = typeof options.textField === 'function' ? options.textField : null;
     const appendClientLog = typeof options.appendClientLog === 'function' ? options.appendClientLog : noop;

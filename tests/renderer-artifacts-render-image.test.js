@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { JSDOM } = require('jsdom');
-const { escapeHtml } = require('../renderer/shared/string-utils');
+const { escapeHtml } = require('../shared/string-utils');
 const { renderImageArtifactKind } = require('../renderer/features/renderer-artifacts-render-image');
 
 function useViewer(t, open) {

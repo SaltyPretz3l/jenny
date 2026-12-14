@@ -19,16 +19,7 @@ from sidecar.protocol import CHAT_COMPACT_METHOD, SHUTDOWN_METHOD
 from sidecar.runtime import server_auxiliary_workers
 from sidecar.runtime.multiplexer import StdioTransportMultiplexer
 from sidecar.runtime.outcomes import ProcessOutcome
-
-
-class _FakeTransport:
-    def __init__(self) -> None:
-        self.controls: list[dict[str, Any]] = []
-        self.response_sent = threading.Event()
-
-    def send_control(self, message: dict[str, Any]) -> None:
-        self.controls.append(message)
-        self.response_sent.set()
+from tests.sidecar.fakes import FakeTransport as _FakeTransport
 
 
 def test_chat_compact_worker_keeps_control_dispatch_responsive(monkeypatch) -> None:
@@ -70,13 +61,11 @@ def test_chat_compact_worker_keeps_control_dispatch_responsive(monkeypatch) -> N
     assert server_auxiliary_workers.route_auxiliary_request(
         method=CHAT_COMPACT_METHOD,
         message={"jsonrpc": "2.0", "id": 61, "method": CHAT_COMPACT_METHOD},
-        multiplexer=None,
-        direct_transport=transport,  # type: ignore[arg-type]
+        multiplexer=transport,  # type: ignore[arg-type]
         hardware_worker_threads=set(),
         compact_worker_threads=worker_threads,
         request_runner=server.process_message,
         send_outcome=lambda outcome, **_kwargs: transport.send_control(outcome.response),
-        write_outcome_direct=lambda outcome: transport.send_control(outcome.response),
         logger=server.logger,
     )
     assert compact_started.wait(1.0)
@@ -148,12 +137,10 @@ def test_route_rejects_compaction_for_a_session_with_a_live_turn() -> None:
             "params": {"session_id": "sess-live"},
         },
         multiplexer=multiplexer,
-        direct_transport=_FakeTransport(),  # type: ignore[arg-type]
         hardware_worker_threads=set(),
         compact_worker_threads=worker_threads,
         request_runner=lambda _m, _i: None,  # type: ignore[arg-type,return-value]
         send_outcome=lambda _outcome, **_kwargs: None,
-        write_outcome_direct=lambda _outcome: None,
         logger=server.logger,
     )
 
@@ -174,7 +161,6 @@ def test_route_rejects_compaction_for_a_session_with_a_live_turn() -> None:
             "params": {"session_id": "sess-idle"},
         },
         multiplexer=multiplexer,
-        direct_transport=_FakeTransport(),  # type: ignore[arg-type]
         hardware_worker_threads=set(),
         compact_worker_threads=other_threads,
         request_runner=lambda _m, i: ProcessOutcome(
@@ -183,7 +169,6 @@ def test_route_rejects_compaction_for_a_session_with_a_live_turn() -> None:
             notifications=[],
         ),
         send_outcome=lambda outcome, **_kwargs: multiplexer.send_control(outcome.response),
-        write_outcome_direct=lambda _outcome: None,
         logger=server.logger,
     )
     server_auxiliary_workers.join_auxiliary_workers(

@@ -5,7 +5,7 @@ from typing import Any
 from sidecar.ai.config import RuntimeConfig
 from sidecar.ai.context.builder import ContextBuilder
 from sidecar.ai.mcp.models import MCPToolDescriptor
-from sidecar.ai.routing.router import ChatRouter
+from sidecar.ai.routing.router import AgentKernel
 
 
 class _StubEngine:
@@ -35,7 +35,7 @@ class _StubMCPClient:
 
 
 def test_router_tools_status_transports_connection_and_side_effecting() -> None:
-    router = ChatRouter(
+    router = AgentKernel(
         config=RuntimeConfig(engine_type="mock", model="mock-v1"),
         engine=_StubEngine(),
         mcp_client=_StubMCPClient([

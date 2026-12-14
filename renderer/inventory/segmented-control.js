@@ -29,7 +29,7 @@
   var MAX_SWATCH_OPTIONS = 16;
 
   const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
-    || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+    || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
   function sanitizeToken(value, fallback) {
     var normalized = String(value || '').trim();
@@ -67,6 +67,9 @@
    * @param {number} [opts.maxOptions] - raise the option ceiling above 4 (capped at 6)
    * Options may also carry `swatch: [bgHex, accentHex]` (a colour dot instead of text; the label
    * becomes the accessible name and tooltip, and the ceiling rises to 16) and `groupStart: true`.
+   * A text option may carry `count` (a whole number above 0, drawn after the label and hidden from
+   * screen readers; the caller dresses `.inv-segmented-count`) and `ariaLabel` (its accessible name,
+   * which should then say the count in words).
    * @param {boolean} [opts.disabled] - Disables the whole group
    * @param {string} [opts.className] - Extra class names
    * @param {Object<string,string>} [opts.dataset] - Extra data-* attrs (key must match /^[a-z][a-z0-9-]*$/)
@@ -135,16 +138,19 @@
       if (isSelected) optCls += ' inv-segmented-option--on';
       var swatch = swatchOf(opt);
       var titleText = optTooltip != null ? optTooltip : (swatch ? optLabel : null);
+      var optCount = !swatch && Number.isSafeInteger(opt.count) && opt.count > 0 ? opt.count : 0;
+      var optAria = swatch ? optLabel : (typeof opt.ariaLabel === 'string' && opt.ariaLabel ? opt.ariaLabel : '');
       var labelHtml = swatch
         ? '<span class="inv-segmented-swatch" style="--inv-swatch-bg:' + swatch.bg + ';--inv-swatch-accent:' + swatch.accent + '" aria-hidden="true"></span>'
-        : '<span class="inv-segmented-option-label">' + escapeHtml(optLabel) + '</span>';
+        : '<span class="inv-segmented-option-label">' + escapeHtml(optLabel) + '</span>'
+          + (optCount ? '<span class="inv-segmented-count" aria-hidden="true">' + optCount + '</span>' : '');
       rendered += '<button'
         + ' type="button"'
         + ' role="radio"'
         + ' class="' + optCls + '"'
         + ' data-value="' + escapeHtml(optValue) + '"'
         + (swatch && opt.groupStart === true ? ' data-group-start="true"' : '')
-        + (swatch ? ' aria-label="' + escapeHtml(optLabel) + '"' : '')
+        + (optAria ? ' aria-label="' + escapeHtml(optAria) + '"' : '')
         + (titleText != null ? ' title="' + escapeHtml(titleText) + '"' : '')
         + ' aria-checked="' + (isSelected ? 'true' : 'false') + '"'
         + ' tabindex="' + (j === tabStopIndex ? '0' : '-1') + '"'

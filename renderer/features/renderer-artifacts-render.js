@@ -195,7 +195,7 @@
     }
     const escapeHtml = typeof deps?.escapeHtml === 'function'
       ? deps.escapeHtml
-      : (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+      : (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
     return `<pre class="artifact-preview-pre">${escapeHtml(input?.content || '')}</pre>`;
   }
 
@@ -330,15 +330,15 @@
     const artifactType = pres ? pres.dataAttributes['data-artifact-type'] : String(artifact.artifactType || 'artifact');
     const title = pres ? pres.title : String(artifact.title || '');
     const previewText = clipPreviewText(artifact.previewText || artifact.outputText || '', CATALOG_PREVIEW_TEXT_LIMIT);
-    return `
-      <button
-        type="button"
-        class="catalog-entry catalog-entry-${escapeHtml(String(artifactType))}${selected ? ' catalog-entry-selected' : ''}"
-        data-artifact-select="${escapeHtml(artifact.id)}"
-        data-artifact-kind="${escapeHtml(kindToken)}"
-        aria-pressed="${selected ? 'true' : 'false'}"
-        aria-selected="${selected ? 'true' : 'false'}"
-      >
+    const actionBtn = (typeof globalThis !== 'undefined' && globalThis.inventoryActionButton)
+      || (typeof require === 'function' ? require('../inventory/action-button') : null);
+    return actionBtn({
+      plain: true,
+      className: `catalog-entry catalog-entry-${String(artifactType)}${selected ? ' catalog-entry-selected' : ''}`,
+      dataset: { 'artifact-select': artifact.id, 'artifact-kind': kindToken },
+      ariaPressed: selected,
+      ariaSelected: selected,
+      trustedHtml: `
         ${renderCatalogMedia(artifact, deps)}
         <span class="catalog-entry-main">
           <span class="catalog-entry-topline">
@@ -347,9 +347,8 @@
           <span class="catalog-entry-title">${escapeHtml(title)}</span>
           <span class="catalog-entry-preview">${escapeHtml(previewText || jt('artifacts.catalog.openToInspect', 'Open this artifact to inspect it on stage.'))}</span>
           <span class="catalog-entry-meta">${buildCatalogMetaLine(artifact, deps)}</span>
-        </span>
-      </button>
-    `;
+        </span>`,
+    });
   }
 
   function renderArtifactCard(artifact, deps) {

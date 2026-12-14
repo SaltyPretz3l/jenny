@@ -61,12 +61,6 @@
 }
 
 /* Row 107: the first folder's role, and the Move and add note under the list. */
-.model-library-folders-home-note {
-  color: var(--text-muted);
-  font-size: var(--font-size-caption);
-  white-space: nowrap;
-}
-
 .model-library-add {
   grid-column: 1 / -1;
   display: grid;

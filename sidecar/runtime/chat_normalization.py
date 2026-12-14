@@ -366,9 +366,14 @@ CONTEXT_BLOCK_KINDS = frozenset(
         # and absent on desktop. The sidecar only carries it: per-turn like the two
         # rows above, trailing turn context on local engines, never compaction input.
         "team",
+        # Session-stable tool-switch notes (Browser/Computer off hints from
+        # services/backend/browser-off-note.js). Stays in the leading system run
+        # (turn_context.py) so it never reappears inside trailing `## Turn Context`
+        # after a turn and looks like a fresh mid-session state change.
+        "chat_tool_notes",
     }
 )
-MAX_CONTEXT_BLOCKS = 9
+MAX_CONTEXT_BLOCKS = 10
 # Generous by design: Electron already trims these blocks to the model's
 # MEASURED effective window (context-budget-trimmer.js), so these ceilings are a
 # transport-integrity backstop against a runaway block, not a context policy. A

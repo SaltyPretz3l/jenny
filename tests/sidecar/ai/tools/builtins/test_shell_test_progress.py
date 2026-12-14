@@ -9,11 +9,14 @@ from pathlib import Path
 
 import pytest
 
-from sidecar.ai.tools.builtins import output_chunk_slot, shell_settings
+from sidecar.ai.tools.builtins import output_chunk_slot
+from sidecar.ai.tools.builtins import settings as shell_settings
 from sidecar.ai.tools.builtins.shell import check_background_job_tool, run_command_tool
 from sidecar.ai.tools.builtins.shell_background import TOOL_RESULTS_DIR
 from sidecar.ai.tools.builtins.shell_test_progress import (
+    PROGRESS_FILE_MAX_BYTES,
     BackgroundProgressTap,
+    fit_progress_body,
     summary_for,
     tracker_for,
 )
@@ -175,6 +178,9 @@ def test_background_pytest_job_writes_progress_json_and_reports_progress(
         assert body["failures"] == ["test_fail"]
         assert body["failure_marks"] and all(isinstance(m, float) for m in body["failure_marks"])
         assert isinstance(body["updated_at_ms"], int)
+        # The real (staged) tracker: the timeline view rides along, without labels.
+        assert body["view"]["runner"] == "pytest" and body["view"]["stage"] == 0
+        assert body["view"]["failed"] == 1 and "labels" not in body["view"]
 
         checked = check_background_job_tool({"job_id": job_id}, _guard(tmp_path))
         status = json.loads(checked.output)
@@ -241,23 +247,72 @@ def _tap(store: FakeStore | None, clock: Clock) -> BackgroundProgressTap:
     tracker = TestProgressTracker(
         command="pytest", cwd=Path.cwd(), workspace_root=Path.cwd(), start_manifest_thread=False
     )
-    tap = BackgroundProgressTap(tracker, clock=clock)
+    tap = BackgroundProgressTap(tracker, clock=clock, timer_factory=FakeTimer)
     if store is not None:
         tap.bind("abc123abc123", store, "ref")  # type: ignore[arg-type]
     return tap
 
 
+class FakeTimer:
+    """Records the deferred flush instead of sleeping; ``fire()`` runs it."""
+
+    created: list[FakeTimer] = []
+
+    def __init__(self, delay: float, callback: object) -> None:
+        self.delay, self.callback = delay, callback
+        self.started = self.cancelled = False
+        self.daemon = False
+        FakeTimer.created.append(self)
+
+    def start(self) -> None:
+        self.started = True
+
+    def cancel(self) -> None:
+        self.cancelled = True
+
+    def fire(self) -> None:
+        self.callback()  # type: ignore[operator]
+
+
+def test_the_reader_thread_only_buffers_chunks_and_arms_a_daemon_flush() -> None:
+    FakeTimer.created = []
+    store, clock = FakeStore(), Clock()
+    tracker = TestProgressTracker(
+        command="pytest", cwd=Path.cwd(), workspace_root=Path.cwd(), start_manifest_thread=False
+    )
+    fed: list[str] = []
+    feed_line = tracker.feed_line
+    tracker.feed_line = lambda line: (fed.append(line), feed_line(line))[1]  # type: ignore[method-assign]
+    tap = BackgroundProgressTap(tracker, clock=clock, timer_factory=FakeTimer)
+    tap.bind("abc123abc123", store, "ref")  # type: ignore[arg-type]
+    tap.on_chunk("stdout", b"collected 5 items\n")
+    tap.on_chunk("stdout", b"tests/a.py::t PASSED  [ 20%]\n")
+    assert (fed, store.writes) == ([], []), "parsing or the write ran on the pipe thread"
+    assert len(FakeTimer.created) == 1
+    timer = FakeTimer.created[0]
+    assert timer.started and timer.daemon
+    timer.fire()
+    assert fed == ["collected 5 items", "tests/a.py::t PASSED  [ 20%]"]
+    assert store.writes[-1][1]["done"] == 1
+    tap.close()
+    assert timer.cancelled is False  # already fired: nothing left to cancel
+
+
 def test_tap_splits_bytes_into_lines_and_throttles_progress_writes() -> None:
+    FakeTimer.created = []
     store, clock = FakeStore(), Clock()
     tap = _tap(store, clock)
     tap.on_chunk("stdout", b"plain output before any runner\n")
+    FakeTimer.created[-1].fire()
     assert store.writes == []  # nothing until a runner is detected
     header = "collected 100 items\r\n".encode()
     tap.on_chunk("stdout", header)
+    assert store.writes == []  # the pipe thread only buffers
+    FakeTimer.created[-1].fire()
     assert len(store.writes) == 1
     ref, body, max_bytes = store.writes[0]
     assert ref == "ref/progress.json"
-    assert max_bytes == 16 * 1024
+    assert max_bytes == 64 * 1024
     assert body["schema_version"] == 1
     assert body["job_id"] == "abc123abc123"
     assert body["runner"] == "pytest"
@@ -267,9 +322,11 @@ def test_tap_splits_bytes_into_lines_and_throttles_progress_writes() -> None:
     tap.on_chunk("stdout", line[20:])
     clock.now += 0.5
     tap.on_chunk("stdout", b"tests/a.py::t2 FAILED  [  2%]\r\n")
-    assert len(store.writes) == 1  # throttled: <1 s since the last write
+    assert len(store.writes) == 1  # throttled: the next flush waits for its timer
+    assert FakeTimer.created[-1].delay == pytest.approx(1.0)
     clock.now += 1.0
     tap.on_chunk("stderr", b"tests/a.py::t3 PASSED  [  3%]\n")
+    FakeTimer.created[-1].fire()
     assert len(store.writes) == 2
     latest = store.writes[-1][1]
     assert latest["done"] == 3
@@ -327,7 +384,7 @@ def test_throttled_write_gets_a_trailing_timer_write() -> None:
     tap.bind("abc123abc123", store, "ref")  # type: ignore[arg-type]
     try:
         tap.on_chunk("stdout", b"collected 5 items\n")
-        assert len(store.writes) == 1
+        assert _wait_for(lambda: len(store.writes) == 1, timeout_seconds=3.0)
         tap.on_chunk("stdout", b"tests/a.py::t PASSED  [ 20%]\n")  # throttled
         assert len(store.writes) == 1
         assert _wait_for(lambda: len(store.writes) == 2, timeout_seconds=3.0)
@@ -352,3 +409,91 @@ def test_close_flushes_the_unterminated_line_and_stops_the_timer() -> None:
     writes = len(store.writes)
     time.sleep(0.3)
     assert len(store.writes) == writes  # the pending trailing timer was cancelled
+
+
+# ----------------------------------------------------------------------------- the view (2026-12-14 F3)
+
+_TOP_LEVEL_KEYS = {
+    "schema_version",
+    "job_id",
+    "runner",
+    "total_unit",
+    "percent",
+    "done",
+    "total",
+    "failed",
+    "skipped",
+    "failure_marks",
+    "failures",
+    "updated_at_ms",
+}
+
+
+def test_progress_json_carries_the_timeline_view_without_labels() -> None:
+    FakeTimer.created = []
+    store = FakeStore()
+    tap = _tap(store, Clock())
+    tap.on_chunk("stdout", b"collected 100 items\n")
+    tap.on_chunk("stdout", b"tests/a.py::t1 PASSED  [  1%]\ntests/a.py::t2 FAILED  [  2%]\n")
+    FakeTimer.created[-1].fire()
+    body = store.writes[-1][1]
+    assert set(body) - {"view"} == _TOP_LEVEL_KEYS  # the rail, panel and check_background_job keys
+    assert body["failures"] == ["t2"] and body["done"] == 2
+    view = body["view"]
+    assert view["runner"] == "pytest" and view["total"] == 100
+    assert (view["tests"], view["passed"], view["failed"]) == (2, 1, 1)
+    assert view["failures"] == [{"file": "tests/a.py", "name": "t2", "at": 0.02}]
+    assert view["grid"]["count"] >= 1 and isinstance(view["grid"]["states"], str)
+    assert {
+        "elapsed_ms",
+        "eta_ms",
+        "stage",
+        "unit",
+        "skipped",
+        "percent",
+        "done",
+        "total_unit",
+    } <= set(view)
+    assert "labels" not in view and "labels_from" not in view and "final" not in view
+    assert len(json.dumps(body, indent=2)) < PROGRESS_FILE_MAX_BYTES
+
+
+def test_a_view_that_fails_to_build_still_writes_the_digest(monkeypatch) -> None:
+    # Code review 2026-12-14: the rail's digest must not depend on the viewer's extra fields.
+    import sidecar.ai.tools.builtins.shell_test_progress as module
+
+    def boom(_tracker):
+        raise RuntimeError("view")
+
+    monkeypatch.setattr(module, "_view_of", boom)
+    FakeTimer.created = []
+    store = FakeStore()
+    tap = _tap(store, Clock())
+    tap.on_chunk("stdout", b"collected 100 items\ntests/a.py::t1 PASSED  [  1%]\n")
+    FakeTimer.created[-1].fire()
+    body = store.writes[-1][1]
+    assert set(body) == _TOP_LEVEL_KEYS and body["done"] == 1
+
+
+def test_an_oversized_view_drops_the_grid_then_the_failures_never_the_top_level() -> None:
+    def body(names: int, cells: int) -> dict[str, object]:
+        return {
+            "schema_version": 1,
+            "job_id": "abc123abc123",
+            "failures": ["x"],
+            "view": {
+                "runner": "pytest",
+                "failures": [{"file": "f", "name": "n" * 200, "at": 0.5}] * names,
+                "grid": {"count": cells, "group": 1, "px": 6, "states": "p" * cells},
+            },
+        }
+
+    small = body(2, 10)
+    assert fit_progress_body(small, 64 * 1024) == small
+    no_grid = fit_progress_body(body(2, 70_000), 64 * 1024)
+    assert "grid" not in no_grid["view"] and len(no_grid["view"]["failures"]) == 2
+    bare = fit_progress_body(body(400, 70_000), 64 * 1024)
+    assert set(bare["view"]) == {"runner"} and bare["failures"] == ["x"]
+    assert (
+        fit_progress_body(body(0, 0) | {"failures": ["y" * 70_000]}, 64 * 1024).get("view") is None
+    )

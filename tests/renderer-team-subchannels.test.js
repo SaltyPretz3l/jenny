@@ -61,7 +61,8 @@ test('sub-channels sit under their project: name order, archived after, badges, 
   const h = await open();
   t.after(h.restore);
   const rows = [...block(h, P1).querySelectorAll('[data-team-channel]')];
-  assert.deepEqual(rows.map(nameOf), ['jenny-site', 'palette-bugs', 'release', 'old'], 'the project channel, the live ones in name order, then the archived');
+  assert.deepEqual(rows.map(nameOf), ['general', 'palette-bugs', 'release', 'old'], 'the default channel as general, live sub-channels in name order, then archived');
+  assert.equal(rows[0].getAttribute('title'), '#general in jenny-site');
   assert.deepEqual(rows.slice(1).map((el) => el.dataset.teamChannel), [SUB_BUGS, SUB_RELEASE, SUB_OLD]);
   assert.ok(rows.slice(1).every((el) => el.classList.contains('team-row--sub')), 'indented one step by a class');
   assert.deepEqual(rows.map((el) => el.classList.contains('team-row--archived')), [false, false, false, true]);
@@ -73,7 +74,7 @@ test('sub-channels sit under their project: name order, archived after, badges, 
   assert.equal(rows[1].querySelector('.team-row__glyph').textContent, '#');
   assert.ok(!h.view.q('.team-channels').querySelector(`[data-team-channel="${SUB_BUGS}"]`), 'not in the Channels list');
   assert.deepEqual(h.view.qa('.team-channels [data-team-channel]').map(nameOf), ['team', 'design'], 'and not in its Archived fold either');
-  assert.deepEqual([...block(h, P2).querySelectorAll('[data-team-channel]')].map(nameOf), ['palette-tools', 'infra', 'sunset'], 'each project has its own');
+  assert.deepEqual([...block(h, P2).querySelectorAll('[data-team-channel]')].map(nameOf), ['general', 'infra', 'sunset'], 'each project has its own');
 });
 
 test('a folded project shows its sub-channels’ unread and mention in its own row and in the Projects heading', async (t) => {
@@ -90,34 +91,60 @@ test('a folded project shows its sub-channels’ unread and mention in its own r
   assert.equal(h.view.q('[data-team-section="projects"] .team-count').textContent, '3', 'the folded Projects heading adds them up');
 });
 
-test('New channel sits beside New conversation for a writer, and for an admin', async (t) => {
+test('C8: New channel + button sits in the project header (not nested in fold, does not fold on click) while New conversation stays in kids', async (t) => {
   const h = await open();
   t.after(h.restore);
-  const row = newRow(h, P1);
-  assert.ok(row, 'a writer sees it');
-  assert.equal(row.disabled, false);
-  assert.equal(nameOf(row), 'New channel');
-  assert.equal(row.getAttribute('title'), 'New channel in jenny-site');
-  assert.equal(row.dataset.projectId, P1);
-  const kids = [...block(h, P1).querySelectorAll('[data-team-tab-action="conv-new"], [data-team-tab-action="psub-new"]')].map((el) => el.dataset.teamTabAction);
-  assert.deepEqual(kids, ['conv-new', 'psub-new']);
+  const p1 = block(h, P1);
+  const headEl = p1.querySelector('.team-proj__head');
+  const kidsEl = p1.querySelector('.team-proj__kids');
+  const addBtn = newRow(h, P1);
+  const foldBtn = headEl.querySelector('[data-team-tab-action="project-fold"]');
+  assert.ok(addBtn, 'a writer sees the + button');
+  assert.ok(headEl.contains(addBtn), '+ lives in the project header');
+  assert.ok(addBtn.classList.contains('team-proj__add'), 'styled as compact header +');
+  assert.equal(kidsEl.querySelector('[data-team-tab-action="psub-new"]'), null, 'no bottom New channel row in kids');
+  assert.equal(foldBtn.contains(addBtn), false, '+ is not nested in the fold button');
+  const headButtons = [...headEl.querySelectorAll('button')];
+  assert.ok(headButtons.indexOf(foldBtn) < headButtons.indexOf(addBtn), 'Tab order puts fold before +');
+  assert.equal(addBtn.disabled, false);
+  assert.equal(addBtn.getAttribute('title'), 'New channel in jenny-site');
+  assert.equal(addBtn.getAttribute('aria-label'), 'New channel in jenny-site');
+  assert.equal(addBtn.dataset.projectId, P1);
+  assert.ok(kidsEl.querySelector('[data-team-tab-action="conv-new"]'), 'New conversation remains in kids');
   assert.ok(newRow(h, P2), 'an admin too');
+  addBtn.click();
+  await flush();
+  assert.equal(block(h, P1).dataset.open, 'true', 'clicking + does not fold the project');
 });
 
-test('a reader gets no New conversation, and New channel is there greyed with the reason', async (t) => {
+test('C8: a sub-channel named general coexists cleanly below the default # general channel', async (t) => {
+  const subGen = subId(P1, 'z');
+  const h = await open({ channels: [...ROWS, sub(subGen, P1, 'general')] });
+  t.after(h.restore);
+  const rows = [...block(h, P1).querySelectorAll('[data-team-channel]')];
+  assert.equal(rows[0].dataset.teamChannel, 'chan_' + P1);
+  assert.equal(nameOf(rows[0]), 'general');
+  assert.equal(rows[0].getAttribute('title'), '#general in jenny-site');
+  const subRow = rows.find((el) => el.dataset.teamChannel === subGen);
+  assert.ok(subRow);
+  assert.equal(nameOf(subRow), 'general');
+  assert.equal(subRow.getAttribute('title'), '#general');
+});
+
+test('a reader gets no New conversation, and header + is there disabled with the reason', async (t) => {
   const h = await open({ list: listAnswer({ projects: [project(P1, 'jenny-site', 'reader')] }) });
   t.after(h.restore);
-  const row = newRow(h, P1);
-  assert.ok(row, 'a reader sees the row');
-  assert.equal(row.tagName, 'BUTTON');
-  assert.equal(row.disabled, true);
-  assert.equal(row.getAttribute('aria-disabled'), 'true');
-  assert.equal(nameOf(row), 'New channel');
-  assert.equal(row.getAttribute('title'), 'Only jenny-site’s writers and admins can add channels.');
-  assert.match(row.getAttribute('aria-label'), /New channel/);
-  assert.match(row.getAttribute('aria-label'), /writers and admins can add channels/);
+  const btn = newRow(h, P1);
+  assert.ok(btn, 'a reader sees the disabled + button');
+  assert.equal(btn.tagName, 'BUTTON');
+  assert.equal(btn.disabled, true);
+  assert.equal(btn.getAttribute('aria-disabled'), 'true');
+  assert.match(btn.getAttribute('title'), /New channel/);
+  assert.match(btn.getAttribute('title'), /Only jenny-site’s writers and admins can add channels\./);
+  assert.match(btn.getAttribute('aria-label'), /New channel/);
+  assert.match(btn.getAttribute('aria-label'), /writers and admins can add channels/);
   assert.equal(block(h, P1).querySelector('[data-team-tab-action="conv-new"]'), null, 'New conversation stays for writers');
-  row.click();
+  btn.click();
   await flush();
   assert.equal(create(h), null, 'a click opens no form');
 });

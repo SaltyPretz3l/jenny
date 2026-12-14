@@ -16,11 +16,7 @@
 
 const MEMBER_ID_PATTERN = /^member_[A-Za-z0-9_-]{1,64}$/u;
 
-function isPlainRecord(value) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
-}
+const { isPlainObject: isPlainRecord } = require('../value-utils');
 
 /** A valid author as a fresh `{ kind, member_id }`, or null for anything else. */
 function normalizeMessageAuthor(value) {

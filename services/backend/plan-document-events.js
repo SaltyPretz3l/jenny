@@ -124,7 +124,7 @@ function appendTranscriptMessage(service, sessionId, entry) {
     },
     timestamp: new Date().toISOString(),
   };
-  const store = service?.sessionStore || service?.shadowStore;
+  const store = service?.sessionStore;
   if (typeof store?.appendMessage === 'function') {
     store.appendMessage(sessionId, message, { updatePreview: false });
   } else if (typeof store?.appendLocalMessage === 'function') {
@@ -133,7 +133,7 @@ function appendTranscriptMessage(service, sessionId, entry) {
 }
 
 function updateTranscriptMessage(service, sessionId, entry) {
-  const store = service?.sessionStore || service?.shadowStore;
+  const store = service?.sessionStore;
   const patch = {
     content: serializePlanTranscript(entry.plan, entry.state, entry.feedback),
     plan_document: {
@@ -163,7 +163,7 @@ function recordPendingPlanDocument({ service, sessionId, streamId, callId, input
   } else if (ACTIVE_STATES.has(previous?.state)) {
     return null;
   }
-  const preferredStore = service?.sessionStore || service?.shadowStore;
+  const preferredStore = service?.sessionStore;
   const messages = preferredStore?.getSessionMessages?.(sessionId) || [];
   const entry = {
     turnId: turnEventCollector?.turnId || streamId,

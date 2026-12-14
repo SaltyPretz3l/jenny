@@ -87,64 +87,70 @@
         const optionsMarkup = getInteractiveQuestionOptions(question)
           .map((option) => {
             const selected = selectedOptionId === option.id;
-            return `
-              <button
-                class="interactive-option-button${selected ? ' selected' : ''}"
-                type="button"
-                data-interactive-option="true"
-                data-batch-id="${escapeHtml(batch.batch_id)}"
-                data-question-id="${escapeHtml(questionId)}"
-                data-option-id="${escapeHtml(option.id)}"
-                aria-pressed="${selected ? 'true' : 'false'}"
-                ${disabled ? 'disabled' : ''}
-              >
-                ${escapeHtml(option.label)}
-              </button>
-            `;
+            const actionBtn = (typeof globalThis !== 'undefined' && globalThis.inventoryActionButton)
+              || (typeof require === 'function' ? require('../inventory/action-button') : null);
+            return actionBtn({
+              plain: true,
+              className: `interactive-option-button${selected ? ' selected' : ''}`,
+              dataset: {
+                'interactive-option': 'true',
+                'batch-id': batch.batch_id,
+                'question-id': questionId,
+                'option-id': option.id,
+              },
+              ariaPressed: selected,
+              disabled: Boolean(disabled),
+              label: option.label,
+            });
           })
           .join('');
+        const radioGroup = (typeof globalThis !== 'undefined' && globalThis.inventoryRadioGroup)
+          || (typeof require === 'function' ? require('../inventory/radio-group') : null);
+        const actionBtn = (typeof globalThis !== 'undefined' && globalThis.inventoryActionButton)
+          || (typeof require === 'function' ? require('../inventory/action-button') : null);
         const otherInputMarkup = otherSelected
           ? `
             <div class="interactive-other-input-row">
-              <input
-                class="interactive-other-input"
-                type="text"
-                spellcheck="true"
-                value="${escapeHtml(otherText)}"
-                placeholder="${escapeHtml(jt('interactive.questions.answerPlaceholder', 'Type your answer...'))}"
-                data-interactive-other-input="true"
-                data-batch-id="${escapeHtml(batch.batch_id)}"
-                data-question-id="${escapeHtml(questionId)}"
-                ${disabled ? 'disabled' : ''}
-              />
-              <button
-                class="interactive-other-confirm"
-                type="button"
-                data-interactive-other-confirm="true"
-                data-batch-id="${escapeHtml(batch.batch_id)}"
-                data-question-id="${escapeHtml(questionId)}"
-                ${disabled || !String(otherText || '').trim() ? 'disabled' : ''}
-              >
-                ${escapeHtml(jt('interactive.questions.saveAnswer', 'Save answer'))}
-              </button>
+              ${radioGroup.textInput({
+                className: 'interactive-other-input',
+                spellcheck: true,
+                value: otherText,
+                placeholder: jt('interactive.questions.answerPlaceholder', 'Type your answer...'),
+                disabled: Boolean(disabled),
+                attrs: {
+                  'data-interactive-other-input': 'true',
+                  'data-batch-id': batch.batch_id,
+                  'data-question-id': questionId,
+                },
+              })}
+              ${actionBtn({
+                plain: true,
+                className: 'interactive-other-confirm',
+                dataset: {
+                  'interactive-other-confirm': 'true',
+                  'batch-id': batch.batch_id,
+                  'question-id': questionId,
+                },
+                disabled: Boolean(disabled || !String(otherText || '').trim()),
+                label: jt('interactive.questions.saveAnswer', 'Save answer'),
+              })}
             </div>
           `
           : '';
         const skipMarkup = !answered && !skipped
-          ? `
-            <button
-              class="interactive-question-skip"
-              type="button"
-              data-interactive-skip-question="true"
-              data-batch-id="${escapeHtml(batch.batch_id)}"
-              data-question-id="${escapeHtml(questionId)}"
-              aria-label="${escapeHtml(jt('interactive.questions.skipLabel', 'Skip this question'))}"
-              title="${escapeHtml(jt('interactive.questions.skipLabel', 'Skip this question'))}"
-              ${disabled ? 'disabled' : ''}
-            >
-              ${escapeHtml(jt('common.skip', 'Skip'))}
-            </button>
-          `
+          ? actionBtn({
+            plain: true,
+            className: 'interactive-question-skip',
+            dataset: {
+              'interactive-skip-question': 'true',
+              'batch-id': batch.batch_id,
+              'question-id': questionId,
+            },
+            ariaLabel: jt('interactive.questions.skipLabel', 'Skip this question'),
+            title: jt('interactive.questions.skipLabel', 'Skip this question'),
+            disabled: Boolean(disabled),
+            label: jt('common.skip', 'Skip'),
+          })
           : skipped
             ? `<div class="interactive-question-skipped-note">Skipped</div>`
             : '';
@@ -188,35 +194,27 @@
           ${questionsMarkup}
         </div>
         <div class="interactive-card-actions">
-          <button
-            class="interactive-action-button primary interactive-action-button-submit"
-            type="button"
-            data-interactive-submit="true"
-            data-batch-id="${escapeHtml(batch.batch_id)}"
-            ${disabled || !allResolved ? 'disabled' : ''}
-          >
-            ${escapeHtml(jt('interactive.questions.submitAnswers', 'Submit answers'))}
-          </button>
-          ${unresolved > 1 ? `
-            <button
-              class="interactive-action-button interactive-action-button-skip-all"
-              type="button"
-              data-interactive-skip-all="true"
-              data-batch-id="${escapeHtml(batch.batch_id)}"
-              ${disabled ? 'disabled' : ''}
-            >
-              ${escapeHtml(jt('interactive.questions.skipAllCount', 'Skip all ({count})', { count: unresolved }))}
-            </button>
-          ` : ''}
-          <button
-            class="interactive-action-button interactive-action-button-skip"
-            type="button"
-            data-interactive-skip="true"
-            data-batch-id="${escapeHtml(batch.batch_id)}"
-            ${disabled ? 'disabled' : ''}
-          >
-            ${escapeHtml(jt('interactive.questions.answerLater', 'Answer later'))}
-          </button>
+          ${((typeof globalThis !== 'undefined' && globalThis.inventoryActionButton) || require('../inventory/action-button'))({
+            plain: true,
+            className: 'interactive-action-button primary interactive-action-button-submit',
+            dataset: { 'interactive-submit': 'true', 'batch-id': batch.batch_id },
+            disabled: Boolean(disabled || !allResolved),
+            label: jt('interactive.questions.submitAnswers', 'Submit answers'),
+          })}
+          ${unresolved > 1 ? ((typeof globalThis !== 'undefined' && globalThis.inventoryActionButton) || require('../inventory/action-button'))({
+            plain: true,
+            className: 'interactive-action-button interactive-action-button-skip-all',
+            dataset: { 'interactive-skip-all': 'true', 'batch-id': batch.batch_id },
+            disabled: Boolean(disabled),
+            label: jt('interactive.questions.skipAllCount', 'Skip all ({count})', { count: unresolved }),
+          }) : ''}
+          ${((typeof globalThis !== 'undefined' && globalThis.inventoryActionButton) || require('../inventory/action-button'))({
+            plain: true,
+            className: 'interactive-action-button interactive-action-button-skip',
+            dataset: { 'interactive-skip': 'true', 'batch-id': batch.batch_id },
+            disabled: Boolean(disabled),
+            label: jt('interactive.questions.answerLater', 'Answer later'),
+          })}
           <div class="interactive-card-note">
             ${noteText}
           </div>
@@ -282,8 +280,13 @@
         return buildInertInteractiveBatchSummaryMarkup(rowBatch, escapeHtml);
       }
       const draft = typeof h.getInteractiveDraft === 'function' ? h.getInteractiveDraft(pending) : null;
+      const runtimeHelper = globalThis.jennyModelLoadFailure
+        || (typeof require === 'function' ? require('../shared/model-load-failure') : null);
+      const runtimeReady = runtimeHelper?.isBackendRuntimeReady
+        ? runtimeHelper.isBackendRuntimeReady(state.backend)
+        : state.backend?.phase === 'ready';
       const disabled = (typeof h.isSendBusy === 'function' && h.isSendBusy())
-        || (state.backend && state.backend.phase !== 'ready')
+        || (state.backend && !runtimeReady)
         || !(state.auth && state.auth.authenticated);
       const panelMarkup = buildInteractivePanelMarkup(pending, draft, {
         disabled,
@@ -433,9 +436,14 @@
       }
 
       const draft = getInteractiveDraft(batch);
+      const runtimeHelper = globalThis.jennyModelLoadFailure
+        || (typeof require === 'function' ? require('../shared/model-load-failure') : null);
+      const runtimeReady = runtimeHelper?.isBackendRuntimeReady
+        ? runtimeHelper.isBackendRuntimeReady(state.backend)
+        : state.backend.phase === 'ready';
       const disabled =
         isSendBusy() ||
-        state.backend.phase !== 'ready' ||
+        !runtimeReady ||
         !state.auth.authenticated;
       const markup = buildInteractivePanelMarkup(batch, draft, {
         disabled,

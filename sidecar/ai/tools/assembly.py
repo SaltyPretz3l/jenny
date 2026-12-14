@@ -18,7 +18,7 @@ from sidecar.ai.error_codes import (
     CMP_TSRCH_DEFERRED_TOOL,
 )
 from sidecar.ai.execution_policy import desktop_policy_is_enforced, desktop_tool_decision
-from sidecar.ai.feature_flags import read_only_commands_enabled, recall_tool_enabled
+from sidecar.ai.feature_flags import read_only_commands_enabled
 from sidecar.ai.host_policy import host_policy_is_enforced, host_tool_decision
 from sidecar.ai.mode_policy import policy_for_mode
 from sidecar.ai.tools import catalog as _catalog
@@ -26,9 +26,10 @@ from sidecar.ai.tools import plan_artifact_policy as _plan_artifact_policy
 from sidecar.ai.tools.catalog import (
     CanonicalToolDescriptor,
     ProbeContext,
+    evaluate_applicability,
     has_any_non_side_effecting_action,
-    run_probe,
     tool_display_name,
+    turn_probe_results,
 )
 from sidecar.ai.tools.tool_search import (
     TOOL_SEARCH_TOOL_NAME,
@@ -114,6 +115,9 @@ class ToolAssemblyContext:
     safety_mode: str | None = None
     # Whether the active model takes pictures (row 196: the computer tool needs it).
     engine_supports_vision: bool = True
+    # The request's per-turn probe memo (ChatRequestContext.precondition_probes);
+    # None probes afresh on every assembly.
+    probe_memo: dict[str, dict[str, bool]] | None = None
 
 
 @dataclass(frozen=True)
@@ -324,27 +328,6 @@ def _precondition_workspace_root(context: ToolAssemblyContext) -> Path | None:
     return None
 
 
-def _evaluate_applicability(
-    descriptor: CanonicalToolDescriptor,
-    *,
-    available: bool,
-    probe_context: ProbeContext,
-    probe_results: dict[str, bool],
-) -> tuple[bool, tuple[str, ...]]:
-    if not available or not descriptor.preconditions:
-        return True, ()
-    unmet: list[str] = []
-    for precondition in descriptor.preconditions:
-        if precondition.probe not in probe_results:
-            probe_results[precondition.probe] = run_probe(
-                precondition.probe,
-                probe_context,
-            )
-        if not probe_results[precondition.probe]:
-            unmet.append(precondition.id)
-    return not unmet, tuple(unmet)
-
-
 def _safety_mode(config: Any | None) -> str:
     value = config if isinstance(config, str) else _catalog.config_value(config, "safety_mode", "normal")
     if isinstance(value, str) and value.strip().lower() in {"normal", "strict", "paranoid"}:
@@ -386,8 +369,6 @@ def _base_unavailable_reason(
     host_allowed, host_reason = host_tool_decision(descriptor, context.config)
     if not host_allowed:
         return host_reason
-    if descriptor.name == "recall_tool_output" and not recall_tool_enabled(context.config):
-        return CONFIG_DISABLED_REASON
     if descriptor.availability.plan_mode_only and not context.plan_mode:
         return PLAN_MODE_ONLY_REASON
     if descriptor.availability.propose_mode_only and not context.propose_mode:
@@ -466,13 +447,12 @@ def assemble_tool_contract(
     )
     resolution_context = context.resolution_context
     remaining_deferred = hidden_unexposed_tool_names(resolution_context)
-    budget_filtered_names: frozenset[str] = frozenset()
-    if resolution_context is not None:
-        budget_filtered_names = getattr(
-            resolution_context,
-            "budget_filtered_names",
-            frozenset(),
-        )
+    budget_filtered_names: frozenset[str] = getattr(
+        resolution_context, "budget_filtered_names", frozenset()
+    )
+    small_window_names: frozenset[str] = getattr(
+        resolution_context, "small_window_names", frozenset()
+    )
     disabled_tools: frozenset[str] = frozenset()
     disabled_tool_families: frozenset[str] = frozenset()
     enabled_tools: frozenset[str] = frozenset()
@@ -497,7 +477,7 @@ def assemble_tool_contract(
         workspace_root=_precondition_workspace_root(context),
         config=context.config,
     )
-    probe_results: dict[str, bool] = {}
+    probe_results = turn_probe_results(context.probe_memo, probe_context)
 
     for descriptor in ordered_descriptors:
         if descriptor.name == TOOL_SEARCH_TOOL_NAME:
@@ -525,7 +505,10 @@ def assemble_tool_contract(
                 # to save its schema could never be loaded: it is offered in full
                 # there.
                 (
-                    descriptor.availability.defer_eligible
+                    (
+                        descriptor.availability.defer_eligible
+                        or descriptor.name in small_window_names
+                    )
                     and not host_policy_is_enforced(context.config)
                 )
                 or descriptor.name in budget_filtered_names
@@ -547,8 +530,8 @@ def assemble_tool_contract(
                 plan_mode=context.plan_mode,
                 read_only=context.read_only,
             )
-        applicable, unmet_preconditions = _evaluate_applicability(
-            descriptor,
+        applicable, unmet_preconditions = evaluate_applicability(
+            descriptor.preconditions,
             available=available,
             probe_context=probe_context,
             probe_results=probe_results,
@@ -575,8 +558,8 @@ def assemble_tool_contract(
         )
         search_index = getattr(resolution_context, "search_index", None)
         available = reason is None and bool(visible_deferred_names) and search_index is not None
-        applicable, unmet_preconditions = _evaluate_applicability(
-            tool_search_descriptor,
+        applicable, unmet_preconditions = evaluate_applicability(
+            tool_search_descriptor.preconditions,
             available=available,
             probe_context=probe_context,
             probe_results=probe_results,

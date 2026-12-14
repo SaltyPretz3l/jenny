@@ -142,7 +142,7 @@ function createRedoHandlers({
     const sessionFields = Object.fromEntries(BRANCH_KEPT.filter((key) => record[key] !== undefined).map((key) => [key, record[key]]));
     const { forkSessionWithArtifacts } = require('../services/backend/session-branching');
     const summary = await forkSessionWithArtifacts(backend.sessionStore, sessionId, messageId,
-      { title: clip(`Branch of ${source}`, TITLE_CHARS), shadowStore: backend.shadowStore, artifactService: backend.artifactService,
+      { title: clip(`Branch of ${source}`, TITLE_CHARS), artifactService: backend.artifactService,
         sessionFields });
     const branchId = summary?.id ?? summary?.session_id;
     return typeof branchId === 'string' && branchId ? branchId : null;

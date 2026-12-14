@@ -18,7 +18,7 @@
   var STORAGE_KEY = sectionRegistry.SETTINGS_STORAGE_KEY || 'jenny.settings.activeSection';
   var DEFAULT_SECTION = sectionRegistry.DEFAULT_SETTINGS_SECTION || 'models';
   var escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
-    || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+    || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
   function createSettingsNavController(deps) {
     var state = deps.state;
@@ -334,6 +334,7 @@
       resolveSectionId: resolveSectionId,
       setActiveSection: setActiveSection,
       restoreActiveSection: restoreActiveSection,
+      revealSetting: function (fieldId) { return Boolean(searchController && searchController.revealSetting(fieldId)); },
       bind: bind,
       dispose: dispose,
     };
@@ -479,18 +480,26 @@
     var classes = 'settings-nav-item';
     if (isDefault) { classes += ' active'; }
     var navItemId = section.navItemId || ('settingsNav-' + section.id);
-    var idAttr = ' id="' + escapeHtml(navItemId) + '"';
-    return '<button class="' + classes + '"' + idAttr
-      + ' role="tab" aria-selected="' + (isDefault ? 'true' : 'false') + '"'
-      + ' aria-controls="settingsContentPanel"'
-      + (options && options.groupLabelId ? ' aria-describedby="' + escapeHtml(options.groupLabelId) + '"' : '')
-      + ' tabindex="' + (isDefault ? '0' : '-1') + '"'
-      + ' data-settings-section="' + escapeHtml(section.id) + '"'
-      // Hidden until syncFeatureFlaggedSettings reads the flag as on (fail closed).
-      + (section.featureFlag ? ' data-feature-flag="' + escapeHtml(section.featureFlag) + '" hidden' : '') + '>'
+    var actionBtn = (typeof globalThis !== 'undefined' && globalThis.inventoryActionButton)
+      || (typeof require === 'function' ? require('../inventory/action-button') : null);
+    var dataset = { 'settings-section': section.id };
+    if (section.featureFlag) dataset['feature-flag'] = section.featureFlag;
+    var attrs = options && options.groupLabelId ? { 'aria-describedby': options.groupLabelId } : undefined;
+    return actionBtn({
+      plain: true,
+      className: classes,
+      domId: navItemId,
+      role: 'tab',
+      ariaSelected: isDefault,
+      ariaControls: 'settingsContentPanel',
+      tabIndex: isDefault ? 0 : -1,
+      hidden: Boolean(section.featureFlag),
+      dataset: dataset,
+      attrs: attrs,
       // Label span + fixed badge slot (empty at zero, so geometry never changes).
-      + '<span class="settings-nav-item-label">' + escapeHtml(section.label) + '</span>'
-      + '<span class="settings-nav-item-badge" data-tone=""></span></button>';
+      trustedHtml: '<span class="settings-nav-item-label">' + escapeHtml(section.label) + '</span>'
+        + '<span class="settings-nav-item-badge" data-tone=""></span>',
+    });
   }
 
   /* Paint or clear (empty text) the count badge on one nav item; `root` is any
@@ -502,9 +511,16 @@
     var slot = item ? item.querySelector('.settings-nav-item-badge') : null;
     if (!slot) return null;
     var nextText = String(text == null ? '' : text).trim();
-    var nextTone = nextText && /^(warning|pending|success|danger)$/.test(String(tone || '').trim()) ? String(tone).trim() : '';
+    var nextTone = nextText && /^(warning|pending|success|danger|count)$/.test(String(tone || '').trim()) ? String(tone).trim() : '';
     if (slot.textContent !== nextText) slot.textContent = nextText;
     if (slot.getAttribute('data-tone') !== nextTone) slot.setAttribute('data-tone', nextTone);
+    // A plain count (row 202) also reads in the small-window picker, which has no badge: "Changed settings (3)".
+    var option = item.ownerDocument.querySelector('#settingsNavPicker option[value="' + id + '"]');
+    if (option && (nextTone === 'count' || option.hasAttribute('data-label'))) {
+      if (!option.hasAttribute('data-label')) option.setAttribute('data-label', option.textContent);
+      var shown = option.getAttribute('data-label') + (nextTone === 'count' ? ' (' + nextText + ')' : '');
+      if (option.textContent !== shown) option.textContent = shown;
+    }
     return slot;
   }
 

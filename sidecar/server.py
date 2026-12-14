@@ -13,11 +13,6 @@ from time import perf_counter
 from typing import Any, Callable
 
 from sidecar.ai.container import BrainContainer
-from sidecar.ai.feature_flags import (
-    FEATURE_CHAT_CANCEL,
-    FEATURE_MULTIPLEXER,
-    is_feature_flag_enabled,
-)
 from sidecar.protocol import (
     CHAT_SEND_METHOD,
     CONTENT_LENGTH_HEADER,
@@ -119,14 +114,6 @@ process_message = _aux_workers.create_process_message_runner(
 )
 
 
-def _batch4_transport_enabled() -> bool:
-    feature_flags = getattr(_BRAIN_CONTAINER.stack.config, "feature_flags", {}) or {}
-    return is_feature_flag_enabled(feature_flags, FEATURE_MULTIPLEXER) and is_feature_flag_enabled(
-        feature_flags,
-        FEATURE_CHAT_CANCEL,
-    )
-
-
 def _run_chat_send_with_optional_approval(
     message: dict[str, Any],
     *,
@@ -203,7 +190,6 @@ def main() -> None:
         parent_watchdog = None
 
     multiplexer: StdioTransportMultiplexer | None = None
-    direct_outcome_transport = _aux_workers.DirectOutcomeTransport(write_message)
     initialized = False
     worker_threads: set[Any] = set()
     hardware_profile_workers: set[Any] = set()
@@ -234,17 +220,19 @@ def main() -> None:
                 if method == "shutdown":
                     shutdown_request_started_at = perf_counter()
                     _mcp_dispatch.cancel_all_mcp_inspections()
-                if initialized and method in _aux_workers.AUXILIARY_WORKER_METHODS:
+                if (
+                    initialized
+                    and multiplexer is not None
+                    and method in _aux_workers.AUXILIARY_WORKER_METHODS
+                ):
                     _aux_workers.route_auxiliary_request(
                         method=method,
                         message=message,
                         multiplexer=multiplexer,
-                        direct_transport=direct_outcome_transport,
                         hardware_worker_threads=hardware_profile_workers,
                         compact_worker_threads=compact_workers,
                         request_runner=process_message,
                         send_outcome=_send_outcome,
-                        write_outcome_direct=_write_outcome_direct,
                         logger=logger,
                         shutdown_gate=auxiliary_shutdown_gate,
                         mcp_worker_threads=mcp_inspect_workers,
@@ -279,7 +267,7 @@ def main() -> None:
                     _send_outcome(outcome, multiplexer=multiplexer)
                 else:
                     _write_outcome_direct(outcome)
-                    if initialized and _batch4_transport_enabled():
+                    if initialized:
                         multiplexer = StdioTransportMultiplexer(
                             reader=read_message,
                             write_message=write_message,

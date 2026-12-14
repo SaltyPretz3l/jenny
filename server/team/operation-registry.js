@@ -218,15 +218,15 @@ const DEFINITIONS = [
     'team.project.decisions.update', 'team.project.decisions.archive'], []],
   ['project.brain.admin', 'OM', 'project', 'admin', ['team.project.decisions.delete', 'team.project.decisions.restore'], []],
   ['project.settings.read', 'OMR', 'project', 'reader', ['team.project.settings.get'], []],
-  ['project.settings', 'OM', 'project', 'admin', ['team.project.settings.set'], []],
+  ['project.settings', 'OM', 'project', 'admin', ['team.project.settings.set', 'team.project.execution.set'], []],
   ['project.changes.read', 'OMR', 'project', 'reader', ['team.project.changes.list'], []],
   ['project.changes', 'OM', 'project', 'writer', ['team.project.changes.revert'], []],
   ['search.unified', 'OMR', 'team', 'none', ['team.search'], []],
   // Row 145: the host owner's Docker switch (read by every active member), a project admin's dependency prepare,
   // pure-JS local Git and the Project Runner. Jenny's run_command rides the conversation's own turn and approval rows.
-  ['execution.read', 'OMR', 'team', 'none', [], []],
-  ['execution.manage', 'O', 'team', 'none', [], []],
-  ['project.env.prepare', 'OM', 'project', 'admin', [], []],
+  ['execution.read', 'OMR', 'team', 'none', ['team.execution.status'], []],
+  ['execution.manage', 'O', 'team', 'none', ['team.execution.set'], []],
+  ['project.env.prepare', 'OM', 'project', 'admin', ['team.project.env.prepare'], []],
   ['project.git.read', 'OMR', 'project', 'reader', [], []],
   ['project.git.write', 'OM', 'project', 'writer', [], []],
   ['project.runner.read', 'OMR', 'project', 'reader', [], []],
@@ -304,9 +304,12 @@ function buildActionTables(definitions) {
 
 const [ACTIONS, OPERATION_ACTIONS, ROUTE_ACTIONS] = buildActionTables(DEFINITIONS);
 
-// The generic project operations a team host refuses for every caller (slice 3-4a): a
-// shared project is made, renamed and given a folder through team.project.* instead.
-const TEAM_HOST_REFUSED_OPERATIONS = Object.freeze(['projects.create', 'projects.rename', 'projects.bindRoot']);
+// Operations a team host refuses for every caller: generic project operations (slice 3-4a: shared projects use
+// team.project.*) and control-lease operations (row 223 C4 retired the team driver seat; single-owner host keeps them).
+const TEAM_HOST_REFUSED_OPERATIONS = Object.freeze([
+  'projects.create', 'projects.rename', 'projects.bindRoot',
+  'control.acquire', 'control.heartbeat', 'control.release',
+]);
 
 // Actions no operation or route names that the router asks for itself (slice 3-7).
 const ROUTER_ACTIONS = Object.freeze(['session.takeover_running']);

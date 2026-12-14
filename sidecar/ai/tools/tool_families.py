@@ -1,6 +1,100 @@
 """Shared tool-family metadata and boundary-aware text matching."""
 
+from __future__ import annotations
+
+import json
 import re
+import sys
+from collections.abc import Callable, Iterator, Mapping
+from functools import lru_cache
+from pathlib import Path
+from typing import Any, TypeVar
+
+_V = TypeVar("_V")
+
+
+def tool_manifest_path() -> Path:
+    bundled_root = getattr(sys, "_MEIPASS", None)
+    if bundled_root:
+        return Path(bundled_root) / "services" / "tools" / "tool-manifest.json"
+    return Path(__file__).resolve().parents[3] / "services" / "tools" / "tool-manifest.json"
+
+
+@lru_cache(maxsize=1)
+def _load_manifest_result() -> tuple[dict[str, Any] | None, Exception | None]:
+    try:
+        payload = json.loads(tool_manifest_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return None, exc
+    return payload, None
+
+
+def load_raw_tool_manifest_payload() -> dict[str, Any]:
+    """Parse ``services/tools/tool-manifest.json`` once per process, caching errors too."""
+    payload, error = _load_manifest_result()
+    if error is not None:
+        raise error
+    assert payload is not None
+    return payload
+
+
+@lru_cache(maxsize=1)
+def _manifest_tools() -> tuple[dict[str, Any], ...]:
+    payload = load_raw_tool_manifest_payload()
+    tools = payload.get("tools") if isinstance(payload, dict) else None
+    if not isinstance(tools, list):
+        return ()
+    return tuple(entry for entry in tools if isinstance(entry, dict))
+
+
+class _LazyManifestMap(Mapping[str, _V]):
+    """Read-only mapping populated lazily from ``tool-manifest.json`` on first use.
+
+    Avoids disk I/O and extra imports on ``import sidecar.server`` while keeping
+    module-level constant ergonomics (`TOOL_FAMILY_NAMES["git"]`, `.items()`, etc.).
+    """
+
+    def __init__(self, loader: Callable[[], dict[str, _V]]) -> None:
+        self._loader = loader
+        self._data: dict[str, _V] | None = None
+
+    def _resolved(self) -> dict[str, _V]:
+        if self._data is None:
+            self._data = self._loader()
+        return self._data
+
+    def __getitem__(self, key: str) -> _V:
+        return self._resolved()[key]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._resolved())
+
+    def __len__(self) -> int:
+        return len(self._resolved())
+
+    def __repr__(self) -> str:
+        return repr(self._resolved())
+
+
+def _load_tool_family_names() -> dict[str, tuple[str, ...]]:
+    grouped: dict[str, list[str]] = {}
+    for entry in _manifest_tools():
+        family = str(entry.get("tool_family") or "").strip()
+        name = str(entry.get("name") or "").strip()
+        if family and name:
+            grouped.setdefault(family, []).append(name)
+    return {family: tuple(names) for family, names in grouped.items()}
+
+
+def manifest_policy_defaults() -> dict[str, str]:
+    """Return canonical tool `policy_default` entries from ``tool-manifest.json``."""
+    out: dict[str, str] = {}
+    for entry in _manifest_tools():
+        name = str(entry.get("name") or "").strip()
+        default = entry.get("policy_default")
+        if name and isinstance(default, str) and default in {"auto", "ask", "deny"}:
+            out[name] = default
+    return out
 
 # Every family a tool status may carry. The manifest families, plus:
 # - "other": the catalog's fallback family for MCP, plugin and unknown tools.
@@ -16,6 +110,7 @@ KNOWN_TOOL_FAMILIES: frozenset[str] = frozenset(
         "browser_use",
         "code_intelligence",
         "computer_use",
+        "data",
         "diagram",
         "discovery",
         "filesystem",
@@ -34,99 +129,9 @@ KNOWN_TOOL_FAMILIES: frozenset[str] = frozenset(
     }
 )
 
-# Canonical tool name -> family, exactly as services/tools/tool-manifest.json
-# declares it (pinned by tests/sidecar/ai/tools/test_tool_families_manifest.py).
-TOOL_FAMILY_NAMES: dict[str, tuple[str, ...]] = {
-    "artifact": ("create_artifact",),
-    # The model-driven browser (row 114), not the retired "browser" family named below.
-    "browser_use": ("browser",),
-    # The real mouse and keyboard in programs the owner grants (row 196).
-    "computer_use": ("computer",),
-    "code_intelligence": ("lsp",),
-    "discovery": ("tool_search",),
-    "filesystem": (
-        "read_file",
-        "write_file",
-        "edit_file",
-        "propose_change",
-        "delete_file",
-        "move_file",
-        "glob_files",
-        "list_dir",
-        "workspace_manifest_read",
-        "grep_search",
-    ),
-    "git": (
-        "git_status",
-        "git_log",
-        "git_diff",
-        "git_show",
-        "report_findings",
-        "workspace_change_baseline",
-        "workspace_change_delta",
-        "worktree_list",
-        "worktree_create",
-        "worktree_select",
-        "worktree_delete",
-    ),
-    "home": ("home", "task_board", "project_notes"),
-    "knowledge": ("knowledge_search", "knowledge_view", "knowledge_exec"),
-    "memory": ("memory", "conversations_recent", "conversation_open", "conversations_search"),
-    "python": ("python_execute",),
-    "runtime": (
-        "recall_tool_output",
-        "session_spawn",
-        "session_wait",
-        "session_result",
-        "operation_status",
-        "automation_list",
-        "delegate",
-        "connections_list",
-        "exit_plan_mode",
-        "ask_user",
-        "suggest_next_step",
-        "propose_git_action",
-        "propose_command",
-        "propose_session",
-        "complete_session_handoff",
-        "session_message",
-        "sessions_list",
-        "session_status",
-        "session_transcript",
-        "session_stop",
-        "session_prioritize",
-        "jenny_help",
-        "settings_get",
-        "settings_change",
-        "chat_organize",
-        "chat_configure",
-        "project_create",
-        "projects_list",
-        "app_view",
-        "session_export",
-        "terminal_read",
-        "terminal_run",
-        "schedule_list",
-        "schedule_change",
-        "away_digest",
-        "jenny_status",
-        "load_skill",
-    ),
-    "shell": (
-        "run_command",
-        "run_temp_script",
-        "monitor",
-        "check_background_job",
-        "stop_background_job",
-        "check_monitor",
-    ),
-    "todo": ("todo_write", "todo_read"),
-    "web": ("web_search", "fetch_url"),
-    "workspace": (
-        "workspace_present", "preview_test", "verify", "image_generate",
-        "run_view_look", "run_view_restart", "list_build_targets",
-    ),
-}
+# Canonical tool name -> family, lazily derived from services/tools/tool-manifest.json
+# (pinned by tests/sidecar/ai/tools/test_tool_families_manifest.py).
+TOOL_FAMILY_NAMES: Mapping[str, tuple[str, ...]] = _LazyManifestMap(_load_tool_family_names)
 
 # Retired tool names that can still appear in persisted transcripts. They only
 # classify old statuses by name; no manifest or runtime surface offers them.
@@ -163,7 +168,6 @@ REQUESTED_TOOL_FAMILY_KEYWORDS: dict[str, tuple[str, ...]] = {
         "git", "branch", "commit", "diff", "worktree", "worktrees",
         "code review", "review findings",
     ),
-    "diagram": ("mermaid", "diagram", "flowchart"),
     "home": (
         "home",
         "home dashboard",
@@ -180,22 +184,24 @@ REQUESTED_TOOL_FAMILY_KEYWORDS: dict[str, tuple[str, ...]] = {
         "earlier chat", "previous conversation", "last chat", "past chats",
         "search past chats", "find in earlier chats", "which chat did we",
     ),
+    "data": ("dataset", "data file", "csv", "parquet", "sql query"),
     "python": ("python", "python runtime", "python tool", "python execution"),
     "todo": ("todo", "to-do", "task list"),
     "web": ("web search", "internet", "browse", "live search"),
-    "browser": (
+    "browser_use": (
         "browser",
-        "browser_open",
-        "browser_screenshot",
-        "browser_close",
-        "browser_click",
-        "browser_type",
-        "browser_eval",
         "browser tool",
         "browser tools",
         "browser bridge",
         "browser session",
         "headless browser",
+        "playwright",
+    ),
+    "computer_use": (
+        "computer tool",
+        "computer use",
+        "desktop control",
+        "mouse and keyboard",
     ),
     "code_intelligence": (
         "code intelligence",
@@ -215,39 +221,6 @@ REQUESTED_TOOL_FAMILY_KEYWORDS: dict[str, tuple[str, ...]] = {
         "subagent",
         "sub-agent",
         "research agent",
-    ),
-    "rich_files": (
-        "rich file",
-        "rich files",
-        "pdf",
-        "image",
-        "media file",
-        "media files",
-        "inspect pdf",
-        "inspect image",
-        "image dimensions",
-        "spreadsheet",
-        "spreadsheets",
-        "workbook",
-        "worksheet",
-        "xlsx",
-        "xlsm",
-        "inspect spreadsheet",
-        "document",
-        "documents",
-        "docx",
-        "docm",
-        "inspect document",
-        "presentation",
-        "presentations",
-        "slide deck",
-        "pptx",
-        "pptm",
-        "inspect presentation",
-        "notebook",
-        "notebooks",
-        "ipynb",
-        "inspect notebook",
     ),
     "knowledge": (
         "knowledge base",
@@ -281,6 +254,8 @@ TOOL_ALIASES: dict[str, tuple[str, ...]] = {
     "conversations_recent": ("earlier chat", "last chat", "past chats"),
     "conversation_open": ("previous conversation", "open earlier chat"),
     "conversations_search": ("search past chats", "find in earlier chats", "which chat did we"),
+    "dataset_inspect": ("dataset", "inspect data file", "csv schema", "parquet schema"),
+    "dataset_query": ("dataset", "query data file", "sql over files", "duckdb", "csv", "parquet"),
     "python_execute": ("python", "python runtime", "python sandbox", "execute python"),
     "read_file": ("read file", "file reader"),
     "report_findings": ("code review", "review findings", "findings", "review my changes"),
@@ -358,7 +333,8 @@ TOOL_FAMILY_ALIASES: dict[str, tuple[str, ...]] = {
     "python": ("python", "python runtime", "python sandbox", "execute python"),
     "todo": ("todo", "task list"),
     "web": ("web search", "live web search", "browse the web"),
-    "browser": ("browser tools", "headless browser", "playwright", "browser session"),
+    "browser_use": ("browser tools", "headless browser", "playwright", "browser session"),
+    "computer_use": ("computer tool", "computer use", "desktop control", "mouse and keyboard"),
     "code_intelligence": (
         "code intelligence",
         "lsp",

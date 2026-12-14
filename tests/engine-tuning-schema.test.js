@@ -11,7 +11,7 @@ const {
   getFieldDefinition,
   isEngineTuningValueInRange,
   normalizeEngineTuningValue,
-} = require('../renderer/shared/engine-tuning-schema');
+} = require('../shared/engine-tuning-schema');
 
 const ENGINE_TUNING_KEYS = ENGINE_TUNING_FIELDS.map((field) => field.key);
 
@@ -313,4 +313,28 @@ test('the turn working-time limit keeps no "No limit" chip and stays the backsto
   assert.equal(field.max, 86_400);
   assert.equal(field.presets.some((preset) => preset.label === 'No limit'), false);
   assert.notEqual(field.presets[field.presets.length - 1].value, field.max);
+});
+
+test('the data file query limits (row 238) carry the sidecar bounds and sit with the other tool timeouts', () => {
+  const expected = {
+    toolsDatasetTimeoutSeconds: { rawKey: 'tools_dataset_timeout_seconds', unit: 'seconds', min: 5, max: 600, step: 5, default: 120, presets: [60, 120, 300], group: 'timeouts' },
+    toolsDatasetMaxMemoryMb: { rawKey: 'tools_dataset_max_memory_mb', unit: 'MB', min: 512, max: 16384, step: 256, default: 2048, presets: [1024, 2048, 4096], group: 'timeouts' },
+    toolsDatasetMaxSpillGb: { rawKey: 'tools_dataset_max_spill_gb', unit: 'GB', min: 1, max: 64, step: 1, default: 8, presets: [4, 8, 16], group: 'timeouts' },
+  };
+  for (const [key, want] of Object.entries(expected)) {
+    const field = getFieldDefinition(key);
+    assert.ok(field, `${key} is in the schema`);
+    assert.equal(field.rawKey, want.rawKey);
+    assert.equal(field.type, 'integer');
+    assert.equal(field.unit, want.unit);
+    assert.equal(field.min, want.min);
+    assert.equal(field.max, want.max);
+    assert.equal(field.step, want.step);
+    assert.equal(field.default, want.default);
+    assert.deepEqual(field.presets.map((preset) => preset.value), want.presets);
+    assert.equal(field.group, want.group);
+    assert.equal(normalizeEngineTuningValue(key, want.max + 1), null, `${key}: one past the maximum is rejected`);
+    assert.equal(normalizeEngineTuningValue(key, want.min - 1), null, `${key}: one under the minimum is rejected`);
+    assert.equal(normalizeEngineTuningValue(key, want.default), null, `${key}: the default is not stored`);
+  }
 });

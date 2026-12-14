@@ -3,14 +3,19 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import secrets
-from datetime import UTC, datetime
-from os import path as os_path
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence, cast
 
-from sidecar.ai.error_codes import CMP_TOOL_CAP_EXCEEDED, CMP_TOOL_EXECUTION_FAILED
-from sidecar.ai.tools.contracts import ToolExecutionFailure
+from sidecar.ai.error_codes import CMP_TOOL_EXECUTION_FAILED
+from sidecar.ai.tools.backup_snapshot_codec import (
+    SnapshotCorrupt,
+    SnapshotTooLarge,
+    is_gzip_backup_path,
+    read_gzip_object,
+)
+from sidecar.ai.tools.backup_snapshot_codec import copy_recovery_object_new as _copy_exclusive
 from sidecar.ai.tools.workspace_mutation_journal_contract import (
     EMPTY_SHA256,
     PathSignature,
@@ -25,7 +30,6 @@ from sidecar.ai.tools.workspace_mutation_journal_store import (
 from sidecar.ai.tools.workspace_restore_io import (
     RestorePathUnsafe,
     bound_workspace,
-    copy_new,
     make_parents,
 )
 from sidecar.ai.tools.workspace_restore_io import (
@@ -35,11 +39,19 @@ from sidecar.ai.tools.workspace_restore_io import remove as _remove_exact
 from sidecar.ai.tools.workspace_restore_io import replace as _guarded_replace
 from sidecar.ai.tools.workspace_restore_io import rmdir as _guarded_rmdir
 from sidecar.ai.tools.workspace_restore_staging import (
+    _change_set_summary,
+    _outside_undo_set,
+    _partial_result,
+    _public_step,
+    _receipt,
     _resume_preflight,
     _stage_move_sources,
+    _sync_retention,
     _validate_completed_step,  # noqa: F401 - compatibility import
     _validate_resume_state,
 )
+from sidecar.ai.tools.workspace_restore_staging import is_junction as _is_junction
+from sidecar.ai.tools.workspace_restore_staging import utc_now_iso as _utc_now
 
 ALLOWED_OUTCOMES = ("skip", "alternate_name", "protect_then_replace")
 MAX_LISTED_CHANGE_SETS = 200
@@ -499,7 +511,7 @@ def _apply_virtual_inverse(
         virtual[source] = missing
         virtual[destination] = value
     elif kind == "restore_object":
-        virtual[destination] = _signature(_safe_path(root, source))
+        virtual[destination] = _restored_signature(_safe_path(root, source))
 
 def _normalize_decisions(
     decisions: Sequence[Mapping[str, object]] | Mapping[str, object] | None,
@@ -743,16 +755,6 @@ def _copy_recovery_object(
             pass  # A temp behind a changed parent is left in place, never chased.
         raise
 
-def _copy_exclusive(source: Path, destination: Path) -> None:
-    try:
-        copy_new(source, destination)
-    except ValueError as error:
-        raise WorkspaceRestoreError("recovery_object_unsupported", "Recovery object type is unsupported.") from error
-    except ToolExecutionFailure as error:  # MAX_RESTORE_FILE_BYTES, refused before reading
-        if error.code != CMP_TOOL_CAP_EXCEEDED:
-            raise
-        raise WorkspaceRestoreError("recovery_object_too_large", error.message) from error
-
 def _commit_restore(record: dict[str, Any]) -> None:
     restore = cast(dict[str, Any], record["restore"])
     now = _utc_now()
@@ -778,55 +780,6 @@ def _commit_restore(record: dict[str, Any]) -> None:
         "protected_then_replaced": outcomes.count("protected_then_replaced"),
         "conflicts": len(cast(list[object], restore["decisions"])),
         "warning": str(record["coverage"]["warning"])[:512],
-    }
-
-def _receipt(record: Mapping[str, Any], *, only: set[str] | None = None) -> dict[str, object]:
-    restore = cast(Mapping[str, Any], record["restore"])
-    decisions = cast(list[dict[str, Any]], restore["decisions"])
-    decision_by_id = {item["inverse_step_id"]: item for item in decisions}
-    restored: list[dict[str, object]] = []
-    skipped: list[dict[str, object]] = []
-    renamed: list[dict[str, object]] = []
-    root = Path(cast(str, record["workspace"]["real_path"]))
-    for item in _inverse_plan(record):
-        step = cast(dict[str, Any], item["step"])
-        step_id = step["step_id"]
-        if only is not None and step_id not in only:
-            continue
-        relative = step["to_relative_path"] or step["from_relative_path"]
-        decision = decision_by_id.get(step_id)
-        parent_cleanup_skipped = (
-            step["kind"] == "remove_empty_parent"
-            and _signature(_safe_path(root, cast(str, relative))).kind != "missing"
-        )
-        if parent_cleanup_skipped or (decision and decision["outcome"] == "skip"):
-            skipped.append({"inverse_step_id": step_id, "relative_path": relative})
-        elif decision and decision["outcome"] == "alternate_name":
-            renamed.append(
-                {
-                    "inverse_step_id": step_id,
-                    "relative_path": relative,
-                    "restored_relative_path": decision["alternate_relative_path"],
-                }
-            )
-        else:
-            restored.append({"inverse_step_id": step_id, "relative_path": relative})
-    protected = [
-        {
-            "object_id": item["object_id"],
-            "workspace_relative_path": item["workspace_relative_path"],
-            "signature": copy.deepcopy(item["signature"]),
-        }
-        for item in cast(list[dict[str, Any]], restore["protected_occupants"])
-    ]
-    return {
-        "change_set_id": record["change_set_id"],
-        "status": restore["status"],
-        "restored": restored,
-        "skipped": skipped,
-        "renamed_to": renamed,
-        "protected": protected,
-        "outside_undo_set": _outside_undo_set(record),
     }
 
 def _find_trash_recovery(
@@ -901,6 +854,22 @@ def _signature(path: Path) -> PathSignature:
         raise WorkspaceRestoreError("signature_failed", "Workspace signature could not be completed.")
     return result.signature
 
+def _restored_signature(source: Path) -> PathSignature:
+    """Signature of the content restoring ``source`` leaves: the object, or a ``.bak.gz``
+    checkpoint's decompressed bytes (journal step signatures are of file content)."""
+    signature = _signature(source)
+    if signature.kind != "file" or not is_gzip_backup_path(source):
+        return signature
+    try:
+        data = read_gzip_object(source)
+    except SnapshotTooLarge as error:
+        raise WorkspaceRestoreError("recovery_object_too_large", "Recovery object is over the restore size cap.") from error
+    except SnapshotCorrupt as error:
+        raise WorkspaceRestoreError("recovery_object_changed", "Recovery object could not be decompressed.") from error
+    except OSError as error:
+        raise _failure("recovery_object_changed", "Recovery object could not be read.", error) from error
+    return PathSignature("file", len(data), hashlib.sha256(data).hexdigest())
+
 def _assert_signature(path: Path, expected: Mapping[str, object], reason: str) -> None:
     if _signature(path) != PathSignature.from_mapping(expected):
         raise WorkspaceRestoreError(reason, "Recovery object signature verification failed.")
@@ -912,18 +881,6 @@ def _virtual_signature(
         virtual[relative] = _signature(_safe_path(root, relative))
     return virtual[relative]
 
-def _sync_retention(record: dict[str, Any]) -> None:
-    objects: dict[str, dict[str, Any]] = {}
-    for operation in cast(list[dict[str, Any]], record["operations"]):
-        for recovery in cast(list[dict[str, Any]], operation["recovery_objects"]):
-            objects[cast(str, recovery["object_id"])] = recovery
-    for recovery in cast(list[dict[str, Any]], record["restore"]["protected_occupants"]):
-        objects[cast(str, recovery["object_id"])] = recovery
-    retention = cast(dict[str, Any], record["retention"])
-    retention["referenced_object_ids"] = sorted(objects)
-    retention["reserved_entries"] = len(objects)
-    retention["reserved_bytes"] = sum(cast(int, item["signature"]["byte_size"]) for item in objects.values())
-
 def _write_required(
     store: WorkspaceMutationJournalStore, root: Path, record: Mapping[str, Any]
 ) -> None:
@@ -933,64 +890,8 @@ def _write_required(
         message = result.failure.message if result.failure else "Workspace journal write failed."
         raise WorkspaceRestoreError(reason, message)
 
-def _partial_result(conflicts: int, record: Mapping[str, Any]) -> dict[str, object]:
-    return {
-        "restored": 0,
-        "skipped": 0,
-        "alternate_name": 0,
-        "protected_then_replaced": 0,
-        "conflicts": conflicts,
-        "warning": str(record["coverage"]["warning"])[:512],
-    }
-
-def _outside_undo_set(record: Mapping[str, Any] | None) -> dict[str, object]:
-    events = [] if record is None else list(record["coverage"]["known_unjournaled_events"])
-    warning = (
-        "Approved shell mutations and Explorer renames may be outside this recovery set."
-        if record is None
-        else str(record["coverage"]["warning"])
-    )
-    return {
-        "shell_mutations": "not_journaled_approval_gated",
-        "explorer_rename": "not_journaled_until_wo_27_item_2",
-        "known_unjournaled_events": events,
-        "warning": warning[:512],
-    }
-
-def _change_set_summary(record: Mapping[str, Any]) -> dict[str, object]:
-    return {
-        "change_set_id": record["change_set_id"],
-        "state": record["state"],
-        "session_id": record["session_id"], "turn_id": record["turn_id"],  # a suggested-change apply's id
-        "restore_status": record["restore"]["status"],
-        "operation_count": record["operation_count"],
-        "updated_at": record["wall_time"]["updated_at"],
-        # When the undo finished; retention touches move updated_at.
-        "restore_completed_at": record["restore"]["completed_at"],
-        "partially_undoable": record["coverage"]["partially_undoable"],
-        "warning": record["coverage"]["warning"],
-    }
-
-def _public_step(item: Mapping[str, Any]) -> dict[str, object]:
-    step = cast(Mapping[str, Any], item["step"])
-    return {
-        "sequence": item["sequence"],
-        "inverse_step_id": step["step_id"],
-        "kind": step["kind"],
-        "from_relative_path": step["from_relative_path"],
-        "to_relative_path": step["to_relative_path"],
-        "expected_current_signature": copy.deepcopy(step["expected_current_signature"]),
-    }
-
 def _relative(root: Path, path: Path) -> str:
     return path.relative_to(root).as_posix()
-
-def _is_junction(path: Path) -> bool:
-    checker = getattr(os_path, "isjunction", None)
-    return bool(checker(path)) if checker is not None else False
-
-def _utc_now() -> str:
-    return datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 def _failure(reason: str, message: str, error: BaseException) -> WorkspaceRestoreError:
     return WorkspaceRestoreError(reason, message, details={"error_type": type(error).__name__})

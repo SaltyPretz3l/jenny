@@ -8,7 +8,7 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   function getThreadTreeUtils() {
     return (typeof globalThis !== 'undefined' && globalThis.rendererThreadTreeUtils)
-      || (typeof require === 'function' ? require('../chat/renderer-thread-tree-utils') : null)
+      || (typeof require === 'function' ? require('../../shared/renderer-thread-tree-utils') : null)
       || {};
   }
   function getThreadStateUtils() {
@@ -155,7 +155,7 @@
       chatThreadScroll,
       requestViewportFrame,
       cancelViewportFrame,
-      noteProgrammaticWrite: (reason) => scrollCoordinator?.noteProgrammaticWrite?.(reason),
+      noteProgrammaticWrite: (reason) => scrollCoordinator?.noteProgrammaticWrite?.(reason), appendClientLog,
       onFollowWrite: (scrollTop) => schedulingController?.tailCushion?.noteScrollPosition(scrollTop),
       isLiveReasoningTail: () => viewportLiveFollowUtils.isLiveReasoningTailIn?.(chatTimeline || chatThreadScroll) === true,
     });
@@ -165,7 +165,7 @@
       isReaderAwayFromFollow,
       isReaderReleaseHeld,
       clearReaderRelease, relatchFollowAtBottom,
-      releaseFollowForUserScrollAway,
+      releaseFollowForUserScrollAway, noteFollowReleased,
       cancelLiveStreamingFollow, startLiveStreamingFollow,
       snapThreadToBottom,
     } = liveFollowController;
@@ -311,12 +311,10 @@
       return reducedMotionQuery.matches ? 'auto' : 'smooth';
     }
 
-    function writeFollowLatest(value) {
+    function writeFollowLatest(value, released) { // `released`: what a scroll sync saw when it turned follow off
       if (viewportDisposed) return;
-      followState.set(Boolean(value));
-      if (!followState.get()) {
-        cancelLiveStreamingFollow();
-      }
+      const was = followState.get() !== false; followState.set(Boolean(value));
+      if (!followState.get()) { cancelLiveStreamingFollow(); if (was && released) noteFollowReleased?.(released); }
     }
 
     // The public latch (Send, open, reveal) spends the reader's earlier gesture (review 2026-11-12).
@@ -342,7 +340,7 @@
       if (isReaderAwayFromFollow(Number(metrics.scrollTop) || 0, maximumScrollTop)) {
         /* Reader input since the animator's last write, viewport above where it placed
            (or left) it: a scroll-away, even snapshot-less and after long frames. */
-        releaseFollowForUserScrollAway();
+        releaseFollowForUserScrollAway('scroll_sync_reader_away');
         return Boolean(thinkingController.handleScroll(metrics));
       } else if (liveFollowRuntime.active) {
         /* The animator deliberately trails the growing bottom; that lag is not a
@@ -372,7 +370,7 @@
       }
       const wasFollowing = followState.get() !== false;
       const thinkingNearBottom = Boolean(thinkingController.handleScroll(metrics));
-      writeFollowLatest(withinReach);
+      writeFollowLatest(withinReach, { why: userInitiated ? 'scroll_sync_reader_moved' : 'scroll_sync_unattributed', direction, programmaticReason: snapshot?.programmaticReason || null, nearBottom });
       if (withinReach && !wasFollowing && userInitiated) relatchFollowAtBottom?.(Number(metrics.scrollTop) || 0);
       if (withinReach && !nearBottom) thinkingController.resumeAutoScroll(READER_AWAY_PAUSE_REASON);
       return thinkingNearBottom || withinReach;
@@ -554,9 +552,9 @@
       getCurrentMessageById,
       renderMessages,
       getCurrentSessionMessages,
-      isMapLike,
-      isSetLike,
+      isMapLike, isSetLike,
       buildInteractiveRecapViewModel,
+      onLayoutToggle: () => scrollCoordinator?.noteIntentionalLayoutChange?.(),
     });
 
     return {

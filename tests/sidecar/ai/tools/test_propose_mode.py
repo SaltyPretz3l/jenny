@@ -166,7 +166,8 @@ def test_packaged_sidecar_bundles_the_propose_contract() -> None:
 
 
 def test_builtin_transport_lists_propose_change_for_dispatch() -> None:
-    from sidecar.ai.mcp.builtin_server import TRANSPORT_ARGUMENT_KEYS, _default_tools
+    from sidecar.ai.mcp.builtin_server import _default_tools
+    from sidecar.ai.mcp.builtin_server_arguments import TRANSPORT_ARGUMENT_KEYS
 
     assert "propose_change" in _default_tools(None)
     assert "_jenny_live_suggestions" in TRANSPORT_ARGUMENT_KEYS

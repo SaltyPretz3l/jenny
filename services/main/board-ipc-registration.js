@@ -144,7 +144,7 @@ function createLazyBoardTransfer({ app, getService, getExtras, dialog = null, lo
   };
 }
 
-const isPlainObject = (v) => v !== null && typeof v === 'object' && Object.prototype.toString.call(v) === '[object Object]';
+const { isPlainObject } = require('../value-utils');
 const byteLengthOf = (bytes) => (bytes instanceof Uint8Array || bytes instanceof ArrayBuffer ? bytes.byteLength : -1);
 
 function extraHandlers({ getService, getExtras }) {

@@ -35,7 +35,7 @@
 
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
-    || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+    || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
   // The inventory's button builder: the app's global, or under Node the module at first use (the app's `require` throws).
   let nodeButton;
@@ -44,6 +44,7 @@
   const COPY_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M3.5 10.5v-7a1 1 0 0 1 1-1h7"/></svg>';
   const WORK_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="3.5" width="11" height="9" rx="1.5"/><path d="M9.5 3.5v9"/></svg>';
   const SEP = '\u0000';
+  const SEGMENT_GAP = '\n\n';
   const rowKey = (el) => (el.dataset.turnId ? 't:' + el.dataset.turnId : 'm:' + (el.dataset.messageId || ''));
 
   const str = (v) => (typeof v === 'string' ? v : '');
@@ -81,10 +82,23 @@
       if (item.kind === 'turn') {
         const messages = Array.isArray(item.messages) ? item.messages : [];
         const live = typeof bodyOf === 'function' ? bodyOf(item) : null;
-        const text = typeof live === 'string' ? live : str(item.text);
+        const isLive = typeof live === 'string';
+        const text = isLive ? live : str(item.text);
+        let leadIn = '';
+        let finalText = text;
+        if (!isLive) {
+          const segs = typeof item.leadIn === 'string' && typeof item.finalText === 'string' ? item : tl.spokenSegments(messages);
+          if (segs.leadIn && segs.finalText) { leadIn = segs.leadIn; finalText = segs.finalText; }
+        } else if (item.leadIn && text.startsWith(item.leadIn + SEGMENT_GAP)) {
+          leadIn = item.leadIn;
+          finalText = text.slice(item.leadIn.length + SEGMENT_GAP.length);
+        } else if (item.tools > 0 && item.text && text.startsWith(item.text + SEGMENT_GAP)) {
+          leadIn = item.text;
+          finalText = text.slice(item.text.length + SEGMENT_GAP.length);
+        }
         // Copy reads the saved turn (by its last saved words: the controller copies all of them), not a live stream's.
         const spoken = text && text === item.text ? tl.spokenOf(messages).pop() : null;
-        return { key: 't:' + str(item.id), id: str(item.id), attr: 'data-turn-id', turn: true, team: false, asked: false, mentions: [], live: typeof live === 'string', copyId: spoken ? str(spoken.id) : '', thread,
+        return { key: 't:' + str(item.id), id: str(item.id), attr: 'data-turn-id', turn: true, team: false, asked: false, mentions: [], live: isLive, leadIn, finalText, copyId: spoken ? str(spoken.id) : '', thread,
           message: { id: str(item.id), author: { kind: 'jenny' }, created_at: when((messages[0] || {}).timestamp) || when(item.startedAt), text, ...replies } };
       }
       const m = item.message;
@@ -98,14 +112,17 @@
           ...(team && !deleted && m.edited_at ? { edited_at: when(m.edited_at) } : {}), ...(deleted ? { deleted } : {}) } };
     }
 
-    function body(key, text, live, mentions = []) {
-      if (!text) return '';
-      const seen = mentions.length ? text + SEP + mentions.join(',') : text;
+    function body(key, text, live, mentions = [], leadIn = '', finalText = '') {
+      if (!text) return { html: '', rev: 0 };
+      const split = Boolean(leadIn && finalText);
+      const seen = (split ? leadIn + '\u0001' + finalText : text) + (mentions.length ? SEP + mentions.join(',') : '');
       const hit = bodies.get(key);
-      if (hit && hit.text === seen) return hit.html;
-      const html = String((live ? liveMarkdown(text) : markdown(text, mentions)) || '');
-      bodies.set(key, { text: seen, html });
-      return html;
+      if (hit && hit.text === seen) return hit;
+      const render = (src) => String((live ? liveMarkdown(src) : markdown(src, mentions)) || '');
+      const html = split ? '<div class="team-msg__lead-in">' + render(leadIn) + '</div>' + render(finalText) : render(text);
+      const entry = { text: seen, html, rev: (hit ? hit.rev : 0) + 1 };
+      bodies.set(key, entry);
+      return entry;
     }
     // The name's tooltip ("Dot · Writer") and, on a prompt row, the "asked Jenny" tag after the name (row 223 D3 A), drawn by the row builder (L41).
     function tags(s, who, role) {
@@ -166,16 +183,18 @@
           const links = s.team && refChips && !s.message.deleted ? String(refChips.rowHtml(s.raw) || '') : '';
           // Row 223 L74.2: a sent ask's files, under its text (the markup carries their ids, so it keys the row; the bytes never enter it).
           const sent = !s.turn && files && !s.message.deleted ? String(files.html('msg:' + s.id, s.raw.attachments) || '') : '';
-          const key = [first, who.name, who.former ? 1 : 0, role, s.message.created_at, timeText(s.message.created_at), s.message.text, s.copyId, lead, foot, s.mentions.join(','),
+          const key = [first, who.name, who.former ? 1 : 0, role, s.message.created_at, timeText(s.message.created_at), s.message.text, s.leadIn || '', s.finalText || '', s.copyId, lead, foot, s.mentions.join(','),
             s.message.edited_at || '', s.message.deleted ? s.message.deleted.by : '', mark ? mark.sig + '|' + (mark.smiley || '') : '', online(),
             s.message.reply_count, s.message.last_reply_at || '', s.thread ? s.thread.reply : '', links, sent].join(SEP);
           const hit = cache.get(s.key);
           if (hit && hit.key === key) out += hit.html;
           else {
-            const parts = { message: s.message, first, after: lead, body: body(s.key, s.message.text, s.live, s.mentions), foot, acts: actsHtml(s, mark), author: tags(s, who, role),
+            const rendered = body(s.key, s.message.text, s.live, s.mentions, s.leadIn, s.finalText);
+            const bodyKeep = rendered.rev ? s.key + ':' + rendered.rev + (s.message.edited_at ? ':e:' + s.message.edited_at + ':' + (online() ? 1 : 0) : '') : '';
+            const parts = { message: s.message, first, after: lead, body: rendered.html, bodyKeep, foot, acts: actsHtml(s, mark), author: tags(s, who, role),
               ...(links || sent ? { files: sent + links } : {}), ...(mark ? { chips: mark.chips, facts: mark.facts } : {}) };
             const inner = row.rowInnerHtml(parts, ctx);
-            const html = '<div class="team-msg" data-first="' + first + '" ' + s.attr + '="' + escapeHtml(s.id) + '"' + (s.team ? ' data-team-message="true"' : '') + ' tabindex="-1">' + inner + '</div>';
+            const html = '<div class="team-msg" data-first="' + first + '" ' + s.attr + '="' + escapeHtml(s.id) + '"' + (s.team ? ' data-team-message="true"' : '') + (s.asked ? ' data-asked-jenny="true"' : '') + ' tabindex="-1">' + inner + '</div>';
             cache.set(s.key, { key, html });
             out += html;
           }

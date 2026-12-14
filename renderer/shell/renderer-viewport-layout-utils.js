@@ -6,6 +6,8 @@
   root.rendererViewportLayoutUtils = factory();
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   const SAFE_OFFSET_MINIMUM_PX = 28;
+  // A change this small is measurement noise between layouts (hero to thread), not a move anyone can see.
+  const SAFE_OFFSET_NOISE_PX = 1;
   // Parked in pendingResizeFrame between scheduling a coalesced resize measurement
   // and recording its real rAF handle, so a synchronously-invoked rAF can clear the
   // marker without a late handle assignment clobbering it back to a non-zero value.
@@ -37,6 +39,9 @@
       pendingResizeFrame: 0,
       viewportHeight: 0,
       safeOffset: 0,
+      appliedSafeOffset: null, // what the three custom properties on #chatView hold now (null: never written)
+      appliedStageHeight: 0,
+      pendingNoiseWrite: null,
       chatSurfaceEffectLeftWidth: 0,
       chatSurfaceEffectRightWidth: 0,
     };
@@ -196,6 +201,61 @@
       return Math.max(stageToComposerGap + SAFE_OFFSET_MINIMUM_PX, SAFE_OFFSET_MINIMUM_PX);
     }
 
+    // The three custom properties inherit into the whole chat subtree: writing a new value restyles every
+    // descendant (25-60 ms on a long chat), so a one-pixel change waits until the frame that paints is done.
+    function writeSafeOffsetProperties() {
+      layoutRuntime.appliedSafeOffset = layoutRuntime.safeOffset;
+      layoutRuntime.appliedStageHeight = layoutRuntime.stageHeight;
+      chatView.style.setProperty('--composer-safe-offset', `${layoutRuntime.safeOffset}px`);
+      chatView.style.setProperty('--empty-hero-stage-bottom', `${layoutRuntime.safeOffset}px`);
+      // Row 101 live box: the reasoning box fills the visible thread height.
+      chatView.style.setProperty('--chat-thread-viewport-h', `${layoutRuntime.stageHeight}px`);
+    }
+
+    function cancelNoiseWrite() {
+      const pending = layoutRuntime.pendingNoiseWrite;
+      if (!pending) return;
+      layoutRuntime.pendingNoiseWrite = null;
+      cancelLayoutFrame(pending.frame);
+      if (pending.timer) clearTimeout(pending.timer);
+    }
+
+    function writeSafeOffsetOrDefer() {
+      const applied = layoutRuntime.appliedSafeOffset;
+      if (
+        applied !== null
+        && layoutRuntime.safeOffset === applied
+        && layoutRuntime.stageHeight === layoutRuntime.appliedStageHeight
+      ) {
+        cancelNoiseWrite();
+        return;
+      }
+      const noise = applied !== null
+        && Math.abs(layoutRuntime.safeOffset - applied) <= SAFE_OFFSET_NOISE_PX
+        && Math.abs(layoutRuntime.stageHeight - layoutRuntime.appliedStageHeight) <= SAFE_OFFSET_NOISE_PX;
+      if (!noise) {
+        cancelNoiseWrite();
+        writeSafeOffsetProperties();
+        return;
+      }
+      if (layoutRuntime.pendingNoiseWrite) return; // the pending write reads the latest values
+      const pending = { frame: 0, timer: 0, fired: false };
+      layoutRuntime.pendingNoiseWrite = pending;
+      const frame = requestLayoutFrame(() => {
+        pending.fired = true;
+        pending.frame = 0;
+        if (layoutRuntime.pendingNoiseWrite !== pending) return;
+        pending.timer = setTimeout(() => {
+          if (layoutRuntime.pendingNoiseWrite !== pending) return;
+          layoutRuntime.pendingNoiseWrite = null;
+          writeSafeOffsetProperties();
+        }, 0);
+      });
+      if (!pending.fired && layoutRuntime.pendingNoiseWrite === pending) {
+        pending.frame = frame;
+      }
+    }
+
     function updateComposerSafeOffset(options = {}) {
       // No chat on screen, or entering Chat (rects still zero, or the composer's next-frame
       // pass measures with force): reads here would force a layout mid-switch.
@@ -221,10 +281,7 @@
         return;
       }
       layoutRuntime.safeOffset = nextSafeOffset;
-      chatView.style.setProperty('--composer-safe-offset', `${nextSafeOffset}px`);
-      chatView.style.setProperty('--empty-hero-stage-bottom', `${nextSafeOffset}px`);
-      // Row 101 live box: the reasoning box fills the visible thread height.
-      chatView.style.setProperty('--chat-thread-viewport-h', `${layoutRuntime.stageHeight}px`);
+      writeSafeOffsetOrDefer();
       // A chat surface is live here (the guard at the top), docked ones included.
       if (options.syncViewport && state.ui.chatMode === 'thread') {
         scheduleMessageViewportSync(getCurrentSessionMessages(), {
@@ -284,6 +341,7 @@
     }
 
     function disposeComposerLayoutObserver() {
+      cancelNoiseWrite();
       if (layoutRuntime.pendingResizeFrame) {
         cancelLayoutFrame(layoutRuntime.pendingResizeFrame);
         layoutRuntime.pendingResizeFrame = 0;

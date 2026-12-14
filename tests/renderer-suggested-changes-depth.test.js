@@ -127,9 +127,12 @@ test('model: History lists applied suggestions, one block per apply, newest firs
   ]);
   assert.deepEqual(history.turns[1].files.map((file) => [file.path, file.created]), [['src/a.py', false], ['src/new.py', true]]);
   const opened = history.changes.find((change) => change.path === 'src/a.py');
+  // The unified inline diff (a9e2548d0) reads the counts and hashes off each History change.
   assert.deepEqual(opened, {
-    changeId: 'suggested:a', turnId: 'suggested:cs1', fileKey: 'src/a.py', path: 'src/a.py', status: 'modified',
-    beforeHash: HASH, hunks: [{ lines: ['+x'] }], workspaceId: 'ws1',
+    changeId: 'suggested:a', turnId: 'suggested:cs1', fileKey: 'src/a.py', path: 'src/a.py',
+    toolName: 'propose_change', writer: 'edit', status: 'modified', additions: 1, deletions: 0,
+    truncated: false, truncationReason: null, beforeHash: HASH, afterHash: HASH, hashKind: 'diff_input_text',
+    hunks: [{ lines: ['+x'] }], workspaceId: 'ws1',
   });
   assert.equal(history.changes.find((change) => change.path === 'src/new.py').status, 'created');
 });

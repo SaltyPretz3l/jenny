@@ -439,8 +439,6 @@
     const handleApprovalNeeded = toolHandlers.handleApprovalNeeded || noopStreamHandler;
     const handleUserQuestionsRequested = toolHandlers.handleUserQuestionsRequested || noopStreamHandler;
     const handleToolResult = toolHandlers.handleToolResult || noopStreamHandler;
-    const handleUserSteer = toolHandlers.handleUserSteer || noopStreamHandler;
-    const handleUserSteerReleased = toolHandlers.handleUserSteerReleased || noopStreamHandler;
     const terminalHandlers = createStreamTerminalHandlers({
       state,
       chatInput,
@@ -610,8 +608,9 @@
         handleToolProgress,
         handleToolTestProgress,
         handleToolResult,
-        handleUserSteer,
-        handleUserSteerReleased,
+        handleUserSteer: toolHandlers.handleUserSteer || noopStreamHandler,
+        handleUserSteerReleased: toolHandlers.handleUserSteerReleased || noopStreamHandler,
+        handleBackgroundJobNotice: toolHandlers.handleBackgroundJobNotice || noopStreamHandler,
         handleStreamReset,
         handleContextCompacted,
         handleContextUsage,
@@ -692,6 +691,7 @@
         liveToolPatchController.dispose?.();
         toolLiveTail.dispose();
         imageRenderProgress.dispose();
+        toolTestProgress.dispose?.(); // 2026-12-14 F3: its background-jobs subscription
         disposeLifecycle();
       },
     };

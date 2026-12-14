@@ -36,7 +36,7 @@
     }
 
     const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
-      || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+      || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
     const planDocument = globalThis.rendererPlanDocument
       || (typeof require === 'function' ? require('../features/renderer-plan-document') : null);
 

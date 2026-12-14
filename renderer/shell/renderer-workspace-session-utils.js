@@ -13,7 +13,7 @@
   }
 
   const { resolveDefaultTitle } = globalThis.stringUtils
-    || (typeof require === 'function' ? require('../shared/string-utils') : null);
+    || (typeof require === 'function' ? require('../../shared/string-utils') : null);
   const EVICTION_TOAST_DURATION_MS = 6000;
   const EDITABLE_TARGET_SELECTOR = 'textarea, input, [contenteditable=""], [contenteditable="true"]';
   const MODAL_SELECTOR = '[aria-modal="true"], dialog[open]';

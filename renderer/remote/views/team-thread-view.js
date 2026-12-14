@@ -4,6 +4,7 @@
 // names the conversation and, in a project chat, that the thread is not sent to Jenny. Back returns to the conversation
 // (the room keeps its scroll place). The same message field, with its own placeholder, replies in the thread.
 const { el, clear, button } = require('../remote-dom');
+const { icon } = require('../remote-icons');
 const {
   teamProblem, readerText, buildComposer, messageNode,
 } = require('./team-room-view');
@@ -72,6 +73,19 @@ function createTeamThreadView({
 
   // ---- the page ----
 
+  function updateJumpPill() {
+    if (!nodes.jump || !nodes.body) return;
+    const body = nodes.body;
+    const scrollable = body.scrollHeight - body.clientHeight > NEAR_BOTTOM_PX;
+    const nearBottom = body.scrollHeight - body.scrollTop - body.clientHeight < NEAR_BOTTOM_PX;
+    nodes.jump.hidden = !scrollable || nearBottom;
+  }
+
+  function syncSend() {
+    if (!nodes.composer) return;
+    nodes.composer.send.disabled = !connected() || sending || !nodes.composer.control.value.trim();
+  }
+
   function render() {
     if (!container) return;
     const body = nodes.body;
@@ -91,6 +105,7 @@ function createTeamThreadView({
       if (node) nodes.list.appendChild(node);
     }
     if (stick) body.scrollTop = body.scrollHeight;
+    updateJumpPill();
   }
 
   async function deliver() {
@@ -98,7 +113,7 @@ function createTeamThreadView({
     if (!text || sending || !connected()) return;
     sending = true;
     nodes.composer.problem.textContent = '';
-    nodes.composer.send.disabled = true;
+    syncSend();
     try {
       if (project()) {
         await transport.command('team.project.thread.post', {
@@ -117,7 +132,7 @@ function createTeamThreadView({
       if (alive) nodes.composer.problem.textContent = teamProblem(error, jt);
     } finally {
       sending = false;
-      if (alive) nodes.composer.send.disabled = !connected();
+      if (alive) syncSend();
     }
   }
 
@@ -150,10 +165,27 @@ function createTeamThreadView({
     backButton.addEventListener('click', back);
     nodes.list = el(doc, 'div', { data: { role: 'messages' } });
     nodes.body = el(doc, 'div', { className: 'rp-body rp-chat' }, [el(doc, 'div', { className: 'rp-earlier' }, [backButton]), nodes.list]);
-    nodes.composer = buildComposer(doc, jt, jt('remote.pwa.team.replyInThread', 'Reply in the thread'));
+    nodes.body.addEventListener('scroll', updateJumpPill);
+    nodes.jump = button(doc, {
+      id: 'jump-latest',
+      plain: true,
+      className: 'rp-jump',
+      ariaLabel: jt('remote.pwa.chat.jumpLatest', 'Jump to latest'),
+      children: [icon(doc, 'arrowDown'), el(doc, 'span', { text: jt('remote.pwa.chat.latest', 'Latest') })],
+    });
+    nodes.jump.hidden = true;
+    nodes.jump.addEventListener('click', () => {
+      nodes.body.scrollTop = nodes.body.scrollHeight;
+      updateJumpPill();
+    });
+    nodes.composer = buildComposer(doc, jt, jt('remote.pwa.team.replyInThread', 'Reply in the thread'), {
+      onInput: syncSend,
+      onSubmit: () => { void deliver(); },
+    });
     nodes.composer.send.addEventListener('click', () => { void deliver(); });
-    nodes.composer.send.disabled = !connected();
+    syncSend();
     container.appendChild(nodes.body);
+    container.appendChild(nodes.jump);
     if (params.can_write === false) {
       container.appendChild(el(doc, 'p', { className: 'rp-note rp-notice rp-team__readnote', data: { role: 'reader' }, text: readerText(params.kind, jt) }));
     } else {
@@ -164,8 +196,8 @@ function createTeamThreadView({
       title: jt('remote.pwa.team.sideThread', 'Side thread'),
       sub: project() ? jt('remote.pwa.team.notSent', '{name} · not sent to Jenny', { name }) : name,
     });
-    unsubscribe = state.subscribe((next) => {
-      if (alive && nodes.composer) nodes.composer.send.disabled = next.connection !== 'open' || sending;
+    unsubscribe = state.subscribe(() => {
+      if (alive && nodes.composer) syncSend();
     });
     render();
     void requestRead();

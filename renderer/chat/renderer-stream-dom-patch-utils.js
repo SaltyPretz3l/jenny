@@ -272,6 +272,12 @@
     if (componentRegistry?.shouldRetainNode?.(target, source)) {
       return true;
     }
+    // Row 239 F4: a coalesced turn keeps one hidden thread node per extra message (988 in a 990-call
+    // turn) and every repaint walked them all. One that equals its new markup has nothing to sync, and
+    // it holds no row list and no component.
+    if (target.getAttribute?.('data-thread-compat-only') === 'true' && target.isEqualNode(source)) {
+      return true;
+    }
     lastAppliedRowMarkup.delete(target);
     syncElementAttributes(target, source);
     // An article-level morph (the streaming article rewrite) reconciles its

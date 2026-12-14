@@ -12,6 +12,7 @@
   'use strict';
   const scripts = [
     // The canvas primitives (inventory), then the board rules (services/boards: placement, ops, text, then the model).
+    ['renderer/shared/viewport-camera-math.js', 'jennyViewportCameraMath'],
     ['renderer/inventory/canvas-surface.js', 'inventoryCanvasSurface'],
     ['renderer/inventory/note-markup.js', 'inventoryNoteMarkup'],
     ['renderer/inventory/board-card.js', 'inventoryBoardCard'],
@@ -26,8 +27,8 @@
     // Arranging cards in a grid (slice B9): pure, shared with the main process, read by the editor when Tidy runs.
     ['services/boards/board-tidy.js', 'jennyBoardTidy'],
     // The workbench: layout model, solver, ops, then the chrome, sash, tree, focus and drag helpers and the workbench itself.
-    ['renderer/shared/workbench-layout-model.js', 'jennyWorkbenchLayoutModel'],
-    ['renderer/shared/workbench-layout-solve.js', 'jennyWorkbenchLayoutSolve'],
+    ['shared/workbench-layout-model.js', 'jennyWorkbenchLayoutModel'],
+    ['shared/workbench-layout-solve.js', 'jennyWorkbenchLayoutSolve'],
     ['renderer/shared/workbench-layout-ops.js', 'jennyWorkbenchLayoutOps'],
     ['renderer/features/renderer-ide-workbench-chrome.js', 'rendererIdeWorkbenchChrome'],
     ['renderer/features/renderer-ide-workbench-sash.js', 'rendererIdeWorkbenchSash'],
@@ -39,8 +40,8 @@
     ['renderer/features/renderer-ide-chat-session-picker.js', 'rendererIdeChatSessionPicker'],
     ['renderer/features/renderer-ide-chat-dock-anchors.js', 'rendererIdeChatDockAnchors'],
     ['renderer/features/renderer-ide-chat-dock.js', 'rendererIdeChatDock'],
-    // The page, in dependency order; board-page.js is the entry point. The in-memory source (board-source-memory.js) is
-    // not listed: the page makes one only for a caller that passes `allowMemorySource`, and only tests do.
+    // The page, in dependency order; board-page.js is the entry point. The test-only in-memory source
+    // lives under tests/helpers/board-source-memory.js and is never loaded in production.
     ['renderer/features/board/board-source-bridge.js', 'rendererBoardSourceBridge'],
     ['renderer/features/board/board-project.js', 'rendererBoardProject'],
     ['renderer/features/board/board-layout-store.js', 'rendererBoardLayoutStore'],

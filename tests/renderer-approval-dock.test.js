@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const { JSDOM } = require('jsdom');
 
 const approvalDock = require('../renderer/chat/renderer-approval-dock');
-const { escapeHtml } = require('../renderer/shared/string-utils');
+const { escapeHtml } = require('../shared/string-utils');
 
 function cardMarkup(callId, title) {
   const identity = ` data-tool-call-id="${callId}" data-call-id="${callId}" data-approval-id="a-${callId}"`;

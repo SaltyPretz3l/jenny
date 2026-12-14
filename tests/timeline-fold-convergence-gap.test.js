@@ -6,8 +6,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const { normalizeChatMessages } = require('../renderer/chat/chat-message-utils');
-const { projectTurnTree } = require('../renderer/chat/renderer-turn-tree-projector');
-const { projectTurnRows } = require('../renderer/chat/renderer-turn-row-projector');
+const { projectTurnTree } = require('../shared/renderer-turn-tree-projector');
+const { projectTurnRows } = require('../renderer/chat/renderer-stream-rehydrate');
 const {
   applyTurnStreamEvent,
   createTurnReducerState,
@@ -288,25 +288,16 @@ test('an unanswered approval outranks a tool_executing notice', () => {
 // standalone approval_gap row, withholds it from the tool_call row, and passes a
 // compensating `awaitingApproval` flag so that row can still derive its state; the
 // fold records it on both and needs no flag. One producer must eventually pick.
+// Row 235 W4.1a: hydrated projection now runs through the same canonical
+// reducer fold (renderer-stream-rehydrate.js). The only remaining diffs
+// between live-sealed `foldCanonicalTurn` and cold-reopen `projectTurnRows`
+// are pending-approval sealing (`sealPendingApprovals: false` on cold reopen)
+// and wall-clock elapsed timers (`replaying: true` omits Date.now() stamps).
 const PAYLOAD_GAP_LEDGER = [
-  'approval_gap payload.prompt',
   'approval_gap payload.state',
-  'assistant_text payload.truncated',
-  'reasoning payload.phase',
-  'reasoning payload.phase_kind',
-  'reasoning payload.summary',
-  'reasoning payload.truncated',
   'tool_call payload.approval_requested_at_ms',
-  'tool_call payload.approval_requests',
-  'tool_call payload.duplicate_tool_use_count',
-  'tool_call payload.error_code',
-  'tool_call payload.generated_artifacts',
-  'tool_call payload.output_text',
-  'tool_call payload.result_is_error',
-  'tool_call payload.result_summary',
   'tool_call payload.running_started_at_ms',
   'tool_call payload.state',
-  'tool_result payload.generated_artifacts',
 ];
 
 const COMPARED_ROW_FIELDS = [

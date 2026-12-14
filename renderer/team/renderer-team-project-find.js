@@ -28,7 +28,7 @@
 
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   const { load } = common;
-  const escapeHtml = (load('stringUtils', '../shared/string-utils') || {}).escapeHtml || ((v) => String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'));
+  const escapeHtml = (load('stringUtils', '../../shared/string-utils') || {}).escapeHtml || ((v) => String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'));
   const searchBarApi = () => load('inventorySearchBar', '../inventory/search-bar');
   const highlightApi = () => load('rendererChatSearchHighlight', '../chat/renderer-chat-search-highlight');
   const toolDetailApi = () => load('rendererToolDetailBody', '../chat/renderer-tool-detail-body');

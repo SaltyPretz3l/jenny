@@ -46,7 +46,7 @@ test('the reader view port checks the parameters and the asker\'s row before it 
   assert.equal(readerView({ files: () => null, authorize: cast.authorize })(writer), null, 'no project files: no port');
 });
 
-function hostFor(t, { open = true, projects = { project_alpha: { state: 'active' } }, backend = () => null } = {}) {
+function hostFor(t, { open = true, projects = { project_alpha: { state: 'active' } }, backend = () => null, execution = null } = {}) {
   const cast = createCollabCast();
   const listeners = [];
   const posts = [];
@@ -66,6 +66,7 @@ function hostFor(t, { open = true, projects = { project_alpha: { state: 'active'
       append: () => ({ ok: true }) },
     chat: () => ({ commands: { hostPost: async (input) => { posts.push(input); return { ok: true, message_id: 'msg_1' }; } }, store: null }),
     files: () => null, pool: () => null, folders: { locate: () => ({ ok: false }) }, publish: () => {}, guide: () => null, env: {}, backend,
+    execution,
   });
   t.after(() => host.dispose());
   return { host, listeners, posts, userDataPath, cast };
@@ -232,4 +233,26 @@ test('team.search is one of the owner\'s reads: the brain a member can read is f
   assert.deepEqual(receipts, ['team.project.brief.set'], 'the search is a read: no receipt');
   assert.deepEqual(found.results.map((hit) => [hit.kind, hit.project_id]), [['brief', 'project_alpha']], JSON.stringify(found));
   assert.deepEqual((await ask('outsider')).results, []);
+});
+
+test('row 145 E1: the execution wiring joins the families, the settings ports, the deleter, start and dispose', async (t) => {
+  const seen = [];
+  const execution = { enabled: () => true, noteProjectMode: (...args) => seen.push(['mode', ...args]),
+    depsOf: () => ({ state: 'ready', prepared_at: null, prepared_by: null, reason: null }),
+    removeProject: (id) => { seen.push(['remove', id]); return true; }, start: () => { seen.push(['start']); },
+    dispose: async () => { seen.push(['dispose']); },
+    commands: { handles: (op) => op === 'team.execution.status', isRead: () => true, dispatch: async () => ({ ok: true, execution: {} }) } };
+  const fixture = hostFor(t, { execution });
+  const { host } = fixture;
+  assert.equal(host.settings.includes(execution.commands), true);
+  host.start();
+  assert.deepEqual(host.executionOf('project_alpha'), { ok: true, execution_mode: 'off', review_mode: 'any_writer' });
+  const { send } = commandsOf(fixture);
+  const read = await send('admin', 'team.project.settings.get', { project_id: 'project_alpha' });
+  assert.equal(read.settings.deps.state, 'ready');
+  const changed = await send('admin', 'team.project.execution.set', { project_id: 'project_alpha', mode: 'copy', expected_rev: 0 });
+  assert.equal(changed.ok, true, JSON.stringify(changed));
+  assert.equal(host.removeProject('project_alpha'), true);
+  await host.dispose();
+  assert.deepEqual(seen, [['start'], ['mode', 'project_alpha', 'copy'], ['remove', 'project_alpha'], ['dispose']]);
 });

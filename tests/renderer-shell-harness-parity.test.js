@@ -3,25 +3,20 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const vm = require('node:vm');
+const { JSDOM } = require('jsdom');
 
 const {
-  SCRIPT_ORDER, IDE_SCRIPT_ORDER, SETTINGS_SCRIPTS,
+  SCRIPT_ORDER, BOOT_SCRIPT_ORDER, FEATURE_SCRIPTS, IDE_SCRIPT_ORDER, SETTINGS_SCRIPTS,
   extractRendererScriptOrder,
   isExcludedScriptSource,
 } = require('./helpers/renderer-shell-harness-support');
 
 const ROOT = path.resolve(__dirname, '..');
-const productionScripts = SCRIPT_ORDER;
+const productionScripts = BOOT_SCRIPT_ORDER;
 
+// The independent parse: the DOM's own script elements, in document order (a commented-out tag is not an element).
 function extractScriptTagSources(html) {
-  const uncommentedHtml = html.replace(/<!--[\s\S]*?-->/g, '');
-  const pattern = /<script\b[^>]*\bsrc\s*=\s*(["'])(.*?)\1[^>]*>/gi;
-  const sources = [];
-  let match;
-  while ((match = pattern.exec(uncommentedHtml)) !== null) {
-    sources.push(match[2]);
-  }
-  return sources;
+  return [...new JSDOM(html).window.document.querySelectorAll('script[src]')].map((node) => node.getAttribute('src'));
 }
 
 test('renderer shell harness SCRIPT_ORDER derives every production renderer script in document order', () => {
@@ -29,10 +24,11 @@ test('renderer shell harness SCRIPT_ORDER derives every production renderer scri
   const independentlyParsedScripts = extractScriptTagSources(html)
     .filter((src) => !isExcludedScriptSource(src));
   assert.deepEqual(
-    SCRIPT_ORDER,
+    BOOT_SCRIPT_ORDER,
     independentlyParsedScripts,
-    'derived SCRIPT_ORDER must preserve every production local script src in document order'
+    'derived BOOT_SCRIPT_ORDER must preserve every production local script src in document order'
   );
+  assert.deepEqual(SCRIPT_ORDER, [...BOOT_SCRIPT_ORDER, ...FEATURE_SCRIPTS], 'the harness runs the first-use feature groups after boot');
 });
 
 test('renderer shell harness SCRIPT_ORDER resolves every derived renderer script to an existing file', () => {
@@ -67,7 +63,7 @@ test('renderer shell harness SCRIPT_ORDER has no duplicates and ignores commente
   );
   assert.deepEqual(
     extractRendererScriptOrder(htmlWithSrcTrap),
-    SCRIPT_ORDER,
+    BOOT_SCRIPT_ORDER,
     'script-like markup inside the index.html:1343 comment must not enter SCRIPT_ORDER'
   );
 });
@@ -141,9 +137,9 @@ test('plugin session controller loads before app composition', () => {
 });
 
 test('turn-tree projector message utils load between normalization utils and the projector', () => {
-  const dependency = 'renderer/chat/renderer-turn-normalization-utils.js';
-  const messageUtils = 'renderer/chat/renderer-turn-tree-projector-message-utils.js';
-  const consumer = 'renderer/chat/renderer-turn-tree-projector.js';
+  const dependency = 'shared/renderer-turn-normalization-utils.js';
+  const messageUtils = 'shared/renderer-turn-tree-projector-message-utils.js';
+  const consumer = 'shared/renderer-turn-tree-projector.js';
 
   for (const scripts of [productionScripts, SCRIPT_ORDER]) {
     const dependencyIndex = scripts.indexOf(dependency);
@@ -198,6 +194,11 @@ test('File Map atlas factories load before the controller without CommonJS', () 
     'renderer/features/renderer-ide-map-event-ownership.js',
     'renderer/features/renderer-ide-map-controller-utils.js',
     'renderer/features/renderer-ide-map-scan-coordinator.js',
+    // Row 236 W3.4: the controller's split parts, resolved at module load.
+    'renderer/features/renderer-ide-map-controller-mount.js',
+    'renderer/features/renderer-ide-map-controller-search.js',
+    'renderer/features/renderer-ide-map-controller-watchers.js',
+    'renderer/features/renderer-ide-map-controller-graph.js',
   ];
   const controller = 'renderer/features/renderer-ide-map-controller.js';
 
@@ -211,7 +212,7 @@ test('File Map atlas factories load before the controller without CommonJS', () 
 
   const browserContext = vm.createContext({});
   // string-utils and ide-state load from index.html before the IDE group.
-  const preloaded = ['renderer/shared/string-utils.js', 'renderer/features/renderer-ide-state-normalizers.js',
+  const preloaded = ['shared/string-utils.js', 'renderer/features/renderer-ide-state-normalizers.js',
     'renderer/features/renderer-ide-state-layout.js', 'renderer/features/renderer-ide-state.js'];
   for (const src of [...preloaded, ...dependencies, controller]) {
     vm.runInContext(fs.readFileSync(path.join(ROOT, src), 'utf8'), browserContext, { filename: src });
@@ -224,9 +225,69 @@ test('File Map atlas factories load before the controller without CommonJS', () 
   assert.equal(typeof browserContext.rendererIdeMapController?.createIdeMapController, 'function');
 });
 
+// Row 236 W3.4: the Monaco helper and the Artifacts surface controller were split into boot scripts that
+// the readers resolve at load. Browser globals only (no CommonJS), so index.html order must be enough.
+test('split Monaco helper and Artifacts surface controller parts load before their reader without CommonJS', () => {
+  const cases = [
+    {
+      parts: [
+        'renderer/features/renderer-monaco-editor-utils-loader.js',
+        'renderer/features/renderer-monaco-editor-utils-fonts.js',
+        'renderer/features/renderer-monaco-editor-utils-large-file.js',
+      ],
+      reader: 'renderer/features/renderer-monaco-editor-utils.js',
+      prerequisites: ['renderer/shared/async-fence.js'],
+      check(context) {
+        const utils = context.rendererMonacoEditorUtils;
+        for (const key of ['createArtifactEditor', 'ensureMonacoEditorApi', 'withMonacoFontFamily', 'registerMonacoFontConsumer',
+          'createIdeFontBinding', 'classifyLargeFile', 'applyLargeFileEditorMode', 'resolveCodeFontPx', 'setCodeFontSizePreference']) {
+          assert.equal(typeof utils?.[key], 'function', `rendererMonacoEditorUtils.${key} must be exposed`);
+        }
+        assert.equal(utils.classifyLargeFile('x'), false);
+        assert.equal(typeof utils.createIdeFontBinding().withFont, 'function');
+      },
+    },
+    {
+      parts: [
+        'renderer/features/renderer-artifacts-surface-controller-document-nav.js',
+        'renderer/features/renderer-artifacts-surface-controller-images.js',
+        'renderer/features/renderer-artifacts-surface-controller-detail.js',
+      ],
+      reader: 'renderer/features/renderer-artifacts-surface-controller.js',
+      prerequisites: [
+        'shared/string-utils.js',
+        'renderer/features/renderer-artifact-operation-target.js',
+        'renderer/features/renderer-artifact-draft-store.js',
+        'renderer/features/renderer-artifact-async-ops.js',
+      ],
+      check(context) {
+        const { createArtifactSurfaceController } = context.rendererArtifactsSurfaceController || {};
+        assert.equal(typeof createArtifactSurfaceController, 'function');
+        const controller = createArtifactSurfaceController({});
+        assert.equal(controller.toFileAssetUrl('/tmp/x y.png'), 'file:///tmp/x%20y.png');
+        assert.equal(typeof controller.renderSelectedArtifactDetail, 'function');
+        assert.equal(typeof controller.handleArtifactDocumentScroll, 'function');
+        controller.dispose();
+      },
+    },
+  ];
+  for (const { parts, reader, prerequisites, check } of cases) {
+    for (const part of parts) {
+      assert.ok(productionScripts.indexOf(part) !== -1, `index.html should load ${part}`);
+      assert.ok(productionScripts.indexOf(part) < productionScripts.indexOf(reader), `${part} must load before ${reader}`);
+    }
+    const context = vm.createContext({ console, setTimeout, clearTimeout });
+    for (const src of [...prerequisites, ...parts, reader]) {
+      vm.runInContext(fs.readFileSync(path.join(ROOT, src), 'utf8'), context, { filename: src });
+    }
+    assert.equal(typeof context.require, 'undefined');
+    check(context);
+  }
+});
+
 test('shared string utils load before renderer helpers that consume them', () => {
   const requiredOrder = [
-    'renderer/shared/string-utils.js',
+    'shared/string-utils.js',
     'renderer/chat/chat-bubble-action-utils.js',
     'renderer/shared/toast-utils.js',
     'renderer/shared/log-view-utils.js',
@@ -249,11 +310,11 @@ test('shared string utils load before renderer helpers that consume them', () =>
 
   for (const consumer of requiredOrder.slice(1)) {
     assert.ok(
-      productionScripts.indexOf('renderer/shared/string-utils.js') < productionScripts.indexOf(consumer),
+      productionScripts.indexOf('shared/string-utils.js') < productionScripts.indexOf(consumer),
       `index.html should load renderer/shared/string-utils.js before ${consumer}`
     );
     assert.ok(
-      SCRIPT_ORDER.indexOf('renderer/shared/string-utils.js') < SCRIPT_ORDER.indexOf(consumer),
+      SCRIPT_ORDER.indexOf('shared/string-utils.js') < SCRIPT_ORDER.indexOf(consumer),
       `renderer harness should load renderer/shared/string-utils.js before ${consumer}`
     );
   }
@@ -313,23 +374,23 @@ test('code review renderer helpers load before synchronous consumers', () => {
 // to prove the modules resolve their peers purely from index.html/
 // SCRIPT_ORDER load order, the same constraint production faces.
 
-test('chat turn view-model factories load before the row projector without CommonJS', () => {
+test('chat turn view-model factories load before stream rehydrate without CommonJS', () => {
   const dependencies = [
     'renderer/chat/renderer-turn-view-model-sections.js',
     'renderer/chat/renderer-turn-view-model.js',
   ];
-  const rowProjector = 'renderer/chat/renderer-turn-row-projector.js';
+  const rehydrate = 'renderer/chat/renderer-stream-rehydrate.js';
 
   for (const dependency of dependencies) {
     assert.notEqual(productionScripts.indexOf(dependency), -1, `index.html should load ${dependency}`);
     assert.notEqual(SCRIPT_ORDER.indexOf(dependency), -1, `renderer harness should load ${dependency}`);
     assert.ok(
-      productionScripts.indexOf(dependency) < productionScripts.indexOf(rowProjector),
-      `index.html should load ${dependency} before ${rowProjector}`
+      productionScripts.indexOf(dependency) < productionScripts.indexOf(rehydrate),
+      `index.html should load ${dependency} before ${rehydrate}`
     );
     assert.ok(
-      SCRIPT_ORDER.indexOf(dependency) < SCRIPT_ORDER.indexOf(rowProjector),
-      `renderer harness should load ${dependency} before ${rowProjector}`
+      SCRIPT_ORDER.indexOf(dependency) < SCRIPT_ORDER.indexOf(rehydrate),
+      `renderer harness should load ${dependency} before ${rehydrate}`
     );
   }
   // sections must precede view-model specifically: renderer-turn-view-model.js
@@ -337,20 +398,21 @@ test('chat turn view-model factories load before the row projector without Commo
   assert.ok(productionScripts.indexOf(dependencies[0]) < productionScripts.indexOf(dependencies[1]));
   assert.ok(SCRIPT_ORDER.indexOf(dependencies[0]) < SCRIPT_ORDER.indexOf(dependencies[1]));
 
-  // Load the real dependency chain (plus the row projector's own peer
-  // modules) in a bare VM context with no `require`/`module`, matching the
-  // sandboxed production BrowserWindow, and prove the whole chain resolves
-  // via globals alone -- including that the row projector's view-model
-  // resolution (resolveViewModelFactory) actually finds a live builder
-  // instead of caching null forever.
   const chain = [
-    'renderer/shared/string-utils.js',
-    'renderer/chat/renderer-turn-normalization-utils.js',
+    'shared/string-utils.js',
+    'shared/renderer-turn-normalization-utils.js',
+    'renderer/chat/renderer-reasoning-entry-merge-utils.js',
     'renderer/chat/renderer-row-identity-utils.js',
-    'renderer/chat/renderer-turn-row-projector-utils.js',
-    'renderer/chat/renderer-turn-row-projector-tools.js',
+    'renderer/chat/chat-terminal-status-vocabulary.js',
+    'renderer/chat/renderer-stream-terminal-state.js',
+    'renderer/chat/renderer-turn-reducer-stream-event-utils.js',
+    'renderer/chat/renderer-turn-reducer-approval-gap.js',
+    'renderer/chat/renderer-turn-reducer-tool-rows.js',
+    'renderer/features/renderer-plan-document.js',
+    'renderer/chat/renderer-turn-reducer-canonical-rows.js',
+    'renderer/chat/renderer-turn-reducer.js',
     ...dependencies,
-    rowProjector,
+    rehydrate,
   ];
   const browserContext = vm.createContext({});
   for (const src of chain) {
@@ -358,17 +420,17 @@ test('chat turn view-model factories load before the row projector without Commo
   }
   assert.equal(typeof browserContext.rendererTurnViewModelSections?.buildToolCallSections, 'function');
   assert.equal(typeof browserContext.rendererTurnViewModel?.buildTurnViewModel, 'function');
-  assert.equal(typeof browserContext.rendererTurnRowProjector?.projectTurn, 'function');
+  assert.equal(typeof browserContext.rendererStreamRehydrate?.projectTurn, 'function');
 
   const turn = {
     turn_id: 'vm-check-turn',
     events: [
-      { kind: 'user_prompt', event_id: 'e1', primary_message_id: 'u1', payload: { content: 'hi' } },
+      { kind: 'user_prompt', event_id: 'e1', turn_id: 'vm-check-turn', primary_message_id: 'u1', payload: { content: 'hi' } },
     ],
     primary_user_message_id: 'u1',
     primary_assistant_message_id: 'a1',
   };
-  const projected = browserContext.rendererTurnRowProjector.projectTurn(turn, {});
+  const projected = browserContext.rendererStreamRehydrate.projectTurn(turn, {});
   assert.notEqual(
     projected.viewModel,
     null,
@@ -382,7 +444,7 @@ test('stream rehydrate loads after the turn reducer + normalization utils withou
     'renderer/chat/chat-terminal-status-vocabulary.js',
     'renderer/chat/renderer-stream-terminal-state.js',
     'renderer/chat/renderer-turn-reducer.js',
-    'renderer/chat/renderer-turn-normalization-utils.js',
+    'shared/renderer-turn-normalization-utils.js',
     // The canonical fold hard-requires the plan-document normalizer for its
     // plan_document branch, so index.html ordering is load-bearing.
     'renderer/features/renderer-plan-document.js',
@@ -403,10 +465,10 @@ test('stream rehydrate loads after the turn reducer + normalization utils withou
   }
 
   const chain = [
-    'renderer/shared/string-utils.js',
+    'shared/string-utils.js',
     'renderer/chat/chat-terminal-status-vocabulary.js',
     'renderer/chat/renderer-stream-terminal-state.js',
-    'renderer/chat/renderer-turn-normalization-utils.js',
+    'shared/renderer-turn-normalization-utils.js',
     'renderer/chat/renderer-reasoning-entry-merge-utils.js',
     'renderer/chat/renderer-turn-reducer-stream-event-utils.js',
     'renderer/chat/renderer-turn-reducer-approval-gap.js',
@@ -447,9 +509,7 @@ test('settings overlay and v2-surface builders load before their consumers witho
   const sharedDependencies = [
     'renderer/features/setup-scenes/scene-utils.js',
   ];
-  const newModules = [
-    'renderer/shell/renderer-settings-overlays.js',
-  ];
+  const newModules = [];
   const consumer = 'renderer/shell/renderer-settings-chrome.js';
   const settingsScriptOrder = [...SCRIPT_ORDER, ...SETTINGS_SCRIPTS];
   assert.notEqual(SETTINGS_SCRIPTS.indexOf('renderer/shell/renderer-settings-v2-surfaces.js'), -1);
@@ -479,8 +539,8 @@ test('settings overlay and v2-surface builders load before their consumers witho
   }
 
   const chain = [
-    'renderer/shared/string-utils.js',
-    'renderer/shared/log-contract-utils.js',
+    'shared/string-utils.js',
+    'shared/log-contract-utils.js',
     'renderer/shared/log-view-utils.js',
     ...sharedDependencies,
     ...newModules,
@@ -492,14 +552,16 @@ test('settings overlay and v2-surface builders load before their consumers witho
     vm.runInContext(fs.readFileSync(path.join(ROOT, src), 'utf8'), browserContext, { filename: src });
   }
   assert.equal(typeof browserContext.rendererSettingsChrome?.createSettingsRenderer, 'function');
-  assert.equal(typeof browserContext.rendererSettingsOverlays?.createSettingsOverlayRenderer, 'function');
-  assert.equal(typeof browserContext.rendererSettingsV2Surfaces?.renderSettingsV2Surfaces, 'function');
+  assert.equal(typeof browserContext.rendererSettingsChrome?.createComposerPopoverRenderer, 'function');
+  assert.equal(typeof browserContext.rendererSettingsV2Surfaces?.paintSlot, 'function');
 });
 
 test('Playlist Scroll core loads before its controller in production and the shell harness', () => {
   const core = 'renderer/shell/renderer-playlist-scroll-core.js';
   const controller = 'renderer/shell/renderer-playlist-scroll-utils.js';
-  assert.ok(productionScripts.indexOf(core) < productionScripts.indexOf(controller));
+  // Production loads the effects on first use, in the feature manifest's order (row 236 closeout).
+  const effects = require('../renderer/shell/renderer-feature-script-manifest').surfaceEffects.map(([src]) => src);
+  assert.ok(effects.indexOf(core) >= 0 && effects.indexOf(core) < effects.indexOf(controller));
   assert.ok(SCRIPT_ORDER.indexOf(core) < SCRIPT_ORDER.indexOf(controller));
 });
 

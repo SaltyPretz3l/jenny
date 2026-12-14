@@ -169,7 +169,6 @@ def _emit_approval_wait_started(  # noqa: PLR0913 - the turn's fixed inputs, pas
     approval_round: int,
     write_message: Callable[[dict[str, Any]], None],
     phase_events_enabled: bool,
-    canonical_turn_events_enabled: bool,
     canonical_seq_state: dict[str, int],
     request_id: str,
     trace_id: str,
@@ -190,11 +189,9 @@ def _emit_approval_wait_started(  # noqa: PLR0913 - the turn's fixed inputs, pas
         request_id=request_id,
         trace_id=trace_id,
         session_id=session_id,
-        canonical_enabled=canonical_turn_events_enabled,
         canonical_seq_state=canonical_seq_state,
     )
     _emit_canonical_notification(
-        enabled=canonical_turn_events_enabled,
         writer=write_message,
         event=ApprovalRequestedEvent(
             call_id=ask.call_id,
@@ -386,7 +383,6 @@ def _emit_approval_resolved(  # noqa: PLR0913 - the turn's fixed inputs, passed 
     approval_round: int,
     write_message: Callable[[dict[str, Any]], None],
     phase_events_enabled: bool,
-    canonical_turn_events_enabled: bool,
     canonical_seq_state: dict[str, int],
     request_id: str,
     trace_id: str,
@@ -407,11 +403,9 @@ def _emit_approval_resolved(  # noqa: PLR0913 - the turn's fixed inputs, passed 
         request_id=request_id,
         trace_id=trace_id,
         session_id=session_id,
-        canonical_enabled=canonical_turn_events_enabled,
         canonical_seq_state=canonical_seq_state,
     )
     _emit_canonical_notification(
-        enabled=canonical_turn_events_enabled,
         writer=write_message,
         event=ApprovalResolvedEvent(
             call_id=ask.call_id,

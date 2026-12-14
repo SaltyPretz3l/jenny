@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const conversationFormatUtils = require('../renderer/shared/conversation-format-utils');
+const conversationFormatUtils = require('../shared/conversation-format-utils');
 const {
   createBulkActionsController,
   sanitizeFilenameSlug,

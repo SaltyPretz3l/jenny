@@ -11,7 +11,7 @@ test('the overlay script installs the cursor, caption, and crossfade API into a 
   const installed = vm.runInContext(presentation.OVERLAY_INSTALL_SCRIPT, context);
   assert.equal(installed, true);
   const api = dom.window.__demoPresentation;
-  for (const name of ['show', 'moveTo', 'press', 'setCaption', 'setCrossfade', 'pinMetrics', 'pinModelLabel', 'position']) {
+  for (const name of ['show', 'moveTo', 'press', 'setCaption', 'setCleanMode', 'setCrossfade', 'pinMetrics', 'pinModelLabel', 'position']) {
     assert.equal(typeof api[name], 'function', `${name} is exposed`);
   }
   assert.ok(dom.window.document.getElementById('demoCursor'), 'cursor element mounted');
@@ -21,6 +21,11 @@ test('the overlay script installs the cursor, caption, and crossfade API into a 
   const caption = dom.window.document.getElementById('demoCaption');
   assert.equal(caption.textContent, 'Palette · Midnight');
   assert.ok(caption.classList.contains('demo-caption-visible'));
+  api.setCleanMode(true);
+  assert.ok(!caption.classList.contains('demo-caption-visible'));
+  api.setCaption('Ignored under clean mode');
+  assert.ok(!caption.classList.contains('demo-caption-visible'));
+  api.setCleanMode(false);
   api.setCaption('');
   assert.ok(!caption.classList.contains('demo-caption-visible'));
 
@@ -119,4 +124,27 @@ test('typingDelays is seeded, jittered around the base, and slower after spaces 
   });
   assert.deepEqual(presentation.typingDelays('', 40, 1), []);
   assert.ok(presentation.typingDelays('ab', 0, 1).every((delay) => delay === 0));
+});
+
+test('social preview template embeds real repo assets and supports optional hero screenshots', () => {
+  const { SOCIAL_PREVIEW_SIZE, buildSocialPreviewHtml } = require('../scripts/demo/social-preview-template');
+  const { parseArgs } = require('../scripts/demo/render-social-preview');
+
+  assert.deepEqual(SOCIAL_PREVIEW_SIZE, { width: 1280, height: 640 });
+  const cardsHtml = buildSocialPreviewHtml({ screenshotPath: null });
+  assert.match(cardsHtml, /font-family:\s*"Anastasia"/);
+  assert.match(cardsHtml, /data:font\/woff2;base64,/);
+  assert.match(cardsHtml, /data:image\/png;base64,/);
+  assert.match(cardsHtml, /class="feature-stack"/);
+  assert.match(cardsHtml, /github\.com\/SaltyPretz3l\/jenny/);
+
+  const shotHtml = buildSocialPreviewHtml({
+    screenshotPath: require('node:path').resolve(__dirname, '..', 'build', 'icon.png'),
+  });
+  assert.match(shotHtml, /class="shot-stage"/);
+  assert.doesNotMatch(shotHtml, /class="feature-stack"/);
+
+  const parsed = parseArgs(['--no-screenshot', '--out', 'preview.png']);
+  assert.equal(parsed.screenshotPath, null);
+  assert.ok(parsed.outPath.endsWith('preview.png'));
 });

@@ -332,5 +332,31 @@
     return Object.assign({}, stack, { views, ids, releaseViews });
   }
 
-  return { createChatRightStack, createRoomStack, parkSidePanel, setPanelAccess, registerRoom, roomStack, MODE_VIEW };
+  // Shared right-rail preview surface reset (row 235 W1.4, Drift Bug #4):
+  // clears every header/meta field AND hides every artifact/editor/jump action
+  // button so switching between any of the 7 rail modes never leaks stale chrome.
+  function prepareRailPreviewSurface(surface) {
+    if (!surface) return null;
+    surface.detailPanel?.classList?.remove('hidden');
+    for (const hidden of [
+      surface.detailEmpty, surface.metaPane, surface.saveButton, surface.revertButton,
+      surface.revealButton, surface.openExternalButton, surface.deleteButton,
+      surface.jumpButton, surface.editorShell, surface.dirtyBadge,
+    ]) {
+      hidden?.classList?.add('hidden');
+    }
+    for (const field of [
+      surface.detailKicker, surface.detailTitle, surface.detailPath,
+      surface.detailStatus, surface.detailNote,
+    ]) {
+      if (field) field.textContent = '';
+    }
+    if (surface.detailMeta) surface.detailMeta.innerHTML = '';
+    if (surface.provenanceTimeline) surface.provenanceTimeline.innerHTML = '';
+    const host = surface.previewContent || surface;
+    host?.classList?.remove?.('hidden');
+    return host;
+  }
+
+  return { createChatRightStack, createRoomStack, parkSidePanel, prepareRailPreviewSurface, setPanelAccess, registerRoom, roomStack, MODE_VIEW };
 });

@@ -243,3 +243,18 @@ test('dispose unsubscribes install progress once', async (t) => {
   h.controller.dispose();
   assert.equal(unsubscribed, 1);
 });
+
+test('a stdio Test the user cancels in main\'s dialog reports no failure', async (t) => {
+  const h = harness(t, { initialState: discovery({ servers: [pendingServer()] }), bridge: {
+    testServer: async () => ({ ok: false, confirmation_declined: true,
+      error: { code: 'stdio_not_confirmed', message: 'The MCP command was not confirmed, so it was not run.' } }),
+  } });
+  h.controller.bind();
+  await flush();
+  openDrawer(h, 'details').querySelector('[data-mcp-servers-action="test"]').click();
+  await flush();
+  assert.deepEqual(h.toasts, []);
+  assert.equal(h.logs.some((entry) => entry[1] === 'mcp_settings.operation_failed'), false);
+  const drawer = h.dom.window.document.getElementById('mcpServerDetailsDrawer');
+  assert.equal(drawer.querySelector('[data-mcp-servers-action="approve"]').disabled, true);
+});

@@ -14,6 +14,7 @@ const {
 } = require('./helpers/team-chat-fixture');
 const { LIMITS, SCHEMA_VERSION } = require('../../services/host/team-chat-schema');
 const { turn } = require('./helpers/team-chat-timers');
+require('./helpers/no-disk-flush').stubForFile();
 
 const INVALID = 'CMP-HOST-0001';
 const FORBIDDEN = 'CMP-HOST-0003';

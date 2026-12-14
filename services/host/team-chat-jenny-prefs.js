@@ -13,7 +13,7 @@
 // in the new shape only by its channel's next write. A direct conversation always holds the defaults and an empty log:
 // Jenny never answers there, so nothing can change them (`team_jenny_not_in_dm`).
 //
-// `setJenny` is installed on TeamChatStore.prototype and runs inside the channel's write chain. Model ids are held to
+// `createTeamChatJennyPrefs` takes TeamChatStore's narrow storeContext and runs inside the channel's write chain. Model ids are held to
 // the conversation model rule (`teamModelPick`) and efforts to the team effort set (`teamEffort`); whether a model is
 // offered now is the command's check, not the store's. Nothing here logs a model id or a name.
 
@@ -27,7 +27,7 @@ const LOG_FIELDS = Object.freeze({ model: 'model', reasoning_effort: 'effort', r
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u;
 
 const jennyDefaults = () => ({ model: null, reasoning_effort: null, read_files: true });
-const isPlain = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+const { isRecord: isPlain } = require('../value-utils');
 const ownKeys = (value, allowed) => Object.keys(value).every((key) => allowed.includes(key));
 const isIso = (value) => typeof value === 'string' && ISO.test(value) && new Date(Date.parse(value)).toISOString() === value;
 
@@ -90,31 +90,33 @@ function wantedSettings(current, { model, effort, readFiles }) {
   return next;
 }
 
-const jennyMethods = {
-  // A change to the channel's Jenny settings by `actorId`: any of `model` (null: the team default), `effort` (null or
-  // `default`: the model's default) and `readFiles`. Answers { ok, rev, jenny, changed, entry }: a change bumps the
-  // channel revision and appends one log entry with the keys it changed; the same values change nothing, write
-  // nothing and answer `changed: false` with the current revision. A direct conversation is refused
-  // `team_jenny_not_in_dm`, an archived channel `team_chat_archived`.
-  setJenny(input = {}) {
-    return this._mutate(() => {
-      const state = this._channelDoc(input.channelId);
-      const { doc } = state;
-      if (doc.kind === 'dm') refuse('forbidden', 'team_jenny_not_in_dm');
-      if (!isId('member', input.actorId)) refuse('invalid', 'team_chat_request_invalid');
-      const current = jennyOf(doc);
-      const next = wantedSettings(current, input);
-      if (doc.archived) refuse('forbidden', 'team_chat_archived');
-      const changed = JENNY_KEYS.filter((key) => next[key] !== current[key]);
-      if (changed.length === 0) return { ok: true, rev: doc.rev, jenny: current, changed: false, entry: null };
-      const entry = { by: input.actorId, at: new Date(this._clock()).toISOString() };
-      for (const key of changed) entry[LOG_FIELDS[key]] = next[key];
-      const rev = doc.rev + 1;
-      this._commitProfile(state, { ...doc, rev, jenny: next,
-        jenny_log: [...jennyLogOf(doc), entry].slice(-JENNY_LOG_MAX) });
-      return { ok: true, rev, jenny: { ...next }, changed: true, entry: { ...entry } };
-    });
-  },
-};
+function createTeamChatJennyPrefs(ctx) {
+  return {
+    // A change to the channel's Jenny settings by `actorId`: any of `model` (null: the team default), `effort` (null or
+    // `default`: the model's default) and `readFiles`. Answers { ok, rev, jenny, changed, entry }: a change bumps the
+    // channel revision and appends one log entry with the keys it changed; the same values change nothing, write
+    // nothing and answer `changed: false` with the current revision. A direct conversation is refused
+    // `team_jenny_not_in_dm`, an archived channel `team_chat_archived`.
+    setJenny(input = {}) {
+      return ctx.mutate(() => {
+        const state = ctx.channelDoc(input.channelId);
+        const { doc } = state;
+        if (doc.kind === 'dm') refuse('forbidden', 'team_jenny_not_in_dm');
+        if (!isId('member', input.actorId)) refuse('invalid', 'team_chat_request_invalid');
+        const current = jennyOf(doc);
+        const next = wantedSettings(current, input);
+        if (doc.archived) refuse('forbidden', 'team_chat_archived');
+        const changed = JENNY_KEYS.filter((key) => next[key] !== current[key]);
+        if (changed.length === 0) return { ok: true, rev: doc.rev, jenny: current, changed: false, entry: null };
+        const entry = { by: input.actorId, at: new Date(ctx.clock()).toISOString() };
+        for (const key of changed) entry[LOG_FIELDS[key]] = next[key];
+        const rev = doc.rev + 1;
+        ctx.commitProfile(state, { ...doc, rev, jenny: next,
+          jenny_log: [...jennyLogOf(doc), entry].slice(-JENNY_LOG_MAX) });
+        return { ok: true, rev, jenny: { ...next }, changed: true, entry: { ...entry } };
+      });
+    },
+  };
+}
 
-module.exports = { JENNY_LOG_MAX, isJennyFields, isJennyLogEntry, isJennySettings, jennyDefaults, jennyLogOf, jennyMethods, jennyOf };
+module.exports = { JENNY_LOG_MAX, createTeamChatJennyPrefs, isJennyFields, isJennyLogEntry, isJennySettings, jennyDefaults, jennyLogOf, jennyOf };

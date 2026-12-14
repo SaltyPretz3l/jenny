@@ -525,7 +525,7 @@ test('Firewall on this PC: Linux says to run the command once in a terminal, in 
   await flush();
   assert.deepEqual(h.copied, [FW_UFW]);
   assert.equal(fw.ownerDocument.querySelector('[data-team-action="server-fw-copy"]').textContent, 'Copied');
-  assert.deepEqual(h.methodNames().filter((name) => /fw|firewall|exec/i.test(name)), []);
+  assert.deepEqual(h.methodNames().filter((name) => /fw|firewall|exec/i.test(name) && name !== 'executionStatus'), []); // executionStatus: the Project commands group's read (row 145)
 });
 
 test('Firewall on this PC: Windows says Windows asked once, with the PowerShell command; two commands each get a block', async (t) => {
@@ -563,7 +563,6 @@ test('Firewall on this PC is there while nobody has come, and goes when the list
   await flush();
   assert.ok(fwRow(h));
   members = { ...OWNER_ONLY, members: [...OWNER_ONLY.members, { member_id: 'member_dot', display_name: 'Dot', role: 'member', state: 'pending', devices: [] }] };
-  h.listeners.state({ teams: [snapshot({ label: 'Desk' })] });
-  await pushed();
+  await pushed(() => h.listeners.state({ teams: [snapshot({ label: 'Desk' })] }));
   assert.equal(fwRow(h), null);
 });

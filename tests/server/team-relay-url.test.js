@@ -6,8 +6,7 @@
 // is named in its comment.
 
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
+const Module = require('node:module');
 const test = require('node:test');
 
 const relayUrl = require('../../server/team/transport/relay-url');
@@ -89,8 +88,27 @@ test('the validator is total: random and hostile input yields a value or the one
 
 // Fault: the validator reaching for the transport library or the network (spec: pure, no transport import).
 test('relay-url.js is pure: it requires nothing', () => {
-  const source = fs.readFileSync(path.join(__dirname, '..', '..', 'server', 'team', 'transport', 'relay-url.js'), 'utf8');
-  assert.deepEqual(source.match(/require\(/gu) ?? [], []);
+  const modulePath = require.resolve('../../server/team/transport/relay-url');
+  const cached = require.cache[modulePath];
+  const requested = [];
+  const realLoad = Module._load;
+  Module._load = function recordingLoad(request, parent, ...rest) {
+    if (parent?.filename === modulePath) requested.push(request);
+    return realLoad.call(this, request, parent, ...rest);
+  };
+  delete require.cache[modulePath];
+  try {
+    const fresh = require(modulePath);
+    // A require inside a function body only runs when the function does, so the parser is driven here too.
+    for (const input of ['https://relay.example.com/', 'http://127.0.0.1:8080/', 'https://[::1]/', 'not a url', '']) {
+      try { fresh.parseRelayUrl(input); } catch { /* a refusal is still a run */ }
+    }
+  } finally {
+    Module._load = realLoad;
+    delete require.cache[modulePath];
+    if (cached) require.cache[modulePath] = cached;
+  }
+  assert.deepEqual(requested, []);
 });
 
 // Slice 5-3 review item 3. Fault: a hex IPv4 form (getaddrinfo reads 0x7f000001 as 127.0.0.1) accepted as a name.

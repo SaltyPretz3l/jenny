@@ -9,6 +9,7 @@ const { ShellConfigService } = require('../shell-config-service');
 const { ToolPermissionStore } = require('../tools/tool-permission-store');
 const { createCuratedToolExecutor } = require('./curated-tool-executor');
 const { createCeilingPermissionStore, createRunPermissionPolicy } = require('./run-permission-policy');
+const { assertNonOverlappingDir, attachBackendDiagnosticLogging } = require('../host/host-composition-utils');
 const {
   CLI_ERROR_CODES,
   assertLocalOnlyEngine,
@@ -19,8 +20,7 @@ const {
 } = require('./local-only-providers');
 
 const DEFAULT_FEATURE_FLAGS = Object.freeze({
-  session_runtime: true, multiplexer: true, chat_cancel: true,
-  canonical_turn_events: false, canonical_bridge: false, phase_events: true,
+  session_runtime: true,
   // A command-line run has nowhere to answer a stored approval request: its cards time out as before.
   deferred_approvals: false,
 });
@@ -60,12 +60,6 @@ function realProfilePath(profilePath) {
   return path.join(fs.realpathSync.native(existing), ...missing);
 }
 
-function contains(parent, child) {
-  const fold = (value) => (process.platform === 'win32' ? value.toLowerCase() : value);
-  const relative = path.relative(fold(parent), fold(child));
-  return !relative || (!relative.startsWith('..') && !path.isAbsolute(relative));
-}
-
 function validateOptions(options) {
   if (!options || typeof options !== 'object' || Array.isArray(options)) {
     throw invalid('invalid_options', 'CLI composition options must be an object.');
@@ -74,9 +68,10 @@ function validateOptions(options) {
   const workspaceRoot = existingDirectory(options.workspaceRoot, 'invalid_workspace_root');
   // Tools bound to the workspace must never reach profile data, and the
   // profile must never sit under a root the model can read.
-  if (contains(workspaceRoot, profilePath) || contains(profilePath, workspaceRoot)) {
-    throw invalid('invalid_workspace_root', 'The workspace and the profile must not overlap.');
-  }
+  assertNonOverlappingDir(workspaceRoot, profilePath, () => invalid(
+    'invalid_workspace_root',
+    'The workspace and the profile must not overlap.'
+  ));
   // The source route spawns `python -m sidecar` in repoRoot; the installed
   // route resolves the packaged binary through `resolvePackagedLaunch` and
   // spawns it in repoRoot (the real resources directory), with no interpreter.
@@ -170,10 +165,7 @@ function composeCliBackend(options) {
     featureFlags: settings.featureFlags,
     ...createInertCodexHooks(),
   });
-  const onServiceLog = (entry) => settings.logger(entry?.level || 'INFO', entry?.event || 'backend.service',
-    entry?.details || entry?.data || {});
-  backend.on('service-log', onServiceLog);
-  backend.drainEarlyServiceLogs().forEach(onServiceLog);
+  const detachDiagnostics = attachBackendDiagnosticLogging(backend, { log: settings.logger });
 
   let closing = null;
   const close = () => {
@@ -181,7 +173,7 @@ function composeCliBackend(options) {
       const pid = Number(backend.sidecarManager?.getStatus?.().pid || backend.sidecarManager?.process?.pid || 0);
       try { await backend.stop(); } finally {
         backend.dispose();
-        backend.off('service-log', onServiceLog);
+        detachDiagnostics();
         configService.flushPendingWorkspaceWrite?.();
       }
       const exited = pid > 0 ? await waitForExit(pid) : true;

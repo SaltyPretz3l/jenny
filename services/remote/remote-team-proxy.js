@@ -71,7 +71,8 @@ function createRemoteTeamProxy({ getService = () => null, isForceLocal = () => f
     assertAvailable();
     let answer;
     try {
-      answer = await service().handle(method, payload);
+      // Remote Control holds conversations apart from Desktop's own window (JB-004).
+      answer = await service().handle(method, payload, { holder: 'remote' });
     } catch {
       throw remoteError('team_unavailable');
     }
@@ -472,12 +473,18 @@ function createRemoteTeamProxy({ getService = () => null, isForceLocal = () => f
     const { team_id, session_id, stream_id, approval_id, decision_revision } = params;
     const payload = { team_id, session_id, stream_id, approval_id, decision_revision, approved: params.decision === 'approve_once' };
     if (params.decision === 'approve_once') {
-      // R5.2 (security review): Allow once is checked against the row as the host holds it now.
-      // The look is held like any open room and given up with the phone's stream: closing it now would also end
-      // Desktop's own view of this conversation, which shares the host's one entry (plan section 11).
+      // R5.2 (security review): Allow once is checked against the row as the host holds it now. A look opened only
+      // for the check is let go right after it: Desktop's own view is held apart (JB-004), so closing it ends nothing else.
+      const key = slotKey(params.team_id, params.session_id);
+      const held = holds(actor.device_id, params.team_id, params.session_id);
       const open = await call('conversationOpen', { team_id: params.team_id, session_id: params.session_id });
-      takeSlot(actor.device_id, params.team_id, params.session_id);
-      const refusal = allowRefusal(open.snapshot, params.approval_id, params.decision_revision);
+      let refusal;
+      try {
+        takeSlot(actor.device_id, params.team_id, params.session_id);
+        refusal = allowRefusal(open.snapshot, params.approval_id, params.decision_revision);
+      } finally {
+        if (!held) release(actor.device_id, key);
+      }
       if (refusal) throw refusalError(refusal);
     }
     if (params.decision === 'deny_guided') {

@@ -360,6 +360,7 @@ files:
   - "*.html"
   - "*.css"
   - services/**/*
+  - shared/**/*
   # The `jenny` command-line tool, run by resources/bin/jenny(.cmd) with ELECTRON_RUN_AS_NODE=1.
   - cli/**/*
   # The hosted application host. Desktop Jenny starts it as a team host (row 123), so the

@@ -95,6 +95,19 @@
       team_changes_off: () => jt('settings.team.reason.changesOff', 'Shared changes are turned off on this team host.'),
       team_file_not_text: () => jt('settings.team.reason.fileNotText', 'Only text files up to 512 KB can be edited here.'),
       team_file_write_failed: () => jt('settings.team.reason.fileWriteFailed', 'The team host could not save the file. Try again.'),
+      // Row 145 E1: the owner's command switch and a project's dependency prepare (Settings > Team > Project commands, the project page).
+      team_execution_unavailable: () => jt('settings.team.reason.executionUnavailable', 'Docker is not running on the team’s host, so commands are paused. The team’s owner can start it in Settings › Team on the host PC.'),
+      team_execution_off: () => jt('settings.team.reason.executionOff', 'The team’s owner has not turned on commands on the host (Settings › Team › Project commands).'),
+      team_dep_prepare_off: () => jt('settings.team.reason.depPrepareOff', 'The team’s owner has not allowed downloading dependencies on the host (Settings › Team › Project commands).'),
+      team_execution_busy: () => jt('settings.team.reason.executionBusy', 'A command or a dependency download is running. Try again when it has finished.'),
+      team_execution_invalid: () => jt('settings.team.reason.executionInvalid', 'The team’s host did not accept that setting. Nothing was changed.'),
+      team_execution_no_projects_root: () => jt('settings.team.reason.executionNoProjectsRoot', 'This team has no projects folder yet, so commands cannot be turned on.'),
+      team_execution_write_failed: () => jt('settings.team.reason.executionWriteFailed', 'The team’s host could not save that setting. Nothing was changed.'),
+      team_dep_busy: () => jt('settings.team.reason.depBusy', 'Another command or dependency download is running. Try again when it has finished.'),
+      team_dep_no_manifests: () => jt('settings.team.reason.depNoManifests', 'This project has no package list (package-lock.json or requirements.txt) to download from.'),
+      team_dep_manifest_ambiguous: () => jt('settings.team.reason.depManifestAmbiguous', 'More than one folder in this project has package files. Keep one, or move its package files to the project’s top folder.'),
+      team_dep_manifest_invalid: () => jt('settings.team.reason.depManifestInvalid', 'A package list in this project could not be read safely, so nothing was downloaded.'),
+      team_dep_manifests_too_large: () => jt('settings.team.reason.depManifestsTooLarge', 'This project’s package lists are too large to download from.'),
     };
   }
 

@@ -8,6 +8,7 @@ suppression — the imitation-poisoning guard.
 from __future__ import annotations
 
 from sidecar.ai.context.messages import EMPTY_ASSISTANT_CONTENT_PLACEHOLDER
+from sidecar.ai.engines.base import VideoNote
 from sidecar.ai.engines.chatgpt_subscription_request import build_input_items
 from sidecar.ai.engines.media_input import AudioClip
 from sidecar.ai.engines.vision_input import VisionImage
@@ -272,4 +273,41 @@ def test_build_input_items_ignores_the_audio_key() -> None:
 
     assert build_input_items(
         prompt="", system="", messages=[{**row, "audio": [clip]}]
+    ) == build_input_items(prompt="", system="", messages=[row])
+
+
+def _input_image(image: VisionImage) -> dict[str, str]:
+    return {"type": "input_image", "image_url": image.as_data_uri(), "detail": "auto"}
+
+
+def test_build_input_items_puts_the_video_note_before_the_stills() -> None:
+    hand, still_a, still_b = _image(b"hand"), _image(b"a"), _image(b"b")
+
+    _instructions, items = build_input_items(
+        prompt="",
+        system="",
+        messages=[
+            {
+                "role": "user",
+                "content": "what happens",
+                "images": [hand, still_a, still_b],
+                "video_note": VideoNote("NOTE", 2),
+            }
+        ],
+    )
+
+    assert items[0]["content"] == [
+        {"type": "input_text", "text": "what happens"},
+        _input_image(hand),
+        {"type": "input_text", "text": "NOTE"},
+        _input_image(still_a),
+        _input_image(still_b),
+    ]
+
+
+def test_build_input_items_ignores_a_video_note_that_cannot_split() -> None:
+    row = {"role": "user", "content": "look", "images": [_image(b"hand"), _image(b"a")]}
+
+    assert build_input_items(
+        prompt="", system="", messages=[{**row, "video_note": VideoNote("NOTE", 3)}]
     ) == build_input_items(prompt="", system="", messages=[row])

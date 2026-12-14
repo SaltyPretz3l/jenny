@@ -489,3 +489,57 @@ test('sameProjectOnly keeps the archived origin for a same-project parent that i
   const built = tree.buildSessionTree({ sessions: [kid], allSessions: [parent, kid], pendingDeletes: new Set(), scope: 'recent', sameProjectOnly: true });
   assert.equal(built.nodes.get('kid').origin.kind, 'archived');
 });
+
+// Row 236 W2.2: the tree and the ordering do work in proportion to the list, not its depth or its disorder.
+function countCalls(owner, name, work) {
+  const real = owner[name];
+  let calls = 0;
+  owner[name] = function counted(...args) { calls += 1; return real.apply(this, args); };
+  try { work(); } finally { owner[name] = real; }
+  return calls;
+}
+
+test('descendantIds of a deep chain is built in time linear in the chain, with the same pre-order contents', () => {
+  const depth = 300;
+  const sessions = [chat('n0', 1)];
+  for (let i = 1; i < depth; i += 1) sessions.push(child(`n${i}`, `n${i - 1}`, 1 + i, 2000 - i));
+  let built = null;
+  const pushes = countCalls(Array.prototype, 'push', () => {
+    built = tree.buildSessionTree({ sessions, allSessions: sessions, pendingDeletes: new Set() });
+  });
+  assert.ok(pushes < depth * 8, `${pushes} array pushes for a ${depth}-deep chain: copying every ancestor's list is quadratic`);
+  assert.deepEqual(built.nodes.get('n0').descendantIds, sessions.slice(1).map((session) => session.id));
+  assert.deepEqual(built.nodes.get('n150').descendantIds, sessions.slice(151).map((session) => session.id));
+  assert.deepEqual(built.nodes.get(`n${depth - 1}`).descendantIds, []);
+  // A reader may order its copy in place; the node keeps what it was handed.
+  const own = built.nodes.get('n10').descendantIds;
+  assert.equal(built.nodes.get('n10').descendantIds, own);
+});
+
+test('sortSessions and the child lists leave input that is already in order alone', () => {
+  const unordered = [chat('c', 30), chat('pin', 90, { pinned: true }), chat('a', 10), chat('b', 20)];
+  const ordered = tree.sortSessions(unordered);
+  assert.deepEqual(ordered.map((session) => session.id), ['pin', 'a', 'b', 'c']);
+
+  let again = null;
+  const sortsOfSorted = countCalls(Array.prototype, 'sort', () => { again = tree.sortSessions(ordered); });
+  assert.equal(sortsOfSorted, 0, 'an ordered list is checked, not sorted');
+  assert.deepEqual(again.map((session) => session.id), ['pin', 'a', 'b', 'c']);
+  assert.notEqual(again, ordered, 'the result is still a new array');
+
+  let shuffled = null;
+  const sortsOfShuffled = countCalls(Array.prototype, 'sort', () => { shuffled = tree.sortSessions(unordered); });
+  assert.ok(sortsOfShuffled >= 1);
+  assert.deepEqual(shuffled.map((session) => session.id), ['pin', 'a', 'b', 'c']);
+
+  const family = [chat('p', 1), child('k1', 'p', 5, 300), child('k2', 'p', 4, 200), child('k3', 'p', 3, 100)];
+  let built = null;
+  const sortsOfChildren = countCalls(Array.prototype, 'sort', () => {
+    built = tree.buildSessionTree({ sessions: family, allSessions: family, pendingDeletes: new Set() });
+  });
+  assert.equal(sortsOfChildren, 0, 'children already oldest-first are not sorted');
+  assert.deepEqual(built.childrenOf.get('p').map((session) => session.id), ['k1', 'k2', 'k3']);
+  const flipped = [chat('p', 1), child('k3', 'p', 3, 100), child('k1', 'p', 5, 300), child('k2', 'p', 4, 200)];
+  const rebuilt = tree.buildSessionTree({ sessions: flipped, allSessions: flipped, pendingDeletes: new Set() });
+  assert.deepEqual(rebuilt.childrenOf.get('p').map((session) => session.id), ['k1', 'k2', 'k3'], 'out-of-order children are still sorted');
+});

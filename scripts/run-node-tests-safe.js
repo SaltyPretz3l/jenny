@@ -188,6 +188,8 @@ function parseArgs(argv, options = {}) {
   let sequentialOnly = false;
   let parallelOnly = false;
   let fastOnly = false;
+  let batchPure = false;
+  let verifyOrder = false;
   const explicit = new Set(); // files named on the command line, as repo paths
   let failFast = false;
   // Lane overlap default-ON; JENNY_TEST_LANE_OVERLAP=0 is the env rollback and
@@ -209,45 +211,18 @@ function parseArgs(argv, options = {}) {
   const excludedLoadFiles = [];
 
   for (const arg of argv) {
-    if (arg === '--no-default-test-flags') {
-      useDefaultTestFlags = false;
-      continue;
-    }
-    if (arg === '--include-load') {
-      continue;
-    }
-    if (arg === '--sequential-only') {
-      sequentialOnly = true;
-      continue;
-    }
-    if (arg === '--parallel-only') {
-      parallelOnly = true;
-      continue;
-    }
-    if (arg === '--fast-only') {
-      fastOnly = true;
-      continue;
-    }
-    if (arg === '--fail-fast') {
-      failFast = true;
-      continue;
-    }
-    if (arg === '--keep-temp') {
-      keepTemp = true;
-      continue;
-    }
-    if (arg === '--no-lane-overlap') {
-      laneOverlap = false;
-      continue;
-    }
-    if (arg === '--verbose') {
-      verbose = true;
-      continue;
-    }
-    if (arg === '--no-lock') {
-      noLock = true;
-      continue;
-    }
+    if (arg === '--no-default-test-flags') { useDefaultTestFlags = false; continue; }
+    if (arg === '--include-load') continue;
+    if (arg === '--sequential-only') { sequentialOnly = true; continue; }
+    if (arg === '--parallel-only') { parallelOnly = true; continue; }
+    if (arg === '--fast-only') { fastOnly = true; continue; }
+    if (arg === '--batch-pure') { batchPure = true; continue; }
+    if (arg === '--verify-order') { verifyOrder = true; continue; }
+    if (arg === '--fail-fast') { failFast = true; continue; }
+    if (arg === '--keep-temp') { keepTemp = true; continue; }
+    if (arg === '--no-lane-overlap') { laneOverlap = false; continue; }
+    if (arg === '--verbose') { verbose = true; continue; }
+    if (arg === '--no-lock') { noLock = true; continue; }
     if (arg.startsWith('--lock-wait-ms=')) {
       const candidate = Number(arg.slice('--lock-wait-ms='.length));
       if (Number.isFinite(candidate) && candidate >= 0) {
@@ -297,6 +272,12 @@ function parseArgs(argv, options = {}) {
     if (expanded.length === 1 && expanded[0] === arg) explicit.add(normalizeChildArgPath(arg, cwd));
     for (const file of expanded) childArgs.push(file);
   }
+  const verifyOrderOnly = batchPure && verifyOrder && childArgs.length === 0;
+  if (verifyOrderOnly) {
+    for (const file of expandDirectoryArg(path.join(cwd, 'tests'), { includeLoad, excluded: excludedLoadFiles })) {
+      childArgs.push(file);
+    }
+  }
 
   // --last-failed / --changed narrow the matched set post-expansion. Injectable
   // sets (options.lastFailedSet/changedSet) keep this unit-testable; with neither
@@ -330,6 +311,9 @@ function parseArgs(argv, options = {}) {
     parallelWorkers,
     sequentialOnly,
     parallelOnly,
+    batchPure,
+    verifyOrder,
+    verifyOrderOnly,
     fastLane,
     pythonGate,
     failFast,
@@ -392,6 +376,7 @@ let testProcessNodeArgs = [];
 function runCapturedChild(runnerArgs, {
   activeChildren,
   timeoutMs,
+  extraEnv = null,
   spawnImpl = spawn,
   killProcessTreeImpl = killProcessTree,
   waitForProcessExitImpl = waitForProcessExit,
@@ -402,7 +387,7 @@ function runCapturedChild(runnerArgs, {
     try {
       child = spawnImpl(process.execPath, [...testProcessNodeArgs, ...runnerArgs], {
         cwd: process.cwd(),
-        env: buildChildEnv(),
+        env: extraEnv ? { ...buildChildEnv(), ...extraEnv } : buildChildEnv(),
         stdio: ['ignore', 'pipe', 'pipe'],
         windowsHide: true,
       });
@@ -970,7 +955,9 @@ async function main() {
 
   require('./run-node-tests-safe-power').startPowerKeeper();
   testProcessNodeArgs = require('./tests/jsdom-bundle').jsdomBundleNodeArgs();
-  await runManagedPlan(parsed, state, { runManagedFile, runCapturedChild, killActiveChildren });
+  await runManagedPlan(parsed, state, {
+    runManagedFile, runCapturedChild, killActiveChildren, reportFileResult, isInfrastructureFailure,
+  });
   if (timeoutTriggered) {
     return;
   }

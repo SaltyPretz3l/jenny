@@ -135,7 +135,7 @@
         confirmReset(entry);
         return;
       }
-      var escape = (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+      var escape = (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
       var strip = documentRef.createElement('div');
       var title = confirmLabels[entry.key] || jt('settings.fieldReset.resetAll', 'Reset all?');
       strip.className = 'projects-confirm';

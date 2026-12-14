@@ -18,7 +18,7 @@ const {
 } = require('../services/shell-config-normalizers');
 const { CONFIG_VERSION, normalizeState, serializeState } = require('../services/shell-config-state');
 const { ShellConfigService } = require('../services/shell-config-service');
-const { normalizeTabPanes } = require('../renderer/shell/renderer-pane-model');
+const { normalizeTabPanes } = require('../shared/renderer-pane-model');
 
 const panesOf = (...sessionIds) => sessionIds.map((sessionId, paneId) => ({ paneId, sessionId }));
 const clone = (value) => JSON.parse(JSON.stringify(value));
@@ -35,13 +35,13 @@ const twoPane = (tabPanes, extra = {}) => ({
 // --- schema step ---
 
 test('schema: CONFIG_VERSION is 60', () => {
-  assert.equal(CONFIG_VERSION, 62);
+  assert.equal(CONFIG_VERSION, 63);
 });
 
 test('migration v59 -> v60: a two-pane workspace seeds the pane-1 session into tabPanes', () => {
   const v59 = { version: 59, workspace: twoPane(undefined) };
   const migrated = serializeState(normalizeState(clone(v59)));
-  assert.equal(migrated.version, 62);
+  assert.equal(migrated.version, 63);
   assert.deepEqual(migrated.workspace.tabPanes, { b: 1 });
   assert.deepEqual(migrated.workspace.panes, panesOf('a', 'b'));
   assert.deepEqual(migrated.workspace.openSessionIds, ['a', 'b', 'c']);
@@ -200,6 +200,6 @@ test('service: a v59 two-pane file loads with tabPanes, state reads are fresh co
 
   service.flushPendingWorkspaceWrite();
   const disk = JSON.parse(fs.readFileSync(path.join(userDataPath, 'shell-config.json'), 'utf8'));
-  assert.equal(disk.version, 62);
+  assert.equal(disk.version, 63);
   assert.deepEqual(disk.workspace.tabPanes, { b: 1 });
 });

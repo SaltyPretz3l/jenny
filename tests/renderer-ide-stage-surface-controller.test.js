@@ -11,6 +11,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { JSDOM } = require('jsdom');
 
+const { assertDeclares, loadCascade } = require('./helpers/css-cascade');
 const ideState = require('../renderer/features/renderer-ide-state');
 const {
   createIdeStageSurfaceController,
@@ -125,11 +126,9 @@ test('non-editor stages release focus from the mounted editor cluster and restor
 });
 
 test('stage CSS hides mounted editor layers and Preview breadcrumbs through the surface marker', () => {
-  const fs = require('node:fs');
-  const path = require('node:path');
-  const css = fs.readFileSync(path.join(__dirname, '..', 'styles', 'ide-preview.css'), 'utf8');
-  assert.match(css, /data-stage-surface[^\n]*not\([^\n]*editor[^\n]*\)[^\n]*\.ide-editor-host/);
-  assert.match(css, /data-stage-surface="preview"[^\n]*> \.ide-breadcrumbs/);
+  const css = loadCascade();
+  assertDeclares(css, '.ide-main[data-stage-surface]:not([data-stage-surface="editor"]) .ide-editor-host', { visibility: 'hidden' });
+  assertDeclares(css, '.ide-main[data-stage-surface="preview"] > .ide-breadcrumbs', { display: 'none' });
 });
 
 test('unknown targets are rejected with a WARN and never stored', (t) => {

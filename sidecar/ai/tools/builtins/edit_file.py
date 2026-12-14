@@ -12,6 +12,7 @@ from sidecar.ai.error_codes import (
     CMP_TOOL_INVALID_PATH,
     CMP_TOOL_IO_FAILED,
 )
+from sidecar.ai.tools.builtins import file_history
 from sidecar.ai.tools.builtins.edit_matching import (
     EditSpec,
     FoldContext,
@@ -25,24 +26,21 @@ from sidecar.ai.tools.builtins.file_atomic_write import (
     mutation_failure_metadata,
     write_edit_bytes_after_read,
 )
-from sidecar.ai.tools.builtins.file_history import (
-    CheckpointInfo,
-    checkpoint_lock_for,
-    create_checkpoint,
-    materialize_checkpoint_plan,
-    plan_checkpoint,
-)
+from sidecar.ai.tools.builtins.file_history import checkpoint_lock_for, create_checkpoint
 from sidecar.ai.tools.builtins.file_state import (
     ExistingTextState,
     attach_structured_diff_metadata,
     encode_text_for_existing_file,
+    hides_file_text,
     load_existing_text_state_for_mutation,
     refuse_reserved_internal_path,
 )
-from sidecar.ai.tools.builtins.filesystem import (
+from sidecar.ai.tools.builtins.filesystem_common import (
+    SENSITIVE_PATH_REASON,
     _checkpoint_failure_result,
     current_max_edit_file_bytes,
     failure_result,
+    syntax_check_note,
     workspace_relative_path,
 )
 from sidecar.ai.tools.contracts import ToolExecutionFailure, ToolHandlerResult
@@ -67,6 +65,15 @@ def edit_file_tool(arguments: dict[str, object], workspace: WorkspaceGuard) -> T
         )
     edits, is_batch = _validated_edits(arguments)
 
+    root = workspace.require_root()
+    try:
+        workspace.ensure_scratch_dir_safe(file_path)
+    except ToolExecutionFailure as error:
+        return failure_result(
+            message=error.message,
+            error_code=error.code,
+            metadata={"path": file_path.strip().replace("\\", "/")},
+        )
     resolved = workspace.resolve_read_path(file_path)
     if not resolved.is_file():
         raise ToolExecutionFailure(
@@ -75,11 +82,11 @@ def edit_file_tool(arguments: dict[str, object], workspace: WorkspaceGuard) -> T
             retryable=False,
         )
 
-    root = workspace.require_root()
     relative_path = workspace_relative_path(resolved, root)
     normalized_relative = relative_path.replace("\\", "/")
     try:
         refuse_reserved_internal_path(normalized_relative, action="edit")
+        workspace.ensure_scratch_dir_safe(normalized_relative)
     except ToolExecutionFailure as error:
         return failure_result(
             message=error.message,
@@ -176,6 +183,54 @@ def _validated_edits(arguments: dict[str, object]) -> tuple[tuple[EditSpec, ...]
     return tuple(validated), True
 
 
+def _restatement_refusal(
+    relative_path: str, edits: tuple[EditSpec, ...], *, is_batch: bool, hidden: bool
+) -> ToolHandlerResult | None:
+    """Edits that change nothing, refused before the file is read.
+
+    A lone one changes nothing. On a credential file any one is refused: a batch
+    skips a restatement only when the text is there, which would say so.
+    """
+    if not is_batch and edits[0][0] == edits[0][1]:
+        return failure_result(
+            message="old_string and new_string are identical. No changes were applied.",
+            error_code=CMP_TOOL_EXECUTION_FAILED,
+            metadata={"path": relative_path},
+        )
+    if not hidden or not any(old == new for old, new, _replace_all in edits):
+        return None
+    return failure_result(
+        message=(
+            f"Could not edit {relative_path}: every edit of a credentials or key file must "
+            f"change its text ({SENSITIVE_PATH_REASON}). Nothing was written."
+        ),
+        error_code=CMP_TOOL_EXECUTION_FAILED,
+        metadata={"path": relative_path},
+    )
+
+
+def _uniform_failure(
+    relative_path: str, failure: ToolHandlerResult, *, hidden: bool
+) -> ToolHandlerResult:
+    """JB-003: one answer for every edit of a credential file that does not apply.
+
+    Not found, several matches, an ambiguous fallback and the size cap all read the
+    same, with no count and no notice, so a failed edit says nothing about the text.
+    """
+    if not hidden:
+        return failure
+    return failure_result(
+        message=(
+            f"Could not edit {relative_path}: the edit did not apply and nothing was written. "
+            "It is a credentials or key file, so the reason is not shown "
+            f"({SENSITIVE_PATH_REASON}). "
+            "Ask the user for the exact current text, or ask them to make the change."
+        ),
+        error_code=CMP_TOOL_EXECUTION_FAILED,
+        metadata={"path": relative_path},
+    )
+
+
 def _invalid_edit_item(index: int, message: str) -> ToolExecutionFailure:
     return ToolExecutionFailure(
         code=CMP_TOOL_INVALID_PATH,
@@ -195,14 +250,11 @@ def _edit_locked(  # noqa: PLR0913
     normalize_bom: bool,
     journal_arguments: dict[str, object],
 ) -> ToolHandlerResult:
-    if not is_batch and edits[0][0] == edits[0][1]:
-        return failure_result(
-            message="old_string and new_string are identical. No changes were applied.",
-            error_code=CMP_TOOL_EXECUTION_FAILED,
-            metadata={"path": workspace_relative_path(resolved, workspace.root)},
-        )
-
     relative_path = workspace_relative_path(resolved, workspace.root)
+    hidden = hides_file_text(relative_path)
+    restatement = _restatement_refusal(relative_path, edits, is_batch=is_batch, hidden=hidden)
+    if restatement is not None:
+        return restatement
     try:
         workspace.ensure_safe_mutation_path(resolved)
     except ToolExecutionFailure as error:
@@ -249,7 +301,7 @@ def _edit_locked(  # noqa: PLR0913
         fallback_notices=fallback_notices,
     )
     if isinstance(folded, ToolHandlerResult):
-        return folded
+        return _uniform_failure(relative_path, folded, hidden=hidden)
     updated_content, total_replacements, applied_replace_all, skipped = folded
 
     rendered_content = render_preserving_newlines(
@@ -274,7 +326,7 @@ def _edit_locked(  # noqa: PLR0913
         target=resolved,
         relative_path=relative_path,
         encoded=encoded,
-        current_bytes=existing_state.raw_bytes,
+        pre_read=file_history.PreReadSource.of(existing_state.raw_bytes, existing_state.snapshot),
     )
     if isinstance(recovery, ToolHandlerResult):
         return recovery
@@ -340,8 +392,12 @@ def _edit_locked(  # noqa: PLR0913
     skipped_note = "".join(
         f" Edit {index} made no change and was skipped." for index in skipped
     )
+    syntax_note = syntax_check_note(relative_path, rendered_content, len(encoded), metadata)
     return ToolHandlerResult(
-        output=f"The file {relative_path} has been updated.{skipped_note}{fallback_note}",
+        output=(
+            f"The file {relative_path} has been updated."
+            f"{skipped_note}{fallback_note}{syntax_note}"
+        ),
         success=True,
         metadata=metadata,
     )
@@ -402,13 +458,13 @@ def _prepare_edit_recovery(  # noqa: PLR0913 - explicit recovery context.
     target: Path,
     relative_path: str,
     encoded: bytes,
-    current_bytes: bytes,
-) -> tuple[CheckpointInfo, Any] | ToolHandlerResult:
+    pre_read: file_history.PreReadSource | None,
+) -> tuple[file_history.CheckpointInfo, Any] | ToolHandlerResult:
     if journal is None:
-        return create_checkpoint(target, workspace_root), None
-    # The plan reuses the bytes just read; materialisation re-reads the file
-    # and refuses if it no longer matches this planned identity.
-    planned = plan_checkpoint(target, workspace_root, data=current_bytes)
+        return create_checkpoint(target, workspace_root, pre_read=pre_read), None
+    # Plan and materialisation reuse the bytes just read while the file keeps that
+    # identity; otherwise they re-read it and refuse a mismatch.
+    planned = file_history.plan_checkpoint(target, workspace_root, pre_read=pre_read)
     prepared = journal.prepare_file_change(
         journal_arguments,
         tool_name="edit_file",
@@ -418,11 +474,12 @@ def _prepare_edit_recovery(  # noqa: PLR0913 - explicit recovery context.
         checkpoint=planned,
     )
     try:
-        checkpoint = materialize_checkpoint_plan(
+        checkpoint = file_history.materialize_checkpoint_plan(
             target,
             workspace_root,
             planned,
             is_object_pinned=workspace.is_recovery_object_pinned,
+            pre_read=pre_read,
         )
     except ToolExecutionFailure as error:
         return _checkpoint_failure_result(journal, prepared, relative_path, error)

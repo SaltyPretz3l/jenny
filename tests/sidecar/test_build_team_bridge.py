@@ -32,7 +32,7 @@ def make_crate(root: Path) -> Path:
     crate = root / "native" / "jenny-team-bridge"
     crate.mkdir(parents=True)
     (crate / "Cargo.toml").write_text(CARGO_TOML, encoding="utf-8")
-    (crate / "Cargo.lock").write_text(LOCK_TEXT, encoding="utf-8")
+    (crate.parent / "Cargo.lock").write_text(LOCK_TEXT, encoding="utf-8")
     return crate
 
 
@@ -56,7 +56,7 @@ class FakeRunner:
     def __call__(self, command: list[str], *, cwd: Path, timeout_seconds: int) -> subprocess.CompletedProcess[str]:
         self.calls.append((command, cwd, timeout_seconds))
         if command[1:3] == ["build", "--release"]:
-            built = cwd / "target" / "release" / self.name
+            built = cwd.parent / "target" / "release" / self.name
             self.shipped_when_cargo_ran.append(built.exists())
             if self.cargo_code == 0 and self.writes_binary:
                 built.parent.mkdir(parents=True, exist_ok=True)
@@ -128,7 +128,7 @@ def test_stale_copies_are_deleted_before_the_build(tmp_path: Path) -> None:
     out.mkdir(parents=True)
     (out / "jenny-team-bridge").write_bytes(b"old shipped")
     (out / "jenny-team-bridge.manifest.json").write_text("{}", encoding="utf-8")
-    left = crate / "target" / "release" / "jenny-team-bridge"
+    left = crate.parent / "target" / "release" / "jenny-team-bridge"
     left.parent.mkdir(parents=True)
     left.write_bytes(b"old built")
     runner = FakeRunner()
@@ -152,7 +152,7 @@ def test_a_binary_left_in_target_is_not_shipped_when_cargo_writes_none(
 ) -> None:
     crate = make_crate(tmp_path)
     assert run_main(tmp_path, FakeRunner()) == 0
-    assert (crate / "target" / "release" / "jenny-team-bridge").is_file()
+    assert (crate.parent / "target" / "release" / "jenny-team-bridge").is_file()
     capsys.readouterr()
     silent = FakeRunner()
     silent.writes_binary = False

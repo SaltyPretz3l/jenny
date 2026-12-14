@@ -22,7 +22,7 @@
 
   // ---- Running now: the loaded model, a GPU memory bar and the hover/focus ghost preview ----
   function lazy(name, load) { return globalThis[name] || (typeof require === 'function' ? load() : null); }
-  var escapeHtml = function (value) { return lazy('stringUtils', function () { return require('../../shared/string-utils'); }).escapeHtml(value); };
+  var escapeHtml = function (value) { return lazy('stringUtils', function () { return require('../../../shared/string-utils'); }).escapeHtml(value); };
   function gb(mb) { return (Math.round((Number(mb) / 1024) * 10) / 10) + ' GB'; }
   function percent(mb, total) { return total > 0 ? Math.round(Math.max(0, Math.min(100, (mb / total) * 100)) * 10) / 10 : 0; }
   function contextLabel(tokens) {

@@ -6,6 +6,7 @@ import hashlib
 import json
 import mimetypes
 import stat as stat_module
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
@@ -18,7 +19,10 @@ from sidecar.ai.error_codes import (
     CMP_TOOL_RICH_FILES_UNSUPPORTED,
 )
 from sidecar.ai.tools.builtins.file_state import open_regular_file
-from sidecar.ai.tools.builtins.filesystem import workspace_relative_path
+from sidecar.ai.tools.builtins.filesystem_common import (
+    refuse_sensitive_read,
+    workspace_relative_path,
+)
 from sidecar.ai.tools.contracts import ToolExecutionFailure, ToolHandlerResult
 from sidecar.ai.tools.sanitization import sanitize_tool_output
 from sidecar.ai.tools.workspace import WorkspaceGuard
@@ -114,6 +118,7 @@ class RichSourceValidator:
                 retryable=False,
             )
         absolute = self._workspace.resolve_read_path(requested_path)
+        refuse_sensitive_read(absolute, self._workspace.root, requested_path)
         try:
             stat_result = absolute.stat()
         except OSError as error:
@@ -242,13 +247,7 @@ def source_bytes(
 
 def string_argument(arguments: dict[str, object], key: str, *, required: bool = False) -> str:
     value = arguments.get(key)
-    if value is None:
-        if required:
-            raise ToolExecutionFailure(
-                code=CMP_TOOL_INVALID_PATH,
-                message=f"tool argument '{key}' must be a non-empty string",
-                retryable=False,
-            )
+    if value is None and not required:
         return ""
     if not isinstance(value, str) or (required and not value.strip()):
         raise ToolExecutionFailure(
@@ -502,3 +501,95 @@ def read_bounded_file_bytes(
             retryable=False,
         ) from error
     return bytes(content)
+
+
+def integer_cap(
+    arguments: dict[str, object],
+    key: str,
+    *,
+    default: int,
+    maximum: int,
+    tool_name: str,
+) -> int:
+    value = arguments.get(key)
+    if value is None:
+        return default
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1 or value > maximum:
+        raise ToolExecutionFailure(
+            code=CMP_TOOL_RICH_FILES_UNSUPPORTED,
+            message=f"{tool_name} argument '{key}' must be an integer from 1 to {maximum}",
+            retryable=False,
+        )
+    return value
+
+
+def parse_integer_caps(
+    arguments: dict[str, object],
+    specs: Mapping[str, tuple[int, int]],
+    *,
+    tool_name: str,
+) -> dict[str, int]:
+    """Parse ``{arg_key: (default, maximum)}`` integer caps for a rich-file adapter."""
+    return {
+        key: integer_cap(arguments, key, default=default, maximum=maximum, tool_name=tool_name)
+        for key, (default, maximum) in specs.items()
+    }
+
+
+def run_rich_inspect(  # noqa: PLR0913 - shared rich-file adapter envelope.
+    *,
+    arguments: dict[str, object],
+    workspace: WorkspaceGuard,
+    adapter: RichFileAdapter,
+    inspect_fn: Callable[[RichFileSource, bytes], RichInspectResult],
+    max_bytes: int = DEFAULT_MAX_SOURCE_BYTES,
+    expected_mime_prefix: str | None = None,
+    supported_suffixes: frozenset[str] | None = None,
+    prepare: Callable[[RichFileSource], RichInspectResult | None] | None = None,
+    source_label: str | None = None,
+    validate_fn: Callable[..., RichFileSource] = validate_rich_file_source,
+) -> ToolHandlerResult:
+    """Validate, check dependencies, read bounded bytes, and wrap adapter results."""
+    requested_path = string_argument(arguments, "path", required=True)
+    source = validate_fn(
+        requested_path=requested_path,
+        workspace=workspace,
+        adapter=adapter,
+        max_bytes=max_bytes,
+        expected_mime_prefix=expected_mime_prefix,
+        supported_suffixes=supported_suffixes,
+    )
+    if (
+        supported_suffixes is not None
+        and source.absolute_path.suffix.lower() not in supported_suffixes
+    ):
+        return rich_inspect_result_to_tool_result(
+            build_unsupported_result(
+                adapter=adapter,
+                source=source,
+                reason=f"{adapter}_format_unsupported",
+            )
+        )
+    if prepare is not None:
+        early = prepare(source)
+        if early is not None:
+            return rich_inspect_result_to_tool_result(early)
+    raw = source_bytes(
+        source,
+        workspace=workspace,
+        max_bytes=max_bytes,
+        message=f"{source_label or adapter} source changed beyond rich-file size limit",
+    )
+    try:
+        result = inspect_fn(source, raw)
+    except ToolExecutionFailure:
+        raise
+    except Exception:  # noqa: BLE001
+        return rich_inspect_result_to_tool_result(
+            build_unsupported_result(
+                adapter=adapter,
+                source=source,
+                reason=f"{adapter}_parse_failed",
+            )
+        )
+    return rich_inspect_result_to_tool_result(result)

@@ -13,6 +13,11 @@ import pytest
 from sidecar.ai.error_codes import CMP_TOOL_BACKGROUND_NOT_FOUND
 from sidecar.ai.tools.builtins import owned_process as owned_process_module
 from sidecar.ai.tools.builtins import shell_background as shell_background_module
+from sidecar.ai.tools.builtins import (
+    shell_background_jobs,
+    shell_background_process,
+    shell_background_results,
+)
 from sidecar.ai.tools.builtins.owned_process_settlement import OwnedProcessCleanupVerdict
 from sidecar.ai.tools.builtins.shell import check_background_job_tool, stop_background_job_tool
 from sidecar.ai.tools.builtins.shell_background import read_background_job, start_background_job
@@ -160,7 +165,7 @@ def test_background_wait_result_cannot_downgrade_observer_confirmation(
         process_tree_terminated=True,
         output_readers_terminated=True,
     )
-    job = shell_background_module.ManagedBackgroundProcess(
+    job = shell_background_process.ManagedBackgroundProcess(
         process=SimpleNamespace(),  # type: ignore[arg-type]
         owned_process=SimpleNamespace(),  # type: ignore[arg-type]
     )
@@ -178,7 +183,7 @@ def test_background_wait_result_cannot_downgrade_observer_confirmation(
     # shell_background resolves the service through the owned_process module at call time.
     monkeypatch.setattr(owned_process_module, "get_owned_process_service", _Service)
 
-    assert shell_background_module._wait_for_background_exit(job, 1) == (
+    assert shell_background_process._wait_for_background_exit(job, 1) == (
         "done",
         "",
     )
@@ -196,10 +201,10 @@ def test_background_settled_event_requires_owner_cleanup_proof(
         output_readers_terminated=cleanup == "confirmed",
         reason=None if cleanup == "confirmed" else "cleanup_unconfirmed",
     )
-    job = shell_background_module.ManagedBackgroundProcess(
+    job = shell_background_process.ManagedBackgroundProcess(
         process=SimpleNamespace(),  # type: ignore[arg-type]
     )
-    outcome = shell_background_module._BackgroundTerminalOutcome(
+    outcome = shell_background_process._BackgroundTerminalOutcome(
         state="failed",
         exit_code=-1,
         stdout="",
@@ -207,17 +212,17 @@ def test_background_settled_event_requires_owner_cleanup_proof(
         cleanup_verdict=verdict,
     )
     monkeypatch.setattr(
-        shell_background_module,
+        shell_background_process,
         "_capture_background_terminal",
         lambda *_args, **_kwargs: outcome,
     )
     monkeypatch.setattr(
-        shell_background_module,
+        shell_background_results,
         "_build_terminal_status",
         lambda **_kwargs: {"state": "failed"},
     )
     monkeypatch.setattr(shell_background_module, "_publish_terminal_status", lambda *_a: None)
-    monkeypatch.setattr(shell_background_module, "_remove_active_job", lambda _job_id: None)
+    monkeypatch.setattr(shell_background_jobs, "_remove_active_job", lambda _job_id: None)
 
     job.observe_cleanup(verdict)
     assert job.settled.is_set() is False

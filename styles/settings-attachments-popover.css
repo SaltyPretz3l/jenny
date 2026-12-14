@@ -117,28 +117,6 @@
   font-size: var(--font-size-footnote);
 }
 
-.message-attachment-audio {
-  min-width: min(320px, 72vw);
-}
-
-.message-attachment-audio-player {
-  width: min(320px, 72vw);
-  max-width: 100%;
-}
-
-.message-attachment-label {
-  margin-top: var(--space-4);
-  color: var(--text-primary);
-  font-size: var(--font-size-body);
-  font-weight: 500;
-  line-height: 1.5;
-}
-
-.message-attachment-meta {
-  color: var(--text-secondary);
-  font-size: var(--font-size-caption);
-}
-
 .composer-popover {
   animation: palette-in var(--motion-duration-fast) var(--motion-ease-emphasis);
   position: fixed;

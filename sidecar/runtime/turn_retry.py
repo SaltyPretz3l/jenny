@@ -37,6 +37,8 @@ class InnerRetryableTurnError(Exception):
     retry_prompt: str
     terminal_subcode: str | None = None
     diagnostic_components: tuple[str, ...] = ()
+    # Code-owned names of the prompt sections that drifted (diagnostics only).
+    diagnostic_sections: tuple[str, ...] = ()
     # False when another attempt cannot change the outcome (for example an
     # approval plan validated against a live context that drifted for good):
     # the loop settles through ``exhausted_factory`` on this attempt.

@@ -730,14 +730,11 @@ test('phase7D Settings account row opens Help and bounded factory reset modal', 
   await waitForUi(window, 40);
 
   const actions = doc.getElementById('setupSettingsActions');
-  assert.match(actions.textContent, /Run setup again/);
+  assert.match(actions.textContent, /Open setup/);
   assert.match(actions.textContent, /help/i);
   assert.match(actions.textContent, /Reset onboarding/);
-  // The setup progress card is wired into Account and agrees with the headline.
-  const progress = doc.querySelector('#setupProgressContainer .settings-progress-card');
-  assert.ok(progress, 'the setup progress card paints');
-  assert.match(progress.textContent, /Setup is complete/);
-  assert.equal(progress.querySelector('[role="progressbar"]').getAttribute('aria-valuenow'), '100');
+  // The six-step setup progress card is retired: no container, no card.
+  assert.equal(doc.getElementById('setupProgressContainer'), null);
 
   actions.querySelector('[data-action="settingsOpenSetupHelp"]').click();
   await waitForUi(window, 30);

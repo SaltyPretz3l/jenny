@@ -8,7 +8,7 @@ const assert = require('node:assert/strict');
 const { JSDOM } = require('jsdom');
 
 const pop = require('../renderer/team/renderer-team-turn-pop');
-const { escapeHtml } = require('../renderer/shared/string-utils');
+const { escapeHtml } = require('../shared/string-utils');
 
 const { toLocalMessages, liveMessage, turnBodyHtml, createTurnPop } = pop;
 
@@ -62,4 +62,46 @@ test('a streaming tick sweeps only the live row: the rows that did not change ar
   assert.match(host.querySelector('[data-streaming-row="true"]').textContent, /Writing the description now/, 'the live text is the new one');
   assert.equal(host.querySelector('.chat-row[data-row-kind="tool_call"]'), toolRow, 'the settled rows keep their nodes');
   assert.equal(host.querySelectorAll('.tool-call-row').length, 2, 'and none is drawn twice');
+});
+
+test('untrusted-compact suppresses python_execute figure actions and file:// images on expand', () => {
+  const { host, p } = mount();
+  const messages = toLocalMessages([
+    { id: 'u1', role: 'user', content: 'Plot a chart', turn_id: TURN, status: 'complete' },
+    { id: 'tp1', role: 'assistant', kind: 'tool_use', content: 'python_execute', status: 'complete', turn_id: TURN,
+      tool_call: { call_id: 'py1', tool_name: 'python_execute', input_json: '{"code":"plot()"}', status: 'completed' } },
+    { id: 'tp2', role: 'tool', kind: 'tool_result', content: '', status: 'complete', turn_id: TURN,
+      tool_result: { call_id: 'py1', tool_name: 'python_execute', is_error: false, duration_ms: 100,
+        output_text: JSON.stringify({ stdout: 'done', images: [{ path: 'C:/tmp/secret.png', mime: 'image/png' }] }) } },
+  ]);
+  p.render(model(messages));
+  host.querySelector('[data-tool-row-toggle]').click();
+  assert.equal(host.querySelector('.inv-artifact-figure'), null);
+  assert.equal(host.querySelector('[data-inv-artifact-action]'), null);
+  assert.equal(host.querySelector('img'), null);
+  const hasInvAttr = [...host.querySelectorAll('*')].some((el) => [...el.attributes].some((a) => a.name.startsWith('data-inv-')));
+  assert.equal(hasInvAttr, false);
+});
+
+test('row 145 C8: each skipped protected path of a command is listed in the panel as text, under its step', () => {
+  const { createExecLive } = require('../renderer/team/renderer-team-exec-live');
+  const exec = createExecLive();
+  const { host, p } = mount();
+  const hostile = '<img src=x onerror=alert(1)>.env';
+  const messages = toLocalMessages([
+    { id: 'u1', role: 'user', content: 'Sync it', turn_id: TURN, status: 'complete' },
+    { id: 'tc1', role: 'assistant', kind: 'tool_use', content: 'run_command', status: 'complete', turn_id: TURN,
+      tool_call: { call_id: 'rc1', tool_name: 'run_command', input_json: '{"command":"npm run build"}', status: 'completed' } },
+    { id: 'tc2', role: 'tool', kind: 'tool_result', content: '', status: 'complete', turn_id: TURN,
+      tool_result: { call_id: 'rc1', tool_name: 'run_command', is_error: false, duration_ms: 100, output_text: '{"stdout":"ok","stderr":"","exit_code":0}',
+        metadata: { exit_code: 0, workspace: 'synced', changed_files: 1, skipped_protected: ['.env', hostile] } } },
+  ]);
+  const draw = () => p.render(model(messages, { decorate: (el) => exec.decorate(el, messages) }));
+  draw();
+  const lines = [...host.querySelectorAll('.team-pop-skipped')];
+  assert.deepEqual(lines.map((el) => el.textContent), ['Skipped protected path: .env', 'Skipped protected path: ' + hostile]);
+  assert.equal(host.querySelector('.team-pop-skipped img'), null, 'text, never markup');
+  assert.equal(lines[0].closest('.tool-call-row').getAttribute('data-tool-call-id'), 'rc1', 'under its own step');
+  draw();
+  assert.equal(host.querySelectorAll('.team-pop-skipped').length, 2, 'a second draw adds none');
 });

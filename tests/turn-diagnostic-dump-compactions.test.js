@@ -13,7 +13,7 @@ const { dumpTurnDiagnostic } = require('../services/backend/turn-diagnostic-dump
 const {
   createCompactionDiagnostics,
 } = require('../services/backend/turn-diagnostic-compactions');
-const { isSensitiveLogKey } = require('../renderer/shared/log-contract-utils');
+const { isSensitiveLogKey } = require('../shared/log-contract-utils');
 
 function makeTempDir(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'turn-diagnostic-compactions-'));

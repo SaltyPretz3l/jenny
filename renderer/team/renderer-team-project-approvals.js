@@ -34,7 +34,7 @@
 
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
-    || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+    || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
   const REMEMBERED = 64;
   const RECEIPTS = 32;
   const OUTCOMES = 16;
@@ -136,7 +136,8 @@
       const menu = (globalThis.inventory && globalThis.inventory.contextMenu) || globalThis.inventoryContextMenu, id = caret.dataset.approvalId;
       if (!menu || (caret.getAttribute('aria-expanded') === 'true' && !menu.hide()) || !mayAnswer() || !pending().some((p) => p.approval_id === id)) return null;
       caret.setAttribute('aria-expanded', 'true');
-      menu.show({ anchorEl: caret, placement: 'below', ariaLabel: caret.getAttribute('aria-label'), restoreFocusTo: caret, onHide: () => caret.setAttribute('aria-expanded', 'false'),
+      const anchor = (typeof caret.closest === 'function' && caret.closest('.tool-approve-split')) || caret;
+      menu.show({ anchorEl: anchor, placement: 'above', className: 'team-approval-more-menu', ariaLabel: caret.getAttribute('aria-label'), restoreFocusTo: caret, onHide: () => caret.setAttribute('aria-expanded', 'false'),
         items: [{ label: caret.dataset.teamMoreLabel, description: caret.dataset.teamMoreNote, action: () => { void decide({ dataset: { approvalId: id, action: 'approve', teamAlways: caret.dataset.teamMore } }); } }] });
       return null;
     }

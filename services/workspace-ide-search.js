@@ -16,7 +16,7 @@ const {
 } = require('./workspace-ide-enumerator');
 const { createWalkIgnorePolicy } = require('./workspace-ide-ignore-policy');
 const { sameFileIdentity } = require('./workspace-root-operation');
-const searchFilters = require('../renderer/features/renderer-ide-search-filters');
+const searchFilters = require('../shared/renderer-ide-search-filters');
 
 const SEARCH_DEFAULTS = Object.freeze({
   maxResults: 500,

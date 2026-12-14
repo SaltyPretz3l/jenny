@@ -486,3 +486,55 @@ def test_managed_prefill_capability_is_adopted_before_model_load(monkeypatch):
         assert selection.engine_type == "openai-compatible"
         selection.engine.close()
     assert observed == [False, True]
+
+
+def test_create_engine_openai_compatible_defers_probe_without_fallback(monkeypatch) -> None:
+    monkeypatch.setattr("sidecar.ai.engines.factory.OpenAICompatibleEngine", _ProbedOpenAICompat)
+    monkeypatch.setattr(_ProbedOpenAICompat, "reachable", False)
+
+    selection = create_engine(
+        RuntimeConfig(
+            engine_type="openai-compatible",
+            model="",
+            api_url="http://127.0.0.1:8033",
+            defer_engine_probe=True,
+        )
+    )
+
+    assert selection.engine_type == "openai-compatible"
+    assert selection.model == ""
+    assert selection.engine.probed is False
+    assert selection.engine.loaded_model == ""
+    assert selection.fallback_from is None
+    assert selection.fallback_reason is None
+
+
+def test_create_engine_vllm_defers_load_when_model_empty_and_defer_probe_set(monkeypatch) -> None:
+    class _StubVLLM:
+        def __init__(self, **_: Any) -> None:
+            self.loaded_model = ""
+            self.closed = False
+
+        def load_model(self, model_path: str) -> None:
+            self.loaded_model = model_path
+            raise AssertionError("load_model must not run when defer_engine_probe is true and model is empty")
+
+        def close(self) -> None:
+            self.closed = True
+
+    monkeypatch.setattr("sidecar.ai.engines.factory.VLLMEngine", _StubVLLM)
+
+    selection = create_engine(
+        RuntimeConfig(
+            engine_type="vllm",
+            model="",
+            defer_engine_probe=True,
+        )
+    )
+
+    assert selection.engine_type == "vllm"
+    assert selection.model == ""
+    assert selection.engine.loaded_model == ""
+    assert selection.fallback_from is None
+    assert selection.fallback_reason is None
+

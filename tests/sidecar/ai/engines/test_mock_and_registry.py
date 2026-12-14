@@ -778,11 +778,11 @@ class TestProviderRegistry:
 
         assert hasattr(reg, "__all__")
         expected = {
+            "ChatGPTSubscriptionEngine",
             "CodexCliEngine",
             "OllamaEngine",
             "OpenAICompatibleEngine",
             "ReplayEngine",
-            "ResponsesDescriptorEngine",
             "VLLMEngine",
         }
         assert set(reg.__all__) == expected

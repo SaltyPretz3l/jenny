@@ -352,3 +352,12 @@ test("a decided plan row carries the foot of its approval's own thread as well a
   assert.ok(!createPlan({ doc, root: doc.getElementById('root'), snapshot: () => snapshot({ session: session(), messages: [] }), messages: () => [], role: () => 'writer', nameOf: () => '', timeText: () => '', time: () => 0, me: () => DOT,
     running: () => false, redraw() {}, change: async () => ({ ok: true }), approvalFoot }).popHtml({ kind: 'turn', id: 't', messages: [] }).includes('approval:'), 'the work panel has no feet');
 });
+
+test('C7: Plan chip marks data-chip-idle="true" when off and omits it when on', () => {
+  const dom = new JSDOM('<!doctype html><body><div id="root"></div></body>');
+  const doc = dom.window.document;
+  const make = (planMode) => createPlan({ doc, root: doc.getElementById('root'), snapshot: () => snapshot({ session: session({ plan_mode: planMode }), messages: [] }),
+    messages: () => [], role: () => 'writer', nameOf: () => '', timeText: () => '', time: () => 0, me: () => DOT, running: () => false, redraw() {}, change: async () => ({ ok: true }) });
+  assert.match(make(false).join({ tools: '' }).tools, /data-chip-idle="true"/, 'off Plan chip is idle');
+  assert.doesNotMatch(make(true).join({ tools: '' }).tools, /data-chip-idle="true"/, 'active Plan chip is not idle');
+});

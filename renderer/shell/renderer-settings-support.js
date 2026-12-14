@@ -10,21 +10,19 @@
     ? fieldCopyModule.getSettingsFieldCopy
     : function () { return null; };
   const loadSiblingModule = (globalName, modulePath) => globalThis[globalName] || (typeof require === 'function' ? require(modulePath) : null);
-  // The web-search block, the tool switch-field model and the chatUi value normalizers / external-change
-  // sync live in sibling modules (loaded just before this one); this module re-exports their surface.
-  const {
-    WEB_SEARCH_PROVIDERS,
-    WEB_SEARCH_SECRET_KEY_IDS,
-    normalizeWebSearchState,
-    buildWebSearchSectionMarkup,
-    resolveWebSearchKeySaveClickEvent,
-  } = loadSiblingModule('rendererSettingsWebSearch', './renderer-settings-web-search.js');
-  const {
-    DEFAULT_TOOL_CONFIG_FIELDS,
-    normalizeToolConfig,
-    normalizeToolConfigFields,
-    getToolConfigFieldsForRender,
-  } = loadSiblingModule('rendererSettingsToolConfig', './renderer-settings-tool-config.js');
+  const FALLBACK_WEB_SEARCH_SECRET_KEY_IDS = Object.freeze(['brave', 'tavily', 'serper', 'google_pse', 'google_pse_cx']);
+  const nodeWebSearch = typeof require === 'function' ? require('./renderer-settings-web-search.js') : null;
+  const nodeToolConfig = typeof require === 'function' ? require('./renderer-settings-tool-config.js') : null;
+  const webSearchModule = () => globalThis.rendererSettingsWebSearch || nodeWebSearch;
+  const toolConfigModule = () => globalThis.rendererSettingsToolConfig || nodeToolConfig;
+  // Web-search and tool-config modules load lazily with Settings (renderer-settings-script-manifest.js);
+  // these delegates resolve them on call so eager boot consumers never require them in index.html.
+  const normalizeWebSearchState = (...args) => webSearchModule()?.normalizeWebSearchState?.(...args) || {};
+  const buildWebSearchSectionMarkup = (...args) => webSearchModule()?.buildWebSearchSectionMarkup?.(...args) || '';
+  const resolveWebSearchKeySaveClickEvent = (...args) => webSearchModule()?.resolveWebSearchKeySaveClickEvent?.(...args) || null;
+  const normalizeToolConfig = (...args) => toolConfigModule()?.normalizeToolConfig?.(...args) || {};
+  const normalizeToolConfigFields = (...args) => toolConfigModule()?.normalizeToolConfigFields?.(...args) || [];
+  const getToolConfigFieldsForRender = (...args) => toolConfigModule()?.getToolConfigFieldsForRender?.(...args) || [];
   const {
     UI_LANGUAGE_TAGS,
     normalizeRunMode,
@@ -58,7 +56,7 @@
     return typeof value === 'string' ? value.trim() : '';
   }
 
-  const defaultEscapeHtml = (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+  const defaultEscapeHtml = (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
   // Settings cohesion S3: the chatUi builders are shims over the shared descriptor
   // row (renderer-settings-field-binding.js); renderer-settings-event-utils.js binds them.
@@ -109,7 +107,11 @@
     if (s.pdfAddonNeeded === true && ['richFiles', 'imageRead'].includes(field.key)) {
       help.push(jt('settings.tools.needsPdfAddon', 'Needs the PDF reading add-on.'));
     }
-    if (s.blocked === true) help.push(jt('settings.tools.blockedByRuntime', 'Currently blocked by runtime availability.'));
+    if (s.blocked === true) {
+      help.push(s.blockedBy === 'workspace_root' ? jt('settings.tools.blockedNeedsFolder', 'Needs a project folder.')
+        : s.blockedBy === 'platform' ? jt('settings.tools.blockedPlatform', 'Not available on this system.')
+          : jt('settings.tools.blockedByRuntime', 'Currently blocked by runtime availability.'));
+    }
     return help.join(' ');
   }
 
@@ -119,14 +121,16 @@
     const tools = isPlainObject(source.tools) ? source.tools : {};
     const availability = isPlainObject(source.availability) ? source.availability : {};
     const fields = normalizeToolConfigFields(source.fields);
-    const knownKeys = DEFAULT_TOOL_CONFIG_FIELDS.map((field) => field.key);
+    const defaultFields = toolConfigModule()?.DEFAULT_TOOL_CONFIG_FIELDS || [];
+    const knownKeys = defaultFields.map((field) => field.key);
     fields.sort((a, b) => (knownKeys.includes(a.key) ? knownKeys.indexOf(a.key) : knownKeys.length)
       - (knownKeys.includes(b.key) ? knownKeys.indexOf(b.key) : knownKeys.length));
     return fields.map((field) => {
       const id = `${TOOL_CONFIG_TOGGLE_ID_PREFIX}${encodeToolConfigToggleKey(field.key)}`;
-      const copy = DEFAULT_TOOL_CONFIG_FIELDS.find((entry) => entry.key === field.key) || field;
+      const copy = defaultFields.find((entry) => entry.key === field.key) || field;
       const checked = Object.prototype.hasOwnProperty.call(tools, field.key) ? tools[field.key] === true : field.default === true;
       const disabled = availability[field.key]?.enabled === false;
+      const blockedBy = disabled && typeof availability[field.key]?.blockedBy === 'string' ? availability[field.key].blockedBy : '';
       const parentKey = TOOL_DEPENDENTS[field.key];
       const parentOff = Boolean(parentKey) && (Object.prototype.hasOwnProperty.call(tools, parentKey)
         ? tools[parentKey] !== true : fields.find((entry) => entry.key === parentKey)?.default === false);
@@ -136,7 +140,8 @@
         controlId: rowId,
         toggleId: id,
         label: copy.label,
-        help: composeToolHelp(copy, { pdfAddonNeeded: source.pdfAddonNeeded === true, blocked: disabled }),
+        help: composeToolHelp(copy, { pdfAddonNeeded: source.pdfAddonNeeded === true, blocked: disabled, blockedBy }),
+        dataset: blockedBy ? { 'tool-blocked-by': blockedBy } : undefined,
         detail: copy.detail,
         checked,
         disabled,
@@ -307,6 +312,11 @@
           allowedModels: Array.isArray(row.allowedModels) ? [...row.allowedModels] : [], maxEffort: String(row.maxEffort || '') }];
       })),
       subagentModelCatalogs: source.subagentModelCatalogs || {},
+      // Row 179 P5: the local helper's saved pick, its status and the models each engine could start (public metadata only).
+      localSubagentEngine: { engine: String(source.localSubagentEngine?.engine || ''), model: String(source.localSubagentEngine?.model || '') },
+      localSubagentEngineStatus: isPlainObject(source.localSubagentEngineStatus) ? { ...source.localSubagentEngineStatus } : {},
+      localSubagentEngineModels: Object.fromEntries(['ninfer', 'llama-server'].map((engine) => [engine,
+        Array.isArray(source.localSubagentEngineModels?.[engine]) ? source.localSubagentEngineModels[engine].filter(isPlainObject).map((entry) => ({ ...entry })) : []])),
       memory: {
         takeNotes: source.memory?.takeNotes !== false,
         askBeforeSaving: source.memory?.askBeforeSaving === true,
@@ -414,7 +424,9 @@
 
   return {
     TOOL_DEPENDENTS,
-    DEFAULT_TOOL_CONFIG_FIELDS,
+    get DEFAULT_TOOL_CONFIG_FIELDS() {
+      return toolConfigModule()?.DEFAULT_TOOL_CONFIG_FIELDS || [];
+    },
     toolConfigRowId,
     getToolConfigFieldsForRender,
     UI_LANGUAGE_TAGS,
@@ -441,8 +453,12 @@
     renderStatusRowContainer,
     buildSettingsSummaryModel,
     createExternalSettingsSync,
-    WEB_SEARCH_PROVIDERS,
-    WEB_SEARCH_SECRET_KEY_IDS,
+    get WEB_SEARCH_PROVIDERS() {
+      return webSearchModule()?.WEB_SEARCH_PROVIDERS || [];
+    },
+    get WEB_SEARCH_SECRET_KEY_IDS() {
+      return webSearchModule()?.WEB_SEARCH_SECRET_KEY_IDS || FALLBACK_WEB_SEARCH_SECRET_KEY_IDS;
+    },
     normalizeWebSearchState,
     buildWebSearchSectionMarkup,
     resolveWebSearchKeySaveClickEvent,

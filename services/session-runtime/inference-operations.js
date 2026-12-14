@@ -31,7 +31,7 @@ function refusalReason(error) {
 // One gateway belongs to one admitted execution attempt. Route and authority are
 // application capabilities; reverse RPC can name an operation but cannot route it.
 class InferenceOperations {
-  constructor({ lanes, route, requestId, sessionId, authorityRevision, assertCurrent,
+  constructor({ lanes, route, requestId, sessionId, authorityRevision, getAuthorityRevision = null, assertCurrent,
     maxOperations = MAX_REQUEST_OPERATIONS, budget = null, initialLease = null,
     fallbackRoutes = [], helperRoutes = [], assertRouteCurrent = () => {} } = {}) {
     // Row 179: a cloud turn's delegate children may run on one local helper
@@ -51,10 +51,12 @@ class InferenceOperations {
         || item.resource_class !== route.resource_class)
       || !helpersValid
       || typeof assertRouteCurrent !== 'function'
+      || (getAuthorityRevision !== null && typeof getAuthorityRevision !== 'function')
       || !Number.isSafeInteger(maxOperations) || maxOperations < 1 || maxOperations > MAX_REQUEST_OPERATIONS) {
       throw new TypeError('runtime_inference_binding_invalid');
     }
     Object.assign(this, { lanes, route, requestId, sessionId, authorityRevision, assertCurrent, maxOperations, budget });
+    this._getAuthorityRevision = getAuthorityRevision;
     this.operations = new Map();
     this.routes = new Map([route, ...fallbackRoutes, ...helperRoutes].map(item => [item.engine_type, item]));
     this.assertRouteCurrent = assertRouteCurrent;
@@ -88,22 +90,33 @@ class InferenceOperations {
     } finally { this.reserving = false; }
   }
 
+  _currentAuthorityRevision() {
+    if (typeof this._getAuthorityRevision === 'function') {
+      const current = this._getAuthorityRevision();
+      return typeof current === 'string' && TOKEN.test(current) ? current : '';
+    }
+    return this.authorityRevision;
+  }
+
   handle(params) {
     const id = typeof params?.operation_id === 'string' && TOKEN.test(params.operation_id)
       ? params.operation_id : '';
     const reject = reason => response(id, 'rejected', reason);
+    const expectedRevision = params?.phase === 'settle'
+      ? (this.operations.get(id)?.admittedRevision || this._currentAuthorityRevision())
+      : this._currentAuthorityRevision();
     if (!params || typeof params !== 'object' || Array.isArray(params)
       || params.api_version !== API_VERSION || params.schema_version !== 1
       || params.kind !== 'inference' || !id
       || params.request_id !== this.requestId || params.session_id !== this.sessionId
-      || params.authority_revision !== this.authorityRevision) return reject('inference_authority_mismatch');
+      || !expectedRevision || params.authority_revision !== expectedRevision) return reject('inference_authority_mismatch');
     const keys = Object.keys(params).sort().join(',');
     const admitKeys = this.budget?.requiresMaxima ? BUDGET_ADMIT_KEYS : ADMIT_KEYS;
     if (params.phase === 'admit' && keys === admitKeys) {
       if (typeof params.engine_type !== 'string' || !this.routes.has(params.engine_type)) {
         return reject('inference_provider_mismatch');
       }
-      return this._admit(id, params.maxima, this.routes.get(params.engine_type));
+      return this._admit(id, params.maxima, this.routes.get(params.engine_type), params.authority_revision);
     }
     if (params.phase === 'settle' && keys === SETTLE_KEYS
       && ['succeeded', 'failed', 'cancelled'].includes(params.status)
@@ -114,12 +127,12 @@ class InferenceOperations {
     return reject('inference_operation_invalid');
   }
 
-  _admit(id, maxima, route = this.route) {
+  _admit(id, maxima, route = this.route, admittedRevision = this._currentAuthorityRevision()) {
     const reject = reason => response(id, 'rejected', reason);
     if (this.closed) return reject('inference_request_closed');
     if (this.operations.has(id)) return reject('inference_operation_duplicate');
     if (this.operations.size >= this.maxOperations) return reject('inference_operation_capacity');
-    const record = { lease: null, state: 'admitting', outcome: null, budgetPending: false, budget: null };
+    const record = { lease: null, state: 'admitting', outcome: null, budgetPending: false, budget: null, admittedRevision };
     this.operations.set(id, record);
     try {
       this.assertCurrent();

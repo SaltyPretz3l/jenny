@@ -16,6 +16,7 @@ const { command } = require('../helpers/command-router-fixture');
 const { createTeamHttpFixture, pause, randomPublicKey, waitUntil } = require('./helpers/team-http-fixture');
 const { createTeamHostFixture } = require('./helpers/team-host-fixture');
 const packageJson = require('../../package.json');
+require('./helpers/no-disk-flush').stubForFile();
 
 const FORBIDDEN = 403;
 

@@ -10,7 +10,12 @@ from pathlib import Path
 
 import pytest
 
-from sidecar.ai.mcp import builtin_request_scope, builtin_server, builtin_server_ledger
+from sidecar.ai.mcp import (
+    builtin_request_scope,
+    builtin_server,
+    builtin_server_arguments,
+    builtin_server_ledger,
+)
 from sidecar.ai.mcp.builtin_server import BuiltinTool
 from sidecar.ai.tools.contracts import ToolExecutionFailure
 from sidecar.ai.tools.workspace import WorkspaceGuard
@@ -70,7 +75,7 @@ def test_early_failure_reports_an_unbound_operation_id_as_none(
     def refuse(*_args: object, **_kwargs: object) -> object:
         raise ToolExecutionFailure(code="CMP-TOOL-0004", message="bad scope")
 
-    monkeypatch.setattr(builtin_server, "_prepare_call_arguments", refuse)
+    monkeypatch.setattr(builtin_server_arguments, "_prepare_call_arguments", refuse)
     response = _call(_tool(lambda _a, _w: "never"), tmp_path, {})
     assert response["error"]["data"]["operation_id"] is None
 

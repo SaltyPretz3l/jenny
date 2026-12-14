@@ -10,7 +10,7 @@ const assert = require('node:assert/strict');
 const { JSDOM } = require('jsdom');
 
 const toolCallUtils = require('../renderer/chat/tool-call-utils');
-const { escapeHtml, normalizeString } = require('../renderer/shared/string-utils');
+const { escapeHtml, normalizeString } = require('../shared/string-utils');
 const { createToolCallStatus } = require('../renderer/chat/tool-call-status');
 const { createToolRunUtils } = require('../renderer/chat/tool-run-utils');
 const { createToolRowExpansionState } = require('../renderer/chat/renderer-tool-row-expansion-state');
@@ -55,15 +55,15 @@ test('tool-run-utils folds, groups and summarizes runs with the injected vocabul
   // Row 192 C6: an approved step folds under the steps heading; an Answers run still keeps it apart (no jump there).
   assert.equal(runs.isToolRunFoldable({ toolName: 'run_command', status: 'completed', approvalRequested: true, scope: 'ledger' }), true);
   assert.equal(runs.isToolRunFoldable({ toolName: 'run_command', status: 'completed', approvalRequested: true }), false);
-  // Row 206 C1: a turn with no note is its heading alone, running and finished; with a note, run lines, lone steps
-  // and a run's rows are eligible, and thinking never is.
+  // Row 206 C1 / 2026-12-11 F1 + D2 B: a turn with no note is its heading alone; with a note, run lines, lone steps,
+  // a run's rows, and standalone finished reasoning are eligible, while streaming reasoning and non-reasoning notes are not.
   const tailMembers = [
-    { kind: 'note' }, { kind: 'run' }, { kind: 'step', inRun: true }, { kind: 'note', inRun: true }, { kind: 'step', inRun: true },
-    { kind: 'step' }, { kind: 'note' },
+    { kind: 'note' }, { kind: 'run' }, { kind: 'step', inRun: true }, { kind: 'note', inRun: true, reasoning: true }, { kind: 'step', inRun: true },
+    { kind: 'step' }, { kind: 'note', reasoning: true }, { kind: 'note', reasoning: true, streaming: true },
   ];
-  assert.deepEqual(runs.workLedgerTail(tailMembers), [false, false, false, false, false, false, false]);
+  assert.deepEqual(runs.workLedgerTail(tailMembers), [false, false, false, false, false, false, false, false]);
   assert.deepEqual(runs.workLedgerTail([{ kind: 'note', text: true, pinned: true }, ...tailMembers]),
-    [true, false, true, true, true, true, true, false]);
+    [true, false, true, true, true, true, true, true, false]);
   // Text is pinned; with text a settled turn keeps the same shape; with none it folds whole (pins aside).
   assert.deepEqual(runs.workLedgerTail([{ kind: 'note', text: true, pinned: true }, { kind: 'run' }, { kind: 'step', inRun: true }, { kind: 'note' }]),
     [true, true, true, false]);
@@ -197,6 +197,110 @@ test('shell subscriptions bind in order and a signed-out auth push resets the re
   subscriptions.dispose();
   cleanups.forEach((cleanup) => cleanup());
   assert.ok(order.includes('auth.off'));
+});
+
+test('shell subscriptions join in-flight boot ready load on progress ticks and refresh on config_refresh', async (t) => {
+  const hadWindow = Object.prototype.hasOwnProperty.call(globalThis, 'window');
+  const previousWindow = globalThis.window;
+  t.after(() => { if (hadWindow) globalThis.window = previousWindow; else delete globalThis.window; });
+  const handlers = {};
+  const subscribe = (name) => (handler) => { handlers[name] = handler; return () => {}; };
+  globalThis.window = {
+    jennyShell: {
+      diagnostics: { logs: { onEntry: subscribe('logs') } },
+      backend: { onStatus: subscribe('backend') },
+      lifecycle: { onProgress: subscribe('lifecycle') },
+      auth: { onState: subscribe('auth'), getState: async () => ({ authenticated: true }) },
+    },
+  };
+  let resolveSessions;
+  const sessionsGate = new Promise((res) => { resolveSessions = res; });
+  const counts = { loadSessions: 0, refreshSnapshots: 0, refreshApprovedMemories: 0, refreshComposerToolToggles: 0 };
+  const state = { backend: { phase: 'starting', runtime_phase: 'starting' }, auth: { authenticated: true }, ui: {} };
+  const subscriptions = createChatShellSubscriptions({
+    state,
+    callbacks: {
+      appendClientLog() {},
+      getRendererElapsedMs: () => 10,
+      handleLifecycleBackendStatus() {},
+      handleLifecycleProgress() {},
+      loadSessions: async () => { counts.loadSessions += 1; await sessionsGate; },
+      refreshApprovedMemories: async () => { counts.refreshApprovedMemories += 1; },
+      refreshComposerToolToggles: async () => { counts.refreshComposerToolToggles += 1; },
+      refreshSnapshots: async () => { counts.refreshSnapshots += 1; },
+      renderAll() {},
+      resetPanes() {},
+      scheduleLogRender() {},
+      syncBackendActivityFromStatus() {},
+    },
+    TOAST_SOURCE: {},
+    thinkingController: { prune() {}, resumeAutoScroll() {} },
+    backendRecoveryUtils: { recoverInflightSendsForUnusableBackend() {} },
+    asyncFence: require('../renderer/shared/async-fence'),
+    clearThreadBranchCollapseState() {},
+  });
+  t.after(() => subscriptions.dispose());
+  subscriptions.bind(() => {});
+
+  // Event 1: runtime ready while model loads -> starts loadSessions.
+  const firstPush = handlers.backend({ phase: 'model_loading', runtime_phase: 'ready', model_state: 'loading', transition_kind: 'boot' });
+  await new Promise((r) => setImmediate(r));
+  // Event 2: overlapping progress tick arrives while loadSessions is still in flight.
+  const secondPush = handlers.backend({ phase: 'model_loading', runtime_phase: 'ready', model_state: 'loading', detail: 'Loading 40%' });
+  await new Promise((r) => setImmediate(r));
+  resolveSessions();
+  await Promise.all([firstPush, secondPush]);
+
+  assert.equal(counts.loadSessions, 1, 'boot session load deduplicates across overlapping pushes');
+  assert.equal(counts.refreshApprovedMemories, 1, 'overlapping push joins boot flight and still loads memories');
+  assert.equal(counts.refreshSnapshots, 1);
+
+  // Event 3: config_refresh while runtime stays ready -> refreshes snapshots & tool toggles, not sessions/memories.
+  await handlers.backend({ phase: 'ready', runtime_phase: 'ready', model_state: 'ready', transition_kind: 'config_refresh' });
+  assert.equal(counts.loadSessions, 1);
+  assert.equal(counts.refreshApprovedMemories, 1);
+  assert.equal(counts.refreshSnapshots, 2);
+  assert.ok(counts.refreshComposerToolToggles >= 2);
+});
+
+test('a failed deferred Settings apply in the log stream shows one warning toast', (t) => {
+  const hadWindow = Object.prototype.hasOwnProperty.call(globalThis, 'window');
+  const previousWindow = globalThis.window;
+  t.after(() => { if (hadWindow) globalThis.window = previousWindow; else delete globalThis.window; });
+  const handlers = {};
+  const subscribe = (name) => (handler) => { handlers[name] = handler; return () => {}; };
+  globalThis.window = { jennyShell: {
+    diagnostics: { logs: { onEntry: subscribe('logs') } }, backend: { onStatus: subscribe('backend') },
+    lifecycle: { onProgress: subscribe('lifecycle') }, auth: { onState: subscribe('auth') },
+  } };
+  const toasts = [];
+  const subscriptions = createChatShellSubscriptions({
+    state: { ui: { activeView: 'chat' } },
+    callbacks: {
+      pushIncomingLog() {},
+      scheduleLogRender() {},
+      showToastMessage: (message, options) => { toasts.push({ message, options }); return 'toast-1'; },
+    },
+    TOAST_SOURCE: { settings: 'shell.settings' },
+    thinkingController: { prune() {}, resumeAutoScroll() {} },
+    backendRecoveryUtils: { recoverInflightSendsForUnusableBackend() {} },
+    asyncFence: require('../renderer/shared/async-fence'),
+    clearThreadBranchCollapseState() {},
+  });
+  t.after(() => subscriptions.dispose());
+  subscriptions.bind(() => {});
+
+  handlers.logs({ level: 'WARN', event: 'sidecar.config_refresh_failed', details: {} });
+  handlers.logs({ level: 'INFO', event: 'sidecar.deferred_config_refresh_superseded', details: {} });
+  assert.equal(toasts.length, 0, 'only the deferred-apply failure becomes a toast');
+
+  handlers.logs({ level: 'WARN', event: 'sidecar.deferred_config_refresh_failed', details: { reason: 'feature_settings_updated' } });
+  assert.equal(toasts.length, 1);
+  assert.match(toasts[0].message, /saved, but Jenny could not apply it/);
+  assert.equal(toasts[0].options.title, 'Settings change not applied yet');
+  assert.equal(toasts[0].options.tone, 'warning');
+  assert.equal(toasts[0].options.source, 'shell.settings');
+  assert.equal(toasts[0].options.dedupeKey, 'settings-refresh:deferred-apply');
 });
 
 test('approval card and message action bindings claim only their own clicks', (t) => {

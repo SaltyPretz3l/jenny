@@ -328,6 +328,9 @@ function installReaderOverlay(S) {
     try {
       if (kind === 'waitEnd') {
         if (S.cue.host) release(S.cue, 'wait');
+      } else if (kind === 'openingEnd') {
+        // The load settled: the "Opening host" pill goes now instead of on its 8 s timer.
+        if (S.cue.host) release(S.cue, 'corner');
       } else if (kind === 'askEnd') {
         if (S.cue.host) {
           release(S.cue, 'ask');

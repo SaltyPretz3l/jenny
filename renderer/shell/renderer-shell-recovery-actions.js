@@ -189,6 +189,18 @@
         await restartSidecarForRecovery();
         return;
       }
+      if (action === 'continue_turn') {
+        // An approved step that did not run: the turn's earlier tools already ran, so continue the
+        // session with a message instead of replaying the turn.
+        const continueSessionId = String(payload?.sessionId || state.currentSessionId || '').trim();
+        if (!continueSessionId || typeof windowRef.rendererSendChatPrompt !== 'function') {
+          showComposerActionError(new Error('Jenny cannot continue this turn right now.'), jt('shell.runtime.continueUnavailable', 'Continue Unavailable'));
+          return;
+        }
+        await windowRef.rendererSendChatPrompt(
+          jt('chat.errorRecovery.continueMessage', 'Please continue from where you stopped.'), continueSessionId);
+        return;
+      }
       if (action === 'resume_paused_reply' || action === 'rerun_interrupted_reply') {
         // Gate F9: one copy of an interrupted reply. Resume moves the run the
         // restart paused; a run with no checkpoint cannot resume, so Run again
@@ -253,6 +265,7 @@
           }
           state.sessions = (Array.isArray(state.sessions) ? state.sessions : []).map((session) =>
             (String(session?.id || '').trim() === lockdownSessionId ? { ...session, lockdown: false } : session));
+          state.sessionsRevision = (state.sessionsRevision || 0) + 1;
           renderAll();
           appendClientLog('INFO', 'sessions.offline_lockdown_updated', {
             sessionId: lockdownSessionId,

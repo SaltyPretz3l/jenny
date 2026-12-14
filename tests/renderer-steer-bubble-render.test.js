@@ -9,8 +9,8 @@ const { createTurnRowRenderUtils } = require('../renderer/chat/renderer-turn-row
 const contextUsageUtils = require('../renderer/chat/renderer-context-usage-utils');
 const { createTranscriptActionRenderer } = require('../renderer/chat/renderer-transcript-actions');
 const { buildMessageActionModel, resolveRegenerateRequest } = require('../renderer/chat/chat-bubble-action-utils');
-const { projectTurnTree } = require('../renderer/chat/renderer-turn-tree-projector');
-const { projectTurnRows } = require('../renderer/chat/renderer-turn-row-projector');
+const { projectTurnTree } = require('../shared/renderer-turn-tree-projector');
+const { projectTurnRows } = require('../renderer/chat/renderer-stream-rehydrate');
 const { indexRowsByRenderMessageId } = require('../renderer/chat/renderer-render-message-index-utils');
 
 function escapeHtml(value) {

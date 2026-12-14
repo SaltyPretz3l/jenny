@@ -315,11 +315,20 @@
       return jt('models.tuning.apiRunsOn', 'Runs on {provider} (your API key).', { provider: instanceOf(modelId)?.label || instanceIdOf(modelId) });
     }
 
+    function modelOf(modelId) {
+      var modelPart = String(modelId || '').slice(PREFIX.length + instanceIdOf(modelId).length + 1);
+      return (instanceOf(modelId)?.models || []).find(function (candidate) { return candidate.id === modelPart; }) || null;
+    }
+
     // The model's window as the provider reports it (Limits… in Settings), or 0.
     function windowTokens(modelId) {
-      var modelPart = String(modelId || '').slice(PREFIX.length + instanceIdOf(modelId).length + 1);
-      var model = (instanceOf(modelId)?.models || []).find(function (candidate) { return candidate.id === modelPart; });
-      return Number(model?.limits?.context_length) || 0;
+      return Number(modelOf(modelId)?.limits?.context_length) || 0;
+    }
+
+    // The window the owner pinned in Limits…, or 0. A pin replaces the silent 200K default:
+    // the sidecar then summarizes at the ratio of that window (resolve_auto_compact_tokens).
+    function pinnedWindow(modelId) {
+      return modelOf(modelId)?.limits?.sources?.context_length === 'pin' ? windowTokens(modelId) : 0;
     }
 
     function boundsOf(state) {
@@ -363,7 +372,14 @@
       var saved = savedOf(ctx.state, ctx.modelId);
       var custom = saved != null && PRESETS.indexOf(saved) < 0;
       var label = jt('models.tuning.summarizeAt', 'Summarize at');
-      var options = [{ value: '', label: jt('models.tuning.apiSummarizeDefault', 'Default ({tokens})', { tokens: formatTokens(bounds.default) }) }]
+      var pinned = pinnedWindow(ctx.modelId);
+      var ratio = Number(ctx.state?.ratioByModel?.[ctx.modelId]) || r.RATIO_DEFAULT;
+      var effective = pinned ? Math.round(pinned * ratio) : bounds.default;
+      var defaultLabel = pinned
+        ? jt('models.tuning.apiSummarizePinnedDefault', 'Default ({percent}% of {window} \u00b7 {tokens})',
+          { percent: Math.round(ratio * 100), window: formatTokens(pinned), tokens: formatTokens(effective) })
+        : jt('models.tuning.apiSummarizeDefault', 'Default ({tokens})', { tokens: formatTokens(bounds.default) });
+      var options = [{ value: '', label: defaultLabel }]
         .concat(PRESETS.map(function (step) { return { value: String(step), label: formatTokens(step) }; }))
         .concat([{ value: CUSTOM, label: jt('models.tuning.contextCustom', 'Custom…') }]);
       var control = ctx.selectField({
@@ -383,7 +399,7 @@
         escapeHtml: ctx.escapeHtml, actionButton: ctx.actionButton, key: 'compactTokens', label: label,
         desc: jt('models.tuning.apiSummarizeDesc', 'Older turns are summarized once the chat reaches this many tokens.'),
         tip: jt('models.tuning.apiSummarizeTip', 'Every message re-sends the whole chat, so a long chat costs more per message. Summarizing sooner keeps each message cheaper; later keeps more detail. {min} to {max} tokens, default {default}.',
-          { min: num(bounds.min), max: num(bounds.max), default: num(bounds.default) }),
+          { min: num(bounds.min), max: num(bounds.max), default: num(effective) }),
         note: noteText(), controlHtml: control, revertable: true, stack: true,
       });
     }

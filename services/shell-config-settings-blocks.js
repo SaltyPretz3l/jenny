@@ -10,7 +10,7 @@
  */
 const { CONFIG_ERROR_CODES } = require('./backend/error-codes');
 const { FEATURE_OVERRIDE_KEYS, TOOL_SETTING_KEYS, normalizeFeatureOverrides } = require('./feature-flags');
-const { COMMAND_SANDBOX_MODES } = require('./shell-config-command-sandbox');
+const { COMMAND_SANDBOX_MODES, COMMAND_SANDBOX_INTROS } = require('./shell-config-command-sandbox');
 const { applySessionRuntimePatch } = require('./shell-config-session-runtime');
 const { applyPerformanceTelemetryPatch } = require('./shell-config-performance');
 const { applyPrimaryChatPatch } = require('./shell-config-primary-chat');
@@ -31,15 +31,23 @@ function commitBlock(service, key, next, reason, failure) {
 }
 
 const settingsBlockMethods = {
-  // One key per write: `enabled` or (row 106) `mode`. Every write persists both, so the effective
-  // mode never flips with the enabled state and older builds still read `enabled`.
+  // The block as stored, without a copy of the whole state: read on every tool call (row 214 S6).
+  getCommandSandbox() {
+    return { ...this.state.commandSandbox };
+  },
+
+  // One key per write: `enabled`, (row 106) `mode` or (row 214 Q3) `intro`. Every write persists all three,
+  // so the effective mode never flips with the enabled state and older builds still read `enabled`.
+  // A write of `enabled` is the choice being made, so it ends the one-time offer.
   updateCommandSandbox(patch) {
     const keys = patch ? Object.keys(patch) : [];
-    if (keys.length !== 1 || !(typeof patch.enabled === 'boolean' || COMMAND_SANDBOX_MODES.includes(patch.mode))) {
+    if (keys.length !== 1 || !(typeof patch.enabled === 'boolean' || COMMAND_SANDBOX_MODES.includes(patch.mode)
+      || COMMAND_SANDBOX_INTROS.includes(patch.intro))) {
       throw Object.assign(new Error('sandbox_settings_invalid'), { reason: 'sandbox_settings_invalid' });
     }
     const current = this.state.commandSandbox;
-    const next = { enabled: current.enabled, mode: current.mode, ...patch };
+    const next = { enabled: current.enabled, mode: current.mode, intro: current.intro, ...patch,
+      ...(keys[0] === 'enabled' ? { intro: 'done' } : {}) };
     const result = this._commitState({ ...this.state, commandSandbox: next }, 'command_sandbox_updated');
     if (!result.persisted) throw Object.assign(new Error('sandbox_config_write_failed'), { reason: 'sandbox_config_write_failed' });
     return result.snapshot.commandSandbox;

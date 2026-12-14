@@ -179,10 +179,14 @@
   font-weight: var(--tl-weight-body);
   color: var(--tl-status-error);
 }
-.tool-call-main:has(.tool-call-failure-summary) > .tool-call-summary,
-.tool-call-main:has(.tool-call-failure-summary) > .tool-call-row-summary {
-  flex: 0 1 auto;
-  max-width: 40%;
+/* A flag and a style query, not a class after the :has(): see the header grid in chat-tool-block-v2.css. */
+.tool-call-main:has(.tool-call-failure-summary) { --tool-row-failure-shown: 1; }
+@container style(--tool-row-failure-shown: 1) {
+  .tool-call-main.tool-call-main > .tool-call-summary,
+  .tool-call-main.tool-call-main > .tool-call-row-summary {
+    flex: 0 1 auto;
+    max-width: 40%;
+  }
 }
 
 /* Right cluster: meta + status words (when needed) + caret. */
@@ -381,9 +385,17 @@
 /* The record of a turn, quieter (row 206 C2). The heading and a run line under
    it have one shape in every state: the words, then the chevron, no leading dot,
    one left edge. Only the words and their colour change. These are the Thinking
-   view's rules: Answers keeps its own run rows and Everything draws as it did. */
+   view's rules: Answers keeps its own run rows and Everything draws as it did.
+   A settled step carries no dot at all (a failed step reads by its failure words, not a
+   red dot, so it lines up with an ok step); a step still running or waiting keeps its live
+   dot. A thought never carries one, in any state: its words start on the edge. */
 .chat-timeline[data-transcript-view="thinking"] .turn-row-list .tool-call-row-toggle > .status-dot--ok,
-.chat-timeline[data-transcript-view="thinking"] .turn-row-list .reasoning-row-header > .status-dot--ok {
+.chat-timeline[data-transcript-view="thinking"] .turn-row-list .reasoning-row-header > .status-dot--ok,
+.chat-timeline[data-transcript-view="thinking"] .turn-row-list .tool-call-row--minimal:not(
+  [data-tool-status="pending"], [data-tool-status="queued"], [data-tool-status="requested"], [data-tool-status="approved"],
+  [data-tool-status="running"], [data-tool-status="executing"], [data-tool-status="awaiting_approval"], [data-tool-status="pending_approval"]
+) .tool-call-row-toggle > .status-dot,
+.chat-timeline[data-transcript-view="thinking"] .reasoning-row-header > .status-dot {
   display: none;
 }
 
@@ -451,10 +463,23 @@
   color: var(--tl-status-warn);
 }
 
-/* Finished thinking (row 206 C10): one muted line, the name hidden, the
-   chevron after the words. */
+/* Finished thinking (row 206 C10 / PO review 2026-12-11 D1 A): quiet "Thought"
+   prefix + first sentence + chevron after the words. */
+.chat-timeline[data-transcript-view="thinking"] .turn-row-list .reasoning-row-header {
+  column-gap: var(--space-2);
+}
+
 .chat-timeline[data-transcript-view="thinking"] .turn-row-list .reasoning-row-block[data-reasoning-status="complete"] .reasoning-row-name {
-  display: none;
+  flex: none;
+  max-width: none;
+  font-weight: var(--tl-weight-label);
+  color: var(--text-muted);
+  transition: color var(--transition-fast);
+}
+
+.chat-timeline[data-transcript-view="thinking"] .turn-row-list .reasoning-row-block[data-reasoning-status="complete"] .reasoning-row-header:hover .reasoning-row-name,
+.chat-timeline[data-transcript-view="thinking"] .turn-row-list .reasoning-row-block[data-reasoning-status="complete"] .reasoning-row-header:focus-visible .reasoning-row-name {
+  color: var(--text-secondary);
 }
 
 .chat-timeline[data-transcript-view="thinking"] .turn-row-list .reasoning-row-block[data-reasoning-status="complete"] .reasoning-row-main {
@@ -462,7 +487,8 @@
   color: var(--text-muted);
 }
 
-.chat-timeline[data-transcript-view="thinking"] .turn-row-list .reasoning-row-block[data-reasoning-status="complete"] .reasoning-row-header:hover .reasoning-row-main {
+.chat-timeline[data-transcript-view="thinking"] .turn-row-list .reasoning-row-block[data-reasoning-status="complete"] .reasoning-row-header:hover .reasoning-row-main,
+.chat-timeline[data-transcript-view="thinking"] .turn-row-list .reasoning-row-block[data-reasoning-status="complete"] .reasoning-row-header:focus-visible .reasoning-row-main {
   color: var(--text-secondary);
 }
 /* ── Container rest state: transparent, railless ── */

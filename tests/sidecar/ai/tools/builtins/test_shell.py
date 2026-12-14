@@ -15,15 +15,23 @@ import pytest
 
 import sidecar.ai.tools.distill as distill_module
 from sidecar.ai.error_codes import CMP_TOOL_EXECUTION_FAILED, CMP_TOOL_IO_FAILED
+from sidecar.ai.tools.builtins import settings as shell_settings
 from sidecar.ai.tools.builtins import shell as shell_module
 from sidecar.ai.tools.builtins import shell_background as shell_background_module
-from sidecar.ai.tools.builtins import shell_settings
+from sidecar.ai.tools.builtins import (
+    shell_background_jobs,
+    shell_background_process,
+    shell_background_results,
+    shell_command_args,
+    shell_command_output,
+    shell_command_result,
+)
 from sidecar.ai.tools.builtins.shell import (
-    MAX_OUTPUT_CHARS,
     check_background_job_tool,
     configure_shell_security,
     run_command_tool,
 )
+from sidecar.ai.tools.builtins.shell_command_output import MAX_OUTPUT_CHARS
 from sidecar.ai.tools.contracts import ToolExecutionFailure
 from sidecar.ai.tools.workspace import WorkspaceGuard
 from tests.sidecar._platform_skips import make_dir_link, windows_only
@@ -42,53 +50,38 @@ def harness_flags():
         configure_shell_security(saved)
 
 
-@pytest.mark.parametrize("enabled", [True, False])
-def test_harness_environment_current_platform(monkeypatch, harness_flags, enabled):
-    harness_flags(shell_noninteractive_env=enabled)
+def test_harness_environment_current_platform(monkeypatch):
     monkeypatch.setenv("GIT_EDITOR", "code --wait")
     monkeypatch.setattr(shell_module, "_powershell_directory", lambda: None)
     env = shell_module._shell_environment()
-    if enabled:
-        assert env is not None
-        assert env["GIT_EDITOR"] == env["GIT_SEQUENCE_EDITOR"] == "false"
-        assert env["PAGER"] == env["GIT_PAGER"] == "cat"
-        assert env["GIT_TERMINAL_PROMPT"] == "0"
-        assert env["GIT_EXTERNAL_DIFF"] == ""
-        assert env["GCM_INTERACTIVE"] == "never"
-    elif os.name == "nt":
-        # Windows always hardens cwd executable lookup; nothing else is overridden.
-        assert env is not None
-        assert env["NoDefaultCurrentDirectoryInExePath"] == "1"
-        assert env["GIT_EDITOR"] == "code --wait"
-    else:
-        assert env is None
+    assert env is not None
+    assert env["GIT_EDITOR"] == env["GIT_SEQUENCE_EDITOR"] == "false"
+    assert env["PAGER"] == env["GIT_PAGER"] == "cat"
+    assert env["GIT_TERMINAL_PROMPT"] == "0"
+    assert env["GIT_EXTERNAL_DIFF"] == ""
+    assert env["GCM_INTERACTIVE"] == "never"
 
 
-@pytest.mark.parametrize("enabled", [True, False])
 @pytest.mark.parametrize("outcome", [(0, True), (0, False), (1, True), (1, False)])
 def test_harness_stream_edges_and_persisted_marker(
-    monkeypatch, tmp_path, harness_flags, enabled, outcome,
+    monkeypatch, tmp_path, outcome,
 ):
     exit_code, persist = outcome
-    harness_flags(shell_head_tail_output=enabled)
     text = "FIRST\n" + "x" * 30_000 + "\nLAST"
     monkeypatch.setattr(shell_module, "_run_owned_process", lambda *a, **kw: SimpleNamespace(
         returncode=exit_code, stdout=text, stderr=text,
     ))
     if not persist:
-        monkeypatch.setattr(shell_module, "_persist_large_output", lambda *a, **kw: None)
+        monkeypatch.setattr(shell_command_output, "_persist_large_output", lambda *a, **kw: None)
     result = run_command_tool({"command": "fixture"}, _guard(tmp_path))
     payload = json.loads(result.output)
     for key in ("stdout", "stderr"):
-        if enabled:
-            path = payload.get("full_output_display_path")
-            marker = f"\n...[middle truncated; full output: {path}]\n" if persist else (
-                "\n...[middle truncated]\n"
-            )
-            head, tail = (14_000, 6_000) if exit_code == 0 else (6_000, 14_000)
-            assert payload[key] == text[:head] + marker + text[-tail:]
-        else:
-            assert payload[key] == text[:20_000] + "\n...[truncated]"
+        path = payload.get("full_output_display_path")
+        marker = f"\n...[middle truncated; full output: {path}]\n" if persist else (
+            "\n...[middle truncated]\n"
+        )
+        head, tail = (14_000, 6_000) if exit_code == 0 else (6_000, 14_000)
+        assert payload[key] == text[:head] + marker + text[-tail:]
     if persist:
         assert Path(payload["full_output_path"]).read_text(encoding="utf-8") == text * 2
         assert result.metadata["full_output_path"] == payload["full_output_path"]
@@ -97,27 +90,20 @@ def test_harness_stream_edges_and_persisted_marker(
         assert "full_output_path" not in payload
 
 
-@pytest.mark.parametrize("enabled", [True, False])
-def test_harness_failure_stream_edges(harness_flags, enabled):
-    harness_flags(shell_head_tail_output=enabled)
+def test_harness_failure_stream_edges():
     text = "FIRST" + "x" * 30_000 + "LAST"
-    result = shell_module._truncate_failure_stream(text)
-    if enabled:
-        assert result == text[:6_000] + "\n...[middle truncated]\n" + text[-14_000:]
-    else:
-        assert result == text[-6_000:] + "\n...[earlier output omitted]"
+    result = shell_command_result._truncate_failure_stream(text)
+    assert result == text[:6_000] + "\n...[middle truncated]\n" + text[-14_000:]
 
 
-@pytest.mark.parametrize("enabled", [True, False])
-def test_harness_real_command_keeps_output_edges(monkeypatch, tmp_path, harness_flags, enabled):
-    harness_flags(shell_head_tail_output=enabled)
+def test_harness_real_command_keeps_output_edges(monkeypatch, tmp_path):
     monkeypatch.setattr(shell_module, "_run_owned_process", _REAL_RUN_OWNED_PROCESS)
     command = f'"{sys.executable}" -c "for i in range(30000): print(\'line-%05d\' % i)"'
     result = run_command_tool({"command": command}, _guard(tmp_path))
     assert result.success, result.output
     stdout = json.loads(result.output)["stdout"]
     assert "line-00000" in stdout
-    assert ("line-29999" in stdout) is enabled
+    assert "line-29999" in stdout
 
 
 def test_harness_git_commit_editor_fails_fast(monkeypatch, tmp_path, harness_flags):
@@ -288,7 +274,7 @@ def _legacy_unit_process_adapters(monkeypatch: pytest.MonkeyPatch) -> None:
         *,
         cwd: Path,
     ) -> object:
-        process = shell_background_module.subprocess.Popen(
+        process = shell_background_process.subprocess.Popen(
             argv,
             cwd=str(cwd),
             stdout=subprocess.PIPE,
@@ -297,11 +283,11 @@ def _legacy_unit_process_adapters(monkeypatch: pytest.MonkeyPatch) -> None:
             encoding="utf-8",
             errors="replace",
         )
-        return shell_background_module._ManagedBackgroundProcess(process=process)
+        return shell_background_process._ManagedBackgroundProcess(process=process)
 
     monkeypatch.setattr(shell_module, "_run_owned_process", _run_owned)
     monkeypatch.setattr(
-        shell_background_module,
+        shell_background_process,
         "_spawn_background_process",
         _spawn_background,
     )
@@ -590,7 +576,29 @@ def test_background_job_defaults_to_the_background_limit(monkeypatch, tmp_path):
 
 @pytest.mark.parametrize("arguments", [{}, {"run_in_background": False}])
 def test_foreground_default_stays_short(arguments):
-    assert shell_module._parse_timeout(arguments) == 10
+    assert shell_command_args._parse_timeout(arguments) == 10
+
+
+@pytest.mark.parametrize("command", [
+    'git commit -m "feat: x"',
+    "git -c core.hooksPath=.githooks commit -F msg.txt",
+    "git --no-pager -C sub merge main",
+    "git add a.txt && git commit -m x",
+    '"C:\\Program Files\\Git\\cmd\\git.exe" push origin main',
+    "git rebase main",
+    'git -c user.name="Jenny Bot" commit -m x',  # code review 2026-12-14: quoted values
+    'git -C "C:\\my repo" commit -m x',
+    "git --no-pager commit -m x",
+])
+def test_git_commands_that_run_hooks_default_to_the_hook_budget(command):
+    # 2026-12-14 review F7: the 10 s default stopped `git commit` mid pre-commit hook.
+    assert shell_command_args._parse_timeout({"command": command}) == 300
+
+
+@pytest.mark.parametrize("command", ["git status", "git diff HEAD", "git log -1 --format=commit", "npm test"])
+def test_other_commands_keep_the_short_default(command):
+    assert shell_command_args._parse_timeout({"command": command}) == 10
+    assert shell_command_args._parse_timeout({"command": 'git commit -m x', "timeout_seconds": 5}) == 5
 
 
 def test_timeout_returns_bounded_partial_output(
@@ -664,9 +672,7 @@ def test_timeout_persists_large_partial_output_for_recovery(
 def test_large_output_persisted_to_disk(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
-    harness_flags,
 ) -> None:
-    harness_flags(shell_head_tail_output=False)
     big = "x" * (MAX_OUTPUT_CHARS + 100)
     monkeypatch.setattr(
         "sidecar.ai.tools.builtins.shell.subprocess.run",
@@ -677,7 +683,7 @@ def test_large_output_persisted_to_disk(
 
     assert "full_output_path" in body
     assert body["full_output_complete"] is True
-    assert body["stdout"].endswith("...[truncated]")
+    assert "...[middle truncated; full output:" in body["stdout"]
 
     # Verify file was written
     full_path = Path(body["full_output_path"])
@@ -722,7 +728,7 @@ def test_background_job_returns_job_id(
             pass
 
     monkeypatch.setattr(
-        "sidecar.ai.tools.builtins.shell_background.subprocess.Popen",
+        "sidecar.ai.tools.builtins.shell_background_process.subprocess.Popen",
         FakePopen,
     )
     result = run_command_tool(
@@ -774,7 +780,7 @@ def test_background_spawn_failure_is_not_reported_as_started(
     def fail_spawn(*_args, **_kwargs):
         raise FileNotFoundError("missing shell")
 
-    monkeypatch.setattr(shell_background_module, "_spawn_background_process", fail_spawn)
+    monkeypatch.setattr(shell_background_process, "_spawn_background_process", fail_spawn)
 
     with pytest.raises(ToolExecutionFailure) as caught:
         run_command_tool(
@@ -814,9 +820,7 @@ def test_check_background_job_completed(tmp_path: Path) -> None:
 def test_check_background_job_truncates_large_output_to_file(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
-    harness_flags,
 ) -> None:
-    harness_flags(shell_head_tail_output=False)
     big_stdout = "x" * (MAX_OUTPUT_CHARS + 250)
 
     class FakePopen:
@@ -833,7 +837,7 @@ def test_check_background_job_truncates_large_output_to_file(
             pass
 
     monkeypatch.setattr(
-        "sidecar.ai.tools.builtins.shell_background.subprocess.Popen",
+        "sidecar.ai.tools.builtins.shell_background_process.subprocess.Popen",
         FakePopen,
     )
     started = run_command_tool(
@@ -851,7 +855,7 @@ def test_check_background_job_truncates_large_output_to_file(
         raise AssertionError("background job did not complete in time")
 
     assert status["output_truncated"] is True
-    assert status["stdout"].endswith("...[truncated]")
+    assert "...[middle truncated; full output:" in status["stdout"]
     full_output_path = Path(status["full_output_path"])
     assert full_output_path.exists()
     assert len(full_output_path.read_text(encoding="utf-8")) > MAX_OUTPUT_CHARS
@@ -865,7 +869,7 @@ def test_background_job_full_output_file_is_capped(
     output_cap = 128
     big_stdout = "x" * (output_cap * 20)
     monkeypatch.setattr(
-        shell_background_module,
+        shell_background_results,
         "MAX_BACKGROUND_OUTPUT_BYTES",
         output_cap,
         raising=False,
@@ -885,7 +889,7 @@ def test_background_job_full_output_file_is_capped(
             pass
 
     monkeypatch.setattr(
-        "sidecar.ai.tools.builtins.shell_background.subprocess.Popen",
+        "sidecar.ai.tools.builtins.shell_background_process.subprocess.Popen",
         FakePopen,
     )
     started = run_command_tool(
@@ -924,7 +928,7 @@ def test_start_background_job_sweeps_stale_job_directories(
     os.utime(stale_dir / "status.json", (old_time, old_time))
     os.utime(stale_dir, (old_time, old_time))
 
-    monkeypatch.setattr(shell_background_module, "JOB_RETENTION_SECONDS", 1, raising=False)
+    monkeypatch.setattr(shell_background_results, "JOB_RETENTION_SECONDS", 1, raising=False)
 
     class FakePopen:
         pid = 999
@@ -940,7 +944,7 @@ def test_start_background_job_sweeps_stale_job_directories(
             pass
 
     monkeypatch.setattr(
-        "sidecar.ai.tools.builtins.shell_background.subprocess.Popen",
+        "sidecar.ai.tools.builtins.shell_background_process.subprocess.Popen",
         FakePopen,
     )
 
@@ -991,11 +995,11 @@ def test_background_job_timeout_uses_process_tree_termination(
             self.returncode = -9
 
     process = FakePopen()
-    managed = shell_background_module._ManagedBackgroundProcess(process=process)
+    managed = shell_background_process._ManagedBackgroundProcess(process=process)
     terminated: list[float] = []
 
     monkeypatch.setattr(
-        shell_background_module,
+        shell_background_process,
         "_spawn_background_process",
         lambda argv, *, cwd: managed,
     )
@@ -1005,7 +1009,7 @@ def test_background_job_timeout_uses_process_tree_termination(
         assert job is managed
         job.process.returncode = -9
 
-    monkeypatch.setattr(shell_background_module, "_terminate_background_process", fake_terminate)
+    monkeypatch.setattr(shell_background_process, "_terminate_background_process", fake_terminate)
 
     result = run_command_tool(
         {"command": "sleep 10", "run_in_background": True, "timeout_seconds": 1},
@@ -1034,22 +1038,22 @@ def test_cleanup_active_jobs_uses_shared_tree_termination(monkeypatch: pytest.Mo
         def poll(self) -> None:
             return None
 
-    managed = shell_background_module._ManagedBackgroundProcess(process=FakePopen())
+    managed = shell_background_process._ManagedBackgroundProcess(process=FakePopen())
     terminated: list[tuple[object, float]] = []
 
     monkeypatch.setattr(
-        shell_background_module,
+        shell_background_process,
         "_terminate_background_process",
         lambda job, *, timeout_seconds: terminated.append((job, timeout_seconds)),
     )
 
-    with shell_background_module._lock:
-        shell_background_module._active_jobs["job-1"] = managed
+    with shell_background_jobs._lock:
+        shell_background_jobs._active_jobs["job-1"] = managed
 
     shell_background_module._cleanup_active_jobs()
 
     assert terminated == [(managed, 0.5)]
-    assert shell_background_module._active_jobs == {}
+    assert shell_background_jobs._active_jobs == {}
     assert managed.end_reason == shell_background_module.SHUTDOWN_END_REASON
 
 
@@ -1062,17 +1066,17 @@ def test_shutdown_kill_exit_code_reports_named_reason() -> None:
         def communicate(self, timeout: float | None = None) -> tuple[str, str]:
             return "Serving HTTP on 127.0.0.1 port 8765", ""
 
-    managed = shell_background_module._ManagedBackgroundProcess(process=KilledPopen())
+    managed = shell_background_process._ManagedBackgroundProcess(process=KilledPopen())
     managed.end_reason = shell_background_module.SHUTDOWN_END_REASON
 
-    outcome = shell_background_module._capture_background_terminal(managed, timeout_seconds=5)
+    outcome = shell_background_process._capture_background_terminal(managed, timeout_seconds=5)
 
     assert outcome.state == "failed"
     assert outcome.exit_code == 1
     assert outcome.error == shell_background_module.SHUTDOWN_END_REASON
 
     managed.end_reason = None
-    assert shell_background_module._capture_background_terminal(
+    assert shell_background_process._capture_background_terminal(
         managed, timeout_seconds=5
     ).error is None
 
@@ -1193,14 +1197,14 @@ def test_distill_and_persistence_redact_each_stream_once(
         "sidecar.ai.tools.builtins.shell.subprocess.run",
         lambda *a, **kw: SimpleNamespace(returncode=1, stdout=stdout, stderr="warn"),
     )
-    real_sanitize = shell_module.sanitize_tool_output_no_truncate
+    real_sanitize = shell_command_output.sanitize_tool_output_no_truncate
     sanitized: list[str] = []
 
     def counting_sanitize(text: object, **kwargs: object) -> str:
         sanitized.append(str(text))
         return real_sanitize(text, **kwargs)
 
-    monkeypatch.setattr(shell_module, "sanitize_tool_output_no_truncate", counting_sanitize)
+    monkeypatch.setattr(shell_command_output, "sanitize_tool_output_no_truncate", counting_sanitize)
     distill_module.configure_distill({"tools_distill_enabled": True})
 
     result = run_command_tool({"command": "pytest"}, _guard(tmp_path))
@@ -1282,7 +1286,7 @@ def test_distill_flag_on_oversized_input_skipped(
 
 
 # ── Internal-destination guard (P0-2 stopgap for WIDE-002) ────────────
-# _persist_large_output (shell.py) and _write_status (shell_background.py)
+# _persist_large_output (shell_command_output.py) and _write_status (shell_background.py)
 # assemble .jenny-relative destinations and must refuse to write through a
 # symlink or Windows reparse point anywhere on that chain.
 
@@ -1294,14 +1298,14 @@ def test_persist_large_output_returns_none_on_guarded_store_refusal(
         raise ToolExecutionFailure(code=CMP_TOOL_IO_FAILED, message="unsafe", retryable=True)
 
     monkeypatch.setattr(
-        shell_module.GuardedWorkspaceStore,
+        shell_command_output.GuardedWorkspaceStore,
         "write_text_atomic",
         _fail,
     )
     guard = _guard(tmp_path)
     big = "x" * (MAX_OUTPUT_CHARS + 10)
 
-    result = shell_module._persist_large_output(guard, big, "abc123abc123")
+    result = shell_command_output._persist_large_output(guard, big, "abc123abc123")
 
     assert result is None
     assert not (tmp_path / ".jenny" / "tool-results").exists()
@@ -1313,7 +1317,7 @@ def test_persist_large_output_still_writes_when_destination_is_safe(
     guard = _guard(tmp_path)
     big = "y" * (MAX_OUTPUT_CHARS + 10)
 
-    result = shell_module._persist_large_output(guard, big, "abc123abc123")
+    result = shell_command_output._persist_large_output(guard, big, "abc123abc123")
 
     assert result is not None
     result_path = Path(result.absolute_path)
@@ -1329,7 +1333,7 @@ def test_persist_large_output_redacts_secrets_before_disk_write(tmp_path: Path) 
         f"api_key={token}\nhttps://example.test/file?X-Amz-Signature={signature}"
     )
 
-    result = shell_module._persist_large_output(guard, big, "abc123abc123")
+    result = shell_command_output._persist_large_output(guard, big, "abc123abc123")
 
     assert result is not None
     persisted = Path(result.absolute_path).read_text(encoding="utf-8")
@@ -1348,7 +1352,7 @@ def test_persist_large_output_quarantines_junctioned_tool_results_dir(tmp_path: 
     make_dir_link(jenny / "tool-results", elsewhere)
     guard = _guard(tmp_path)
     big = "z" * (MAX_OUTPUT_CHARS + 10)
-    outcome = shell_module._persist_large_output(guard, big, "abc123abc123")
+    outcome = shell_command_output._persist_large_output(guard, big, "abc123abc123")
 
     assert outcome is not None
     assert Path(outcome.absolute_path).read_text(encoding="utf-8") == big
@@ -1417,7 +1421,7 @@ def test_terminal_status_and_full_output_are_redacted_before_persistence(
     token = "ghp_" + ("a" * 24)
     stdout = ("ordinary output\n" * 2_000) + f"token={token}"
 
-    status = shell_background_module._build_terminal_status(
+    status = shell_background_results._build_terminal_status(
         job_id="abc123abc123",
         state="completed",
         exit_code=0,

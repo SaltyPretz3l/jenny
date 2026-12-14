@@ -3,8 +3,17 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { JSDOM } = require('jsdom');
+const { assertDeclares, loadCascade, parseCss } = require('./helpers/css-cascade');
 
 const ROOT = path.resolve(__dirname, '..');
+const FOUNDATION = { sheet: 'styles/foundation.css' };
+const SHELL_CHROME = { sheet: 'styles/shell-chrome.css' };
+const COMMAND_PALETTE = { sheet: 'styles/command-palette.css' };
+const css = loadCascade({ sheets: [FOUNDATION.sheet, SHELL_CHROME.sheet, COMMAND_PALETTE.sheet] });
+
+// Every property and value one sheet itself declares, as lines of text.
+const declarationText = (sheet) => css.rules.filter((rule) => rule.sheet === sheet)
+  .flatMap((rule) => rule.declarations.map(([prop, value]) => `${prop}: ${value}`)).join('\n');
 
 function readRepoFile(...parts) {
   return fs.readFileSync(path.join(ROOT, ...parts), 'utf8');
@@ -58,119 +67,82 @@ test('the palette trigger is a keycap pill with a prompt glyph, never a magnifyi
   assert.equal(pill.getAttribute('data-i18n-aria-label'), 'titlebar.commandPalette.openLabel');
   assert.equal(pill.getAttribute('data-i18n-title'), 'titlebar.commandPalette.openTitle');
   assert.ok(pill.classList.contains('hidden'), 'it starts hidden until the palette binds');
-  const css = readRepoFile('styles', 'foundation.css');
-  assert.match(css, /\.kbd\s*\{[^}]*white-space:\s*nowrap;/, 'a keycap never wraps');
+  assertDeclares(css, '.kbd', { 'white-space': 'nowrap' }, FOUNDATION); // a keycap never wraps
 });
 
 test('pinned-note titlebar tabs opt out of the draggable region', () => {
-  const shellChromeCss = readRepoFile('styles', 'shell-chrome.css');
-  assert.match(
-    shellChromeCss,
-    /\.pin-tabs\s*,\s*\.pin-tab\s*\{[\s\S]*-webkit-app-region:\s*no-drag;/,
+  const listed = css.rulesFor('.pin-tabs', SHELL_CHROME).filter((rule) => rule.selectors.includes('.pin-tab'));
+  assert.ok(listed.length > 0, 'one rule lists .pin-tabs and .pin-tab');
+  assert.ok(
+    listed.some((rule) => rule.declarations.some(([prop, value]) => prop === '-webkit-app-region' && value === 'no-drag')),
     'pinned-note tabs must opt out of the draggable titlebar region so clicks select instead of drag'
   );
 });
 
 test('titlebar CSS: bounded tracks, a guaranteed drag gutter, a nav row below 1200px', () => {
-  const foundationCss = readRepoFile('styles', 'foundation.css');
-  const shellChromeCss = readRepoFile('styles', 'shell-chrome.css');
-
-  assert.match(
-    foundationCss,
-    /\.titlebar\s*\{[^}]*grid-template-columns:\s*auto\s+minmax\(0,\s*max-content\)\s+minmax\(var\(--titlebar-drag-gutter\),\s*1fr\)\s+auto\s+auto;[^}]*grid-template-areas:\s*"brand nav gutter status controls";/,
-    'brand, nav (the track that yields), gutter, cluster and window controls'
-  );
-  assert.doesNotMatch(foundationCss, /--toprail-height/, 'the rail row is retired and its token is gone');
-  assert.match(foundationCss, /--titlebar-row-height:\s*52px;/);
-  assert.match(
-    shellChromeCss,
-    /@media \(max-width: 1199px\)\s*\{\s*:root\s*\{\s*--titlebar-nav-row-height:\s*40px;/,
-    'below 1200px the nav drops to a 40px second row'
-  );
-  assert.ok(shellChromeCss.includes('.titlebar-status {'), 'the cluster rule exists');
-  assert.doesNotMatch(
-    shellChromeCss.slice(shellChromeCss.indexOf('.titlebar-status {')),
-    /^\.titlebar-status\s*\{[^}]*-webkit-app-region:\s*no-drag;/,
-    'no-drag is scoped to the interactive children of the cluster, not its gaps'
-  );
-  assert.match(
-    shellChromeCss,
-    /\.window-controls\s*\{[^}]*grid-area:\s*controls;[^}]*flex-shrink:\s*0;[^}]*align-self:\s*stretch;/,
-    'window controls sit in their own track and never shrink'
-  );
-  assert.match(
-    shellChromeCss,
-    /\.window-button\s*\{[\s\S]*-webkit-app-region:\s*no-drag;/,
-    'each window control button must opt out of the draggable titlebar region'
-  );
+  assertDeclares(css, '.titlebar', {
+    'grid-template-columns': 'auto minmax(0, max-content) minmax(var(--titlebar-drag-gutter), 1fr) auto auto',
+    'grid-template-areas': '"brand nav gutter status controls"',
+  }, FOUNDATION); // brand, nav (the track that yields), gutter, cluster and window controls
+  assert.doesNotMatch(declarationText(FOUNDATION.sheet), /--toprail-height/, 'the rail row is retired and its token is gone');
+  assert.ok(css.rulesMatching((rule) => rule.declarations.some(([prop, value]) => prop === '--titlebar-row-height' && value === '52px'), FOUNDATION).length > 0);
+  // below 1200px the nav drops to a 40px second row
+  assertDeclares(css, ':root', { '--titlebar-nav-row-height': '40px' }, { ...SHELL_CHROME, at: '@media (max-width: 1199px)' });
+  assert.ok(css.rulesFor('.titlebar-status', SHELL_CHROME).length > 0, 'the cluster rule exists');
+  // no-drag is scoped to the interactive children of the cluster, not its gaps
+  assert.equal(css.declares('.titlebar-status', '-webkit-app-region', 'no-drag', SHELL_CHROME), false, 'the cluster itself is not no-drag');
+  // window controls sit in their own track and never shrink
+  assertDeclares(css, '.window-controls', { 'grid-area': 'controls', 'flex-shrink': '0', 'align-self': 'stretch' }, SHELL_CHROME);
+  // each window control button must opt out of the draggable titlebar region
+  assertDeclares(css, '.window-button', { '-webkit-app-region': 'no-drag' }, SHELL_CHROME);
 });
 
 test('narrow titlebar bounds status content without sacrificing the brand or window controls', () => {
-  const shellChromeCss = readRepoFile('styles', 'shell-chrome.css');
-  const commandPaletteCss = readRepoFile('styles', 'command-palette.css');
-  const mediaStart = shellChromeCss.indexOf('@media (max-width: 480px)');
-  assert.ok(mediaStart >= 0, 'narrow titlebar media block should exist');
-  const media = shellChromeCss.slice(mediaStart);
+  const narrow = { ...SHELL_CHROME, at: '@media (max-width: 480px)' };
+  assert.ok(css.rulesMatching(/./, narrow).length > 0, 'narrow titlebar media block should exist');
 
-  assert.match(
-    media,
-    /\.titlebar\s*\{[^}]*grid-template-columns:\s*auto\s+0\s+minmax\(0,\s*1fr\)\s+auto;/,
-    'narrow titlebar should reserve fixed brand and window-control tracks around a bounded status track'
-  );
-  assert.match(
-    media,
-    /\.titlebar-status\s*\{[^}]*overflow:\s*hidden;/,
-    'narrow status content must not paint through the wordmark or controls'
-  );
-  assert.match(
-    media,
-    /\.titlebar-status\s*>\s*\.metric-list\s*\{[^}]*display:\s*none;/,
-    'nonessential telemetry should yield at narrow widths'
-  );
-  assert.doesNotMatch(media, /\.window-(controls|button)/, 'the <=480px block never touches the window cluster');
-  assert.match(
-    commandPaletteCss,
-    /@media\s*\(max-width:\s*320px\)\s*\{[\s\S]*?\.titlebar-palette-pill\s*\{[^}]*display:\s*none;/,
-    'the duplicate palette affordance should yield when brand and window controls consume the ultranarrow titlebar'
-  );
+  // narrow titlebar should reserve fixed brand and window-control tracks around a bounded status track
+  assertDeclares(css, '.titlebar', { 'grid-template-columns': 'auto 0 minmax(0, 1fr) auto' }, narrow);
+  // narrow status content must not paint through the wordmark or controls
+  assertDeclares(css, '.titlebar-status', { overflow: 'hidden' }, narrow);
+  // nonessential telemetry should yield at narrow widths
+  assertDeclares(css, '.titlebar-status > .metric-list', { display: 'none' }, narrow);
+  assert.equal(css.rulesMatching(/\.window-(controls|button)/, narrow).length, 0, 'the <=480px block never touches the window cluster');
+  // the duplicate palette affordance should yield when brand and window controls consume the ultranarrow titlebar
+  assertDeclares(css, '.titlebar-palette-pill', { display: 'none' }, { ...COMMAND_PALETTE, at: '@media (max-width: 320px)' });
 });
 
 test('machine-load read-out: fixed slots and tabular figures, no refresh button styling', () => {
-  const shellChromeCss = readRepoFile('styles', 'shell-chrome.css');
-  assert.match(shellChromeCss, /\.metric-list\s*\{[^}]*font-size:\s*var\(--font-size-footnote\);[^}]*font-variant-numeric:\s*tabular-nums;/);
-  assert.match(shellChromeCss, /\.metric-item-value\[data-slot="percent"\]\s*\{[^}]*min-width:\s*5ch;/);
-  assert.match(shellChromeCss, /\.metric-item-value\[data-slot="memory"\]\s*\{[^}]*min-width:\s*7ch;/);
-  assert.match(
-    shellChromeCss,
-    /\.metric-item\[data-stale="true"\]\s*\{[^}]*opacity:\s*0\.55;/,
-    'stale GPU-derived readouts must dim'
-  );
-  assert.doesNotMatch(shellChromeCss, /\.metric-list\[role="button"\]/, 'the read-out is a group, not a refresh button');
+  assertDeclares(css, '.metric-list', { 'font-size': 'var(--font-size-footnote)', 'font-variant-numeric': 'tabular-nums' }, SHELL_CHROME);
+  assertDeclares(css, '.metric-item-value[data-slot="percent"]', { 'min-width': '5ch' }, SHELL_CHROME);
+  assertDeclares(css, '.metric-item-value[data-slot="memory"]', { 'min-width': '7ch' }, SHELL_CHROME);
+  // stale GPU-derived readouts must dim
+  assertDeclares(css, '.metric-item[data-stale="true"]', { opacity: '0.55' }, SHELL_CHROME);
+  assert.equal(css.rulesMatching(/\.metric-list\[role="button"\]/, SHELL_CHROME).length, 0, 'the read-out is a group, not a refresh button');
 });
 
 test('titlebar Jenny wordmark uses the bundled Anastasia face at a readable size and inset', () => {
-  const foundationCss = readRepoFile('styles', 'foundation.css');
-
-  assert.match(
-    foundationCss,
-    /@font-face\s*\{[^}]*font-family:\s*"Anastasia";[^}]*font-weight:\s*400;/,
-    'foundation should register the bundled Anastasia font at its real weight'
-  );
-  assert.match(
-    foundationCss,
-    /\.section-link\.titlebar-home-link\s*\{[^}]*font-family:\s*var\(--font-family-brand\);[^}]*font-size:\s*var\(--font-size-5xl\);[^}]*letter-spacing:\s*var\(--tracking-kicker-lg\);[^}]*font-weight:\s*400;/,
-    'the titlebar Jenny wordmark should use Anastasia at 24px with readable tracking and no synthesized bold'
-  );
-  assert.match(
-    foundationCss,
-    /\.titlebar\s*\{[^}]*padding-block:\s*0;[^}]*padding-inline-start:\s*var\(--space-5\);[^}]*padding-inline-end:\s*0;/,
-    'the titlebar should retain its 10px inline-start inset'
-  );
-  assert.match(
-    foundationCss,
-    /\.titlebar-brand\s*\{[^}]*padding-inline-start:\s*var\(--space-9\);/,
-    'the brand group should add 18px for a 28px effective inline-start inset'
-  );
+  // foundation should register the bundled Anastasia font at its real weight
+  const faces = css.atBlocks('@font-face')
+    .filter((block) => block.sheet === FOUNDATION.sheet)
+    .map((block) => parseCss(`face { ${block.body} }`));
+  assert.ok(faces.some((face) => face.declares('face', 'font-family', '"Anastasia"') && face.declares('face', 'font-weight', '400')),
+    'foundation should register the bundled Anastasia font at its real weight');
+  // the titlebar Jenny wordmark should use Anastasia at 24px with readable tracking and no synthesized bold
+  assertDeclares(css, '.section-link.titlebar-home-link', {
+    'font-family': 'var(--font-family-brand)',
+    'font-size': 'var(--font-size-5xl)',
+    'letter-spacing': 'var(--tracking-kicker-lg)',
+    'font-weight': '400',
+  }, FOUNDATION);
+  // the titlebar should retain its 10px inline-start inset
+  assertDeclares(css, '.titlebar', {
+    'padding-block': '0',
+    'padding-inline-start': 'var(--space-5)',
+    'padding-inline-end': '0',
+  }, FOUNDATION);
+  // the brand group should add 18px for a 28px effective inline-start inset
+  assertDeclares(css, '.titlebar-brand', { 'padding-inline-start': 'var(--space-9)' }, FOUNDATION);
 });
 
 test('titlebar window controls helper loads before chat event bindings', () => {

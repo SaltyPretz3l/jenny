@@ -24,6 +24,7 @@ const { createTransferCore } = require('./transfer-core');
 const { createProjectFileRoutes } = require('./project-file-routes');
 const { createProjectFiles } = require('./project-files');
 const { safeLogger } = require('./safe-logger');
+const { startSweeps } = require('./sweep-timer');
 const { runningTurn } = require('./turn-starter');
 
 const STAGING_DIR = 'team-uploads';
@@ -91,8 +92,8 @@ function createTeamProjectFiles({
     await folders.sweepInstalls();
     core = transfer;
     files = build(core);
-    timer = setInterval(() => { files.sweep().catch(() => log('WARN', 'team.project_files.sweep_failed')); }, SWEEP_INTERVAL_MS);
-    timer.unref?.();
+    timer = startSweeps({ tasks: [['team.project_files.sweep_failed', () => files.sweep()]], intervalMs: SWEEP_INTERVAL_MS,
+      immediate: false, warn: (event) => log('WARN', event) });
     return { ok: true };
   }
 

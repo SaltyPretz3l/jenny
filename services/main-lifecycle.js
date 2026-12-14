@@ -350,8 +350,8 @@ function registerEmergencyShutdownHandlers(nodeProcess, {
   const handleExit = typeof onExit === 'function' ? onExit : () => {};
   const handleSignal = typeof onSignal === 'function' ? onSignal : () => {};
 
-  nodeProcess.on('exit', () => {
-    handleExit();
+  nodeProcess.on('exit', (code) => {
+    handleExit(code);
   });
 
   nodeProcess.once('SIGINT', () => {

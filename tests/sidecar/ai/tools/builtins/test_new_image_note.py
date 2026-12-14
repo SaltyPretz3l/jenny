@@ -201,7 +201,7 @@ def test_builder_failure_yields_an_empty_note(
 def _image_reads(monkeypatch: pytest.MonkeyPatch):
     def configure(enabled: bool) -> None:
         monkeypatch.setitem(
-            nin.filesystem_settings._FILESYSTEM_SETTINGS, "image_read_enabled", enabled
+            nin.settings._FILESYSTEM_SETTINGS, "image_read_enabled", enabled
         )
 
     configure(True)

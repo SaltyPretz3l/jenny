@@ -1,7 +1,7 @@
 """Memory-recall overlay behaviour on the routed lane.
 
 Ported from the retired plain-chat live-stream lane: the routed
-``ChatRouter.build_chat_decision`` path now assembles these rows for every
+``AgentKernel.build_chat_decision`` path now assembles these rows for every
 mode, so the same guarantees are pinned here through the production call site.
 """
 
@@ -15,7 +15,7 @@ from sidecar.ai.context.builder import ContextBuilder
 from sidecar.ai.feature_flags import FEATURE_TOKEN_BUDGET
 from sidecar.ai.memory.contracts import GENERAL_PROJECT_ID, MemoryPolicy
 from sidecar.ai.memory.store import ApprovedMemory
-from sidecar.ai.routing.router import ChatRouter
+from sidecar.ai.routing.router import AgentKernel
 from sidecar.ai.tools.models import GenerationResult
 from sidecar.runtime.chat_models import ChatRequestContext
 
@@ -93,7 +93,7 @@ def _routed_messages(
     latest_user_content: str = "tea",
 ) -> list[dict[str, Any]]:
     engine = _CapturingEngine()
-    router = ChatRouter(
+    router = AgentKernel(
         config=replace(config, tools_workspace_root="C:/workspace", mode="assist"),
         engine=engine,
         mcp_client=_NoTools(),

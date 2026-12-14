@@ -2,15 +2,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const { SCRIPT_ORDER } = require('./helpers/renderer-shell-harness-support');
-const { loadRendererApp, waitForUi } = require('./helpers/renderer-shell-harness');
+const { loadRendererTestApp, waitForUi } = require('./helpers/renderer-shell-harness');
 
-async function loadRendererTestApp(t, options) {
-  const app = await loadRendererApp(options);
-  t.after(async () => {
-    await app.dispose();
-  });
-  return app;
-}
 
 // Two chats, one after the other. A draft makes the first chat touched: a bare New
 // chat reuses an untouched empty chat (real-app X3) instead of opening a second one.

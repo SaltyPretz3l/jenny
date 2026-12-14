@@ -127,3 +127,81 @@ def test_version_3_code_documents_with_several_chunks_are_rechunked(tmp_path: Pa
         assert by_path["notes.md"][0] == "indexed" and by_path["notes.md"][3] == 2
     finally:
         store.close()
+
+
+# Row 236 W2.4: every public mutating method bumps write_revision (vector matrix cache upkeep).
+_CATALOG_READERS = {
+    "cache_token", "chunk_rows", "chunks_missing_vectors", "close", "closed",
+    "count_missing_vectors", "count_skipped_for_cap", "counts", "document_paths",
+    "document_stats", "incomplete_sources", "model_keys", "pending_documents", "revision_key",
+    "root_counts", "roots", "schema_version", "size_bytes", "vector_rows", "write_revision",
+}
+
+
+def _catalog_writers(store: CatalogStore, root: Path) -> dict[str, object]:
+    key = str(root)
+
+    def document_id() -> int:
+        return store.pending_documents(1)[0].doc_id if store.pending_documents(1) else 1
+
+    return {
+        "add_root": lambda: store.add_root(key, key),
+        "apply_scan": lambda: store.apply_scan(key, [ScanEntry("b.md", 1, 1)]),
+        "replace_chunks": lambda: store.replace_chunks(
+            document_id(), [ChunkInput(0, "L1-1", "text")], "sha"),
+        "store_vectors": lambda: store.store_vectors(
+            "m", [(chunk.chunk_id, [1.0, 0.0]) for chunk in store.chunks_missing_vectors("m", 4)]),
+        "drop_other_models": lambda: store.drop_other_models("other"),
+        "mark_document": lambda: store.mark_document(document_id(), "failed", "x"),
+        "begin_rescan": lambda: store.begin_rescan(key),
+        "complete_scan": lambda: store.complete_scan(key),
+        "delete_roots": lambda: store.delete_roots([key]),
+    }
+
+
+def test_every_mutating_method_bumps_the_write_revision(tmp_path: Path) -> None:
+    store = CatalogStore(tmp_path / "c.db")
+    try:
+        writers = _catalog_writers(store, tmp_path / "root")
+        public = {name for name in dir(CatalogStore) if not name.startswith("_")}
+        assert public - _CATALOG_READERS == set(writers), "classify each new public method"
+        store.add_root(str(tmp_path / "root"), str(tmp_path / "root"))
+        store.apply_scan(str(tmp_path / "root"), [ScanEntry("a.md", 1, 1)])
+        for name, write in writers.items():
+            before = store.write_revision
+            write()  # type: ignore[operator]
+            assert store.write_revision > before, f"{name} returned without a revision bump"
+        before = store.revision_key()
+        with closing(sqlite3.connect(tmp_path / "c.db")) as other:
+            other.execute("INSERT INTO meta (key, value) VALUES ('probe', '1')")
+            other.commit()
+        assert store.revision_key() != before, "another connection's commit changes the key"
+    finally:
+        store.close()
+
+
+def test_vector_scan_is_ids_blobs_and_norms_and_hydration_reads_the_winners(tmp_path: Path) -> None:
+    store = CatalogStore(tmp_path / "c.db")
+    try:
+        root = str(tmp_path)
+        store.add_root(root, root)
+        store.apply_scan(root, [ScanEntry("a.md", 1, 1)])
+        doc_id = store.pending_documents(1)[0].doc_id
+        store.replace_chunks(doc_id, [ChunkInput(0, "L1-1", "alpha"), ChunkInput(1, "L2-2", "beta")],
+                             "sha-a", extraction={"status": "complete"})
+        chunks = store.chunks_missing_vectors("m", 4)
+        store.store_vectors("m", [(chunk.chunk_id, [1.0, 0.5]) for chunk in chunks])
+
+        rows, partial = store.vector_rows("m", [root], dim=2, cap=10, expired=lambda: False)
+        assert partial is False
+        assert [tuple(row)[0::3] for row in rows] == [(chunks[1].chunk_id, doc_id),
+                                                       (chunks[0].chunk_id, doc_id)]
+        assert store.document_paths([root]) == {doc_id: (root, "a.md")}
+        hydrated = store.chunk_rows([chunks[1].chunk_id, 999_999])
+        assert list(hydrated) == [chunks[1].chunk_id]
+        row = hydrated[chunks[1].chunk_id]
+        assert (row.text, row.locator, row.rel_path, row.root_path, row.source_hash) == (
+            "beta", "L2-2", "a.md", root, "sha-a")
+        assert row.extraction_json == '{"status": "complete"}'
+    finally:
+        store.close()

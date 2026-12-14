@@ -6,8 +6,6 @@
 // glides away when the reply ends.
 
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const test = require('node:test');
 
 const {
@@ -18,6 +16,7 @@ const {
 } = require('../renderer/shell/renderer-viewport-tail-cushion-utils.js');
 const { createViewportSchedulingUtils } = require('../renderer/shell/renderer-viewport-scheduling-utils.js');
 const { createScene } = require('./helpers/renderer-viewport-tail-cushion-scene.js');
+const { assertDeclares, loadCascade } = require('./helpers/css-cascade');
 
 test('a tail shrink in a followed live reply keeps the view and becomes blank room', () => {
   const scene = createScene();
@@ -183,10 +182,7 @@ test('a viewport resize retires the room', () => {
 });
 
 test('the sentinel carries the room, so the reduced-motion snap target moves with it', () => {
-  const css = fs.readFileSync(path.join(__dirname, '..', 'styles', 'chat-thread.css'), 'utf8');
-  const rule = css.match(/\.chat-thread-scroll-sentinel\s*\{[^}]*\}/);
-  assert.ok(rule, 'sentinel rule exists');
-  assert.match(rule[0], /height:\s*calc\(1px \+ var\(--chat-tail-cushion, 0px\)\)/);
+  assertDeclares(loadCascade(), '.chat-thread-scroll-sentinel', { height: 'calc(1px + var(--chat-tail-cushion, 0px))' });
 });
 
 test('the viewport sync builds the pane cushion, retires it each frame and drops it before a forced bottom', () => {

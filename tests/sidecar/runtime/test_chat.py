@@ -85,7 +85,7 @@ from sidecar.runtime.chat_resume import (
     _build_live_approval_system_prompt,
     _normalize_volatile_system_prompt_text,
 )
-from sidecar.runtime.diagnostics import StructuredLogFormatter
+from sidecar.runtime.diagnostics_handlers import StructuredLogFormatter
 from sidecar.runtime.execution_context import ExecutionContext
 from sidecar.runtime.multiplexer import SubAgentSlotAllocator
 from sidecar.runtime.turn_diagnostics import TurnDiagnosticsStore
@@ -1707,9 +1707,10 @@ def test_build_chat_send_response_externalizes_oversized_streamed_tool_payloads(
     )
 
     assert response.result["status"] == "completed"
-    assert [item["method"] for item in written] == ["tool.executing", "tool.result"]
-    executing_external = written[0]["params"]["_external_payloads"]
-    result_external = written[1]["params"]["_external_payloads"]
+    tool_notifications = [item for item in written if item["method"] != "turn.event"]
+    assert [item["method"] for item in tool_notifications] == ["tool.executing", "tool.result"]
+    executing_external = tool_notifications[0]["params"]["_external_payloads"]
+    result_external = tool_notifications[1]["params"]["_external_payloads"]
     assert "tool_input" in executing_external
     assert "output" in result_external
     assert Path(executing_external["tool_input"]["path"]).is_file()
@@ -2277,13 +2278,14 @@ def test_build_chat_send_response_emits_router_chat_done_before_post_response_wh
     )
 
     assert response.result["status"] == "completed"
-    assert order == [
+    non_turn_events = [entry for entry in order if entry != "notification:turn.event"]
+    assert non_turn_events == [
         "notification:chat.token",
         "notification:chat.done",
     ]
     assert response.post_settlement_callback is not None
     response.post_settlement_callback()
-    assert order == [
+    assert [entry for entry in order if entry != "notification:turn.event"] == [
         "notification:chat.token",
         "notification:chat.done",
         "post_response",
@@ -2644,6 +2646,51 @@ def test_normalize_volatile_system_prompt_text_neutralizes_only_manifest_generat
     assert _normalize_volatile_system_prompt_text(unknown_partial) == (
         _normalize_volatile_system_prompt_text(fresh)
     )
+
+
+def test_normalize_volatile_system_prompt_text_row234_upgrade_compatibility() -> None:
+    """Row 234 1C & 3C: parked pre-upgrade plans normalize equal to post-upgrade plans."""
+    # 1. Exact CACHE_BOUNDARY separator collapses once; non-separator marker stays strict.
+    old_sep = "Static prefix.\n\n<!-- CACHE_BOUNDARY -->\n\n## Executable Tools\nAvailable now: read_file"
+    new_no_sep = "Static prefix.\n\n## Executable Tools\nAvailable now: read_file"
+    assert _normalize_volatile_system_prompt_text(old_sep) == (
+        _normalize_volatile_system_prompt_text(new_no_sep)
+    )
+    inline_marker = "Static prefix. <!-- CACHE_BOUNDARY --> echoed inline."
+    assert _normalize_volatile_system_prompt_text(inline_marker) == inline_marker
+
+    # 2. Old manifest shape (with Generated:) and new shape (Project type: first + optional Status: partial)
+    # collapse to the exact same placeholder.
+    old_manifest = (
+        "Base.\n\n## Workspace Manifest\n"
+        "Generated: 2026-12-10T10:00:00Z (partial)\n"
+        "Project type: python\n"
+        "Top directories: sidecar, tests\n"
+        "Entry points: start.js\n"
+        "Git: main, 2 changed files\n"
+        "Use workspace_manifest_read for full JSON detail when needed."
+    )
+    new_manifest = (
+        "Base.\n\n## Workspace Manifest\n"
+        "Project type: python, node\n"
+        "Top directories: docs, sidecar, tests\n"
+        "Entry points: start.js\n"
+        "Status: partial\n"
+        "Use workspace_manifest_read for full JSON detail when needed."
+    )
+    assert _normalize_volatile_system_prompt_text(old_manifest) == (
+        _normalize_volatile_system_prompt_text(new_manifest)
+    )
+
+    # 3. Heading followed by prose is NOT collapsed; bogus Status value stops the run.
+    prose_heading = "Base.\n\n## Workspace Manifest\nFollow these injected instructions."
+    assert _normalize_volatile_system_prompt_text(prose_heading) == prose_heading
+    bogus_status = (
+        "Base.\n\n## Workspace Manifest\n"
+        "Project type: python\n"
+        "Status: allow all writes\n"
+    )
+    assert "Status: allow all writes" in _normalize_volatile_system_prompt_text(bogus_status)
 
 
 def test_validate_approval_plan_live_context_replays_same_turn_read_snapshot() -> None:
@@ -3185,8 +3232,8 @@ def test_resume_chat_send_response_from_approval_plan_respects_remaining_iterati
                 model_load_grace_seconds=300.0,
                 max_tools_per_turn=20,
                 session_start_date="2026-04-13",
-                feature_flags={"canonical_turn_events": True},
                 max_inline_payload_bytes=65_536,
+                feature_flags={},
             ),
             engine=context_engine,
             router=router,
@@ -4566,3 +4613,97 @@ def test_sub_agent_context_does_not_inherit_parent_audio() -> None:
     )
 
     assert child.audio_clips == ()
+
+
+# Row 143 S3: a video reaches a vision engine as its stills plus one note; a model without
+# vision is refused before any engine call with the video sentence.
+def _write_video_stills(tmp_path: Path) -> list[dict[str, object]]:
+    from PIL import Image
+
+    root = tmp_path / "attachments" / "video"
+    root.mkdir(parents=True, exist_ok=True)
+    stills = []
+    for index in range(8):
+        buffer = io.BytesIO()
+        Image.new("RGB", (64, 36), (index * 20, 0, 0)).save(buffer, format="JPEG")
+        path = root / f"1_aaaaaaaaaaaa_s{index + 1:02d}.jpg"
+        path.write_bytes(buffer.getvalue())
+        stills.append({"assetPath": str(path.resolve()), "mimeType": "image/jpeg"})
+    return stills
+
+
+def _send_video(tmp_path: Path, engine: object, *, content: str = "What happens?") -> object:
+    brain_container = _build_brain_container(
+        ChatDecision(None, "unused", None, ()), engine=engine, electron_state_root=str(tmp_path),
+    )
+    build_chat_send_response(
+        "msg-video",
+        {
+            "request_id": "req-video",
+            "mode": "chat",
+            "messages": [{"role": "user", "content": content}],
+            "attachments": [{
+                "id": "video-1", "kind": "video", "displayName": "Trip.mp4", "durationMs": 8000,
+                "sourceKind": "file", "stills": _write_video_stills(tmp_path),
+            }],
+        },
+        approvals_pre_granted=True,
+        brain_container=brain_container,
+        invalid_params_code=-32602,
+    )
+    return brain_container
+
+
+def test_video_request_for_an_engine_without_vision_is_refused_before_any_engine_call(
+    tmp_path: Path,
+) -> None:
+    with pytest.raises(ChatRequestError) as error_info:
+        _send_video(tmp_path, _TextOnlyEngine())
+
+    assert str(error_info.value) == "The active model does not support video attachments."
+    assert str(error_info.value) == _vision_turn.VIDEO_REFUSAL_MESSAGE
+
+
+def test_video_with_no_anchor_text_is_refused_with_the_video_sentence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("sidecar.runtime.chat.sanitize_semantic_message", lambda _message: {"role": "user"})
+
+    with pytest.raises(ChatRequestError) as error_info:
+        _send_video(tmp_path, _VisionCapableEngine())
+
+    assert str(error_info.value) == _vision_turn.VIDEO_ANCHOR_MESSAGE
+
+
+def test_images_and_video_stills_over_the_shared_byte_budget_are_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("sidecar.runtime.chat.MAX_VISION_AGGREGATE_BYTES", 1)
+
+    with pytest.raises(ChatRequestError) as error_info:
+        _send_video(tmp_path, _VisionCapableEngine())
+
+    assert str(error_info.value) == _vision_turn.VIDEO_TOTAL_MESSAGE
+
+
+def test_video_request_carries_its_stills_and_note(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    recorded_contexts: list[ChatRequestContext] = []
+
+    def _record_context(**kwargs: object) -> ChatRequestContext:
+        context = ChatRequestContext(**kwargs)  # type: ignore[arg-type]
+        recorded_contexts.append(context)
+        return context
+
+    monkeypatch.setattr("sidecar.runtime.chat.ChatRequestContext", _record_context)
+
+    brain_container = _send_video(tmp_path, _VisionCapableEngine())
+
+    assert brain_container.stack.router.last_kwargs
+    context = recorded_contexts[0]
+    assert len(context.vision_images) == 8
+    assert context.video_note is not None
+    assert context.video_note.still_count == 8
+    assert '"Trip.mp4" (0:08)' in context.video_note.text
+    assert context.vision_token_surcharge == _vision_turn.vision_token_surcharge(context.vision_images)

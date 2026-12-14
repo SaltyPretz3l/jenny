@@ -5,7 +5,6 @@ from __future__ import annotations
 import logging
 import os
 import sys
-import threading
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
@@ -14,7 +13,6 @@ from typing import TYPE_CHECKING, Any
 from sidecar.ai import config_models, personality
 from sidecar.ai.context import (
     ContextBuilder,
-    request_fingerprint,
     runtime_message_markers,
 )
 from sidecar.ai.context.builder_skills import request_skill_authority
@@ -47,6 +45,7 @@ def build_dynamic_system_messages(  # noqa: PLR0913
     config: Any,
     tool_statuses: Iterable[Any] | None = None,
     personality_rendered: bool = False,
+    is_sub_agent: bool = False,
     skill_invocation: dict[str, str] | None = None,
     execution_context: Any | None = None,
     latest_user_content: str = "",
@@ -66,7 +65,11 @@ def build_dynamic_system_messages(  # noqa: PLR0913
     they come from the builder's startup scopes and *config*.
     """
     messages: list[dict[str, object]] = []
-    if not personality_rendered and not config_models.uses_minimal_system_prompt(config):
+    if (
+        not personality_rendered
+        and not is_sub_agent
+        and not config_models.uses_minimal_system_prompt(config)
+    ):
         messages.append(
             {
                 "role": "system",
@@ -327,13 +330,6 @@ def append_model_identity_runtime_system_message(
         runtime_system_messages.append(block)
 
 
-_SESSION_ENVIRONMENT_HASH_CAP = 64
-# Per-process FIFO of each session's last prompt-visible capability hash. The
-# hard cap prevents long-lived sidecars from retaining unbounded session state.
-_SESSION_ENVIRONMENT_LAST_HASHES: dict[str, str] = {}
-_SESSION_ENVIRONMENT_LAST_HASHES_LOCK = threading.Lock()
-
-
 def _display_workspace_path(path: Path) -> str:
     """Render a workspace path with a ``~`` prefix when it is under home."""
     try:
@@ -341,23 +337,6 @@ def _display_workspace_path(path: Path) -> str:
     except ValueError:
         return str(path)
     return "~" if not relative.parts else str(Path("~") / relative)
-
-
-def _session_capability_changed(session_id: str | None, capability_hash: str) -> bool:
-    """Record a session hash and report whether its previous value differed."""
-    normalized_session_id = str(session_id or "").strip()
-    if not normalized_session_id:
-        return False
-    with _SESSION_ENVIRONMENT_LAST_HASHES_LOCK:
-        previous_hash = _SESSION_ENVIRONMENT_LAST_HASHES.get(normalized_session_id)
-        if (
-            previous_hash is None
-            and len(_SESSION_ENVIRONMENT_LAST_HASHES) >= _SESSION_ENVIRONMENT_HASH_CAP
-        ):
-            oldest_session_id = next(iter(_SESSION_ENVIRONMENT_LAST_HASHES))
-            _SESSION_ENVIRONMENT_LAST_HASHES.pop(oldest_session_id)
-        _SESSION_ENVIRONMENT_LAST_HASHES[normalized_session_id] = capability_hash
-    return previous_hash is not None and previous_hash != capability_hash
 
 
 def _python_runtime_environment_status(config: Any) -> str:
@@ -375,21 +354,29 @@ def _python_runtime_environment_status(config: Any) -> str:
     return "not built (first use may take minutes)"
 
 
-def _tool_path_policy(config: Any) -> str:
+_SHELL_EXECUTION_TOOL_NAMES = frozenset({"run_command", "run_temp_script"})
+
+
+def _has_shell_execution_tool(tool_schemas: Any) -> bool:
+    for schema in tool_schemas or ():
+        if isinstance(schema, dict):
+            name = str(schema.get("name") or "").strip()
+            if name in _SHELL_EXECUTION_TOOL_NAMES:
+                return True
+    return False
+
+
+def _tool_path_policy(config: Any, tool_schemas: Any = ()) -> str:
+    if not _has_shell_execution_tool(tool_schemas):
+        return ""
     if host_policy_is_enforced(config):
         return (
             "tool_path_policy: hosted tools are policy-gated; desktop executable "
             "discovery is disabled."
         )
-    from sidecar.ai.mcp.builtin_command_discovery import COMMANDS
-
     return (
-        "tool_path_policy: desktop built-in tools use a constructed PATH: verified "
-        f"executable directories for {', '.join(COMMANDS)} in parent PATH order, "
-        "then standard Windows install candidates when applicable, then system directories. "
-        "The built-in server's private virtual environment and unrelated parent PATH entries "
-        "are excluded. Discovery does not guarantee installation; use an absolute executable "
-        "path for tools outside this PATH. Third-party MCP keeps its restricted environment."
+        "tool_path_policy: shell commands get standard dev tools (git, python, node, npm, "
+        "cargo, etc.) on PATH; use an absolute path for other binaries."
     )
 
 
@@ -402,7 +389,8 @@ def _render_session_environment_block(
     execution_context: ExecutionContext | None,
 ) -> str:
     """Render authoritative machine, workspace, and tool-surface facts."""
-    from sidecar.ai.tools.builtins import git_ops, shell
+    from sidecar.ai.tools.builtins import git_ops
+    from sidecar.ai.tools.builtins.shell_command_result import _shell_name
 
     # Hosted context deliberately hides physical workspace paths. Otherwise the
     # captured request authority wins, including an explicitly unbound root.
@@ -426,6 +414,10 @@ def _render_session_environment_block(
         )
     else:
         workspace_line = f"workspace_root: {_display_workspace_path(root)}"
+        if workspace_line != f"workspace_root: {root}":
+            # The ~ form is short but not a path a tool or script can open: the model
+            # guessed the user folder from it (session review 2026-12-14, F3, D1).
+            workspace_line += f"   workspace_root_absolute: {root}"
 
     is_windows = os.name == "nt"
     lines = [
@@ -439,9 +431,11 @@ def _render_session_environment_block(
             f"path_separator: {os.sep}   "
             f"case_sensitive_paths: {'no' if is_windows else 'yes'}"
         ),
-        f"platform: {sys.platform}   shell: {shell._shell_name()}",
-        _tool_path_policy(config),
+        f"platform: {sys.platform}   shell: {_shell_name()}",
     ]
+    path_policy = _tool_path_policy(config, tool_schemas)
+    if path_policy:
+        lines.append(path_policy)
     if root is not None:
         git_root = git_ops._find_git_root(root, root)
         if git_root is None:
@@ -454,18 +448,7 @@ def _render_session_environment_block(
             )
             lines.append(f"git_repo: yes   repo_root: {rendered_repo_root}")
 
-    capability_hash = request_fingerprint.tool_schema_capability_hash(tool_schemas)
-    lines.extend(
-        [
-            f"python_runtime: {_python_runtime_environment_status(config)}",
-            f"capability_snapshot: {capability_hash}",
-        ]
-    )
-    if _session_capability_changed(session_id, capability_hash):
-        lines.append(
-            "capability_snapshot changed since the previous turn; "
-            "re-read Executable Tools."
-        )
+    lines.append(f"python_runtime: {_python_runtime_environment_status(config)}")
     lines.extend(
         [
             "",

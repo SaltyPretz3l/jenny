@@ -11,6 +11,7 @@ const test = require('node:test');
 
 const { batch, must } = require('./helpers/team-board-kit');
 const { UNKNOWN_BOARD, setupBoards } = require('./helpers/team-board-live-kit');
+require('./helpers/no-disk-flush').stubForFile();
 
 const CARD = '00000000-0000-4000-8000-000000000001';
 const PRESENCE = ['team.board.view', 'team.board.leave', 'team.board.cursor'];

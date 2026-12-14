@@ -16,7 +16,7 @@ from sidecar.ai.memory.contracts import GENERAL_PROJECT_ID, MemoryPolicy
 from sidecar.ai.memory.service import MemoryService
 from sidecar.ai.memory.store import MemoryStore
 from sidecar.ai.personality import PERSONALITY_HEADING
-from sidecar.ai.routing.router import ChatRouter
+from sidecar.ai.routing.router import AgentKernel
 from sidecar.ai.tools.models import GenerationResult
 from sidecar.runtime.chat_models import ChatRequestContext
 
@@ -71,7 +71,7 @@ def _routed(
     policy: MemoryPolicy | None = None,
 ) -> list[dict[str, Any]]:
     engine = _CapturingEngine()
-    router = ChatRouter(
+    router = AgentKernel(
         config=replace(
             RuntimeConfig(engine_type=engine_type, model="m"),
             tools_workspace_root="C:/workspace", mode="assist",

@@ -351,7 +351,9 @@ test('preload exposes the chat workspace bridge with only its closed methods and
     'getLinkedChatDetail',
     'getSummary',
     'listChanges',
+    'listWorktrees',
     'onChanged',
+    'selectWorktree',
     'setView',
     'writeInstructionFile',
   ]);

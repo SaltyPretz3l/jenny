@@ -1,6 +1,6 @@
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('../shared/string-utils'), require('../inventory/action-button'), null);
+    module.exports = factory(require('../../shared/string-utils'), require('../inventory/action-button'), null);
     return;
   }
   root.rendererPrimaryPausedNotice = factory(root.stringUtils, root.inventoryActionButton, root.rendererPrimaryChatStore);

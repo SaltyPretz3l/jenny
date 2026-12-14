@@ -176,7 +176,7 @@
   var HIT_FLASH_MS = 2500;
 
   const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
-    || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+    || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
   /** Markup for the search box + empty results list, meant for `.settings-nav-header`. */
   function buildSettingsSearchBoxMarkup() {
@@ -456,6 +456,12 @@
       queueFlash();
     }
 
+    // Row 202: the Changed settings page goes to a setting the way a search pick does.
+    function revealSetting(fieldId) {
+      var hit = index.find(function (entry) { return entry.kind === 'field' && entry.id === fieldId; });
+      if (hit) activateHit(hit);
+      return Boolean(hit);
+    }
     function runQuery(rawQuery) {
       var query = String(rawQuery == null ? '' : rawQuery);
       if (!query.trim()) {
@@ -576,6 +582,7 @@
       bind: bind,
       dispose: dispose,
       runQuery: runQuery,
+      revealSetting: revealSetting,
       getIndex: function () { return index.slice(); },
       getActiveHits: function () { return activeHits.slice(); },
     };

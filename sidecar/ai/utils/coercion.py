@@ -30,3 +30,13 @@ def coerce_positive_finite_float(value: Any) -> float:
     except (TypeError, ValueError):
         return 0
     return parsed if math.isfinite(parsed) and parsed > 0 else 0
+
+
+def positive_int(value: Any, default: int = 1) -> int:
+    if isinstance(value, bool):
+        return default
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        return default
+    return parsed if parsed > 0 else default

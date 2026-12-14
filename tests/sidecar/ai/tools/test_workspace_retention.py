@@ -24,6 +24,8 @@ from sidecar.ai.tools.builtins import file_history as file_history_module
 from sidecar.ai.tools.builtins import trash_maintenance as trash_module
 from sidecar.ai.tools.builtins.file_history import create_checkpoint
 from sidecar.ai.tools.contracts import ToolExecutionFailure
+from sidecar.ai.tools.workspace_journal_reconcile import wait_for_gate
+from sidecar.ai.tools.workspace_mutation_journal_contract import workspace_identity
 from sidecar.ai.tools.workspace_mutation_journal_store import (
     ACTIVE_RETENTION_SECONDS,
     QuotaLimits,
@@ -563,6 +565,7 @@ def test_builtin_guard_runs_startup_maintenance_and_commit_maintenance(
             workspace_recovery_root=str(recovery),
         )
     )
+    assert wait_for_gate(workspace_identity(workspace).workspace_id, 10.0)
     assert calls == ["maintenance"]
     _commit_one_write(
         guard.mutation_journal,
@@ -661,6 +664,7 @@ def test_builtin_startup_reconciles_abandoned_journal_before_retention(tmp_path:
         workspace_root=str(workspace), pre_change_snapshot_root=None,
         workspace_recovery_root=str(store.version_root),
     ))
+    assert wait_for_gate(workspace_identity(workspace).workspace_id, 10.0)
     record = guard.mutation_journal.store.load(
         prepared.workspace_id, prepared.change_set_id,
     ).record
@@ -692,4 +696,5 @@ def test_builtin_startup_retention_survives_reconciliation_error(
         workspace_recovery_root=str(tmp_path / "recovery" / "v1"),
     ))
     assert guard.mutation_journal is not None
+    assert wait_for_gate(workspace_identity(workspace).workspace_id, 10.0)
     assert calls == ["reconcile", "retention"]

@@ -11,7 +11,7 @@ const assert = require('node:assert/strict');
 
 const preview = require('../renderer/shell/renderer-surface-effect-preview.js');
 const lazyRenderers = require('../renderer/shell/renderer-settings-lazy-renderers.js');
-const { getSurfaceEffectPresets } = require('../renderer/shared/appearance-utils.js');
+const { getSurfaceEffectPresets } = require('../shared/appearance-utils.js');
 
 const HOST_RECT = { left: 0, top: 0, width: 480, height: 84 };
 

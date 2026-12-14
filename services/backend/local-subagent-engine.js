@@ -20,6 +20,8 @@ const {
   findNinferArtifactForModel, ninferServerStops, stopManagedServerOrAbort,
 } = require('./ninfer-load-path');
 const { isRecord: isPlainObject } = require('../value-utils');
+const { findInstance, parseNamespacedModelId } = require('./api-provider-config');
+const { readApiProvidersConfig } = require('./api-provider-sidecar-config');
 
 const ENGINES = Object.freeze(['ninfer', 'llama-server']);
 const DEFAULT_SETTING = Object.freeze({ engine: '', model: '' });
@@ -201,7 +203,7 @@ function buildLocalSubagentSidecarConfig(service) {
       provider_kind: launch.kind,
       context_length: launchedContext(launch.kind, status),
       ready: true,
-      prefill_progress: llama && service.featureFlags?.prefill_progress === true
+      prefill_progress: llama
         && launch.manager.supportsPrefillProgress?.() === true,
       json_schema_response_format: llama,
     },
@@ -294,6 +296,109 @@ async function syncLocalSubagentEngine(service, reason = 'local_subagent_engine'
   return { synced: true, reason: '' };
 }
 
+// ---- Settings state (row 179 P5 C3) -------------------------------------------------------
+// Public metadata for the feature-settings payload: the saved pick, the status and the models
+// each engine can start. Never a key, a URL, a port, a pid or a path. Runs on every payload build.
+
+const MAX_LISTED_MODELS = 64;
+const MAX_LABEL_CHARS = 128;
+const FIXED_PROVIDER_NAMES = Object.freeze({ chatgpt: 'ChatGPT', 'codex-cli': 'Codex CLI' });
+
+// A settings-triggered sync is queued or running (see queueLocalSubagentEngineSync).
+function syncPending(service) {
+  return Number(service?._localSubagentSyncPending) > 0;
+}
+
+// Runs `run` (a helper sync) after any earlier queued one, so two quick saves never run two at
+// once. While it is queued or running the status reads 'starting'. The returned promise never
+// rejects; a failure is logged without its details beyond a short message.
+function queueLocalSubagentEngineSync(service, run) {
+  service._localSubagentSyncPending = (Number(service._localSubagentSyncPending) || 0) + 1;
+  const next = Promise.resolve(service._localSubagentSyncTail)
+    .then(run)
+    .catch((error) => {
+      // The name and code only: a message can carry a loopback URL, a port or a path.
+      log(service, 'WARN', 'backend.local_subagent_engine_sync_failed', {
+        error_name: String(error?.name || 'Error').slice(0, 64), code: String(error?.code || '').slice(0, 64),
+      });
+    })
+    .then(() => { service._localSubagentSyncPending -= 1; });
+  service._localSubagentSyncTail = next;
+  return next;
+}
+
+// The cloud chat provider's display name while the chat model is cloud, else ''.
+function cloudProviderName(service) {
+  const engineType = String(service?.currentEngineType || '').trim().toLowerCase();
+  if (FIXED_PROVIDER_NAMES[engineType]) return FIXED_PROVIDER_NAMES[engineType];
+  if (engineType !== 'api-provider') return '';
+  const parsed = parseNamespacedModelId(String(service?.currentModel || ''));
+  const instance = parsed ? findInstance(readApiProvidersConfig(service), parsed.instanceId) : null;
+  return String(instance?.label || '').slice(0, MAX_LABEL_CHARS);
+}
+
+function settingsStatus(service) {
+  const { status } = evaluate(service);
+  const starting = status.applies && !status.ready && syncPending(service);
+  return {
+    applies: status.applies, ready: status.ready, reason: starting ? 'starting' : status.reason,
+    engine: status.engine, model: status.model, provider: cloudProviderName(service),
+  };
+}
+
+function modelEntry(model, label, eligible) {
+  return { model, label: String(label || model).slice(0, MAX_LABEL_CHARS), eligible, reason: eligible ? '' : 'cannot_run' };
+}
+
+// Each entry's `model` is the string to save; an eligible one resolves through resolveLaunch.
+function settingsModels(service) {
+  const lists = { ninfer: [], 'llama-server': [] };
+  if (!flagOn(service)) return lists;
+  const byLabel = (a, b) => a.label.localeCompare(b.label) || a.model.localeCompare(b.model);
+  const seen = new Set();
+  for (const pin of Array.isArray(service?.ninferRuntime?.artifacts?.artifacts) ? service.ninferRuntime.artifacts.artifacts : []) {
+    const model = String(pin?.model_id || pin?.id || '').trim();
+    if (!model || seen.has(model)) continue;
+    seen.add(model);
+    lists.ninfer.push(modelEntry(model, pin.display_name, Boolean(resolveLaunch(service, { engine: 'ninfer', model }))));
+  }
+  // The per-model key drops the size separator ('gemma4:12b' -> 'gemma4-12b'); the entry keeps the tag when it has one.
+  const managed = service?.configService?.getLocalEngines?.()?.openaiCompatible?.managed || null;
+  const runnable = Boolean(managerFor(service, 'llama-server')) && managed?.enabled === true;
+  const tags = new Set();
+  for (const [key, entry] of Object.entries(managed?.perModel || {})) {
+    const model = String(entry?.tag || key);
+    if (entry?.engine !== 'llama-server' || tags.has(model)) continue;
+    tags.add(model);
+    lists['llama-server'].push(modelEntry(model, model, runnable));
+  }
+  // Sorted before the cap, so which models are listed does not depend on config order.
+  for (const id of ENGINES) lists[id] = lists[id].sort(byLabel).slice(0, MAX_LISTED_MODELS);
+  return lists;
+}
+
+// `{ localSubagentEngine, localSubagentEngineStatus, localSubagentEngineModels }`. Never throws:
+// a fault in one part reads as not applying (the cheapest truthful reason) or as no models.
+function getLocalSubagentEngineSettingsState(service) {
+  const attempt = (read, fallback) => {
+    try {
+      return read();
+    } catch (_error) {
+      return fallback();
+    }
+  };
+  const picked = attempt(() => pickedSetting(service), () => ({ ...DEFAULT_SETTING }));
+  const flag = attempt(() => flagOn(service), () => false);
+  const fallbackReason = !flag ? 'flag_off' : (picked.engine ? 'model_unavailable' : 'not_picked');
+  return {
+    localSubagentEngine: { ...picked },
+    localSubagentEngineStatus: attempt(() => settingsStatus(service), () => ({
+      applies: false, ready: false, reason: fallbackReason, engine: picked.engine, model: picked.model, provider: '',
+    })),
+    localSubagentEngineModels: attempt(() => settingsModels(service), () => ({ ninfer: [], 'llama-server': [] })),
+  };
+}
+
 // Is `kind`'s manager the picked helper under a cloud primary right now? Used
 // by the re-broker and status observer; looser than `applies` on purpose, so a
 // helper whose model was removed still drops its key on stop.
@@ -311,6 +416,20 @@ function ownsHelper(service, kind) {
   } catch (_error) {
     return false;
   }
+}
+
+// A manager state change: when `kind` is the picked helper, re-send the feature state so Settings
+// moves from Starting to Ready (row 179 P5) and return true; false for any other manager. Never throws.
+function repaintHelperState(service, kind) {
+  if (!ownsHelper(service, kind)) return false;
+  try {
+    const key = JSON.stringify(settingsStatus(service));
+    if (key !== service._localSubagentLastPushed) {
+      service._localSubagentLastPushed = key;
+      service.broadcastFeatureState?.();
+    }
+  } catch (_error) { /* the repaint is advisory */ }
+  return true;
 }
 
 // GPU handoff under a cloud primary: a ready, owned helper to park, or whether
@@ -337,12 +456,15 @@ module.exports = {
   applyLocalSubagentEnginePatch,
   buildLocalSubagentSidecarConfig,
   buildLocalSubagentSidecarSecrets,
+  getLocalSubagentEngineSettingsState,
   getLocalSubagentEngineStatus,
   localSubagentEngineApplies,
   localSubagentEngineLoadPlan,
   localSubagentEngineOwnsManager,
   normalizeLocalSubagentEngine,
   ownsHelper,
+  queueLocalSubagentEngineSync,
+  repaintHelperState,
   residentLocalSubagentEngine,
   startLocalSubagentEngine,
   syncLocalSubagentEngine,

@@ -14,7 +14,7 @@ const toolRowUtils = require('../renderer/chat/renderer-turn-row-tool-render-uti
 const patch = require('../renderer/chat/renderer-stream-dom-patch-utils');
 const { createTranscriptEventBindings } = require('../renderer/chat/renderer-chat-event-transcript-bindings');
 const { createToolLiveTail } = require('../renderer/chat/renderer-stream-tool-live-tail');
-const { escapeHtml } = require('../renderer/shared/string-utils');
+const { escapeHtml } = require('../shared/string-utils');
 
 const SESSION = 's1';
 const ROW_KEY = toolCallUtils.buildToolRowKey({ sessionId: SESSION, turnId: 't1', rowId: 'r1', callId: 'call_0' });

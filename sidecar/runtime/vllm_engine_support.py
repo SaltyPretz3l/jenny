@@ -7,7 +7,11 @@ import logging
 from collections.abc import Mapping
 from typing import Any
 
-from sidecar.ai.engines.base import EMPTY_ASSISTANT_CONTENT_PLACEHOLDER, EngineMessage
+from sidecar.ai.engines.base import (
+    EMPTY_ASSISTANT_CONTENT_PLACEHOLDER,
+    EngineMessage,
+    split_video_stills,
+)
 from sidecar.ai.engines.vision_input import VisionImage
 from sidecar.ai.error_codes import CMP_STREAM_INCOMPLETE
 from sidecar.ai.exceptions import (
@@ -203,16 +207,29 @@ def _all_audio_clips(audio: list[Any]) -> bool:
 
 
 def _media_content_parts(
-    content: str, has_content: bool, images: list[Any], audio_clips: list[Any]
+    item: EngineMessage,
+    content: str,
+    has_content: bool,
+    images: list[Any],
+    audio_clips: list[Any],
 ) -> list[dict[str, Any]]:
-    """Content parts of a user row with media: images, the text, then the audio clips."""
+    """Content parts of a user row with media: images, the text, then the audio clips.
+
+    A video's note comes right before its stills, which end the image list.
+    """
     # Images before the text, the order vision chat templates are
     # trained on (LFM-VL, Qwen-VL). With the text first, "whats
     # this?" sat right after the trailing Turn Context row and a 2B
     # model answered that row instead of the image.
+    hand, note, stills = split_video_stills(item, images)
     parts: list[dict[str, Any]] = [
-        {"type": "image_url", "image_url": {"url": image.as_data_uri()}} for image in images
+        {"type": "image_url", "image_url": {"url": image.as_data_uri()}} for image in hand
     ]
+    if note:
+        parts.append({"type": "text", "text": note})
+        parts.extend(
+            {"type": "image_url", "image_url": {"url": image.as_data_uri()}} for image in stills
+        )
     if has_content:
         parts.append({"type": "text", "text": content})
     parts.extend(
@@ -293,7 +310,9 @@ def _build_messages(
                 )
                 continue
             if vision_images or audio_clips:
-                parts = _media_content_parts(content, has_content, vision_images, audio_clips)
+                parts = _media_content_parts(
+                    item, content, has_content, vision_images, audio_clips
+                )
                 normalized.append({"role": "user", "content": parts})
                 continue
             if not has_content:

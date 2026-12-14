@@ -13,7 +13,7 @@
     ? require
     : null;
 
-  const escapeStatusText = (globalThis.stringUtils || (nodeRequire ? nodeRequire('../shared/string-utils') : null)).escapeHtml;
+  const escapeStatusText = (globalThis.stringUtils || (nodeRequire ? nodeRequire('../../shared/string-utils') : null)).escapeHtml;
 
   // The engine names a model can be blocked on (selectedManagedEngine from the main process).
   const MANAGED_ENGINE_LABELS = { 'llama-server': 'llama-server', ninfer: 'NInfer' };

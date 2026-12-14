@@ -3,7 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 
-const { interpolate, normalizeTag } = require('../renderer/shared/i18n-utils');
+const { interpolate, normalizeTag } = require('../shared/i18n-utils');
 const { isRecord: isPlainObject } = require('./value-utils');
 
 let mainTranslator = null;

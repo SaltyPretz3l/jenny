@@ -26,11 +26,7 @@ const ctrlUtils = require('../renderer/features/renderer-ide-map-controller-util
 const { createIdeMapController } = require('../renderer/features/renderer-ide-map-controller');
 const realIdeState = require('../renderer/features/renderer-ide-state');
 
-function deferred() {
-  let resolve;
-  const promise = new Promise((r) => { resolve = r; });
-  return { promise, resolve };
-}
+const { deferred } = require('./helpers/deferred');
 
 function tick() {
   return new Promise((resolve) => setTimeout(resolve, 0));
@@ -236,7 +232,7 @@ test('production script graph loads controller-utils + scan-coordinator before t
   t.after(() => dom.window.close());
   const evalFile = (name) => dom.window.eval(fs.readFileSync(path.join(root, 'renderer', 'features', name), 'utf8'));
   // Production loads string-utils (index.html) before the lazy IDE group.
-  dom.window.eval(fs.readFileSync(path.join(root, 'renderer', 'shared', 'string-utils.js'), 'utf8'));
+  dom.window.eval(fs.readFileSync(path.join(root, 'shared', 'string-utils.js'), 'utf8'));
   // The manifest's first map script; controller-utils resolves it by global.
   evalFile('renderer-ide-map-event-ownership.js');
   evalFile('renderer-ide-map-controller-utils.js');

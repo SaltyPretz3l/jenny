@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { JSDOM } = require('jsdom');
-const { resolvePaletteScheme } = require('../renderer/shared/appearance-utils');
+const { resolvePaletteScheme } = require('../shared/appearance-utils');
 
 function loadRendererMermaidUtils() {
   // Bust the runtime-loader too so its module-level promise cache resets per

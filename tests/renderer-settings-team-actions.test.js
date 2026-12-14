@@ -305,8 +305,7 @@ test('Add another device shows the code once; removing any device asks first, wi
   await flush();
   assert.deepEqual(h.sent('deviceRevoke').map((c) => c.payload), [{ team_id: TEAM, device_id: LAPTOP }]);
   devices = [device(DESK, 'Desk')];
-  h.listeners.state({ teams: ownerTeams });
-  await pushed();
+  await pushed(() => h.listeners.state({ teams: ownerTeams }));
   h.click(`[data-team-action="device-revoke"][data-device-id="${DESK}"]`);
   assert.equal(h.sent('deviceRevoke').length, 1, 'the last device asks first, in its own words');
   assert.match(h.text(), /This is your only device in this team\. You can get back in from this PC with Get back in as the owner\./);
@@ -391,9 +390,7 @@ test('a state push re-reads the owner lists once, after it has settled', async (
   t.after(h.restore);
   await flush();
   const before = h.sent('members').length;
-  h.listeners.state({ teams: ownerTeams });
-  h.listeners.state({ teams: ownerTeams });
-  await pushed();
+  await pushed(() => { h.listeners.state({ teams: ownerTeams }); h.listeners.state({ teams: ownerTeams }); });
   assert.equal(h.sent('members').length, before + 1);
   h.section.leaveTeamSection();
   assert.equal(h.listeners.state, null, 'unsubscribed on leave');
@@ -464,8 +461,7 @@ test('A3: a failed read sentence is cleared by the next good read', async (t) =>
   await flush();
   assert.match(h.text(), /The team server is not answering/);
   fail = false;
-  h.listeners.state({ teams: [snapshot()] });
-  await pushed();
+  await pushed(() => h.listeners.state({ teams: [snapshot()] }));
   assert.equal(/The team server is not answering/.test(h.text()), false);
 });
 
@@ -555,8 +551,7 @@ test('B: an idle push does not rebuild the page; a roster action re-reads the li
   t.after(h.restore);
   await flush();
   const select = h.q('#teamInviteExpiry');
-  h.listeners.state({ teams: [snapshot()] });
-  await pushed();
+  await pushed(() => h.listeners.state({ teams: [snapshot()] }));
   assert.equal(h.q('#teamInviteExpiry'), select, 'the same element: an open select stays open');
   const before = { host: h.sent('hostStatus').length, status: h.sent('status').length, members: h.sent('members').length };
   h.click(`[data-team-action="admit"][data-member-id="${MAYA}"]`);

@@ -189,10 +189,10 @@
       if (region) region.textContent = String(message || '');
     }
 
+    // GGUF folders are scanned only: an imported model goes to Jenny's models folder (owner, 2026-12-12), so no row claims new models.
     function rowHtml(path, index) {
       return '<div class="model-library-folders-row">'
         + '<code class="model-library-folders-path">' + escapeHtml(path) + '</code>'
-        + (index === 0 ? '<span class="model-library-folders-home-note">' + escapeHtml(jt('models.library.folders.homeNote', 'new models go here')) + '</span>' : '')
         + actionButton({
           label: jt('common.remove', 'Remove'),
           variant: 'ghost',

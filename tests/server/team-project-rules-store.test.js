@@ -12,6 +12,7 @@ const {
   PROJECT_RULES_FILE, PROJECT_RULES_LIMITS: LIMITS, ProjectRulesStore, upgradeDocument, validDocument,
 } = require('../../server/team/project-rules-store');
 const { writeJson: durableWrite } = require('../../services/host/durable-json');
+require('./helpers/no-disk-flush').stubForFile();
 
 const P = 'project_aaaaaaaa';
 const ALICE = 'member_alice';

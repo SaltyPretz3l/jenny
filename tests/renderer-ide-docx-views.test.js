@@ -72,11 +72,7 @@ const readShadow = (h) => h.host.querySelector('.ide-docx-read:not(.hidden) .ide
 const readText = (h) => h.host.querySelector('.ide-docx-read-body')?.shadowRoot?.textContent || '';
 const click = (h, selector) => h.host.querySelector(selector).dispatchEvent(new h.dom.window.MouseEvent('click', { bubbles: true, cancelable: true }));
 
-function deferred() {
-  let resolve;
-  const promise = new Promise((done) => { resolve = done; });
-  return { promise, resolve };
-}
+const { deferred } = require('./helpers/deferred');
 
 test('a document opens in Read by default and docx-preview draws it, header included', async (t) => {
   const h = harness(t);

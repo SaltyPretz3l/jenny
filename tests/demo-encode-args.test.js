@@ -10,6 +10,9 @@ const {
   buildGifPaletteArgs,
   buildGifEncodeArgs,
   buildMp4Args,
+  buildSizzleMp4Args,
+  buildSplitFrameMp4Args,
+  parseEncodeArgs,
   parseFrameProbe,
   countDecimateKept,
   assessRecording,
@@ -89,6 +92,32 @@ test('MP4 arguments use the web-compatible H.264 path without GIF filters', () =
   assert.ok(args.includes('+faststart'));
   assert.strictEqual(args.some((arg) => arg.includes('fps=')), false);
   assert.strictEqual(args.some((arg) => arg.includes('palettegen')), false);
+});
+
+test('sizzle MP4 and split-frame Desktop+Phone args build clean ffmpeg graphs', () => {
+  const sizzleArgs = buildSizzleMp4Args({
+    input: 'clip.webm',
+    output: 'clip.mp4',
+    settings: DEFAULT_ENCODE,
+    meta: META,
+  });
+  assert.ok(sizzleArgs.includes('17'), 'sizzle uses high-bitrate crf 17');
+  assert.ok(sizzleArgs.some((arg) => arg.includes('fps=30')));
+  assert.strictEqual(sizzleArgs.some((arg) => arg.includes('fade=')), false, 'sizzle leaves fades to the editor');
+
+  const splitArgs = buildSplitFrameMp4Args({
+    desktopInput: 'desk.webm',
+    phoneInput: 'phone.webm',
+    output: 'split.mp4',
+    meta: META,
+    sizzle: false,
+  });
+  assert.ok(splitArgs.includes('-filter_complex'));
+  assert.ok(splitArgs.some((arg) => arg.includes('hstack=inputs=2')));
+  assert.ok(splitArgs.some((arg) => arg.includes('fade=t=out')));
+
+  const parsed = parseEncodeArgs(['--mp4-only', '--sizzle', 'demo-remote-control']);
+  assert.deepStrictEqual(parsed, { mp4Only: true, sizzle: true, requestedBasenames: ['demo-remote-control'] });
 });
 
 test('the size ladder walks six cumulative strictly-lower rungs', () => {

@@ -128,19 +128,6 @@ describe('schedulePendingSessionMigrations', () => {
     clearImmediate(service._pendingSessionMigrationImmediate);
   });
 
-  test('includes shadow store name in queued log when shadow store has pending migrations', (t) => {
-    const service = makeService({
-      sessionStore: makeStore({ hasPending: true }),
-      shadowStore: makeStore({ hasPending: true }),
-    });
-    schedulePendingSessionMigrations(service);
-
-    assert.equal(service._logs[0].event, 'backend.session_migrations_queued');
-    assert.deepEqual(service._logs[0].data.stores, ['session_store', 'session_shadow_store']);
-
-    clearImmediate(service._pendingSessionMigrationImmediate);
-  });
-
   test('second call while scheduled is a no-op (double-schedule guard)', (t) => {
     const store = makeStore({ hasPending: true });
     const service = makeService({ sessionStore: store });
@@ -366,43 +353,6 @@ describe('runPendingMigrations', () => {
     const log = service._logs.find((l) => l.event === 'backend.session_migration_failed');
     assert.ok(log);
     assert.equal(log.data.message, 'string error');
-  });
-
-  test('processes both session_store and shadow_store when both have pending migrations', async (t) => {
-    const sessionStore = makeStore({ hasPending: true, migrationResult: { success: true, sessionCount: 2 } });
-    const shadowStore = makeStore({ hasPending: true, migrationResult: { success: true, sessionCount: 7 } });
-    const service = makeService({ sessionStore, shadowStore });
-
-    const results = await runPendingMigrations(service);
-
-    assert.equal(results.length, 2);
-    assert.equal(results[0].name, 'session_store');
-    assert.equal(results[0].sessionCount, 2);
-    assert.equal(results[1].name, 'session_shadow_store');
-    assert.equal(results[1].sessionCount, 7);
-
-    assert.ok(sessionStore._calls.includes('runPendingMigrations'));
-    assert.ok(shadowStore._calls.includes('runPendingMigrations'));
-  });
-
-  test('does not start another store migration after disposal during an awaited migration', async () => {
-    let releaseSessionMigration;
-    const sessionStore = makeStore();
-    sessionStore.runPendingMigrations = () => new Promise((resolve) => {
-      releaseSessionMigration = resolve;
-    });
-    const shadowStore = makeStore();
-    const service = makeService({ sessionStore, shadowStore });
-    service._pendingSessionMigrationScheduled = true;
-
-    const pending = runPendingMigrations(service);
-    await flushImmediates();
-    service._disposed = true;
-    releaseSessionMigration({ success: true, sessionCount: 1 });
-    await pending;
-
-    assert.equal(shadowStore._calls.includes('runPendingMigrations'), false);
-    assert.equal(service._pendingSessionMigrationScheduled, false);
   });
 
   test('missing sessionCount field defaults to 0 in log', async (t) => {

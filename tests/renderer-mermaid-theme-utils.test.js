@@ -3,7 +3,8 @@ const assert = require('node:assert/strict');
 const { JSDOM } = require('jsdom');
 
 const themeUtils = require('../renderer/features/renderer-mermaid-theme-utils');
-const { getPalettePresets, resolvePaletteScheme } = require('../renderer/shared/appearance-utils');
+const { getPalettePresets, resolvePaletteScheme } = require('../shared/appearance-utils');
+const { loadCascade } = require('./helpers/css-cascade');
 
 function installDomGlobals(dom, t) {
   const previousWindow = global.window;
@@ -343,13 +344,11 @@ test('buildThemeConfig darkens the light-palette line accent instead of using th
 });
 
 test('WS1 container CSS: no white literal remains in the .tool-mermaid-preview rules', () => {
-  const fs = require('node:fs');
-  const path = require('node:path');
-  const css = fs.readFileSync(path.join(__dirname, '..', 'styles', 'chat-tools.css'), 'utf8');
-  const ruleBlocks = css.match(/\.tool-mermaid-preview[^{]*\{[^}]*\}/g) || [];
-  assert.ok(ruleBlocks.length >= 1, 'expected .tool-mermaid-preview rules in styles/chat-tools.css');
-  for (const block of ruleBlocks) {
-    assert.doesNotMatch(block, /\bwhite\b/i, `.tool-mermaid-preview rule must be palette-derived, found a white literal:\n${block}`);
+  const rules = loadCascade().rulesMatching(/\.tool-mermaid-preview/);
+  assert.ok(rules.length >= 1, 'expected .tool-mermaid-preview rules in the stylesheets');
+  for (const rule of rules) {
+    const text = `${rule.selector} { ${rule.declarations.map(([prop, value]) => `${prop}: ${value}`).join('; ')} }`;
+    assert.doesNotMatch(text, /\bwhite\b/i, `.tool-mermaid-preview rule must be palette-derived, found a white literal:\n${text}`);
   }
 });
 

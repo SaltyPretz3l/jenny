@@ -1,20 +1,17 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('fs');
-const path = require('path');
 
-const ROOT = path.resolve(__dirname, '..');
+const { loadRendererApp } = require('./helpers/renderer-shell-harness');
 
-test('renderer app wires appendClientLog callbacks through lazy wrappers', () => {
-  const appSource = fs.readFileSync(path.join(ROOT, 'renderer', 'app.js'), 'utf8');
-  const directCallbackLines = appSource
-    .split(/\r?\n/)
-    .map((line, index) => ({ lineNumber: index + 1, text: line.trim() }))
-    .filter(({ text }) => /(^|[{,\s])appendClientLog\s*,/.test(text));
-
-  assert.deepEqual(
-    directCallbackLines,
-    [],
-    'appendClientLog callback wiring should use appendClientLog: (...a) => appendClientLog(...a) so bootstrap construction cannot touch a later lexical binding'
-  );
+// renderer/app.js builds its compositions before its const appendClientLog exists, so a callback that hands over the bare
+// binding reads it too early and the startup guard catches a ReferenceError. The real app.js boots in the harness' JSDOM
+// here; a failed bootstrap is reported and puts the startup overlay into its error state.
+test('renderer app boots without a bootstrap callback reading the later appendClientLog binding', async (t) => {
+  const reported = [];
+  const app = await loadRendererApp({ shell: { diagnostics: { reportRendererError: (payload) => { reported.push(payload); } } } });
+  t.after(() => app.dispose());
+  assert.deepEqual(reported.filter((payload) => payload?.source === 'renderer-app-bootstrap').map((payload) => payload.message), []);
+  const overlay = app.window.document.getElementById('startupOverlay');
+  assert.ok(overlay, 'the startup overlay is part of the page');
+  assert.notEqual(overlay.getAttribute('data-state'), 'error');
 });

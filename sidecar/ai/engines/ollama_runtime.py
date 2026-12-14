@@ -17,6 +17,7 @@ from sidecar.ai.engines.ollama_runtime_tool_stream import (
     _build_stream_result,
     _decode_stream_line,
     _Flow,
+    _flush_held_content,
     _handle_chunk,
     _new_stream_state,
 )
@@ -643,15 +644,21 @@ def stream_with_tools(
         # returns. Cancellation before response acquisition therefore relies
         # on this bounded socket timeout; once acquired, the response-close
         # callback below makes cancellation prompt.
-        with urllib.request.urlopen(req, timeout=request_timeout) as response:
-            for line in iter_cancel_aware_response_lines(response, cancel_handle):
-                if not line:
-                    continue
-                chunk = _decode_stream_line(state, line)
-                if chunk is _MALFORMED:
-                    continue
-                if (yield from _handle_chunk(state, chunk)) is _Flow.BREAK:
-                    break
+        try:
+            with urllib.request.urlopen(req, timeout=request_timeout) as response:
+                for line in iter_cancel_aware_response_lines(response, cancel_handle):
+                    if not line:
+                        continue
+                    chunk = _decode_stream_line(state, line)
+                    if chunk is _MALFORMED:
+                        continue
+                    if (yield from _handle_chunk(state, chunk)) is _Flow.BREAK:
+                        break
+        except Exception:
+            # A failed or cancelled stream never runs a held call: show what the model wrote.
+            yield from _flush_held_content(state, [])
+            raise
+        yield from _flush_held_content(state, tools)
         return _build_stream_result(state, tools, finalizer)
     except urllib.error.URLError as error:
         _raise_reasoning_effort_rejection(error, data)

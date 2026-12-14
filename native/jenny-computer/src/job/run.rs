@@ -7,11 +7,11 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Map, Value};
 use windows_sys::Win32::System::Threading::GetExitCodeProcess;
 
-use super::handle::Handle;
 use super::jobobject::Job;
 use crate::events::Emitter;
 use crate::output::Ring;
 use crate::protocol::source_id;
+use jenny_win_proc::OwnedHandle as Handle;
 
 struct State {
     hwnd: Option<u64>,

@@ -9,7 +9,7 @@
  * never restated here: that schema is the single bounds table, machine-checked
  * against sidecar/ai/config.py, and a literal copy in this file would drift.
  */
-const { getFieldDefinition } = require('../../renderer/shared/engine-tuning-schema');
+const { getFieldDefinition } = require('../../shared/engine-tuning-schema');
 
 // Resolve one Advanced engine-tuning override. The owned `engineTuning` block is
 // authoritative whenever the config service exposes it: since CONFIG_VERSION 48
@@ -99,6 +99,18 @@ function getConfiguredToolsPythonRuntimeMaxMemoryMb(service) {
   return getConfiguredOptional(service, 'toolsPythonRuntimeMaxMemoryMb');
 }
 
+function getConfiguredToolsDatasetTimeoutSeconds(service) {
+  return getConfiguredOptional(service, 'toolsDatasetTimeoutSeconds');
+}
+
+function getConfiguredToolsDatasetMaxMemoryMb(service) {
+  return getConfiguredOptional(service, 'toolsDatasetMaxMemoryMb');
+}
+
+function getConfiguredToolsDatasetMaxSpillGb(service) {
+  return getConfiguredOptional(service, 'toolsDatasetMaxSpillGb');
+}
+
 // Global token-budget knobs. Distinct from the PER-MODEL auto-compact ratio in
 // compactionTuning.ratioByModel, which the sidecar applies in preference to
 // these when a model-specific value exists. All four have no sidecar default
@@ -136,6 +148,9 @@ module.exports = {
   getConfiguredMaxCodeIntelligenceToolCallsPerTurn,
   getConfiguredToolsPythonRuntimeTimeoutSeconds,
   getConfiguredToolsPythonRuntimeMaxMemoryMb,
+  getConfiguredToolsDatasetTimeoutSeconds,
+  getConfiguredToolsDatasetMaxMemoryMb,
+  getConfiguredToolsDatasetMaxSpillGb,
   getConfiguredTokenBudgetTuning,
   getConfiguredCloudLoopProfile,
 };

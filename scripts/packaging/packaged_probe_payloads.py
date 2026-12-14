@@ -122,6 +122,15 @@ def _load_packaged_smoke_payload(output_path: Path) -> dict[str, object]:
     return payload
 
 
+def _backend_runtime_ready(backend_status: dict[str, object]) -> bool:
+    """Python twin of isBackendRuntimeReady (services/backend/backend-observed-status.js)."""
+    explicit = str(backend_status.get("runtime_phase", "") or "").strip().lower()
+    if explicit:
+        return explicit == "ready"
+    legacy = str(backend_status.get("phase", "") or "").strip().lower()
+    return legacy in {"ready", "model_unavailable"}
+
+
 def _validate_packaged_smoke_payload(payload: dict[str, object]) -> dict[str, object]:
     backend_status = payload.get("backendStatus", {})
     if not isinstance(backend_status, dict):
@@ -134,9 +143,13 @@ def _validate_packaged_smoke_payload(payload: dict[str, object]) -> dict[str, ob
         )
     if payload.get("rendererReady") is not True:
         raise RuntimeError("packaged app smoke did not observe renderer-ready")
-    # Mirrors BACKEND_UP_PHASES in services/main/packaged-smoke.js: without a
-    # model (the release CI runners) startup ends in model_unavailable.
-    if str(backend_status.get("phase", "")).strip().lower() not in {"ready", "model_unavailable"}:
+    # Mirrors services/main/packaged-smoke.js: BACKEND_UP_PHASES (without a model,
+    # the release CI runners, startup ends in model_unavailable) or a ready runtime
+    # (row 233 split runtime_phase from the model state, so the sidecar can be up
+    # while the model phase reads "Runtime ready; no model loaded").
+    phase = str(backend_status.get("phase", "")).strip().lower()
+    backend_up = phase in {"ready", "model_unavailable"} or _backend_runtime_ready(backend_status)
+    if not backend_up:
         raise RuntimeError(
             "packaged app smoke backend was not ready: "
             f"{str(backend_status.get('detail', '')).strip() or 'missing detail'}"

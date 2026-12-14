@@ -11,10 +11,10 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
+from sidecar.ai.routing import route_policy_runtime as _route_policy_runtime
 from sidecar.ai.routing.auto_approval_scope import (
     auto_runs_without_card,  # noqa: F401  (re-exported for tool_execution)
 )
-from sidecar.ai.routing.route_policy_runtime import increment_counter_for_kernel
 from sidecar.ai.tools import assembly as _tools_assembly
 from sidecar.ai.tools import schema_examples as _tools_schema_examples
 from sidecar.ai.tools import tool_actions as _tool_actions
@@ -27,11 +27,17 @@ from sidecar.ai.tools.policy import filter_tool_calls_by_policy as _filter_tool_
 from sidecar.runtime.diagnostics import log_event
 from sidecar.runtime.tool_execution_support import (
     CMP_LOOP_TOOL_INPUT_VALIDATION,
+    CMP_TOOL_POLICY_DENIED,
     ToolCallRequest,
     ToolExecutionFailure,
     validate_descriptor_arguments,
     validation_detail,
 )
+
+increment_counter_for_kernel = _route_policy_runtime.increment_counter_for_kernel
+blocked_tool_error_code = _tools_assembly.blocked_tool_error_code
+blocked_tool_message = _tools_assembly.blocked_tool_message
+blocked_tool_metadata = _tools_assembly.blocked_tool_metadata
 
 if TYPE_CHECKING:
     from sidecar.runtime.tool_execution_support import ToolExecutionOutcome
@@ -49,6 +55,30 @@ def runs_python(tool_name: str, arguments: dict[str, Any]) -> bool:
     # this module stays within its import fan-out budget.
     return tool_name == "python_execute" or (
         tool_name == "run_temp_script" and arguments.get("language") == "python"
+    )
+
+
+def enforce_host_and_desktop_dispatch(  # noqa: PLR0913 - explicit dispatch inputs
+    kernel: Any,
+    request_context: Any,
+    descriptor: Any,
+    call: ToolCallRequest,
+    effective_arguments: dict[str, Any],
+    *,
+    synthetic: bool,
+) -> None:
+    target = descriptor if descriptor is not None else call.tool_id
+    config = getattr(kernel, "_config", None)
+    host_allowed, host_reason = _route_policy_runtime.hosted_tool_dispatch_decision(target, config)
+    if not host_allowed:
+        raise ToolExecutionFailure(
+            code=CMP_TOOL_POLICY_DENIED,
+            message=host_reason or "tool denied by hosted execution policy",
+            retryable=False,
+        )
+    _route_policy_runtime.require_desktop_tool_dispatch(target, config)
+    _route_policy_runtime.require_helper_write_dispatch(
+        request_context, descriptor, call.tool_id, effective_arguments, synthetic=synthetic
     )
 
 

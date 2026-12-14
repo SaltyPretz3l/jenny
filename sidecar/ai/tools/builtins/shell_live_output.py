@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from sidecar.ai.tools.builtins import shell_test_progress as _test_progress
-from sidecar.ai.tools.builtins.shell_settings import default_on_feature_enabled
+from sidecar.ai.tools.builtins.settings import default_on_feature_enabled
 from sidecar.ai.tools.sanitization import sanitize_tool_output_no_truncate
 
 if TYPE_CHECKING:
@@ -85,17 +85,22 @@ class LiveOutputTap:
         self._job_id, self._store, self._job_ref = job_id, store, job_ref
 
     def on_chunk(self, stream: str, data: bytes) -> None:
-        """Owned-process reader-thread tap. Never raises into the pipe drain."""
+        """Reader-thread tap: buffer and arm the flush; redaction and the write run on the
+        timer thread, never on the pipe drain. Never raises into the pipe drain."""
         try:
             key = stream if stream in self._decoders else "stdout"
             with self._buffer_lock:
                 self._append(self._decoders[key].decode(data))
-            self._maybe_write()
+                seen = self._seen_output
+            if seen and self._store is not None:
+                last = self._last_write
+                self._arm_trailing_write(
+                    0.0 if last is None else self._interval - (self._clock() - last))
         except Exception:  # noqa: BLE001 - a broken tap must not kill the drain
             logger.debug("background live output tap failed", exc_info=True)
 
     def close(self) -> None:
-        """Job ended: cancel the trailing write, flush the decoders, write once more."""
+        """Job ended: cancel the pending flush, flush the decoders, write once more, here."""
         try:
             with self._timer_lock:
                 self._closed = True
@@ -105,7 +110,7 @@ class LiveOutputTap:
             with self._buffer_lock:
                 for decoder in self._decoders.values():
                     self._append(decoder.decode(b"", final=True))
-            self._maybe_write(force=True)
+            self._write(force=True)
         except Exception:  # noqa: BLE001 - never raise into the settle path
             logger.debug("background live output tap close failed", exc_info=True)
 
@@ -118,7 +123,7 @@ class LiveOutputTap:
         self._dropped = self._dropped or dropped
 
     def _arm_trailing_write(self, delay: float) -> None:
-        """A throttled write still lands once the quiet stretch passes (at most one timer)."""
+        """At most one pending daemon flush; it lands once the interval since the last passed."""
         with self._timer_lock:
             if self._timer is not None or self._closed:
                 return
@@ -133,47 +138,42 @@ class LiveOutputTap:
                 self._timer = None
                 if self._closed:
                     return
-            self._maybe_write()
+            self._write()
         except Exception:  # noqa: BLE001 - a timer thread must not die noisily
             logger.debug("background live output trailing write failed", exc_info=True)
 
-    def _maybe_write(self, *, force: bool = False) -> None:
+    def _write(self, *, force: bool = False) -> None:
+        """Redact the tail and mirror it; ``close()`` waits for an in-flight timer write."""
         store, job_ref = self._store, self._job_ref
         if store is None or job_ref is None:
             return
-        now = self._clock()
-        if not force and self._last_write is not None and now - self._last_write < self._interval:
-            self._arm_trailing_write(self._interval - (now - self._last_write))
-            return
-        # close() waits for an in-flight timer write; a chunk that finds one defers to the timer.
-        if not self._write_lock.acquire(blocking=force):
-            self._arm_trailing_write(self._interval)
-            return
-        try:
-            with self._buffer_lock:
-                if not self._seen_output:
-                    return
-                raw, dropped = self._buffer, self._dropped
-            self._last_write = now
-            text, cut = _keep_tail(
-                sanitize_tool_output_no_truncate(raw, tool_name=_TOOL_NAME), LIVE_OUTPUT_MAX_CHARS
-            )
-            body = {
-                "schema_version": 1,
-                "job_id": self._job_id,
-                "text": text,
-                "truncated": dropped or cut,
-                "updated_at_ms": int(time.time() * 1000),
-            }
-            store.write_json_atomic(
-                store.child(job_ref, LIVE_OUTPUT_FILE),
-                body,
-                max_bytes=LIVE_OUTPUT_FILE_MAX_BYTES,
-            )
-        except Exception:  # noqa: BLE001 - persistence must never stall the drain
-            logger.debug("background live-output.json write failed", exc_info=True)
-        finally:
-            self._write_lock.release()
+        with self._write_lock:
+            if self._closed and not force:
+                return  # a timer that raced close(): the final write is close()'s
+            try:
+                with self._buffer_lock:
+                    if not self._seen_output:
+                        return
+                    raw, dropped = self._buffer, self._dropped
+                self._last_write = self._clock()
+                text, cut = _keep_tail(
+                    sanitize_tool_output_no_truncate(raw, tool_name=_TOOL_NAME),
+                    LIVE_OUTPUT_MAX_CHARS,
+                )
+                body = {
+                    "schema_version": 1,
+                    "job_id": self._job_id,
+                    "text": text,
+                    "truncated": dropped or cut,
+                    "updated_at_ms": int(time.time() * 1000),
+                }
+                store.write_json_atomic(
+                    store.child(job_ref, LIVE_OUTPUT_FILE),
+                    body,
+                    max_bytes=LIVE_OUTPUT_FILE_MAX_BYTES,
+                )
+            except Exception:  # noqa: BLE001 - persistence must never fail the job
+                logger.debug("background live-output.json write failed", exc_info=True)
 
 
 class CompositeBackgroundTap:

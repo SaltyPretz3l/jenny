@@ -298,7 +298,8 @@ def test_legacy_wait_retains_paired_executing_and_result() -> None:
     outcomes: list[ToolExecutionOutcome] = []
     _sequential(allow=False, events=events, outcomes=outcomes)
 
-    assert [type(event) for event in events] == [ToolExecutingEvent, ToolResultEvent]
+    tool_events = [event for event in events if isinstance(event, (ToolExecutingEvent, ToolResultEvent))]
+    assert [type(event) for event in tool_events] == [ToolExecutingEvent, ToolResultEvent]
     assert outcomes[0].error_code == CMP_RESOURCE_EXCEEDED
 
 
@@ -336,7 +337,8 @@ def test_second_call_wait_after_effect_is_a_paired_failure_without_checkpoint() 
     assert kernel.executed == ["call_1", "call_2"]
     assert [outcome.success for outcome in outcomes] == [True, False]
     assert outcomes[1].error_code == CMP_RESOURCE_EXCEEDED
-    assert [type(event) for event in events] == [
+    tool_events = [event for event in events if isinstance(event, (ToolExecutingEvent, ToolResultEvent))]
+    assert [type(event) for event in tool_events] == [
         ToolExecutingEvent, ToolResultEvent, ToolExecutingEvent, ToolResultEvent,
     ]
     assert checkpoints == []

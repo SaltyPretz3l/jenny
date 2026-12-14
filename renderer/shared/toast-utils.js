@@ -9,7 +9,7 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function toastUtilsFactory() {
   var _stringUtils = typeof globalThis !== 'undefined' && globalThis.stringUtils
     ? globalThis.stringUtils
-    : (typeof require === 'function' ? require('./string-utils') : null);
+    : (typeof require === 'function' ? require('../../shared/string-utils') : null);
   if (!_stringUtils || typeof _stringUtils.normalizeString !== 'function') {
     throw new Error('string-utils must load before renderer/shared/toast-utils.js');
   }

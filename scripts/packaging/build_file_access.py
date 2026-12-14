@@ -8,37 +8,35 @@ build, which clears that directory.
 """
 from __future__ import annotations
 
-import argparse
-import hashlib
-import os
 import shutil
-import subprocess
 import sys
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Mapping, Sequence
 
-# Run as a script, this directory is on sys.path; the launcher's build owns the
-# shared runner, tail and lock-file helpers.
-from build_native_launcher import (
+from build_rust_artifact import (
+    BUILD_TIMEOUT_SECONDS,
+    OUTPUT_RELATIVE,
+    ROOT,
+    TOOL_TIMEOUT_SECONDS,
     Runner,
+    RustArtifactSpec,
+    build_artifact,
     parse_lock_crates,
     read_crate_version,
+    run_cli,
     run_command,
     tail_text,
     write_manifest,
 )
+from build_rust_artifact import check_static_link as _check_static_link
+from build_rust_artifact import remove_previous_output as _remove_previous_output
 
-ROOT = Path(__file__).resolve().parents[2]
 CRATE_RELATIVE = Path("native") / "jenny-file-access"
-OUTPUT_RELATIVE = Path("build") / "sidecar"
 LIBRARY_NAME = "jenny_file_access.dll"
 MANIFEST_NAME = "jenny_file_access.manifest.json"
 ABI_VERSION = 1
 SEAM_SYMBOL = "jfa_test_set_token_state"
-BUILD_TIMEOUT_SECONDS = 600
-TOOL_TIMEOUT_SECONDS = 30
 
 
 class FileAccessBuildError(RuntimeError):
@@ -55,6 +53,23 @@ class LibraryFacts:
 
 
 Inspector = Callable[[Path], LibraryFacts]
+
+SPEC = RustArtifactSpec(
+    label="file access",
+    artifact_noun="file-access library",
+    crate_noun="file-access",
+    crate_relative=CRATE_RELATIVE,
+    artifact_stem="jenny_file_access",
+    fixed_artifact_name=LIBRARY_NAME,
+    manifest_name=MANIFEST_NAME,
+    error_class=FileAccessBuildError,
+    windows_only=True,
+    allow_missing_toolchain=True,
+    remove_output_before_cargo_check=True,
+    print_manifest_path=True,
+    executable=False,
+    extra_manifest_fields=(("abi_version", ABI_VERSION), ("build_flags", 0)),
+)
 
 
 def inspect_library(path: Path) -> LibraryFacts:
@@ -83,8 +98,7 @@ def inspect_library(path: Path) -> LibraryFacts:
 
 
 def check_static_link(data: bytes) -> None:
-    if b"vcruntime" in data.lower():
-        raise FileAccessBuildError("file-access library is not statically linked")
+    _check_static_link(SPEC, data)
 
 
 def check_facts(facts: LibraryFacts) -> None:
@@ -104,85 +118,21 @@ def check_facts(facts: LibraryFacts) -> None:
 
 
 def remove_previous_output(output_dir: Path) -> None:
-    """Nothing from an earlier run may pass for this one."""
-    for stale in (output_dir / LIBRARY_NAME, output_dir / MANIFEST_NAME):
-        stale.unlink(missing_ok=True)
-
-
-def _tool_version(runner: Runner, command: list[str], cwd: Path) -> str:
-    completed = runner(command, cwd=cwd, timeout_seconds=TOOL_TIMEOUT_SECONDS)
-    text = (completed.stdout or "").strip()
-    if completed.returncode != 0 or not text:
-        raise FileAccessBuildError(f"{Path(command[0]).stem} --version failed")
-    return text
-
-
-def _git_metadata(runner: Runner, root: Path) -> dict[str, object]:
-    try:
-        commit = runner(["git", "rev-parse", "HEAD"], cwd=root, timeout_seconds=TOOL_TIMEOUT_SECONDS)
-        # Only the crate's own files decide what the library is.
-        status = runner(["git", "status", "--porcelain", "--", CRATE_RELATIVE.as_posix()],
-                        cwd=root, timeout_seconds=TOOL_TIMEOUT_SECONDS)
-    except OSError:
-        return {"git_commit": None, "git_dirty": None}
-    if commit.returncode != 0 or not (commit.stdout or "").strip():
-        return {"git_commit": None, "git_dirty": None}
-    return {"git_commit": commit.stdout.strip(),
-            "git_dirty": bool(status.stdout.strip()) if status.returncode == 0 else None}
-
-
-def _build_timestamp(env: Mapping[str, str]) -> str:
-    epoch = env.get("SOURCE_DATE_EPOCH", "")
-    if epoch.isdigit():
-        moment = datetime.fromtimestamp(int(epoch), tz=timezone.utc)
-    else:
-        moment = datetime.now(timezone.utc)
-    return moment.replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    _remove_previous_output(SPEC, output_dir, "win32")
 
 
 def build(  # noqa: PLR0913 - injected seams keep the build testable without cargo
     root: Path, cargo: str, runner: Runner, env: Mapping[str, str], inspector: Inspector
 ) -> tuple[Path, str]:
-    crate_dir = root / CRATE_RELATIVE
-    if not (crate_dir / "Cargo.toml").is_file():
-        raise FileAccessBuildError(f"file-access crate is missing: {crate_dir}")
-    built_library = crate_dir / "target" / "release" / LIBRARY_NAME
-    output_dir = root / OUTPUT_RELATIVE
-    # Not a library left in target/ when cargo is configured to write elsewhere.
-    # (The shipped copy was already removed in main, before anything could fail.)
-    built_library.unlink(missing_ok=True)
-    # Release profile, default features: the test-seams feature is never passed.
-    # Run from the crate directory so its .cargo/config.toml (static C runtime) applies.
-    built = runner([cargo, "build", "--release", "--locked"], cwd=crate_dir,
-                   timeout_seconds=BUILD_TIMEOUT_SECONDS)
-    if built.returncode != 0:
-        output = tail_text((built.stderr or "") + (built.stdout or ""))
-        raise FileAccessBuildError(f"cargo build failed with exit code {built.returncode}\n{output}")
-    data = built_library.read_bytes() if built_library.is_file() else b""
-    if not data:
-        raise FileAccessBuildError(f"file-access library was not produced or is empty: {built_library}")
-    check_static_link(data)
-    check_facts(inspector(built_library))
-    crates = parse_lock_crates((crate_dir / "Cargo.lock").read_text(encoding="utf-8"))
-    manifest: dict[str, object] = {
-        "name": LIBRARY_NAME,
-        "abi_version": ABI_VERSION,
-        "build_flags": 0,
-        "sha256": hashlib.sha256(data).hexdigest(),
-        "size_bytes": len(data),
-        "crate_version": read_crate_version((crate_dir / "Cargo.toml").read_text(encoding="utf-8")),
-        "rustc_version": _tool_version(runner, ["rustc", "--version"], crate_dir),
-        "cargo_version": _tool_version(runner, [cargo, "--version"], crate_dir),
-        **_git_metadata(runner, root),
-        "build_timestamp": _build_timestamp(env),
-        "crates": crates,
-    }
-    output_dir.mkdir(parents=True, exist_ok=True)
-    destination = output_dir / LIBRARY_NAME
-    # The bytes that were hashed and checked are the bytes that ship.
-    destination.write_bytes(data)
-    write_manifest(destination.with_name(MANIFEST_NAME), manifest)
-    return destination, str(manifest["sha256"])
+    return build_artifact(
+        SPEC,
+        root,
+        cargo,
+        runner,
+        env,
+        platform="win32",
+        post_build_verifier=lambda path, _runner: check_facts(inspector(path)),
+    )
 
 
 def main(  # noqa: PLR0913 - injected seams keep the build testable without cargo
@@ -195,37 +145,46 @@ def main(  # noqa: PLR0913 - injected seams keep the build testable without carg
     env: Mapping[str, str] | None = None,
     inspector: Inspector = inspect_library,
 ) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--allow-missing-toolchain", action="store_true",
-                        help="skip with exit 0 when cargo is not on PATH")
-    args = parser.parse_args(argv)
-    if not platform.startswith("win"):
-        print("file access: skipped (Windows only)")
-        return 0
-    # Every Windows exit leaves no library from an earlier run, whatever fails next.
-    remove_previous_output(root / OUTPUT_RELATIVE)
-    cargo = which("cargo")
-    if cargo is None:
-        if args.allow_missing_toolchain:
-            print("file access: skipped (cargo not found)")
-            return 0
-        print("file access: error: cargo was not found on PATH; install a Rust toolchain "
-              "or pass --allow-missing-toolchain", file=sys.stderr)
-        return 1
-    try:
-        destination, digest = build(root, cargo, runner, os.environ if env is None else env, inspector)
-    except subprocess.TimeoutExpired as error:
-        print(f"file access: error: {Path(str(error.cmd[0])).stem} timed out after "
-              f"{error.timeout} seconds", file=sys.stderr)
-        return 1
-    except (FileAccessBuildError, OSError, KeyError, ValueError) as error:
-        print(f"file access: error: {error}", file=sys.stderr)
-        return 1
-    print(f"file access: {destination.relative_to(root).as_posix()}")
-    print(f"file access: {destination.with_name(MANIFEST_NAME).relative_to(root).as_posix()}")
-    print(f"file access: sha256 {digest}")
-    return 0
+    return run_cli(
+        SPEC,
+        description=(__doc__ or "").splitlines()[0],
+        argv=argv,
+        root=root,
+        platform=platform,
+        runner=runner,
+        which=which,
+        env=env,
+        post_build_verifier=lambda path, _runner: check_facts(inspector(path)),
+    )
 
+
+__all__ = [
+    "ABI_VERSION",
+    "BUILD_TIMEOUT_SECONDS",
+    "CRATE_RELATIVE",
+    "FileAccessBuildError",
+    "Inspector",
+    "LIBRARY_NAME",
+    "LibraryFacts",
+    "MANIFEST_NAME",
+    "OUTPUT_RELATIVE",
+    "ROOT",
+    "Runner",
+    "SEAM_SYMBOL",
+    "SPEC",
+    "TOOL_TIMEOUT_SECONDS",
+    "build",
+    "check_facts",
+    "check_static_link",
+    "inspect_library",
+    "main",
+    "parse_lock_crates",
+    "read_crate_version",
+    "remove_previous_output",
+    "run_command",
+    "tail_text",
+    "write_manifest",
+]
 
 if __name__ == "__main__":
     raise SystemExit(main())

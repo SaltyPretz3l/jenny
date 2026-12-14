@@ -20,6 +20,7 @@ const { createEngineRoutes } = require('../../../server/team/engine-routes');
 const { createPoolComposition } = require('../../../server/team/pool-composition');
 const { createRouteGuard } = require('../../../server/team/route-guard');
 const { USAGE_LOG_FILE, UsageLog } = require('../../../server/team/usage-log');
+const { pollUntil } = require('./poll-wait');
 const { createClock, createLoggerSpy, model } = require('./team-pool-fixture');
 const { createTeamDirectoryFixture } = require('./team-directory-fixture');
 
@@ -31,11 +32,7 @@ const DEVICES = Object.freeze({ owner: 'device_owner', member: 'device_a1', othe
 const sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 
 async function waitFor(predicate, label, timeoutMs = 5000) {
-  const deadline = Date.now() + timeoutMs;
-  while (!predicate()) {
-    if (Date.now() > deadline) throw new Error(`timed out waiting for ${label}`);
-    await sleep(2);
-  }
+  if (!(await pollUntil(predicate, { timeoutMs, stepMs: 2 }))) throw new Error(`timed out waiting for ${label}`);
 }
 
 async function setupEngine(t, {

@@ -3,7 +3,7 @@
 function createGpuSampler({ collector, tracker, now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
   let demand = {}; let cadence = null; let timer; let flight = null; let disposed = false; let epoch = 0;
   const samples = []; let refreshedAt = null; let stale = false;
-  let current = { schema_version: 1, sequence: 0, sampled_at: null, cadence_ms: null, state: 'unavailable',
+  let current = { schema_version: 2, sequence: 0, sampled_at: null, cadence_ms: null, state: 'unavailable',
     reason: 'not_sampled', adapter: null, managed_process: null, external_processes: [], other_process_count: 0, truncated: false };
   const identityKey = identity => JSON.stringify([identity?.pid ?? null, identity?.createdAt ?? null]);
   function warning(sample) { tracker.accept(sample, { runtimeIdentity: demand.identity, active: demand.active === true }); }

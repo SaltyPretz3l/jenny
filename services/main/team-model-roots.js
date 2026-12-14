@@ -1,7 +1,7 @@
 'use strict';
 
-// Row 123 slice 6-5: the roots a model received from a team member may be placed in ({storage root}/models and the
-// managed library roots), under the rules the discovery scan uses for its library roots: a local absolute path only
+// Row 123 slice 6-5: the roots a model received from a team member may be placed in ({storage root}/models, the folder
+// downloads and imports use and always the first choice (owner, 2026-12-12), then the managed library roots), under the rules the discovery scan uses for its library roots: a local absolute path only
 // (isLocalAbsolutePath: on Windows a drive path, never a UNC, device or root-relative path, which could make Windows
 // contact another machine before any answer comes back) and no root twice (resolved, case folded). A root left out
 // here never reaches a mkdir, a free-space read, a staging scan or the 7-day sweep. Shape only: nothing is read.

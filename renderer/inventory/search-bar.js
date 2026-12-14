@@ -24,7 +24,7 @@
  */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(root, require('../shared/string-utils'));
+    module.exports = factory(root, require('../../shared/string-utils'));
     return;
   }
   root.inventorySearchBar = factory(root, root.stringUtils);

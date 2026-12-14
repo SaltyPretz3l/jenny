@@ -6,13 +6,16 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { JSDOM } = require('jsdom');
-const { SKIP, withBrowser, mountComposer, measureButtons, measureControlSizes, assertControlSizes, assertOneCleanLine, isCompact } = require('./helpers/composer-layout-harness');
+const { SKIP, mountComposer, measureButtons, measureControlSizes, assertControlSizes, assertOneCleanLine, isCompact } = require('./helpers/composer-layout-harness');
+const { withSharedBrowser, closeSharedBrowser } = require('./helpers/layout-shared-browser');
 
 const HOST = '#ideChatDockBody';
+
+test.after(closeSharedBrowser);
 const settle = (page) => page.evaluate(() => new Promise((resolve) => window.requestAnimationFrame(() => window.requestAnimationFrame(resolve))));
 
 test('S5: at 320px the streaming dock collapses and keeps every control on one line', { skip: SKIP }, async () => {
-  await withBrowser(async (browser) => {
+  await withSharedBrowser(async (browser) => {
     for (const mode of ['auto', 'ask']) {
       const page = await mountComposer(browser, { paneWidth: 320, hostSelector: HOST, streaming: true, mode, waitCompact: false });
       await settle(page);
@@ -25,7 +28,7 @@ test('S5: at 320px the streaming dock collapses and keeps every control on one l
 });
 
 test('S5: at 320px the open list and model submenu stay inside the dock', { skip: SKIP }, async () => {
-  await withBrowser(async (browser) => {
+  await withSharedBrowser(async (browser) => {
     const page = await mountComposer(browser, { paneWidth: 320, hostSelector: HOST, waitCompact: false });
     await settle(page);
     await page.evaluate(() => window.__settings.setOpen(true));
@@ -45,7 +48,7 @@ test('S5: at 320px the open list and model submenu stay inside the dock', { skip
 });
 
 test('S5: a 900px idle dock stays expanded', { skip: SKIP }, async () => {
-  await withBrowser(async (browser) => {
+  await withSharedBrowser(async (browser) => {
     const page = await mountComposer(browser, { paneWidth: 900, hostSelector: HOST, waitCompact: false });
     await settle(page);
     assert.equal(await page.evaluate(isCompact), false);
@@ -54,7 +57,7 @@ test('S5: a 900px idle dock stays expanded', { skip: SKIP }, async () => {
 });
 
 test('S5: a dock shortened while the list is open re-bounds it; a row menu is never clipped by the bound', { skip: SKIP }, async () => {
-  await withBrowser(async (browser) => {
+  await withSharedBrowser(async (browser) => {
     const page = await mountComposer(browser, { paneWidth: 320, hostSelector: HOST, viewport: { width: 800, height: 600 }, waitCompact: false });
     await settle(page);
     await page.evaluate(() => window.__settings.setOpen(true));
@@ -106,7 +109,7 @@ test('S5: a dock shortened while the list is open re-bounds it; a row menu is ne
 });
 
 test('S5: rehost events refit the composer moving from Chat to the dock and back', { skip: SKIP }, async () => {
-  await withBrowser(async (browser) => {
+  await withSharedBrowser(async (browser) => {
     const page = await mountComposer(browser, { paneWidth: 900, waitCompact: false });
     // Use the production shell listener, while retaining this harness's real fit.
     await page.evaluate(() => { window.rendererAppShellBindingsControllers = { bindShellEventControllers() {}, bindAttachments() {} }; });
@@ -164,7 +167,7 @@ test('S5: pane 0 registers one rehost listener and removes it on shell cleanup',
 });
 
 test('S7: the dock density is a 32px primary and a 30px secondary size', { skip: SKIP }, async () => {
-  await withBrowser(async (browser) => {
+  await withSharedBrowser(async (browser) => {
     for (const streaming of [false, true]) {
       // The dock density is its container query (<= 700px); 600px also collapses the row.
       const page = await mountComposer(browser, { paneWidth: 600, hostSelector: HOST, streaming, waitCompact: false });

@@ -21,7 +21,7 @@
       return globalThis.rendererTurnTreeProjector;
     }
     if (typeof require === 'function') {
-      try { return require('./renderer-turn-tree-projector'); } catch (_error) { /* browser script mode */ }
+      try { return require('../../shared/renderer-turn-tree-projector'); } catch (_error) { /* browser script mode */ }
     }
     return null;
   }

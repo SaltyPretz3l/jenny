@@ -12,11 +12,7 @@ const { ResourceBroker, filesystemResource } = require('../../services/session-r
 const { cleanupTrackedResources, createTrackedTempDir } = require('../helpers/resource-cleanup');
 const { linkDirectory } = require('../helpers/platform-skips');
 
-function deferred() {
-  let resolve;
-  const promise = new Promise((resolvePromise) => { resolve = resolvePromise; });
-  return { promise, resolve };
-}
+const { deferred } = require('../helpers/deferred');
 
 function nextTurn() {
   return new Promise((resolve) => setImmediate(resolve));

@@ -27,7 +27,7 @@
     const warnedUnknownRenderKinds = new Set();
     let lastDeltaStreamId = '';
 
-    const normalizeId = (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).normalizeId;
+    const normalizeId = (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).normalizeId;
 
     function ensureEntry(streamId, sessionId) {
       let entry = byStreamId.get(streamId);
@@ -68,6 +68,12 @@
           scrollSnaps: 0,
           scrollSnapMaxPx: 0,
           scrollSnapReasons: Object.create(null),
+          // Row 239 F4: wall time inside one renderMessages call that wrote the
+          // timeline (patch or full), so a replayed long turn reports its cost.
+          renderMsTotal: 0,
+          renderMsMax: 0,
+          rendersOver16Ms: 0,
+          rendersOver50Ms: 0,
         };
         byStreamId.set(streamId, entry);
         if (byStreamId.size > MAX_TRACKED_STREAMS) {
@@ -237,6 +243,18 @@
       }
     }
 
+    // Wall time of one renderMessages call that wrote the timeline, counted against one frame
+    // (16 ms) and three (50 ms). Observation only: never creates an entry.
+    function noteRenderDuration(sessionId, durationMs) {
+      const streamId = streamIdBySessionId.get(normalizeId(sessionId));
+      const entry = streamId ? byStreamId.get(streamId) : null;
+      if (!entry || !Number.isFinite(durationMs) || durationMs < 0) return;
+      entry.renderMsTotal += durationMs;
+      entry.renderMsMax = Math.max(entry.renderMsMax, durationMs);
+      if (durationMs > 16) entry.rendersOver16Ms += 1;
+      if (durationMs > 50) entry.rendersOver50Ms += 1;
+    }
+
     function take(streamId) {
       const normalizedStreamId = normalizeId(streamId);
       const entry = byStreamId.get(normalizedStreamId);
@@ -285,6 +303,10 @@
         scroll_snaps: entry.scrollSnaps,
         scroll_snap_max_px: entry.scrollSnapMaxPx,
         scroll_snap_reasons: { ...entry.scrollSnapReasons },
+        render_ms_total: Math.round(entry.renderMsTotal * 100) / 100,
+        render_ms_max: Math.round(entry.renderMsMax * 100) / 100,
+        renders_over_16ms: entry.rendersOver16Ms,
+        renders_over_50ms: entry.rendersOver50Ms,
       };
     }
 
@@ -329,6 +351,7 @@
       noteReasoningBodyRender,
       noteRowListMorph,
       noteScrollSnapForSession,
+      noteRenderDuration,
       take,
       reportTerminal,
     });

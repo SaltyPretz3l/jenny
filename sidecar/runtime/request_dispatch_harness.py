@@ -15,7 +15,13 @@ from sidecar.ai.tools.builtins.web import web_search_tool
 from sidecar.protocol import HARNESS_INSPECT_METHOD, HARNESS_TURN_DIAGNOSTIC_METHOD
 from sidecar.runtime.diagnostics import correlation_from_params, sanitize_diagnostic_text
 from sidecar.runtime.outcomes import ProcessOutcome
-from sidecar.runtime.rpc import error_response, result_response, validate_accept_version
+from sidecar.runtime.rpc import (
+    StackNotInitializedError,
+    error_response,
+    lease_configured_stack,
+    result_response,
+    validate_accept_version,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -202,20 +208,31 @@ def _process_harness_inspect(
     if precheck is not None:
         return precheck
     try:
-        snapshot = brain_container.stack.harness_snapshot_builder.inspect(
-            sections=params.get("sections") if isinstance(params, dict) else None,
-            include_recent_history=(
-                params.get("include_recent_history", True) if isinstance(params, dict) else True
-            ),
-            recent_history_limit=(
-                params.get("recent_history_limit", 5) if isinstance(params, dict) else 5
-            ),
-            include_disabled=(
-                params.get("include_disabled", True) if isinstance(params, dict) else True
-            ),
-        )
+        with lease_configured_stack(brain_container) as stack:
+            snapshot = stack.harness_snapshot_builder.inspect(
+                sections=params.get("sections") if isinstance(params, dict) else None,
+                include_recent_history=(
+                    params.get("include_recent_history", True) if isinstance(params, dict) else True
+                ),
+                recent_history_limit=(
+                    params.get("recent_history_limit", 5) if isinstance(params, dict) else 5
+                ),
+                include_disabled=(
+                    params.get("include_disabled", True) if isinstance(params, dict) else True
+                ),
+            )
         if isinstance(params, dict) and params.get("web_search_probe") is True:
             snapshot["web_search_probe"] = _probe_web_search_provider()
+    except StackNotInitializedError:
+        return _outcome(
+            error_response(
+                message_id,
+                code=INTERNAL_ERROR_CODE,
+                message="harness.inspect: runtime not ready",
+                data={"reason": "runtime_not_ready", **_correlation_payload(params)},
+            ),
+            initialized,
+        )
     except Exception as error:  # noqa: BLE001
         return _harness_internal_error_outcome(
             message_id=message_id,
@@ -257,8 +274,23 @@ def _process_harness_turn_diagnostic(
             initialized,
         )
     try:
-        snapshot = brain_container.stack.turn_diagnostics.get_snapshot_for_request(
-            request_id=request_id,
+        with lease_configured_stack(brain_container) as stack:
+            snapshot = stack.turn_diagnostics.get_snapshot_for_request(
+                request_id=request_id,
+            )
+    except StackNotInitializedError:
+        return _outcome(
+            error_response(
+                message_id,
+                code=INTERNAL_ERROR_CODE,
+                message="harness.turn_diagnostic: runtime not ready",
+                data={
+                    "reason": "runtime_not_ready",
+                    "request_id": request_id,
+                    **_correlation_payload(params),
+                },
+            ),
+            initialized,
         )
     except Exception as error:  # noqa: BLE001
         return _harness_internal_error_outcome(

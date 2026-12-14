@@ -1,9 +1,9 @@
 /**
- * Setup controller and checklist-hub tests split from tests/renderer-setup.test.js at the
- * file-size ceiling: Escape routing/fallback in the scene modal and checklist
- * hub resume/start positioning through the controller. Controller lifecycle, tiles, and
- * scene-service tests stay in the sibling file; checklist-hub behavior lives
- * in tests/renderer-setup-hub.test.js.
+ * Setup controller tests split from tests/renderer-setup.test.js at the
+ * file-size ceiling: Escape routing/fallback in the scene modal and the first-run
+ * sheet's resume/start through the controller. Controller lifecycle, tiles, and
+ * scene-service tests stay in the sibling file; the sheet's own behaviour lives
+ * in tests/renderer-setup-first-run-sheet.test.js.
  */
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -11,7 +11,6 @@ const { JSDOM } = require('jsdom');
 
 const { normalizeSetupPayload } = require('../renderer/services/renderer-setup-service');
 const { createSetupController } = require('../renderer/features/renderer-setup-controller');
-const { createSetupHub } = require('../renderer/features/renderer-setup-hub');
 const rendererSetupSceneUtils = require('../renderer/features/setup-scenes/scene-utils');
 const { renderSetupSettingsRow } = require('../renderer/shell/renderer-settings-core-renderers');
 const inventoryActionButton = require('../renderer/inventory/action-button');
@@ -65,7 +64,7 @@ test('Escape routes to the mounted scene modal action, cancel first, and unbinds
     documentRef: document,
     setupService: { async getState() { return null; }, subscribePullProgress() { return () => {}; } },
     dom: { homeSetupModalRoot: modalRoot },
-    modules: { stepModal: inventoryStepModal, scenes: { setupHub: sceneFactory } },
+    modules: { stepModal: inventoryStepModal, scenes: { help: sceneFactory } },
     callbacks: {
       appendClientLog: () => {},
       showShellErrorToast: () => {},
@@ -74,7 +73,7 @@ test('Escape routes to the mounted scene modal action, cancel first, and unbinds
     },
   });
 
-  controller.openScene('setupHub');
+  controller.openScene('help');
   document.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
   assert.deepEqual(clicks, ['cancel'], 'Escape must click the highest-priority action (cancel over skip)');
 
@@ -86,82 +85,7 @@ test('Escape routes to the mounted scene modal action, cancel first, and unbinds
   dom.window.close();
 });
 
-test('Escape falls back to skip-tier actions when no cancel/close is rendered', () => {
-  const dom = new JSDOM('<!doctype html><html><body><div id="homeSetupModalRoot"></div></body></html>');
-  const { document } = dom.window;
-  const modalRoot = document.getElementById('homeSetupModalRoot');
-  const clicks = [];
-  const sceneFactory = () => ({
-    mount(rootEl) {
-      rootEl.innerHTML = '<button data-step-modal-action="skip">Skip for now</button>';
-      rootEl.querySelector('[data-step-modal-action="skip"]')
-        .addEventListener('click', () => clicks.push('skip'));
-    },
-    dispose() {},
-  });
-  const controller = createSetupController({
-    state: { setup: { steps: {} } },
-    documentRef: document,
-    setupService: { async getState() { return null; }, subscribePullProgress() { return () => {}; } },
-    dom: { homeSetupModalRoot: modalRoot },
-    modules: { stepModal: inventoryStepModal, scenes: { setupHub: sceneFactory } },
-    callbacks: {
-      appendClientLog: () => {},
-      showShellErrorToast: () => {},
-      showToastMessage: () => {},
-      setActiveView: () => {},
-    },
-  });
-
-  controller.openScene('setupHub');
-  document.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-  assert.deepEqual(clicks, ['skip']);
-
-  controller.dispose();
-  dom.window.close();
-});
-
-test('Escape prefers an in-body pull cancellation and does not close while cancellation is pending', () => {
-  const dom = new JSDOM('<!doctype html><html><body><div id="homeSetupModalRoot"></div></body></html>');
-  const { document } = dom.window;
-  const modalRoot = document.getElementById('homeSetupModalRoot');
-  const clicks = [];
-  const sceneFactory = () => ({
-    mount(rootEl) {
-      rootEl.innerHTML = '<button data-action="cancelPull">Cancel pull</button>'
-        + '<button data-step-modal-action="close">Close</button>';
-      rootEl.querySelector('[data-action="cancelPull"]').addEventListener('click', () => clicks.push('cancelPull'));
-      rootEl.querySelector('[data-step-modal-action="close"]').addEventListener('click', () => clicks.push('close'));
-    },
-    dispose() {},
-  });
-  const controller = createSetupController({
-    state: { setup: { steps: {} } },
-    documentRef: document,
-    setupService: { async getState() { return null; }, subscribePullProgress() { return () => {}; } },
-    dom: { homeSetupModalRoot: modalRoot },
-    modules: { stepModal: inventoryStepModal, scenes: { localModel: sceneFactory } },
-    callbacks: {
-      appendClientLog: () => {},
-      showShellErrorToast: () => {},
-      showToastMessage: () => {},
-      setActiveView: () => {},
-    },
-  });
-
-  controller.openScene('localModel');
-  document.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-  assert.deepEqual(clicks, ['cancelPull']);
-
-  modalRoot.querySelector('[data-action="cancelPull"]').disabled = true;
-  document.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-  assert.deepEqual(clicks, ['cancelPull'], 'Close must not win while cancellation is unresolved');
-
-  controller.dispose();
-  dom.window.close();
-});
-
-test('first-run with partial progress opens the checklist hub', async () => {
+test('an accepted first run with partial progress opens the sheet\'s model choice', async () => {
   const dom = new JSDOM('<!doctype html><html><body><div id="homeSetupModalRoot"></div></body></html>');
   const { document } = dom.window;
 
@@ -184,8 +108,7 @@ test('first-run with partial progress opens the checklist hub', async () => {
     setupService: fakeService,
     dom: { homeSetupModalRoot: document.getElementById('homeSetupModalRoot') },
     modules: {
-      setupHub: { createSetupHub },
-      scenes: { setupHub: sceneFactory('setupHub') },
+      scenes: { firstRunSheet: sceneFactory('firstRunSheet') },
     },
     callbacks: {
       appendClientLog: () => {},
@@ -196,13 +119,13 @@ test('first-run with partial progress opens the checklist hub', async () => {
   });
   await controller.init();
 
-  assert.deepEqual(mounted, ['setupHub']);
+  assert.deepEqual(mounted, ['firstRunSheet']);
 
   controller.dispose();
   dom.window.close();
 });
 
-test('first-run with no recorded progress also opens the checklist hub', async () => {
+test('an accepted first run with no recorded progress also opens the sheet\'s model choice', async () => {
   const dom = new JSDOM('<!doctype html><html><body><div id="homeSetupModalRoot"></div></body></html>');
   const { document } = dom.window;
 
@@ -220,8 +143,7 @@ test('first-run with no recorded progress also opens the checklist hub', async (
     setupService: fakeService,
     dom: { homeSetupModalRoot: document.getElementById('homeSetupModalRoot') },
     modules: {
-      setupHub: { createSetupHub },
-      scenes: { setupHub: sceneFactory('setupHub') },
+      scenes: { firstRunSheet: sceneFactory('firstRunSheet') },
     },
     callbacks: {
       appendClientLog: () => {},
@@ -232,7 +154,7 @@ test('first-run with no recorded progress also opens the checklist hub', async (
   });
   await controller.init();
 
-  assert.deepEqual(mounted, ['setupHub']);
+  assert.deepEqual(mounted, ['firstRunSheet']);
 
   controller.dispose();
   dom.window.close();
@@ -258,11 +180,12 @@ test('renderSetupSettingsRow shows "Setup complete" only when health is complete
   });
 
   assert.doesNotMatch(summary.textContent, /Setup complete/, 'must not claim completion when required steps are unresolved');
+  assert.equal(summary.textContent, 'No model is set up yet.');
   assert.match(actions.innerHTML, /Resume setup/);
-  assert.doesNotMatch(actions.innerHTML, /Run setup again/);
+  assert.doesNotMatch(actions.innerHTML, /Open setup/);
 });
 
-test('renderSetupSettingsRow shows "Setup complete" and "Run setup again" once health truly is complete', () => {
+test('renderSetupSettingsRow says a model is set up and offers Open setup once health truly is complete', () => {
   const dom = new JSDOM('<!doctype html><div id="summary"></div><div id="actions"></div>');
   const summary = dom.window.document.getElementById('summary');
   const actions = dom.window.document.getElementById('actions');
@@ -279,13 +202,13 @@ test('renderSetupSettingsRow shows "Setup complete" and "Run setup again" once h
     actionButton: inventoryActionButton,
   });
 
-  assert.match(summary.textContent, /Setup complete/);
-  assert.match(actions.innerHTML, /Run setup again/);
+  assert.equal(summary.textContent, 'A model is set up. Open setup to change where replies come from.');
+  assert.match(actions.innerHTML, /Open setup/);
 });
 
-// --- UIUX-010/UIUX-005: controller.resumeSetup() opens the hub ---
+// --- Row 191: controller.resumeSetup() opens the sheet's model choice ---
 
-test('resumeSetup opens the checklist hub regardless of which step is unresolved', async () => {
+test('resumeSetup opens the sheet regardless of which step is unresolved', async () => {
   const dom = new JSDOM('<!doctype html><html><body><div id="homeSetupModalRoot"></div></body></html>');
   const { document } = dom.window;
 
@@ -298,6 +221,7 @@ test('resumeSetup opens the checklist hub regardless of which step is unresolved
       return normalizeSetupPayload(makeBackendPayload({
         setup_state: {
           acknowledged_version: '1',
+          first_run_completed: true,
           steps: { workspace_root: 'done', local_model: 'done', personality: 'skipped' },
         },
       }));
@@ -312,8 +236,7 @@ test('resumeSetup opens the checklist hub regardless of which step is unresolved
     setupService: fakeService,
     dom: { homeSetupModalRoot: document.getElementById('homeSetupModalRoot') },
     modules: {
-      setupHub: { createSetupHub },
-      scenes: { setupHub: sceneFactory('setupHub') },
+      scenes: { firstRunSheet: sceneFactory('firstRunSheet') },
     },
     callbacks: {
       appendClientLog: () => {},
@@ -322,19 +245,18 @@ test('resumeSetup opens the checklist hub regardless of which step is unresolved
       setActiveView: () => {},
     },
   });
-  await controller.init(); // firstRunCompleted defaults false -> auto-starts too; dispose it first
-  controller.dispose();
-  mounted.length = 0;
+  await controller.init(); // firstRunCompleted true -> nothing opens on its own
+  assert.deepEqual(mounted, []);
 
   controller.resumeSetup();
 
-  assert.deepEqual(mounted, ['setupHub']);
+  assert.deepEqual(mounted, ['firstRunSheet']);
 
   controller.dispose();
   dom.window.close();
 });
 
-test('resumeSetup is idempotent: calling it twice in a row keeps a single active hub', async () => {
+test('resumeSetup is idempotent: calling it twice in a row keeps a single open sheet', async () => {
   const dom = new JSDOM('<!doctype html><html><body><div id="homeSetupModalRoot"></div></body></html>');
   const { document } = dom.window;
 
@@ -361,8 +283,7 @@ test('resumeSetup is idempotent: calling it twice in a row keeps a single active
     setupService: fakeService,
     dom: { homeSetupModalRoot: document.getElementById('homeSetupModalRoot') },
     modules: {
-      setupHub: { createSetupHub },
-      scenes: { setupHub: sceneFactory() },
+      scenes: { firstRunSheet: sceneFactory() },
     },
     callbacks: {
       appendClientLog: () => {},
@@ -374,11 +295,11 @@ test('resumeSetup is idempotent: calling it twice in a row keeps a single active
   await controller.init(); // firstRunCompleted true -> does not auto-start
 
   controller.resumeSetup();
-  assert.equal(mountCount, 1, 'first resumeSetup call opens the hub');
+  assert.equal(mountCount, 1, 'first resumeSetup call opens the sheet');
 
   controller.resumeSetup();
-  assert.equal(mountCount, 1, 'a second resumeSetup call while the hub is active must not remount/duplicate it');
-  assert.equal(disposeCount, 0, 'the already-active hub scene must not be torn down by a redundant resume');
+  assert.equal(mountCount, 1, 'a second resumeSetup call while the sheet is open must not remount it');
+  assert.equal(disposeCount, 0, 'the open sheet must not be torn down by a redundant resume');
 
   controller.dispose();
   dom.window.close();
@@ -402,8 +323,7 @@ async function runFinishWith(updateState) {
     },
     dom: { homeSetupModalRoot: document.getElementById('homeSetupModalRoot') },
     modules: {
-      setupHub: { createSetupHub },
-      scenes: { setupHub: (deps) => { hubDeps = deps; return { mount() {}, dispose() {} }; } },
+      scenes: { firstRunSheet: (deps) => { hubDeps = deps; return { mount() {}, dispose() {} }; } },
     },
     callbacks: {
       appendClientLog: (level, event) => logs.push(event),
@@ -413,7 +333,7 @@ async function runFinishWith(updateState) {
     },
   });
   await controller.init();
-  await hubDeps.finish({ force: true });
+  await hubDeps.finish({ started: false });
   controller.dispose();
   dom.window.close();
   return { errorToasts, logs };

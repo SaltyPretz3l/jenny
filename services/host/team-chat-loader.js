@@ -1,7 +1,7 @@
 'use strict';
 
 // The first load of a team chat channel without blocking the host (row 123
-// slice 2a-3b). Methods installed on TeamChatStore.prototype.
+// slice 2a-3b). Composed collaborator taking TeamChatStore's narrow storeContext.
 //
 // Measured on main (50,000 messages, 100 segments): the synchronous first load
 // held the event loop for about 880 ms. `ensureLoaded` reads and checks one
@@ -31,114 +31,118 @@ const LOAD_FAILURE_TTL_MS = 5_000;
 // The one event-loop yield of team chat: the stepwise load and search use it.
 const yieldToEventLoop = () => new Promise((resolve) => { setImmediate(resolve); });
 
-const loaderMethods = {
-  // Resolves once the channel is loaded, or once loading is not possible here
-  // (unknown, broken or latched: the synchronous path answers why). Never
-  // rejects: a failed load is kept and thrown by the next synchronous access
-  // within LOAD_FAILURE_TTL_MS (`_takeLoadFailure`), so it is answered once
-  // through the store's rules.
-  ensureLoaded(channelId) {
-    if (this.open().ok !== true) return Promise.resolve();
-    const state = this._channels.get(channelId);
-    if (!state || state.loaded || state.broken) return Promise.resolve();
-    const pending = this._loads.get(channelId);
-    if (pending) return pending;
-    // A new load supersedes what the last one left behind.
-    this._loadFailures.delete(channelId);
-    const load = this._loadStepwise(channelId, state)
-      .catch((error) => {
-        // As the synchronous load does: corruption breaks this channel only.
-        if (error?.brokenReason) error.channelId = channelId;
-        if (this._channels.get(channelId) === state && !state.loaded) {
-          this._loadFailures.set(channelId, { error, at: this._clock() });
-        }
-      })
-      .finally(() => { if (this._loads.get(channelId) === load) this._loads.delete(channelId); });
-    // A channel with no segment loads at once: nothing to wait for.
-    if (state.loaded) return Promise.resolve();
-    this._loads.set(channelId, load);
-    return load;
-  },
-
-  // True while a stepwise load of this channel is in flight.
-  isLoading(channelId) { return this._loads.has(channelId); },
-
-  // The failure of the last stepwise load of this channel, once, while it is
-  // fresh (bounded: one per channel); an older one is dropped unanswered.
-  _takeLoadFailure(channelId) {
-    const kept = this._loadFailures.get(channelId);
-    if (kept === undefined) return undefined;
-    this._loadFailures.delete(channelId);
-    return this._clock() - kept.at < LOAD_FAILURE_TTL_MS ? kept.error : undefined;
-  },
-
+function createTeamChatLoader(ctx) {
   // True while the load may still be assigned to this channel state.
-  _loadCurrent(channelId, state, doc) {
-    const now = this._channels.get(channelId);
+  function loadCurrent(channelId, state, doc) {
+    const now = ctx.channels.get(channelId);
     return now === state && !state.loaded && !state.broken && state.doc.segments === doc.segments
       && state.doc.next_seq === doc.next_seq && state.doc.floor_seq === doc.floor_seq;
-  },
+  }
 
-  async _loadStepwise(channelId, state) {
+  async function loadStepwise(channelId, state) {
     const doc = state.doc;
     const load = channels.startLoad(doc);
     for (let i = 0; i < doc.segments.length; i += 1) {
-      if (i > 0) await this._yieldTo();
-      if (!this._loadCurrent(channelId, state, doc)) return;
-      channels.loadStep(load, this._readSegment(channelId, doc.segments[i].n));
+      if (i > 0) await ctx.yieldTo();
+      if (!loadCurrent(channelId, state, doc)) return;
+      channels.loadStep(load, ctx.readSegment(channelId, doc.segments[i].n));
     }
-    if (!this._loadCurrent(channelId, state, doc)) return;
-    const outcome = channels.finishLoad(state, load, this._io);
+    if (!loadCurrent(channelId, state, doc)) return;
+    const outcome = channels.finishLoad(state, load, ctx.io);
     if (outcome.strays > 0 || outcome.rolledForward > 0) {
-      this._log('WARN', 'team_chat.reconciled', { channel_id: logChannel(channelId), strays: outcome.strays,
+      ctx.log('WARN', 'team_chat.reconciled', { channel_id: logChannel(channelId), strays: outcome.strays,
         rolled_forward: outcome.rolledForward });
     }
-  },
+  }
 
-  // Runs `start` (which joins the write chain) after the channel's load and
-  // after the mutations of this channel that were already waiting, so their
-  // order is the call order. With nothing to wait for it runs at once. The
-  // returned promise is tracked so `settled()` waits for work not yet queued.
-  // The tail resolves when `start()` is called, not when its mutation
-  // finishes: `start()` joins the store's write chain synchronously, and from
-  // then on the chain keeps the order. The next waiter only has to join the
-  // chain after it; holding it until the write lands would serialize every
-  // mutation of the channel behind disk I/O a second time.
-  _afterLoad(channelId, start) {
-    const loading = this.ensureLoaded(channelId);
-    const before = this._tails.get(channelId);
-    if (!before && !this._loads.has(channelId)) return start();
-    let markQueued;
-    const queued = new Promise((resolve) => { markQueued = resolve; });
-    this._tails.set(channelId, queued);
-    queued.then(() => { if (this._tails.get(channelId) === queued) this._tails.delete(channelId); });
-    const run = (before || Promise.resolve()).then(() => loading).then(() => {
-      try { return start(); } finally { markQueued(); }
-    });
-    return this._track(run);
-  },
-
-  // Runs `start` once every load in flight is done (a retention pass).
-  _afterLoads(start) {
-    if (this._loads.size === 0) return start();
-    return this._track(Promise.all([...this._loads.values()]).then(start));
-  },
-
-  _track(run) {
-    this._waiting.add(run);
-    const drop = () => { this._waiting.delete(run); };
+  function track(run) {
+    ctx.waiting.add(run);
+    const drop = () => { ctx.waiting.delete(run); };
     run.then(drop, drop);
     return run;
-  },
+  }
 
-  // Resolves once every load in flight, every mutation waiting for one and
-  // every mutation already queued has settled.
-  async settled() {
-    while (this._loads.size > 0 || this._waiting.size > 0) {
-      await Promise.allSettled([...this._loads.values(), ...this._waiting]);
-    }
-    await this._chain;
-  },
-};
+  // Resolves once the channel is loaded, or once loading is not possible here
+  // (unknown, broken or latched: the synchronous path answers why). Never
+  // rejects: a failed load is kept and thrown by the next synchronous access
+  // within LOAD_FAILURE_TTL_MS (`takeLoadFailure`), so it is answered once
+  // through the store's rules.
+  function ensureLoaded(channelId) {
+    if (ctx.open().ok !== true) return Promise.resolve();
+    const state = ctx.channels.get(channelId);
+    if (!state || state.loaded || state.broken) return Promise.resolve();
+    const pending = ctx.loads.get(channelId);
+    if (pending) return pending;
+    // A new load supersedes what the last one left behind.
+    ctx.loadFailures.delete(channelId);
+    const load = loadStepwise(channelId, state)
+      .catch((error) => {
+        // As the synchronous load does: corruption breaks this channel only.
+        if (error?.brokenReason) error.channelId = channelId;
+        if (ctx.channels.get(channelId) === state && !state.loaded) {
+          ctx.loadFailures.set(channelId, { error, at: ctx.clock() });
+        }
+      })
+      .finally(() => { if (ctx.loads.get(channelId) === load) ctx.loads.delete(channelId); });
+    // A channel with no segment loads at once: nothing to wait for.
+    if (state.loaded) return Promise.resolve();
+    ctx.loads.set(channelId, load);
+    return load;
+  }
 
-module.exports = { loaderMethods, yieldToEventLoop };
+  return {
+    ensureLoaded,
+
+    // True while a stepwise load of this channel is in flight.
+    isLoading(channelId) { return ctx.loads.has(channelId); },
+
+    // The failure of the last stepwise load of this channel, once, while it is
+    // fresh (bounded: one per channel); an older one is dropped unanswered.
+    takeLoadFailure(channelId) {
+      const kept = ctx.loadFailures.get(channelId);
+      if (kept === undefined) return undefined;
+      ctx.loadFailures.delete(channelId);
+      return ctx.clock() - kept.at < LOAD_FAILURE_TTL_MS ? kept.error : undefined;
+    },
+
+    // Runs `start` (which joins the write chain) after the channel's load and
+    // after the mutations of this channel that were already waiting, so their
+    // order is the call order. With nothing to wait for it runs at once. The
+    // returned promise is tracked so `settled()` waits for work not yet queued.
+    // The tail resolves when `start()` is called, not when its mutation
+    // finishes: `start()` joins the store's write chain synchronously, and from
+    // then on the chain keeps the order. The next waiter only has to join the
+    // chain after it; holding it until the write lands would serialize every
+    // mutation of the channel behind disk I/O a second time.
+    afterLoad(channelId, start) {
+      const loading = ensureLoaded(channelId);
+      const before = ctx.tails.get(channelId);
+      if (!before && !ctx.loads.has(channelId)) return start();
+      let markQueued;
+      const queued = new Promise((resolve) => { markQueued = resolve; });
+      ctx.tails.set(channelId, queued);
+      queued.then(() => { if (ctx.tails.get(channelId) === queued) ctx.tails.delete(channelId); });
+      const run = (before || Promise.resolve()).then(() => loading).then(() => {
+        try { return start(); } finally { markQueued(); }
+      });
+      return track(run);
+    },
+
+    // Runs `start` once every load in flight is done (a retention pass).
+    afterLoads(start) {
+      if (ctx.loads.size === 0) return start();
+      return track(Promise.all([...ctx.loads.values()]).then(start));
+    },
+
+    // Resolves once every load in flight, every mutation waiting for one and
+    // every mutation already queued has settled.
+    async settled() {
+      while (ctx.loads.size > 0 || ctx.waiting.size > 0) {
+        await Promise.allSettled([...ctx.loads.values(), ...ctx.waiting]);
+      }
+      await ctx.chain;
+    },
+  };
+}
+
+module.exports = { createTeamChatLoader, yieldToEventLoop };

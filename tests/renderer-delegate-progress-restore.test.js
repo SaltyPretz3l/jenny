@@ -121,7 +121,7 @@ test('a pending approval on the same turn does not block the restore', async (t)
 });
 
 test('only the delegate tools hand their status to the tool row', () => {
-  const { isCallBoundSubagent } = require('../renderer/chat/renderer-turn-tree-projector-message-utils');
+  const { isCallBoundSubagent } = require('../shared/renderer-turn-tree-projector-message-utils');
   const step = { taskType: 'sub_agent', toolCallId: CALL, source: 'delegate' };
   assert.equal(isCallBoundSubagent(step), true);
   assert.equal(isCallBoundSubagent({ ...step, source: 'subagent_batch' }), true);

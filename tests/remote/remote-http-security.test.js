@@ -18,6 +18,9 @@ const { REMOTE_LIMITS } = require('../../services/remote/remote-limits');
 const HOST = 'pc.tail1234.ts.net';
 const ORIGIN = `https://${HOST}`;
 const API = '/api/remote/v1';
+const CUSTOM_HOST = 'jenny.example.net';
+const SERVE_ENTRY = { origin: ORIGIN, host: HOST, transport: 'loopback_https', listener: 'loopback', kind: 'tailscale' };
+const CUSTOM_ENTRY = { origin: `https://${CUSTOM_HOST}`, host: CUSTOM_HOST, transport: 'loopback_https', listener: 'loopback', kind: 'custom' };
 
 function memorySecureStore() {
   const values = new Map();
@@ -38,10 +41,11 @@ async function setup(t, overrides = {}) {
   const state = { admitted: true };
   const uploads = new Map();
   const prechecks = [];
+  const reservations = [];
   const server = createRemoteHttpServer({
     getOrigins: () => [
-      { origin: ORIGIN, host: HOST, transport: 'loopback_https', listener: 'loopback' },
-      { origin: 'http://192.168.1.20:41720', host: '192.168.1.20:41720', transport: 'lan_http', listener: 'lan' },
+      SERVE_ENTRY, CUSTOM_ENTRY,
+      { origin: 'http://192.168.1.20:41720', host: '192.168.1.20:41720', transport: 'lan_http', listener: 'lan', kind: 'lan' },
     ],
     deviceStore,
     pairing,
@@ -59,6 +63,11 @@ async function setup(t, overrides = {}) {
       precheck: (actor, meta) => {
         prechecks.push({ actor, meta });
         if (meta.targetId === 'hidden') throw remoteError('not_found');
+      },
+      reserve: (deviceId, kind, size) => {
+        const held = { deviceId, kind, size, released: false };
+        reservations.push(held);
+        return () => { held.released = true; };
       },
       upload: async (actor, meta, bytes) => {
         uploads.set('rasset_' + 'a'.repeat(32), { actor, meta, bytes });
@@ -82,7 +91,7 @@ async function setup(t, overrides = {}) {
     await server.close();
     eventBus.dispose();
   });
-  return { server, port: bound.port, deviceStore, pairing, eventBus, calls, state, uploads, prechecks };
+  return { server, port: bound.port, deviceStore, pairing, eventBus, calls, state, uploads, prechecks, reservations };
 }
 
 function call(port, { method = 'GET', path = '/', headers = {}, body = null, host = HOST } = {}) {
@@ -376,6 +385,9 @@ test('uploads are raw, capped per kind and owned by the device', async (t) => {
   assert.equal(read.headers['content-disposition'], 'inline');
   assert.equal((await call(ctx.port, { path: `${API}/assets/${stored.json.data.asset_id}` })).status, 401);
   assert.equal((await call(ctx.port, { path: `${API}/assets/not-an-id`, headers: { Cookie: session.cookie } })).status, 404);
+  // JB-012: every admitted body held its declared bytes while read, and gave them back, stored or refused.
+  assert.deepEqual(ctx.reservations[0], { deviceId: session.deviceId, kind: 'image', size: 3, released: true });
+  assert.ok(ctx.reservations.every((held) => held.released), JSON.stringify(ctx.reservations));
 });
 
 test('a type that is not a verified image is never served inline', async (t) => {
@@ -389,6 +401,32 @@ test('a type that is not a verified image is never served inline', async (t) => 
   const read = await call(ctx.port, { path: `${API}/assets/${stored.json.data.asset_id}`, headers: { Cookie: session.cookie } });
   assert.equal(read.headers['content-type'], 'application/octet-stream');
   assert.equal(read.headers['content-disposition'], 'attachment');
+});
+
+test('v1.1: session image assets require auth, stay no-store inline for verified images and refuse traversal', async (t) => {
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
+  const ctx = await setup(t, {
+    assets: {
+      precheck: () => {},
+      reserve: () => () => {},
+      upload: async () => ({}),
+      read: () => { throw remoteError('not_found'); },
+      readSessionImage: async (_actor, sid, aid) => {
+        if (sid === 'sess_1' && aid === 'image_1') return { bytes: png, mime: 'image/png', inline: true };
+        throw remoteError('not_found');
+      },
+    },
+  });
+  const session = await pair(ctx);
+  const ok = await call(ctx.port, { path: `${API}/sessions/sess_1/assets/image_1`, headers: { Cookie: session.cookie } });
+  assert.equal(ok.status, 200);
+  assert.equal(ok.headers['content-type'], 'image/png');
+  assert.equal(ok.headers['content-disposition'], 'inline');
+  assert.equal(ok.headers['cache-control'], 'no-store');
+  assert.equal(ok.headers['x-content-type-options'], 'nosniff');
+  assert.equal((await call(ctx.port, { path: `${API}/sessions/sess_1/assets/image_1` })).status, 401);
+  assert.equal((await call(ctx.port, { path: `${API}/sessions/sess_1/assets/missing`, headers: { Cookie: session.cookie } })).status, 404);
+  assert.equal((await call(ctx.port, { path: `${API}/sessions/../etc/assets/image_1`, headers: { Cookie: session.cookie } })).status, 404);
 });
 
 test('nothing is served while admission is denied, and close severs every socket', async (t) => {
@@ -465,6 +503,7 @@ test('R5.2: a chat the phone cannot see is refused before the body is read, and 
   assert.equal((await answerBeforeBody(ctx.port, uploadHeaders(session, { Cookie: '' }))).status, 401);
   assert.equal((await answerBeforeBody(ctx.port, uploadHeaders(session, { 'x-jenny-asset-kind': 'video' }))).status, 400);
   assert.equal(ctx.uploads.size, 0);
+  assert.equal(ctx.reservations.length, 0);
 });
 
 test('R5.2: uploads are rate limited per device with a sliding window', async (t) => {
@@ -505,18 +544,36 @@ test('R5.2: pairing failures are counted per forwarded client address on the loo
   assert.equal((await pairAs('100.64.0.6', { token: window.token })).status, 200);
 });
 
+test('D3: a custom HTTPS origin counts its pairing failures on one key, whatever X-Forwarded-For says', async (t) => {
+  const ctx = await setup(t);
+  const window = ctx.pairing.open({ origin: CUSTOM_ENTRY.origin, transport: 'loopback_https' });
+  const pairAs = (forwarded, proof) => call(ctx.port, {
+    method: 'POST', path: `${API}/pair`, host: CUSTOM_HOST,
+    headers: { ...JSON_POST, Origin: CUSTOM_ENTRY.origin, 'X-Forwarded-For': forwarded }, body: { ...proof, device_label: 'Phone' },
+  });
+  for (let i = 0; i < REMOTE_LIMITS.PAIRING_MAX_FAILURES; i += 1) {
+    assert.equal((await pairAs(`100.64.0.${10 + i}`, { code: 'AAAAAAAA' })).status, 403);
+  }
+  assert.equal((await pairAs('100.64.0.99', { token: window.token })).status, 429);
+  assert.equal(ctx.pairing.status().open, true);
+});
+
 test('R5.2: the client address is the socket, except a forwarded one on loopback', () => {
   const req = (remoteAddress, forwarded) => ({ socket: { remoteAddress }, headers: forwarded === undefined ? {} : { 'x-forwarded-for': forwarded } });
-  assert.equal(clientAddressOf(req('127.0.0.1', '100.64.0.5'), 'loopback'), '100.64.0.5');
-  assert.equal(clientAddressOf(req('::ffff:127.0.0.1', '100.64.0.5'), 'loopback'), '100.64.0.5');
-  assert.equal(clientAddressOf(req('127.0.0.1', 'fd7a:115c:a1e0::1'), 'loopback'), 'fd7a:115c:a1e0::1');
-  assert.equal(clientAddressOf(req('127.0.0.1', '1.1.1.1, 100.64.0.5'), 'loopback'), '100.64.0.5');
+  const lan = { listener: 'lan', kind: 'lan' };
+  assert.equal(clientAddressOf(req('127.0.0.1', '100.64.0.5'), SERVE_ENTRY), '100.64.0.5');
+  assert.equal(clientAddressOf(req('::ffff:127.0.0.1', '100.64.0.5'), SERVE_ENTRY), '100.64.0.5');
+  assert.equal(clientAddressOf(req('127.0.0.1', 'fd7a:115c:a1e0::1'), SERVE_ENTRY), 'fd7a:115c:a1e0::1');
+  assert.equal(clientAddressOf(req('127.0.0.1', '1.1.1.1, 100.64.0.5'), SERVE_ENTRY), '100.64.0.5');
   // No header, or one that is not an address: the loopback address is the key.
-  assert.equal(clientAddressOf(req('127.0.0.1'), 'loopback'), '127.0.0.1');
-  assert.equal(clientAddressOf(req('127.0.0.1', 'not an address'), 'loopback'), '127.0.0.1');
-  assert.equal(clientAddressOf(req('127.0.0.1', ''), 'loopback'), '127.0.0.1');
+  assert.equal(clientAddressOf(req('127.0.0.1'), SERVE_ENTRY), '127.0.0.1');
+  assert.equal(clientAddressOf(req('127.0.0.1', 'not an address'), SERVE_ENTRY), '127.0.0.1');
+  assert.equal(clientAddressOf(req('127.0.0.1', ''), SERVE_ENTRY), '127.0.0.1');
+  // D3: a custom origin's proxy is not trusted to set the header; one key per origin.
+  assert.equal(clientAddressOf(req('127.0.0.1', '100.64.0.5'), CUSTOM_ENTRY), `origin:${CUSTOM_ENTRY.origin}`);
+  assert.equal(clientAddressOf(req('127.0.0.1'), { ...SERVE_ENTRY, kind: undefined }), `origin:${ORIGIN}`);
   // Never trusted on the LAN listener.
-  assert.equal(clientAddressOf(req('192.168.1.44', '100.64.0.5'), 'lan'), '192.168.1.44');
-  assert.equal(clientAddressOf(req('::ffff:192.168.1.44', '100.64.0.5'), 'lan'), '192.168.1.44');
-  assert.equal(clientAddressOf({ socket: null, headers: {} }, 'lan'), '');
+  assert.equal(clientAddressOf(req('192.168.1.44', '100.64.0.5'), lan), '192.168.1.44');
+  assert.equal(clientAddressOf(req('::ffff:192.168.1.44', '100.64.0.5'), lan), '192.168.1.44');
+  assert.equal(clientAddressOf({ socket: null, headers: {} }, lan), '');
 });

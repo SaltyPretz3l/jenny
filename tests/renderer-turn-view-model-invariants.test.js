@@ -10,9 +10,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { projectTurnRows } = require('../renderer/chat/renderer-turn-row-projector');
+const { projectTurnRows } = require('../renderer/chat/renderer-stream-rehydrate');
 const { buildTurnViewModel } = require('../renderer/chat/renderer-turn-view-model');
-const { projectTurnTree } = require('../renderer/chat/renderer-turn-tree-projector');
+const { projectTurnTree } = require('../shared/renderer-turn-tree-projector');
 const { normalizeChatMessages } = require('../renderer/chat/chat-message-utils');
 
 function buildViewModelFromMessages(messages) {
@@ -209,19 +209,20 @@ test('invariant/row-identity: trace rows carry stable row_id + primary_message_i
   );
 });
 
-test('invariant/row-identity: tool_call anchors row_id + primary_message_id + first_event_sort_key on the tool_use event', () => {
+test('invariant/row-identity: tool_call carries stable deterministic row_id + primary_message_id across event order', () => {
   const toolUse = toolUseEvent({ event_id: 'tool_use:anchor', sort_key: [1, 0, 40] });
   const approvalReq = approvalRequestedEvent({ sort_key: [1, 0, 20] }); // comes before tool_use sort-wise
   const approvalRes = approvalResolvedEvent({ sort_key: [1, 0, 30] });
   const result = toolResultEvent({ sort_key: [1, 0, 60] });
   const rows = projectTurnRows(
     [userPromptEvent(), approvalReq, approvalRes, toolUse, result],
+    { deterministicRowId: true },
   );
   const toolRow = rows.find((row) => row.kind === 'tool_call');
   assert.ok(toolRow);
-  assert.equal(toolRow.row_id, 'row:tool_use:anchor');
+  assert.equal(toolRow.row_id, 'row:tool_call:turn_invariant:call_invariant');
   assert.equal(toolRow.primary_message_id, 'msg_tool_use');
-  assert.deepEqual(toolRow.first_event_sort_key, [1, 0, 40]);
+  assert.equal(toolRow.tool_call_id, 'call_invariant');
 });
 
 test('invariant/row-identity: source_message_ids is de-duplicated while preserving encounter order', () => {
@@ -234,10 +235,9 @@ test('invariant/row-identity: source_message_ids is de-duplicated while preservi
   ];
   const toolRow = projectTurnRows(events).find((row) => row.kind === 'tool_call');
   assert.ok(toolRow);
-  // The tool_call row collects the tool_use + resolution events. The request
-  // belongs to the approval receipt row, and the tool_result is its own row.
-  // The dedup-while-preserving-encounter-order invariant still holds on the call row.
-  assert.deepEqual(toolRow.source_message_ids, ['msg_tool_use', 'msg_shared']);
+  // The unified reducer collects lifecycle events on the call row while
+  // de-duplicating source_message_ids in encounter order.
+  assert.deepEqual(toolRow.source_message_ids, ['msg_tool_use', 'msg_shared', 'msg_late']);
 });
 
 test('invariant/row-identity: tool_call_id is exposed at row-level AND in payload for tool_call and tool_result rows', () => {
@@ -444,26 +444,12 @@ test('invariant/row-families: degenerate tool events stay representable in trace
       approvalRequestedEvent({ event_id: 'approval_requested:orphan', tool_call_id: 'call_missing' }),
     ],
   );
-  const orphanApprovalRow = orphanApproval.find((row) => row.kind === 'system_notice');
+  const orphanApprovalRow = orphanApproval.find((row) => row.kind === 'approval_gap');
   assert.ok(orphanApprovalRow);
-  assert.equal(orphanApprovalRow.payload.subkind, 'orphan_approval_requested');
-
-  const invalidUse = projectTurnRows(
-    [
-      userPromptEvent(),
-      toolUseEvent({ event_id: 'tool_use:invalid', tool_call_id: '' }),
-    ],
-  );
-  const invalidUseRow = invalidUse.find((row) => row.kind === 'tool_call');
-  assert.ok(invalidUseRow);
-  assert.equal(invalidUseRow.tool_call_id, '');
-  assert.equal(invalidUseRow.payload.tool_call_id, '');
-  assert.equal(invalidUseRow.payload.tool_name, 'Read');
+  assert.equal(orphanApprovalRow.tool_call_id, 'call_missing');
 });
 
-test('invariant/row-families: empty reasoning is always emitted as a reasoning row in trace mode', () => {
-  // Trace mode never folds settled-empty reasoning: every reasoning_phase event
-  // produces a reasoning row so the underlying source event stays inspectable.
+test('invariant/row-families: empty-entries reasoning carries no blank row in the unified reducer', () => {
   const rows = projectTurnRows(
     [
       event({
@@ -478,9 +464,7 @@ test('invariant/row-families: empty reasoning is always emitted as a reasoning r
       }),
     ],
   );
-  const reasoningRow = rows.find((row) => row.kind === 'reasoning');
-  assert.ok(reasoningRow);
-  assert.deepEqual(reasoningRow.payload.entries, []);
+  assert.deepEqual(rows, []);
 });
 
 // --- 4. Projection-context invariants --------------------------------------

@@ -24,7 +24,7 @@ function operationActions(operation) {
 test('PARAM_SCHEMAS is exported and enumerates the closed operation vocabulary', () => {
   assert.ok(PARAM_SCHEMAS && typeof PARAM_SCHEMAS === 'object');
   assert.equal(Object.isFrozen(PARAM_SCHEMAS), true);
-  assert.equal(Object.keys(PARAM_SCHEMAS).length, 177); // row 226: team.chat.brief_get, .brief_set, .brief_run; row 226: team.chat.jenny_prefs; row 223 closeout: team.chat.catch_up_cancel, team.project.catch_up_cancel; row 223 Phase 7: team.project.conversation.status, team.search, team.board.card_add; row 223 Phase 6: team.project.changes.list, .revert, team.project.files.write; row 223 Phase 5: team.project.approval.resume; row 223 Phase 4: team.project.brief.get, .set, team.project.decisions.list, .add, .update, .archive, .delete, .restore, team.project.catch_up, team.chat.catch_up; row 223 Phase 3: team.chat.psub_create, .promote_to_conversation, team.project.settings.get, .set; row 223 Phase 2: team.project.thread.read, .post, .edit, .delete, .react; row 223 Phase 1: team.project.message.post, .edit, .delete, .react, team.project.typing and team.project.queue.edit, .remove, .reorder, less team.project.hand_driver (C4); row 175 item 6, F13, F18: five team.project conversation operations; row 175 wave 5: team.project.files.list and .read; row 173: four team.chat.channel_* operations; row 170: team.member.profile; row 151 T9: team.board.history; 3-4b: team.project.delete; 4e: team.pool.usage, team.pool.model.set; 3-6b: session.view, team.project.audit.read; 3-8b: five file operations; 3-12: four rules operations; 6-3: ten model operations; row 151 T2: seven board operations; T3: team.board.sync; T4: five presence operations; T5: three proposal operations, team.board.revert
+  assert.equal(Object.keys(PARAM_SCHEMAS).length, 181); // row 145 E1: team.execution.status, .set, team.project.execution.set, team.project.env.prepare; row 226: team.chat.brief_get, .brief_set, .brief_run; row 226: team.chat.jenny_prefs; row 223 closeout: team.chat.catch_up_cancel, team.project.catch_up_cancel; row 223 Phase 7: team.project.conversation.status, team.search, team.board.card_add; row 223 Phase 6: team.project.changes.list, .revert, team.project.files.write; row 223 Phase 5: team.project.approval.resume; row 223 Phase 4: team.project.brief.get, .set, team.project.decisions.list, .add, .update, .archive, .delete, .restore, team.project.catch_up, team.chat.catch_up; row 223 Phase 3: team.chat.psub_create, .promote_to_conversation, team.project.settings.get, .set; row 223 Phase 2: team.project.thread.read, .post, .edit, .delete, .react; row 223 Phase 1: team.project.message.post, .edit, .delete, .react, team.project.typing and team.project.queue.edit, .remove, .reorder, less team.project.hand_driver (C4); row 175 item 6, F13, F18: five team.project conversation operations; row 175 wave 5: team.project.files.list and .read; row 173: four team.chat.channel_* operations; row 170: team.member.profile; row 151 T9: team.board.history; 3-4b: team.project.delete; 4e: team.pool.usage, team.pool.model.set; 3-6b: session.view, team.project.audit.read; 3-8b: five file operations; 3-12: four rules operations; 6-3: ten model operations; row 151 T2: seven board operations; T3: team.board.sync; T4: five presence operations; T5: three proposal operations, team.board.revert
 });
 
 test('slice 3-12 rows: the rules list on project.rules.read, the three changes on project.rules, no owner-any', () => {
@@ -325,7 +325,10 @@ test('slice 3-4a: the team.project operations, their rows, and the generic opera
     assert.equal(registry.actionForOperation(operation, {}), action, operation);
     assert.ok(Object.hasOwn(PARAM_SCHEMAS, operation), operation);
   }
-  assert.deepEqual(registry.TEAM_HOST_REFUSED_OPERATIONS, ['projects.create', 'projects.rename', 'projects.bindRoot']);
+  assert.deepEqual(registry.TEAM_HOST_REFUSED_OPERATIONS, [
+    'projects.create', 'projects.rename', 'projects.bindRoot',
+    'control.acquire', 'control.heartbeat', 'control.release',
+  ]);
   assert.equal(Object.isFrozen(registry.TEAM_HOST_REFUSED_OPERATIONS), true);
 });
 

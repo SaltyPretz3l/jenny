@@ -1,15 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { loadRendererApp } = require('./helpers/renderer-shell-harness');
+const { loadRendererTestApp } = require('./helpers/renderer-shell-harness');
 
-async function loadRendererTestApp(t, options) {
-  const app = await loadRendererApp(options);
-  t.after(async () => {
-    await app.dispose();
-  });
-  return app;
-}
 
 test('renderer disables Composer reasoning effort when the current session model is unsupported', async (t) => {
   const { window } = await loadRendererTestApp(t, {

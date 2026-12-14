@@ -21,7 +21,7 @@ from sidecar.ai.routing.delegation_contract import (
     MAX_CONTRACT_TEXT_LENGTH,
 )
 from sidecar.ai.routing.loop_runtime import LoopRuntime
-from sidecar.ai.routing.router import ChatDecision, ChatRouter, ToolExecutionOutcome
+from sidecar.ai.routing.router import AgentKernel, ChatDecision, ToolExecutionOutcome
 from sidecar.ai.routing.sub_agent_invocation import (
     COMPLETION_REASON_CAPACITY_UNAVAILABLE,
     INVOCATION_KIND_RESEARCH,
@@ -580,7 +580,7 @@ class _NoTools:
         raise AssertionError("no tool calls are expected")
 
 
-class _SpyChatRouter(ChatRouter):
+class _SpyChatRouter(AgentKernel):
     def __init__(self, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self.received_messages: list[list[dict[str, object]]] = []

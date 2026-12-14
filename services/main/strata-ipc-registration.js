@@ -14,21 +14,24 @@ const {
   MAX_CONTEXT, MIN_CONTEXT, STRATA_DRAFTING, STRATA_KV_FORMATS, STRATA_SLOTS,
 } = require('../strata-settings');
 const { isRecord: isPlainObject } = require('../value-utils');
-const { coordinatorReason, engineActionFor, stopPayload } = require('./managed-engine-ipc');
+const {
+  WATCHDOG_BOUNDS,
+  createManagedEngineActionWrapper,
+  engineActionFor,
+  fail,
+  noPayload,
+  stopPayload,
+  validateWatchdogBounds,
+} = require('./managed-engine-ipc');
 
 const REASON = /^[a-z0-9_]{1,100}$/u;
 const DETAIL = /^[a-z0-9_]{0,100}$/u;
 const ENUMS = Object.freeze({ slots: STRATA_SLOTS, kv: STRATA_KV_FORMATS, drafting: STRATA_DRAFTING });
-// The watchdog bounds the settings normalizer enforces; refused here so a bad
-// value never silently resets the saved one.
-const WATCHDOG_BOUNDS = Object.freeze({ maxWatts: [100, 1000], maxTempC: [40, 110] });
 // Main-only bookkeeping the renderer may never write.
 const PRIVATE_SETTINGS = Object.freeze(['lastUsed', 'learnedFits']);
 const STATUS_FIELDS = Object.freeze(['state', 'phase', 'port', 'alias', 'displayName', 'slots', 'kv', 'contextSize',
   'contextFit', 'fitSource', 'vision', 'drafting', 'runtimeLabel', 'stoppedBy', 'watchdogWatts', 'watchdogTempC',
   'identityRetained', 'changedAt']);
-
-const fail = (reason) => { throw Object.assign(new Error(reason), { reason }); };
 
 // `head:tail` -> { reason: head, detail: tail }, each a bare code. A bad head is
 // the fallback; a bad tail (`strata_exited:SIGTERM`) is dropped, keeping the head.
@@ -47,8 +50,6 @@ function safeStatus(status) {
   const error = source.lastError ? splitReason(source.lastError) : { reason: '', detail: '' };
   return { ...safe, lastError: error.reason, lastErrorDetail: error.detail };
 }
-
-const noPayload = (payload) => { if (payload !== undefined) fail('unexpected_payload'); };
 
 // Known keys only, each validated; unknown keys are dropped, a bad value or a
 // private key is invalid_payload (never a silent default).
@@ -85,11 +86,9 @@ function settingsPatch(payload) {
     if (typeof payload.watchdog.enabled !== 'boolean') fail('invalid_payload');
     watchdog.enabled = payload.watchdog.enabled;
   }
-  for (const [key, [min, max]] of Object.entries(WATCHDOG_BOUNDS)) {
-    const value = payload.watchdog[key];
-    if (value === undefined) continue;
-    if (!(Number.isInteger(value) && value >= min && value <= max)) fail('invalid_payload');
-    watchdog[key] = value;
+  validateWatchdogBounds(payload.watchdog);
+  for (const key of Object.keys(WATCHDOG_BOUNDS)) {
+    if (payload.watchdog[key] !== undefined) watchdog[key] = payload.watchdog[key];
   }
   return { ...patch, watchdog };
 }
@@ -119,23 +118,17 @@ function registerStrataIpc(ipcMain, { backendService, authorization, log = () =>
   }
 
   // One log line per action: the outcome and its reason, never a status blob.
-  const finish = (method, result) => {
-    log(result.ok ? 'INFO' : 'WARN', `strata.ipc_${method}`, { ok: result.ok, ...(result.reason ? { reason: result.reason } : {}) });
-    return result;
-  };
-  const action = (method, validate, run) => async (_event, payload) => {
-    let result;
-    try {
-      const gate = availability();
-      if (!gate.eligible) result = { ok: false, reason: gate.reason, detail: '' };
-      else result = await run(validate(payload), payload);
+  const action = createManagedEngineActionWrapper({
+    prefix: 'strata',
+    availability,
+    unavailableResult: (gate) => ({ ok: false, reason: gate.reason, detail: '' }),
+    normalizeFailure: (result) => {
       const raw = result?.detail ? `${result.reason}:${result.detail}` : result?.reason;
-      result = result?.ok === false ? { ...result, ...splitReason(raw) } : { ...result, ok: true };
-    } catch (error) {
-      result = failed(error?.reason ?? coordinatorReason(error));
-    }
-    return finish(method, result);
-  };
+      return { ...result, ...splitReason(raw) };
+    },
+    normalizeThrown: (reason) => failed(reason),
+    log,
+  });
 
   async function getState(_event, payload) {
     try {

@@ -15,7 +15,7 @@ const { createIdeTabStripEvents } = require('../renderer/features/renderer-ide-t
 const { createIdeSelectionIntents } = require('../renderer/features/renderer-ide-selection-intents');
 const { createIdeStatusBar } = require('../renderer/features/renderer-ide-statusbar');
 const { createIdeBreadcrumbs } = require('../renderer/features/renderer-ide-breadcrumbs');
-const { escapeHtml } = require('../renderer/shared/string-utils');
+const { escapeHtml } = require('../shared/string-utils');
 
 const KEY = 'outside://o0123456789abcdef01234567/notes.md';
 const KEY_B = 'outside://o89abcdef0123456789abcdef/notes.md';

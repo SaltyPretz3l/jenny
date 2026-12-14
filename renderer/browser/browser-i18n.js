@@ -1,7 +1,7 @@
 /* Hosted localization shares the desktop catalog runtime and language preference. */
 'use strict';
 
-const { createI18n, normalizeTag, dirForTag } = require('../shared/i18n-utils');
+const { createI18n, normalizeTag, dirForTag } = require('../../shared/i18n-utils');
 
 function install(scope) {
   const i18n = createI18n();

@@ -23,13 +23,12 @@ function prepareManagedCheckpointHistory(service, runtimeContinuation, { speaker
 // retain their existing behavior; a checkpoint resume never falls back to a new
 // generation when the paired receiver cannot consume its saved tool batch.
 function createManagedContinuationSend({ service, runtimeContinuation, gateway, collector, executionAuthority,
-  canonicalSessionMessages, narrowedHistory, compactedHistory, sessionSummary, traceId, controller, activateCanonical } = {}) {
+  canonicalSessionMessages, narrowedHistory, compactedHistory, sessionSummary, traceId, controller } = {}) {
   if (!runtimeContinuation) return null;
   if (!supportsRuntimeContinuationProtocol(service.sidecarClient)) {
     if (runtimeContinuation.resumeHydration) assertRuntimeContinuationProtocol(service.sidecarClient);
     return null;
   }
-  if (collector?.canonicalPrimary !== true) activateCanonical?.();
   if (collector?.canonicalPrimary !== true || gateway?.enableContinuation?.() !== true) {
     throw new Error('runtime_continuation_canonical_protocol_required');
   }

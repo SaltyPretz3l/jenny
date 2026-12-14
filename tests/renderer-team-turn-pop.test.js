@@ -7,10 +7,10 @@ const assert = require('node:assert/strict');
 const { JSDOM } = require('jsdom');
 
 const pop = require('../renderer/team/renderer-team-turn-pop');
-const { escapeHtml } = require('../renderer/shared/string-utils');
+const { escapeHtml } = require('../shared/string-utils');
 const { normalizeChatMessages } = require('../renderer/chat/chat-message-utils');
-const { projectTurnTree } = require('../renderer/chat/renderer-turn-tree-projector');
-const { projectTurnRows } = require('../renderer/chat/renderer-turn-row-projector');
+const { projectTurnTree } = require('../shared/renderer-turn-tree-projector');
+const { projectTurnRows } = require('../renderer/chat/renderer-stream-rehydrate');
 const { createTurnRowRenderUtils } = require('../renderer/chat/renderer-turn-row-render-utils');
 
 const { toLocalMessages, liveMessage, turnBodyHtml, createTurnPop } = pop;
@@ -235,7 +235,7 @@ test('(f) Escape on the popover closes it; Escape in a text field of the extra m
 test('(g) with a chain module missing, the body is the plain prompt and last text and nothing throws', () => {
   const { doc } = dom();
   const messages = toLocalMessages(hostTurn());
-  for (const deps of [{ projectTurnRows: null }, { normalizeChatMessages: undefined }, { createTurnRowRenderUtils: () => { throw new Error('x'); } }]) {
+  for (const deps of [{ projectPersistedEventsWithReducer: null }, { normalizeChatMessages: undefined }, { createTurnRowRenderUtils: () => { throw new Error('x'); } }]) {
     const body = parse(doc, turnBodyHtml({ messages, markdown, doc, deps }));
     assert.equal(body.querySelector('.chat-row'), null);
     const plain = Array.from(body.querySelectorAll('.chat-timeline > p.team-turn-pop__plain')).map((n) => n.textContent);
@@ -252,7 +252,7 @@ test('(g) the script loads in the app, where require throws, and falls back with
   const vm = require('node:vm');
   const fs = require('node:fs');
   const { doc } = dom();
-  const app = { stringUtils: require('../renderer/shared/string-utils'),
+  const app = { stringUtils: require('../shared/string-utils'),
     require: (name) => { throw new Error('Check dependency list! ' + name); } };
   app.globalThis = app;
   vm.runInNewContext(fs.readFileSync(require.resolve('../renderer/team/renderer-team-turn-adapter'), 'utf8'), app);

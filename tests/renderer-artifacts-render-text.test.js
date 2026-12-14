@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const { JSDOM } = require('jsdom');
 
 const { renderTextArtifactKind } = require('../renderer/features/renderer-artifacts-render-text');
-const { escapeHtml } = require('../renderer/shared/string-utils');
+const { escapeHtml } = require('../shared/string-utils');
 
 function makeClassList() {
   const set = new Set();

@@ -10,6 +10,11 @@ const { isCleanText } = require('./team/member-schema');
 const { parsePublicAddress } = require('./team/invites');
 const { isCanonicalRelayUrl } = require('./team/transport/relay-url');
 const { MODEL_TRANSFER_LIMITS } = require('./team/model-manifest');
+const {
+  assertNonOverlappingDir,
+  comparablePath: comparable,
+  isSameOrWithin: sameOrWithin,
+} = require('../services/host/host-composition-utils');
 
 const SETUP_PENDING_FILE = '.setup-pending.json';
 const HOST_CONFIG_SCHEMA_VERSION = 3;
@@ -96,15 +101,10 @@ function invalid(reason, message = 'Invalid hosted configuration.') {
   });
 }
 
-function isRecord(value) {
-  return Boolean(value)
-    && typeof value === 'object'
-    && !Array.isArray(value)
-    && Object.getPrototypeOf(value) === Object.prototype;
-}
+const { isPlainObject } = require('../services/value-utils');
 
 function assertClosed(value, fields, reason) {
-  if (!isRecord(value) || [...Object.keys(value)].some((key) => !fields.has(key))) {
+  if (!isPlainObject(value) || [...Object.keys(value)].some((key) => !fields.has(key))) {
     throw invalid(reason);
   }
 }
@@ -140,18 +140,6 @@ function resolveExistingRealPath(targetPath) {
       current = parent;
     }
   }
-}
-
-function comparable(targetPath) {
-  const resolved = path.resolve(targetPath);
-  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
-}
-
-function sameOrWithin(parent, child) {
-  const parentValue = comparable(parent);
-  const childValue = comparable(child);
-  const relative = path.relative(parentValue, childValue);
-  return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
 }
 
 function normalizePath(value, field) {
@@ -209,9 +197,7 @@ function normalizeWindowsSafePath(value, field) {
 function assertWorkspaceSafe(workspaceRoot, sensitivePaths) {
   if (workspaceRoot === null) return;
   const home = resolveExistingRealPath(os.homedir());
-  if (sameOrWithin(home, workspaceRoot) || sameOrWithin(workspaceRoot, home)) {
-    throw invalid('workspace_root_home_overlap');
-  }
+  assertNonOverlappingDir(home, workspaceRoot, () => invalid('workspace_root_home_overlap'));
   assertDirectoryLike(workspaceRoot, 'workspace_root');
   try {
     const stat = fs.statSync(workspaceRoot);
@@ -220,9 +206,8 @@ function assertWorkspaceSafe(workspaceRoot, sensitivePaths) {
     if (error?.code === 'CMP-HOST-0001') throw error;
     if (error?.code !== 'ENOENT') throw invalid('workspace_root_unreadable');
   }
-  if (sensitivePaths.some((candidate) => sameOrWithin(candidate, workspaceRoot)
-    || sameOrWithin(workspaceRoot, candidate))) {
-    throw invalid('workspace_root_profile_overlap');
+  for (const candidate of sensitivePaths) {
+    assertNonOverlappingDir(candidate, workspaceRoot, () => invalid('workspace_root_profile_overlap'));
   }
 }
 
@@ -289,7 +274,7 @@ function normalizeModelEndpoint(value, teamHost = false) {
 // The optional `team.pool` block (slice 4a-4): absent means no pool; present, a closed record
 // whose one field is the pool's context length. A null value is refused (absent, not null).
 function normalizeTeamPool(value) {
-  if (!isRecord(value) || Object.keys(value).some((key) => !TEAM_POOL_FIELDS.has(key))) throw invalid('team_pool_invalid');
+  if (!isPlainObject(value) || Object.keys(value).some((key) => !TEAM_POOL_FIELDS.has(key))) throw invalid('team_pool_invalid');
   const contextLength = value.context_length;
   if (!Number.isSafeInteger(contextLength) || contextLength < TEAM_POOL_CONTEXT_MIN || contextLength > TEAM_POOL_CONTEXT_MAX) {
     throw invalid('team_pool_invalid');
@@ -301,7 +286,7 @@ function normalizeTeamPool(value) {
 // invite and relay validators, and a direct port to map and to default an address's port to.
 function normalizeTeamInternet(value, directPort) {
   const refuse = () => invalid('team_internet_invalid');
-  if (!isRecord(value) || Object.keys(value).length !== TEAM_INTERNET_FIELDS.length
+  if (!isPlainObject(value) || Object.keys(value).length !== TEAM_INTERNET_FIELDS.length
     || TEAM_INTERNET_FIELDS.some((key) => !Object.hasOwn(value, key))) throw refuse();
   const { map_port: mapPort, public_address: publicAddress, relay_url: relayUrl } = value;
   if (directPort === null || typeof mapPort !== 'boolean') throw refuse();
@@ -312,7 +297,7 @@ function normalizeTeamInternet(value, directPort) {
 
 // The optional `team.execution` record (row 145): both booleans; dependency prepare only with execution on.
 function normalizeTeamExecution(value) {
-  if (!isRecord(value) || Object.keys(value).length !== TEAM_EXECUTION_FIELDS.length
+  if (!isPlainObject(value) || Object.keys(value).length !== TEAM_EXECUTION_FIELDS.length
     || TEAM_EXECUTION_FIELDS.some((key) => typeof value[key] !== 'boolean')) throw invalid('team_execution_invalid');
   if (value.allow_dep_prepare && !value.enabled) throw invalid('team_execution_invalid');
   return Object.freeze({ enabled: value.enabled, allowDepPrepare: value.allow_dep_prepare });

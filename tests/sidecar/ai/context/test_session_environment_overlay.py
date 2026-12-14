@@ -20,7 +20,6 @@ from typing import Any
 
 from sidecar.ai.config_models import ToolPolicySnapshot
 from sidecar.ai.context.builder import ContextBuilder
-from sidecar.ai.context.request_fingerprint import tool_schema_capability_hash
 from sidecar.ai.context.runtime_message_markers import (
     RUNTIME_SYSTEM_MESSAGE_HEADINGS,
     SESSION_ENVIRONMENT_HEADING,
@@ -29,7 +28,7 @@ from sidecar.ai.context.runtime_overlays import (
     RuntimeOverlayLogContext,
     append_session_environment_runtime_system_message,
 )
-from sidecar.ai.tools.builtins.shell import _shell_name
+from sidecar.ai.tools.builtins.shell_command_result import _shell_name
 from sidecar.runtime.execution_context import ExecutionContext
 
 _SCHEMAS = [{"name": "read_file", "parameters": {"type": "object"}}]
@@ -138,27 +137,16 @@ def test_python_runtime_disabled_and_not_built(tmp_path: Path) -> None:
     assert "python_runtime: disabled" not in enabled
 
 
-def test_capability_snapshot_matches_the_shared_hash(tmp_path: Path) -> None:
-    block = _render(workspace_root=tmp_path)[0]
-    expected = tool_schema_capability_hash(_SCHEMAS)
-    assert len(expected) == 16
-    assert f"capability_snapshot: {expected}" in block
-
-
-def test_capability_change_note_appears_only_on_change(tmp_path: Path) -> None:
-    session = "sess-change-note"
+def test_session_environment_omits_volatile_capability_snapshot(tmp_path: Path) -> None:
+    session = "sess-no-cap-snapshot"
     first = _render(workspace_root=tmp_path, schemas=_SCHEMAS, session_id=session)[0]
-    assert "changed since the previous turn" not in first
-
-    same = _render(workspace_root=tmp_path, schemas=_SCHEMAS, session_id=session)[0]
-    assert "changed since the previous turn" not in same
-
     changed = _render(workspace_root=tmp_path, schemas=_OTHER_SCHEMAS, session_id=session)[0]
-    assert "capability_snapshot changed since the previous turn; re-read Executable Tools." in changed
+    after = _render(workspace_root=tmp_path, schemas=_OTHER_SCHEMAS, session_id=session)[0]
 
-    # A different session is isolated from this one's history.
-    other = _render(workspace_root=tmp_path, schemas=_SCHEMAS, session_id="sess-other")[0]
-    assert "changed since the previous turn" not in other
+    assert "capability_snapshot" not in first
+    assert "changed since the previous turn" not in changed
+    # Leading overlay stays byte-identical across tool changes (no second KV-cache bust).
+    assert first == changed == after
 
 
 def test_missing_workspace_root_is_an_explicit_refusal() -> None:
@@ -201,7 +189,17 @@ def test_home_rooted_workspace_renders_tilde_alias(tmp_path: Path, monkeypatch: 
     block = _render(workspace_root=root)[0]
     root_line = next(line for line in block.splitlines() if line.startswith("workspace_root:"))
     assert root_line.startswith("workspace_root: ~")
-    assert str(home) not in root_line
+    # Desktop also names the path a tool can open (session review 2026-12-14, D1).
+    assert root_line.endswith(f"   workspace_root_absolute: {root}")
+
+
+def test_workspace_outside_home_has_no_absolute_duplicate(tmp_path: Path, monkeypatch: Any) -> None:
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path / "home"))
+    root = tmp_path / "Incremental Base2"
+    root.mkdir()
+    block = _render(workspace_root=root)[0]
+    root_line = next(line for line in block.splitlines() if line.startswith("workspace_root:"))
+    assert root_line == f"workspace_root: {root}"
 
 
 def test_24_hour_preference_survives_disabled_environment_overlay() -> None:
@@ -288,20 +286,32 @@ def test_hosted_overlay_does_not_disclose_captured_root(tmp_path: Path) -> None:
 
 
 
-def test_desktop_context_states_the_constructed_path_policy(tmp_path: Path) -> None:
-    block = _render(workspace_root=tmp_path)[0]
-    assert "desktop built-in tools use a constructed PATH" in block
-    assert "rustc, cargo, dotnet, cmake in parent PATH order" in block
-    assert "private virtual environment and unrelated parent PATH entries" in block
-    assert "Discovery does not guarantee installation" in block
-    assert "Third-party MCP keeps its restricted environment" in block
+def test_desktop_context_states_concise_path_policy_only_with_shell_tool(tmp_path: Path) -> None:
+    without_shell = _render(workspace_root=tmp_path, schemas=_SCHEMAS)[0]
+    assert "tool_path_policy:" not in without_shell
+
+    with_shell = _render(
+        workspace_root=tmp_path,
+        schemas=[*_SCHEMAS, {"name": "run_command", "parameters": {"type": "object"}}],
+    )[0]
+    assert (
+        "tool_path_policy: shell commands get standard dev tools (git, python, node, npm, "
+        "cargo, etc.) on PATH; use an absolute path for other binaries."
+    ) in with_shell
 
 
 def test_hosted_context_does_not_advertise_desktop_executable_discovery(tmp_path: Path) -> None:
-    block = _render(
+    without_shell = _render(
         workspace_root=tmp_path,
         config=_config(host_mode="server", host_execution_policy_version=2),
+        schemas=_SCHEMAS,
     )[0]
-    assert "desktop executable discovery is disabled" in block
-    assert "rustc" not in block
-    assert "constructed PATH" not in block
+    assert "tool_path_policy:" not in without_shell
+
+    with_shell = _render(
+        workspace_root=tmp_path,
+        config=_config(host_mode="server", host_execution_policy_version=2),
+        schemas=[*_SCHEMAS, {"name": "run_command", "parameters": {"type": "object"}}],
+    )[0]
+    assert "desktop executable discovery is disabled" in with_shell
+    assert "standard dev tools" not in with_shell

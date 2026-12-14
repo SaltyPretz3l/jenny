@@ -15,12 +15,7 @@ const { PhysicalPathResolver } = require('../../services/session-runtime/physica
 const { ToolResourceOperations } = require('../../services/session-runtime/resource-operations');
 const { createToolResourceClaim } = require('../../services/tools/tool-resource-execution');
 
-function deferred() {
-  let resolve;
-  let reject;
-  const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
-  return { promise, resolve, reject };
-}
+const { deferred } = require('./deferred');
 
 async function fixture(t, { enabled = false, root = null, getBackend = () => null } = {}) {
   const base = await fs.mkdtemp(path.join(os.tmpdir(), 'jenny-desktop-sandbox-lifecycle-'));
@@ -154,4 +149,97 @@ function runtimeResources(setup) {
   return { broker, pathResolver, gateway, resourceClaim };
 }
 
-module.exports = { deferred, fixture, fakeLauncher, stagedSnapshot, readyService, attachFakeWorker, runtimeResources };
+// Row 214 S2: a scripted worker behind the real transport seam. The real service `_worker`, the real
+// ExecutionBroker and the real receipts run; only the request to the container is faked. `hold` keeps a
+// submitted job running until it is cancelled (`script.polling` settles once the broker waits on it); `fakeClock`
+// lets a downed daemon pass the broker's cleanup deadline at once (the fake advances Date.now, no timer runs).
+function scriptedWorker(t, { hold = false, fakeClock = false } = {}) {
+  const { DockerWorkerTransport } = require('../../services/execution/docker-worker-transport');
+  const script = { hold, down: false, worlds: [], now: Date.now(), polling: deferred() };
+  if (fakeClock) t.mock.method(Date, 'now', () => script.now);
+  let serial = 0;
+  const nextIncarnation = () => `${String(++serial).padStart(8, '0')}-0000-4000-8000-000000000000`;
+  const finish = (world, status, extra) => {
+    world.previous = { schema_version: 1, incarnation: world.job.incarnation, job_id: world.job.job_id, status,
+      exit_code: null, stdout: '', stderr: '', output_truncated: false, ...extra };
+    world.job = null;
+    world.incarnation = nextIncarnation();
+    world.wake.resolve();
+    world.wake = deferred();
+  };
+  script.failDaemon = () => { script.down = true; for (const world of script.worlds) world.wake.resolve(); };
+  t.mock.method(DockerWorkerTransport.prototype, 'request', async function request(operation, fields = {}) {
+    let world = script.worlds.find(item => item.transport === this);
+    if (!world) {
+      world = { transport: this, incarnation: nextIncarnation(), job: null, previous: null,
+        submits: [], cancels: 0, wake: deferred() };
+      script.worlds.push(world);
+    }
+    const unreachable = () => {
+      if (fakeClock) script.now += 3_600_000;
+      throw sandboxError('docker_operation_failed');
+    };
+    if (script.down) unreachable();
+    if (operation === 'submit') {
+      world.submits.push(fields);
+      world.job = { job_id: fields.job_id, incarnation: fields.incarnation };
+      if (!script.hold) finish(world, 'completed', { exit_code: 0, stdout: 'ok' });
+      return { ok: true };
+    }
+    if (operation === 'cancel') {
+      world.cancels += 1;
+      if (world.job && world.job.job_id === fields.job_id) finish(world, 'cancelled', { reason: 'cancelled' });
+      return { ok: true };
+    }
+    // status: a running job answers only when it ends (or the daemon goes), so the broker never polls on a timer.
+    if (world.job) { script.polling.resolve(); await world.wake.promise; if (script.down) unreachable(); }
+    return { incarnation: world.incarnation, phase: world.job ? 'running' : 'ready', job_id: world.job?.job_id ?? null,
+      previous_result: world.previous };
+  });
+  return script;
+}
+
+// The sidecar-facing bridge over a ready service: the real buildManagedSidecarChatSendOptions, command bridge and
+// settlement, with the sidecar, the session store and the permission store faked.
+function bridgeHarness(setup, { policy = 'auto', waitForToolApproval = async () => { throw new Error('unexpected approval'); } } = {}) {
+  const { buildManagedSidecarChatSendOptions } = require('../../services/backend/electron-tool-bridge');
+  const projectAuthority = setup.service.getBackend().projectAuthority;
+  const permissionStore = { getSnapshot: () => ({ version: 1, legacy_policies: { run_command: policy }, rules: [] }) };
+  const owner = new SessionExecutionAuthority({ projectAuthority, permissionStore,
+    knowledgeService: { getSidecarConfig: () => ({ knowledge_roots: [] }) }, resolveProjectWorkspaceServices: () => ({}) });
+  const process = {};
+  const events = [];
+  const listeners = new Set();
+  const notifications = [];
+  const rows = [];
+  const service = { projectAuthority, commandSandbox: setup.service, sidecarManager: { process },
+    _desktopPolicyProcess: process, activeStreams: new Map(), toolPermissionStore: permissionStore,
+    configService: { getState: () => ({ commandSandbox: { enabled: true }, safetyMode: 'normal' }) },
+    sessionExecutionAuthority: owner, pendingToolApprovals: new Map(), currentModel: 'test-model',
+    sessionStore: { appendMessage: (_session, message) => { rows.push({ op: 'append', ...message }); },
+      updateMessage: (_session, id, patch) => { rows.push({ op: 'update', id, ...patch }); } },
+    emit: (_name, event) => { events.push(event); for (const listener of listeners) listener(event); } };
+  const runtime = { handleNotification: notification => notifications.push(notification), persistToolBoundarySegment() {} };
+  // One chat turn: its own stream, abort controller and execution authority.
+  function turn(streamId) {
+    const controller = new AbortController();
+    service.activeStreams.set(streamId, controller);
+    const executionAuthority = owner.captureSession('session', { requestId: streamId });
+    const options = buildManagedSidecarChatSendOptions({ service, controller, streamId, requestId: streamId,
+      resolvedSessionId: 'session', runtime, toolContext: {}, handleToolNotification() {}, waitForToolApproval,
+      executionAuthority, turnEventCollector: null, normalizedPreferences: { plan_mode: false }, timeoutMs: 1_000 });
+    const runCommand = callId => options.onElectronToolRequest({ tool_name: 'run_command', tool_call_id: callId,
+      request_id: streamId, session_id: 'session', arguments: { command: 'echo ' + callId }, plan_mode: false, read_only: false });
+    return { controller, runCommand, close: () => owner.close(executionAuthority) };
+  }
+  const eventOf = type => new Promise(resolve => {
+    const hit = events.find(event => event.type === type);
+    if (hit) return resolve(hit);
+    const listener = event => { if (event.type === type) { listeners.delete(listener); resolve(event); } };
+    listeners.add(listener);
+  });
+  return { service, notifications, rows, eventOf, turn };
+}
+
+module.exports = { deferred, fixture, fakeLauncher, stagedSnapshot, readyService, attachFakeWorker, runtimeResources,
+  scriptedWorker, bridgeHarness };

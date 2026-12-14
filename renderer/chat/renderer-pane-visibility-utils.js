@@ -38,7 +38,7 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function (chatSurfaceLiveUtils) {
   'use strict';
 
-  const normalizeId = (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).normalizeId;
+  const normalizeId = (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).normalizeId;
 
   function isChatSurfaceLive(state) {
     return (chatSurfaceLiveUtils || {}).isChatSurfaceLive?.(state)

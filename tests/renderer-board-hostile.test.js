@@ -10,14 +10,14 @@ const assert = require('node:assert/strict');
 const { JSDOM } = require('jsdom');
 
 const model = require('../services/boards/board-model');
-const { createMemoryBoardSource } = require('../renderer/features/board/board-source-memory');
+const { createMemoryBoardSource } = require('./helpers/board-source-memory');
 const boardPage = require('../renderer/features/board/board-page');
 const boardPalette = require('../renderer/features/board/board-palette');
 const pinMenu = require('../renderer/features/board/board-pin-menu');
 const contextMenu = require('../renderer/inventory/context-menu');
 const paletteRender = require('../renderer/shell/renderer-command-palette-render');
 const paletteUtils = require('../renderer/shell/renderer-command-palette');
-const { escapeHtml } = require('../renderer/shared/string-utils');
+const { escapeHtml } = require('../shared/string-utils');
 const fx = require('./helpers/board-hostile-fixtures');
 const noteMarkup = require('../renderer/inventory/note-markup');
 

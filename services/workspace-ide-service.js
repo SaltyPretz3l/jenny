@@ -5,7 +5,6 @@
  * resolved target is realpath-contained inside toolsWorkspaceRoot (symlink /
  * junction escapes rejected) via ToolPathPolicy. */
 
-const crypto = require('crypto');
 const fsPromises = require('fs/promises');
 const nodePath = require('path');
 
@@ -16,24 +15,15 @@ const {
   existsError,
   normalizeWorkspaceRelPath,
 } = require('./workspace-ide-path-guard');
-const {
-  buildEnumerationMeta,
-  cancellationReason,
-  iterateDirectoryEntries,
-  normalizePositiveInteger,
-  walkWorkspaceFiles,
-} = require('./workspace-ide-enumerator');
-const { resolveWalkIgnorePolicy } = require('./workspace-ide-ignore-policy');
 const { searchInFilesForService } = require('./workspace-ide-service-search');
 const { readCappedFile } = require('./workspace-ide-file-reads');
 const { IMAGE_READ_MAX_BYTES, imageMimeTypeForExtension } = require('./workspace-ide-image-reads');
-const {
-  isAmbiguousGeneratedDirectoryName, isBuildManifestFileName,
-  isGeneratedDirectoryName, pruneAmbiguousGeneratedEntries,
-} = require('./workspace-ide-generated-directories');
-const { WorkspaceRootOperationManager, sameFileIdentity } = require('./workspace-root-operation');
-const { createWorkspaceIdeRecoveryIo, replaceLeafAtomically } = require('./workspace-ide-recovery-io');
+const { WorkspaceRootOperationManager } = require('./workspace-root-operation');
+const { createWorkspaceIdeRecoveryIo } = require('./workspace-ide-recovery-io');
 const { EXTERNAL_OPEN_REFUSED_CODE, isExternalOpenAllowed } = require('./shared/external-open-policy');
+const { installPrototypeMethods } = require('./shared/install-prototype-methods');
+const { listingMethods } = require('./workspace-ide-listing');
+const { mutationMethods } = require('./workspace-ide-mutations');
 
 const READ_MAX_BYTES_DEFAULT = 5 * 1024 * 1024;
 const BINARY_SCAN_LENGTH = 8192;
@@ -43,12 +33,6 @@ const RECENT_WRITE_CAP = 256;
 // without a TTL, a lost/unstarted watch left the record alive indefinitely
 // and a later external edit with the same fingerprint could be swallowed.
 const RECENT_WRITE_TTL_MS = 30_000;
-const LIST_MAX_ENTRIES = 2000;
-const LIST_MAX_SCANNED_ENTRIES = 10000;
-const LIST_MAX_DURATION_MS = 2000;
-// Skipped at every level of the explorer tree (renderer can opt in later).
-const LIST_SKIP_NAMES = new Set(['.git']);
-const LIST_ALL_MAX_FILES = 20000;
 
 function recentWriteFingerprint(stats) {
   if (!stats || typeof stats !== 'object') return null;
@@ -344,300 +328,6 @@ class WorkspaceIdeService {
     };
   }
 
-  async writeFile(payload = {}) {
-    return this._withRootOperation('mutation', payload, null, async (operation) => {
-      const relPath = this._normalizeRelPath(payload.path); const root = operation.root;
-      const target = await this._rootOperations.resolveLeaf(root, relPath, operation, {
-        createParents: true,
-        allowMissing: true,
-      }); // Creating (not saving-over) validates strictly: legacy names stay savable.
-      if (!target.stats) this._normalizeRelPath(payload.path, { strictName: true });
-      const content = String(payload.content ?? '');
-      const expectedMtimeMs = Number(payload.expectedMtimeMs);
-      const assertExpectedMtime = (stats) => {
-        if (Number.isFinite(expectedMtimeMs)
-          && expectedMtimeMs > 0
-          && stats
-          && stats.mtimeMs !== expectedMtimeMs) {
-          throw workspaceFsError(
-            WORKSPACE_FS_ERROR_CODES.WRITE_CONFLICT,
-            'File changed on disk since it was last loaded.',
-            { ...buildPathLogHint(relPath), currentMtimeMs: stats.mtimeMs }
-          );
-        }
-      };
-      assertExpectedMtime(target.stats);
-      await this._rootOperations.runHook('beforeLeafMutation', {
-        kind: 'writeFile', operation, root, target,
-      }, operation);
-      const current = await this._rootOperations.revalidateLeaf(root, target, operation);
-      if (!target.lexicalStats && current.exists) {
-        throw workspaceFsError(
-          WORKSPACE_FS_ERROR_CODES.WRITE_CONFLICT,
-          'A file appeared at the target path before it could be saved.',
-          buildPathLogHint(relPath)
-        );
-      }
-      assertExpectedMtime(current.currentStats || target.stats);
-
-      const stats = await replaceLeafAtomically({
-        fs: this._fs, path: this._path, rootOperations: this._rootOperations, operation, root, target,
-        data: content, encoding: 'utf8',
-        beforeReplace: (beforeReplace) => {
-          if (!target.lexicalStats && beforeReplace.exists) {
-            throw workspaceFsError(
-              WORKSPACE_FS_ERROR_CODES.WRITE_CONFLICT,
-              'A file appeared at the target path before it could be saved.',
-              buildPathLogHint(relPath)
-            );
-          }
-          assertExpectedMtime(beforeReplace.currentStats || target.stats);
-        },
-      });
-      this._recordRecentWrite(target.operationPath, stats);
-      this._log('INFO', 'workspace_fs.write', {
-        ...buildPathLogHint(relPath),
-        size: stats.size,
-      });
-      return { path: relPath, size: stats.size, mtimeMs: stats.mtimeMs };
-    });
-  }
-
-  // Resolves a directory payload path against the operation's pinned root.
-  async _resolveDirectoryForList(value, operation) {
-    const raw = String(value ?? '').replace(/\\/g, '/');
-    if (!raw.trim() || raw === '.') {
-      await this._rootOperations.revalidateRoot(operation.root, operation);
-      return { relPath: '', realPath: operation.root.realPath, token: null };
-    }
-    const relPath = this._normalizeRelPath(raw);
-    const directory = await this._rootOperations.resolveLeaf(
-      operation.root,
-      relPath,
-      operation
-    );
-    if (!directory.stats?.isDirectory?.()) {
-      throw workspaceFsError(
-        WORKSPACE_FS_ERROR_CODES.NOT_A_DIRECTORY,
-        'Path is not a directory.',
-        buildPathLogHint(relPath)
-      );
-    }
-    return { relPath, realPath: directory.realPath, token: directory };
-  }
-
-  async _revalidateDirectoryForList(resolved, operation) {
-    if (resolved.token) {
-      await this._rootOperations.revalidateLeaf(operation.root, resolved.token, operation);
-      return;
-    }
-    await this._rootOperations.revalidateRoot(operation.root, operation);
-  }
-
-  // Complete listings retain directory-first/name ordering. Once a budget is
-  // hit, the result is explicitly a locally sorted streamed subset; finding a
-  // globally alphabetic prefix would require the unbounded full enumeration
-  // this API is designed to avoid.
-  async listDirectory(payload = {}, existingOperation = null) {
-    return this._withRootOperation('read', payload, existingOperation, async (operation) => {
-      const resolved = await this._resolveDirectoryForList(payload.path, operation);
-      const { relPath, realPath } = resolved;
-      const maxEntries = normalizePositiveInteger(payload.maxEntries, LIST_MAX_ENTRIES, LIST_MAX_ENTRIES);
-      const maxScannedEntries = normalizePositiveInteger(
-        payload.maxScannedEntries,
-        LIST_MAX_SCANNED_ENTRIES,
-        LIST_MAX_SCANNED_ENTRIES
-      );
-      const maxDurationMs = normalizePositiveInteger(
-        payload.maxDurationMs,
-        LIST_MAX_DURATION_MS,
-        LIST_MAX_DURATION_MS * 5
-      );
-      const state = {
-        now: this._now,
-        startedAt: this._now(),
-        filesScanned: 0,
-        directoriesScanned: 1,
-        entriesScanned: 0,
-      };
-      const classified = [];
-      const hideGenerated = payload.showGenerated !== true;
-      let hasBuildManifest = false; // ambiguous generated names prune post-loop (sibling module)
-      let stopReason = null;
-      const checkLifecycle = () => {
-        const cancelled = cancellationReason({
-          signal: operation.signal,
-          assertCurrent: () => this._rootOperations.assertCurrent(operation),
-        });
-        if (cancelled) return cancelled;
-        if (this._now() - state.startedAt >= maxDurationMs) return 'time_limit';
-        return null;
-      };
-      const checkStop = () => {
-        const lifecycleStop = checkLifecycle();
-        if (lifecycleStop) return lifecycleStop;
-        if (state.entriesScanned >= maxScannedEntries) return 'entry_limit';
-        return null;
-      };
-      try {
-        for await (const dirent of iterateDirectoryEntries(this._fs, realPath, {
-          onCleanupError: () => this._log('WARN', 'workspace_fs.directory_close_degraded', {
-            operation: 'list_directory',
-          }),
-        })) {
-          stopReason = checkStop();
-          if (stopReason) break;
-          state.entriesScanned += 1;
-          if (LIST_SKIP_NAMES.has(dirent.name)) continue;
-          const kind = dirent.isSymbolicLink()
-            ? 'symlink'
-            : dirent.isDirectory()
-              ? 'directory'
-              : dirent.isFile()
-                ? 'file'
-                : '';
-          if (!kind) continue;
-          if (kind === 'directory' && hideGenerated
-            && isGeneratedDirectoryName(dirent.name, { platform: this._platform })
-            && !isAmbiguousGeneratedDirectoryName(dirent.name, { platform: this._platform })) continue;
-          if (classified.length >= maxEntries) {
-            stopReason = 'item_limit';
-            break;
-          }
-          if (kind === 'file') {
-            state.filesScanned += 1;
-            if (isBuildManifestFileName(dirent.name, { platform: this._platform })) hasBuildManifest = true;
-          }
-          classified.push({ name: dirent.name, kind });
-        }
-      } catch (error) {
-        if (error?.code === 'ENOENT') {
-          throw workspaceFsError(
-            WORKSPACE_FS_ERROR_CODES.NOT_FOUND,
-            'Directory not found in the workspace.',
-            buildPathLogHint(relPath)
-          );
-        }
-        if (error?.code === 'ENOTDIR') {
-          throw workspaceFsError(
-            WORKSPACE_FS_ERROR_CODES.NOT_A_DIRECTORY,
-            'Path is not a directory.',
-            buildPathLogHint(relPath)
-          );
-        }
-        throw error;
-      }
-      await this._revalidateDirectoryForList(resolved, operation);
-      const visible = hideGenerated && hasBuildManifest
-        ? pruneAmbiguousGeneratedEntries(classified, { platform: this._platform })
-        : classified;
-      visible.sort((a, b) => {
-        const kindOrder = Number(a.kind !== 'directory') - Number(b.kind !== 'directory');
-        return kindOrder || a.name.toLowerCase().localeCompare(b.name.toLowerCase());
-      });
-
-      const entries = [];
-      for (const entry of visible) {
-        const lifecycleStop = checkLifecycle();
-        stopReason = stopReason || lifecycleStop;
-        if (lifecycleStop) break;
-        const entryRelPath = relPath ? `${relPath}/${entry.name}` : entry.name;
-        let size = 0;
-        let mtimeMs = 0;
-        try {
-          const stats = await this._fs.lstat(this._path.join(realPath, entry.name));
-          this._rootOperations.assertCurrent(operation);
-          size = stats.size;
-          mtimeMs = stats.mtimeMs;
-        } catch (error) {
-          if (String(error?.code || '').startsWith('CMP-')) throw error;
-          /* entry vanished or became unreadable; keep zeroed metadata */
-        }
-        entries.push({ name: entry.name, relPath: entryRelPath, kind: entry.kind, size, mtimeMs });
-      }
-      stopReason = stopReason || checkLifecycle();
-      await this._revalidateDirectoryForList(resolved, operation);
-      const metadata = buildEnumerationMeta(state, stopReason);
-      if (metadata.truncated) {
-        this._log('WARN', 'workspace_fs.list_directory_truncated', {
-          reason: metadata.truncationReason,
-          entries_scanned: metadata.entriesScanned,
-          result_count: entries.length,
-        });
-      }
-      return {
-        path: relPath,
-        entries,
-        ...metadata,
-        ordering: metadata.truncated ? 'streamed_subset' : 'directory_first_name',
-        rootId: operation.context.rootId,
-        generation: operation.context.generation,
-      };
-    });
-  }
-
-  // Streamed breadth-first file walk for Quick Open. Every result is pinned to
-  // one root lease; the shared enumerator applies file/directory/entry/time
-  // budgets while producing paths and closes the active directory on cancel.
-  async listAllFiles(payload = {}, existingOperation = null) {
-    return this._withRootOperation('read', payload, existingOperation, async (operation) => {
-      const root = operation.root;
-      const files = [];
-      const ignorePolicy = await resolveWalkIgnorePolicy({
-        gitService: this._gitServiceProvider?.(), signal: operation.signal,
-        platform: this._platform, extraSkipNames: ['node_modules'],
-      });
-      const metadata = await walkWorkspaceFiles({
-        fs: this._fs,
-        resolveDirectory: async (relPath) => {
-          await this._rootOperations.revalidateRoot(root, operation);
-          if (!relPath) return root.realPath;
-          const directory = await this._rootOperations.resolveLeaf(root, relPath, operation);
-          return directory.stats?.isDirectory?.() ? directory.realPath : null;
-        },
-        onFile: async (relPath) => {
-          files.push(relPath);
-          return true;
-        },
-        shouldSkipDirectory: ignorePolicy.shouldSkipDirectory,
-        shouldSkipError: (error) => (
-          error?.code === WORKSPACE_FS_ERROR_CODES.NOT_FOUND
-          || error?.code === 'ENOENT'
-          || error?.code === 'EACCES'
-        ),
-        maxFiles: normalizePositiveInteger(payload.maxFiles, LIST_ALL_MAX_FILES, LIST_ALL_MAX_FILES),
-        maxDirectories: payload.maxDirectories,
-        maxEntries: payload.maxEntries,
-        maxDurationMs: payload.maxDurationMs,
-        signal: operation.signal,
-        assertCurrent: () => this._rootOperations.assertCurrent(operation),
-        now: this._now,
-        onCleanupError: () => this._log('WARN', 'workspace_fs.directory_close_degraded', {
-          operation: 'list_all',
-        }),
-      });
-      if (metadata.truncated) {
-        this._log('WARN', 'workspace_fs.list_all_truncated', {
-          root_id: operation.context.rootId,
-          root_generation: operation.context.generation,
-          reason: metadata.truncationReason,
-          totals_known: metadata.totalsKnown,
-          files_scanned: metadata.filesScanned,
-          directories_scanned: metadata.directoriesScanned,
-          entries_scanned: metadata.entriesScanned,
-          elapsed_ms: metadata.elapsedMs,
-        });
-      }
-      return {
-        files,
-        ...metadata,
-        ignoreSource: ignorePolicy.describe().source,
-        rootId: operation.context.rootId,
-        generation: operation.context.generation,
-      };
-    });
-  }
-
   async _statIfExists(realPath) {
     try {
       return await this._fs.lstat(realPath);
@@ -651,155 +341,6 @@ class WorkspaceIdeService {
 
   _existsError(relPath) {
     return existsError(relPath);
-  }
-
-  async _createLeaf(payload, { kind, create }) {
-    return this._withRootOperation('mutation', payload, null, async (operation) => {
-      const relPath = this._normalizeRelPath(payload.path, { strictName: true });
-      const root = operation.root;
-      const target = await this._rootOperations.resolveLeaf(root, relPath, operation, {
-        createParents: true,
-        allowMissing: true,
-      });
-      if (target.stats) throw this._existsError(relPath);
-      await this._rootOperations.runHook('beforeLeafMutation', {
-        kind: kind === 'file' ? 'createFile' : 'createDirectory', operation, root, target,
-      }, operation);
-      const current = await this._rootOperations.revalidateLeaf(root, target, operation);
-      if (current.exists) throw this._existsError(relPath);
-      try {
-        await create(target.operationPath);
-      } catch (error) {
-        if (error?.code === 'EEXIST') throw this._existsError(relPath);
-        throw error;
-      }
-      this._rootOperations.assertCurrent(operation);
-      await this._rootOperations.revalidateRoot(root, operation);
-      await this._rootOperations.revalidateParent(root, target.parent, operation);
-      let stats = null;
-      if (kind === 'file') {
-        stats = await this._fs.stat(target.operationPath);
-        this._rootOperations.assertCurrent(operation);
-        this._recordRecentWrite(target.operationPath, stats);
-      }
-      this._log('INFO', `workspace_fs.create_${kind}`, buildPathLogHint(relPath));
-      return kind === 'file'
-        ? { path: relPath, kind, size: stats.size, mtimeMs: stats.mtimeMs }
-        : { path: relPath, kind };
-    });
-  }
-
-  async createFile(payload = {}) {
-    return this._createLeaf(payload, {
-      kind: 'file',
-      create: (targetPath) => this._fs.writeFile(targetPath, '', { encoding: 'utf8', flag: 'wx' }),
-    });
-  }
-
-  async createDirectory(payload = {}) {
-    return this._createLeaf(payload, {
-      kind: 'directory',
-      create: (targetPath) => this._fs.mkdir(targetPath),
-    });
-  }
-
-  async rename(payload = {}) {
-    return this._withRootOperation('mutation', payload, null, async (operation) => {
-      const from = this._normalizeRelPath(payload.from);
-      const to = this._normalizeRelPath(payload.to, { strictName: true, relocationFrom: from });
-      const root = operation.root;
-      const source = await this._rootOperations.resolveLeaf(root, from, operation, {
-        preserveLeaf: true,
-      });
-      const target = await this._rootOperations.resolveLeaf(root, to, operation, {
-        createParents: true,
-        allowMissing: true,
-      });
-      const sameIdentity = from !== to
-        && from.toLowerCase() === to.toLowerCase()
-        && Boolean(source.lexicalStats?.dev)
-        && Boolean(source.lexicalStats?.ino)
-        && sameFileIdentity(source.lexicalStats, target.lexicalStats);
-      if (target.stats && !sameIdentity) throw this._existsError(to);
-      await this._rootOperations.runHook('beforeLeafMutation', {
-        kind: 'rename', operation, root, source, target,
-      }, operation);
-      await this._rootOperations.revalidateLeaf(root, source, operation);
-      const targetCurrent = await this._rootOperations.revalidateLeaf(root, target, operation);
-      if (targetCurrent.exists && !sameIdentity) throw this._existsError(to);
-      if (sameIdentity) {
-        let tempPath;
-        while (!tempPath) {
-          const candidate = this._path.join(target.parent.realPath,
-            `.${this._path.basename(target.lexicalPath).slice(0, 180)}.tmp-rename-${process.pid}-${crypto.randomBytes(8).toString('hex')}`);
-          try {
-            await this._fs.lstat(candidate);
-          } catch (error) {
-            if (error?.code !== 'ENOENT') throw error;
-            tempPath = candidate;
-          }
-        }
-        await this._fs.rename(source.operationPath, tempPath);
-        try {
-          await this._rootOperations.revalidateParent(root, target.parent, operation);
-          await this._fs.rename(tempPath, target.lexicalPath);
-        } catch (error) {
-          await this._fs.rename(tempPath, source.operationPath).catch(() => {});
-          throw error;
-        }
-      } else {
-        await this._fs.rename(source.operationPath, target.operationPath);
-      }
-      this._rootOperations.assertCurrent(operation);
-      await this._rootOperations.revalidateRoot(root, operation);
-      await this._rootOperations.revalidateParent(root, target.parent, operation);
-      this._log('INFO', 'workspace_fs.rename', {
-        from: buildPathLogHint(from),
-        to: buildPathLogHint(to),
-      });
-      return {
-        from,
-        to,
-        kind: source.stats.isDirectory() ? 'directory' : 'file',
-      };
-    });
-  }
-
-  async delete(payload = {}) {
-    return this._withRootOperation('mutation', payload, null, async (operation) => {
-      const relPath = this._normalizeRelPath(payload.path);
-      const root = operation.root;
-      const target = await this._rootOperations.resolveLeaf(root, relPath, operation, {
-        preserveLeaf: true,
-      });
-      const stats = target.stats;
-      if (!this._trashItemImpl) {
-        throw workspaceFsError(
-          WORKSPACE_FS_ERROR_CODES.TRASH_FAILED,
-          "Delete is unavailable in this shell mode — the OS recycle bin isn't reachable. Delete the item from your file manager instead.",
-          buildPathLogHint(relPath)
-        );
-      }
-      await this._rootOperations.runHook('beforeLeafMutation', {
-        kind: 'delete', operation, root, target,
-      }, operation);
-      await this._rootOperations.revalidateLeaf(root, target, operation);
-      try {
-        await this._trashItemImpl(target.operationPath);
-      } catch (error) {
-        throw workspaceFsError(
-          WORKSPACE_FS_ERROR_CODES.TRASH_FAILED,
-          "The item couldn't be moved to the recycle bin. Delete it from your file manager instead.",
-          { ...buildPathLogHint(relPath), message: String(error?.message || error || '') }
-        );
-      }
-      this._rootOperations.assertCurrent(operation);
-      this._log('INFO', 'workspace_fs.delete', {
-        ...buildPathLogHint(relPath),
-        kind: stats.isDirectory() ? 'directory' : 'file',
-      });
-      return { path: relPath, trashed: true, kind: stats.isDirectory() ? 'directory' : 'file' };
-    });
   }
 
   // Main-process-only recovery IO for the safety copies (never IPC-exposed); see workspace-ide-recovery-io.
@@ -930,6 +471,8 @@ class WorkspaceIdeService {
     this._recentWrites.clear();
   }
 }
+
+installPrototypeMethods(WorkspaceIdeService.prototype, listingMethods, mutationMethods);
 
 module.exports = {
   WorkspaceIdeService,

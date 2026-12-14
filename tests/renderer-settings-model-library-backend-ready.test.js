@@ -42,6 +42,8 @@ function harness(t, options = {}) {
   </body>`, { pretendToBeVisual: true, url: 'http://localhost/' });
   const backend = { ready: false };
   const calls = [];
+  const featureListeners = [];
+  windowRef.rendererSettingsLazyRenderers = { mountModelRoles() { calls.push('mountModelRoles'); } };
   const state = {
     features: { featureFlags: {} },
     status: { model: '' },
@@ -66,7 +68,7 @@ function harness(t, options = {}) {
         return readyDiagnostics();
       },
     },
-    features: { onChanged() { return () => {}; } },
+    features: { onChanged(listener) { featureListeners.push(listener); return () => {}; } },
   };
   const controller = createModelLibrarySectionController({
     state,
@@ -85,6 +87,7 @@ function harness(t, options = {}) {
     backend,
     state,
     count: (name) => calls.filter((entry) => entry === name).length,
+    emitFeatures: () => featureListeners.forEach((listener) => listener()),
     statusText: () => card.querySelector('.model-library-section-status').textContent,
     // The card line is Running now's; this one speaks only while there is no verdict (null once hardware is detected).
     hardwareText: () => card.querySelector('.model-library-hardware-summary')?.textContent ?? null,
@@ -138,4 +141,20 @@ test('catch-up re-reads are bounded when the hardware probe never reports ready'
   }
   assert.equal(h.count('getDiagnostics'), before + 5);
   assert.equal(h.hardwareText(), 'Checking hardware…');
+});
+
+// Row 179 P5: the Local helper's status (Starting -> Ready) is outside the
+// library's merge signature, so a feature push that changes only it must
+// still repaint the Model roles block, without re-reading the sources.
+test('a feature push that changes nothing the library reads still repaints Model roles', async (t) => {
+  const h = harness(t);
+  h.markAppReady();
+  h.controller.bind();
+  await flush();
+  const reads = h.count('list');
+  const mounts = h.count('mountModelRoles');
+  h.emitFeatures();
+  await flush();
+  assert.equal(h.count('list'), reads, 'no source re-read');
+  assert.ok(h.count('mountModelRoles') > mounts, 'Model roles repainted');
 });

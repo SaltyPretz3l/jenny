@@ -8,7 +8,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { OTHER, ME, DOT, flush, memberTeam, harness, chatMember, overview } = require('./helpers/team-settings-harness');
+const { OTHER, ME, DOT, flush, elapse, memberTeam, harness, chatMember, overview } = require('./helpers/team-settings-harness');
 
 const M27 = 'qwen3.8-27b-q4_k_m';
 const M8 = 'qwen3.8-8b-q8_0';
@@ -56,8 +56,8 @@ test('no GPU shared: no GPUs section, and the team menu offers Share this PC’s
   const items = [...menuOf(h).querySelectorAll('[role="menuitem"]')];
   const share = items.find((item) => item.textContent.trim() === 'Share this PC’s GPU…');
   assert.ok(share, 'the menu item is there');
-  share.click();
-  await flush();
+  // The click starts the module's poll for the Settings switch (every 100 ms, 20 tries): no Settings page is here, so it runs on the mock clock and is dropped.
+  await elapse(0, () => share.click());
   assert.deepEqual(h.opened, ['team']);
 });
 
@@ -140,8 +140,7 @@ test('Sharing settings opens Settings > Team', async (t) => {
   const h = await open(t, { gpus: pools() });
   h.view.qa('.team-gpu-row')[0].click();
   await flush();
-  h.window.document.querySelector('#teamGpuPop [data-team-tab-action="share-settings"]').click();
-  await flush();
+  await elapse(0, () => h.window.document.querySelector('#teamGpuPop [data-team-tab-action="share-settings"]').click());
   assert.deepEqual(h.opened, ['team']);
 });
 
@@ -204,4 +203,31 @@ test('E76: a GPU its owner is using says so in the list and the popover; one the
   rows[1].click();
   await flush();
   assert.equal(text(h.window.document.getElementById('teamGpuPop').querySelector('p')), 'Arjun is using it. It takes requests again when they are done. Requests for its models fail meanwhile.');
+});
+
+test('C9: GPUs section folds and unfolds via sectionHead with lowercase fact and persists in list prefs', async (t) => {
+  const prefs = require('../renderer/team/renderer-team-list-prefs');
+  prefs.reset();
+  const h = await open(t, { gpus: pools() });
+  const section = () => h.view.q('[data-team-gpus]');
+  const foldBtn = () => section().querySelector('[data-team-tab-action="section-fold"][data-section="gpus"]');
+  assert.ok(foldBtn(), 'GPUs heading has a section-fold button');
+  assert.equal(foldBtn().getAttribute('aria-expanded'), 'true');
+  assert.equal(text(section().querySelector('.team-panel__fact')), '2 of 4');
+  assert.equal(section().querySelectorAll('.team-gpu-row').length, 4);
+
+  foldBtn().click();
+  await flush();
+  assert.equal(section().getAttribute('data-folded'), 'true');
+  assert.equal(foldBtn().getAttribute('aria-expanded'), 'false');
+  assert.equal(section().querySelector('.team-list'), null, 'list omitted while folded');
+  assert.equal(h.window.document.activeElement, foldBtn(), 'focus stays on the GPUs fold button');
+  assert.equal(prefs.read(OTHER).folds.gpus, true, 'folded state saved in list prefs');
+
+  foldBtn().click();
+  await flush();
+  assert.equal(section().hasAttribute('data-folded'), false);
+  assert.equal(foldBtn().getAttribute('aria-expanded'), 'true');
+  assert.equal(section().querySelectorAll('.team-gpu-row').length, 4);
+  assert.equal(prefs.read(OTHER).folds.gpus, false);
 });

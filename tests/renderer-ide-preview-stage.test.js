@@ -14,6 +14,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
+const { assertDeclares, loadCascade } = require('./helpers/css-cascade');
+
 const ideState = require('../renderer/features/renderer-ide-state');
 const {
   createIdePreviewStage,
@@ -405,18 +407,15 @@ test('a superseded unopened preview read cannot paint after a newer target inten
  * preview surfaces must opt back in explicitly. Guards the real failure mode:
  * the global rule silently reclaiming the surface if these are tidied away. */
 test('preview state card and markdown body stay selectable and highlight on selection', () => {
-  const css = fs.readFileSync(require.resolve('../styles/ide-preview.css'), 'utf8');
+  const css = loadCascade();
 
-  const stateRule = css.match(/\.ide-preview-stage-state\s*\{([^}]*)\}/)?.[1] || '';
-  assert.match(stateRule, /^\s*user-select:\s*text;/m, 'state card opts out of the shell-wide user-select:none');
-  assert.match(stateRule, /-webkit-user-select:\s*text;/);
-
-  const contentRule = css.match(/\.ide-preview-content\s*\{([^}]*)\}/)?.[1] || '';
-  assert.match(contentRule, /^\s*user-select:\s*text;/m, 'markdown preview body opts out too');
-  assert.match(contentRule, /-webkit-user-select:\s*text;/);
-
-  const selectionRule = css.match(/\.ide-preview-stage-state::selection[^{]*\{([^}]*)\}/)?.[1] || '';
-  assert.match(selectionRule, /background:\s*color-mix\(/, 'selection carries an explicit highlight');
+  // state card opts out of the shell-wide user-select:none
+  assertDeclares(css, '.ide-preview-stage-state', { 'user-select': 'text', '-webkit-user-select': 'text' });
+  // markdown preview body opts out too
+  assertDeclares(css, '.ide-preview-content', { 'user-select': 'text', '-webkit-user-select': 'text' });
+  // selection carries an explicit highlight
+  assert.ok(css.rulesMatching((rule) => rule.selectors.some((selector) => selector.startsWith('.ide-preview-stage-state::selection')))
+    .some((rule) => rule.declarations.some(([prop, value]) => prop === 'background' && /color-mix\(/.test(value))), 'selection carries an explicit highlight');
 });
 
 // ── workspace_present render reports (open(path, { onRendered })) ──────────

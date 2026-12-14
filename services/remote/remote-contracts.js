@@ -213,10 +213,7 @@ function isKnownOperation(operation) {
   return typeof operation === 'string' && Object.prototype.hasOwnProperty.call(OPERATION_SCHEMAS, operation);
 }
 
-function isPlainObject(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
-    && Object.getPrototypeOf(value) === Object.prototype;
-}
+const { isPlainObject } = require('../value-utils');
 
 // Checks the envelope only. The router asks the policy about the operation
 // name before it validates params, so a forbidden family answers desktop_only.

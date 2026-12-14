@@ -16,8 +16,17 @@ from typing import Any
 
 # OutputFit is re-exported for api_provider_anthropic, which is at its import fan-out cap.
 from sidecar.ai.engines.api_provider_http import OutputFit, raise_for_provider_status
+from sidecar.ai.engines.http_utils import (
+    MAX_PROVIDER_STREAM_LINE_BYTES as _MAX_STREAM_LINE_BYTES,
+)
+from sidecar.ai.engines.http_utils import (
+    MAX_PROVIDER_STREAM_TOTAL_BYTES as _MAX_STREAM_TOTAL_BYTES,
+)
+from sidecar.ai.engines.http_utils import (
+    iter_cancel_aware_sse_lines,
+    register_response_cancel_callback,
+)
 from sidecar.ai.engines.http_utils import raise_if_cancelled as _raise_if_cancelled
-from sidecar.ai.engines.http_utils import register_cancel_callback
 from sidecar.ai.engines.provider_http import ProviderHttpError, ProviderHttpService
 from sidecar.ai.error_codes import (
     CMP_CLOUD_CREDIT_LOW,
@@ -34,15 +43,11 @@ from sidecar.ai.tools.models import (
     StreamingEvent,
     ToolCallRequest,
 )
-from sidecar.runtime.bounded_io import iter_bounded_byte_lines
 from sidecar.runtime.chat_models import TerminalChatStateError
-from sidecar.runtime.turn_state import TURN_STATE_CANCELLED
 
 PROVIDER_LABEL = "api-provider"
 _SSE_DATA_PREFIX = "data:"
 _SSE_EVENT_PREFIX = "event:"
-_MAX_STREAM_LINE_BYTES = 1024 * 1024
-_MAX_STREAM_TOTAL_BYTES = 32 * 1024 * 1024
 _MAX_SAFE_ERROR_FIELD_CHARS = 64
 _DECLINED_MESSAGE = "the provider declined this request"
 _USAGE_KEYS = (
@@ -73,12 +78,7 @@ _ERROR_TYPES = {
 
 
 def check_cancelled(cancel_handle: Any) -> None:
-    _raise_if_cancelled(
-        cancel_handle,
-        make_error=lambda: TerminalChatStateError(
-            status=TURN_STATE_CANCELLED, message="Request cancelled"
-        ),
-    )
+    _raise_if_cancelled(cancel_handle, message="Request cancelled")
 
 
 class AnthropicHttpService(ProviderHttpService):
@@ -381,53 +381,30 @@ class MessageFolder:
 # -- transport ---------------------------------------------------------------------
 
 
-def _byte_chunks(response: Any) -> Any:
-    """The response body as plain bytes, in arrival-sized chunks.
-
-    ``iter_raw`` skips content decoding. The request asks for an uncompressed stream,
-    but a server or proxy that compresses anyway would otherwise yield no SSE line at
-    all: a paid reply read as empty, reported as a dropped connection.
-    """
-    encoding = str((getattr(response, "headers", None) or {}).get("content-encoding") or "")
-    iter_bytes = getattr(response, "iter_bytes", None)
-    if encoding.strip().lower() not in ("", "identity") and callable(iter_bytes):
-        return iter_bytes(chunk_size=None)
-    iter_raw = getattr(response, "iter_raw", None)
-    if callable(iter_raw):
-        return iter_raw(chunk_size=None)
-    return (f"{line}\n".encode() for line in response.iter_lines())
-
-
 def _iter_events(
     response: Any, cancel_handle: Any, on_first_chunk: Callable[[], None] | None
 ) -> Iterator[dict[str, Any]]:
-    chunks = _byte_chunks(response)
     first = True
     pending_name = ""
-    try:
-        for raw in iter_bounded_byte_lines(
-            chunks,
-            max_line_bytes=_MAX_STREAM_LINE_BYTES,
-            max_total_bytes=_MAX_STREAM_TOTAL_BYTES,
-        ):
-            check_cancelled(cancel_handle)
-            if first:
-                first = False
-                if on_first_chunk is not None:
-                    on_first_chunk()
-            line = raw.decode("utf-8", errors="replace").rstrip("\r\n")
-            if line.startswith(_SSE_EVENT_PREFIX):
-                pending_name = line[len(_SSE_EVENT_PREFIX) :].strip()
-            elif line.startswith(_SSE_DATA_PREFIX):
-                event = _decode_event(line[len(_SSE_DATA_PREFIX) :], pending_name)
-                pending_name = ""
-                if event is not None:
-                    yield event
-    finally:
-        close = getattr(chunks, "close", None)
-        if callable(close):
-            close()
-    check_cancelled(cancel_handle)
+    for line in iter_cancel_aware_sse_lines(
+        response,
+        cancel_handle,
+        check_cancel=check_cancelled,
+        register_close=False,
+        max_line_bytes=_MAX_STREAM_LINE_BYTES,
+        max_total_bytes=_MAX_STREAM_TOTAL_BYTES,
+    ):
+        if first:
+            first = False
+            if on_first_chunk is not None:
+                on_first_chunk()
+        if line.startswith(_SSE_EVENT_PREFIX):
+            pending_name = line[len(_SSE_EVENT_PREFIX) :].strip()
+        elif line.startswith(_SSE_DATA_PREFIX):
+            event = _decode_event(line[len(_SSE_DATA_PREFIX) :], pending_name)
+            pending_name = ""
+            if event is not None:
+                yield event
 
 
 def _decode_event(raw: str, event_name: str) -> dict[str, Any] | None:
@@ -462,7 +439,7 @@ def run_messages_stream(  # noqa: PLR0913 - transport and diagnostic callback co
         with service.stream_response(
             "POST", "/messages", json=payload, timeout=timeout, headers=headers
         ) as response:
-            unregister = register_cancel_callback(cancel_handle, response.close)
+            unregister = register_response_cancel_callback(cancel_handle, response)
             try:
                 check_cancelled(cancel_handle)
                 raise_for_provider_status(response, label=label)

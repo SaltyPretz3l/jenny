@@ -1,0 +1,5834 @@
+{
+  "v1": {
+    "normalized": {
+      "version": 63,
+      "commandSandbox": {
+        "enabled": false,
+        "mode": "synced",
+        "intro": "offer"
+      },
+      "sessionRuntime": {
+        "local": {
+          "runnable_turns": 1,
+          "inference_requests": 1,
+          "descendants": 8,
+          "descendant_depth": 2
+        },
+        "cloud": {
+          "runnable_turns": 2,
+          "inference_requests": 4,
+          "descendants": 16,
+          "descendant_depth": 3
+        },
+        "resources": {
+          "tool_operations": 2,
+          "native_processes": 2,
+          "tests": 1
+        }
+      },
+      "performanceTelemetry": {
+        "schemaVersion": 1,
+        "showCounter": false,
+        "gpuWarningsEnabled": true
+      },
+      "primaryChat": {
+        "schemaVersion": 1,
+        "pausedAt": null,
+        "launchPermissions": [],
+        "actionRules": [],
+        "history": [],
+        "digest": {
+          "lastPresentAt": null,
+          "lastDigestAt": null,
+          "lastDigestUntil": null
+        },
+        "model": "",
+        "checkModel": ""
+      },
+      "apiProviders": {
+        "instances": [],
+        "lastSelected": null
+      },
+      "subagentRouting": {
+        "chatgpt": {
+          "defaultModel": "",
+          "defaultEffort": "",
+          "maxEffort": "",
+          "allowedModels": [],
+          "preferredModels": []
+        },
+        "codex-cli": {
+          "defaultModel": "",
+          "defaultEffort": "",
+          "maxEffort": "",
+          "allowedModels": [],
+          "preferredModels": []
+        },
+        "api-provider": {
+          "defaultModel": "",
+          "defaultEffort": "",
+          "maxEffort": "",
+          "allowedModels": [],
+          "preferredModels": []
+        }
+      },
+      "localSubagentEngine": {
+        "engine": "",
+        "model": ""
+      },
+      "toolsWorkspaceRoot": "D:/Work/demo",
+      "maxBudgetUsd": null,
+      "modelTuning": {
+        "streamInactivitySecondsByModel": {},
+        "pendingLegacyStreamInactivitySeconds": 90,
+        "generationProfilesByModel": {}
+      },
+      "engineTuning": {
+        "maxChatLoopIterations": 5
+      },
+      "compactionTuning": {
+        "ratioByModel": {},
+        "compactTokensByModel": {},
+        "contextLengthByModel": {},
+        "customPrompt": ""
+      },
+      "tools": {
+        "imageRead": true,
+        "fileTools": true,
+        "richFiles": true,
+        "web": false,
+        "worktree": false,
+        "computer": true,
+        "subagents": true,
+        "dataset": true,
+        "pythonRuntime": false,
+        "bash": true,
+        "lsp": true
+      },
+      "toolsWorktreeEnabled": false,
+      "webSearch": {
+        "provider": "duckduckgo",
+        "searxngUrl": ""
+      },
+      "chatUi": {
+        "zoomPercent": 110,
+        "transcriptViewDefault": "thinking"
+      },
+      "windowUi": {
+        "appZoomPercent": 110,
+        "notifications": {
+          "enabled": true,
+          "onlyWhenUnfocused": true,
+          "sound": true,
+          "replyPreview": false,
+          "categories": {
+            "replies": true,
+            "failures": true,
+            "permissions": true,
+            "questions": true,
+            "reminders": true,
+            "jenny": true,
+            "team": true,
+            "teamProject": true
+          }
+        },
+        "dictation": {
+          "deviceId": ""
+        }
+      },
+      "telemetry": {
+        "crashReportingOptIn": false
+      },
+      "featureOverrides": {},
+      "setup": {
+        "seen": false,
+        "dismissed": false,
+        "setupComplete": false,
+        "firstRunCompleted": false,
+        "completedAt": "",
+        "updatedAt": "",
+        "acknowledgedVersion": "",
+        "acknowledgedAt": "",
+        "steps": {
+          "acknowledgement": "pending",
+          "workspaceRoot": "pending",
+          "localModel": "pending",
+          "endpoint": "pending",
+          "personality": "pending",
+          "skills": "pending",
+          "capabilities": "pending"
+        }
+      },
+      "assistantIdentity": {
+        "agentName": "Jenny",
+        "updatedAt": ""
+      },
+      "offlineIntelligence": {
+        "mode": "disabled",
+        "preferredLocalModel": ""
+      },
+      "localEngines": {
+        "startupModelLoad": true,
+        "vllm": {
+          "port": 8000,
+          "maxModelLen": 131072,
+          "reasoningParser": "qwen3",
+          "toolCallParser": "qwen3_coder",
+          "enableAutoToolChoice": true,
+          "extraArgs": []
+        },
+        "openaiCompatible": {
+          "port": 8033,
+          "apiUrl": "",
+          "acceleration": {
+            "mode": "off",
+            "draftNMax": 0
+          },
+          "managed": {
+            "enabled": false,
+            "profileId": "",
+            "lastUsedTag": "",
+            "lastPickDir": "",
+            "libraryRoots": [],
+            "runtimeRoots": [],
+            "perModel": {}
+          }
+        },
+        "embedding": {
+          "enabled": true,
+          "modelPath": "",
+          "profileId": "",
+          "device": "cpu",
+          "dims": 0
+        },
+        "ninfer": {
+          "lastUsedArtifactId": "",
+          "suggestionDismissed": false,
+          "contextSize": 153600,
+          "mtp": true,
+          "vision": true,
+          "watchdog": {
+            "enabled": false,
+            "maxWatts": 460,
+            "maxTempC": 83
+          }
+        },
+        "strata": {
+          "slots": 4,
+          "kv": "k8v8",
+          "context": null,
+          "vision": true,
+          "drafting": "off",
+          "lastUsed": false,
+          "learnedFits": {},
+          "watchdog": {
+            "enabled": false,
+            "maxWatts": 460,
+            "maxTempC": 83
+          }
+        }
+      },
+      "storage": {
+        "modelsFolder": ""
+      },
+      "remoteControl": {
+        "enabled": false,
+        "port": 41720,
+        "allowLan": false,
+        "lanInterface": null,
+        "customHttpsOrigin": "",
+        "keepInTray": false,
+        "trayNoticeShown": false,
+        "pushEnabled": false,
+        "webhookEnabled": false,
+        "webhookUrl": ""
+      },
+      "preferredEngineType": "",
+      "lastChatgptModel": "",
+      "chatgptModelsEnabled": null,
+      "defaultRunMode": "ask",
+      "browserOnInNewChats": false,
+      "browserUseActionCues": true,
+      "uiLanguage": "en",
+      "use24HourTime": false,
+      "drawingInstructions": "short",
+      "safetyMode": "normal",
+      "autoApproveStreakCap": 250,
+      "unattendedGuardMinutes": 0,
+      "digestQuietStart": "22:00",
+      "digestQuietEnd": "07:00",
+      "codexCli": {
+        "enabled": false,
+        "commandPath": "",
+        "models": [],
+        "requestTimeoutSeconds": 300
+      },
+      "companion": {
+        "mode": "planner"
+      },
+      "home": {
+        "links": [],
+        "widgets": {
+          "order": [],
+          "hidden": []
+        },
+        "scratchpad": {
+          "notes": [
+            {
+              "id": "note-1",
+              "title": "Note 1",
+              "text": "v1 scratchpad",
+              "updatedAt": "2026-01-01T00:00:00Z",
+              "appendLog": false
+            }
+          ],
+          "activeNoteId": "note-1",
+          "settings": {
+            "rows": 6,
+            "font": "prose",
+            "captureMode": "append",
+            "markdown": false,
+            "globalCapture": true
+          },
+          "pins": []
+        },
+        "calendar": {
+          "feeds": [],
+          "viewMode": "agenda"
+        },
+        "layout": {
+          "railWidth": 360
+        },
+        "usageStats": {
+          "range": "7d"
+        },
+        "focusMode": false,
+        "showContextualTips": false
+      },
+      "skills": {
+        "bundledEnabled": true,
+        "userEnabled": false,
+        "projectEnabled": false,
+        "disabledSkillIds": [],
+        "autoIndex": "auto"
+      },
+      "memory": {
+        "takeNotes": true,
+        "askBeforeSaving": false,
+        "pauseSaving": false,
+        "useInChats": true
+      },
+      "followUps": [
+        {
+          "id": "fu-1",
+          "label": "Old follow-up",
+          "body": "",
+          "status": "active",
+          "createdAt": "",
+          "updatedAt": "",
+          "resolvedAt": "",
+          "deferredUntil": "",
+          "deferPreset": "",
+          "archivedAt": "",
+          "sessionId": "",
+          "projectId": "",
+          "sourceKind": "",
+          "sourceId": "",
+          "sourceMeta": {},
+          "history": []
+        }
+      ],
+      "proactive": {
+        "reminders": []
+      },
+      "workspace": {
+        "activeSessionId": "s-v1",
+        "openSessionIds": [
+          "s-v1"
+        ],
+        "panes": [
+          {
+            "paneId": 0,
+            "sessionId": "s-v1"
+          }
+        ],
+        "focusedPaneId": 0,
+        "splitRatio": 0.5
+      },
+      "workspaceIde": {
+        "preferences": {
+          "railPanel": "explorer",
+          "railSide": "left",
+          "railWidth": 300,
+          "bottomPanelOpen": false,
+          "bottomPanelHeight": 220,
+          "bottomPanelActiveView": "terminal",
+          "secondaryPanelOpen": false,
+          "secondaryPanel": "source-control",
+          "secondaryWidth": 260,
+          "chatDockOpen": false,
+          "chatDockSide": "right",
+          "chatDockWidth": 380,
+          "panelLocations": {
+            "explorer": "primary",
+            "search": "primary",
+            "source-control": "secondary"
+          },
+          "showGenerated": false,
+          "followJenny": true,
+          "explorerSortMode": "name",
+          "wordWrap": "off",
+          "fontSize": 0,
+          "tabSize": 2,
+          "minimap": true,
+          "lineNumbers": "on",
+          "renderWhitespace": "selection",
+          "eol": "",
+          "autoSaveEnabled": false,
+          "fontFamily": "",
+          "cursorStyle": "line",
+          "cursorBlinking": "smooth",
+          "cursorSmoothCaretAnimation": true,
+          "fontLigatures": true,
+          "bracketPairColorization": true,
+          "indentGuides": true,
+          "stickyScroll": true,
+          "folding": true,
+          "insertSpaces": true,
+          "detectIndentation": true,
+          "autoSaveMode": "off",
+          "autoSaveDelayMs": 1000,
+          "scrollBeyondLastLine": false,
+          "mouseWheelZoom": true,
+          "inlineBlame": true,
+          "terminalScrollback": 1000,
+          "terminalDefaultProfile": "",
+          "terminalStartFolder": "",
+          "lspProgramCpp": "",
+          "lspProgramPython": "",
+          "lspProgramTypescript": "",
+          "lspProgramRust": "",
+          "debugAdapterPython": "",
+          "debugAdapterLldb": "",
+          "debugAdapterGdb": "",
+          "devcontainerAgentCommands": false,
+          "formatOnSave": false,
+          "trimTrailingWhitespace": false,
+          "insertFinalNewline": false,
+          "rulers": [],
+          "workbenchLayout": null
+        },
+        "rootLru": [
+          "root_1d8849fe6594826d7aeb9b61"
+        ],
+        "roots": {
+          "root_1d8849fe6594826d7aeb9b61": {
+            "openTabs": [
+              {
+                "path": "README.md",
+                "pinned": false
+              }
+            ],
+            "activeTabPath": "",
+            "expandedDirs": [],
+            "activeStageSurface": "editor",
+            "previewPath": "",
+            "replaceJournal": null,
+            "searchHistory": []
+          }
+        }
+      }
+    },
+    "serialized": {
+      "version": 63,
+      "commandSandbox": {
+        "enabled": false,
+        "mode": "synced",
+        "intro": "offer"
+      },
+      "session_runtime": {
+        "local": {
+          "runnable_turns": 1,
+          "inference_requests": 1,
+          "descendants": 8,
+          "descendant_depth": 2
+        },
+        "cloud": {
+          "runnable_turns": 2,
+          "inference_requests": 4,
+          "descendants": 16,
+          "descendant_depth": 3
+        },
+        "resources": {
+          "tool_operations": 2,
+          "native_processes": 2,
+          "tests": 1
+        }
+      },
+      "performanceTelemetry": {
+        "schemaVersion": 1,
+        "showCounter": false,
+        "gpuWarningsEnabled": true
+      },
+      "primaryChat": {
+        "schemaVersion": 1,
+        "pausedAt": null,
+        "launchPermissions": [],
+        "actionRules": [],
+        "history": [],
+        "digest": {
+          "lastPresentAt": null,
+          "lastDigestAt": null,
+          "lastDigestUntil": null
+        },
+        "model": "",
+        "checkModel": ""
+      },
+      "apiProviders": {
+        "instances": [],
+        "lastSelected": null
+      },
+      "subagentRouting": {
+        "chatgpt": {
+          "defaultModel": "",
+          "defaultEffort": "",
+          "maxEffort": "",
+          "allowedModels": [],
+          "preferredModels": []
+        },
+        "codex-cli": {
+          "defaultModel": "",
+          "defaultEffort": "",
+          "maxEffort": "",
+          "allowedModels": [],
+          "preferredModels": []
+        },
+        "api-provider": {
+          "defaultModel": "",
+          "defaultEffort": "",
+          "maxEffort": "",
+          "allowedModels": [],
+          "preferredModels": []
+        }
+      },
+      "localSubagentEngine": {
+        "engine": "",
+        "model": ""
+      },
+      "toolsWorkspaceRoot": "D:/Work/demo",
+      "modelTuning": {
+        "streamInactivitySecondsByModel": {},
+        "pendingLegacyStreamInactivitySeconds": 90,
+        "generationProfilesByModel": {}
+      },
+      "compactionTuning": {
+        "ratioByModel": {},
+        "compactTokensByModel": {},
+        "contextLengthByModel": {},
+        "customPrompt": ""
+      },
+      "engineTuning": {
+        "maxChatLoopIterations": 5
+      },
+      "tools": {
+        "imageRead": true,
+        "fileTools": true,
+        "richFiles": true,
+        "web": false,
+        "worktree": false,
+        "computer": true,
+        "subagents": true,
+        "dataset": true,
+        "pythonRuntime": false,
+        "bash": true,
+        "lsp": true
+      },
+      "webSearch": {
+        "provider": "duckduckgo",
+        "searxngUrl": ""
+      },
+      "chatUi": {
+        "zoomPercent": 110,
+        "transcriptViewDefault": "thinking"
+      },
+      "windowUi": {
+        "appZoomPercent": 110,
+        "notifications": {
+          "enabled": true,
+          "onlyWhenUnfocused": true,
+          "sound": true,
+          "replyPreview": false,
+          "categories": {
+            "replies": true,
+            "failures": true,
+            "permissions": true,
+            "questions": true,
+            "reminders": true,
+            "jenny": true,
+            "team": true,
+            "teamProject": true
+          }
+        },
+        "dictation": {
+          "deviceId": ""
+        }
+      },
+      "telemetry": {
+        "crashReportingOptIn": false
+      },
+      "featureOverrides": {},
+      "setup": {
+        "seen": false,
+        "dismissed": false,
+        "setupComplete": false,
+        "firstRunCompleted": false,
+        "completedAt": "",
+        "updatedAt": "",
+        "acknowledgedVersion": "",
+        "acknowledgedAt": "",
+        "steps": {
+          "acknowledgement": "pending",
+          "workspaceRoot": "pending",
+          "localModel": "pending",
+          "endpoint": "pending",
+          "personality": "pending",
+          "skills": "pending",
+          "capabilities": "pending"
+        }
+      },
+      "assistantIdentity": {
+        "agentName": "Jenny",
+        "updatedAt": ""
+      },
+      "offlineIntelligence": {
+        "mode": "disabled",
+        "preferredLocalModel": ""
+      },
+      "localEngines": {
+        "startupModelLoad": true,
+        "vllm": {
+          "port": 8000,
+          "maxModelLen": 131072,
+          "reasoningParser": "qwen3",
+          "toolCallParser": "qwen3_coder",
+          "enableAutoToolChoice": true,
+          "extraArgs": []
+        },
+        "openaiCompatible": {
+          "port": 8033,
+          "apiUrl": "",
+          "acceleration": {
+            "mode": "off",
+            "draftNMax": 0
+          },
+          "managed": {
+            "enabled": false,
+            "profileId": "",
+            "lastUsedTag": "",
+            "lastPickDir": "",
+            "libraryRoots": [],
+            "runtimeRoots": [],
+            "perModel": {}
+          }
+        },
+        "embedding": {
+          "enabled": true,
+          "modelPath": "",
+          "profileId": "",
+          "device": "cpu",
+          "dims": 0
+        },
+        "ninfer": {
+          "lastUsedArtifactId": "",
+          "suggestionDismissed": false,
+          "contextSize": 153600,
+          "mtp": true,
+          "vision": true,
+          "watchdog": {
+            "enabled": false,
+            "maxWatts": 460,
+            "maxTempC": 83
+          }
+        },
+        "strata": {
+          "slots": 4,
+          "kv": "k8v8",
+          "context": null,
+          "vision": true,
+          "drafting": "off",
+          "lastUsed": false,
+          "learnedFits": {},
+          "watchdog": {
+            "enabled": false,
+            "maxWatts": 460,
+            "maxTempC": 83
+          }
+        }
+      },
+      "storage": {
+        "modelsFolder": ""
+      },
+      "remoteControl": {
+        "enabled": false,
+        "port": 41720,
+        "allowLan": false,
+        "lanInterface": null,
+        "customHttpsOrigin": "",
+        "keepInTray": false,
+        "trayNoticeShown": false,
+        "pushEnabled": false,
+        "webhookEnabled": false,
+        "webhookUrl": ""
+      },
+      "preferredEngineType": "",
+      "lastChatgptModel": "",
+      "chatgptModelsEnabled": null,
+      "defaultRunMode": "ask",
+      "browserOnInNewChats": false,
+      "browserUseActionCues": true,
+      "uiLanguage": "en",
+      "use24HourTime": false,
+      "drawingInstructions": "short",
+      "safetyMode": "normal",
+      "autoApproveStreakCap": 250,
+      "unattendedGuardMinutes": 0,
+      "digestQuietStart": "22:00",
+      "digestQuietEnd": "07:00",
+      "codexCli": {
+        "enabled": false,
+        "commandPath": "",
+        "models": [],
+        "requestTimeoutSeconds": 300
+      },
+      "companion": {
+        "mode": "planner"
+      },
+      "home": {
+        "links": [],
+        "widgets": {
+          "order": [],
+          "hidden": []
+        },
+        "scratchpad": {
+          "notes": [
+            {
+              "id": "note-1",
+              "title": "Note 1",
+              "text": "v1 scratchpad",
+              "updatedAt": "2026-01-01T00:00:00Z",
+              "appendLog": false
+            }
+          ],
+          "activeNoteId": "note-1",
+          "settings": {
+            "rows": 6,
+            "font": "prose",
+            "captureMode": "append",
+            "markdown": false,
+            "globalCapture": true
+          },
+          "pins": []
+        },
+        "calendar": {
+          "feeds": [],
+          "viewMode": "agenda"
+        },
+        "layout": {
+          "railWidth": 360
+        },
+        "usageStats": {
+          "range": "7d"
+        },
+        "focusMode": false,
+        "showContextualTips": false
+      },
+      "skills": {
+        "bundledEnabled": true,
+        "userEnabled": false,
+        "projectEnabled": false,
+        "disabledSkillIds": [],
+        "autoIndex": "auto"
+      },
+      "memory": {
+        "takeNotes": true,
+        "askBeforeSaving": false,
+        "pauseSaving": false,
+        "useInChats": true
+      },
+      "followUps": [
+        {
+          "id": "fu-1",
+          "label": "Old follow-up",
+          "body": "",
+          "status": "active",
+          "createdAt": "",
+          "updatedAt": "",
+          "resolvedAt": "",
+          "deferredUntil": "",
+          "deferPreset": "",
+          "archivedAt": "",
+          "sessionId": "",
+          "projectId": "",
+          "sourceKind": "",
+          "sourceId": "",
+          "sourceMeta": {},
+          "history": []
+        }
+      ],
+      "proactive": {
+        "reminders": []
+      },
+      "workspace": {
+        "activeSessionId": "s-v1",
+        "openSessionIds": [
+          "s-v1"
+        ],
+        "panes": [
+          {
+            "paneId": 0,
+            "sessionId": "s-v1"
+          }
+        ],
+        "focusedPaneId": 0,
+        "splitRatio": 0.5
+      },
+      "workspaceIde": {
+        "preferences": {
+          "railPanel": "explorer",
+          "railSide": "left",
+          "railWidth": 300,
+          "bottomPanelOpen": false,
+          "bottomPanelHeight": 220,
+          "bottomPanelActiveView": "terminal",
+          "secondaryPanelOpen": false,
+          "secondaryPanel": "source-control",
+          "secondaryWidth": 260,
+          "chatDockOpen": false,
+          "chatDockSide": "right",
+          "chatDockWidth": 380,
+          "panelLocations": {
+            "explorer": "primary",
+            "search": "primary",
+            "source-control": "secondary"
+          },
+          "showGenerated": false,
+          "followJenny": true,
+          "explorerSortMode": "name",
+          "wordWrap": "off",
+          "fontSize": 0,
+          "tabSize": 2,
+          "minimap": true,
+          "lineNumbers": "on",
+          "renderWhitespace": "selection",
+          "eol": "",
+          "autoSaveEnabled": false,
+          "fontFamily": "",
+          "cursorStyle": "line",
+          "cursorBlinking": "smooth",
+          "cursorSmoothCaretAnimation": true,
+          "fontLigatures": true,
+          "bracketPairColorization": true,
+          "indentGuides": true,
+          "stickyScroll": true,
+          "folding": true,
+          "insertSpaces": true,
+          "detectIndentation": true,
+          "autoSaveMode": "off",
+          "autoSaveDelayMs": 1000,
+          "scrollBeyondLastLine": false,
+          "mouseWheelZoom": true,
+          "inlineBlame": true,
+          "terminalScrollback": 1000,
+          "terminalDefaultProfile": "",
+          "terminalStartFolder": "",
+          "lspProgramCpp": "",
+          "lspProgramPython": "",
+          "lspProgramTypescript": "",
+          "lspProgramRust": "",
+          "debugAdapterPython": "",
+          "debugAdapterLldb": "",
+          "debugAdapterGdb": "",
+          "devcontainerAgentCommands": false,
+          "formatOnSave": false,
+          "trimTrailingWhitespace": false,
+          "insertFinalNewline": false,
+          "rulers": [],
+          "workbenchLayout": null
+        },
+        "rootLru": [
+          "root_1d8849fe6594826d7aeb9b61"
+        ],
+        "roots": {
+          "root_1d8849fe6594826d7aeb9b61": {
+            "openTabs": [
+              {
+                "path": "README.md",
+                "pinned": false
+              }
+            ],
+            "activeTabPath": "",
+            "expandedDirs": [],
+            "activeStageSurface": "editor",
+            "previewPath": "",
+            "replaceJournal": null,
+            "searchHistory": []
+          }
+        }
+      }
+    }
+  },
+  "v20": {
+    "normalized": {
+      "version": 63,
+      "commandSandbox": {
+        "enabled": false,
+        "mode": "synced",
+        "intro": "offer"
+      },
+      "sessionRuntime": {
+        "local": {
+          "runnable_turns": 1,
+          "inference_requests": 1,
+          "descendants": 8,
+          "descendant_depth": 2
+        },
+        "cloud": {
+          "runnable_turns": 2,
+          "inference_requests": 4,
+          "descendants": 16,
+          "descendant_depth": 3
+        },
+        "resources": {
+          "tool_operations": 2,
+          "native_processes": 2,
+          "tests": 1
+        }
+      },
+      "performanceTelemetry": {
+        "schemaVersion": 1,
+        "showCounter": false,
+        "gpuWarningsEnabled": true
+      },
+      "primaryChat": {
+        "schemaVersion": 1,
+        "pausedAt": null,
+        "launchPermissions": [],
+        "actionRules": [],
+        "history": [],
+        "digest": {
+          "lastPresentAt": null,
+          "lastDigestAt": null,
+          "lastDigestUntil": null
+        },
+        "model": "",
+        "checkModel": ""
+      },
+      "apiProviders": {
+        "instances": [],
+        "lastSelected": null
+      },
+      "subagentRouting": {
+        "chatgpt": {
+          "defaultModel": "",
+          "defaultEffort": "",
+          "maxEffort": "",
+          "allowedModels": [],
+          "preferredModels": []
+        },
+        "codex-cli": {
+          "defaultModel": "",
+          "defaultEffort": "",
+          "maxEffort": "",
+          "allowedModels": [],
+          "preferredModels": []
+        },
+        "api-provider": {
+          "defaultModel": "",
+          "defaultEffort": "",
+          "maxEffort": "",
+          "allowedModels": [],
+          "preferredModels": []
+        }
+      },
+      "localSubagentEngine": {
+        "engine": "",
+        "model": ""
+      },
+      "toolsWorkspaceRoot": "D:/Work/v20",
+      "maxBudgetUsd": null,
+      "modelTuning": {
+        "streamInactivitySecondsByModel": {},
+        "pendingLegacyStreamInactivitySeconds": null,
+        "generationProfilesByModel": {}
+      },
+      "engineTuning": {},
+      "compactionTuning": {
+        "ratioByModel": {},
+        "compactTokensByModel": {},
+        "contextLengthByModel": {},
+        "customPrompt": ""
+      },
+      "tools": {
+        "imageRead": true,
+        "fileTools": true,
+        "richFiles": true,
+        "web": false,
+        "worktree": false,
+        "computer": true,
+        "subagents": true,
+        "dataset": true,
+        "pythonRuntime": false,
+        "bash": true,
+        "lsp": true
+      },
+      "toolsWorktreeEnabled": false,
+      "webSearch": {
+        "provider": "duckduckgo",
+        "searxngUrl": ""
+      },
+      "chatUi": {
+        "zoomPercent": 100,
+        "transcriptViewDefault": "thinking"
+      },
+      "windowUi": {
+        "appZoomPercent": 110,
+        "notifications": {
+          "enabled": true,
+          "onlyWhenUnfocused": true,
+          "sound": true,
+          "replyPreview": false,
+          "categories": {
+            "replies": true,
+            "failures": true,
+            "permissions": true,
+            "questions": true,
+            "reminders": true,
+            "jenny": true,
+            "team": true,
+            "teamProject": true
+          }
+        },
+        "dictation": {
+          "deviceId": ""
+        }
+      },
+      "telemetry": {
+        "crashReportingOptIn": false
+      },
+      "featureOverrides": {},
+      "setup": {
+        "seen": false,
+        "dismissed": false,
+        "setupComplete": false,
+        "firstRunCompleted": false,
+        "completedAt": "",
+        "updatedAt": "",
+        "acknowledgedVersion": "",
+        "acknowledgedAt": "",
+        "steps": {
+          "acknowledgement": "pending",
+          "workspaceRoot": "pending",
+          "localModel": "pending",
+          "endpoint": "pending",
+          "personality": "pending",
+          "skills": "pending",
+          "capabilities": "pending"
+        }
+      },
+      "assistantIdentity": {
+        "agentName": "Jenny",
+        "updatedAt": ""
+      },
+      "offlineIntelligence": {
+        "mode": "disabled",
+        "preferredLocalModel": ""
+      },
+      "localEngines": {
+        "startupModelLoad": true,
+        "vllm": {
+          "port": 8000,
+          "maxModelLen": 131072,
+          "reasoningParser": "qwen3",
+          "toolCallParser": "qwen3_coder",
+          "enableAutoToolChoice": true,
+          "extraArgs": []
+        },
+        "openaiCompatible": {
+          "port": 8033,
+          "apiUrl": "",
+          "acceleration": {
+            "mode": "off",
+            "draftNMax": 0
+          },
+          "managed": {
+            "enabled": false,
+            "profileId": "",
+            "lastUsedTag": "",
+            "lastPickDir": "",
+            "libraryRoots": [],
+            "runtimeRoots": [],
+            "perModel": {}
+          }
+        },
+        "embedding": {
+          "enabled": true,
+          "modelPath": "",
+          "profileId": "",
+          "device": "cpu",
+          "dims": 0
+        },
+        "ninfer": {
+          "lastUsedArtifactId": "",
+          "suggestionDismissed": false,
+          "contextSize": 153600,
+          "mtp": true,
+          "vision": true,
+          "watchdog": {
+            "enabled": false,
+            "maxWatts": 460,
+            "maxTempC": 83
+          }
+        },
+        "strata": {
+          "slots": 4,
+          "kv": "k8v8",
+          "context": null,
+          "vision": true,
+          "drafting": "off",
+          "lastUsed": false,
+          "learnedFits": {},
+          "watchdog": {
+            "enabled": false,
+            "maxWatts": 460,
+            "maxTempC": 83
+          }
+        }
+      },
+      "storage": {
+        "modelsFolder": ""
+      },
+      "remoteControl": {
+        "enabled": false,
+        "port": 41720,
+        "allowLan": false,
+        "lanInterface": null,
+        "customHttpsOrigin": "",
+        "keepInTray": false,
+        "trayNoticeShown": false,
+        "pushEnabled": false,
+        "webhookEnabled": false,
+        "webhookUrl": ""
+      },
+      "preferredEngineType": "",
+      "lastChatgptModel": "",
+      "chatgptModelsEnabled": null,
+      "defaultRunMode": "ask",
+      "browserOnInNewChats": false,
+      "browserUseActionCues": true,
+      "uiLanguage": "en",
+      "use24HourTime": false,
+      "drawingInstructions": "short",
+      "safetyMode": "normal",
+      "autoApproveStreakCap": 250,
+      "unattendedGuardMinutes": 0,
+      "digestQuietStart": "22:00",
+      "digestQuietEnd": "07:00",
+      "codexCli": {
+        "enabled": false,
+        "commandPath": "",
+        "models": [],
+        "requestTimeoutSeconds": 300
+      },
+      "companion": {
+        "mode": "planner"
+      },
+      "home": {
+        "links": [],
+        "widgets": {
+          "order": [],
+          "hidden": []
+        },
+        "scratchpad": {
+          "notes": [
+            {
+              "id": "note-1",
+              "title": "Note 1",
+              "text": "v20 scratchpad",
+              "updatedAt": "",
+              "appendLog": false
+            }
+          ],
+          "activeNoteId": "note-1",
+          "settings": {
+            "rows": 6,
+            "font": "prose",
+            "captureMode": "append",
+            "markdown": false,
+            "globalCapture": true
+          },
+          "pins": []
+        },
+        "calendar": {
+          "feeds": [],
+          "viewMode": "agenda"
+        },
+        "layout": {
+          "railWidth": 360
+        },
+        "usageStats": {
+          "range": "7d"
+        },
+        "focusMode": false,
+        "showContextualTips": false
+      },
+      "skills": {
+        "bundledEnabled": true,
+        "userEnabled": false,
+        "projectEnabled": false,
+        "disabledSkillIds": [],
+        "autoIndex": "auto"
+      },
+      "memory": {
+        "takeNotes": true,
+        "askBeforeSaving": false,
+        "pauseSaving": false,
+        "useInChats": true
+      },
+      "followUps": [],
+      "proactive": {
+        "reminders": []
+      },
+      "workspace": {
+        "activeSessionId": null,
+        "openSessionIds": [],
+        "panes": [
+          {
+            "paneId": 0,
+            "sessionId": ""
+          }
+        ],
+        "focusedPaneId": 0,
+        "splitRatio": 0.5
+      },
+      "workspaceIde": {
+        "preferences": {
+          "railPanel": "explorer",
+          "railSide": "left",
+          "railWidth": 300,
+          "bottomPanelOpen": false,
+          "bottomPanelHeight": 220,
+          "bottomPanelActiveView": "terminal",
+          "secondaryPanelOpen": false,
+          "secondaryPanel": "source-control",
+          "secondaryWidth": 260,
+          "chatDockOpen": false,
+          "chatDockSide": "right",
+          "chatDockWidth": 380,
+          "panelLocations": {
+            "explorer": "primary",
+            "search": "primary",
+            "source-control": "secondary"
+          },
+          "showGenerated": false,
+          "followJenny": true,
+          "explorerSortMode": "name",
+          "wordWrap": "off",
+          "fontSize": 15,
+          "tabSize": 2,
+          "minimap": true,
+          "lineNumbers": "on",
+          "renderWhitespace": "selection",
+          "eol": "",
+          "autoSaveEnabled": false,
+          "fontFamily": "",
+          "cursorStyle": "line",
+          "cursorBlinking": "smooth",
+          "cursorSmoothCaretAnimation": true,
+          "fontLigatures": true,
+          "bracketPairColorization": true,
+          "indentGuides": true,
+          "stickyScroll": true,
+          "folding": true,
+          "insertSpaces": true,
+          "detectIndentation": true,
+          "autoSaveMode": "off",
+          "autoSaveDelayMs": 1000,
+          "scrollBeyondLastLine": false,
+          "mouseWheelZoom": true,
+          "inlineBlame": true,
+          "terminalScrollback": 1000,
+          "terminalDefaultProfile": "",
+          "terminalStartFolder": "",
+          "lspProgramCpp": "",
+          "lspProgramPython": "",
+          "lspProgramTypescript": "",
+          "lspProgramRust": "",
+          "debugAdapterPython": "",
+          "debugAdapterLldb": "",
+          "debugAdapterGdb": "",
+          "devcontainerAgentCommands": false,
+          "formatOnSave": false,
+          "trimTrailingWhitespace": false,
+          "insertFinalNewline": false,
+          "rulers": [],
+          "workbenchLayout": null
+        },
+        "rootLru": [
+          "root_4b8a8d98db764561ca37f83c"
+        ],
+        "roots": {
+          "root_4b8a8d98db764561ca37f83c": {
+            "openTabs": [
+              {
+                "path": "src/index.js",
+                "pinned": false
+              }
+            ],
+            "activeTabPath": "",
+            "expandedDirs": [],
+            "activeStageSurface": "editor",
+            "previewPath": "",
+            "replaceJournal": null,
+            "searchHistory": []
+          }
+        }
+      }
+    },
+    "serialized": {
+      "version": 63,
+      "commandSandbox": {
+        "enabled": false,
+        "mode": "synced",
+        "intro": "offer"
+      },
+      "session_runtime": {
+        "local": {
+          "runnable_turns": 1,
+          "inference_requests": 1,
+          "descendants": 8,
+          "descendant_depth": 2
+        },
+        "cloud": {
+          "runnable_turns": 2,
+          "inference_requests": 4,
+          "descendants": 16,
+          "descendant_depth": 3
+        },
+        "resources": {
+          "tool_operations": 2,
+          "native_processes": 2,
+          "tests": 1
+        }
+      },
+      "performanceTelemetry": {
+        "schemaVersion": 1,
+        "showCounter": false,
+        "gpuWarningsEnabled": true
+      },
+      "primaryChat": {
+        "schemaVersion": 1,
+        "pausedAt": null,
+        "launchPermissions": [],
+        "actionRules": [],
+        "history": [],
+        "digest": {
+          "lastPresentAt": null,
+          "lastDigestAt": null,
+          "lastDigestUntil": null
+        },
+        "model": "",
+        "checkModel": ""
+      },
+      "apiProviders": {
+        "instances": [],
+        "lastSelected": null
+      },
+      "subagentRouting": {
+        "chatgpt": {
+          "defaultModel": "",
+          "defaultEffort": "",
+          "maxEffort": "",
+          "allowedModels": [],
+          "preferredModels": []
+        },
+        "codex-cli": {
+          "defaultModel": "",
+          "defaultEffort": "",
+          "maxEffort": "",
+          "allowedModels": [],
+          "preferredModels": []
+        },
+        "api-provider": {
+          "defaultModel": "",
+          "defaultEffort": "",
+          "maxEffort": "",
+          "allowedModels": [],
+          "preferredModels": []
+        }
+      },
+      "localSubagentEngine": {
+        "engine": "",
+        "model": ""
+      },
+      "toolsWorkspaceRoot": "D:/Work/v20",
+      "modelTuning": {
+        "streamInactivitySecondsByModel": {},
+        "pendingLegacyStreamInactivitySeconds": null,
+        "generationProfilesByModel": {}
+      },
+      "compactionTuning": {
+        "ratioByModel": {},
+        "compactTokensByModel": {},
+        "contextLengthByModel": {},
+        "customPrompt": ""
+      },
+      "engineTuning": {},
+      "tools": {
+        "imageRead": true,
+        "fileTools": true,
+        "richFiles": true,
+        "web": false,
+        "worktree": false,
+        "computer": true,
+        "subagents": true,
+        "dataset": true,
+        "pythonRuntime": false,
+        "bash": true,
+        "lsp": true
+      },
+      "webSearch": {
+        "provider": "duckduckgo",
+        "searxngUrl": ""
+      },
+      "chatUi": {
+        "zoomPercent": 100,
+        "transcriptViewDefault": "thinking"
+      },
+      "windowUi": {
+        "appZoomPercent": 110,
+        "notifications": {
+          "enabled": true,
+          "onlyWhenUnfocused": true,
+          "sound": true,
+          "replyPreview": false,
+          "categories": {
+            "replies": true,
+            "failures": true,
+            "permissions": true,
+            "questions": true,
+            "reminders": true,
+            "jenny": true,
+            "team": true,
+            "teamProject": true
+          }
+        },
+        "dictation": {
+          "deviceId": ""
+        }
+      },
+      "telemetry": {
+        "crashReportingOptIn": false
+      },
+      "featureOverrides": {},
+      "setup": {
+        "seen": false,
+        "dismissed": false,
+        "setupComplete": false,
+        "firstRunCompleted": false,
+        "completedAt": "",
+        "updatedAt": "",
+        "acknowledgedVersion": "",
+        "acknowledgedAt": "",
+        "steps": {
+          "acknowledgement": "pending",
+          "workspaceRoot": "pending",
+          "localModel": "pending",
+          "endpoint": "pending",
+          "personality": "pending",
+          "skills": "pending",
+          "capabilities": "pending"
+        }
+      },
+      "assistantIdentity": {
+        "agentName": "Jenny",
+        "updatedAt": ""
+      },
+      "offlineIntelligence": {
+        "mode": "disabled",
+        "preferredLocalModel": ""
+      },
+      "localEngines": {
+        "startupModelLoad": true,
+        "vllm": {
+          "port": 8000,
+          "maxModelLen": 131072,
+          "reasoningParser": "qwen3",
+          "toolCallParser": "qwen3_coder",
+          "enableAutoToolChoice": true,
+          "extraArgs": []
+        },
+        "openaiCompatible": {
+          "port": 8033,
+          "apiUrl": "",
+          "acceleration": {
+            "mode": "off",
+            "draftNMax": 0
+          },
+          "managed": {
+            "enabled": false,
+            "profileId": "",
+            "lastUsedTag": "",
+            "lastPickDir": "",
+            "libraryRoots": [],
+            "runtimeRoots": [],
+            "perModel": {}
+          }
+        },
+        "embedding": {
+          "enabled": true,
+          "modelPath": "",
+          "profileId": "",
+          "device": "cpu",
+          "dims": 0
+        },
+        "ninfer": {
+          "lastUsedArtifactId": "",
+          "suggestionDismissed": false,
+          "contextSize": 153600,
+          "mtp": true,
+          "vision": true,
+          "watchdog": {
+            "enabled": false,
+            "maxWatts": 460,
+            "maxTempC": 83
+          }
+        },
+        "strata": {
+          "slots": 4,
+          "kv": "k8v8",
+          "context": null,
+          "vision": true,
+          "drafting": "off",
+          "lastUsed": false,
+          "learnedFits": {},
+          "watchdog": {
+            "enabled": false,
+            "maxWatts": 460,
+            "maxTempC": 83
+          }
+        }
+      },
+      "storage": {
+        "modelsFolder": ""
+      },
+      "remoteControl": {
+        "enabled": false,
+        "port": 41720,
+        "allowLan": false,
+        "lanInterface": null,
+        "customHttpsOrigin": "",
+        "keepInTray": false,
+        "trayNoticeShown": false,
+        "pushEnabled": false,
+        "webhookEnabled": false,
+        "webhookUrl": ""
+      },
+      "preferredEngineType": "",
+      "lastChatgptModel": "",
+      "chatgptModelsEnabled": null,
+      "defaultRunMode": "ask",
+      "browserOnInNewChats": false,
+      "browserUseActionCues": true,
+      "uiLanguage": "en",
+      "use24HourTime": false,
+      "drawingInstructions": "short",
+      "safetyMode": "normal",
+      "autoApproveStreakCap": 250,
+      "unattendedGuardMinutes": 0,
+      "digestQuietStart": "22:00",
+      "digestQuietEnd": "07:00",
+      "codexCli": {
+        "enabled": false,
+        "commandPath": "",
+        "models": [],
+        "requestTimeoutSeconds": 300
+      },
+      "companion": {
+        "mode": "planner"
+      },
+      "home": {
+        "links": [],
+        "widgets": {
+          "order": [],
+          "hidden": []
+        },
+        "scratchpad": {
+          "notes": [
+            {
+              "id": "note-1",
+              "title": "Note 1",
+              "text": "v20 scratchpad",
+              "updatedAt": "",
+              "appendLog": false
+            }
+          ],
+          "activeNoteId": "note-1",
+          "settings": {
+            "rows": 6,
+            "font": "prose",
+            "captureMode": "append",
+            "markdown": false,
+            "globalCapture": true
+          },
+          "pins": []
+        },
+        "calendar": {
+          "feeds": [],
+          "viewMode": "agenda"
+        },
+        "layout": {
+          "railWidth": 360
+        },
+        "usageStats": {
+          "range": "7d"
+        },
+        "focusMode": false,
+        "showContextualTips": false
+      },
+      "skills": {
+        "bundledEnabled": true,
+        "userEnabled": false,
+        "projectEnabled": false,
+        "disabledSkillIds": [],
+        "autoIndex": "auto"
+      },
+      "memory": {
+        "takeNotes": true,
+        "askBeforeSaving": false,
+        "pauseSaving": false,
+        "useInChats": true
+      },
+      "followUps": [],
+      "proactive": {
+        "reminders": []
+      },
+      "workspace": {
+        "activeSessionId": null,
+        "openSessionIds": [],
+        "panes": [
+          {
+            "paneId": 0,
+            "sessionId": ""
+          }
+        ],
+        "focusedPaneId": 0,
+        "splitRatio": 0.5
+      },
+      "workspaceIde": {
+        "preferences": {
+          "railPanel": "explorer",
+          "railSide": "left",
+          "railWidth": 300,
+          "bottomPanelOpen": false,
+          "bottomPanelHeight": 220,
+          "bottomPanelActiveView": "terminal",
+          "secondaryPanelOpen": false,
+          "secondaryPanel": "source-control",
+          "secondaryWidth": 260,
+          "chatDockOpen": false,
+          "chatDockSide": "right",
+          "chatDockWidth": 380,
+          "panelLocations": {
+            "explorer": "primary",
+            "search": "primary",
+            "source-control": "secondary"
+          },
+          "showGenerated": false,
+          "followJenny": true,
+          "explorerSortMode": "name",
+          "wordWrap": "off",
+          "fontSize": 15,
+          "tabSize": 2,
+          "minimap": true,
+          "lineNumbers": "on",
+          "renderWhitespace": "selection",
+          "eol": "",
+          "autoSaveEnabled": false,
+          "fontFamily": "",
+          "cursorStyle": "line",
+          "cursorBlinking": "smooth",
+          "cursorSmoothCaretAnimation": true,
+          "fontLigatures": true,
+          "bracketPairColorization": true,
+          "indentGuides": true,
+          "stickyScroll": true,
+          "folding": true,
+          "insertSpaces": true,
+          "detectIndentation": true,
+          "autoSaveMode": "off",
+          "autoSaveDelayMs": 1000,
+          "scrollBeyondLastLine": false,
+          "mouseWheelZoom": true,
+          "inlineBlame": true,
+          "terminalScrollback": 1000,
+          "terminalDefaultProfile": "",
+          "terminalStartFolder": "",
+          "lspProgramCpp": "",
+          "lspProgramPython": "",
+          "lspProgramTypescript": "",
+          "lspProgramRust": "",
+          "debugAdapterPython": "",
+          "debugAdapterLldb": "",
+          "debugAdapterGdb": "",
+          "devcontainerAgentCommands": false,
+          "formatOnSave": false,
+          "trimTrailingWhitespace": false,
+          "insertFinalNewline": false,
+          "rulers": [],
+          "workbenchLayout": null
+        },
+        "rootLru": [
+          "root_4b8a8d98db764561ca37f83c"
+        ],
+        "roots": {
+          "root_4b8a8d98db764561ca37f83c": {
+            "openTabs": [
+              {
+                "path": "src/index.js",
+                "pinned": false
+              }
+            ],
+            "activeTabPath": "",
+            "expandedDirs": [],
+            "activeStageSurface": "editor",
+            "previewPath": "",
+            "replaceJournal": null,
+            "searchHistory": []
+          }
+        }
+      }
+    }
+  },
+  "v33": {
+    "normalized": {
+      "version": 63,
+      "commandSandbox": {
+        "enabled": false,
+        "mode": "synced",
+        "intro": "offer"
+      },
+      "sessionRuntime": {
+        "local": {
+          "runnable_turns": 1,
+          "inference_requests": 1,
+          "descendants": 8,
+          "descendant_depth": 2
+        },
+        "cloud": {
+          "runnable_turns": 2,
+          "inference_requests": 4,
+          "descendants": 16,
+          "descendant_depth": 3
+        },
+        "resources": {
+          "tool_operations": 2,
+          "native_processes": 2,
+          "tests": 1
+        }
+      },
+      "performanceTelemetry": {
+        "schemaVersion": 1,
+        "showCounter": false,
+        "gpuWarningsEnabled": true
+      },
+      "primaryChat": {
+        "schemaVersion": 1,
+        "pausedAt": null,
+        "launchPermissions": [],
+        "actionRules": [],
+        "history": [],
+        "digest": {
+          "lastPresentAt": null,
+          "lastDigestAt": null,
+          "lastDigestUntil": null
+        },
+        "model": "",
+        "checkModel": ""
+      },
+      "apiProviders": {
+        "instances": [],
+        "lastSelected": null
+      },
+      "subagentRouting": {
+        "chatgpt": {
+          "defaultModel": "",
+          "defaultEffort": "",
+          "maxEffort": "",
+          "allowedModels": [],
+          "preferredModels": []
+        },
+        "codex-cli": {
+          "defaultModel": "",
+          "defaultEffort": "",
+          "maxEffort": "",
+          "allowedModels": [],
+          "preferredModels": []
+        },
+        "api-provider": {
+          "defaultModel": "",
+          "defaultEffort": "",
+          "maxEffort": "",
+          "allowedModels": [],
+          "preferredModels": []
+        }
+      },
+      "localSubagentEngine": {
+        "engine": "",
+        "model": ""
+      },
+      "toolsWorkspaceRoot": "D:/Work/v33",
+      "maxBudgetUsd": null,
+      "modelTuning": {
+        "streamInactivitySecondsByModel": {},
+        "pendingLegacyStreamInactivitySeconds": null,
+        "generationProfilesByModel": {}
+      },
+      "engineTuning": {},
+      "compactionTuning": {
+        "ratioByModel": {},
+        "compactTokensByModel": {},
+        "contextLengthByModel": {},
+        "customPrompt": ""
+      },
+      "tools": {
+        "imageRead": true,
+        "fileTools": true,
+        "richFiles": true,
+        "web": false,
+        "worktree": false,
+        "computer": true,
+        "subagents": true,
+        "dataset": true,
+        "pythonRuntime": false,
+        "bash": true,
+        "lsp": true
+      },
+      "toolsWorktreeEnabled": false,
+      "webSearch": {
+        "provider": "duckduckgo",
+        "searxngUrl": ""
+      },
+      "chatUi": {
+        "zoomPercent": 100,
+        "transcriptViewDefault": "thinking"
+      },
+      "windowUi": {
+        "appZoomPercent": 110,
+        "notifications": {
+          "enabled": true,
+          "onlyWhenUnfocused": true,
+          "sound": true,
+          "replyPreview": false,
+          "categories": {
+            "replies": true,
+            "failures": true,
+            "permissions": true,
+            "questions": true,
+            "reminders": true,
+            "jenny": true,
+            "team": true,
+            "teamProject": true
+          }
+        },
+        "dictation": {
+          "deviceId": ""
+        }
+      },
+      "telemetry": {
+        "crashReportingOptIn": false
+      },
+      "featureOverrides": {},
+      "setup": {
+        "seen": false,
+        "dismissed": false,
+        "setupComplete": false,
+        "firstRunCompleted": false,
+        "completedAt": "",
+        "updatedAt": "",
+        "acknowledgedVersion": "",
+        "acknowledgedAt": "",
+        "steps": {
+          "acknowledgement": "pending",
+          "workspaceRoot": "pending",
+          "localModel": "pending",
+          "endpoint": "pending",
+          "personality": "pending",
+          "skills": "pending",
+          "capabilities": "pending"
+        }
+      },
+      "assistantIdentity": {
+        "agentName": "Jenny",
+        "updatedAt": ""
+      },
+      "offlineIntelligence": {
+        "mode": "disabled",
+        "preferredLocalModel": ""
+      },
+      "localEngines": {
+        "startupModelLoad": true,
+        "vllm": {
+          "port": 8000,
+          "maxModelLen": 131072,
+          "reasoningParser": "qwen3",
+          "toolCallParser": "qwen3_coder",
+          "enableAutoToolChoice": true,
+          "extraArgs": []
+        },
+        "openaiCompatible": {
+          "port": 8033,
+          "apiUrl": "",
+          "acceleration": {
+            "mode": "off",
+            "draftNMax": 0
+          },
+          "managed": {
+            "enabled": false,
+            "profileId": "",
+            "lastUsedTag": "",
+            "lastPickDir": "",
+            "libraryRoots": [],
+            "runtimeRoots": [],
+            "perModel": {}
+          }
+        },
+        "embedding": {
+          "enabled": true,
+          "modelPath": "",
+          "profileId": "",
+          "device": "cpu",
+          "dims": 0
+        },
+        "ninfer": {
+          "lastUsedArtifactId": "",
+          "suggestionDismissed": false,
+          "contextSize": 153600,
+          "mtp": true,
+          "vision": true,
+          "watchdog": {
+            "enabled": false,
+            "maxWatts": 460,
+            "maxTempC": 83
+          }
+        },
+        "strata": {
+          "slots": 4,
+          "kv": "k8v8",
+          "context": null,
+          "vision": true,
+          "drafting": "off",
+          "lastUsed": false,
+          "learnedFits": {},
+          "watchdog": {
+            "enabled": false,
+            "maxWatts": 460,
+            "maxTempC": 83
+          }
+        }
+      },
+      "storage": {
+        "modelsFolder": ""
+      },
+      "remoteControl": {
+        "enabled": false,
+        "port": 41720,
+        "allowLan": false,
+        "lanInterface": null,
+        "customHttpsOrigin": "",
+        "keepInTray": false,
+        "trayNoticeShown": false,
+        "pushEnabled": false,
+        "webhookEnabled": false,
+        "webhookUrl": ""
+      },
+      "preferredEngineType": "",
+      "lastChatgptModel": "",
+      "chatgptModelsEnabled": null,
+      "defaultRunMode": "ask",
+      "browserOnInNewChats": false,
+      "browserUseActionCues": true,
+      "uiLanguage": "en",
+      "use24HourTime": false,
+      "drawingInstructions": "short",
+      "safetyMode": "normal",
+      "autoApproveStreakCap": 250,
+      "unattendedGuardMinutes": 0,
+      "digestQuietStart": "22:00",
+      "digestQuietEnd": "07:00",
+      "codexCli": {
+        "enabled": false,
+        "commandPath": "",
+        "models": [],
+        "requestTimeoutSeconds": 300
+      },
+      "companion": {
+        "mode": "planner"
+      },
+      "home": {
+        "links": [],
+        "widgets": {
+          "order": [],
+          "hidden": []
+        },
+        "scratchpad": {
+          "notes": [
+            {
+              "id": "note-1",
+              "title": "Note 1",
+              "text": "",
+              "updatedAt": "",
+              "appendLog": false
+            }
+          ],
+          "activeNoteId": "note-1",
+          "settings": {
+            "rows": 6,
+            "font": "prose",
+            "captureMode": "append",
+            "markdown": false,
+            "globalCapture": true
+          },
+          "pins": []
+        },
+        "calendar": {
+          "feeds": [],
+          "viewMode": "agenda"
+        },
+        "layout": {
+          "railWidth": 360
+        },
+        "usageStats": {
+          "range": "7d"
+        },
+        "focusMode": false,
+        "showContextualTips": false
+      },
+      "skills": {
+        "bundledEnabled": true,
+        "userEnabled": false,
+        "projectEnabled": false,
+        "disabledSkillIds": [],
+        "autoIndex": "auto"
+      },
+      "memory": {
+        "takeNotes": true,
+        "askBeforeSaving": false,
+        "pauseSaving": false,
+        "useInChats": true
+      },
+      "followUps": [
+        {
+          "id": "fu-33",
+          "label": "Keep history",
+          "body": "",
+          "status": "active",
+          "createdAt": "",
+          "updatedAt": "",
+          "resolvedAt": "",
+          "deferredUntil": "",
+          "deferPreset": "",
+          "archivedAt": "",
+          "sessionId": "",
+          "projectId": "",
+          "sourceKind": "",
+          "sourceId": "",
+          "sourceMeta": {},
+          "history": [
+            {
+              "kind": "created",
+              "at": "2026-06-01T00:00:00.000Z",
+              "detail": ""
+            }
+          ]
+        }
+      ],
+      "proactive": {
+        "reminders": []
+      },
+      "workspace": {
+        "activeSessionId": null,
+        "openSessionIds": [],
+        "panes": [
+          {
+            "paneId": 0,
+            "sessionId": ""
+          }
+        ],
+        "focusedPaneId": 0,
+        "splitRatio": 0.5
+      },
+      "workspaceIde": {
+        "preferences": {
+          "railPanel": "search",
+          "railSide": "left",
+          "railWidth": 300,
+          "bottomPanelOpen": false,
+          "bottomPanelHeight": 220,
+          "bottomPanelActiveView": "terminal",
+          "secondaryPanelOpen": true,
+          "secondaryPanel": "source-control",
+          "secondaryWidth": 260,
+          "chatDockOpen": false,
+          "chatDockSide": "right",
+          "chatDockWidth": 380,
+          "panelLocations": {
+            "explorer": "primary",
+            "search": "primary",
+            "source-control": "secondary"
+          },
+          "showGenerated": false,
+          "followJenny": true,
+          "explorerSortMode": "name",
+          "wordWrap": "off",
+          "fontSize": 0,
+          "tabSize": 2,
+          "minimap": true,
+          "lineNumbers": "on",
+          "renderWhitespace": "selection",
+          "eol": "",
+          "autoSaveEnabled": false,
+          "fontFamily": "",
+          "cursorStyle": "line",
+          "cursorBlinking": "smooth",
+          "cursorSmoothCaretAnimation": true,
+          "fontLigatures": true,
+          "bracketPairColorization": true,
+          "indentGuides": true,
+          "stickyScroll": true,
+          "folding": true,
+          "insertSpaces": true,
+          "detectIndentation": true,
+          "autoSaveMode": "off",
+          "autoSaveDelayMs": 1000,
+          "scrollBeyondLastLine": false,
+          "mouseWheelZoom": true,
+          "inlineBlame": true,
+          "terminalScrollback": 1000,
+          "terminalDefaultProfile": "",
+          "terminalStartFolder": "",
+          "lspProgramCpp": "",
+          "lspProgramPython": "",
+          "lspProgramTypescript": "",
+          "lspProgramRust": "",
+          "debugAdapterPython": "",
+          "debugAdapterLldb": "",
+          "debugAdapterGdb": "",
+          "devcontainerAgentCommands": false,
+          "formatOnSave": false,
+          "trimTrailingWhitespace": false,
+          "insertFinalNewline": false,
+          "rulers": [],
+          "workbenchLayout": null
+        },
+        "rootLru": [
+          "root_ca20718b3ca257db6e449013"
+        ],
+        "roots": {
+          "root_ca20718b3ca257db6e449013": {
+            "openTabs": [
+              {
+                "path": "app.js",
+                "pinned": false
+              }
+            ],
+            "activeTabPath": "",
+            "expandedDirs": [],
+            "activeStageSurface": "editor",
+            "previewPath": "",
+            "replaceJournal": null,
+            "searchHistory": []
+          }
+        }
+      }
+    },
+    "serialized": {
+      "version": 63,
+      "commandSandbox": {
+        "enabled": false,
+        "mode": "synced",
+        "intro": "offer"
+      },
+      "session_runtime": {
+        "local": {
+          "runnable_turns": 1,
+          "inference_requests": 1,
+          "descendants": 8,
+          "descendant_depth": 2
+        },
+        "cloud": {
+          "runnable_turns": 2,
+          "inference_requests": 4,
+          "descendants": 16,
+          "descendant_depth": 3
+        },
+        "resources": {
+          "tool_operations": 2,
+          "native_processes": 2,
+          "tests": 1
+        }
+      },
+      "performanceTelemetry": {
+        "schemaVersion": 1,
+        "showCounter": false,
+        "gpuWarningsEnabled": true
+      },
+      "primaryChat": {
+        "schemaVersion": 1,
+        "pausedAt": null,
+        "launchPermissions": [],
+        "actionRules": [],
+        "history": [],
+        "digest": {
+          "lastPresentAt": null,
+          "lastDigestAt": null,
+          "lastDigestUntil": null
+        },
+        "model": "",
+        "checkModel": ""
+      },
+      "apiProviders": {
+        "instances": [],
+        "lastSelected": null
+      },
+      "subagentRouting": {
+        "chatgpt": {
+          "defaultModel": "",
+          "defaultEffort": "",
+          "maxEffort": "",
+          "allowedModels": [],
+          "preferredModels": []
+        },
+        "codex-cli": {
+          "defaultModel": "",
+          "defaultEffort": "",
+          "maxEffort": "",
+          "allowedModels": [],
+          "preferredModels": []
+        },
+        "api-provider": {
+          "defaultModel": "",
+          "defaultEffort": "",
+          "maxEffort": "",
+          "allowedModels": [],
+          "preferredModels": []
+        }
+      },
+      "localSubagentEngine": {
+        "engine": "",
+        "model": ""
+      },
+      "toolsWorkspaceRoot": "D:/Work/v33",
+      "modelTuning": {
+        "streamInactivitySecondsByModel": {},
+        "pendingLegacyStreamInactivitySeconds": null,
+        "generationProfilesByModel": {}
+      },
+      "compactionTuning": {
+        "ratioByModel": {},
+        "compactTokensByModel": {},
+        "contextLengthByModel": {},
+        "customPrompt": ""
+      },
+      "engineTuning": {},
+      "tools": {
+        "imageRead": true,
+        "fileTools": true,
+        "richFiles": true,
+        "web": false,
+        "worktree": false,
+        "computer": true,
+        "subagents": true,
+        "dataset": true,
+        "pythonRuntime": false,
+        "bash": true,
+        "lsp": true
+      },
+      "webSearch": {
+        "provider": "duckduckgo",
+        "searxngUrl": ""
+      },
+      "chatUi": {
+        "zoomPercent": 100,
+        "transcriptViewDefault": "thinking"
+      },
+      "windowUi": {
+        "appZoomPercent": 110,
+        "notifications": {
+          "enabled": true,
+          "onlyWhenUnfocused": true,
+          "sound": true,
+          "replyPreview": false,
+          "categories": {
+            "replies": true,
+            "failures": true,
+            "permissions": true,
+            "questions": true,
+            "reminders": true,
+            "jenny": true,
+            "team": true,
+            "teamProject": true
+          }
+        },
+        "dictation": {
+          "deviceId": ""
+        }
+      },
+      "telemetry": {
+        "crashReportingOptIn": false
+      },
+      "featureOverrides": {},
+      "setup": {
+        "seen": false,
+        "dismissed": false,
+        "setupComplete": false,
+        "firstRunCompleted": false,
+        "completedAt": "",
+        "updatedAt": "",
+        "acknowledgedVersion": "",
+        "acknowledgedAt": "",
+        "steps": {
+          "acknowledgement": "pending",
+          "workspaceRoot": "pending",
+          "localModel": "pending",
+          "endpoint": "pending",
+          "personality": "pending",
+          "skills": "pending",
+          "capabilities": "pending"
+        }
+      },
+      "assistantIdentity": {
+        "agentName": "Jenny",
+        "updatedAt": ""
+      },
+      "offlineIntelligence": {
+        "mode": "disabled",
+        "preferredLocalModel": ""
+      },
+      "localEngines": {
+        "startupModelLoad": true,
+        "vllm": {
+          "port": 8000,
+          "maxModelLen": 131072,
+          "reasoningParser": "qwen3",
+          "toolCallParser": "qwen3_coder",
+          "enableAutoToolChoice": true,
+          "extraArgs": []
+        },
+        "openaiCompatible": {
+          "port": 8033,
+          "apiUrl": "",
+          "acceleration": {
+            "mode": "off",
+            "draftNMax": 0
+          },
+          "managed": {
+            "enabled": false,
+            "profileId": "",
+            "lastUsedTag": "",
+            "lastPickDir": "",
+            "libraryRoots": [],
+            "runtimeRoots": [],
+            "perModel": {}
+          }
+        },
+        "embedding": {
+          "enabled": true,
+          "modelPath": "",
+          "profileId": "",
+          "device": "cpu",
+          "dims": 0
+        },
+        "ninfer": {
+          "lastUsedArtifactId": "",
+          "suggestionDismissed": false,
+          "contextSize": 153600,
+          "mtp": true,
+          "vision": true,
+          "watchdog": {
+            "enabled": false,
+            "maxWatts": 460,
+            "maxTempC": 83
+          }
+        },
+        "strata": {
+          "slots": 4,
+          "kv": "k8v8",
+          "context": null,
+          "vision": true,
+          "drafting": "off",
+          "lastUsed": false,
+          "learnedFits": {},
+          "watchdog": {
+            "enabled": false,
+            "maxWatts": 460,
+            "maxTempC": 83
+          }
+        }
+      },
+      "storage": {
+        "modelsFolder": ""
+      },
+      "remoteControl": {
+        "enabled": false,
+        "port": 41720,
+        "allowLan": false,
+        "lanInterface": null,
+        "customHttpsOrigin": "",
+        "keepInTray": false,
+        "trayNoticeShown": false,
+        "pushEnabled": false,
+        "webhookEnabled": false,
+        "webhookUrl": ""
+      },
+      "preferredEngineType": "",
+      "lastChatgptModel": "",
+      "chatgptModelsEnabled": null,
+      "defaultRunMode": "ask",
+      "browserOnInNewChats": false,
+      "browserUseActionCues": true,
+      "uiLanguage": "en",
+      "use24HourTime": false,
+      "drawingInstructions": "short",
+      "safetyMode": "normal",
+      "autoApproveStreakCap": 250,
+      "unattendedGuardMinutes": 0,
+      "digestQuietStart": "22:00",
+      "digestQuietEnd": "07:00",
+      "codexCli": {
+        "enabled": false,
+        "commandPath": "",
+        "models": [],
+        "requestTimeoutSeconds": 300
+      },
+      "companion": {
+        "mode": "planner"
+      },
+      "home": {
+        "links": [],
+        "widgets": {
+          "order": [],
+          "hidden": []
+        },
+        "scratchpad": {
+          "notes": [
+            {
+              "id": "note-1",
+              "title": "Note 1",
+              "text": "",
+              "updatedAt": "",
+              "appendLog": false
+            }
+          ],
+          "activeNoteId": "note-1",
+          "settings": {
+            "rows": 6,
+            "font": "prose",
+            "captureMode": "append",
+            "markdown": false,
+            "globalCapture": true
+          },
+          "pins": []
+        },
+        "calendar": {
+          "feeds": [],
+          "viewMode": "agenda"
+        },
+        "layout": {
+          "railWidth": 360
+        },
+        "usageStats": {
+          "range": "7d"
+        },
+        "focusMode": false,
+        "showContextualTips": false
+      },
+      "skills": {
+        "bundledEnabled": true,
+        "userEnabled": false,
+        "projectEnabled": false,
+        "disabledSkillIds": [],
+        "autoIndex": "auto"
+      },
+      "memory": {
+        "takeNotes": true,
+        "askBeforeSaving": false,
+        "pauseSaving": false,
+        "useInChats": true
+      },
+      "followUps": [
+        {
+          "id": "fu-33",
+          "label": "Keep history",
+          "body": "",
+          "status": "active",
+          "createdAt": "",
+          "updatedAt": "",
+          "resolvedAt": "",
+          "deferredUntil": "",
+          "deferPreset": "",
+          "archivedAt": "",
+          "sessionId": "",
+          "projectId": "",
+          "sourceKind": "",
+          "sourceId": "",
+          "sourceMeta": {},
+          "history": [
+            {
+              "kind": "created",
+              "at": "2026-06-01T00:00:00.000Z",
+              "detail": ""
+            }
+          ]
+        }
+      ],
+      "proactive": {
+        "reminders": []
+      },
+      "workspace": {
+        "activeSessionId": null,
+        "openSessionIds": [],
+        "panes": [
+          {
+            "paneId": 0,
+            "sessionId": ""
+          }
+        ],
+        "focusedPaneId": 0,
+        "splitRatio": 0.5
+      },
+      "workspaceIde": {
+        "preferences": {
+          "railPanel": "search",
+          "railSide": "left",
+          "railWidth": 300,
+          "bottomPanelOpen": false,
+          "bottomPanelHeight": 220,
+          "bottomPanelActiveView": "terminal",
+          "secondaryPanelOpen": true,
+          "secondaryPanel": "source-control",
+          "secondaryWidth": 260,
+          "chatDockOpen": false,
+          "chatDockSide": "right",
+          "chatDockWidth": 380,
+          "panelLocations": {
+            "explorer": "primary",
+            "search": "primary",
+            "source-control": "secondary"
+          },
+          "showGenerated": false,
+          "followJenny": true,
+          "explorerSortMode": "name",
+          "wordWrap": "off",
+          "fontSize": 0,
+          "tabSize": 2,
+          "minimap": true,
+          "lineNumbers": "on",
+          "renderWhitespace": "selection",
+          "eol": "",
+          "autoSaveEnabled": false,
+          "fontFamily": "",
+          "cursorStyle": "line",
+          "cursorBlinking": "smooth",
+          "cursorSmoothCaretAnimation": true,
+          "fontLigatures": true,
+          "bracketPairColorization": true,
+          "indentGuides": true,
+          "stickyScroll": true,
+          "folding": true,
+          "insertSpaces": true,
+          "detectIndentation": true,
+          "autoSaveMode": "off",
+          "autoSaveDelayMs": 1000,
+          "scrollBeyondLastLine": false,
+          "mouseWheelZoom": true,
+          "inlineBlame": true,
+          "terminalScrollback": 1000,
+          "terminalDefaultProfile": "",
+          "terminalStartFolder": "",
+          "lspProgramCpp": "",
+          "lspProgramPython": "",
+          "lspProgramTypescript": "",
+          "lspProgramRust": "",
+          "debugAdapterPython": "",
+          "debugAdapterLldb": "",
+          "debugAdapterGdb": "",
+          "devcontainerAgentCommands": false,
+          "formatOnSave": false,
+          "trimTrailingWhitespace": false,
+          "insertFinalNewline": false,
+          "rulers": [],
+          "workbenchLayout": null
+        },
+        "rootLru": [
+          "root_ca20718b3ca257db6e449013"
+        ],
+        "roots": {
+          "root_ca20718b3ca257db6e449013": {
+            "openTabs": [
+              {
+                "path": "app.js",
+                "pinned": false
+              }
+            ],
+            "activeTabPath": "",
+            "expandedDirs": [],
+            "activeStageSurface": "editor",
+            "previewPath": "",
+            "replaceJournal": null,
+            "searchHistory": []
+          }
+        }
+      }
+    }
+  },
+  "v41": {
+    "normalized": {
+      "version": 63,
+      "commandSandbox": {
+        "enabled": false,
+        "mode": "synced",
+        "intro": "offer"
+      },
+      "sessionRuntime": {
+        "local": {
+          "runnable_turns": 1,
+          "inference_requests": 1,
+          "descendants": 8,
+          "descendant_depth": 2
+        },
+        "cloud": {
+          "runnable_turns": 2,
+          "inference_requests": 4,
+          "descendants": 16,
+          "descendant_depth": 3
+        },
+        "resources": {
+          "tool_operations": 2,
+          "native_processes": 2,
+          "tests": 1
+        }
+      },
+      "performanceTelemetry": {
+        "schemaVersion": 1,
+        "showCounter": false,
+        "gpuWarningsEnabled": true
+      },
+      "primaryChat": {
+        "schemaVersion": 1,
+        "pausedAt": null,
+        "launchPermissions": [],
+        "actionRules": [],
+        "history": [],
+        "digest": {
+          "lastPresentAt": null,
+          "lastDigestAt": null,
+          "lastDigestUntil": null
+        },
+        "model": "",
+        "checkModel": ""
+      },
+      "apiProviders": {
+        "instances": [],
+        "lastSelected": null
+      },
+      "subagentRouting": {
+        "chatgpt": {
+          "defaultModel": "",
+          "defaultEffort": "",
+          "maxEffort": "",
+          "allowedModels": [],
+          "preferredModels": []
+        },
+        "codex-cli": {
+          "defaultModel": "",
+          "defaultEffort": "",
+          "maxEffort": "",
+          "allowedModels": [],
+          "preferredModels": []
+        },
+        "api-provider": {
+          "defaultModel": "",
+          "defaultEffort": "",
+          "maxEffort": "",
+          "allowedModels": [],
+          "preferredModels": []
+        }
+      },
+      "localSubagentEngine": {
+        "engine": "",
+        "model": ""
+      },
+      "toolsWorkspaceRoot": null,
+      "maxBudgetUsd": null,
+      "modelTuning": {
+        "streamInactivitySecondsByModel": {},
+        "pendingLegacyStreamInactivitySeconds": null,
+        "generationProfilesByModel": {}
+      },
+      "engineTuning": {},
+      "compactionTuning": {
+        "ratioByModel": {},
+        "compactTokensByModel": {},
+        "contextLengthByModel": {},
+        "customPrompt": ""
+      },
+      "tools": {
+        "imageRead": true,
+        "fileTools": true,
+        "richFiles": true,
+        "web": false,
+        "worktree": false,
+        "computer": true,
+        "subagents": true,
+        "dataset": true,
+        "pythonRuntime": false,
+        "bash": true,
+        "lsp": true
+      },
+      "toolsWorktreeEnabled": false,
+      "webSearch": {
+        "provider": "duckduckgo",
+        "searxngUrl": ""
+      },
+      "chatUi": {
+        "zoomPercent": 100,
+        "transcriptViewDefault": "thinking"
+      },
+      "windowUi": {
+        "appZoomPercent": 110,
+        "notifications": {
+          "enabled": true,
+          "onlyWhenUnfocused": true,
+          "sound": true,
+          "replyPreview": false,
+          "categories": {
+            "replies": true,
+            "failures": true,
+            "permissions": true,
+            "questions": true,
+            "reminders": true,
+            "jenny": true,
+            "team": true,
+            "teamProject": true
+          }
+        },
+        "dictation": {
+          "deviceId": ""
+        }
+      },
+      "telemetry": {
+        "crashReportingOptIn": false
+      },
+      "featureOverrides": {},
+      "setup": {
+        "seen": false,
+        "dismissed": false,
+        "setupComplete": false,
+        "firstRunCompleted": false,
+        "completedAt": "",
+        "updatedAt": "",
+        "acknowledgedVersion": "",
+        "acknowledgedAt": "",
+        "steps": {
+          "acknowledgement": "pending",
+          "workspaceRoot": "pending",
+          "localModel": "pending",
+          "endpoint": "pending",
+          "personality": "pending",
+          "skills": "pending",
+          "capabilities": "pending"
+        }
+      },
+      "assistantIdentity": {
+        "agentName": "Jenny",
+        "updatedAt": ""
+      },
+      "offlineIntelligence": {
+        "mode": "disabled",
+        "preferredLocalModel": ""
+      },
+      "localEngines": {
+        "startupModelLoad": true,
+        "vllm": {
+          "port": 8000,
+          "maxModelLen": 131072,
+          "reasoningParser": "qwen3",
+          "toolCallParser": "qwen3_coder",
+          "enableAutoToolChoice": true,
+          "extraArgs": []
+        },
+        "openaiCompatible": {
+          "port": 8033,
+          "apiUrl": "",
+          "acceleration": {
+            "mode": "off",
+            "draftNMax": 0
+          },
+          "managed": {
+            "enabled": false,
+            "profileId": "",
+            "lastUsedTag": "",
+            "lastPickDir": "",
+            "libraryRoots": [],
+            "runtimeRoots": [],
+            "perModel": {}
+          }
+        },
+        "embedding": {
+          "enabled": true,
+          "modelPath": "",
+          "profileId": "",
+          "device": "cpu",
+          "dims": 0
+        },
+        "ninfer": {
+          "lastUsedArtifactId": "",
+          "suggestionDismissed": false,
+          "contextSize": 153600,
+          "mtp": true,
+          "vision": true,
+          "watchdog": {
+            "enabled": false,
+            "maxWatts": 460,
+            "maxTempC": 83
+          }
+        },
+        "strata": {
+          "slots": 4,
+          "kv": "k8v8",
+          "context": null,
+          "vision": true,
+          "drafting": "off",
+          "lastUsed": false,
+          "learnedFits": {},
+          "watchdog": {
+            "enabled": false,
+            "maxWatts": 460,
+            "maxTempC": 83
+          }
+        }
+      },
+      "storage": {
+        "modelsFolder": ""
+      },
+      "remoteControl": {
+        "enabled": false,
+        "port": 41720,
+        "allowLan": false,
+        "lanInterface": null,
+        "customHttpsOrigin": "",
+        "keepInTray": false,
+        "trayNoticeShown": false,
+        "pushEnabled": false,
+        "webhookEnabled": false,
+        "webhookUrl": ""
+      },
+      "preferredEngineType": "",
+      "lastChatgptModel": "",
+      "chatgptModelsEnabled": null,
+      "defaultRunMode": "ask",
+      "browserOnInNewChats": false,
+      "browserUseActionCues": true,
+      "uiLanguage": "en",
+      "use24HourTime": false,
+      "drawingInstructions": "short",
+      "safetyMode": "normal",
+      "autoApproveStreakCap": 250,
+      "unattendedGuardMinutes": 0,
+      "digestQuietStart": "22:00",
+      "digestQuietEnd": "07:00",
+      "codexCli": {
+        "enabled": false,
+        "commandPath": "",
+        "models": [],
+        "requestTimeoutSeconds": 300
+      },
+      "companion": {
+        "mode": "planner"
+      },
+      "home": {
+        "links": [],
+        "widgets": {
+          "order": [],
+          "hidden": []
+        },
+        "scratchpad": {
+          "notes": [
+            {
+              "id": "note-1",
+              "title": "Note 1",
+              "text": "",
+              "updatedAt": "",
+              "appendLog": false
+            }
+          ],
+          "activeNoteId": "note-1",
+          "settings": {
+            "rows": 6,
+            "font": "prose",
+            "captureMode": "append",
+            "markdown": false,
+            "globalCapture": true
+          },
+          "pins": []
+        },
+        "calendar": {
+          "feeds": [],
+          "viewMode": "agenda"
+        },
+        "layout": {
+          "railWidth": 360
+        },
+        "usageStats": {
+          "range": "7d"
+        },
+        "focusMode": false,
+        "showContextualTips": false
+      },
+      "skills": {
+        "bundledEnabled": true,
+        "userEnabled": false,
+        "projectEnabled": false,
+        "disabledSkillIds": [],
+        "autoIndex": "auto"
+      },
+      "memory": {
+        "takeNotes": true,
+        "askBeforeSaving": false,
+        "pauseSaving": false,
+        "useInChats": true
+      },
+      "followUps": [],
+      "proactive": {
+        "reminders": []
+      },
+      "workspace": {
+        "activeSessionId": "s1",
+        "openSessionIds": [
+          "s1",
+          "s2"
+        ],
+        "panes": [
+          {
+            "paneId": 0,
+            "sessionId": "s1"
+          },
+          {
+            "paneId": 1,
+            "sessionId": "s2"
+          }
+        ],
+        "focusedPaneId": 0,
+        "splitRatio": 0.5,
+        "tabPanes": {
+          "s2": 1
+        }
+      },
+      "workspaceIde": {
+        "preferences": {
+          "railPanel": "explorer",
+          "railSide": "left",
+          "railWidth": 300,
+          "bottomPanelOpen": false,
+          "bottomPanelHeight": 220,
+          "bottomPanelActiveView": "terminal",
+          "secondaryPanelOpen": false,
+          "secondaryPanel": "source-control",
+          "secondaryWidth": 260,
+          "chatDockOpen": false,
+          "chatDockSide": "right",
+          "chatDockWidth": 380,
+          "panelLocations": {
+            "explorer": "primary",
+            "search": "primary",
+            "source-control": "secondary"
+          },
+          "showGenerated": false,
+          "followJenny": true,
+          "explorerSortMode": "name",
+          "wordWrap": "off",
+          "fontSize": 14,
+          "tabSize": 2,
+          "minimap": true,
+          "lineNumbers": "on",
+          "renderWhitespace": "selection",
+          "eol": "",
+          "autoSaveEnabled": true,
+          "fontFamily": "",
+          "cursorStyle": "line",
+          "cursorBlinking": "smooth",
+          "cursorSmoothCaretAnimation": true,
+          "fontLigatures": true,
+          "bracketPairColorization": true,
+          "indentGuides": true,
+          "stickyScroll": true,
+          "folding": true,
+          "insertSpaces": true,
+          "detectIndentation": true,
+          "autoSaveMode": "afterDelay",
+          "autoSaveDelayMs": 1000,
+          "scrollBeyondLastLine": false,
+          "mouseWheelZoom": true,
+          "inlineBlame": true,
+          "terminalScrollback": 1000,
+          "terminalDefaultProfile": "",
+          "terminalStartFolder": "",
+          "lspProgramCpp": "",
+          "lspProgramPython": "",
+          "lspProgramTypescript": "",
+          "lspProgramRust": "",
+          "debugAdapterPython": "",
+          "debugAdapterLldb": "",
+          "debugAdapterGdb": "",
+          "devcontainerAgentCommands": false,
+          "formatOnSave": false,
+          "trimTrailingWhitespace": false,
+          "insertFinalNewline": false,
+          "rulers": [],
+          "workbenchLayout": null
+        },
+        "rootLru": [],
+        "roots": {}
+      }
+    },
+    "serialized": {
+      "version": 63,
+      "commandSandbox": {
+        "enabled": false,
+        "mode": "synced",
+        "intro": "offer"
+      },
+      "session_runtime": {
+        "local": {
+          "runnable_turns": 1,
+          "inference_requests": 1,
+          "descendants": 8,
+          "descendant_depth": 2
+        },
+        "cloud": {
+          "runnable_turns": 2,
+          "inference_requests": 4,
+          "descendants": 16,
+          "descendant_depth": 3
+        },
+        "resources": {
+          "tool_operations": 2,
+          "native_processes": 2,
+          "tests": 1
+        }
+      },
+      "performanceTelemetry": {
+        "schemaVersion": 1,
+        "showCounter": false,
+        "gpuWarningsEnabled": true
+      },
+      "primaryChat": {
+        "schemaVersion": 1,
+        "pausedAt": null,
+        "launchPermissions": [],
+        "actionRules": [],
+        "history": [],
+        "digest": {
+          "lastPresentAt": null,
+          "lastDigestAt": null,
+          "lastDigestUntil": null
+        },
+        "model": "",
+        "checkModel": ""
+      },
+      "apiProviders": {
+        "instances": [],
+        "lastSelected": null
+      },
+      "subagentRouting": {
+        "chatgpt": {
+          "defaultModel": "",
+          "defaultEffort": "",
+          "maxEffort": "",
+          "allowedModels": [],
+          "preferredModels": []
+        },
+        "codex-cli": {
+          "defaultModel": "",
+          "defaultEffort": "",
+          "maxEffort": "",
+          "allowedModels": [],
+          "preferredModels": []
+        },
+        "api-provider": {
+          "defaultModel": "",
+          "defaultEffort": "",
+          "maxEffort": "",
+          "allowedModels": [],
+          "preferredModels": []
+        }
+      },
+      "localSubagentEngine": {
+        "engine": "",
+        "model": ""
+      },
+      "toolsWorkspaceRoot": null,
+      "modelTuning": {
+        "streamInactivitySecondsByModel": {},
+        "pendingLegacyStreamInactivitySeconds": null,
+        "generationProfilesByModel": {}
+      },
+      "compactionTuning": {
+        "ratioByModel": {},
+        "compactTokensByModel": {},
+        "contextLengthByModel": {},
+        "customPrompt": ""
+      },
+      "engineTuning": {},
+      "tools": {
+        "imageRead": true,
+        "fileTools": true,
+        "richFiles": true,
+        "web": false,
+        "worktree": false,
+        "computer": true,
+        "subagents": true,
+        "dataset": true,
+        "pythonRuntime": false,
+        "bash": true,
+        "lsp": true
+      },
+      "webSearch": {
+        "provider": "duckduckgo",
+        "searxngUrl": ""
+      },
+      "chatUi": {
+        "zoomPercent": 100,
+        "transcriptViewDefault": "thinking"
+      },
+      "windowUi": {
+        "appZoomPercent": 110,
+        "notifications": {
+          "enabled": true,
+          "onlyWhenUnfocused": true,
+          "sound": true,
+          "replyPreview": false,
+          "categories": {
+            "replies": true,
+            "failures": true,
+            "permissions": true,
+            "questions": true,
+            "reminders": true,
+            "jenny": true,
+            "team": true,
+            "teamProject": true
+          }
+        },
+        "dictation": {
+          "deviceId": ""
+        }
+      },
+      "telemetry": {
+        "crashReportingOptIn": false
+      },
+      "featureOverrides": {},
+      "setup": {
+        "seen": false,
+        "dismissed": false,
+        "setupComplete": false,
+        "firstRunCompleted": false,
+        "completedAt": "",
+        "updatedAt": "",
+        "acknowledgedVersion": "",
+        "acknowledgedAt": "",
+        "steps": {
+          "acknowledgement": "pending",
+          "workspaceRoot": "pending",
+          "localModel": "pending",
+          "endpoint": "pending",
+          "personality": "pending",
+          "skills": "pending",
+          "capabilities": "pending"
+        }
+      },
+      "assistantIdentity": {
+        "agentName": "Jenny",
+        "updatedAt": ""
+      },
+      "offlineIntelligence": {
+        "mode": "disabled",
+        "preferredLocalModel": ""
+      },
+      "localEngines": {
+        "startupModelLoad": true,
+        "vllm": {
+          "port": 8000,
+          "maxModelLen": 131072,
+          "reasoningParser": "qwen3",
+          "toolCallParser": "qwen3_coder",
+          "enableAutoToolChoice": true,
+          "extraArgs": []
+        },
+        "openaiCompatible": {
+          "port": 8033,
+          "apiUrl": "",
+          "acceleration": {
+            "mode": "off",
+            "draftNMax": 0
+          },
+          "managed": {
+            "enabled": false,
+            "profileId": "",
+            "lastUsedTag": "",
+            "lastPickDir": "",
+            "libraryRoots": [],
+            "runtimeRoots": [],
+            "perModel": {}
+          }
+        },
+        "embedding": {
+          "enabled": true,
+          "modelPath": "",
+          "profileId": "",
+          "device": "cpu",
+          "dims": 0
+        },
+        "ninfer": {
+          "lastUsedArtifactId": "",
+          "suggestionDismissed": false,
+          "contextSize": 153600,
+          "mtp": true,
+          "vision": true,
+          "watchdog": {
+            "enabled": false,
+            "maxWatts": 460,
+            "maxTempC": 83
+          }
+        },
+        "strata": {
+          "slots": 4,
+          "kv": "k8v8",
+          "context": null,
+          "vision": true,
+          "drafting": "off",
+          "lastUsed": false,
+          "learnedFits": {},
+          "watchdog": {
+            "enabled": false,
+            "maxWatts": 460,
+            "maxTempC": 83
+          }
+        }
+      },
+      "storage": {
+        "modelsFolder": ""
+      },
+      "remoteControl": {
+        "enabled": false,
+        "port": 41720,
+        "allowLan": false,
+        "lanInterface": null,
+        "customHttpsOrigin": "",
+        "keepInTray": false,
+        "trayNoticeShown": false,
+        "pushEnabled": false,
+        "webhookEnabled": false,
+        "webhookUrl": ""
+      },
+      "preferredEngineType": "",
+      "lastChatgptModel": "",
+      "chatgptModelsEnabled": null,
+      "defaultRunMode": "ask",
+      "browserOnInNewChats": false,
+      "browserUseActionCues": true,
+      "uiLanguage": "en",
+      "use24HourTime": false,
+      "drawingInstructions": "short",
+      "safetyMode": "normal",
+      "autoApproveStreakCap": 250,
+      "unattendedGuardMinutes": 0,
+      "digestQuietStart": "22:00",
+      "digestQuietEnd": "07:00",
+      "codexCli": {
+        "enabled": false,
+        "commandPath": "",
+        "models": [],
+        "requestTimeoutSeconds": 300
+      },
+      "companion": {
+        "mode": "planner"
+      },
+      "home": {
+        "links": [],
+        "widgets": {
+          "order": [],
+          "hidden": []
+        },
+        "scratchpad": {
+          "notes": [
+            {
+              "id": "note-1",
+              "title": "Note 1",
+              "text": "",
+              "updatedAt": "",
+              "appendLog": false
+            }
+          ],
+          "activeNoteId": "note-1",
+          "settings": {
+            "rows": 6,
+            "font": "prose",
+            "captureMode": "append",
+            "markdown": false,
+            "globalCapture": true
+          },
+          "pins": []
+        },
+        "calendar": {
+          "feeds": [],
+          "viewMode": "agenda"
+        },
+        "layout": {
+          "railWidth": 360
+        },
+        "usageStats": {
+          "range": "7d"
+        },
+        "focusMode": false,
+        "showContextualTips": false
+      },
+      "skills": {
+        "bundledEnabled": true,
+        "userEnabled": false,
+        "projectEnabled": false,
+        "disabledSkillIds": [],
+        "autoIndex": "auto"
+      },
+      "memory": {
+        "takeNotes": true,
+        "askBeforeSaving": false,
+        "pauseSaving": false,
+        "useInChats": true
+      },
+      "followUps": [],
+      "proactive": {
+        "reminders": []
+      },
+      "workspace": {
+        "activeSessionId": "s1",
+        "openSessionIds": [
+          "s1",
+          "s2"
+        ],
+        "panes": [
+          {
+            "paneId": 0,
+            "sessionId": "s1"
+          },
+          {
+            "paneId": 1,
+            "sessionId": "s2"
+          }
+        ],
+        "focusedPaneId": 0,
+        "splitRatio": 0.5,
+        "tabPanes": {
+          "s2": 1
+        }
+      },
+      "workspaceIde": {
+        "preferences": {
+          "railPanel": "explorer",
+          "railSide": "left",
+          "railWidth": 300,
+          "bottomPanelOpen": false,
+          "bottomPanelHeight": 220,
+          "bottomPanelActiveView": "terminal",
+          "secondaryPanelOpen": false,
+          "secondaryPanel": "source-control",
+          "secondaryWidth": 260,
+          "chatDockOpen": false,
+          "chatDockSide": "right",
+          "chatDockWidth": 380,
+          "panelLocations": {
+            "explorer": "primary",
+            "search": "primary",
+            "source-control": "secondary"
+          },
+          "showGenerated": false,
+          "followJenny": true,
+          "explorerSortMode": "name",
+          "wordWrap": "off",
+          "fontSize": 14,
+          "tabSize": 2,
+          "minimap": true,
+          "lineNumbers": "on",
+          "renderWhitespace": "selection",
+          "eol": "",
+          "autoSaveEnabled": true,
+          "fontFamily": "",
+          "cursorStyle": "line",
+          "cursorBlinking": "smooth",
+          "cursorSmoothCaretAnimation": true,
+          "fontLigatures": true,
+          "bracketPairColorization": true,
+          "indentGuides": true,
+          "stickyScroll": true,
+          "folding": true,
+          "insertSpaces": true,
+          "detectIndentation": true,
+          "autoSaveMode": "afterDelay",
+          "autoSaveDelayMs": 1000,
+          "scrollBeyondLastLine": false,
+          "mouseWheelZoom": true,
+          "inlineBlame": true,
+          "terminalScrollback": 1000,
+          "terminalDefaultProfile": "",
+          "terminalStartFolder": "",
+          "lspProgramCpp": "",
+          "lspProgramPython": "",
+          "lspProgramTypescript": "",
+          "lspProgramRust": "",
+          "debugAdapterPython": "",
+          "debugAdapterLldb": "",
+          "debugAdapterGdb": "",
+          "devcontainerAgentCommands": false,
+          "formatOnSave": false,
+          "trimTrailingWhitespace": false,
+          "insertFinalNewline": false,
+          "rulers": [],
+          "workbenchLayout": null
+        },
+        "rootLru": [],
+        "roots": {}
+      }
+    }
+  },
+  "v47": {
+    "normalized": {
+      "version": 63,
+      "commandSandbox": {
+        "enabled": false,
+        "mode": "synced",
+        "intro": "offer"
+      },
+      "sessionRuntime": {
+        "local": {
+          "runnable_turns": 1,
+          "inference_requests": 1,
+          "descendants": 8,
+          "descendant_depth": 2
+        },
+        "cloud": {
+          "runnable_turns": 2,
+          "inference_requests": 4,
+          "descendants": 16,
+          "descendant_depth": 3
+        },
+        "resources": {
+          "tool_operations": 2,
+          "native_processes": 2,
+          "tests": 1
+        }
+      },
+      "performanceTelemetry": {
+        "schemaVersion": 1,
+        "showCounter": false,
+        "gpuWarningsEnabled": true
+      },
+      "primaryChat": {
+        "schemaVersion": 1,
+        "pausedAt": null,
+        "launchPermissions": [],
+        "actionRules": [],
+        "history": [],
+        "digest": {
+          "lastPresentAt": null,
+          "lastDigestAt": null,
+          "lastDigestUntil": null
+        },
+        "model": "",
+        "checkModel": ""
+      },
+      "apiProviders": {
+        "instances": [],
+        "lastSelected": null
+      },
+      "subagentRouting": {
+        "chatgpt": {
+          "defaultModel": "",
+          "defaultEffort": "",
+          "maxEffort": "",
+          "allowedModels": [],
+          "preferredModels": []
+        },
+        "codex-cli": {
+          "defaultModel": "",
+          "defaultEffort": "",
+          "maxEffort": "",
+          "allowedModels": [],
+          "preferredModels": []
+        },
+        "api-provider": {
+          "defaultModel": "",
+          "defaultEffort": "",
+          "maxEffort": "",
+          "allowedModels": [],
+          "preferredModels": []
+        }
+      },
+      "localSubagentEngine": {
+        "engine": "",
+        "model": ""
+      },
+      "toolsWorkspaceRoot": null,
+      "maxBudgetUsd": null,
+      "modelTuning": {
+        "streamInactivitySecondsByModel": {},
+        "pendingLegacyStreamInactivitySeconds": null,
+        "generationProfilesByModel": {}
+      },
+      "engineTuning": {
+        "maxChatLoopIterations": 5
+      },
+      "compactionTuning": {
+        "ratioByModel": {},
+        "compactTokensByModel": {},
+        "contextLengthByModel": {},
+        "customPrompt": ""
+      },
+      "tools": {
+        "imageRead": true,
+        "fileTools": true,
+        "richFiles": true,
+        "web": false,
+        "worktree": false,
+        "computer": true,
+        "subagents": true,
+        "dataset": true,
+        "pythonRuntime": false,
+        "bash": true,
+        "lsp": true
+      },
+      "toolsWorktreeEnabled": false,
+      "webSearch": {
+        "provider": "duckduckgo",
+        "searxngUrl": ""
+      },
+      "chatUi": {
+        "zoomPercent": 100,
+        "transcriptViewDefault": "thinking"
+      },
+      "windowUi": {
+        "appZoomPercent": 110,
+        "notifications": {
+          "enabled": true,
+          "onlyWhenUnfocused": true,
+          "sound": true,
+          "replyPreview": false,
+          "categories": {
+            "replies": true,
+            "failures": true,
+            "permissions": true,
+            "questions": true,
+            "reminders": true,
+            "jenny": true,
+            "team": true,
+            "teamProject": true
+          }
+        },
+        "dictation": {
+          "deviceId": ""
+        }
+      },
+      "telemetry": {
+        "crashReportingOptIn": false
+      },
+      "featureOverrides": {},
+      "setup": {
+        "seen": false,
+        "dismissed": false,
+        "setupComplete": false,
+        "firstRunCompleted": false,
+        "completedAt": "",
+        "updatedAt": "",
+        "acknowledgedVersion": "",
+        "acknowledgedAt": "",
+        "steps": {
+          "acknowledgement": "pending",
+          "workspaceRoot": "pending",
+          "localModel": "pending",
+          "endpoint": "pending",
+          "personality": "pending",
+          "skills": "pending",
+          "capabilities": "pending"
+        }
+      },
+      "assistantIdentity": {
+        "agentName": "Jenny",
+        "updatedAt": ""
+      },
+      "offlineIntelligence": {
+        "mode": "disabled",
+        "preferredLocalModel": ""
+      },
+      "localEngines": {
+        "startupModelLoad": true,
+        "vllm": {
+          "port": 8000,
+          "maxModelLen": 131072,
+          "reasoningParser": "qwen3",
+          "toolCallParser": "qwen3_coder",
+          "enableAutoToolChoice": true,
+          "extraArgs": []
+        },
+        "openaiCompatible": {
+          "port": 8033,
+          "apiUrl": "",
+          "acceleration": {
+            "mode": "off",
+            "draftNMax": 0
+          },
+          "managed": {
+            "enabled": false,
+            "profileId": "",
+            "lastUsedTag": "",
+            "lastPickDir": "",
+            "libraryRoots": [],
+            "runtimeRoots": [],
+            "perModel": {}
+          }
+        },
+        "embedding": {
+          "enabled": true,
+          "modelPath": "",
+          "profileId": "",
+          "device": "cpu",
+          "dims": 0
+        },
+        "ninfer": {
+          "lastUsedArtifactId": "",
+          "suggestionDismissed": false,
+          "contextSize": 153600,
+          "mtp": true,
+          "vision": true,
+          "watchdog": {
+            "enabled": false,
+            "maxWatts": 460,
+            "maxTempC": 83
+          }
+        },
+        "strata": {
+          "slots": 4,
+          "kv": "k8v8",
+          "context": null,
+          "vision": true,
+          "drafting": "off",
+          "lastUsed": false,
+          "learnedFits": {},
+          "watchdog": {
+            "enabled": false,
+            "maxWatts": 460,
+            "maxTempC": 83
+          }
+        }
+      },
+      "storage": {
+        "modelsFolder": ""
+      },
+      "remoteControl": {
+        "enabled": false,
+        "port": 41720,
+        "allowLan": false,
+        "lanInterface": null,
+        "customHttpsOrigin": "",
+        "keepInTray": false,
+        "trayNoticeShown": false,
+        "pushEnabled": false,
+        "webhookEnabled": false,
+        "webhookUrl": ""
+      },
+      "preferredEngineType": "",
+      "lastChatgptModel": "",
+      "chatgptModelsEnabled": null,
+      "defaultRunMode": "ask",
+      "browserOnInNewChats": false,
+      "browserUseActionCues": true,
+      "uiLanguage": "en",
+      "use24HourTime": false,
+      "drawingInstructions": "short",
+      "safetyMode": "normal",
+      "autoApproveStreakCap": 250,
+      "unattendedGuardMinutes": 0,
+      "digestQuietStart": "22:00",
+      "digestQuietEnd": "07:00",
+      "codexCli": {
+        "enabled": false,
+        "commandPath": "",
+        "models": [],
+        "requestTimeoutSeconds": 300
+      },
+      "companion": {
+        "mode": "planner"
+      },
+      "home": {
+        "links": [],
+        "widgets": {
+          "order": [],
+          "hidden": []
+        },
+        "scratchpad": {
+          "notes": [
+            {
+              "id": "note-1",
+              "title": "Note 1",
+              "text": "",
+              "updatedAt": "",
+              "appendLog": false
+            }
+          ],
+          "activeNoteId": "note-1",
+          "settings": {
+            "rows": 6,
+            "font": "prose",
+            "captureMode": "append",
+            "markdown": false,
+            "globalCapture": true
+          },
+          "pins": []
+        },
+        "calendar": {
+          "feeds": [],
+          "viewMode": "agenda"
+        },
+        "layout": {
+          "railWidth": 360
+        },
+        "usageStats": {
+          "range": "7d"
+        },
+        "focusMode": false,
+        "showContextualTips": true
+      },
+      "skills": {
+        "bundledEnabled": true,
+        "userEnabled": true,
+        "projectEnabled": false,
+        "disabledSkillIds": [],
+        "autoIndex": "auto"
+      },
+      "memory": {
+        "takeNotes": true,
+        "askBeforeSaving": false,
+        "pauseSaving": false,
+        "useInChats": true
+      },
+      "followUps": [],
+      "proactive": {
+        "reminders": []
+      },
+      "workspace": {
+        "activeSessionId": null,
+        "openSessionIds": [],
+        "panes": [
+          {
+            "paneId": 0,
+            "sessionId": ""
+          }
+        ],
+        "focusedPaneId": 0,
+        "splitRatio": 0.5
+      },
+      "workspaceIde": {
+        "preferences": {
+          "railPanel": "explorer",
+          "railSide": "left",
+          "railWidth": 300,
+          "bottomPanelOpen": false,
+          "bottomPanelHeight": 220,
+          "bottomPanelActiveView": "terminal",
+          "secondaryPanelOpen": false,
+          "secondaryPanel": "source-control",
+          "secondaryWidth": 260,
+          "chatDockOpen": false,
+          "chatDockSide": "right",
+          "chatDockWidth": 380,
+          "panelLocations": {
+            "explorer": "primary",
+            "search": "primary",
+            "source-control": "secondary"
+          },
+          "showGenerated": false,
+          "followJenny": true,
+          "explorerSortMode": "name",
+          "wordWrap": "off",
+          "fontSize": 0,
+          "tabSize": 2,
+          "minimap": true,
+          "lineNumbers": "on",
+          "renderWhitespace": "selection",
+          "eol": "",
+          "autoSaveEnabled": false,
+          "fontFamily": "",
+          "cursorStyle": "line",
+          "cursorBlinking": "smooth",
+          "cursorSmoothCaretAnimation": true,
+          "fontLigatures": true,
+          "bracketPairColorization": true,
+          "indentGuides": true,
+          "stickyScroll": true,
+          "folding": true,
+          "insertSpaces": true,
+          "detectIndentation": true,
+          "autoSaveMode": "off",
+          "autoSaveDelayMs": 1000,
+          "scrollBeyondLastLine": false,
+          "mouseWheelZoom": true,
+          "inlineBlame": true,
+          "terminalScrollback": 1000,
+          "terminalDefaultProfile": "",
+          "terminalStartFolder": "",
+          "lspProgramCpp": "",
+          "lspProgramPython": "",
+          "lspProgramTypescript": "",
+          "lspProgramRust": "",
+          "debugAdapterPython": "",
+          "debugAdapterLldb": "",
+          "debugAdapterGdb": "",
+          "devcontainerAgentCommands": false,
+          "formatOnSave": false,
+          "trimTrailingWhitespace": false,
+          "insertFinalNewline": false,
+          "rulers": [],
+          "workbenchLayout": null
+        },
+        "rootLru": [],
+        "roots": {}
+      }
+    },
+    "serialized": {
+      "version": 63,
+      "commandSandbox": {
+        "enabled": false,
+        "mode": "synced",
+        "intro": "offer"
+      },
+      "session_runtime": {
+        "local": {
+          "runnable_turns": 1,
+          "inference_requests": 1,
+          "descendants": 8,
+          "descendant_depth": 2
+        },
+        "cloud": {
+          "runnable_turns": 2,
+          "inference_requests": 4,
+          "descendants": 16,
+          "descendant_depth": 3
+        },
+        "resources": {
+          "tool_operations": 2,
+          "native_processes": 2,
+          "tests": 1
+        }
+      },
+      "performanceTelemetry": {
+        "schemaVersion": 1,
+        "showCounter": false,
+        "gpuWarningsEnabled": true
+      },
+      "primaryChat": {
+        "schemaVersion": 1,
+        "pausedAt": null,
+        "launchPermissions": [],
+        "actionRules": [],
+        "history": [],
+        "digest": {
+          "lastPresentAt": null,
+          "lastDigestAt": null,
+          "lastDigestUntil": null
+        },
+        "model": "",
+        "checkModel": ""
+      },
+      "apiProviders": {
+        "instances": [],
+        "lastSelected": null
+      },
+      "subagentRouting": {
+        "chatgpt": {
+          "defaultModel": "",
+          "defaultEffort": "",
+          "maxEffort": "",
+          "allowedModels": [],
+          "preferredModels": []
+        },
+        "codex-cli": {
+          "defaultModel": "",
+          "defaultEffort": "",
+          "maxEffort": "",
+          "allowedModels": [],
+          "preferredModels": []
+        },
+        "api-provider": {
+          "defaultModel": "",
+          "defaultEffort": "",
+          "maxEffort": "",
+          "allowedModels": [],
+          "preferredModels": []
+        }
+      },
+      "localSubagentEngine": {
+        "engine": "",
+        "model": ""
+      },
+      "toolsWorkspaceRoot": null,
+      "modelTuning": {
+        "streamInactivitySecondsByModel": {},
+        "pendingLegacyStreamInactivitySeconds": null,
+        "generationProfilesByModel": {}
+      },
+      "compactionTuning": {
+        "ratioByModel": {},
+        "compactTokensByModel": {},
+        "contextLengthByModel": {},
+        "customPrompt": ""
+      },
+      "engineTuning": {
+        "maxChatLoopIterations": 5
+      },
+      "tools": {
+        "imageRead": true,
+        "fileTools": true,
+        "richFiles": true,
+        "web": false,
+        "worktree": false,
+        "computer": true,
+        "subagents": true,
+        "dataset": true,
+        "pythonRuntime": false,
+        "bash": true,
+        "lsp": true
+      },
+      "webSearch": {
+        "provider": "duckduckgo",
+        "searxngUrl": ""
+      },
+      "chatUi": {
+        "zoomPercent": 100,
+        "transcriptViewDefault": "thinking"
+      },
+      "windowUi": {
+        "appZoomPercent": 110,
+        "notifications": {
+          "enabled": true,
+          "onlyWhenUnfocused": true,
+          "sound": true,
+          "replyPreview": false,
+          "categories": {
+            "replies": true,
+            "failures": true,
+            "permissions": true,
+            "questions": true,
+            "reminders": true,
+            "jenny": true,
+            "team": true,
+            "teamProject": true
+          }
+        },
+        "dictation": {
+          "deviceId": ""
+        }
+      },
+      "telemetry": {
+        "crashReportingOptIn": false
+      },
+      "featureOverrides": {},
+      "setup": {
+        "seen": false,
+        "dismissed": false,
+        "setupComplete": false,
+        "firstRunCompleted": false,
+        "completedAt": "",
+        "updatedAt": "",
+        "acknowledgedVersion": "",
+        "acknowledgedAt": "",
+        "steps": {
+          "acknowledgement": "pending",
+          "workspaceRoot": "pending",
+          "localModel": "pending",
+          "endpoint": "pending",
+          "personality": "pending",
+          "skills": "pending",
+          "capabilities": "pending"
+        }
+      },
+      "assistantIdentity": {
+        "agentName": "Jenny",
+        "updatedAt": ""
+      },
+      "offlineIntelligence": {
+        "mode": "disabled",
+        "preferredLocalModel": ""
+      },
+      "localEngines": {
+        "startupModelLoad": true,
+        "vllm": {
+          "port": 8000,
+          "maxModelLen": 131072,
+          "reasoningParser": "qwen3",
+          "toolCallParser": "qwen3_coder",
+          "enableAutoToolChoice": true,
+          "extraArgs": []
+        },
+        "openaiCompatible": {
+          "port": 8033,
+          "apiUrl": "",
+          "acceleration": {
+            "mode": "off",
+            "draftNMax": 0
+          },
+          "managed": {
+            "enabled": false,
+            "profileId": "",
+            "lastUsedTag": "",
+            "lastPickDir": "",
+            "libraryRoots": [],
+            "runtimeRoots": [],
+            "perModel": {}
+          }
+        },
+        "embedding": {
+          "enabled": true,
+          "modelPath": "",
+          "profileId": "",
+          "device": "cpu",
+          "dims": 0
+        },
+        "ninfer": {
+          "lastUsedArtifactId": "",
+          "suggestionDismissed": false,
+          "contextSize": 153600,
+          "mtp": true,
+          "vision": true,
+          "watchdog": {
+            "enabled": false,
+            "maxWatts": 460,
+            "maxTempC": 83
+          }
+        },
+        "strata": {
+          "slots": 4,
+          "kv": "k8v8",
+          "context": null,
+          "vision": true,
+          "drafting": "off",
+          "lastUsed": false,
+          "learnedFits": {},
+          "watchdog": {
+            "enabled": false,
+            "maxWatts": 460,
+            "maxTempC": 83
+          }
+        }
+      },
+      "storage": {
+        "modelsFolder": ""
+      },
+      "remoteControl": {
+        "enabled": false,
+        "port": 41720,
+        "allowLan": false,
+        "lanInterface": null,
+        "customHttpsOrigin": "",
+        "keepInTray": false,
+        "trayNoticeShown": false,
+        "pushEnabled": false,
+        "webhookEnabled": false,
+        "webhookUrl": ""
+      },
+      "preferredEngineType": "",
+      "lastChatgptModel": "",
+      "chatgptModelsEnabled": null,
+      "defaultRunMode": "ask",
+      "browserOnInNewChats": false,
+      "browserUseActionCues": true,
+      "uiLanguage": "en",
+      "use24HourTime": false,
+      "drawingInstructions": "short",
+      "safetyMode": "normal",
+      "autoApproveStreakCap": 250,
+      "unattendedGuardMinutes": 0,
+      "digestQuietStart": "22:00",
+      "digestQuietEnd": "07:00",
+      "codexCli": {
+        "enabled": false,
+        "commandPath": "",
+        "models": [],
+        "requestTimeoutSeconds": 300
+      },
+      "companion": {
+        "mode": "planner"
+      },
+      "home": {
+        "links": [],
+        "widgets": {
+          "order": [],
+          "hidden": []
+        },
+        "scratchpad": {
+          "notes": [
+            {
+              "id": "note-1",
+              "title": "Note 1",
+              "text": "",
+              "updatedAt": "",
+              "appendLog": false
+            }
+          ],
+          "activeNoteId": "note-1",
+          "settings": {
+            "rows": 6,
+            "font": "prose",
+            "captureMode": "append",
+            "markdown": false,
+            "globalCapture": true
+          },
+          "pins": []
+        },
+        "calendar": {
+          "feeds": [],
+          "viewMode": "agenda"
+        },
+        "layout": {
+          "railWidth": 360
+        },
+        "usageStats": {
+          "range": "7d"
+        },
+        "focusMode": false,
+        "showContextualTips": true
+      },
+      "skills": {
+        "bundledEnabled": true,
+        "userEnabled": true,
+        "projectEnabled": false,
+        "disabledSkillIds": [],
+        "autoIndex": "auto"
+      },
+      "memory": {
+        "takeNotes": true,
+        "askBeforeSaving": false,
+        "pauseSaving": false,
+        "useInChats": true
+      },
+      "followUps": [],
+      "proactive": {
+        "reminders": []
+      },
+      "workspace": {
+        "activeSessionId": null,
+        "openSessionIds": [],
+        "panes": [
+          {
+            "paneId": 0,
+            "sessionId": ""
+          }
+        ],
+        "focusedPaneId": 0,
+        "splitRatio": 0.5
+      },
+      "workspaceIde": {
+        "preferences": {
+          "railPanel": "explorer",
+          "railSide": "left",
+          "railWidth": 300,
+          "bottomPanelOpen": false,
+          "bottomPanelHeight": 220,
+          "bottomPanelActiveView": "terminal",
+          "secondaryPanelOpen": false,
+          "secondaryPanel": "source-control",
+          "secondaryWidth": 260,
+          "chatDockOpen": false,
+          "chatDockSide": "right",
+          "chatDockWidth": 380,
+          "panelLocations": {
+            "explorer": "primary",
+            "search": "primary",
+            "source-control": "secondary"
+          },
+          "showGenerated": false,
+          "followJenny": true,
+          "explorerSortMode": "name",
+          "wordWrap": "off",
+          "fontSize": 0,
+          "tabSize": 2,
+          "minimap": true,
+          "lineNumbers": "on",
+          "renderWhitespace": "selection",
+          "eol": "",
+          "autoSaveEnabled": false,
+          "fontFamily": "",
+          "cursorStyle": "line",
+          "cursorBlinking": "smooth",
+          "cursorSmoothCaretAnimation": true,
+          "fontLigatures": true,
+          "bracketPairColorization": true,
+          "indentGuides": true,
+          "stickyScroll": true,
+          "folding": true,
+          "insertSpaces": true,
+          "detectIndentation": true,
+          "autoSaveMode": "off",
+          "autoSaveDelayMs": 1000,
+          "scrollBeyondLastLine": false,
+          "mouseWheelZoom": true,
+          "inlineBlame": true,
+          "terminalScrollback": 1000,
+          "terminalDefaultProfile": "",
+          "terminalStartFolder": "",
+          "lspProgramCpp": "",
+          "lspProgramPython": "",
+          "lspProgramTypescript": "",
+          "lspProgramRust": "",
+          "debugAdapterPython": "",
+          "debugAdapterLldb": "",
+          "debugAdapterGdb": "",
+          "devcontainerAgentCommands": false,
+          "formatOnSave": false,
+          "trimTrailingWhitespace": false,
+          "insertFinalNewline": false,
+          "rulers": [],
+          "workbenchLayout": null
+        },
+        "rootLru": [],
+        "roots": {}
+      }
+    }
+  },
+  "v59": {
+    "normalized": {
+      "version": 63,
+      "commandSandbox": {
+        "enabled": false,
+        "mode": "synced",
+        "intro": "offer"
+      },
+      "sessionRuntime": {
+        "local": {
+          "runnable_turns": 1,
+          "inference_requests": 1,
+          "descendants": 8,
+          "descendant_depth": 2
+        },
+        "cloud": {
+          "runnable_turns": 2,
+          "inference_requests": 4,
+          "descendants": 16,
+          "descendant_depth": 3
+        },
+        "resources": {
+          "tool_operations": 2,
+          "native_processes": 2,
+          "tests": 1
+        }
+      },
+      "performanceTelemetry": {
+        "schemaVersion": 1,
+        "showCounter": false,
+        "gpuWarningsEnabled": true
+      },
+      "primaryChat": {
+        "schemaVersion": 1,
+        "pausedAt": null,
+        "launchPermissions": [],
+        "actionRules": [],
+        "history": [],
+        "digest": {
+          "lastPresentAt": null,
+          "lastDigestAt": null,
+          "lastDigestUntil": null
+        },
+        "model": "",
+        "checkModel": ""
+      },
+      "apiProviders": {
+        "instances": [],
+        "lastSelected": null
+      },
+      "subagentRouting": {
+        "chatgpt": {
+          "defaultModel": "",
+          "defaultEffort": "",
+          "maxEffort": "",
+          "allowedModels": [],
+          "preferredModels": []
+        },
+        "codex-cli": {
+          "defaultModel": "",
+          "defaultEffort": "",
+          "maxEffort": "",
+          "allowedModels": [],
+          "preferredModels": []
+        },
+        "api-provider": {
+          "defaultModel": "",
+          "defaultEffort": "",
+          "maxEffort": "",
+          "allowedModels": [],
+          "preferredModels": []
+        }
+      },
+      "localSubagentEngine": {
+        "engine": "",
+        "model": ""
+      },
+      "toolsWorkspaceRoot": null,
+      "maxBudgetUsd": null,
+      "modelTuning": {
+        "streamInactivitySecondsByModel": {},
+        "pendingLegacyStreamInactivitySeconds": null,
+        "generationProfilesByModel": {}
+      },
+      "engineTuning": {},
+      "compactionTuning": {
+        "ratioByModel": {},
+        "compactTokensByModel": {},
+        "contextLengthByModel": {},
+        "customPrompt": ""
+      },
+      "tools": {
+        "imageRead": true,
+        "fileTools": true,
+        "richFiles": true,
+        "web": false,
+        "worktree": false,
+        "computer": true,
+        "subagents": true,
+        "dataset": true,
+        "pythonRuntime": false,
+        "bash": true,
+        "lsp": true
+      },
+      "toolsWorktreeEnabled": false,
+      "webSearch": {
+        "provider": "duckduckgo",
+        "searxngUrl": ""
+      },
+      "chatUi": {
+        "zoomPercent": 100,
+        "transcriptViewDefault": "thinking"
+      },
+      "windowUi": {
+        "appZoomPercent": 110,
+        "notifications": {
+          "enabled": true,
+          "onlyWhenUnfocused": true,
+          "sound": true,
+          "replyPreview": false,
+          "categories": {
+            "replies": true,
+            "failures": true,
+            "permissions": true,
+            "questions": true,
+            "reminders": true,
+            "jenny": true,
+            "team": true,
+            "teamProject": true
+          }
+        },
+        "dictation": {
+          "deviceId": ""
+        }
+      },
+      "telemetry": {
+        "crashReportingOptIn": false
+      },
+      "featureOverrides": {},
+      "setup": {
+        "seen": false,
+        "dismissed": false,
+        "setupComplete": false,
+        "firstRunCompleted": false,
+        "completedAt": "",
+        "updatedAt": "",
+        "acknowledgedVersion": "",
+        "acknowledgedAt": "",
+        "steps": {
+          "acknowledgement": "pending",
+          "workspaceRoot": "pending",
+          "localModel": "pending",
+          "endpoint": "pending",
+          "personality": "pending",
+          "skills": "pending",
+          "capabilities": "pending"
+        }
+      },
+      "assistantIdentity": {
+        "agentName": "Jenny",
+        "updatedAt": ""
+      },
+      "offlineIntelligence": {
+        "mode": "disabled",
+        "preferredLocalModel": ""
+      },
+      "localEngines": {
+        "startupModelLoad": true,
+        "vllm": {
+          "port": 8000,
+          "maxModelLen": 131072,
+          "reasoningParser": "qwen3",
+          "toolCallParser": "qwen3_coder",
+          "enableAutoToolChoice": true,
+          "extraArgs": []
+        },
+        "openaiCompatible": {
+          "port": 8033,
+          "apiUrl": "",
+          "acceleration": {
+            "mode": "off",
+            "draftNMax": 0
+          },
+          "managed": {
+            "enabled": false,
+            "profileId": "",
+            "lastUsedTag": "",
+            "lastPickDir": "",
+            "libraryRoots": [],
+            "runtimeRoots": [],
+            "perModel": {}
+          }
+        },
+        "embedding": {
+          "enabled": true,
+          "modelPath": "",
+          "profileId": "",
+          "device": "cpu",
+          "dims": 0
+        },
+        "ninfer": {
+          "lastUsedArtifactId": "",
+          "suggestionDismissed": false,
+          "contextSize": 153600,
+          "mtp": true,
+          "vision": true,
+          "watchdog": {
+            "enabled": false,
+            "maxWatts": 460,
+            "maxTempC": 83
+          }
+        },
+        "strata": {
+          "slots": 4,
+          "kv": "k8v8",
+          "context": null,
+          "vision": true,
+          "drafting": "off",
+          "lastUsed": false,
+          "learnedFits": {},
+          "watchdog": {
+            "enabled": false,
+            "maxWatts": 460,
+            "maxTempC": 83
+          }
+        }
+      },
+      "storage": {
+        "modelsFolder": ""
+      },
+      "remoteControl": {
+        "enabled": false,
+        "port": 41720,
+        "allowLan": false,
+        "lanInterface": null,
+        "customHttpsOrigin": "",
+        "keepInTray": false,
+        "trayNoticeShown": false,
+        "pushEnabled": false,
+        "webhookEnabled": false,
+        "webhookUrl": ""
+      },
+      "preferredEngineType": "",
+      "lastChatgptModel": "",
+      "chatgptModelsEnabled": null,
+      "defaultRunMode": "ask",
+      "browserOnInNewChats": false,
+      "browserUseActionCues": true,
+      "uiLanguage": "en",
+      "use24HourTime": false,
+      "drawingInstructions": "short",
+      "safetyMode": "normal",
+      "autoApproveStreakCap": 250,
+      "unattendedGuardMinutes": 0,
+      "digestQuietStart": "22:00",
+      "digestQuietEnd": "07:00",
+      "codexCli": {
+        "enabled": false,
+        "commandPath": "",
+        "models": [],
+        "requestTimeoutSeconds": 300
+      },
+      "companion": {
+        "mode": "planner"
+      },
+      "home": {
+        "links": [],
+        "widgets": {
+          "order": [],
+          "hidden": []
+        },
+        "scratchpad": {
+          "notes": [
+            {
+              "id": "note-1",
+              "title": "Note 1",
+              "text": "",
+              "updatedAt": "",
+              "appendLog": false
+            }
+          ],
+          "activeNoteId": "note-1",
+          "settings": {
+            "rows": 6,
+            "font": "prose",
+            "captureMode": "append",
+            "markdown": false,
+            "globalCapture": true
+          },
+          "pins": []
+        },
+        "calendar": {
+          "feeds": [],
+          "viewMode": "agenda"
+        },
+        "layout": {
+          "railWidth": 360
+        },
+        "usageStats": {
+          "range": "7d"
+        },
+        "focusMode": false,
+        "showContextualTips": true
+      },
+      "skills": {
+        "bundledEnabled": true,
+        "userEnabled": false,
+        "projectEnabled": false,
+        "disabledSkillIds": [],
+        "autoIndex": "auto"
+      },
+      "memory": {
+        "takeNotes": true,
+        "askBeforeSaving": false,
+        "pauseSaving": false,
+        "useInChats": true
+      },
+      "followUps": [],
+      "proactive": {
+        "reminders": []
+      },
+      "workspace": {
+        "activeSessionId": "a",
+        "openSessionIds": [
+          "a",
+          "b"
+        ],
+        "panes": [
+          {
+            "paneId": 0,
+            "sessionId": "a"
+          },
+          {
+            "paneId": 1,
+            "sessionId": "b"
+          }
+        ],
+        "focusedPaneId": 0,
+        "splitRatio": 0.5,
+        "tabPanes": {
+          "b": 1
+        }
+      },
+      "workspaceIde": {
+        "preferences": {
+          "railPanel": "explorer",
+          "railSide": "left",
+          "railWidth": 300,
+          "bottomPanelOpen": false,
+          "bottomPanelHeight": 220,
+          "bottomPanelActiveView": "terminal",
+          "secondaryPanelOpen": false,
+          "secondaryPanel": "source-control",
+          "secondaryWidth": 260,
+          "chatDockOpen": false,
+          "chatDockSide": "right",
+          "chatDockWidth": 380,
+          "panelLocations": {
+            "explorer": "primary",
+            "search": "primary",
+            "source-control": "secondary"
+          },
+          "showGenerated": false,
+          "followJenny": true,
+          "explorerSortMode": "name",
+          "wordWrap": "off",
+          "fontSize": 0,
+          "tabSize": 2,
+          "minimap": true,
+          "lineNumbers": "on",
+          "renderWhitespace": "selection",
+          "eol": "",
+          "autoSaveEnabled": false,
+          "fontFamily": "",
+          "cursorStyle": "line",
+          "cursorBlinking": "smooth",
+          "cursorSmoothCaretAnimation": true,
+          "fontLigatures": true,
+          "bracketPairColorization": true,
+          "indentGuides": true,
+          "stickyScroll": true,
+          "folding": true,
+          "insertSpaces": true,
+          "detectIndentation": true,
+          "autoSaveMode": "off",
+          "autoSaveDelayMs": 1000,
+          "scrollBeyondLastLine": false,
+          "mouseWheelZoom": true,
+          "inlineBlame": true,
+          "terminalScrollback": 1000,
+          "terminalDefaultProfile": "",
+          "terminalStartFolder": "",
+          "lspProgramCpp": "",
+          "lspProgramPython": "",
+          "lspProgramTypescript": "",
+          "lspProgramRust": "",
+          "debugAdapterPython": "",
+          "debugAdapterLldb": "",
+          "debugAdapterGdb": "",
+          "devcontainerAgentCommands": false,
+          "formatOnSave": false,
+          "trimTrailingWhitespace": false,
+          "insertFinalNewline": false,
+          "rulers": [],
+          "workbenchLayout": null
+        },
+        "rootLru": [],
+        "roots": {}
+      }
+    },
+    "serialized": {
+      "version": 63,
+      "commandSandbox": {
+        "enabled": false,
+        "mode": "synced",
+        "intro": "offer"
+      },
+      "session_runtime": {
+        "local": {
+          "runnable_turns": 1,
+          "inference_requests": 1,
+          "descendants": 8,
+          "descendant_depth": 2
+        },
+        "cloud": {
+          "runnable_turns": 2,
+          "inference_requests": 4,
+          "descendants": 16,
+          "descendant_depth": 3
+        },
+        "resources": {
+          "tool_operations": 2,
+          "native_processes": 2,
+          "tests": 1
+        }
+      },
+      "performanceTelemetry": {
+        "schemaVersion": 1,
+        "showCounter": false,
+        "gpuWarningsEnabled": true
+      },
+      "primaryChat": {
+        "schemaVersion": 1,
+        "pausedAt": null,
+        "launchPermissions": [],
+        "actionRules": [],
+        "history": [],
+        "digest": {
+          "lastPresentAt": null,
+          "lastDigestAt": null,
+          "lastDigestUntil": null
+        },
+        "model": "",
+        "checkModel": ""
+      },
+      "apiProviders": {
+        "instances": [],
+        "lastSelected": null
+      },
+      "subagentRouting": {
+        "chatgpt": {
+          "defaultModel": "",
+          "defaultEffort": "",
+          "maxEffort": "",
+          "allowedModels": [],
+          "preferredModels": []
+        },
+        "codex-cli": {
+          "defaultModel": "",
+          "defaultEffort": "",
+          "maxEffort": "",
+          "allowedModels": [],
+          "preferredModels": []
+        },
+        "api-provider": {
+          "defaultModel": "",
+          "defaultEffort": "",
+          "maxEffort": "",
+          "allowedModels": [],
+          "preferredModels": []
+        }
+      },
+      "localSubagentEngine": {
+        "engine": "",
+        "model": ""
+      },
+      "toolsWorkspaceRoot": null,
+      "modelTuning": {
+        "streamInactivitySecondsByModel": {},
+        "pendingLegacyStreamInactivitySeconds": null,
+        "generationProfilesByModel": {}
+      },
+      "compactionTuning": {
+        "ratioByModel": {},
+        "compactTokensByModel": {},
+        "contextLengthByModel": {},
+        "customPrompt": ""
+      },
+      "engineTuning": {},
+      "tools": {
+        "imageRead": true,
+        "fileTools": true,
+        "richFiles": true,
+        "web": false,
+        "worktree": false,
+        "computer": true,
+        "subagents": true,
+        "dataset": true,
+        "pythonRuntime": false,
+        "bash": true,
+        "lsp": true
+      },
+      "webSearch": {
+        "provider": "duckduckgo",
+        "searxngUrl": ""
+      },
+      "chatUi": {
+        "zoomPercent": 100,
+        "transcriptViewDefault": "thinking"
+      },
+      "windowUi": {
+        "appZoomPercent": 110,
+        "notifications": {
+          "enabled": true,
+          "onlyWhenUnfocused": true,
+          "sound": true,
+          "replyPreview": false,
+          "categories": {
+            "replies": true,
+            "failures": true,
+            "permissions": true,
+            "questions": true,
+            "reminders": true,
+            "jenny": true,
+            "team": true,
+            "teamProject": true
+          }
+        },
+        "dictation": {
+          "deviceId": ""
+        }
+      },
+      "telemetry": {
+        "crashReportingOptIn": false
+      },
+      "featureOverrides": {},
+      "setup": {
+        "seen": false,
+        "dismissed": false,
+        "setupComplete": false,
+        "firstRunCompleted": false,
+        "completedAt": "",
+        "updatedAt": "",
+        "acknowledgedVersion": "",
+        "acknowledgedAt": "",
+        "steps": {
+          "acknowledgement": "pending",
+          "workspaceRoot": "pending",
+          "localModel": "pending",
+          "endpoint": "pending",
+          "personality": "pending",
+          "skills": "pending",
+          "capabilities": "pending"
+        }
+      },
+      "assistantIdentity": {
+        "agentName": "Jenny",
+        "updatedAt": ""
+      },
+      "offlineIntelligence": {
+        "mode": "disabled",
+        "preferredLocalModel": ""
+      },
+      "localEngines": {
+        "startupModelLoad": true,
+        "vllm": {
+          "port": 8000,
+          "maxModelLen": 131072,
+          "reasoningParser": "qwen3",
+          "toolCallParser": "qwen3_coder",
+          "enableAutoToolChoice": true,
+          "extraArgs": []
+        },
+        "openaiCompatible": {
+          "port": 8033,
+          "apiUrl": "",
+          "acceleration": {
+            "mode": "off",
+            "draftNMax": 0
+          },
+          "managed": {
+            "enabled": false,
+            "profileId": "",
+            "lastUsedTag": "",
+            "lastPickDir": "",
+            "libraryRoots": [],
+            "runtimeRoots": [],
+            "perModel": {}
+          }
+        },
+        "embedding": {
+          "enabled": true,
+          "modelPath": "",
+          "profileId": "",
+          "device": "cpu",
+          "dims": 0
+        },
+        "ninfer": {
+          "lastUsedArtifactId": "",
+          "suggestionDismissed": false,
+          "contextSize": 153600,
+          "mtp": true,
+          "vision": true,
+          "watchdog": {
+            "enabled": false,
+            "maxWatts": 460,
+            "maxTempC": 83
+          }
+        },
+        "strata": {
+          "slots": 4,
+          "kv": "k8v8",
+          "context": null,
+          "vision": true,
+          "drafting": "off",
+          "lastUsed": false,
+          "learnedFits": {},
+          "watchdog": {
+            "enabled": false,
+            "maxWatts": 460,
+            "maxTempC": 83
+          }
+        }
+      },
+      "storage": {
+        "modelsFolder": ""
+      },
+      "remoteControl": {
+        "enabled": false,
+        "port": 41720,
+        "allowLan": false,
+        "lanInterface": null,
+        "customHttpsOrigin": "",
+        "keepInTray": false,
+        "trayNoticeShown": false,
+        "pushEnabled": false,
+        "webhookEnabled": false,
+        "webhookUrl": ""
+      },
+      "preferredEngineType": "",
+      "lastChatgptModel": "",
+      "chatgptModelsEnabled": null,
+      "defaultRunMode": "ask",
+      "browserOnInNewChats": false,
+      "browserUseActionCues": true,
+      "uiLanguage": "en",
+      "use24HourTime": false,
+      "drawingInstructions": "short",
+      "safetyMode": "normal",
+      "autoApproveStreakCap": 250,
+      "unattendedGuardMinutes": 0,
+      "digestQuietStart": "22:00",
+      "digestQuietEnd": "07:00",
+      "codexCli": {
+        "enabled": false,
+        "commandPath": "",
+        "models": [],
+        "requestTimeoutSeconds": 300
+      },
+      "companion": {
+        "mode": "planner"
+      },
+      "home": {
+        "links": [],
+        "widgets": {
+          "order": [],
+          "hidden": []
+        },
+        "scratchpad": {
+          "notes": [
+            {
+              "id": "note-1",
+              "title": "Note 1",
+              "text": "",
+              "updatedAt": "",
+              "appendLog": false
+            }
+          ],
+          "activeNoteId": "note-1",
+          "settings": {
+            "rows": 6,
+            "font": "prose",
+            "captureMode": "append",
+            "markdown": false,
+            "globalCapture": true
+          },
+          "pins": []
+        },
+        "calendar": {
+          "feeds": [],
+          "viewMode": "agenda"
+        },
+        "layout": {
+          "railWidth": 360
+        },
+        "usageStats": {
+          "range": "7d"
+        },
+        "focusMode": false,
+        "showContextualTips": true
+      },
+      "skills": {
+        "bundledEnabled": true,
+        "userEnabled": false,
+        "projectEnabled": false,
+        "disabledSkillIds": [],
+        "autoIndex": "auto"
+      },
+      "memory": {
+        "takeNotes": true,
+        "askBeforeSaving": false,
+        "pauseSaving": false,
+        "useInChats": true
+      },
+      "followUps": [],
+      "proactive": {
+        "reminders": []
+      },
+      "workspace": {
+        "activeSessionId": "a",
+        "openSessionIds": [
+          "a",
+          "b"
+        ],
+        "panes": [
+          {
+            "paneId": 0,
+            "sessionId": "a"
+          },
+          {
+            "paneId": 1,
+            "sessionId": "b"
+          }
+        ],
+        "focusedPaneId": 0,
+        "splitRatio": 0.5,
+        "tabPanes": {
+          "b": 1
+        }
+      },
+      "workspaceIde": {
+        "preferences": {
+          "railPanel": "explorer",
+          "railSide": "left",
+          "railWidth": 300,
+          "bottomPanelOpen": false,
+          "bottomPanelHeight": 220,
+          "bottomPanelActiveView": "terminal",
+          "secondaryPanelOpen": false,
+          "secondaryPanel": "source-control",
+          "secondaryWidth": 260,
+          "chatDockOpen": false,
+          "chatDockSide": "right",
+          "chatDockWidth": 380,
+          "panelLocations": {
+            "explorer": "primary",
+            "search": "primary",
+            "source-control": "secondary"
+          },
+          "showGenerated": false,
+          "followJenny": true,
+          "explorerSortMode": "name",
+          "wordWrap": "off",
+          "fontSize": 0,
+          "tabSize": 2,
+          "minimap": true,
+          "lineNumbers": "on",
+          "renderWhitespace": "selection",
+          "eol": "",
+          "autoSaveEnabled": false,
+          "fontFamily": "",
+          "cursorStyle": "line",
+          "cursorBlinking": "smooth",
+          "cursorSmoothCaretAnimation": true,
+          "fontLigatures": true,
+          "bracketPairColorization": true,
+          "indentGuides": true,
+          "stickyScroll": true,
+          "folding": true,
+          "insertSpaces": true,
+          "detectIndentation": true,
+          "autoSaveMode": "off",
+          "autoSaveDelayMs": 1000,
+          "scrollBeyondLastLine": false,
+          "mouseWheelZoom": true,
+          "inlineBlame": true,
+          "terminalScrollback": 1000,
+          "terminalDefaultProfile": "",
+          "terminalStartFolder": "",
+          "lspProgramCpp": "",
+          "lspProgramPython": "",
+          "lspProgramTypescript": "",
+          "lspProgramRust": "",
+          "debugAdapterPython": "",
+          "debugAdapterLldb": "",
+          "debugAdapterGdb": "",
+          "devcontainerAgentCommands": false,
+          "formatOnSave": false,
+          "trimTrailingWhitespace": false,
+          "insertFinalNewline": false,
+          "rulers": [],
+          "workbenchLayout": null
+        },
+        "rootLru": [],
+        "roots": {}
+      }
+    }
+  },
+  "v61": {
+    "normalized": {
+      "version": 63,
+      "commandSandbox": {
+        "enabled": false,
+        "mode": "synced",
+        "intro": "offer"
+      },
+      "sessionRuntime": {
+        "local": {
+          "runnable_turns": 1,
+          "inference_requests": 1,
+          "descendants": 8,
+          "descendant_depth": 2
+        },
+        "cloud": {
+          "runnable_turns": 2,
+          "inference_requests": 4,
+          "descendants": 16,
+          "descendant_depth": 3
+        },
+        "resources": {
+          "tool_operations": 2,
+          "native_processes": 2,
+          "tests": 1
+        }
+      },
+      "performanceTelemetry": {
+        "schemaVersion": 1,
+        "showCounter": false,
+        "gpuWarningsEnabled": true
+      },
+      "primaryChat": {
+        "schemaVersion": 1,
+        "pausedAt": null,
+        "launchPermissions": [],
+        "actionRules": [],
+        "history": [],
+        "digest": {
+          "lastPresentAt": null,
+          "lastDigestAt": null,
+          "lastDigestUntil": null
+        },
+        "model": "",
+        "checkModel": ""
+      },
+      "apiProviders": {
+        "instances": [],
+        "lastSelected": null
+      },
+      "subagentRouting": {
+        "chatgpt": {
+          "defaultModel": "",
+          "defaultEffort": "",
+          "maxEffort": "",
+          "allowedModels": [],
+          "preferredModels": []
+        },
+        "codex-cli": {
+          "defaultModel": "",
+          "defaultEffort": "",
+          "maxEffort": "",
+          "allowedModels": [],
+          "preferredModels": []
+        },
+        "api-provider": {
+          "defaultModel": "",
+          "defaultEffort": "",
+          "maxEffort": "",
+          "allowedModels": [],
+          "preferredModels": []
+        }
+      },
+      "localSubagentEngine": {
+        "engine": "",
+        "model": ""
+      },
+      "toolsWorkspaceRoot": null,
+      "maxBudgetUsd": null,
+      "modelTuning": {
+        "streamInactivitySecondsByModel": {},
+        "pendingLegacyStreamInactivitySeconds": null,
+        "generationProfilesByModel": {}
+      },
+      "engineTuning": {
+        "maxChatLoopIterations": 5
+      },
+      "compactionTuning": {
+        "ratioByModel": {},
+        "compactTokensByModel": {},
+        "contextLengthByModel": {},
+        "customPrompt": ""
+      },
+      "tools": {
+        "imageRead": true,
+        "fileTools": true,
+        "richFiles": true,
+        "web": false,
+        "worktree": false,
+        "computer": true,
+        "subagents": true,
+        "dataset": true,
+        "pythonRuntime": false,
+        "bash": true,
+        "lsp": true
+      },
+      "toolsWorktreeEnabled": false,
+      "webSearch": {
+        "provider": "duckduckgo",
+        "searxngUrl": ""
+      },
+      "chatUi": {
+        "zoomPercent": 100,
+        "transcriptViewDefault": "thinking"
+      },
+      "windowUi": {
+        "appZoomPercent": 110,
+        "notifications": {
+          "enabled": true,
+          "onlyWhenUnfocused": true,
+          "sound": true,
+          "replyPreview": false,
+          "categories": {
+            "replies": true,
+            "failures": true,
+            "permissions": true,
+            "questions": true,
+            "reminders": true,
+            "jenny": true,
+            "team": true,
+            "teamProject": true
+          }
+        },
+        "dictation": {
+          "deviceId": ""
+        }
+      },
+      "telemetry": {
+        "crashReportingOptIn": false
+      },
+      "featureOverrides": {},
+      "setup": {
+        "seen": false,
+        "dismissed": false,
+        "setupComplete": false,
+        "firstRunCompleted": false,
+        "completedAt": "",
+        "updatedAt": "",
+        "acknowledgedVersion": "",
+        "acknowledgedAt": "",
+        "steps": {
+          "acknowledgement": "pending",
+          "workspaceRoot": "pending",
+          "localModel": "pending",
+          "endpoint": "pending",
+          "personality": "pending",
+          "skills": "pending",
+          "capabilities": "pending"
+        }
+      },
+      "assistantIdentity": {
+        "agentName": "Jenny",
+        "updatedAt": ""
+      },
+      "offlineIntelligence": {
+        "mode": "disabled",
+        "preferredLocalModel": ""
+      },
+      "localEngines": {
+        "startupModelLoad": true,
+        "vllm": {
+          "port": 8000,
+          "maxModelLen": 131072,
+          "reasoningParser": "qwen3",
+          "toolCallParser": "qwen3_coder",
+          "enableAutoToolChoice": true,
+          "extraArgs": []
+        },
+        "openaiCompatible": {
+          "port": 8033,
+          "apiUrl": "",
+          "acceleration": {
+            "mode": "off",
+            "draftNMax": 0
+          },
+          "managed": {
+            "enabled": false,
+            "profileId": "",
+            "lastUsedTag": "",
+            "lastPickDir": "",
+            "libraryRoots": [],
+            "runtimeRoots": [],
+            "perModel": {}
+          }
+        },
+        "embedding": {
+          "enabled": true,
+          "modelPath": "",
+          "profileId": "",
+          "device": "cpu",
+          "dims": 0
+        },
+        "ninfer": {
+          "lastUsedArtifactId": "",
+          "suggestionDismissed": false,
+          "contextSize": 153600,
+          "mtp": true,
+          "vision": true,
+          "watchdog": {
+            "enabled": false,
+            "maxWatts": 460,
+            "maxTempC": 83
+          }
+        },
+        "strata": {
+          "slots": 4,
+          "kv": "k8v8",
+          "context": null,
+          "vision": true,
+          "drafting": "off",
+          "lastUsed": false,
+          "learnedFits": {},
+          "watchdog": {
+            "enabled": false,
+            "maxWatts": 460,
+            "maxTempC": 83
+          }
+        }
+      },
+      "storage": {
+        "modelsFolder": ""
+      },
+      "remoteControl": {
+        "enabled": false,
+        "port": 41720,
+        "allowLan": false,
+        "lanInterface": null,
+        "customHttpsOrigin": "",
+        "keepInTray": false,
+        "trayNoticeShown": false,
+        "pushEnabled": false,
+        "webhookEnabled": false,
+        "webhookUrl": ""
+      },
+      "preferredEngineType": "",
+      "lastChatgptModel": "",
+      "chatgptModelsEnabled": null,
+      "defaultRunMode": "ask",
+      "browserOnInNewChats": false,
+      "browserUseActionCues": true,
+      "uiLanguage": "en",
+      "use24HourTime": false,
+      "drawingInstructions": "short",
+      "safetyMode": "normal",
+      "autoApproveStreakCap": 250,
+      "unattendedGuardMinutes": 0,
+      "digestQuietStart": "22:00",
+      "digestQuietEnd": "07:00",
+      "codexCli": {
+        "enabled": false,
+        "commandPath": "",
+        "models": [],
+        "requestTimeoutSeconds": 300
+      },
+      "companion": {
+        "mode": "planner"
+      },
+      "home": {
+        "links": [],
+        "widgets": {
+          "order": [],
+          "hidden": []
+        },
+        "scratchpad": {
+          "notes": [
+            {
+              "id": "note-1",
+              "title": "Note 1",
+              "text": "",
+              "updatedAt": "",
+              "appendLog": false
+            }
+          ],
+          "activeNoteId": "note-1",
+          "settings": {
+            "rows": 6,
+            "font": "prose",
+            "captureMode": "append",
+            "markdown": false,
+            "globalCapture": true
+          },
+          "pins": []
+        },
+        "calendar": {
+          "feeds": [],
+          "viewMode": "agenda"
+        },
+        "layout": {
+          "railWidth": 360
+        },
+        "usageStats": {
+          "range": "7d"
+        },
+        "focusMode": false,
+        "showContextualTips": true
+      },
+      "skills": {
+        "bundledEnabled": true,
+        "userEnabled": false,
+        "projectEnabled": false,
+        "disabledSkillIds": [],
+        "autoIndex": "auto"
+      },
+      "memory": {
+        "takeNotes": true,
+        "askBeforeSaving": false,
+        "pauseSaving": false,
+        "useInChats": true
+      },
+      "followUps": [],
+      "proactive": {
+        "reminders": []
+      },
+      "workspace": {
+        "activeSessionId": null,
+        "openSessionIds": [],
+        "panes": [
+          {
+            "paneId": 0,
+            "sessionId": ""
+          }
+        ],
+        "focusedPaneId": 0,
+        "splitRatio": 0.5
+      },
+      "workspaceIde": {
+        "preferences": {
+          "railPanel": "explorer",
+          "railSide": "left",
+          "railWidth": 300,
+          "bottomPanelOpen": false,
+          "bottomPanelHeight": 220,
+          "bottomPanelActiveView": "terminal",
+          "secondaryPanelOpen": false,
+          "secondaryPanel": "source-control",
+          "secondaryWidth": 260,
+          "chatDockOpen": false,
+          "chatDockSide": "right",
+          "chatDockWidth": 380,
+          "panelLocations": {
+            "explorer": "primary",
+            "search": "primary",
+            "source-control": "secondary"
+          },
+          "showGenerated": false,
+          "followJenny": true,
+          "explorerSortMode": "name",
+          "wordWrap": "off",
+          "fontSize": 0,
+          "tabSize": 2,
+          "minimap": true,
+          "lineNumbers": "on",
+          "renderWhitespace": "selection",
+          "eol": "",
+          "autoSaveEnabled": false,
+          "fontFamily": "",
+          "cursorStyle": "line",
+          "cursorBlinking": "smooth",
+          "cursorSmoothCaretAnimation": true,
+          "fontLigatures": true,
+          "bracketPairColorization": true,
+          "indentGuides": true,
+          "stickyScroll": true,
+          "folding": true,
+          "insertSpaces": true,
+          "detectIndentation": true,
+          "autoSaveMode": "off",
+          "autoSaveDelayMs": 1000,
+          "scrollBeyondLastLine": false,
+          "mouseWheelZoom": true,
+          "inlineBlame": true,
+          "terminalScrollback": 1000,
+          "terminalDefaultProfile": "",
+          "terminalStartFolder": "",
+          "lspProgramCpp": "",
+          "lspProgramPython": "",
+          "lspProgramTypescript": "",
+          "lspProgramRust": "",
+          "debugAdapterPython": "",
+          "debugAdapterLldb": "",
+          "debugAdapterGdb": "",
+          "devcontainerAgentCommands": false,
+          "formatOnSave": false,
+          "trimTrailingWhitespace": false,
+          "insertFinalNewline": false,
+          "rulers": [],
+          "workbenchLayout": null
+        },
+        "rootLru": [],
+        "roots": {}
+      }
+    },
+    "serialized": {
+      "version": 63,
+      "commandSandbox": {
+        "enabled": false,
+        "mode": "synced",
+        "intro": "offer"
+      },
+      "session_runtime": {
+        "local": {
+          "runnable_turns": 1,
+          "inference_requests": 1,
+          "descendants": 8,
+          "descendant_depth": 2
+        },
+        "cloud": {
+          "runnable_turns": 2,
+          "inference_requests": 4,
+          "descendants": 16,
+          "descendant_depth": 3
+        },
+        "resources": {
+          "tool_operations": 2,
+          "native_processes": 2,
+          "tests": 1
+        }
+      },
+      "performanceTelemetry": {
+        "schemaVersion": 1,
+        "showCounter": false,
+        "gpuWarningsEnabled": true
+      },
+      "primaryChat": {
+        "schemaVersion": 1,
+        "pausedAt": null,
+        "launchPermissions": [],
+        "actionRules": [],
+        "history": [],
+        "digest": {
+          "lastPresentAt": null,
+          "lastDigestAt": null,
+          "lastDigestUntil": null
+        },
+        "model": "",
+        "checkModel": ""
+      },
+      "apiProviders": {
+        "instances": [],
+        "lastSelected": null
+      },
+      "subagentRouting": {
+        "chatgpt": {
+          "defaultModel": "",
+          "defaultEffort": "",
+          "maxEffort": "",
+          "allowedModels": [],
+          "preferredModels": []
+        },
+        "codex-cli": {
+          "defaultModel": "",
+          "defaultEffort": "",
+          "maxEffort": "",
+          "allowedModels": [],
+          "preferredModels": []
+        },
+        "api-provider": {
+          "defaultModel": "",
+          "defaultEffort": "",
+          "maxEffort": "",
+          "allowedModels": [],
+          "preferredModels": []
+        }
+      },
+      "localSubagentEngine": {
+        "engine": "",
+        "model": ""
+      },
+      "toolsWorkspaceRoot": null,
+      "modelTuning": {
+        "streamInactivitySecondsByModel": {},
+        "pendingLegacyStreamInactivitySeconds": null,
+        "generationProfilesByModel": {}
+      },
+      "compactionTuning": {
+        "ratioByModel": {},
+        "compactTokensByModel": {},
+        "contextLengthByModel": {},
+        "customPrompt": ""
+      },
+      "engineTuning": {
+        "maxChatLoopIterations": 5
+      },
+      "tools": {
+        "imageRead": true,
+        "fileTools": true,
+        "richFiles": true,
+        "web": false,
+        "worktree": false,
+        "computer": true,
+        "subagents": true,
+        "dataset": true,
+        "pythonRuntime": false,
+        "bash": true,
+        "lsp": true
+      },
+      "webSearch": {
+        "provider": "duckduckgo",
+        "searxngUrl": ""
+      },
+      "chatUi": {
+        "zoomPercent": 100,
+        "transcriptViewDefault": "thinking"
+      },
+      "windowUi": {
+        "appZoomPercent": 110,
+        "notifications": {
+          "enabled": true,
+          "onlyWhenUnfocused": true,
+          "sound": true,
+          "replyPreview": false,
+          "categories": {
+            "replies": true,
+            "failures": true,
+            "permissions": true,
+            "questions": true,
+            "reminders": true,
+            "jenny": true,
+            "team": true,
+            "teamProject": true
+          }
+        },
+        "dictation": {
+          "deviceId": ""
+        }
+      },
+      "telemetry": {
+        "crashReportingOptIn": false
+      },
+      "featureOverrides": {},
+      "setup": {
+        "seen": false,
+        "dismissed": false,
+        "setupComplete": false,
+        "firstRunCompleted": false,
+        "completedAt": "",
+        "updatedAt": "",
+        "acknowledgedVersion": "",
+        "acknowledgedAt": "",
+        "steps": {
+          "acknowledgement": "pending",
+          "workspaceRoot": "pending",
+          "localModel": "pending",
+          "endpoint": "pending",
+          "personality": "pending",
+          "skills": "pending",
+          "capabilities": "pending"
+        }
+      },
+      "assistantIdentity": {
+        "agentName": "Jenny",
+        "updatedAt": ""
+      },
+      "offlineIntelligence": {
+        "mode": "disabled",
+        "preferredLocalModel": ""
+      },
+      "localEngines": {
+        "startupModelLoad": true,
+        "vllm": {
+          "port": 8000,
+          "maxModelLen": 131072,
+          "reasoningParser": "qwen3",
+          "toolCallParser": "qwen3_coder",
+          "enableAutoToolChoice": true,
+          "extraArgs": []
+        },
+        "openaiCompatible": {
+          "port": 8033,
+          "apiUrl": "",
+          "acceleration": {
+            "mode": "off",
+            "draftNMax": 0
+          },
+          "managed": {
+            "enabled": false,
+            "profileId": "",
+            "lastUsedTag": "",
+            "lastPickDir": "",
+            "libraryRoots": [],
+            "runtimeRoots": [],
+            "perModel": {}
+          }
+        },
+        "embedding": {
+          "enabled": true,
+          "modelPath": "",
+          "profileId": "",
+          "device": "cpu",
+          "dims": 0
+        },
+        "ninfer": {
+          "lastUsedArtifactId": "",
+          "suggestionDismissed": false,
+          "contextSize": 153600,
+          "mtp": true,
+          "vision": true,
+          "watchdog": {
+            "enabled": false,
+            "maxWatts": 460,
+            "maxTempC": 83
+          }
+        },
+        "strata": {
+          "slots": 4,
+          "kv": "k8v8",
+          "context": null,
+          "vision": true,
+          "drafting": "off",
+          "lastUsed": false,
+          "learnedFits": {},
+          "watchdog": {
+            "enabled": false,
+            "maxWatts": 460,
+            "maxTempC": 83
+          }
+        }
+      },
+      "storage": {
+        "modelsFolder": ""
+      },
+      "remoteControl": {
+        "enabled": false,
+        "port": 41720,
+        "allowLan": false,
+        "lanInterface": null,
+        "customHttpsOrigin": "",
+        "keepInTray": false,
+        "trayNoticeShown": false,
+        "pushEnabled": false,
+        "webhookEnabled": false,
+        "webhookUrl": ""
+      },
+      "preferredEngineType": "",
+      "lastChatgptModel": "",
+      "chatgptModelsEnabled": null,
+      "defaultRunMode": "ask",
+      "browserOnInNewChats": false,
+      "browserUseActionCues": true,
+      "uiLanguage": "en",
+      "use24HourTime": false,
+      "drawingInstructions": "short",
+      "safetyMode": "normal",
+      "autoApproveStreakCap": 250,
+      "unattendedGuardMinutes": 0,
+      "digestQuietStart": "22:00",
+      "digestQuietEnd": "07:00",
+      "codexCli": {
+        "enabled": false,
+        "commandPath": "",
+        "models": [],
+        "requestTimeoutSeconds": 300
+      },
+      "companion": {
+        "mode": "planner"
+      },
+      "home": {
+        "links": [],
+        "widgets": {
+          "order": [],
+          "hidden": []
+        },
+        "scratchpad": {
+          "notes": [
+            {
+              "id": "note-1",
+              "title": "Note 1",
+              "text": "",
+              "updatedAt": "",
+              "appendLog": false
+            }
+          ],
+          "activeNoteId": "note-1",
+          "settings": {
+            "rows": 6,
+            "font": "prose",
+            "captureMode": "append",
+            "markdown": false,
+            "globalCapture": true
+          },
+          "pins": []
+        },
+        "calendar": {
+          "feeds": [],
+          "viewMode": "agenda"
+        },
+        "layout": {
+          "railWidth": 360
+        },
+        "usageStats": {
+          "range": "7d"
+        },
+        "focusMode": false,
+        "showContextualTips": true
+      },
+      "skills": {
+        "bundledEnabled": true,
+        "userEnabled": false,
+        "projectEnabled": false,
+        "disabledSkillIds": [],
+        "autoIndex": "auto"
+      },
+      "memory": {
+        "takeNotes": true,
+        "askBeforeSaving": false,
+        "pauseSaving": false,
+        "useInChats": true
+      },
+      "followUps": [],
+      "proactive": {
+        "reminders": []
+      },
+      "workspace": {
+        "activeSessionId": null,
+        "openSessionIds": [],
+        "panes": [
+          {
+            "paneId": 0,
+            "sessionId": ""
+          }
+        ],
+        "focusedPaneId": 0,
+        "splitRatio": 0.5
+      },
+      "workspaceIde": {
+        "preferences": {
+          "railPanel": "explorer",
+          "railSide": "left",
+          "railWidth": 300,
+          "bottomPanelOpen": false,
+          "bottomPanelHeight": 220,
+          "bottomPanelActiveView": "terminal",
+          "secondaryPanelOpen": false,
+          "secondaryPanel": "source-control",
+          "secondaryWidth": 260,
+          "chatDockOpen": false,
+          "chatDockSide": "right",
+          "chatDockWidth": 380,
+          "panelLocations": {
+            "explorer": "primary",
+            "search": "primary",
+            "source-control": "secondary"
+          },
+          "showGenerated": false,
+          "followJenny": true,
+          "explorerSortMode": "name",
+          "wordWrap": "off",
+          "fontSize": 0,
+          "tabSize": 2,
+          "minimap": true,
+          "lineNumbers": "on",
+          "renderWhitespace": "selection",
+          "eol": "",
+          "autoSaveEnabled": false,
+          "fontFamily": "",
+          "cursorStyle": "line",
+          "cursorBlinking": "smooth",
+          "cursorSmoothCaretAnimation": true,
+          "fontLigatures": true,
+          "bracketPairColorization": true,
+          "indentGuides": true,
+          "stickyScroll": true,
+          "folding": true,
+          "insertSpaces": true,
+          "detectIndentation": true,
+          "autoSaveMode": "off",
+          "autoSaveDelayMs": 1000,
+          "scrollBeyondLastLine": false,
+          "mouseWheelZoom": true,
+          "inlineBlame": true,
+          "terminalScrollback": 1000,
+          "terminalDefaultProfile": "",
+          "terminalStartFolder": "",
+          "lspProgramCpp": "",
+          "lspProgramPython": "",
+          "lspProgramTypescript": "",
+          "lspProgramRust": "",
+          "debugAdapterPython": "",
+          "debugAdapterLldb": "",
+          "debugAdapterGdb": "",
+          "devcontainerAgentCommands": false,
+          "formatOnSave": false,
+          "trimTrailingWhitespace": false,
+          "insertFinalNewline": false,
+          "rulers": [],
+          "workbenchLayout": null
+        },
+        "rootLru": [],
+        "roots": {}
+      }
+    }
+  }
+}

@@ -132,7 +132,7 @@ test('the rail tablist owns tabs only, and the Settings view has its page headin
     }
     assert.ok(doc.getElementById(tab.getAttribute('aria-describedby'))?.textContent.trim(), `${tab.id} is read with its group name`);
   }
-  assert.deepEqual(tabs.filter((tab) => !tab.hasAttribute('aria-describedby')).map((tab) => tab.dataset.settingsSection), ['readiness']);
+  assert.deepEqual(tabs.filter((tab) => !tab.hasAttribute('aria-describedby')).map((tab) => tab.dataset.settingsSection), ['readiness', 'changes']);
   assert.equal(doc.querySelector('#settingsView nav.settings-nav').hasAttribute('role'), false, 'the rail stays a navigation landmark');
   assert.deepEqual([...doc.querySelectorAll('#settingsView h2')].map((heading) => heading.textContent), ['Settings']);
 });

@@ -882,10 +882,18 @@ test('renderPhase strips inline markdown from a non-generic sidecar summary labe
   assert.match(html, /reasoning-row-main[^>]*>Choosing the animation library</);
 });
 
-test('a finished thought in the Thinking view reads as its first sentence; Everything keeps the whole label', () => {
-  // 2026-12-05: a whole paragraph cut at the row's edge put the chevron at the far end of a long line.
-  const message = buildMessage({ entries: [{ text: 'I am changing Builder::new to take the rng. I am also checking the packed test in save.rs.', thinkingId: 'tid_1' }] });
-  const label = (view) => /class="reasoning-row-main[^"]*">([^<]*)</.exec(makeV2Renderer().renderThinkingWidget(message, 'msg_other', { transcriptView: view }))[1];
-  assert.equal(label('thinking'), 'I am changing Builder::new to take the rng.');
-  assert.equal(label('everything'), 'I am changing Builder::new to take the rng. I am also checking the packed test in save.rs.');
+test('a finished thought in the Thinking view reads as its first sentence with Thought label; Everything keeps full label and duration name', () => {
+  // 2026-12-05 + 2026-12-11 D1 A: first sentence + quiet "Thought" prefix with duration on tooltip in Thinking; Everything keeps "Thought for Xs".
+  const message = buildMessage({
+    entries: [{ text: 'I am changing Builder::new to take the rng. I am also checking the packed test in save.rs.', thinkingId: 'tid_1' }],
+    reasoningPhases: [{ phaseKind: 'reasoning', thinkingId: 'tid_1', iteration: 1, completed: true, startedAt: '2026-06-22T10:00:00.000Z', completedAt: '2026-06-22T10:00:03.400Z' }],
+  });
+  const renderView = (view) => makeV2Renderer().renderThinkingWidget(message, 'msg_other', { transcriptView: view });
+  const thinkingHtml = renderView('thinking');
+  const everythingHtml = renderView('everything');
+  assert.equal(/class="reasoning-row-name">([^<]*)</.exec(thinkingHtml)[1], 'Thought');
+  assert.match(thinkingHtml, /title="Thought for 3\.4s"/);
+  assert.equal(/class="reasoning-row-main[^"]*">([^<]*)</.exec(thinkingHtml)[1], 'I am changing Builder::new to take the rng.');
+  assert.equal(/class="reasoning-row-name">([^<]*)</.exec(everythingHtml)[1], 'Thought for 3.4s');
+  assert.equal(/class="reasoning-row-main[^"]*">([^<]*)</.exec(everythingHtml)[1], 'I am changing Builder::new to take the rng. I am also checking the packed test in save.rs.');
 });

@@ -8,7 +8,9 @@ const path = require('node:path');
 const { ElectronSessionStore } = require('../../services/backend/electron-session-store');
 const { CanonicalTurnEventCollector } = require('../../services/backend/canonical-turn-event-collector');
 const { persistRuntimeContinuationPrefix } = require('../../services/backend/runtime-continuation-prefix');
-const { MAX_CONTINUATION_TURN_EVENTS } = require('../../services/session-runtime/continuation-events');
+const {
+  MAX_CONTINUATION_EVENTS_BYTES, MAX_CONTINUATION_PARK_EVENTS_BYTES, MAX_CONTINUATION_TURN_EVENTS,
+} = require('../../services/session-runtime/continuation-events');
 
 function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-continuation-prefix-'));
@@ -108,4 +110,30 @@ test('a prefix one event past the saved-turn ceiling is refused before publicati
   noteReasoning(f.collector, MAX_CONTINUATION_TURN_EVENTS + 1);
   assert.throws(() => persistRuntimeContinuationPrefix(f.args), /prefix_capacity/);
   assert.equal(f.store.getSession('session_1').turn_events.length, 0);
+});
+
+// Five reasoning events whose saved JSON is just over the resume carrier's events cap.
+function noteJustOverResumeCap(collector) {
+  const text = 'x'.repeat(Math.ceil(MAX_CONTINUATION_EVENTS_BYTES / 5));
+  for (let seq = 1; seq <= 5; seq += 1) {
+    collector.noteEvent({ event_id: `stream_1:canonical:${seq}`, turn_id: 'turn_1', kind: 'reasoning_phase',
+      status: 'completed', payload: { canonical_seq: seq, canonical_event_type: 'reasoning_delta', text } });
+  }
+}
+
+test('a dependency or decision park whose events exceed the resume cap is refused at park', t => {
+  for (const proof of [{ validateDependency: () => true }, { validateDecision: () => true }]) {
+    const f = fixture(t);
+    noteJustOverResumeCap(f.collector);
+    assert.throws(() => persistRuntimeContinuationPrefix({ ...f.args, ...proof }), /prefix_capacity/);
+    assert.equal(f.store.getSession('session_1').turn_events.length, 0);
+  }
+});
+
+test('a plain park keeps the larger park cap for the same events', t => {
+  const f = fixture(t);
+  noteJustOverResumeCap(f.collector);
+  assert.equal(persistRuntimeContinuationPrefix(f.args).through_seq, 5);
+  assert.equal(f.store.getSession('session_1').turn_events.length, 5);
+  assert.ok(MAX_CONTINUATION_PARK_EVENTS_BYTES > MAX_CONTINUATION_EVENTS_BYTES);
 });

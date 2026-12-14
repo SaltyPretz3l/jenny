@@ -81,7 +81,7 @@
     }) : fallback;
   };
   var live = null;
-  var normalizeId = (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).normalizeId;
+  var normalizeId = (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).normalizeId;
   function safely(fn) {
     try { fn(); } catch (_error) { /* best-effort teardown, as the cleanup registry does */ }
   }

@@ -45,7 +45,7 @@ const { handleNotification } = require('../services/backend/chat-stream-managed-
 const { handleToolNotification } = require('../services/backend/chat-stream-tool-handling');
 const { makeCtx, canonicalEvent } = require('./helpers/managed-runtime-notification-harness');
 const { createPipelineHarness, createRenderDom, withWindowGlobals } = require('./helpers/render-pipeline-test-harness');
-const { projectTurnTree } = require('../renderer/chat/renderer-turn-tree-projector');
+const { projectTurnTree } = require('../shared/renderer-turn-tree-projector');
 
 function backendBoundaryRig({ text = '', reasoning = [], refuse = false, canonical = false } = {}) {
   const messages = [];

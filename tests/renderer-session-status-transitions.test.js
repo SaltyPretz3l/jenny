@@ -1,10 +1,10 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { readFileSync } = require('node:fs');
 const { JSDOM } = require('jsdom');
 const { loadRendererApp, waitForUi } = require('./helpers/renderer-shell-harness');
 const { createHarness } = require('./helpers/renderer-stream-handler-harness');
 const { markUserQuestionsStale } = require('../renderer/chat/renderer-stream-handler-tools');
+const { loadCascade } = require('./helpers/css-cascade');
 
 function session(id) {
   return { id, title: id, conversation_mode: 'chat', preferred_model: 'gpt-test',
@@ -123,17 +123,19 @@ test('attention follows resolution, stale questions and terminal cleanup without
 test('all waiting indicators select amber rules and only streaming selects pulse rules', (t) => {
   const dom = new JSDOM('<div class="session-row"><span class="session-row__dot"></span></div><div class="workspace-rail-tab"><span class="workspace-rail-state-dot"></span></div>');
   t.after(() => dom.window.close());
-  for (const [file, selector, property] of [
-    ['chats-panel.css', '.session-row', 'background'],
-    ['workspace-rail.css', '.workspace-rail-tab', 'background'],
+  const css = loadCascade();
+  for (const [selector, property] of [
+    ['.session-row', 'background'],
+    ['.workspace-rail-tab', 'background'],
   ]) {
-    const css = readFileSync(require.resolve(`../styles/${file}`), 'utf8');
     const node = dom.window.document.querySelector(selector);
     for (const kind of ['approval', 'plan_review', 'input_needed']) {
       node.dataset.sessionDominantState = kind;
-      const amberRules = [...css.matchAll(/([^{}]+)\{([^{}]+)\}/g)].filter((match) => match[2].includes(`${property}: var(--sidebar-state-approval-color)`));
-      assert.ok(amberRules.some((match) => node.matches(match[1].trim().replace(/::after| \.session-row__dot| \.workspace-rail-state-dot/g, ''))), `${file}: ${kind}`);
+      const amberRules = css.rulesMatching((rule) => rule.declarations.some(([prop, value]) => prop === property && value.startsWith('var(--sidebar-state-approval-color)')));
+      assert.ok(amberRules.some((rule) => node.matches(rule.selector.replace(/::after| \.session-row__dot| \.workspace-rail-state-dot/g, ''))), `${selector}: ${kind}`);
     }
-    assert.ok(!/\[data-session-dominant-state="(?:approval|plan_review|input_needed)"\][^{]*\{[^}]*animation\s*:/s.test(css));
   }
+  const pulsing = css.rulesMatching((rule) => /\[data-session-dominant-state="(?:approval|plan_review|input_needed)"\]/.test(rule.selector)
+    && rule.declarations.some(([prop]) => prop === 'animation'));
+  assert.deepEqual(pulsing.map((rule) => rule.selector), []);
 });

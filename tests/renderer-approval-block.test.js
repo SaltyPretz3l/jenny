@@ -1,9 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 
 const { renderApprovalBlock } = require('../renderer/chat/renderer-approval-block');
+const { loadCascade } = require('./helpers/css-cascade');
 
 function parseFragment(html) {
   const { JSDOM } = require('jsdom');
@@ -200,9 +199,9 @@ test('renderApprovalBlock without a reason or purpose renders the derived card e
     + '<div class="tool-approval-prompt">Allow Write file?</div></div>'
     + '<ul class="tool-approval-facts"><li class="tool-approval-fact" data-approval-fact="scope">Workspace files</li>'
     + '<li class="tool-approval-fact" data-approval-fact="consequence">May change data in this scope.</li></ul>'
-    + '<div class="tool-approval-actions"><button class="tool-approve-btn" type="button" data-action="approve" data-approval-scope="once" data-tool-call-id="call_no_reason" data-call-id="call_no_reason" data-approval-id="approval_no_reason" title="Allow this tool call" aria-label="Allow Write file once">Allow once</button>'
-    + '<button class="tool-approve-btn tool-approve-always-btn" type="button" data-action="approve" data-approval-scope="always" data-tool-call-id="call_no_reason" data-call-id="call_no_reason" data-approval-id="approval_no_reason" title="Allow this tool call and stop asking for Write file" aria-label="Always allow Write file">Always allow</button>'
-    + '<button class="tool-deny-btn" type="button" data-action="deny" data-tool-call-id="call_no_reason" data-call-id="call_no_reason" data-approval-id="approval_no_reason" title="Deny this tool call" aria-label="Deny Write file">Deny</button></div></div>';
+    + '<div class="tool-approval-actions"><button type="button" class="tool-approve-btn" data-action="approve" aria-label="Allow Write file once" title="Allow this tool call" data-approval-scope="once" data-tool-call-id="call_no_reason" data-call-id="call_no_reason" data-approval-id="approval_no_reason">Allow once</button>'
+    + '<button type="button" class="tool-approve-btn tool-approve-always-btn" data-action="approve" aria-label="Always allow Write file" title="Allow this tool call and stop asking for Write file" data-approval-scope="always" data-tool-call-id="call_no_reason" data-call-id="call_no_reason" data-approval-id="approval_no_reason">Always allow</button>'
+    + '<button type="button" class="tool-deny-btn" data-action="deny" aria-label="Deny Write file" title="Deny this tool call" data-tool-call-id="call_no_reason" data-call-id="call_no_reason" data-approval-id="approval_no_reason">Deny</button></div></div>';
 
   assert.equal(html, expectedMarkup);
 });
@@ -432,9 +431,11 @@ test('a multi-line payload folds behind a disclosure; a one-liner stays visible'
 });
 
 test('the approval card carries no side-border accent', () => {
-  const css = fs.readFileSync(path.join(__dirname, '..', 'styles', 'chat-tools.css'), 'utf8');
-  const block = css.slice(css.indexOf('.tool-approval-block {'));
-  assert.doesNotMatch(block.slice(0, block.indexOf('}')), /border-left/);
+  const rules = loadCascade().rulesFor('.tool-approval-block', { at: null });
+  assert.ok(rules.length > 0, 'the approval card has a rule');
+  for (const rule of rules) {
+    assert.equal(rule.declarations.some(([prop, value]) => /border-left/.test(`${prop}: ${value}`)), false, `${rule.sheet} gives the card a left border`);
+  }
 });
 
 test('a stated intent is attributed to Jenny in the visible text; a derived prompt is not', () => {

@@ -22,7 +22,7 @@ const { failureAnswer, invalidRequest, isFailureAnswer, teamFailure } = require(
 const MAX_BYTES = model.LIMITS.document_bytes;
 const CHAT_TITLE = 'Chat';
 
-const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+const { isRecord: isObject } = require('../value-utils');
 const invalidAnswer = () => teamFailure('CONNECTION_FAILED', 'team_response_invalid');
 const refusal = (answer) => (isFailureAnswer(answer) ? failureAnswer(answer) : teamFailure('CONNECTION_FAILED', 'team_unavailable'));
 

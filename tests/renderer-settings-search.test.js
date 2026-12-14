@@ -584,3 +584,10 @@ test('a section hit on a page folded into another lands on its group, not on its
   assert.equal(documentRef.querySelector('.settings-card[data-settings-section="dataPrivacy"]').hasAttribute('data-search-hit'), false);
   controller.dispose();
 });
+
+test('searchSettingsIndex finds Knowledge folders under Tools when searching for knowledge', () => {
+  const hits = searchSettingsIndex(buildSettingsSearchIndex(), 'knowledge');
+  const folderHit = hits.find((hit) => hit.id === 'knowledgeFoldersGroup');
+  assert.ok(folderHit, 'Knowledge folders appears in Settings search');
+  assert.equal(folderHit.sectionId, 'tools');
+});

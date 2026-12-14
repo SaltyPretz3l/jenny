@@ -94,7 +94,6 @@ class _Harness:
         monkeypatch.setattr(server, "read_message", self._read)
         monkeypatch.setattr(server, "write_message", self._write)
         monkeypatch.setattr(server, "write_message_body", self._write_body)
-        monkeypatch.setattr(server, "_batch4_transport_enabled", lambda: True)
         monkeypatch.setattr(server, "_BRAIN_CONTAINER", self.container)
         monkeypatch.setattr(server, "_SUBPROCESS_MANAGER", SimpleNamespace(
             close=lambda **_k: SimpleNamespace(
@@ -403,4 +402,48 @@ def test_a_runner_error_answers_internal_error_and_the_worker_survives(
     harness.send(4, INLINE_METHOD)
     assert harness.wait_for_id(4)["result"] == {"method": INLINE_METHOD}
     assert harness.container.calls[-1]["thread"] == harness.container.calls[1]["thread"]
+    harness.shutdown()
+
+
+def test_f15_memory_and_harness_pass_through_during_blocked_initialize_while_fence_methods_defer(
+    harness: _Harness,
+) -> None:
+    from sidecar.protocol import (
+        HARNESS_INSPECT_METHOD,
+        MEMORY_APPLY_METHOD,
+        MEMORY_POLICY_EPOCH_METHOD,
+        MEMORY_STATUS_METHOD,
+        MEMORY_UPDATE_METHOD,
+    )
+    from sidecar.runtime.server_lifecycle_worker import PASS_THROUGH_METHODS
+
+    assert MEMORY_STATUS_METHOD in PASS_THROUGH_METHODS
+    assert MEMORY_UPDATE_METHOD in PASS_THROUGH_METHODS
+    assert HARNESS_INSPECT_METHOD in PASS_THROUGH_METHODS
+    assert MEMORY_POLICY_EPOCH_METHOD not in PASS_THROUGH_METHODS
+    assert MEMORY_APPLY_METHOD not in PASS_THROUGH_METHODS
+
+    harness.container.gate("warmup")
+    harness.start()
+    harness.send_initialize(2, "warmup")
+    assert harness.container.entered["warmup"].wait(2.0)
+
+    harness.send(3, MEMORY_STATUS_METHOD)
+    harness.send(4, MEMORY_UPDATE_METHOD)
+    harness.send(5, HARNESS_INSPECT_METHOD)
+    harness.send(6, MEMORY_POLICY_EPOCH_METHOD)
+    harness.send(7, MEMORY_APPLY_METHOD)
+
+    assert harness.wait_for_id(3, timeout=1.5)["result"] == {"method": MEMORY_STATUS_METHOD}
+    assert harness.wait_for_id(4, timeout=1.5)["result"] == {"method": MEMORY_UPDATE_METHOD}
+    assert harness.wait_for_id(5, timeout=1.5)["result"] == {"method": HARNESS_INSPECT_METHOD}
+    time.sleep(0.15)
+    assert harness.responses_for(2) == []
+    assert harness.responses_for(6) == []
+    assert harness.responses_for(7) == []
+
+    harness.container.gates["warmup"].set()
+    assert harness.wait_for_id(2)["result"] == {"ok": True}
+    assert harness.wait_for_id(6)["result"] == {"method": MEMORY_POLICY_EPOCH_METHOD}
+    assert harness.wait_for_id(7)["result"] == {"method": MEMORY_APPLY_METHOD}
     harness.shutdown()

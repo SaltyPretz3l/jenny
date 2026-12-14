@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from sidecar.ai.tools.builtins.grep_search_settings import _SEARCH_SETTINGS
+from sidecar.ai.tools.builtins.settings import _SEARCH_SETTINGS
 
 
 @pytest.fixture

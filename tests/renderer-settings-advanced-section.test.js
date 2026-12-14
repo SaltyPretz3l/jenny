@@ -10,16 +10,16 @@ const {
 const {
   ENGINE_TUNING_FIELDS,
   ENGINE_TUNING_GROUPS,
-} = require('../renderer/shared/engine-tuning-schema');
+} = require('../shared/engine-tuning-schema');
 const { createHarness, fire, inventory } = require('./helpers/settings-advanced-section-harness');
 
-test('renders the table once: four groups, one fold, 24 rows and all side labels', () => {
+test('renders the table once: four groups, one fold, 27 rows and all side labels', () => {
   const { sectionDom, documentRef } = createHarness();
   const host = sectionDom.advancedTuningFields;
   assert.deepEqual([...host.querySelectorAll('[data-limits-group]')].map(node => node.dataset.limitsGroup), ['reply', 'timeouts', 'helpers', 'running']);
-  assert.equal(host.querySelectorAll('.settings-field--stack').length, 24);
-  assert.equal(host.querySelectorAll('[data-limits-line]').length, 35);
-  assert.equal(host.querySelectorAll('[data-tuning-input]').length, 24);
+  assert.equal(host.querySelectorAll('.settings-field--stack').length, 27);
+  assert.equal(host.querySelectorAll('[data-limits-line]').length, 38);
+  assert.equal(host.querySelectorAll('[data-tuning-input]').length, 27);
   assert.equal(host.querySelector('[data-limits-fold]').open, false);
   assert.equal(documentRef.getElementById('advancedTuningProfileSwitch'), null);
   for (const line of host.querySelectorAll('[data-limits-line]')) {

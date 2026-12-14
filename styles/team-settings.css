@@ -208,6 +208,12 @@
   margin-top: var(--space-4);
 }
 
+/* Row 145: a button that belongs to a status line sits under it, not beside the switch. */
+.team-relay-state .team-set-after { margin-block-start: var(--space-2); }
+
+/* Row 145: the read-only list of projects under the command switches. No actions, so no hover. */
+.team-exec-projects { margin-block-end: var(--space-2); }
+
 /* The one code on screen: monospace, selectable in one click, with its note under it. */
 .team-set-code {
   display: flex;
@@ -450,8 +456,6 @@
 .team-fw .team-fw__code { margin-top: 0; }
 .team-fw .team-fw__code code { overflow: visible; overflow-wrap: anywhere; white-space: normal; }
 
-/* A project page's Review and Jenny's model (row 223 Phase 5): the second heading (protected paths) in the page's h3 rhythm, and the fields' spacing. */
-.team-review__sub { margin: var(--space-5) 0 var(--space-1); font-size: var(--font-size-body); font-weight: 600; }
-[data-team-project-section="review"] .inv-segmented { margin-block: var(--space-3) var(--space-2); }
-[data-team-project-section="review"] .inv-select-field,
-[data-team-project-section="model"] .inv-select-field { margin-block-start: var(--space-4); max-inline-size: 28rem; }
+/* A project page's Review (row 223 Phase 5; row 231): the second heading (protected paths), an h5 at the page's text size under Review's h4.
+ * Its controls are Settings rows, sized by settings-rows.css. */
+.team-review__sub { margin-block: var(--space-6) var(--space-2); margin-inline: 0; font-size: var(--font-size-body); font-weight: 600; color: var(--text-primary); }

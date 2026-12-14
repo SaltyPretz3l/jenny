@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { loadRendererApp } = require('./helpers/renderer-shell-harness');
+const { loadRendererTestApp } = require('./helpers/renderer-shell-harness');
 const { waitForUiState } = require('./helpers/wait-for-ui-state');
 const toolShellUtils = require('../renderer/chat/renderer-tool-shell-utils');
 const transcriptUtils = require('../renderer/chat/renderer-transcript-utils');
@@ -10,13 +10,6 @@ const spinner = require('../renderer/inventory/spinner');
 const Collapsible = require('../renderer/inventory/collapsible');
 const CodeBlock = require('../renderer/inventory/codeblock');
 
-async function loadRendererTestApp(t, options) {
-  const app = await loadRendererApp(options);
-  t.after(async () => {
-    await app.dispose();
-  });
-  return app;
-}
 
 function createToolSessionStartStream(sessionId, title) {
   return async function startStream(payload, { state }) {

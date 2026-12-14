@@ -26,6 +26,9 @@
   const operationTargetModule = resolveRendererModule('rendererArtifactOperationTarget', './renderer-artifact-operation-target');
   const draftStoreModule = resolveRendererModule('rendererArtifactDraftStore', './renderer-artifact-draft-store');
   const asyncOpsModule = resolveRendererModule('rendererArtifactAsyncOps', './renderer-artifact-async-ops');
+  const documentNavModule = resolveRendererModule('rendererArtifactsSurfaceControllerDocumentNav', './renderer-artifacts-surface-controller-document-nav');
+  const imagesModule = resolveRendererModule('rendererArtifactsSurfaceControllerImages', './renderer-artifacts-surface-controller-images');
+  const detailModule = resolveRendererModule('rendererArtifactsSurfaceControllerDetail', './renderer-artifacts-surface-controller-detail');
 
   function createArtifactSurfaceController(deps = {}) {
     const noop = () => {};
@@ -65,11 +68,6 @@
     } = deps || {};
     const state = inputState && typeof inputState === 'object' ? inputState : { artifacts: {} };
     if (!state.artifacts || typeof state.artifacts !== 'object') state.artifacts = {};
-    const failedImageArtifactKeys = new Set();
-    const loadedImageArtifactDataUrls = new Map();
-    const loadingImageArtifactDataKeys = new Set();
-    const MAX_IMAGE_ARTIFACT_DATA_URL_ENTRIES = 8;
-    const MAX_IMAGE_ARTIFACT_DATA_URL_CHARS = 32 * 1024 * 1024;
     const artifactOperationTarget = operationTargetModule.createArtifactOperationTarget({ state });
     const artifactDraftStore = draftStoreModule.createArtifactDraftStore();
     const editorState = {
@@ -238,443 +236,43 @@
       if (typeof window !== 'undefined' && window.CSS?.escape) return window.CSS.escape(String(value || ''));
       return String(value || '').replace(/\\/g, '\\\\').replace(/"/g, '\\"');
     }
-    function getArtifactDocumentNode(surface) {
-      return surface?.previewContent?.querySelector?.('.artifact-document') || null;
-    }
-    function getArtifactDocumentScrollContainer(surface) {
-      if (!surface) return null;
-      if (surface.key === 'split') {
-        return artifactReviewScrollContainer
-          || surface.previewContent?.closest?.('.artifact-review-scroll')
-          || surface.previewContent
-          || null;
-      }
-      return surface.detailPanel
-        || surface.previewContent?.closest?.('.artifacts-detail-panel')
-        || surface.previewContent
-        || null;
-    }
-    function clampPercent(value) {
-      const numeric = Number(value);
-      if (!Number.isFinite(numeric)) return 0;
-      return Math.max(0, Math.min(100, numeric));
-    }
-    function setScrollContainerTop(container, top) {
-      if (!container) return;
-      const nextTop = Math.max(Number(top) || 0, 0);
-      if (typeof container.scrollTo === 'function') {
-        try {
-          container.scrollTo({ top: nextTop, behavior: 'auto' });
-          return;
-        } catch (_error) {
-          /* fall through to direct assignment */
-        }
-      }
-      container.scrollTop = nextTop;
-    }
-    function getHeadingScrollTop(container, heading) {
-      const offsetTop = Number(heading?.offsetTop || 0);
-      if (offsetTop > 0) return Math.max(offsetTop - 16, 0);
-      const containerRect = container?.getBoundingClientRect?.();
-      const headingRect = heading?.getBoundingClientRect?.();
-      if (containerRect && headingRect) {
-        return Math.max(Number(container.scrollTop || 0) + headingRect.top - containerRect.top - 16, 0);
-      }
-      return Number(container?.scrollTop || 0);
-    }
-    function findArtifactDocumentHeading(documentNode, targetId) {
-      const normalized = String(targetId || '').trim();
-      if (!documentNode || !normalized) return null;
-      return Array.from(documentNode.querySelectorAll('[data-artifact-document-heading]'))
-        .find((heading) => heading.id === normalized) || null;
-    }
-    function updateArtifactDocumentProgress(surface, activeId = '') {
-      const documentNode = getArtifactDocumentNode(surface);
-      const container = getArtifactDocumentScrollContainer(surface);
-      if (!documentNode || !container) return;
-      const progress = documentNode.querySelector('[data-artifact-document-progress]');
-      const progressBar = documentNode.querySelector('[data-artifact-document-progress-bar]');
-      const maxScroll = Math.max(Number(container.scrollHeight || 0) - Number(container.clientHeight || 0), 0);
-      const percent = maxScroll > 0 ? clampPercent((Number(container.scrollTop || 0) / maxScroll) * 100) : 0;
-      if (progress) {
-        progress.setAttribute('aria-valuenow', String(Math.round(percent)));
-        progress.dataset.artifactDocumentProgress = String(Math.round(percent));
-      }
-      if (progressBar) {
-        progressBar.style.width = `${percent.toFixed(1)}%`;
-      }
-      if (activeId) {
-        setArtifactDocumentActiveOutlineItem(documentNode, activeId);
-      }
-    }
-    function updateArtifactDocumentActiveSection(surface) {
-      const documentNode = getArtifactDocumentNode(surface);
-      const container = getArtifactDocumentScrollContainer(surface);
-      if (!documentNode || !container) return;
-      const headings = Array.from(documentNode.querySelectorAll('[data-artifact-document-heading]'));
-      if (!headings.length) return;
-      const currentTop = Number(container.scrollTop || 0) + 24;
-      let activeId = headings[0].id;
-      for (const heading of headings) {
-        const headingTop = Number(heading.offsetTop || 0);
-        if (headingTop <= currentTop) {
-          activeId = heading.id;
-        }
-      }
-      updateArtifactDocumentProgress(surface, activeId);
-    }
-    function scrollArtifactDocumentToTarget(surface, targetId) {
-      const documentNode = getArtifactDocumentNode(surface);
-      const container = getArtifactDocumentScrollContainer(surface);
-      const heading = findArtifactDocumentHeading(documentNode, targetId);
-      if (!documentNode || !container || !heading) return false;
-      setScrollContainerTop(container, getHeadingScrollTop(container, heading));
-      updateArtifactDocumentProgress(surface, heading.id);
-      return true;
-    }
-    function scrollArtifactDocumentToTop(surface) {
-      const documentNode = getArtifactDocumentNode(surface);
-      const container = getArtifactDocumentScrollContainer(surface);
-      if (!documentNode || !container) return false;
-      setScrollContainerTop(container, 0);
-      const firstHeading = documentNode.querySelector('[data-artifact-document-heading]');
-      updateArtifactDocumentProgress(surface, firstHeading?.id || '');
-      return true;
-    }
-    function handleArtifactDocumentAction(event, surfaceKey) {
-      const surface = getEditorSurface(surfaceKey);
-      const outlineButton = event.target.closest?.('[data-artifact-document-outline-target]');
-      if (outlineButton) {
-        event.preventDefault();
-        return scrollArtifactDocumentToTarget(surface, outlineButton.dataset.artifactDocumentOutlineTarget);
-      }
-      const backToTopButton = event.target.closest?.('[data-artifact-document-back-to-top]');
-      if (backToTopButton) {
-        event.preventDefault();
-        return scrollArtifactDocumentToTop(surface);
-      }
-      return false;
-    }
-    function handleArtifactDocumentKeydown(event, surfaceKey) {
-      const key = String(event.key || '');
-      if (key !== 'Enter' && key !== ' ') return false;
-      const target = event.target.closest?.('[data-artifact-document-outline-target], [data-artifact-document-back-to-top]');
-      if (!target) return false;
-      event.preventDefault();
-      return handleArtifactDocumentAction(event, surfaceKey);
-    }
-    function handleArtifactDocumentScroll(event) {
-      if (surfaces.full && event.currentTarget === surfaces.full.detailPanel) {
-        updateArtifactDocumentActiveSection(surfaces.full);
-        return;
-      }
-      if (event.currentTarget === artifactReviewScrollContainer) {
-        updateArtifactDocumentActiveSection(surfaces.split);
-      }
-    }
-    function isLocalArtifactAssetPath(raw) {
-      const normalized = String(raw || '').trim();
-      if (!normalized) return false;
-      if (/^\\\\/.test(normalized)) return false;
-      if (/^\/\//.test(normalized)) return false;
-      if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(normalized) && !/^[a-zA-Z]:[\\/]/.test(normalized)) {
-        return false;
-      }
-      if (/^[a-zA-Z]:[\\/]/.test(normalized)) return true;
-      if (/^\//.test(normalized)) return true;
-      return false;
-    }
-    function toFileAssetUrl(assetPath) {
-      const normalized = String(assetPath || '').trim();
-      if (!normalized) return '';
-      if (!isLocalArtifactAssetPath(normalized)) return '';
-      const absolutePath = normalized.replace(/\\/g, '/').replace(/^([^/])/, '/$1');
-      const encodedPath = encodeURI(absolutePath)
-        .replace(/#/g, '%23')
-        .replace(/\?/g, '%3F')
-        .replace(/'/g, '%27')
-        .replace(/\(/g, '%28')
-        .replace(/\)/g, '%29');
-      return `file://${encodedPath}`;
-    }
-    function imageArtifactDataKey(artifact) {
-      const sessionId = String(artifact?.sessionId || '').trim();
-      const artifactId = String(artifact?.image?.artifactId || artifact?.id || '').trim();
-      return sessionId && artifactId ? `${sessionId}:${artifactId}` : '';
-    }
-    function imageArtifactFailureKey(sessionId, artifactId) {
-      const session = String(sessionId || '').trim();
-      const artifact = String(artifactId || '').trim();
-      return session && artifact ? `${session}:${artifact}` : '';
-    }
-    function isGeneratedImageArtifactReadRequired(artifact) {
-      return isImageArtifact(artifact)
-        && String(artifact?.sourceKind || '').trim() === 'generated_artifact'
-        && (
-          artifact?.image?.requiresArtifactRead === true
-          || (
-            !String(artifact?.image?.assetPath || '').trim()
-            && String(artifact?.status || '').trim().toLowerCase() === 'available'
-          )
-        );
-    }
-    function resolveImagePreviewUrl(artifact) {
-      const assetPath = String(artifact?.image?.assetPath || '').trim();
-      if (assetPath) return toFileAssetUrl(assetPath);
-      const dataKey = imageArtifactDataKey(artifact);
-      const dataUrl = dataKey ? loadedImageArtifactDataUrls.get(dataKey) || '' : '';
-      // Re-insert on read, so eviction drops the least recently shown image.
-      if (dataUrl) { loadedImageArtifactDataUrls.delete(dataKey); loadedImageArtifactDataUrls.set(dataKey, dataUrl); }
-      return dataUrl;
-    }
-    // keepLoaded: an artifact id's image bytes never change, so a session refresh keeps the
-    // loaded and in-flight images (no reload flash, no duplicate read) and only retries failures.
-    function clearImageArtifactDataForSession(sessionId, { keepLoaded = false } = {}) {
-      const key = String(sessionId || '').trim();
-      if (!key) return;
-      if (!keepLoaded) {
-        for (const dataKey of [...loadedImageArtifactDataUrls.keys()]) if (dataKey.startsWith(`${key}:`)) loadedImageArtifactDataUrls.delete(dataKey);
-        for (const dataKey of [...loadingImageArtifactDataKeys]) if (dataKey.startsWith(`${key}:`)) loadingImageArtifactDataKeys.delete(dataKey);
-      }
-      for (const failureKey of [...failedImageArtifactKeys]) if (failureKey.startsWith(`${key}:`)) failedImageArtifactKeys.delete(failureKey);
-    }
-    function pruneLoadedImageArtifactDataUrls() {
-      let totalChars = 0;
-      for (const value of loadedImageArtifactDataUrls.values()) totalChars += String(value || '').length;
-      while (
-        loadedImageArtifactDataUrls.size > MAX_IMAGE_ARTIFACT_DATA_URL_ENTRIES
-        || totalChars > MAX_IMAGE_ARTIFACT_DATA_URL_CHARS
-      ) {
-        const oldest = loadedImageArtifactDataUrls.entries().next();
-        if (oldest.done) break;
-        const [key, value] = oldest.value;
-        loadedImageArtifactDataUrls.delete(key);
-        totalChars -= String(value || '').length;
-      }
-    }
+    const {
+      getArtifactDocumentNode,
+      updateArtifactDocumentProgress,
+      handleArtifactDocumentAction,
+      handleArtifactDocumentKeydown,
+      handleArtifactDocumentScroll,
+    } = documentNavModule.createArtifactDocumentNav({
+      surfaces,
+      artifactReviewScrollContainer,
+      getEditorSurface,
+      setArtifactDocumentActiveOutlineItem,
+    });
     function formatError(error, fallback) {
       return typeof toErrorMessage === 'function'
         ? toErrorMessage(error)
         : String(error?.message || error || fallback || jt('common.unknownError', 'Unknown error.'));
     }
-
-    const isLive = (token) => artifactOperationTarget.isCurrent(token) || artifactOperationTarget.matchesSelection(token);
-    async function loadGeneratedImageArtifactAsset(artifact) {
-      if (!isGeneratedImageArtifactReadRequired(artifact)) return;
-      const dataKey = imageArtifactDataKey(artifact);
-      const failureKey = imageArtifactFailureKey(artifact?.sessionId, artifact?.id);
-      if (
-        !dataKey
-        || loadedImageArtifactDataUrls.has(dataKey)
-        || loadingImageArtifactDataKeys.has(dataKey)
-        || failedImageArtifactKeys.has(failureKey)
-      ) return;
-      const token = artifactOperationTarget.capture(artifact.sessionId, artifact.id);
-      loadingImageArtifactDataKeys.add(dataKey);
-      state.artifacts.loading = true;
-      state.artifacts.lastError = '';
-      renderArtifactsPanel();
-      renderArtifactReviewPanel();
-      try {
-        const artifactId = String(artifact?.image?.artifactId || artifact?.id || '').trim();
-        const payload = await window.jennyShell.artifacts.read(artifact.sessionId, artifactId);
-        // Both are false for a disposed target. A re-selection of this same
-        // image bumps the generation, but this read is still what it shows.
-        if (!isLive(token)) return;
-        const dataUrl = String(payload?.asset_data_url || payload?.assetDataUrl || '').trim();
-        if (/^data:image\/(?:png|jpe?g|webp);base64,[A-Za-z0-9+/=]+$/u.test(dataUrl)) {
-          loadedImageArtifactDataUrls.set(dataKey, dataUrl);
-          pruneLoadedImageArtifactDataUrls();
-          failedImageArtifactKeys.delete(failureKey);
-        } else {
-          failedImageArtifactKeys.add(failureKey);
-        }
-      } catch (error) {
-        if (!isLive(token)) return;
-        failedImageArtifactKeys.add(failureKey);
-        state.artifacts.lastError = formatError(error, jt('artifacts.errors.imageLoadFailed', 'Image artifact load failed.'));
-      } finally {
-        loadingImageArtifactDataKeys.delete(dataKey);
-        if (isLive(token)) {
-          state.artifacts.loading = false;
-          renderArtifactsPanel();
-          renderArtifactReviewPanel();
-        }
-      }
-    }
-    // Tool-output mermaid, kept controller-local because it leans on
-    // renderMermaidPreviewIntoHost and shared note/editor toggles; the registry
-    // mermaid kind receives it through rendererDeps.
-    function renderMermaidToolOutputArtifact(surface, artifact) {
-      surface.editorShell.classList.add('hidden');
-      surface.previewContent.classList.remove('hidden');
-      const mermaidSource = extractMermaidSourceFromToolArtifact(artifact);
-      const hostId = `${surface.key}-artifact-mermaid-preview-${String(artifact.id || 'preview').replace(/[^a-z0-9_-]+/gi, '-').toLowerCase()}`;
-      const sourceHtml = `<pre class="artifact-preview-pre artifact-preview-mermaid-source">${escapeHtml(mermaidSource)}</pre>`;
-      if (getArtifactViewMode('mermaid') === 'edit') {
-        surface.previewContent.innerHTML = sourceHtml;
-        setDetailNote(surface, jt('artifacts.mermaid.viewingReadOnlySource', 'Viewing read-only Mermaid source.'));
-        return;
-      }
-      surface.previewContent.innerHTML = (
-        `<div class="artifact-preview-mermaid-shell">`
-        + `<div class="artifact-preview-mermaid-host" id="${escapeHtml(hostId)}">`
-        + '<div class="artifacts-empty">' + jt('artifacts.mermaid.renderingPreview', 'Rendering Mermaid preview...') + '</div>'
-        + '</div>'
-        + '</div>'
-        + sourceHtml
-      );
-      const host = typeof document !== 'undefined' ? document.getElementById(hostId) : null;
-      const previewStarted = renderMermaidPreviewIntoHost(
-        host,
-        mermaidSource,
-        `artifact-mermaid-svg-${String(hostId || '').replace(/[^a-z0-9_-]+/gi, '-').toLowerCase() || 'preview'}`
-      );
-      if (!previewStarted) {
-        surface.previewContent.innerHTML = (
-          '<div class="artifacts-empty">' + jt('artifacts.mermaid.previewUnavailable', 'Preview unavailable. Mermaid source is shown below.') + '</div>'
-          + sourceHtml
-        );
-      }
-      setDetailNote(surface, jt('artifacts.mermaid.toolOutputNote', 'Mermaid tool output with preview and source fallback.'));
-    }
-
-    function writeDetailTitle(surface, value) {
-      const liveTitle = surface?.root?.querySelector?.('#artifactReviewDetailTitle') || surface?.detailTitle || null;
-      if (!liveTitle) return;
-      surface.detailTitle = liveTitle;
-      const textNode = liveTitle.querySelector?.('.artifact-panel-title-text') || liveTitle;
-      // An equal title keeps the chrome's middle-ellipsis head/tail spans.
-      if (textNode.textContent !== String(value || '')) textNode.textContent = String(value || '');
-    }
-
-    function renderSelectedArtifactDetail(surface, artifact) {
-      // A full render supersedes the pending preview refresh.
-      cancelScheduledPreviewRefresh();
-      if (!surface) return;
-      const prefs = getArtifactReviewState();
-      const isCodeReviewSurface = surface.key === 'split' && normalizeArtifactReviewMode(prefs.mode) === 'code_review';
-      if (isCodeReviewSurface && typeof renderCodeReviewSurface === 'function') {
-        // The code-review owner replaces the artifact body and actions.
-        surface.detailEmpty?.classList.add('hidden');
-        surface.detailPanel?.classList.remove('hidden');
-        if (surface.metaPane) surface.metaPane.classList.add('hidden');
-        for (const btn of [surface.saveButton, surface.revertButton, surface.revealButton, surface.openExternalButton, surface.deleteButton]) {
-          btn?.classList?.add('hidden');
-        }
-        if (surface.editorShell) surface.editorShell.classList.add('hidden');
-        if (surface.previewContent) surface.previewContent.classList.add('hidden');
-        if (surface.detailKicker) surface.detailKicker.textContent = '';
-        writeDetailTitle(surface, '');
-        if (surface.detailPath) surface.detailPath.textContent = '';
-        if (surface.detailStatus) surface.detailStatus.textContent = '';
-        if (surface.detailMeta) surface.detailMeta.innerHTML = '';
-        if (surface.dirtyBadge) surface.dirtyBadge.classList.add('hidden');
-        renderProvenanceTimeline(surface.provenanceTimeline, null);
-        setDetailNote(surface, '');
-        renderCodeReviewSurface(surface);
-        return;
-      }
-      surface.detailEmpty?.classList.toggle('hidden', Boolean(artifact));
-      surface.detailPanel?.classList.toggle('hidden', !artifact);
-      if (surface.metaPane) surface.metaPane.classList.toggle('hidden', !artifact);
-      if (!artifact) {
-        if (surface.detailEmpty) surface.detailEmpty.textContent = jt("artifactsSurfaceController.noArtifactsInThisConversationAskJennyToCreate", "No artifacts in this conversation. Ask Jenny to create a document, diagram, or visualization.");
-        if (surface.detailPanel?.dataset) {
-          delete surface.detailPanel.dataset.artifactType;
-          delete surface.detailPanel.dataset.detailMode;
-        }
-        renderProvenanceTimeline(surface.provenanceTimeline, null);
-        return;
-      }
-      const isGenerated = isGeneratedFile(artifact);
-      const isImage = isImageArtifact(artifact);
-      const isMermaidGenerated = isGenerated && isMermaidGeneratedArtifact(artifact);
-      const isMarkdownGenerated = isGenerated && isMarkdownGeneratedArtifact(artifact) && !isMermaidGenerated;
-      const file = artifact.generatedFile || null;
-      const editable = isGenerated && file?.editable === true && artifact.status !== 'missing' && state.artifacts.loadState !== 'unavailable';
-      const dirty = isGenerated && state.artifacts.loadedArtifactId === file?.artifactId && state.artifacts.dirtyContent !== state.artifacts.loadedArtifactContent;
-      if (surface.detailPanel?.dataset) {
-        surface.detailPanel.dataset.artifactType = String(artifact.artifactType || 'artifact');
-        surface.detailPanel.dataset.detailMode = isGenerated ? 'generated' : isImage ? 'image' : 'tool';
-      }
-      if (surface.dirtyBadge) surface.dirtyBadge.classList.toggle('hidden', !dirty);
-      surface.detailKicker.textContent = isMermaidGenerated
-        ? jt('artifacts.types.mermaidDiagram', 'Mermaid Diagram')
-        : isMarkdownGenerated
-          ? jt('artifacts.types.markdownDocument', 'Markdown Document')
-          : isGenerated ? jt('artifacts.types.generatedFile', 'Generated File') : isImage ? jt('artifacts.types.image', 'Image') : jt('artifacts.types.toolOutput', 'Tool Output');
-      writeDetailTitle(surface, artifact.title || 'Artifact');
-      surface.detailPath.textContent = isGenerated ? String(file?.displayPath || file?.fileName || '').trim() : artifact.filePath || artifact.previewText || '';
-      surface.detailStatus.textContent = formatArtifactStatus(artifact.status);
-      const metaItems = isGenerated
-        ? [
-          { label: jt('artifacts.detail.created', 'Created'), value: formatArtifactTimestamp(artifact.timestamp) },
-          { label: jt('artifacts.detail.kind', 'Kind'), value: String(file?.artifactKind || 'document').replace(/_/g, ' ') },
-          { label: jt('artifacts.detail.language', 'Language'), value: formatLanguageLabel(file?.language || 'plaintext') },
-        ]
-        : isImage
-          ? [
-            { label: jt('artifacts.detail.created', 'Created'), value: formatArtifactTimestamp(artifact.timestamp) },
-            {
-              label: jt('artifacts.detail.source', 'Source'),
-              value: String(artifact?.image?.sourceKind || '').trim().toLowerCase() === 'capture'
-                ? 'Screenshot'
-                : String(artifact?.image?.sourceKind || '').trim().toLowerCase() === 'clipboard'
-                  ? 'Clipboard'
-                  : 'Attachment',
-            },
-            { label: jt('artifacts.detail.status', 'Status'), value: formatArtifactStatus(artifact.status) },
-          ]
-          : [
-            { label: jt('artifacts.detail.created', 'Created'), value: formatArtifactTimestamp(artifact.timestamp) },
-            { label: jt('artifacts.detail.tool', 'Tool'), value: artifact.tool?.toolName || 'Tool' },
-            { label: jt('artifacts.detail.status', 'Status'), value: formatArtifactStatus(artifact.status) },
-          ];
-      surface.detailMeta.innerHTML = renderDetailMeta(metaItems, surface.stackedMeta === true);
-      surface.jumpButton.dataset.artifactJump = artifact.sourceMessageId || '';
-      surface.jumpButton.disabled = !artifact.sourceMessageId;
-      for (const btn of [surface.saveButton, surface.revertButton, surface.revealButton, surface.openExternalButton, surface.deleteButton]) {
-        btn.classList.toggle('hidden', !isGenerated);
-      }
-      surface.saveButton.disabled = !editable || !dirty || state.artifacts.loading || state.artifacts.savePending;
-      surface.revertButton.disabled = !isGenerated || state.artifacts.loading || state.artifacts.savePending || (!dirty && !state.artifacts.lastError);
-      const retry = state.artifacts.loadState === 'error';
-      surface.revertButton.textContent = retry ? jt("common.retry", "Retry") : jt("common.revert", "Revert");
-      surface.revertButton.setAttribute?.('aria-label', retry ? jt("artifactsSurfaceController.retryLoadingArtifact", "Retry loading artifact") : jt("artifacts.actions.revertLabel", "Revert artifact"));
-      surface.revealButton.disabled = !isGenerated;
-      surface.openExternalButton.disabled = !isGenerated;
-      surface.deleteButton.disabled = !isGenerated || state.artifacts.loading || state.artifacts.savePending;
-      const kind = rendererRegistryModule.resolveArtifactRenderKind(artifact, rendererKindPredicates);
-      // A turn-settle re-read of an HTML artifact keeps its live preview frame on screen: the
-      // preview renderer holds the frame until the read lands, so hiding it here would blink it
-      // every turn (renderer-artifact-html-preview-render.js shouldRenderHtmlPreview).
-      const htmlPreview = globalThis.rendererArtifactHtmlPreviewRender || null;
-      const holdsLiveFrame = state.artifacts.loadState === 'loading'
-        && htmlPreview?.hasLiveFrameForArtifact?.({ surface, artifact }, kind) === true;
-      if (isGenerated && !holdsLiveFrame && ['loading', 'error', 'unavailable'].includes(state.artifacts.loadState)) {
-        const failed = state.artifacts.loadState === 'error';
-        surface.editorShell?.classList.add('hidden');
-        surface.previewContent?.classList.add('hidden');
-        setDetailNote(surface, failed ? state.artifacts.lastError : state.artifacts.loading
-          ? jt("artifactsSurfaceController.loadingArtifact", "Loading artifact…") : jt("artifactsSurfaceController.contentIsNotAvailableForInlineViewingTheFile", "Content is not available for inline viewing. The file may be missing or exceed the 512 KB editor limit. Reveal or open externally to inspect it."), failed);
-        if (state.artifacts.loadState === 'unavailable' && surface.previewContent) {
-          surface.previewContent.textContent = surface.detailNote?.textContent || jt("artifactsSurfaceController.contentUnavailableRevealOrOpenExternallyToInspectIt", "Content unavailable. Reveal or open externally to inspect it.");
-          surface.previewContent.classList.remove('hidden');
-          setDetailNote(surface, jt("artifactsSurfaceController.readOnlyArtifact", "Read-only artifact."));
-        }
-        renderProvenanceTimeline(surface.provenanceTimeline, artifact);
-        return;
-      }
-      artifactRendererRegistry.render(kind, {
-        surface,
-        artifact,
-        file,
-        editable,
-        deps: rendererDeps,
-      });
-      renderProvenanceTimeline(surface.provenanceTimeline, artifact);
-    }
+    const {
+      toFileAssetUrl,
+      isGeneratedImageArtifactReadRequired,
+      resolveImagePreviewUrl,
+      clearImageArtifactDataForSession,
+      loadGeneratedImageArtifactAsset,
+      handleImagePreviewError,
+      resetImageArtifactState,
+      pruneImageArtifactDataForSessions,
+      isImageArtifactLoading,
+      hasImageArtifactLoadFailed,
+      forgetImageArtifactFailure,
+    } = imagesModule.createArtifactImageStore({
+      state,
+      artifactOperationTarget,
+      isImageArtifact,
+      renderArtifactsPanel,
+      renderArtifactReviewPanel,
+      formatError,
+    });
     // Async file operations own target fencing; image loading stays local.
     const artifactAsyncOps = asyncOpsModule.createArtifactAsyncOps({
       state,
@@ -723,17 +321,6 @@
           artifactId: artifact.id,
         }));
       }
-    }
-
-    function handleImagePreviewError(event) {
-      const preview = event?.target;
-      if (!preview || !preview.classList?.contains('artifact-preview-image')) return;
-      // The image that failed owns the key, whatever is selected by now.
-      const [sessionId, ...artifactId] = String(preview.closest?.('[data-artifact-key]')?.dataset.artifactKey || '').split(':');
-      const failureKey = imageArtifactFailureKey(sessionId, artifactId.join(':'));
-      if (failureKey) failedImageArtifactKeys.add(failureKey);
-      renderArtifactsPanel();
-      renderArtifactReviewPanel();
     }
 
     async function writeArtifactTextToClipboard(text, successMessage) {
@@ -809,7 +396,7 @@
     }
     // Retarget reads and reset the selected UI without losing pending saves.
     function applySelection(sessionId, artifactId) {
-      failedImageArtifactKeys.delete(imageArtifactFailureKey(sessionId, artifactId));
+      forgetImageArtifactFailure(sessionId, artifactId);
       artifactOperationTarget.setSelection(sessionId, artifactId);
       resetLoadedState();
       state.artifacts.loading = false;
@@ -830,29 +417,6 @@
       }).catch(() => {}));
     }
 
-    function resetImageArtifactState() {
-      failedImageArtifactKeys.clear();
-      loadedImageArtifactDataUrls.clear();
-      loadingImageArtifactDataKeys.clear();
-    }
-
-    function pruneImageArtifactDataForSessions(validSessionIds) {
-      const allowed = validSessionIds instanceof Set
-        ? validSessionIds
-        : new Set((Array.isArray(validSessionIds) ? validSessionIds : []).map((entry) => String(entry || '').trim()).filter(Boolean));
-      for (const dataKey of [...loadedImageArtifactDataUrls.keys()]) {
-        const sessionId = dataKey.split(':')[0] || '';
-        if (!allowed.has(sessionId)) loadedImageArtifactDataUrls.delete(dataKey);
-      }
-      for (const dataKey of [...loadingImageArtifactDataKeys]) {
-        const sessionId = dataKey.split(':')[0] || '';
-        if (!allowed.has(sessionId)) loadingImageArtifactDataKeys.delete(dataKey);
-      }
-      for (const failureKey of [...failedImageArtifactKeys]) {
-        const sessionId = failureKey.split(':')[0] || '';
-        if (!allowed.has(sessionId)) failedImageArtifactKeys.delete(failureKey);
-      }
-    }
 
     // Draft-store half of the session prune: a deferred dirty draft whose
     // session no longer exists can never be taken back out, so drop it
@@ -875,6 +439,32 @@
       disposeEditors();
     }
 
+    const {
+      renderSelectedArtifactDetail,
+      renderMermaidToolOutputArtifact,
+    } = detailModule.createArtifactDetailRenderer({
+      state,
+      escapeHtml,
+      setDetailNote,
+      renderProvenanceTimeline,
+      renderDetailMeta,
+      renderCodeReviewSurface,
+      getArtifactReviewState,
+      normalizeArtifactReviewMode,
+      isGeneratedFile,
+      isImageArtifact,
+      isMermaidGeneratedArtifact,
+      isMarkdownGeneratedArtifact,
+      formatArtifactTimestamp,
+      formatArtifactStatus,
+      formatLanguageLabel,
+      extractMermaidSourceFromToolArtifact,
+      renderMermaidPreviewIntoHost,
+      getArtifactViewMode,
+      cancelScheduledPreviewRefresh,
+      rendererRegistryModule,
+      getRendererWiring: () => ({ rendererKindPredicates, artifactRendererRegistry, rendererDeps }),
+    });
     // ── WS2 renderer registry wiring ──
     // One deps bundle shared by the registry ctx and the controller delegations.
     const rendererDeps = {
@@ -901,9 +491,9 @@
       // image kind
       resolveImagePreviewUrl,
       isGeneratedImageArtifactReadRequired,
-      isImageArtifactLoading: (artifact) => loadingImageArtifactDataKeys.has(imageArtifactDataKey(artifact)),
+      isImageArtifactLoading,
       showToastMessage,
-      hasImageArtifactLoadFailed: (artifact) => failedImageArtifactKeys.has(imageArtifactFailureKey(artifact?.sessionId, artifact?.id)),
+      hasImageArtifactLoadFailed,
       // web/chart kinds
       getArtifactViewMode,
     };

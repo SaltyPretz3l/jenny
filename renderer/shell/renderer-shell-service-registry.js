@@ -61,11 +61,10 @@
       setupServiceUtils = {},
       setupControllerUtils = {},
       setupSceneFactories = {},
-      setupHubUtils = globalRef.rendererSetupHub || {},
       stepModalUtils = {},
     } = modules;
     const {
-      escapeHtml = (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml,
+      escapeHtml = (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml,
       appendClientLog = noop,
       noteScrollProgrammaticWrite = noop,
       showToastMessage = noop,
@@ -541,38 +540,21 @@
       try {
         const homeDom = lazyDom.getHomeDom?.() || {};
         const offlineBridge = windowRef?.jennyShell?.offline || null;
-        const featuresBridge = windowRef?.jennyShell?.features || null;
         const persistPreferredModel = (tag) => (offlineBridge && typeof offlineBridge.updateSettings === 'function' ? offlineBridge.updateSettings({ preferredLocalModel: tag }) : Promise.resolve(null));
-        const persistFeatureSettings = (patch) => (featuresBridge && typeof featuresBridge.updateSettings === 'function' ? featuresBridge.updateSettings(patch) : Promise.resolve(null));
-        const getFeatureSettings = () => featuresBridge?.getState?.() ?? Promise.resolve(null);
         setupController = factory({
           state,
           documentRef,
           setupService: service,
-          workspaceRootService,
-          chooseWorkspaceRoot: handleWorkspaceRootChoose,
           persistPreferredModel,
-          persistFeatureSettings,
-          getFeatureSettings,
           dom: {
             homeSetupModalRoot: documentRef?.getElementById?.('homeSetupModalRoot') || null,
+            chatInput,
           },
           modules: {
-            setupHub: setupHubUtils,
             scenes: {
-              acknowledgement: setupSceneFactories.acknowledgement,
-              workspaceRoot: setupSceneFactories.workspaceRoot,
-              localModel: setupSceneFactories.localModel,
-              endpoint: setupSceneFactories.endpoint,
-              personality: setupSceneFactories.personality,
-              skills: setupSceneFactories.skills,
+              firstRunSheet: setupSceneFactories.firstRunSheet || globalRef.rendererSetupSceneFirstRunSheet?.createScene,
               help: setupSceneFactories.help,
               factoryReset: setupSceneFactories.factoryReset,
-              modelLibrary: setupSceneFactories.modelLibrary
-                || globalRef.rendererSetupSceneModelLibrary?.createScene,
-              ollamaEngine: setupSceneFactories.ollamaEngine || globalRef.rendererSetupSceneOllamaEngineGate?.createScene,
-              capabilities: setupSceneFactories.capabilities,
-              setupHub: setupSceneFactories.setupHub || globalRef.rendererSetupSceneSetupHub?.createScene,
             },
             stepModal: stepModalUtils,
           },
@@ -580,6 +562,7 @@
             appendClientLog: (...args) => appendClientLog(...args),
             showToastMessage: (...args) => showToastMessage(...args),
             showShellErrorToast: (...args) => showShellErrorToast(...args),
+            setActiveView: (...args) => setActiveView(...args),
             // A setup snapshot changed (a status-driven refresh or a step write): repaint the
             // surface that shows it, so Settings > Account never keeps an old step count.
             renderAfterSetupChange: () => {

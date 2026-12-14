@@ -27,8 +27,8 @@ const {
   PERSIST_ERROR_CODES,
 } = require('./error-codes');
 const {
-  persistSessionWithShadow,
-} = require('./session-store-mirror');
+  persistSessionToStore,
+} = require('./session-normalizers');
 const {
   MAX_AUDIO_SIZE_BYTES,
   MAX_IMAGE_SIZE_BYTES,
@@ -239,6 +239,8 @@ function exportSession(sessionStore, sessionId, attachmentStore = null, options 
       return message;
     }
     const enrichedAttachments = message.attachments.map((attachment) => {
+      // Row 143 S3: a video's stored stills are not packaged yet; its local path never leaves the PC.
+      if (String(attachment.kind || '').trim() === 'video') return stripAttachmentLocalFields(attachment);
       if (
         !['image', 'audio'].includes(String(attachment.kind || '').trim())
         || !attachment.assetPath
@@ -325,7 +327,6 @@ function trustedTurnEventLog(source, options) {
  * @param {string}   jsonPayload        - JSON string from exportSession
  * @param {Object}   [attachmentStore]  - AttachmentAssetStore for re-persisting managed media
  * @param {Object}   [options]
- * @param {Object}   [options.shadowStore] - SessionShadowStore mirror for legacy listings
  * @param {string}   [options.restoredIncarnation] - trusted archive restore only: the chat's incarnation
  * @param {Object}   [options.service] - BackendService for a new chat's memory appendix
  * @returns {Object|Promise<Object>} Session summary; awaited when importing memory
@@ -553,9 +554,7 @@ function importSession(sessionStore, jsonPayload, attachmentStore, options = {})
       ...turnEventLog,
     });
 
-    const summary = persistSessionWithShadow(sessionStore, session, {
-      shadowStore: options.shadowStore,
-    });
+    const summary = persistSessionToStore(sessionStore, session);
     const result = (strippedMessageKeys.size || droppedContextRows) && summary && typeof summary === 'object'
       ? {
         ...summary,

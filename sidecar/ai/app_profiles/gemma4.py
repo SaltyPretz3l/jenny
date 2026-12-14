@@ -15,9 +15,7 @@ from sidecar.ai.app_profiles import (
 
 _GEMMA4_PROMPT_ADDENDUM = (
     "Gemma 4 runtime guidance:\n"
-    "- Think before acting and keep tool use sequential; plan one tool call at a time.\n"
     "- For coding work, use a plan-act-verify loop and prefer small atomic edits over full-file rewrites.\n"
-    "- If an action fails, diagnose before retrying and do not repeat the same failed call twice.\n"
     "- When emitting private reasoning, wrap it with `<|channel>thought` and `<channel|>`."
 )
 

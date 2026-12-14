@@ -315,8 +315,12 @@
       // the backend re-attempts the configured default model on the next
       // turn (resolveModel), so a failed lazy load never demands a manual
       // model load from Settings. Mirrored in renderer-send-utils.js gates.
+      const runtimeHelper = globalRef.jennyModelLoadFailure
+        || (typeof require === 'function' ? require('../shared/model-load-failure') : null);
       const backendComposerUsable =
-        state.backend.phase === 'ready' || state.backend.phase === 'model_unavailable';
+        state.backend.phase === 'ready'
+        || state.backend.phase === 'model_unavailable'
+        || Boolean(runtimeHelper?.isImmediateSendAllowedWhileModelLoads?.(state, currentSessionId));
       const backendComposerPreparing = [
         'sidecar_spawned', 'model_acquiring', 'model_loading', 'starting', 'retrying',
       ].includes(state.backend.phase);
@@ -346,10 +350,13 @@
         || (sendBusy && !queueEligible && !activeApprovalPending); // the draft stays editable while deciding
       // Row 157: while an ask_user card waits, a typed send answers it (renderer-send-utils.js).
       const sendFlowHelpers = globalRef.rendererSendFlowHelpers;
-      const questionsWaiting = ownsActiveStream && Boolean(sendFlowHelpers?.findPendingUserQuestionRef?.(
+      const waitingQuestionRef = ownsActiveStream ? sendFlowHelpers?.findPendingUserQuestionRef?.(
         (getSessionMessages || ((id) => state.messagesBySession?.get?.(id)))(currentSessionId),
-        globalRef.rendererMultiStreamController?.getStreamIdForSession?.(currentSessionId)));
-      sendFlowHelpers?.syncQuestionReplyPlaceholder?.(chatInput, questionsWaiting);
+        globalRef.rendererMultiStreamController?.getStreamIdForSession?.(currentSessionId)) : '';
+      const questionsWaiting = Boolean(waitingQuestionRef);
+      // Clicked picks on the card change what a typed send means (a note on them): the placeholder and status line follow.
+      const questionPicks = questionsWaiting ? sendFlowHelpers?.readActiveUserQuestionDraft?.(chatTimeline, waitingQuestionRef)?.pickCount || 0 : 0;
+      sendFlowHelpers?.syncQuestionReplyPlaceholder?.(chatInput, questionsWaiting, questionPicks);
       sendButton.disabled =
         interactiveBatchActive
         || isSendPreflightPending()
@@ -485,7 +492,8 @@
       // Row 192 C11: one status line under the box while a reply runs (not for a send held behind another chat).
       composerV2Render.syncComposerStatusLine(documentRef, composerV2Render.describeComposerStatus({
         running: showStopButton && !pluginSessionReadOnly && state.streamWaits?.isWaitingStream?.(state.activeStreamId) !== true,
-        waiting: activeApprovalPending || questionsWaiting,
+        waiting: activeApprovalPending,
+        question: questionsWaiting ? { picks: questionPicks, hasText: Boolean(String(chatInput.value || '').trim()) } : null,
         queueHint: queueState && hasComposerDraft,
         runModeLabel,
       }));
@@ -539,7 +547,7 @@
       // here so it empties or refills with the input, before the height and safe offset are measured.
       // The tray is signature-gated, so an unchanged frame writes nothing.
       renderAttachmentTray();
-      syncComposerInputHeight();
+      syncComposerInputHeight({ ifChanged: true });
       syncComposerVisualState();
       updateComposerSafeOffset();
       renderLiveThinkingChip();

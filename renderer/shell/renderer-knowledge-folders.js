@@ -31,7 +31,7 @@
 
   function resolveStringUtils() {
     return (root && root.stringUtils)
-      || (typeof require === 'function' ? require('../shared/string-utils') : null)
+      || (typeof require === 'function' ? require('../../shared/string-utils') : null)
       || {};
   }
 
@@ -57,7 +57,7 @@
       || (typeof require === 'function' ? require('./renderer-knowledge-scope') : null);
   }
 
-  var escapeHtml = resolveStringUtils().escapeHtml || (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+  var escapeHtml = resolveStringUtils().escapeHtml || (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
   // Human copy for the structured addFolder rejection reasons. Never leaks
   // the raw enum (the service's reason strings stay wire-only).
@@ -161,35 +161,57 @@
     });
   }
 
-  function buildGroupHtml(view, hasPicker, catalog) {
+  function resolveProjectLabel(state, projectId) {
+    var id = String(projectId || '').trim();
+    if (!id) return '';
+    var projects = Array.isArray(state && state.projects) ? state.projects : [];
+    for (var i = 0; i < projects.length; i += 1) {
+      if (projects[i] && String(projects[i].id || '').trim() === id) {
+        var name = String(projects[i].name || '').trim();
+        if (name) return name;
+      }
+    }
+    return id === 'project_general' ? jt('knowledge.generalProject', 'General') : '';
+  }
+
+  function buildGroupHtml(view, hasPicker, catalog, options) {
+    var opts = options || {};
+    var hasScope = opts.hasScope !== false;
+    var projectLabel = hasScope ? String(opts.projectLabel || '').trim() : '';
+    var controlsDisabled = !hasScope || view.addBusy;
     var actionButton = resolveActionButton();
-    var rowsHtml = view.roots.length
-      ? view.roots.map(function (entry) {
-        return buildRowHtml(entry, view.pendingRemoveId, catalog);
-      }).join('')
-      : '<p class="settings-note">' + escapeHtml(jt('knowledge.noFoldersRegistered', 'No folders registered yet. Registered folders become searchable by the assistant.')) + '</p>';
+    var descriptionText = projectLabel
+      ? jt('knowledge.foldersDescriptionForProject', 'Folders the assistant can search and read with the knowledge tools in {project}.', { project: projectLabel })
+      : jt('knowledge.foldersDescription', 'Folders the assistant can search and read with the knowledge tools.');
+    var rowsHtml = !hasScope
+      ? '<p class="settings-note">' + escapeHtml(jt('knowledge.openChatToManage', 'Open a chat or project to manage its knowledge folders. Knowledge folders are scoped per project.')) + '</p>'
+      : view.roots.length
+        ? view.roots.map(function (entry) {
+          return buildRowHtml(entry, view.pendingRemoveId, catalog);
+        }).join('')
+        : '<p class="settings-note">' + escapeHtml(jt('knowledge.noFoldersRegistered', 'No folders registered yet. Registered folders become searchable by the assistant.')) + '</p>';
 
     var browseButtonHtml = hasPicker
       ? actionButton({
         plain: true,
         className: 'settings-secondary',
         label: jt('knowledge.browse', 'Browse…'),
-        disabled: view.addBusy,
+        disabled: controlsDisabled,
         dataset: { 'knowledge-folders-action': 'browse' },
       })
       : '';
 
     return ''
-      + '<div class="settings-group knowledge-folders-group" role="group" aria-labelledby="knowledgeFoldersHeading" id="' + GROUP_ID + '">'
+      + '<div class="settings-group knowledge-folders-group' + (hasScope ? '' : ' knowledge-folders-group--disabled') + '" role="group" aria-labelledby="knowledgeFoldersHeading" id="' + GROUP_ID + '" data-scope-available="' + (hasScope ? 'true' : 'false') + '">'
       + '<h4 class="settings-group-heading" id="knowledgeFoldersHeading">' + escapeHtml(jt('knowledge.foldersHeading', 'Knowledge folders')) + '</h4>'
-      + '<p class="settings-group-copy">' + escapeHtml(jt('knowledge.foldersDescription', 'Folders the assistant can search and read with the knowledge tools.')) + '</p>'
+      + '<p class="settings-group-copy">' + escapeHtml(descriptionText) + '</p>'
       + '<div class="knowledge-folders-list">' + rowsHtml + '</div>'
       + '<div class="knowledge-folders-add-row">'
       + resolveTextField()({
         id: 'knowledgeFolderPathInput',
         placeholder: jt('knowledge.folderPathPlaceholder', 'C:\\Users\\you\\Documents\\notes'),
-        value: view.addInputValue || '',
-        disabled: view.addBusy,
+        value: hasScope ? (view.addInputValue || '') : '',
+        disabled: controlsDisabled,
         ariaLabel: jt('knowledge.folderPathLabel', 'Folder path to register'),
         className: 'knowledge-folders-add-input',
       })
@@ -198,12 +220,12 @@
         plain: true,
         className: 'settings-primary',
         label: view.addBusy ? jt('knowledge.adding', 'Adding…') : jt('knowledge.addFolder', 'Add folder'),
-        disabled: view.addBusy,
+        disabled: controlsDisabled,
         dataset: { 'knowledge-folders-action': 'add' },
       })
       + '</div>'
-      + '<div class="settings-note knowledge-folders-error" aria-live="polite">' + escapeHtml(view.errorMessage || '') + '</div>'
-      + (catalog ? catalog.blockHtml({ hasFolders: view.roots.length > 0 }) : '')
+      + '<div class="settings-note knowledge-folders-error" aria-live="polite">' + escapeHtml(hasScope ? (view.errorMessage || '') : '') + '</div>'
+      + (hasScope && catalog ? catalog.blockHtml({ hasFolders: view.roots.length > 0 }) : '')
       + '</div>';
   }
 
@@ -214,6 +236,9 @@
     var documentRef = d.documentRef || windowRef.document || null;
     var disposalFence = resolveAsyncFence().createDisposalFence();
     var appendClientLog = typeof d.appendClientLog === 'function' ? d.appendClientLog : function noop() {};
+    var refreshComposerToolToggles = typeof d.refreshComposerToolToggles === 'function'
+      ? d.refreshComposerToolToggles
+      : function noop() {};
     var stepModal = d.stepModal
       || (root && root.inventoryStepModal)
       || (typeof require === 'function' ? require('../inventory/step-modal') : null)
@@ -222,6 +247,20 @@
     var unsubscribeChanged = null;
     var confirmRemoveId = '';
     var bound = false;
+    var lastRenderedScopeKey = null;
+
+    function notifyComposerToolsChanged() {
+      try {
+        Promise.resolve(refreshComposerToolToggles()).catch(function () {});
+      } catch (_error) {
+        /* fail-soft */
+      }
+    }
+
+    function scopeSignature(scope) {
+      if (!scope) return '';
+      return scope.sessionId + '\u0000' + scope.projectId + '\u0000' + resolveProjectLabel(state, scope.projectId);
+    }
 
     var view = resolveKnowledgeScope().createKnowledgeView();
     var catalogModule = resolveCatalog();
@@ -236,12 +275,7 @@
     }) : null;
 
     function isFeatureEnabled() {
-      return Boolean(
-        state
-        && state.features
-        && state.features.featureFlags
-        && state.features.featureFlags.knowledge_layer === true
-      );
+      return true;
     }
 
     function knowledgeBridge() {
@@ -291,15 +325,24 @@
 
     function render() {
       if (!isFeatureEnabled()) {
+        lastRenderedScopeKey = null;
         removeExistingGroup();
         return;
       }
       var scope = scopeRuntime.capture();
       if (!scope) {
-        removeExistingGroup();
-        return;
-      }
-      if (!scopeRuntime.isView(scope)) {
+        if (view.sessionId || view.projectId || view.roots.length) {
+          confirmRemoveId = '';
+          view.roots = [];
+          view.pendingRemoveId = '';
+          view.addBusy = false;
+          view.addInputValue = '';
+          view.errorMessage = '';
+          view.sessionId = '';
+          view.projectId = '';
+          view.revision = null;
+        }
+      } else if (!scopeRuntime.isView(scope)) {
         scopeRuntime.prepare(scope);
         if (bound && !scopeRuntime.isLoading(scope)) {
           void scopeRuntime.refresh(scope);
@@ -311,15 +354,16 @@
       }
       // Preserve a half-typed path across re-renders (opening the Remove
       // confirm re-renders the group and would otherwise wipe the input).
-      var liveInput = card.querySelector('#knowledgeFolderPathInput');
+      var liveInput = scope ? card.querySelector('#knowledgeFolderPathInput') : null;
       if (liveInput && !view.addBusy) {
         view.addInputValue = String(liveInput.value || '');
       }
       var bridge = knowledgeBridge();
       var hasPicker = Boolean(bridge && typeof bridge.chooseFolder === 'function');
-      var html = buildGroupHtml(view, hasPicker, catalog);
+      var projectLabel = scope ? resolveProjectLabel(state, scope.projectId) : '';
+      var html = buildGroupHtml(view, hasPicker, catalog, { hasScope: Boolean(scope), projectLabel: projectLabel });
       var existing = card.querySelector('#' + GROUP_ID);
-      var focusKey = catalog ? catalog.captureFocus() : '';
+      var focusKey = scope && catalog ? catalog.captureFocus() : '';
       // First insert goes in the page grid, right after Files and documents.
       var filesHeading = existing ? null : card.querySelector('#toolsFilesHeading');
       var filesGroup = filesHeading ? filesHeading.closest('.settings-group') : null;
@@ -330,7 +374,8 @@
       } else {
         card.insertAdjacentHTML('beforeend', html);
       }
-      if (catalog) catalog.restoreFocus(focusKey);
+      lastRenderedScopeKey = scopeSignature(scope);
+      if (scope && catalog) catalog.restoreFocus(focusKey);
       renderConfirmModalIfNeeded();
     }
 
@@ -360,6 +405,7 @@
       if (result && result.ok === true) {
         view.addInputValue = '';
         view.errorMessage = '';
+        notifyComposerToolsChanged();
         return refreshFromService(scope);
       }
       var reason = result && result.reason;
@@ -481,6 +527,7 @@
           view.pendingRemoveId = '';
           if (result && result.ok === true) {
             view.errorMessage = '';
+            notifyComposerToolsChanged();
             return refreshFromService(scope);
           }
           view.errorMessage = mapRemoveFolderReason(result && result.reason);
@@ -540,14 +587,30 @@
       }
     }
 
-    // Re-run after feature hydration because the boot seed omits knowledge_layer;
-    // subscription and mounting are idempotent.
+    function syncScope() {
+      if (!isFeatureEnabled()) {
+        lastRenderedScopeKey = null;
+        removeExistingGroup();
+        return;
+      }
+      var scope = scopeRuntime.capture();
+      var nextKey = scopeSignature(scope);
+      var card = findToolsCard();
+      var mounted = Boolean(card && card.querySelector('#' + GROUP_ID));
+      if (mounted && nextKey === lastRenderedScopeKey) {
+        return;
+      }
+      render();
+    }
+
+    // Re-run after feature hydration; subscription and mounting are idempotent.
     function syncFeatureState() {
       if (!isFeatureEnabled()) {
         if (typeof unsubscribeChanged === 'function') {
           try { unsubscribeChanged(); } catch (_error) { /* ignore */ }
           unsubscribeChanged = null;
         }
+        lastRenderedScopeKey = null;
         removeExistingGroup();
         if (catalog) catalog.syncFeatureState();
         return;
@@ -558,9 +621,15 @@
         // Changed pushes carry the snapshot — no getState round-trip needed.
         unsubscribeChanged = bridge.onChanged(disposalFence.guard(function (snapshot) {
           scopeRuntime.applyChanged(snapshot);
+          notifyComposerToolsChanged();
         }));
       }
-      refreshFromService(scopeRuntime.capture());
+      var scope = scopeRuntime.capture();
+      if (scope) {
+        refreshFromService(scope);
+      } else {
+        syncScope();
+      }
     }
 
     function bind() {
@@ -590,6 +659,7 @@
         documentRef.removeEventListener('click', handleClick);
         documentRef.removeEventListener('keydown', handleKeydown);
       }
+      lastRenderedScopeKey = null;
       removeExistingGroup();
       var backdrop = documentRef && documentRef.querySelector('[data-step-modal="' + CONFIRM_MODAL_ID + '"]');
       if (backdrop && backdrop.parentNode) {
@@ -601,6 +671,7 @@
       bind: bind,
       dispose: dispose,
       render: render,
+      syncScope: syncScope,
       syncFeatureState: syncFeatureState,
       isFeatureEnabled: isFeatureEnabled,
       _view: view,

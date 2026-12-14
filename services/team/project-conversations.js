@@ -3,7 +3,7 @@
 // The member's open shared conversations for one team (row 123 slice 3-9; TEAM_PROJECTS_SPEC "Approvals"). It holds
 // no history: `open` reads the host's snapshot and answers it, then forwards that conversation's live events
 // (`chat_stream`, `session_changed`, `decision_changed`, `approval_unattended`, and row 223's `team_conv_typing`,
-// `team_conv_queue_changed` and `team_conv_gpu_wait`), each rebuilt (project-answers.js), on the `team.onProject` push. Nothing of a conversation
+// `team_conv_queue_changed` and `team_conv_gpu_wait`, and row 145's `team_exec_output`), each rebuilt (project-answers.js), on the `team.onProject` push. Nothing of a conversation
 // is written to disk. At most eight are open per team; an event for one that is not open is not forwarded.
 //
 // Viewing: while a conversation is open, `session.view` goes every 20 s (the host keeps a record 45 s) and once at
@@ -52,7 +52,7 @@
 // copy cannot take it (no row came, a read is in flight, the revision moved, a row it does not hold) the page is read as
 // before. A thread's reply counts heard while a read was in flight are kept over the older counts that read answers.
 
-const { checkedEvent, projectAnswer } = require('./project-answers');
+const { EXEC_EVENTS, checkedEvent, projectAnswer } = require('./project-answers');
 const { noteThreadChange, patchedSnapshot, withNewerCounts } = require('./project-conversation-copy');
 const { forceLocalFailure } = require('./force-local-hold');
 const { failureAnswer, invalidRequest, teamFailure } = require('./team-errors');
@@ -84,7 +84,7 @@ const ROOM = Object.freeze({ conversationMessagePost: 'team.project.message.post
 const DECISIONS = Object.freeze({ conversationDecide: 'approval.resolve', conversationAnswer: 'questions.answer',
   conversationDecline: 'questions.decline', conversationResume: 'team.project.approval.resume' }); // row 223 Phase 5: Resume now
 const FORWARDED = new Set(['chat_stream', 'session_changed', 'decision_changed', 'approval_unattended', 'team_conv_typing',
-  'team_conv_queue_changed', 'team_conv_gpu_wait', 'team_conv_thread_changed']);
+  'team_conv_queue_changed', 'team_conv_gpu_wait', 'team_conv_thread_changed', ...Object.keys(EXEC_EVENTS)]); // row 145 E1: live command output
 // Slice 3-10: the forwarded events after which the snapshot is read again (see above).
 // `started` too (2026-11-16): the prompt is saved when its turn starts, so every viewer sees it then, not at the end;
 // and every way a turn ends, so a stopped or failed turn's saved row replaces the running one. Row 171: each tool call
@@ -112,11 +112,17 @@ function preferenceParams({ preferred_model: model, reasoning_effort: effort, te
       .map((name) => [name, tools[name]])) } : {}) };
 }
 
+// Who holds an open conversation: Remote Control names itself; every other caller is Desktop's own window.
+const holderOf = (holder) => (holder === 'remote' ? 'remote' : 'desktop');
+
 function createProjectConversations({
   manager, teamId, push = () => {}, log = () => {}, isHeld = () => false, online = () => false,
   timers = { setInterval, clearInterval }, projectOf = () => null,
 }) {
-  const open = new Map(); // session id -> { projectId, revision, viewTimer, reading, again }
+  // session id -> { projectId, revision, viewTimer, reading, again, holders }. `holders` names who has the conversation
+  // open: Desktop's own window ('desktop') and Remote Control's phones ('remote'). The entry, its view timer and its
+  // pushes last until the last holder closes it (JB-004), so a phone leaving does not close Desktop's view, or the reverse.
+  const open = new Map();
   const uploads = new Map(); // upload id -> AbortController
   let stopped = false;
   const say = (level, event, fields = {}) => { try { log(level, event, { team_id: teamId, ...fields }); } catch { /* best effort */ } };
@@ -149,7 +155,7 @@ function createProjectConversations({
     }
   }
 
-  async function openConversation(sessionId, before) {
+  async function openConversation(sessionId, before, holder) {
     if (before !== undefined && !open.has(sessionId)) return invalidRequest('team_conversation_not_open');
     if (!open.has(sessionId) && open.size >= MAX_OPEN) return invalidRequest('team_conversation_limit');
     const startedSeq = open.get(sessionId)?.threadSeq ?? 0;
@@ -169,6 +175,7 @@ function createProjectConversations({
     if (answer.ok !== true || stopped) return answer.ok === true ? invalidRequest('team_disposed') : answer;
     const known = open.get(sessionId);
     if (known) {
+      if (before === undefined) known.holders.add(holder);
       known.revision = answer.snapshot.session.revision;
       // An older page is not a new look at the conversation.
       if (before === undefined) {
@@ -182,7 +189,8 @@ function createProjectConversations({
     }
     if (open.size >= MAX_OPEN) return invalidRequest('team_conversation_limit');
     const entry = { projectId: projectOf(sessionId), revision: answer.snapshot.session.revision, viewTimer: null,
-      reading: false, again: false, snapshot: before === undefined ? answer.snapshot : null, snapshotSeq: 0 };
+      reading: false, again: false, snapshot: before === undefined ? answer.snapshot : null, snapshotSeq: 0,
+      holders: new Set([holder]) };
     entry.viewTimer = every(VIEW_INTERVAL_MS, () => { void view(sessionId); });
     open.set(sessionId, entry);
     void view(sessionId);
@@ -202,15 +210,20 @@ function createProjectConversations({
     open.delete(sessionId);
   }
 
-  function closeConversation(sessionId) {
+  // One holder lets go; the conversation stays open while another still holds it.
+  function closeConversation(sessionId, holder) {
     const entry = open.get(sessionId);
-    if (entry) forget(sessionId, entry);
+    if (entry) {
+      entry.holders.delete(holder);
+      if (entry.holders.size === 0) forget(sessionId, entry);
+    }
     return { ok: true };
   }
 
-  // Every open conversation of the team, forgotten at once (nothing a later open does is undone).
-  function closeAll() {
-    for (const [sessionId, entry] of [...open]) forget(sessionId, entry);
+  // Every open conversation of the team that this holder has, let go at once (a renderer reload lets go of Desktop's;
+  // a phone's stay open). Nothing a later open does is undone.
+  function closeAll(holder) {
+    for (const sessionId of [...open.keys()]) closeConversation(sessionId, holder);
     return { ok: true };
   }
 
@@ -312,14 +325,15 @@ function createProjectConversations({
     }
   }
 
-  async function call(method, value) {
+  async function call(method, value, { holder: who } = {}) {
     if (isHeld()) return forceLocalFailure();
+    const holder = holderOf(who);
     if (method === 'conversationAttach') return attach(value);
     if (method === 'conversationAttachCancel') { uploads.get(value.upload_id)?.abort(); return { ok: true }; }
     const sessionId = value.session_id;
-    if (method === 'conversationOpen') return openConversation(sessionId, value.before_message_id);
-    if (method === 'conversationClose') return closeConversation(sessionId);
-    if (method === 'conversationCloseAll') return closeAll();
+    if (method === 'conversationOpen') return openConversation(sessionId, value.before_message_id, holder);
+    if (method === 'conversationClose') return closeConversation(sessionId, holder);
+    if (method === 'conversationCloseAll') return closeAll(holder);
     if (Object.hasOwn(WRITES, method)) return write(method, value);
     if (Object.hasOwn(ROOM, method)) return room(method, value);
     if (Object.hasOwn(DECISIONS, method)) {

@@ -20,6 +20,7 @@ const { exportHostedTeam } = require('../../server/team/team-export');
 const { createTeamHostKey } = require('../../server/team/keygen');
 const { restoreHostedTeam } = require('../../server/team/team-restore');
 const { PASSWORD, createMaintenanceFixture, snapshot } = require('./helpers/team-maintenance-fixture');
+require('./helpers/memo-scrypt').stubForFile();
 
 const WINDOWS = process.platform === 'win32';
 const HEADER = 42;

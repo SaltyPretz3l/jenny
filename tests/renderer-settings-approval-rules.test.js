@@ -12,7 +12,7 @@ const actionButton = require('../renderer/inventory/action-button');
 const selectField = require('../renderer/inventory/select-field');
 const { loadRendererApp, waitForUi } = require('./helpers/renderer-shell-harness');
 
-const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+const flush = () => new Promise((resolve) => setImmediate(resolve));
 
 function harness() {
   const dom = new JSDOM('<div id="host"></div>');

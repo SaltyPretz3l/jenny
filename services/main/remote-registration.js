@@ -19,6 +19,7 @@
 // listeners. A payload is never logged: pairing answers carry the link.
 
 const { JENNY_SHELL_BRIDGE_DESCRIPTORS, registerIpcInvokeHandlers } = require('../ipc-contract');
+const { isBackendRuntimeReady } = require('../backend/backend-observed-status');
 
 function noop() {}
 
@@ -59,12 +60,12 @@ function whenBackendStarted(backendService, fn) {
   if (!backendService || typeof backendService.on !== 'function') return noop;
   let status;
   try { status = backendService.getBackendStatus?.() || null; } catch { status = null; }
-  if (status && STARTED_PHASES.has(status.phase)) {
+  if (status && (isBackendRuntimeReady(status) || STARTED_PHASES.has(status.phase))) {
     const handle = setImmediate(fn);
     return () => clearImmediate(handle);
   }
   const onStatus = (next) => {
-    if (!STARTED_PHASES.has(next?.phase)) return;
+    if (!isBackendRuntimeReady(next) && !STARTED_PHASES.has(next?.phase)) return;
     backendService.off?.('backend-status', onStatus);
     fn();
   };

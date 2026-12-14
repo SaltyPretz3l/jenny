@@ -39,7 +39,7 @@
   const PLACE_GUARD_MS = 500;
   const FOLLOW_SLACK_PX = 4;
 
-  const stringUtils = globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null);
+  const stringUtils = globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null);
   if (!stringUtils || typeof stringUtils.escapeHtml !== 'function') {
     throw new Error('renderer/shared/string-utils.js must load before renderer/chat/renderer-approval-dock.js');
   }

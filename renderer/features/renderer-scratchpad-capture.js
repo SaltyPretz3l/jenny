@@ -20,7 +20,8 @@
   'use strict';
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
 
-  const MAX_CAPTURE_CHARS = 4000;
+  const limits = globalThis.rendererScratchpadLimits || (typeof require === 'function' ? require('./renderer-scratchpad-limits.js') : null);
+  const MAX_CAPTURE_CHARS = limits.MAX_NOTE_CHARS;
   const INPUT_ID = 'scratchpadCaptureInput';
 
   function noop() {}
@@ -31,7 +32,7 @@
     const textFieldImpl = typeof deps.textField === 'function' ? deps.textField : null;
     const showToastMessage = typeof deps.showToastMessage === 'function' ? deps.showToastMessage : noop;
     const appendClientLog = typeof deps.appendClientLog === 'function' ? deps.appendClientLog : noop;
-    const escapeHtml = typeof deps.escapeHtml === 'function' ? deps.escapeHtml : (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+    const escapeHtml = typeof deps.escapeHtml === 'function' ? deps.escapeHtml : (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
     let rootEl = null;
     let keydownHandler = null;
     let clickHandler = null;

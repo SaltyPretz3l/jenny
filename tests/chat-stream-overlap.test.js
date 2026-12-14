@@ -430,15 +430,12 @@ test('startActiveTurn CAS guard: a stale write is rejected once a different stre
   assert.equal(sessionRecords.get('session_cas_guard').stream_id, 'stream_a', 'A must remain the owner');
 });
 
-test('setActiveTurn CAS guard: electron-session-store and session-shadow-store both honor expectedPriorStreamId', () => {
+test('setActiveTurn CAS guard: electron-session-store honors expectedPriorStreamId', () => {
   const {
     ElectronSessionStore,
   } = require('../services/backend/electron-session-store');
-  const {
-    SessionShadowStore,
-  } = require('../services/backend/session-shadow-store');
 
-  for (const StoreClass of [ElectronSessionStore, SessionShadowStore]) {
+  for (const StoreClass of [ElectronSessionStore]) {
     const tempDir = createTrackedTempDir('jenny-cas-guard-store-');
     const filePath = path.join(tempDir, 'store.json');
     const store = new StoreClass(filePath);

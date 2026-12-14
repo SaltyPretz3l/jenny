@@ -2,11 +2,65 @@
 
 from __future__ import annotations
 
+import logging
 import threading
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any, Callable, Iterator
+
+from sidecar.runtime.diagnostics import log_event
+
+logger = logging.getLogger("sidecar.ai.container")
+
+
+def _close_stack_resource(resource_name: str, close_func: Callable[[], object] | None) -> None:
+    if not callable(close_func):
+        return
+    try:
+        close_func()
+    except Exception as error:  # noqa: BLE001
+        log_event(
+            logger,
+            logging.WARNING,
+            component="ai.container",
+            event="ai.container.resource_close_failed",
+            message=f"{resource_name} close failed: {type(error).__name__}",
+            status="failure",
+            data={
+                "resource": resource_name,
+                "error_type": type(error).__name__,
+            },
+        )
+
+
+def _close_engine(engine: Any, phase: str) -> None:
+    try:
+        engine.unload_model()
+    except Exception as error:  # noqa: BLE001
+        log_event(
+            logger,
+            logging.WARNING,
+            component="ai.container",
+            event="ai.container.engine_unload_failed",
+            message=f"Engine unload failed during {phase}: {type(error).__name__}",
+            status="failure",
+            data={"error_type": type(error).__name__},
+        )
+    _close_stack_resource("engine", engine.close)
+
+
+def _close_replaced_stack(previous_stack: Any | None, ledger: Any = None) -> None:
+    if previous_stack is None:
+        return
+    # A resource a later generation still uses stays open until its last user retires.
+    last_user = ledger.release(previous_stack) if ledger is not None else None
+    # Same order as container_reuse.REUSABLE_RESOURCES (imported lazily, so spelled out here).
+    for name in ("monitor_manager", "mcp_client", "memory_store"):
+        resource = getattr(previous_stack, name)
+        if last_user is None or id(resource) in last_user:
+            _close_stack_resource(name, resource.close)
+    _close_engine(previous_stack.engine, "reconfigure")
 
 
 @dataclass

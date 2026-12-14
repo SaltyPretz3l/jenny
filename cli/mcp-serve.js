@@ -77,9 +77,7 @@ function rpcError(code, message, data) {
   return Object.assign(new Error(message), { rpc: { code, message, ...(data !== undefined ? { data } : {}) } });
 }
 
-function isRecord(value) {
-  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
-}
+const { isRecord } = require('../services/value-utils');
 
 // Frames go nowhere in MCP mode (the result is the tool result); only the
 // diagnostics reach stderr.

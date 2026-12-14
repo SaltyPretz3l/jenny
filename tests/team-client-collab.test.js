@@ -356,9 +356,11 @@ test('through the client, a project_sub updated event reaches the renderer witho
 const HOST_SETTINGS = (extra = {}) => ({ project_id: PROJECT, rev: 3, review_mode: 'any_writer', protected_paths: [], approval_ttl_ms: 600000,
   default_model: null, pulse: { enabled: true, events: ['plan', 'upload'] }, execution_mode: 'off', updated_by: ME.member_id,
   updated_at: AT, ...extra });
-// Row 223 Phase 5: the answer also carries the review mode, protected paths, approval wait and default model (execution_mode is dropped).
+// Row 223 Phase 5: the answer also carries the review mode, protected paths, approval wait and default model. Row 145 E1: and the
+// checked command mode and dependency report, with `off` and no report when an older host sends neither.
 const FIVE = (extra = {}) => ({ project_id: PROJECT, rev: 3, review_mode: 'any_writer', protected_paths: [], approval_ttl_ms: 600000,
-  default_model: null, pulse: { enabled: true, events: ['plan', 'upload'] }, updated_by: ME.member_id, updated_at: AT, ...extra });
+  default_model: null, pulse: { enabled: true, events: ['plan', 'upload'] }, execution_mode: 'off',
+  deps: { state: 'none', prepared_at: null, prepared_by: null, reason: null }, updated_by: ME.member_id, updated_at: AT, ...extra });
 
 test('the settings answers pass only the five checked fields, for the project asked, for get and set alike', () => {
   for (const operation of ['team.project.settings.get', 'team.project.settings.set']) {
@@ -378,6 +380,8 @@ test('a settings answer that fails any check is refused as an invalid answer', (
     { pulse: { enabled: true } }, { pulse: null }, { pulse: undefined }, { pulse: { enabled: true, events: 'plan' } },
     { pulse: { enabled: true, events: ['plan', 'upload', 'conversation', 'approval', 'plan'] } },
     { updated_by: 'someone' }, { updated_by: undefined }, { updated_at: 'yesterday' }, { updated_at: undefined }, { updated_at: 5 },
+    { execution_mode: 'host' }, { deps: { state: 'mystery', prepared_at: null, prepared_by: null, reason: null } },
+    { deps: { state: 'failed', prepared_at: null, prepared_by: null, reason: 'Free text!' } }, { deps: 'ready' },
   ];
   for (const change of bad) {
     const answer = projectAnswer('team.project.settings.get', { ok: true, settings: HOST_SETTINGS(change) }, asked);

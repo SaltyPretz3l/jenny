@@ -118,3 +118,62 @@
   margin-block-start: var(--space-1);
   font-variant-numeric: tabular-nums;
 }
+
+/* Row 187 W2: the GPU side's wrapper lays out as if it were not there (the body grid places its children). */
+.session-rail-perf-gpu { display: contents; }
+
+/* Row 187 W2: one closed line per loaded model, opening to its memory split, then "Using the GPU now"
+   (programs by how busy they keep the GPU, busiest first). Both sit in the GPU notes above. */
+.session-rail-perf-model > summary {
+  font-variant-numeric: tabular-nums;
+}
+
+.session-rail-perf-model-total {
+  float: inline-end;
+  color: var(--text-secondary);
+}
+
+.session-rail-perf-split {
+  display: grid;
+  gap: var(--space-1);
+  margin-block-start: var(--space-2);
+  padding-inline-start: var(--space-6);
+}
+
+.session-rail-perf-split-row,
+.session-rail-perf-use-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-4);
+  font-variant-numeric: tabular-nums;
+}
+
+.session-rail-perf-split-row > span:first-child,
+.session-rail-perf-use-name {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.session-rail-perf-split-value,
+.session-rail-perf-use-share {
+  color: var(--text-secondary);
+}
+
+.session-rail-perf-split-na {
+  padding-inline-start: var(--space-6);
+}
+
+.session-rail-perf-use {
+  gap: var(--space-1);
+}
+
+.session-rail-perf-use-title {
+  margin: 0;
+  color: var(--text-muted);
+}
+
+.session-rail-perf-use-row {
+  color: var(--text-secondary);
+}

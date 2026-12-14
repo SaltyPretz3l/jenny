@@ -209,7 +209,7 @@ test('shell config service rejects invalid reminder upserts', () => {
 test('shell config v20 exposes setup, assistant identity, and Codex CLI defaults', () => {
   const normalized = normalizeState({});
 
-  assert.equal(CONFIG_VERSION, 62);
+  assert.equal(CONFIG_VERSION, 63);
   assert.equal(normalized.workspaceIde.preferences.showGenerated, false);
   assert.deepEqual(normalized.codexCli, DEFAULT_CODEX_CLI);
   assert.deepEqual(normalized.setup, {
@@ -872,6 +872,7 @@ test('shell config service migrates v6 tool toggles and feature overrides into t
     subagents: true,
     lsp: true, // never saved in v6: the default, on since row 224 C8c
     computer: true,
+    dataset: true, // never saved in v6: the default, on (row 238)
   });
   assert.equal(state.tools.todo, undefined);
   assert.equal(state.toolsWorktreeEnabled, false);

@@ -1,6 +1,6 @@
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('../shared/string-utils'));
+    module.exports = factory(require('../../shared/string-utils'));
     return;
   }
   root.rendererToolTestSummary = factory(root.stringUtils);
@@ -141,7 +141,6 @@
       const name = String(item.name || file);
       const base = file.split(/[\\/]/).pop();
       return `<li class="tool-test-progress-fail" role="link" tabindex="0" data-test-progress-fail="${index}" data-test-name="${escapeHtml(name)}" title="${escapeHtml(file ? `${file} · ${name}` : name)}">`
-        + '<span class="status-dot status-dot--error" aria-hidden="true"></span>'
         + `<span class="tool-test-progress-fail-name">${escapeHtml(name)}</span>`
         + (base && base !== name ? `<span class="tool-test-progress-fail-file">${escapeHtml(base)}</span>` : '')
         + '</li>';

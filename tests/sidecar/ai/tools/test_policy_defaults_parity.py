@@ -1,36 +1,52 @@
-"""The built-in tool policy defaults are one table in two languages.
+"""The built-in tool policy defaults are derived from one manifest in two languages.
 
-``services/tools/tool-policy-evaluator.js`` (Electron-owned tools) and
-``sidecar/ai/tools/policy.py`` (sidecar tools) each carry a default decision per
-tool; a tool present in one and missing from the other falls through to the
-side-effecting ``ask`` default on that side only (tool review, 2026-10-19:
-``home`` was missing from the Python table).
+Both ``services/tools/tool-policy-evaluator.js`` (Electron-owned tools) and
+``sidecar/ai/tools/policy_rules.py`` (sidecar tools) derive their built-in
+defaults from ``services/tools/tool-manifest.json`` (``policy_default``).
+This test verifies that both live runtime tables agree with each other and with
+the manifest.
 """
 
 from __future__ import annotations
 
-import re
+import json
+import subprocess
 from pathlib import Path
 
 from sidecar.ai.tools import policy
 
 _REPO_ROOT = Path(__file__).resolve().parents[4]
 _EVALUATOR = _REPO_ROOT / "services" / "tools" / "tool-policy-evaluator.js"
-_ENTRY_RE = re.compile(r"^  (?:'([^']+)'|([A-Za-z_][A-Za-z0-9_]*)): '(auto|ask|deny)',$")
+_MANIFEST = _REPO_ROOT / "services" / "tools" / "tool-manifest.json"
 
 
 def _javascript_defaults() -> dict[str, str]:
-    source = _EVALUATOR.read_text(encoding="utf-8")
-    start = source.index("const DEFAULT_TOOL_DEFAULTS = Object.freeze({")
-    end = source.index("});", start)
-    table: dict[str, str] = {}
-    for line in source[start:end].splitlines():
-        match = _ENTRY_RE.match(line.rstrip("\r"))
-        if match:
-            table[match.group(1) or match.group(2)] = match.group(3)
-    assert table, "could not parse DEFAULT_TOOL_DEFAULTS from the JS evaluator"
-    return table
+    script = (
+        f"const {{ DEFAULT_TOOL_DEFAULTS }} = require({json.dumps(str(_EVALUATOR))});"
+        "process.stdout.write(JSON.stringify(DEFAULT_TOOL_DEFAULTS));"
+    )
+    completed = subprocess.run(
+        ["node", "-e", script],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    table = json.loads(completed.stdout)
+    assert isinstance(table, dict) and table, "JS evaluator returned empty DEFAULT_TOOL_DEFAULTS"
+    return {str(key): str(value) for key, value in table.items()}
+
+
+def _manifest_defaults() -> dict[str, str]:
+    payload = json.loads(_MANIFEST.read_text(encoding="utf-8"))
+    return {
+        str(entry["name"]): str(entry["policy_default"])
+        for entry in payload["tools"]
+        if isinstance(entry.get("policy_default"), str)
+    }
 
 
 def test_javascript_and_python_default_tables_agree() -> None:
-    assert _javascript_defaults() == dict(policy._DEFAULT_TOOL_DEFAULTS)
+    expected = _manifest_defaults()
+    assert expected
+    assert dict(policy._DEFAULT_TOOL_DEFAULTS) == expected
+    assert _javascript_defaults() == expected

@@ -10,7 +10,6 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const {
-  buildAgentProgressSnapshot,
   createTerminalMergeUtils,
 } = require('../renderer/chat/renderer-stream-handler-terminal-merge');
 
@@ -47,27 +46,6 @@ function createHarness() {
 function ids(messages) {
   return messages.map((message) => String(message.id));
 }
-
-test('subagent progress snapshots survive terminal errors unless a matching validated report exists', () => {
-  const step = {
-    taskType: 'sub_agent', toolCallId: 'call-1', childTaskId: 'child-1', status: 'running',
-  };
-  const message = { agent_status_steps: [step] };
-  assert.deepEqual(buildAgentProgressSnapshot(message, [], true), [step]);
-  assert.deepEqual(buildAgentProgressSnapshot(message, [{
-    tool_result: { call_id: 'call-other', metadata: { subagent_report: {
-      task_id: 'other', status: 'completed', summary: 'Done.', evidence: [], tools_used: [], uncertainties: [],
-    } } },
-  }], true), [step]);
-  assert.deepEqual(buildAgentProgressSnapshot(message, [{
-    tool_result: { call_id: 'call-1', metadata: { subagent_report: {} } },
-  }], true), [step], 'malformed reports cannot suppress the fallback snapshot');
-  assert.equal(buildAgentProgressSnapshot(message, [{
-    tool_result: { call_id: 'call-1', metadata: { subagent_report: {
-      task_id: 'child-1', status: 'completed', summary: 'Done.', evidence: [], tools_used: [], uncertainties: [],
-    } } },
-  }], true), null);
-});
 
 test('equal-length snapshots preserve the local-only message (one local swapped for one durable)', () => {
   const { utils, logs } = createHarness();

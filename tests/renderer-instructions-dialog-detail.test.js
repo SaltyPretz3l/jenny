@@ -14,11 +14,11 @@ const { createInstructionsDialog } = require('../renderer/features/renderer-inst
 
 const NOW = Date.parse('2026-12-05T10:00:00.000Z');
 const FINGERPRINT = 'a'.repeat(64);
-const NAMES = { agentj: 'agentj.md', bootstrap_soul: 'BOOTSTRAP/SOUL.md' };
+const NAMES = { agentj: 'agentj.md', agents_md: 'AGENTS.md', bootstrap_soul: 'BOOTSTRAP/SOUL.md' };
 const flush = async (n = 6) => { for (let i = 0; i < n; i += 1) await new Promise((resolve) => setImmediate(resolve)); };
 const okRead = (file, text) => ({
   schema_version: 1, ok: true, session_id: 's1', file, name: NAMES[file], text, truncated: false, size_bytes: Buffer.byteLength(text),
-  max_bytes: file === 'agentj' ? 8192 : 24576, modified_at: '2026-12-01T10:00:00.000Z', fingerprint: FINGERPRINT,
+  max_bytes: file === 'agentj' || file === 'agents_md' ? 8192 : 24576, modified_at: '2026-12-01T10:00:00.000Z', fingerprint: FINGERPRINT,
 });
 const formatTokens = (n) => (n >= 1000 ? `${(n / 1000).toFixed(1).replace(/\.0$/, '')}k` : String(n));
 
@@ -30,7 +30,7 @@ function fakeFactory(doc) {
   const state = { opts: null, selected: null, open: false };
   const dialog = {
     open(opts) { state.opts = opts; state.open = true; return true; },
-    setList(model) { if (model.selectedId && model.selectedId !== state.selected) dialog.select(model.selectedId); },
+    setList(model) { state.lastList = model; if (model.selectedId && model.selectedId !== state.selected) dialog.select(model.selectedId); },
     select(id) { state.selected = id; state.opts.onSelect(id, detail); return true; },
     detailEl: () => detail,
     footerEl: () => footer,
@@ -46,12 +46,12 @@ function fakeFactory(doc) {
   return { dialog, state, detail, tryClose };
 }
 
-function harness({ displayPath = 'D:\\Work\\jenny', copyText } = {}) {
+function harness({ displayPath = 'D:\\Work\\jenny', copyText, files } = {}) {
   const dom = new JSDOM('<body></body>', { pretendToBeVisual: true });
   const doc = dom.window.document;
   const fake = fakeFactory(doc);
   const chat = { sessionId: 's1', projectId: 'p1', displayPath };
-  const fileMap = { agentj: okRead('agentj', 'Be kind.'), bootstrap_soul: okRead('bootstrap_soul', 'I am the soul.') };
+  const fileMap = files || { agentj: okRead('agentj', 'Be kind.'), bootstrap_soul: okRead('bootstrap_soul', 'I am the soul.') };
   const log = { writes: [], copied: [] };
   const sourceDeps = {
     chatWorkspaceApi: {
@@ -60,7 +60,7 @@ function harness({ displayPath = 'D:\\Work\\jenny', copyText } = {}) {
     },
     personalityApi: { getState: async () => ({ files: { personality: { body: 'Warm and direct.', chars: 16 } } }) },
     skillsApi: { getState: async () => ({ entries: [] }) },
-    contextPreview: { latest: () => ({ data: {} }), project: () => ({ detail: { categories: [{ key: 'instructions', tokens: 1100, items: [{ id: 'workspace_instructions', name: 'agentj.md', tokens: 1100 }] }], notLoaded: { tokens: 0, items: [] } } }) },
+    contextPreview: { latest: () => ({ data: {} }), project: () => ({ detail: { categories: [{ key: 'instructions', tokens: 1100, items: [{ id: 'workspace_instructions', name: 'agentj.md', tokens: 1100 }, { id: 'workspace_instructions_fallback', name: 'AGENTS.md', tokens: 320 }] }], notLoaded: { tokens: 0, items: [] } } }) },
   };
   const instructions = createInstructionsDialog({
     document: doc, dialogFactory: () => fake.dialog, sources, sourceDeps, now: () => NOW, formatTokens,
@@ -262,4 +262,28 @@ test('with a changed draft the switcher shows the unsaved bar first: Keep editin
   assert.deepEqual(h.log.writes.map((write) => write.text), ['Be kind and brief.']);
   assert.deepEqual(seen, ['memory', 'memory']);
   assert.equal(h.instructions.isOpen(), false);
+});
+
+test('with no agentj.md, the AGENTS.md row says why Jenny reads it, offers Open in Workspace and never Edit', async () => {
+  const h = await opened({ files: { agents_md: okRead('agents_md', 'Run the tests.') } });
+  assert.equal(h.action('edit').textContent.trim(), 'Create agentj.md', 'the missing agentj.md row still offers its Create action');
+  await h.select('file:agents_md');
+  assert.equal(h.q('.instr-detail-heading').textContent, 'AGENTS.md');
+  assert.equal(h.words(h.q('.instr-detail-meta')), 'Workspace instructions · about 320 tokens · edited 4 days ago');
+  assert.equal(h.q('.instr-path').textContent, 'D:\\Work\\jenny\\AGENTS.md');
+  assert.equal(h.words(h.q('.instr-detail-note:not([data-instr-note])')), 'Jenny reads this file because this folder has no agentj.md. Create agentj.md to replace it.');
+  assert.equal(h.q('[data-instr-text]').textContent, 'Run the tests.');
+  assert.equal(h.action('edit'), null, 'AGENTS.md is read-only here');
+  assert.ok(h.action('open'));
+});
+
+test('creating agentj.md takes the AGENTS.md row out of the list, because Jenny no longer reads it', async () => {
+  const h = await opened({ files: { agents_md: okRead('agents_md', 'Run the tests.') } });
+  const listed = () => h.fake.state.lastList.groups.flatMap((group) => group.items.map((item) => item.id));
+  assert.deepEqual(listed().filter((id) => id.startsWith('file:')), ['file:agentj', 'file:agents_md']);
+  h.action('edit').click();
+  h.type(h.q('textarea'), 'Be kind.');
+  h.action('save').click();
+  await flush();
+  assert.deepEqual(listed().filter((id) => id.startsWith('file:')), ['file:agentj']);
 });

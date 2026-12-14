@@ -28,7 +28,7 @@
 const crypto = require('node:crypto');
 
 const { PUBLIC_KEY_BYTES, decodeBase64url, encodeBase64url } = require('../../../server/team/ids');
-const { createTokenStore, keyringReason } = require('../relay-token-store');
+const { createTokenStore, readySecureStore } = require('../relay-token-store');
 const { TeamError } = require('../team-errors');
 
 const HOST_KEY_NAME = 'team_host_key';
@@ -41,16 +41,7 @@ function unavailable(reason = 'team_host_key_unavailable') {
 function createHostKeyStore({ getSecureStore }) {
   if (typeof getSecureStore !== 'function') throw new TypeError('createHostKeyStore requires getSecureStore.');
 
-  function readyStore() {
-    let store;
-    try { store = getSecureStore(); } catch { store = null; }
-    if (!store || typeof store.get !== 'function' || typeof store.set !== 'function'
-      || typeof store.getStatus !== 'function') throw unavailable();
-    let status;
-    try { status = store.getStatus(); } catch { status = null; }
-    if (!status || status.ready !== true) throw unavailable(keyringReason(status));
-    return store;
-  }
+  const readyStore = (options) => readySecureStore(getSecureStore, unavailable, options);
 
   // The decoded seed itself (the only copy; the caller zeroes it), or null when none is stored.
   function read(store) {
@@ -64,12 +55,12 @@ function createHostKeyStore({ getSecureStore }) {
 
   /** The seed as a Buffer the caller zeroes, or null when none is stored. */
   function load() {
-    return read(readyStore());
+    return read(readyStore({ requireDelete: false }));
   }
 
   /** A fresh seed, saved over any stored key (E75) before it is handed out; the caller zeroes it. Never reads. */
   function create() {
-    const store = readyStore();
+    const store = readyStore({ requireDelete: false });
     const seed = crypto.randomBytes(PUBLIC_KEY_BYTES);
     try {
       store.set(HOST_KEY_NAME, encodeBase64url(seed));
@@ -82,14 +73,13 @@ function createHostKeyStore({ getSecureStore }) {
 
   /** Removes the stored key (deleting the team, slice 5-6). Only the delete's last step calls this. */
   function remove() {
-    const store = readyStore();
-    if (typeof store.delete !== 'function') throw unavailable();
+    const store = readyStore({ requireDelete: true });
     try { store.delete(HOST_KEY_NAME); } catch { throw unavailable(); }
   }
 
   /** Stores `seed` from a restored backup (slice 5-6); refused while any key is stored, so none is overwritten. */
   function restore(seed) {
-    const store = readyStore();
+    const store = readyStore({ requireDelete: false });
     if (read(store)) throw unavailable('team_host_key_exists');
     try { store.set(HOST_KEY_NAME, encodeBase64url(seed)); } catch { throw unavailable(); }
   }

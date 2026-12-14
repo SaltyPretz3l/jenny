@@ -13,7 +13,7 @@ const {
   ENGINE_TUNING_GROUPS,
   getFieldDefinition,
   isEngineTuningValueInRange,
-} = require('../renderer/shared/engine-tuning-schema');
+} = require('../shared/engine-tuning-schema');
 
 const ENGINE_TUNING_REFRESH_TIMEOUT_MS = 30_000;
 

@@ -7,6 +7,7 @@
 // the queue and fences an in-flight async write off its commit.
 
 const fs = require('fs');
+const { renameWithRetrySync } = require('./shared/durable-fs');
 
 function errorDetails(error) {
   return {
@@ -80,7 +81,7 @@ class WindowStateWriter {
     try {
       fs.mkdirSync(this.userDataPath, { recursive: true });
       fs.writeFileSync(tempPath, JSON.stringify(state, null, 2), 'utf8');
-      fs.renameSync(tempPath, this.filePath);
+      renameWithRetrySync(tempPath, this.filePath, { ignoreCooldown: true });
       this._commitWrittenState(state);
       return true;
     } catch (error) {
@@ -137,7 +138,7 @@ class WindowStateWriter {
         await fs.promises.unlink(tempPath);
         return false;
       }
-      fs.renameSync(tempPath, this.filePath);
+      renameWithRetrySync(tempPath, this.filePath);
       this._commitWrittenState(state);
       return true;
     } catch (error) {

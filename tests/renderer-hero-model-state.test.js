@@ -79,12 +79,13 @@ function actions(html) {
     .map((button) => [button.dataset.heroAction, button.dataset.heroModel, button.textContent.trim(), /primary/.test(button.className)]);
 }
 
-test('no model: pick a model, the recommended fit first, Browse beside it, the cloud route as a hint', () => {
+test('no model: Set up a model reopens the first-run sheet, Browse beside it, the cloud route as a hint', () => {
+  // Row 191: the sheet names the model that fits, so the hero no longer does.
   const copy = heroCopy({ kind: 'noModel', recommended: { tag: 'qwen3:4b', downloadSizeMb: 2600 } });
   assert.equal(copy.title, 'Pick a model to start');
-  assert.equal(copy.subtitle, 'Jenny needs a model before she can reply. qwen3:4b fits this computer (2.5 GB download).');
+  assert.equal(copy.subtitle, 'Jenny needs a model before she can reply.');
   assert.deepEqual(actions(copy.actionsHtml), [
-    ['download', 'qwen3:4b', 'Download qwen3:4b', true],
+    ['setup', '', 'Set up a model', true],
     ['browse', '', 'Browse models', false],
   ]);
   // Your own API key comes first, so ChatGPT does not read as Jenny's default provider.
@@ -104,7 +105,7 @@ test('no model: pick a model, the recommended fit first, Browse beside it, the c
   assert.equal(copy.composerLine, 'Send turns on once a model is ready.');
   const bare = heroCopy({ kind: 'noModel', recommended: null });
   assert.equal(bare.subtitle, 'Jenny needs a model before she can reply.');
-  assert.deepEqual(actions(bare.actionsHtml), [['browse', '', 'Browse models', true]], 'Browse is primary when nothing is recommended');
+  assert.deepEqual(actions(bare.actionsHtml), actions(copy.actionsHtml), 'the same two buttons with or without a recommendation');
 });
 
 test('no model: a translation may reorder the hint links; a missing one falls back to plain text', (t) => {

@@ -134,7 +134,11 @@
       // submit-time stamp is only the sticky floor. `running` is never a queue
       // state (that is the direct Send itself, pending admission).
       const busy = multiStreamController?.isSessionSendBusy?.(id) === true;
-      const entries = [...pending.values()].filter(entry => entry.sessionId === id)
+      const rows = sessionWork.get(id)?.rows || [];
+      // F2: paused work that already ran is a reply a restart (or a pause) interrupted, not a queued
+      // message: its owning entry draws no bubble, and the detached row below stands for it.
+      const interrupted = new Set(rows.filter(row => row.status === 'paused' && row.started === true).map(row => row.work_id));
+      const entries = [...pending.values()].filter(entry => entry.sessionId === id && !interrupted.has(entry.workId))
         .sort((left, right) => orderOf(left) - orderOf(right))
         .map((entry, index) => ({ entry, index, wait: waitOf(entry) }))
         .map(({ entry, index, wait }) => Object.freeze({ key: entry.key, workId: entry.workId, turnId: entry.turnId,
@@ -148,13 +152,15 @@
       // way it moves again, or Discard alone when the runtime says it cannot continue (`resumable: false`; a
       // runtime that omits the field keeps Resume). A reply waiting by itself moves again unasked and says so
       // in the chat instead.
-      const detached = (sessionWork.get(id)?.rows || [])
+      const detached = rows
         .filter(row => row.status === 'paused' && !owned.has(row.work_id) && state.streamWaits?.isWaitingWork?.(row.work_id) !== true)
         .sort((left, right) => sequenceOf(left) - sequenceOf(right))
         .map(row => Object.freeze({ key: DETACHED_PREFIX + row.work_id, workId: row.work_id,
           turnId: String(row.turn_id || ''), prompt: detachedPrompt(row), position: null,
           status: detachedWithdrawing.has(row.work_id) ? 'withdrawing' : 'paused', resumable: row.resumable !== false,
-          admitted: true, detached: true, queued: true }));
+          // `queued` keeps the strip's membership flag; `interrupted` is what the row says it is.
+          admitted: true, detached: true, queued: true,
+          ...(interrupted.has(row.work_id) ? { interrupted: true, recoveryKind: row.recovery_kind || null } : {}) }));
       return detached.length ? [...entries, ...detached] : entries;
     }
     function getSessionRuntimeState(sessionId) {
@@ -413,7 +419,7 @@
           reasoning_effort: context.runtimePreferences.reasoningEffort, run_mode: context.runModeProjection.runMode,
           plan_mode: context.runModeProjection.planMode, context_preferences: context.runtimePreferences.contextPreferences };
         const promise = Promise.resolve(shell.sessions.create({ title: helpers.clipSessionTitle(context.visiblePrompt), preferences,
-          draftImageAttachments: context.acceptedAttachments.filter(entry => entry.kind === 'image' || entry.kind === 'audio'),
+          draftImageAttachments: context.acceptedAttachments.filter(entry => entry.kind === 'image' || entry.kind === 'audio' || entry.kind === 'video'),
           ...(context.requestedSession?.project_id ? { projectId: context.requestedSession.project_id } : {}) })).then(result => {
           const session = result?.data;
           if (!session?.id) throw new Error('session_create_failed');

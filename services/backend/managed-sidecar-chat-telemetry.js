@@ -111,7 +111,7 @@ function noteManagedContextAssemblyCompleted(service, {
 function emitManagedTurnPreSendTelemetry(service, {
   recordTimingMarker, resolvedSessionId, streamId, requestTraceId, canonicalSessionMessages,
   effectiveMode, engineType, model, contextPreferences, contextAssemblyBreakdown, preparedMessages,
-  textAttachments, imageAttachments, audioAttachments, requestToolPreferences, normalizedDebugOptions,
+  textAttachments, imageAttachments, audioAttachments, videoAttachments, requestToolPreferences, normalizedDebugOptions,
   sessionTimingStartedAt, contextAssemblyStartedAt, contextAssemblyCompletedAt, promptContributions,
 }) {
   const performanceSummaryEmittedAt = Date.now();
@@ -130,6 +130,7 @@ function emitManagedTurnPreSendTelemetry(service, {
     textAttachments,
     imageAttachments,
     audioAttachments,
+    videoAttachments,
     requestToolPreferences,
     normalizedDebugOptions,
     sessionTimingStartedAt,

@@ -2,8 +2,8 @@
 
 // A whole-folder import into a shared project (row 225, the team project import plan). The member's
 // folder is only read. `planImport(root)` reads it two ways and answers both: with the leave-out choice on (what
-// Git does not ignore when the folder is in a Git work tree and Git answers, else everything but a fixed list of
-// dependency and build folders) and off (everything). The sensitive names (E69) are left out either way and named.
+// Git does not ignore when the folder is in a Git work tree and Git answers, less a fixed list of dependency and
+// build folders either way) and off (everything). The sensitive names (E69) are left out either way and named.
 // `partsOf` splits the chosen list into uploads the host takes (2,000 files, 512 MiB, a 900 KiB begin), and
 // `runImport` sends them in order as one transfer: the first as a new folder, every later one as a merge upload.
 // Nothing here logs a path or a name.
@@ -17,7 +17,7 @@ const {
 } = require('./transfer-common');
 const { runUpload, walkFolder } = require('./transfer-upload');
 
-// Folders left out when Git cannot say what is ignored: dependencies and build output, by name, at any depth.
+// Folders left out with the choice on, Git or not: dependencies and build output, by name, at any depth.
 const FALLBACK_NAMES = Object.freeze(['node_modules', '.venv', 'venv', '__pycache__', 'dist', 'build', 'target', '.next', '.cache']);
 const FALLBACK = new Set(FALLBACK_NAMES);
 const LEFT_OUT_NAMES = 8;
@@ -109,6 +109,8 @@ async function planImport(root, { caps = { files: LIMITS.standardFiles, bytes: L
     };
     for (const name of kept) {
       if (sensitiveName(name, carried) !== null) continue;
+      // Owner D2: the dependency and build folders go too, whether or not a .gitignore names them.
+      if (name.split('/').slice(0, -1).some((part) => FALLBACK.has(part.toLowerCase()))) continue;
       const abs = path.join(root, ...name.split('/'));
       let stat = null;
       try { stat = await realDir(path.dirname(abs)) ? await fs.promises.lstat(abs) : null; } catch { /* listed by Git, gone from disk */ }

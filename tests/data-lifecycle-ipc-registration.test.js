@@ -20,10 +20,10 @@ const {
   registerDataLifecycleRuntime,
 } = require('../services/main/data-lifecycle-ipc-registration');
 
-function trustedSender() {
+function trustedSender(id = 1) {
   const url = pathToFileURL(MAIN_DOCUMENT_PATH).href;
   const mainFrame = { url };
-  const webContents = { id: 1, mainFrame, isDestroyed: () => false, getURL: () => url };
+  const webContents = { id, mainFrame, isDestroyed: () => false, getURL: () => url };
   return {
     window: { webContents, isDestroyed: () => false },
     event: { sender: webContents, senderFrame: mainFrame },
@@ -51,7 +51,10 @@ test('data lifecycle IPC rejects foreign senders and bounds archive requests', a
   const service = createService();
   registerDataLifecycleIpcHandlers({ handle: (channel, handler) => registrations.set(channel, handler) }, {
     service,
-    dialog: { showOpenDialog: async () => ({ canceled: true, filePaths: [] }) },
+    dialog: {
+      showOpenDialog: async () => ({ canceled: true, filePaths: [] }),
+      showMessageBox: async () => ({ response: 0 }),
+    },
     getMainWindow: () => trusted.window,
   });
   const handler = registrations.get(getBridgeChannel('dataLifecycle.createArchive', 'invoke'));
@@ -76,6 +79,101 @@ test('data lifecycle IPC rejects foreign senders and bounds archive requests', a
     warnings: [],
     destinationRoot: '',
   });
+});
+
+// JB-006: the page names a folder; main writes there only when the owner picked it in main's dialog.
+const PICKED_ROOT = path.join(os.tmpdir(), 'jenny-archive-picked');
+const DEFAULT_ARCHIVE_ROOT = path.join(os.tmpdir(), 'Jenny Archives');
+
+function archiveHarness({ response = 0, throwing = false } = {}) {
+  const registrations = new Map();
+  const senders = { first: trustedSender(1), second: trustedSender(2) };
+  let current = senders.first;
+  let clock = 5_000;
+  const archived = [];
+  const shown = [];
+  const service = createService();
+  service.createArchive = async (options) => { archived.push(options); return { ok: true, status: 'archive_verified', options }; };
+  registerDataLifecycleIpcHandlers({ handle: (channel, handler) => registrations.set(channel, handler) }, {
+    service,
+    dialog: {
+      showOpenDialog: async () => ({ canceled: false, filePaths: [PICKED_ROOT] }),
+      showMessageBox: async (_window, options) => {
+        shown.push(options);
+        if (throwing) throw new Error('no dialog');
+        return { response };
+      },
+    },
+    getMainWindow: () => current.window,
+    getDefaultArchiveRoot: () => DEFAULT_ARCHIVE_ROOT,
+    now: () => clock,
+  });
+  const invoke = (method, payload) => registrations.get(getBridgeChannel(method, 'invoke'))(current.event, payload);
+  return {
+    archived,
+    shown,
+    use: (name) => { current = senders[name]; },
+    advance: (ms) => { clock += ms; },
+    choose: () => invoke('dataLifecycle.chooseArchiveDestination'),
+    create: (payload) => invoke('dataLifecycle.createArchive', payload),
+  };
+}
+
+const encryptedTo = (destinationRoot) => ({
+  encrypted: true, passphrase: 'correct horse', passphraseConfirmation: 'correct horse', destinationRoot,
+});
+
+test('createArchive refuses a folder the owner did not pick, per sender, and accepts the default root', async () => {
+  const harness = archiveHarness();
+  const refused = await harness.create(encryptedTo(PICKED_ROOT));
+  assert.equal(refused.ok, false);
+  assert.equal(refused.error.reason, 'destination_not_chosen');
+  assert.equal(refused.error.code, 'CMP-DATA-0001');
+  assert.equal(harness.archived.length, 0, 'the service never ran');
+  const chosen = await harness.choose();
+  assert.equal(chosen.status, 'selected');
+  assert.equal(chosen.destinationRoot, PICKED_ROOT);
+  assert.equal((await harness.create(encryptedTo(PICKED_ROOT))).ok, true);
+  assert.equal((await harness.create(encryptedTo(PICKED_ROOT))).ok, true, 'the pick is not consumed');
+  assert.equal(harness.archived.length, 2);
+  assert.equal((await harness.create(encryptedTo(''))).ok, true, 'an empty destination is the default root');
+  assert.equal((await harness.create(encryptedTo(DEFAULT_ARCHIVE_ROOT))).ok, true, 'the default root shown by the page');
+  harness.use('second');
+  const otherSender = await harness.create(encryptedTo(PICKED_ROOT));
+  assert.equal(otherSender.error.reason, 'destination_not_chosen', 'a pick from another sender does not authorize');
+  assert.equal(harness.archived.length, 4);
+  assert.equal(harness.shown.length, 0, 'an encrypted archive asks nothing more');
+});
+
+test('createArchive refuses an expired pick', async () => {
+  const harness = archiveHarness();
+  await harness.choose();
+  harness.advance(10 * 60 * 1000 + 1);
+  assert.equal((await harness.create(encryptedTo(PICKED_ROOT))).error.reason, 'destination_not_chosen');
+  assert.equal(harness.archived.length, 0);
+});
+
+test('an unencrypted archive runs only when the owner answers main\'s warning with its first button', async () => {
+  const canceled = archiveHarness({ response: 1 });
+  const declined = await canceled.create({ encrypted: false, destinationRoot: '' });
+  assert.equal(declined.ok, true);
+  assert.equal(declined.status, 'canceled');
+  assert.equal(canceled.archived.length, 0);
+  assert.equal(canceled.shown.length, 1);
+  assert.equal(canceled.shown[0].type, 'warning');
+  assert.equal(canceled.shown[0].defaultId, 1);
+  assert.equal(canceled.shown[0].cancelId, 1);
+  assert.ok(canceled.shown[0].detail.includes(DEFAULT_ARCHIVE_ROOT));
+
+  const accepted = archiveHarness({ response: 0 });
+  await accepted.choose();
+  assert.equal((await accepted.create({ encrypted: false, destinationRoot: PICKED_ROOT })).status, 'archive_verified');
+  assert.equal(accepted.archived.length, 1);
+  assert.ok(accepted.shown[0].detail.includes(PICKED_ROOT));
+
+  const throwing = archiveHarness({ throwing: true });
+  assert.equal((await throwing.create({ encrypted: false, destinationRoot: '' })).status, 'canceled');
+  assert.equal(throwing.archived.length, 0);
 });
 
 test('manual restore selection preserves archive error codes in the common result envelope', async () => {
@@ -403,7 +501,7 @@ test('getStorageUsage takes no payload or a closed categoryIds list and nothing 
   assert.deepEqual(seen, [{}, {}, {}, {}, { categoryIds: ['logs', 'chats'] }]);
   const rejected = [
     [], 'logs', ['logs'], { categoryIds: [] }, { categoryIds: ['nope'] }, { categoryIds: 'logs' }, { categoryIds: null },
-    { categoryIds: Array(8).fill('logs') }, { categoryIds: ['logs'], path: '/etc' }, { path: '/etc' },
+    { categoryIds: Array(9).fill('logs') }, { categoryIds: ['logs'], path: '/etc' }, { path: '/etc' },
   ];
   for (const payload of rejected) {
     const result = await invoke('dataLifecycle.getStorageUsage', trusted.event, payload);

@@ -25,6 +25,7 @@ const {
 const { BOOT, BackendHarness, command } = require('../helpers/command-router-fixture');
 const { createTeamDirectoryFixture } = require('./helpers/team-directory-fixture');
 const { composePool, poolTurn, registerNode } = require('./helpers/team-pool-fixture');
+require('./helpers/no-disk-flush').stubForFile();
 
 const A = nodeIdFor('device_node_a');
 const B = nodeIdFor('device_node_b');
@@ -421,11 +422,7 @@ test('row 172: a turn carries the switched-off group as disabled tools, keeps th
     return { ok: true, work_id: 'work_1', turn_id: 'turn_1', session_id: payload.session_id, revision: 1, status: 'pending' };
   } };
   f.backend.sessionStore.setSessionPreferences(f.ids.a, { tool_category_overrides: { web: false } });
-  const send = async () => {
-    const acquired = await f.send('member', 'control.acquire', { takeover: true }, { session_id: f.ids.a });
-    return f.send('member', 'chat.send', { prompt: 'hi' }, { session_id: f.ids.a, control_generation: acquired.lease.generation,
-      expected_revision: f.router.snapshot(f.ids.a).session.revision });
-  };
+  const send = async () => f.send('member', 'chat.send', { prompt: 'hi' }, { session_id: f.ids.a });
   assert.equal(reasonOf(await send()), 'ok');
   assert.deepEqual(submitted[0].tool_preferences, { families: { web: false }, connections: {} }, 'both switches on: as before');
   assert.equal(reasonOf(await setPrefs(f, 'member', f.ids.a, { preferred_model: 'm1', team_tools: { write: false } })), 'ok');
@@ -469,9 +466,7 @@ test('row 175 item 7: on a team host plan_mode is a team preference: a writer se
     assert.equal((await setPrefs(f, who, sessionId, { plan_mode: false })).ok, false, who);
   }
   const noActor = { ...f.seat.member.context, actor: undefined };
-  const acquired = await f.send('member', 'control.acquire', { takeover: true }, { session_id: f.ids.a });
-  assert.equal((await f.send('member', 'sessions.preferences', { plan_mode: false }, { session_id: f.ids.a,
-    control_generation: acquired.lease.generation, expected_revision: f.router.snapshot(f.ids.a).session.revision }, noActor)).ok, false);
+  assert.equal((await f.send('member', 'sessions.preferences', { plan_mode: false }, { session_id: f.ids.a }, noActor)).ok, false);
   f.backend.sessionStore.getActiveTurn = () => ({ stream_id: 'stream_1' });
   assert.equal(reasonOf(await setPrefs(f, 'member', f.ids.a, { plan_mode: false })), 'session_active', 'nothing changes while a turn runs');
   assert.equal(f.router.snapshot(f.ids.a).session.plan_mode, true);

@@ -7,7 +7,7 @@ const {
   getSurfaceEffectPresets,
   getDefaultAppearancePreferences,
   getPalettePresets,
-} = require('../renderer/shared/appearance-utils.js');
+} = require('../shared/appearance-utils.js');
 
 const surfaceEffectRuntime = require('../renderer/shell/renderer-surface-effect-runtime.js');
 
@@ -116,13 +116,14 @@ function getMotionCoveredEffectIds() {
   return covered;
 }
 
-// Balanced-brace walk for the `factories: {...}` object literal inside the
+// Balanced-brace walk for the `factories` resolver's object literal inside the
 // createSurfaceEffectManager({...}) call in renderer/app.js. Mirrors the
 // extractControllerCompositionCtxKeys pattern in tests/renderer-app-split.test.js.
 function extractSurfaceEffectFactoryKeys(appSource) {
   const anchorIndex = appSource.indexOf('createSurfaceEffectManager(');
   if (anchorIndex === -1) return null;
-  const factoriesIndex = appSource.indexOf('factories: {', anchorIndex);
+  // `factories: (effectId) => ({...})[effectId]` since the effects load on first use (row 236).
+  const factoriesIndex = appSource.indexOf('factories: (effectId) => ({', anchorIndex);
   if (factoriesIndex === -1) return null;
   const openBrace = appSource.indexOf('{', factoriesIndex);
   let depth = 0;

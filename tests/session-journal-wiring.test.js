@@ -12,7 +12,6 @@ const {
   normalizeFeatureOverrides,
 } = require('../services/feature-flags');
 const { JournaledJsonStore } = require('../services/backend/journaled-json-store');
-const { SessionShadowStore } = require('../services/backend/session-shadow-store');
 const { pruneLegacySessionFiles } = require('../services/backend/session-legacy-file-prune');
 const { recoverTurnEventJournal } = require('../services/session-recovery-service');
 const { TurnEventJournal } = require('../services/backend/turn-event-journal');
@@ -463,25 +462,6 @@ test('the legacy prune removes only old journals that no read can reach', async 
   assert.equal(logs.filter((entry) => entry.event === 'session_store.legacy_file_pruned').length, 3);
 });
 
-test('the shadow store keeps whole-file chat files with no journal', () => {
-  const dir = createTrackedTempDir('jenny-session-journal-shadow-');
-  const filePath = path.join(dir, 'session-shadow.json');
-  const store = trackCloseable(new SessionShadowStore(filePath, { writeDebounceMs: 60_000 }));
-  store.upsertSession('shadow_1', { title: 'Shadow', messages: [userMessage('s1'), userMessage('s2')] });
-  assert.equal(store.flushSession('shadow_1'), true);
-  store.upsertSession('shadow_1', { messages: [userMessage('s1'), userMessage('s2'), userMessage('s3')] });
-  assert.equal(store.flushSession('shadow_1'), true);
-  store.flush();
-  store.dispose();
-
-  const sessionsDir = path.join(dir, 'session-shadow');
-  assert.deepEqual(journalNames(sessionsDir), []);
-  const chat = JSON.parse(fs.readFileSync(path.join(sessionsDir, 'shadow_1.json'), 'utf8'));
-  assert.equal(Object.hasOwn(chat, 'journal_epoch'), false);
-  assert.equal(chat.schema_version, 9);
-  assert.equal(chat.session.messages.length, 3);
-});
-
 test('rebuilding a lost index counts the journaled messages', () => {
   const profile = makeProfile();
   const first = open(profile);
@@ -493,11 +473,4 @@ test('rebuilding a lost index counts the journaled messages', () => {
   assert.equal(second.getSessionSummary(id).message_count, 7);
   assert.equal(second.logs.some((entry) => entry.event === 'session_store.split_index_recovered'), true);
   assert.equal(messageIds(second, id).length, 7);
-});
-
-test('session_journal is a default-on internal flag with an environment kill switch', () => {
-  assert.equal(buildFeatureFlagDefaults({}).session_journal, true);
-  assert.equal(buildFeatureFlagDefaults({ JENNY_ENABLE_SESSION_JOURNAL: '0' }).session_journal, false);
-  assert.equal(FEATURE_OVERRIDE_KEYS.includes('session_journal'), false);
-  assert.deepEqual(normalizeFeatureOverrides({ session_journal: false }), {});
 });

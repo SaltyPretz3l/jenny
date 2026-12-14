@@ -91,6 +91,7 @@
           const next = root.rendererSessionUnread.patchMailCounts(state.sessions, sessionId, unread, failed);
           if (!next) return;
           state.sessions = next;
+          state.sessionsRevision = (state.sessionsRevision || 0) + 1;
           renderSessions();
         },
       }) || noop);

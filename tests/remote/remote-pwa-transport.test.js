@@ -277,3 +277,21 @@ test('the method list is the seam a later transport implements', () => {
   for (const name of REMOTE_TRANSPORT_METHODS) assert.equal(typeof transport[name], 'function', name);
   assert.deepEqual([...REMOTE_TRANSPORT_METHODS].sort(), ['command', 'onSignedOut', 'openEvents', 'pair', 'session', 'upload']);
 });
+
+test('v1.1: a closed event stream probes /session and emits signedOut when the phone was revoked (401)', async () => {
+  FakeEventSource.instances = [];
+  const t = timers();
+  const { fetchImpl, calls } = fakeFetch([jsonResponse(401, { ok: false, reason: 'unauthorized' })]);
+  const transport = createHttpTransport({ fetchImpl, EventSourceImpl: FakeEventSource, ...t });
+  let signedOut = 0;
+  transport.onSignedOut(() => { signedOut += 1; });
+  transport.openEvents({ onEvent() {}, onState() {} });
+  FakeEventSource.instances[0].open();
+  FakeEventSource.instances[0].fail(2);
+  await new Promise((resolve) => { setTimeout(resolve, 10); });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, `${API}/session`);
+  assert.equal(signedOut, 1);
+  assert.equal(typeof transport.sessionAssetUrl, 'function');
+  assert.equal(transport.sessionAssetUrl('sess_1', 'att/2'), `${API}/sessions/sess_1/assets/att%2F2`);
+});

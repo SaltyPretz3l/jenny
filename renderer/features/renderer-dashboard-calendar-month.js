@@ -40,7 +40,7 @@
   const WINDOW_FUTURE_DAYS = 60;
 
   const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
-    || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+    || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
   function resolveActionButton(deps) {
     if (typeof deps?.actionButton === 'function') {

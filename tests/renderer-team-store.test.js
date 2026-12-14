@@ -31,8 +31,7 @@ test('Settings and the tab share one store, and leaving Settings does not reset 
   assert.equal(data.lists[TEAM].audit, undefined);
   assert.equal(typeof h.listeners.state, 'function', 'the pushes stay subscribed for the tab');
   const invites = h.sent('inviteList').length;
-  h.listeners.state({ teams: [snapshot({ team_name: 'Renamed' })] });
-  await pushed();
+  await pushed(() => h.listeners.state({ teams: [snapshot({ team_name: 'Renamed' })] }));
   assert.match(h.view.text(), /Renamed/);
   assert.equal(h.sent('inviteList').length, invites, 'and nothing reads invites for the tab');
   assert.equal(h.container.querySelector('#teamSettingsBody').innerHTML, '', 'the page left writes nothing');
@@ -85,8 +84,7 @@ test('the tab alone never reads invites, the log or devices', async (t) => {
   t.after(h.restore);
   h.showTab();
   await flush();
-  h.listeners.state({ teams: [snapshot(), memberTeam()] });
-  await pushed();
+  await pushed(() => h.listeners.state({ teams: [snapshot(), memberTeam()] }));
   assert.equal(h.sent('inviteList').length, 0);
   assert.equal(h.sent('auditRead').length, 0);
   assert.equal(h.sent('deviceList').length, 0);
@@ -186,12 +184,10 @@ test('an offline team keeps the roster it read; coming back online reads it agai
   t.after(h.restore);
   h.showTab();
   await flush();
-  h.listeners.state({ teams: [memberTeam({ state: 'offline' })] });
-  await pushed();
+  await pushed(() => h.listeners.state({ teams: [memberTeam({ state: 'offline' })] }));
   assert.equal(h.store.snapshot().lists[OTHER].roster.length, ROSTER.length);
   assert.equal(h.sent('members').length, 1);
-  h.listeners.state({ teams: [memberTeam()] });
-  await pushed();
+  await pushed(() => h.listeners.state({ teams: [memberTeam()] }));
   assert.equal(h.sent('members').length, 2);
 });
 
@@ -201,12 +197,13 @@ test('pushes are coalesced: several in a row start one list read, a quarter seco
   h.showTab();
   await flush();
   const before = h.sent('members').length;
-  h.listeners.state({ teams: [snapshot(), memberTeam()] });
-  h.listeners.host(hostState());
-  h.listeners.state({ teams: [snapshot(), memberTeam({ team_name: 'Renamed' })] });
-  await flush();
-  assert.equal(h.sent('members').length, before, 'nothing is read at once');
-  await pushed();
+  await pushed(async () => {
+    h.listeners.state({ teams: [snapshot(), memberTeam()] });
+    h.listeners.host(hostState());
+    h.listeners.state({ teams: [snapshot(), memberTeam({ team_name: 'Renamed' })] });
+    await flush();
+    assert.equal(h.sent('members').length, before, 'nothing is read at once');
+  });
   assert.equal(h.sent('members').length, before + 2, 'one read per team for the three pushes');
 });
 
@@ -236,6 +233,27 @@ test('a teams push with an unchanged snapshot re-reads the lists once after the 
   h.listeners.host(hostState({ state: 'stopping' }));
   await tick(250);
   assert.equal(h.sent('members').length, before + 4, 'a host state that moved is read for after the settle time, gap or not');
+});
+
+// Row 145 E1: main's state push carries each team's command status (`executions`, from its `team_execution_status` events); a
+// module reads it as `getTeamStore().snapshot().executions[team_id]`, and a push with none (an older main) leaves {}.
+test('the state push carries each team\'s execution status into the store; a push that changes only it notifies without a re-read', async (t) => {
+  const h = harness({ show: false, host: hostState(), teams: [snapshot()] });
+  t.after(h.restore);
+  h.showTab();
+  await flush();
+  assert.deepEqual(h.store.snapshot().executions, {});
+  const status = { enabled: true, allow_dep_prepare: false, state: 'ready', reason: '' };
+  const seen = [];
+  const stop = h.store.subscribe(() => seen.push(JSON.stringify(h.store.snapshot().executions)));
+  const reads = h.sent('members').length;
+  h.listeners.state({ teams: [snapshot()], executions: { [TEAM]: status } });
+  assert.deepEqual(h.store.snapshot().executions, { [TEAM]: status });
+  assert.equal(seen.length, 1, 'one notification');
+  h.listeners.state({ teams: [snapshot()], executions: 'nope' });
+  assert.deepEqual(h.store.snapshot().executions, {}, 'a wrong shape reads as none');
+  stop();
+  assert.equal(h.sent('members').length, reads, 'no roster was read for these pushes');
 });
 
 test('showing the view re-reads the roster', async (t) => {

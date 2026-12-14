@@ -284,7 +284,7 @@ function makeCodebaseService(dir, { activeFileFlag = true } = {}) {
   });
 }
 
-function makeDedupeOptions(dir) {
+function makeDedupeOptions(dir, { filesystemDisabled = true } = {}) {
   const prefs = normalizeContextPreferences({
     history_scope: 'fresh',
     include_personality: false,
@@ -295,6 +295,9 @@ function makeDedupeOptions(dir) {
   });
   return makeOptions({
     contextPreferences: prefs,
+    sessionSummary: filesystemDisabled
+      ? { tool_category_overrides: { files: false } }
+      : {},
     prompt: 'where is widget defined',
     activeFileContext: {
       path: 'renderer/foo.js',
@@ -353,6 +356,22 @@ test('does NOT exclude the active file from codebase when active-file context is
     );
     assert.equal(result.contextAssemblyBreakdown.includedActiveFileContext, false);
     assert.equal(blockOfKind(result, 'active_file'), null);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// Row 234 2A: skip heuristic codebase grounding when filesystem search tools are enabled.
+test('codebase grounding is skipped when filesystem tools are enabled (default)', async () => {
+  const dir = makeCodebaseTempDir();
+  try {
+    const service = makeCodebaseService(dir, { activeFileFlag: false });
+    const defaultTurn = await assembleContextForChat(
+      service,
+      makeDedupeOptions(dir, { filesystemDisabled: false })
+    );
+    assert.equal(blockOfKind(defaultTurn, 'codebase'), null);
+    assert.equal(defaultTurn.contextAssemblyBreakdown.includedCodebaseContext, false);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
@@ -454,5 +473,63 @@ test('memory candidates are omitted with fresh history, recall off or no candida
     options.contextPreferences = { ...options.contextPreferences, include_memory, history_scope };
     const result = await assembleContextForChat(service, options);
     assert.equal(Object.hasOwn(result.memoryPolicy, 'recent_chats'), false);
+  }
+});
+
+// Row 214 S3: credential files stay out of the automatic prompt context.
+const NOT_ATTACHED = 'Not attached: this is a credentials or key file, and Jenny keeps those out of the conversation.';
+
+test('a sensitive active file is dropped and a sensitive @-mention carries only the notice', async () => {
+  for (const sensitive of ['.env', '.ENV', 'config/.env.local', '.aws/credentials', 'keys/id_rsa']) {
+    const options = makeOptions({
+      activeFileContext: { path: sensitive, slice: 'TOKEN=hunter2', startLine: 1, endLine: 1, totalLines: 1 },
+      mentionContents: [
+        { path: sensitive, content: 'TOKEN=hunter2', truncated: false },
+        { path: 'src/secrets.py', content: 'SALT_ROUNDS = 12' },
+      ],
+    });
+    const result = await assembleContextForChat(makeService(true), options);
+    const block = blockOfKind(result, 'active_file');
+    assert.ok(block, sensitive);
+    assert.ok(!block.includes('hunter2'), `${sensitive} leaked into the prompt`);
+    assert.ok(block.includes(`=== ${sensitive} ===`), `${sensitive} mention is named so the model can explain`);
+    assert.ok(block.includes(NOT_ATTACHED), sensitive);
+    assert.ok(block.includes('SALT_ROUNDS = 12'), 'a non-sensitive src/secrets.py is kept');
+    assert.equal(result.contextAssemblyBreakdown.includedActiveFileContext, true);
+  }
+});
+
+test('a sensitive active file alone leaves no active-file block', async () => {
+  const options = makeOptions({
+    activeFileContext: { path: 'keys/id_rsa', slice: 'PRIVATE KEY', startLine: 1, endLine: 1, totalLines: 1 },
+  });
+  const result = await assembleContextForChat(makeService(true), options);
+  assert.equal(blockOfKind(result, 'active_file'), null);
+});
+
+test('JENNY_ENABLE_SENSITIVE_PATH_GUARD=0 restores the old behaviour for the active file and mentions', async () => {
+  const options = makeOptions({
+    activeFileContext: { path: '.env', slice: 'TOKEN=hunter2', startLine: 1, endLine: 1, totalLines: 1 },
+    mentionContents: [{ path: 'keys/id_rsa', content: 'PRIVATE KEY' }],
+    env: { JENNY_ENABLE_SENSITIVE_PATH_GUARD: '0' },
+  });
+  const block = blockOfKind(await assembleContextForChat(makeService(true), options), 'active_file');
+  assert.ok(block.includes('TOKEN=hunter2'));
+  assert.ok(block.includes('PRIVATE KEY'));
+  assert.ok(!block.includes(NOT_ATTACHED));
+});
+
+test('the codebase search is handed the same env so its own guard follows the flag', async () => {
+  const dir = makeCodebaseTempDir();
+  try {
+    fs.writeFileSync(path.join(dir, 'renderer', '.env.json'), '{"widget":"hunter2"}\n');
+    const run = async (env) => blockOfKind(
+      await assembleContextForChat(makeCodebaseService(dir), { ...makeDedupeOptions(dir), env }),
+      'codebase'
+    );
+    assert.ok(!(await run({})).includes('.env.json'));
+    assert.ok((await run({ JENNY_ENABLE_SENSITIVE_PATH_GUARD: '0' })).includes('.env.json'));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });

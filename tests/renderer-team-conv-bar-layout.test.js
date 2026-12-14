@@ -19,7 +19,7 @@ const { withSharedBrowser, closeSharedBrowser } = require('./helpers/layout-shar
 test.after(closeSharedBrowser);
 
 const ROOT = path.resolve(__dirname, '..');
-const TEAM_SHEETS = ['team-settings.css', 'team-tab.css', 'team-chat.css', 'team-projects.css'];
+const TEAM_SHEETS = require('../renderer/team/renderer-team-tab-gate').VIEW_STYLES.map((href) => path.basename(href));
 const MODEL = 'Qwen3.8-27B-Instruct-Q6_K';
 
 async function mountBar(browser, width) {
@@ -27,7 +27,7 @@ async function mountBar(browser, width) {
   await page.route('**/*', (route) => (/\.m?js(\?|$)/.test(route.request().url()) ? route.abort() : route.continue()));
   await page.goto(pathToFileURL(path.join(ROOT, 'index.html')).href);
   for (const sheet of TEAM_SHEETS) await page.addStyleTag({ url: pathToFileURL(path.join(ROOT, 'styles', sheet)).href });
-  for (const file of ['renderer/shared/string-utils.js', 'renderer/inventory/chip.js', 'renderer/inventory/action-button.js']) {
+  for (const file of ['shared/string-utils.js', 'renderer/inventory/chip.js', 'renderer/inventory/action-button.js']) {
     await page.addScriptTag({ content: fs.readFileSync(path.join(ROOT, file), 'utf8') });
   }
   await page.evaluate(({ barWidth, model }) => {
@@ -89,7 +89,8 @@ for (const width of [540, 700]) {
     await withSharedBrowser(async (browser) => {
       const m = await measureBar(await mountBar(browser, width));
       assert.ok(m.toolsWord > 0, 'the Tools word shows');
-      assert.ok(m.label.width >= 150, `the model name is ${m.label.width}px wide`);
+      // Row 240 C7 caps the model pill label at 18ch (~144 px), leaving room for the shortcut hint and actions.
+      assert.ok(m.label.width >= 120, `the model name is ${m.label.width}px wide`);
       assert.ok(m.send.right <= m.shell.right + 0.5);
     });
   });

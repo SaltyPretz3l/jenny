@@ -132,6 +132,28 @@ and a 16-char SHA-256 prefix.
 - `sidecar/runtime/diagnostics.py` — terminal-error and structured-log redaction (key/header-aware) used at the diagnostics edge.
 - `SECURITY.md` — supported runtime security policy.
 
+## Sensitive files
+
+A project's credential files are kept away from the model (row 214). The names come from one list, `services/tools/sensitive-paths.json`, read by `sidecar/ai/tools/sensitive_paths.py` and `services/tools/sensitive-paths.js`: `.env` and `.env.*`, `.netrc`, `.npmrc`, `.pypirc`, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.kdbx`, `id_rsa*`-style keys, and anything inside `.ssh`, `.aws`, `.kube`, `.docker` or `.gnupg`. A folder that merely has such a name as a file would (a `.env/` virtual environment) is not matched against the file names.
+
+- `read_file`, the rich-file readers, `dataset_inspect`, `dataset_query` and `load_skill` refuse the file with `CMP-TOOL-0039` and the reason `sensitive_path`. The message names the workspace-relative path and tells the model to ask the user for the value it needs.
+- `grep_search` and `glob_files` leave the file out and say how many they left out (`sensitive_path`).
+- The check looks at the real path and at the path as asked for, case-blind, so `..`, `./`, upper case, a link to the file, a link named like the file and a link to a credentials folder do not get around it.
+- Context Jenny adds by herself follows the same rule: the open file and an `@`-mention of such a file are not sent (the mention is replaced by a line saying so), codebase context skips it, and an attachment or an imported file that is a link to one is refused (`services/backend/chat-stream-context-assembly.js`, `codebase-context-utils.js`, `services/attachment-service.js`, `services/workspace-import-scan.js`).
+- A `write_file` or `edit_file` on such a file is still allowed, with approval, but its contents are not shown or stored: the approval card, the Changes panel, the phone and team cards and the saved tool row say "Contents hidden (sensitive file)" with line counts, and the result sent back to the model has no hunks (`services/tools/sensitive-write-input.js`, `sidecar/ai/tools/builtins/edit_hints.py`). The approval digest is still over the real input.
+- The command sandbox does not receive these files (row 214 S4): the isolated copy and the synced workspace both leave them out, a synced write-back never overwrites one the project already has (a `.env` a command creates where the project has none is written back like any new file), and the command's result says how many were left out. The project's `.env` variables that Jenny passes to a command are unaffected. `JENNY_ENABLE_SANDBOX_OMIT_SENSITIVE=0` copies them as before (`services/execution/desktop-workspace-snapshot.js`, `sandbox-mirror-sync.js`).
+- `JENNY_ENABLE_SENSITIVE_PATH_GUARD=0` turns it off (flag `sensitive_path_guard`, default on); behaviour is then what it was before.
+
+Limits: this is a guard on Jenny's own read tools, not a sandbox. A command run on this computer (`run_command`, `python_execute`) can still read the file, and `list_dir` still shows its name. `.env.example` and similar files match the names and are refused too. A hard link to a credentials file under another name is not detected.
+
+## Where commands run, and the rules that follow it
+
+Row 214 S6. A saved "always allow" that can let a command run (`run_command`, a command prefix, or every tool) records where commands ran when it was given: on this computer, in the isolated copy, or in the synced workspace. It applies only there. Switching the sandbox on, off or to the other mode makes those rules stop applying until the owner allows again in the new place; nothing is deleted. Rules saved before this were stamped once with the profile's setting at upgrade (permission document schema 3, `services/tools/tool-permission-migrations.js`). When the setting cannot be read, no command rule applies and none can be saved.
+
+Removing or changing a rule while a sandboxed command it admitted is still running stops that command, and the result says why (`services/execution/command-bridge.js`). A command a person approved on a card is not affected. A command running directly on this computer is not stopped this way.
+
+A new profile starts with the sandbox on when Docker answers and the sandbox becomes ready at first start; otherwise commands stay on this computer. An existing profile is never changed: when a Docker CLI is installed it is offered the choice once. `JENNY_ENABLE_SANDBOX_DEFAULT_ON=0` turns both off (`services/execution/desktop-sandbox-service.js`, shell config version 63 `commandSandbox.intro`).
+
 ## Python Runtime Threat Model
 
 Last reviewed: 2026-11-02

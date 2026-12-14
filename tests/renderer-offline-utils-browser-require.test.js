@@ -20,7 +20,7 @@ function loadAsBrowserScript() {
     document: dom.window.document,
     console,
     require: (name) => { amdRequireCalls.push(name); throw new Error(`Check dependency list! Synchronous require cannot resolve module '${name}'.`); },
-    stringUtils: require('../renderer/shared/string-utils'),
+    stringUtils: require('../shared/string-utils'),
     rendererAsyncFence: require('../renderer/shared/async-fence'),
   };
   sandbox.globalThis = sandbox;

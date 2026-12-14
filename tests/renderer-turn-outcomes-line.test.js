@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const { JSDOM } = require('jsdom');
 
 const { createArticleMarkupPipeline } = require('../renderer/chat/renderer-render-pipeline-article-markup');
-const stringUtils = require('../renderer/shared/string-utils');
+const stringUtils = require('../shared/string-utils');
 
 // Row 192 C8/C9: the outcomes line under a settled answer, from the turn's own view model (the ledger the Changes
 // tab reads) and the change pictures already held in memory; and the details line on a failed-before-text turn.

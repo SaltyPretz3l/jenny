@@ -7,6 +7,7 @@ deadline state, and a lock for safe event emission.
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from dataclasses import dataclass, field
@@ -16,6 +17,7 @@ from sidecar.ai.routing.loop_events import LoopEvent
 from sidecar.ai.routing.tool_observation import (
     ToolObservationEvent,
     ToolObservationStore,
+    micro_read_target,
     tool_argument_fingerprint,
 )
 from sidecar.runtime.chat_models import TerminalChatStateError
@@ -72,18 +74,22 @@ class LoopRuntime:
     cancel_handle: TurnCancellationHandle | None = None
     current_iteration: int = 0
     completion_reason: str | None = None
-    phase_events_enabled: bool = False
+    phase_events_enabled: bool = True
     observation_store: ToolObservationStore | None = None
     request_context: Any | None = None
     # Pixels never enter outcomes, events, or persisted messages.
     preview_images: dict[str, Any] = field(default_factory=dict, repr=False)
+    # Row 237: transient Electron worktree transition consumed by the tool loop.
+    pending_worktree_transition: dict[str, Any] | None = field(default=None, repr=False)
+    # Row 237: initial ExecutionContext under which system_prompt/leading overlays
+    # were rendered when a mid-turn worktree switch changes execution_context.
+    prompt_execution_context: Any | None = field(default=None, repr=False)
     sub_agent_slot_allocator: Any | None = None
     tool_call_limit: int | None = None
     provider_cost_expected: bool = False
     tool_calls_consumed: int = 0
     quota_registry: Any | None = field(default=None, repr=False)
     quota_discipline_enabled: bool | None = None
-    pre_dispatch_emitted_call_ids: set[str] = field(default_factory=set)
     # TURN-scoped de-collision namespace for canonical tool-call ids. The
     # synthetic id formula is a pure function of (request_id, provider,
     # position, tool_name) -- all turn-constant or per-generation -- so two
@@ -118,6 +124,14 @@ class LoopRuntime:
     # "inactivity" (the model started, then stalled between tokens). ``None``
     # means no stall fired this turn.
     stall_phase: str | None = None
+    # True when the engine was still reporting liveness activity through the
+    # silence that tripped the watchdog (generation_runtime_stream_phases).
+    stall_engine_was_active: bool = False
+    # Thinking-budget checkpoint carry-forward applied on the next streamed
+    # generation call and cleared immediately when consumed (tool_loop_finalize
+    # -> generation_runtime_stream_state).
+    next_reasoning_phase_summary: str | None = None
+    next_thinking_budget_scale: float | None = None
     # Deadline time sources. Injectable because Windows' default monotonic
     # clock (GetTickCount64) has 15.625ms resolution: real-clock tests with
     # sub-tick deadlines quantize nondeterministically under load, so tests
@@ -140,6 +154,60 @@ class LoopRuntime:
 
         prune_previews(self, messages)
         return preview_token_cost(self)
+
+    def _trim_preview_images_for_budget(
+        self,
+        messages: list[Any],
+        *,
+        budget: Any = None,
+        num_tools: int = 0,
+        release_all: bool = False,
+    ) -> int:
+        """Batch-trim older supplied screenshots when they outgrow their context share."""
+        if not self.preview_images:
+            return 0
+        try:
+            from sidecar.ai.routing.preview_vision import (  # lazy preview path
+                PREVIEW_BATCH_EVICT_KEEP,
+                preview_image_token_budget,
+                trim_preview_images,
+            )
+
+            if release_all:
+                return trim_preview_images(
+                    self,
+                    messages,
+                    token_budget=0,
+                    keep_supplied=0,
+                    reason="compaction_headroom",
+                )
+            return trim_preview_images(
+                self,
+                messages,
+                token_budget=preview_image_token_budget(budget, num_tools),
+                keep_supplied=PREVIEW_BATCH_EVICT_KEEP,
+            )
+        except Exception:  # noqa: BLE001 - preview trimming must never break the tool loop
+            logging.getLogger("sidecar.ai.routing.tool_loop").warning(
+                "Preview image trimming failed; continuing.", exc_info=True
+            )
+            return 0
+
+    def _release_preview_headroom(
+        self,
+        messages: list[Any],
+        *,
+        base_budget: Any,
+        preview_tokens: int,
+    ) -> tuple[Any, int] | None:
+        """Drop supplied screenshots to recover headroom before full compaction."""
+        if preview_tokens <= 0 or not self._trim_preview_images_for_budget(
+            messages, release_all=True
+        ):
+            return None
+        after = self._preview_context_tokens(messages)
+        updated_budget = base_budget.with_reserved_tokens(after) if after else base_budget
+        return updated_budget, max(0, preview_tokens - after)
 
     def emit_safe(self, event: LoopEvent) -> None:
         """Emit an event while serializing cross-thread producers."""
@@ -243,10 +311,15 @@ class LoopRuntime:
             return
         try:
             call_id = str(fields.get("tool_call_id") or "").strip()
-            if call_id and "_argument_fingerprint" not in fields:
-                fingerprint = self.argument_fingerprint(call_id)
-                if fingerprint is not None:
-                    fields["_argument_fingerprint"] = fingerprint
+            if call_id:
+                if "_argument_fingerprint" not in fields:
+                    fingerprint = self.argument_fingerprint(call_id)
+                    if fingerprint is not None:
+                        fields["_argument_fingerprint"] = fingerprint
+                if "_micro_read_target" not in fields:
+                    target = self.micro_read_target_for_call(call_id)
+                    if target:
+                        fields["_micro_read_target"] = target
             event = ToolObservationEvent(
                 kind=kind,
                 request_id=self.request_id,
@@ -270,6 +343,16 @@ class LoopRuntime:
         with self._lock:
             self._argument_fingerprints[call_id] = (arguments, fingerprint)
         return fingerprint
+
+    def micro_read_target_for_call(self, call_id: str) -> str:
+        """Return the normalized micro-read path for an emitted call, if any."""
+        with self._lock:
+            emitted_call = self.emitted_tool_calls.get(call_id)
+            if not isinstance(emitted_call, dict):
+                return ""
+            tool_name = emitted_call.get("tool_name")
+            arguments = emitted_call.get("arguments")
+        return micro_read_target(tool_name, arguments)
 
     @property
     def cancelled(self) -> bool:

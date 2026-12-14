@@ -19,7 +19,6 @@
 const ids = require('../../../services/boards/board-ids');
 const { LIMITS } = require('../../../services/boards/board-model');
 const { hostFailure } = require('../../api-contract');
-const { downloadDisposition } = require('../../download-headers');
 const { json } = require('../../http-server');
 const { createDiskAdmission } = require('../../resource-limits');
 const { createRateLimiter } = require('../rate-limit');
@@ -107,12 +106,15 @@ function createBoardAssetRoutes({ boards, assets, clock = Date.now, logger = nul
     if (first !== null) return { failure: first };
     if (!isTeamProjectId(projectId) || !ids.isBoardId(boardId)) return { failure: notFound() };
     if (!isHash(hash)) return { failure: hostFailure('invalid', 'team_board_asset_invalid') };
-    const text = ctx.request?.headers?.['content-length'];
-    if (typeof text !== 'string' || !rawBody.LENGTH.test(text) || Number(text) === 0) {
-      return { failure: hostFailure('invalid', 'team_board_asset_invalid') };
+    const parsedLength = rawBody.parseDeclaredLength(ctx.request?.headers, caps.pictureBytes);
+    if (!parsedLength.ok) {
+      return {
+        failure: parsedLength.reason === 'too_large'
+          ? sizeLimit()
+          : hostFailure('invalid', 'team_board_asset_invalid'),
+      };
     }
-    const declared = Number(text);
-    if (declared > caps.pictureBytes) return { failure: sizeLimit() };
+    const { declared } = parsedLength;
     if (uploads.take(ctx.actor?.member_id) !== true) return { failure: rateLimit() };
     return { declared };
   }
@@ -167,10 +169,11 @@ function createBoardAssetRoutes({ boards, assets, clock = Date.now, logger = nul
     if (read?.ok !== true) return refuse(ctx, failureOf(read));
     const ext = Object.hasOwn(EXT_BY_TYPE, read.type) ? EXT_BY_TYPE[read.type] : null;
     if (ext === null || ext !== read.ext || !(read.bytes instanceof Uint8Array)) return refuse(ctx, unavailable());
-    ctx.response.writeHead(200, { 'Content-Type': read.type, 'Content-Length': read.bytes.length, 'Cache-Control': 'no-store',
-      'X-Content-Type-Options': 'nosniff', 'Content-Disposition': downloadDisposition(`${hash}.${ext}`) });
-    ctx.response.end(read.bytes);
-    return true;
+    return rawBody.sendRawDownload(ctx.response, {
+      bytes: read.bytes,
+      contentType: read.type,
+      filename: `${hash}.${ext}`,
+    });
   }
 
   return async function boardAssetRoutes(ctx = {}) {

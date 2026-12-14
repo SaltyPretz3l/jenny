@@ -16,7 +16,6 @@ from sidecar.ai.context.builder import (
     RuntimeToolStatus,
     looks_like_current_info_request,
 )
-from sidecar.ai.context.cache_detection import CacheBreakDetector
 from sidecar.ai.context.compaction import CompactionCircuitBreakerRegistry
 from sidecar.ai.context.prompt_cache import StructuredSystemPrompt
 from sidecar.ai.context.token_budget import (
@@ -181,7 +180,9 @@ class AgentKernel:
             else getattr(config, "max_loop_iterations", MAX_LOOP_ITERATIONS)
         )
         self._max_iterations = max(1, int(configured_max_iterations))
-        self._cache_break_detector = CacheBreakDetector()
+        # Production cache-break detection runs through PrefixStabilityMeter +
+        # server_prefix_reading; keep the attribute for stub-injected unit tests.
+        self._cache_break_detector = None
         self._compaction_breakers = CompactionCircuitBreakerRegistry()
         self._tokenizer_lock = threading.Lock()
         if isinstance(self._context_builder, ContextBuilder):
@@ -198,14 +199,11 @@ class AgentKernel:
         from sidecar.ai.model_profile_resolution import _sync_engine_with_effective_config
         from sidecar.ai.routing.subagent_model_routing import close_subagent_engine
 
-        # The parent's provider descriptor and authority belong to its engine
-        # type; a child on another engine (row 179's local helper) gets neither.
+        # The parent's provider authority belongs to its engine type; a child
+        # on another engine (row 179's local helper) gets none.
         same_engine = config.engine_type == self._config.engine_type
         selection = create_engine(
             config,
-            provider_descriptor=(
-                getattr(self._engine, "provider_descriptor", None) if same_engine else None
-            ),
             provider_authority_check=(
                 getattr(self._engine, "_authority_check", None) if same_engine else None
             ),
@@ -473,13 +471,29 @@ class AgentKernel:
         return str(system_prompt)
 
     @staticmethod
+    def reset_prefix_baseline(source_key: str, *, reason: str) -> None:
+        """Reset the unified prefix-stability cache baseline after intentional mutation."""
+        from sidecar.ai.context.prefix_stability import shared_prefix_meter
+
+        shared_prefix_meter().reset_baseline(source_key, reason=reason)
+
+    @staticmethod
     def _cache_usage_tokens(raw_usage: dict[str, Any], *keys: str) -> int:
         for key in keys:
+            if key not in raw_usage or raw_usage[key] is None:
+                continue
             try:
-                value = int(raw_usage.get(key) or 0)
+                value = int(raw_usage[key])
             except (TypeError, ValueError):
                 continue
             return max(value, 0)
+        for detail_key in ("prompt_tokens_details", "input_tokens_details"):
+            details = raw_usage.get(detail_key)
+            if isinstance(details, dict) and details.get("cached_tokens") is not None:
+                try:
+                    return max(int(details["cached_tokens"]), 0)
+                except (TypeError, ValueError):
+                    continue
         return 0
 
     def _tokenizer_backend(self) -> Any:
@@ -666,6 +680,7 @@ class AgentKernel:
         vision_images: Sequence[Any] = (),
         vision_anchor_text: str | None = None,
         audio_clips: Sequence[Any] = (),
+        video_note: Any = None,
     ) -> list[EngineMessage]:
         return _em.engine_messages(
             messages,
@@ -673,6 +688,7 @@ class AgentKernel:
             vision_images=vision_images,
             vision_anchor_text=vision_anchor_text,
             audio_clips=audio_clips,
+            video_note=video_note,
         )
 
     def _approval_if_needed(
@@ -851,7 +867,3 @@ class AgentKernel:
         outcome: ToolExecutionOutcome,
     ) -> dict[str, object]:
         return _te.tool_result_message(call, outcome, config=self._config)
-
-
-class ChatRouter(AgentKernel):
-    """Compatibility alias while callers transition to AgentKernel naming."""

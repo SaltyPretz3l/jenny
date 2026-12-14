@@ -118,7 +118,22 @@
       is_error: r.is_error === true, error_code: clean(r.error_code, 64) };
     if (typeof r.duration_ms === 'number' && Number.isFinite(r.duration_ms) && r.duration_ms >= 0) out.duration_ms = r.duration_ms;
     const change = out.call_id && !out.is_error && calls ? calls.get(out.call_id) : null;
-    return change ? { ...out, metadata: { diff: change } } : out;
+    if (change) return { ...out, metadata: { diff: change } };
+    const exec = out.tool_name === 'run_command' ? commandMetadata(r.metadata) : null;
+    return exec ? { ...out, metadata: exec } : out;
+  }
+
+  // Row 145 C8: of a command's result metadata only these five, each checked; the host's other keys are never read.
+  const WORKSPACES = new Set(['disposable_copy', 'synced']);
+  function commandMetadata(value) {
+    const m = obj(value);
+    const out = {};
+    if (Number.isSafeInteger(m.exit_code)) out.exit_code = m.exit_code;
+    if (typeof m.timed_out === 'boolean') out.timed_out = m.timed_out;
+    if (WORKSPACES.has(m.workspace)) out.workspace = m.workspace;
+    if (Number.isSafeInteger(m.changed_files) && m.changed_files >= 0) out.changed_files = m.changed_files;
+    if (Array.isArray(m.skipped_protected)) out.skipped_protected = m.skipped_protected.filter((p) => typeof p === 'string' && p.length <= 200).slice(0, 32);
+    return Object.keys(out).length ? out : null;
   }
 
   // ---------------------------------------------------------- Jenny's edits as diffs (row 175, item 3)

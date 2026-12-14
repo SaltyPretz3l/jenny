@@ -5,6 +5,8 @@ from __future__ import annotations
 import re
 from typing import Any, Mapping, NoReturn
 
+from sidecar.ai.utils.canonical_json import CanonicalJsonError, decode_canonical_json
+
 SESSION_RUNTIME_CONTINUATION_SCHEMA_VERSION = 1
 SESSION_RUNTIME_CONTINUATION_KIND = "before_tool_dispatch"
 SESSION_RUNTIME_DEPENDENCY_KIND = "before_dependency_wait"
@@ -27,6 +29,32 @@ _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}\Z")
 _REVISION = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,255}\Z")
 _TOOL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}\Z")
 _SHA256 = re.compile(r"[0-9a-f]{64}\Z")
+_CHECKPOINT_ID = re.compile(r"checkpoint_[0-9a-f]{64}\Z")
+_CHECKPOINT_REF_KEYS = frozenset(
+    {"schema_version", "checkpoint_id", "sha256", "bytes", "source_attempt"}
+)
+_TOOL_CALL_KEYS = frozenset(
+    {
+        "call_id",
+        "tool_id",
+        "arguments",
+        "idempotency_key",
+        "coerced",
+        "malformed_arguments",
+        "argument_repairs",
+    }
+)
+_FROZEN_INPUT_KEYS = frozenset(
+    {
+        "call_id",
+        "tool_name",
+        "visible_tool_arguments",
+        "effective_tool_arguments",
+        "injected_arg_keys",
+        "effective_args_fingerprint",
+        "execution_context_payload",
+    }
+)
 _RESOURCE_CLASSES = frozenset(
     {"tool_operations", "native_processes", "tests", "sandbox_commands", "filesystem", "work"}
 )
@@ -388,7 +416,7 @@ def _validate_dependency_position(
 def _normalize_predecessor(value: Any) -> dict[str, Any]:
     ref = _record(
         value,
-        frozenset({"schema_version", "checkpoint_id", "sha256", "bytes", "source_attempt"}),
+        _CHECKPOINT_REF_KEYS,
         "prior_checkpoint_ref",
     )
     if isinstance(ref["schema_version"], bool) or ref["schema_version"] != 1:
@@ -402,3 +430,81 @@ def _normalize_predecessor(value: Any) -> dict[str, Any]:
         ),
         "source_attempt": _normalize_attempt(ref["source_attempt"]),
     }
+
+
+def validate_checkpoint_ref(  # noqa: PLR0913
+    value: Any,
+    *,
+    expected_sha256: str | None = None,
+    expected_bytes: int | None = None,
+    expected_attempt: Mapping[str, str] | None = None,
+    min_bytes: int = MIN_CONTINUATION_BODY_BYTES,
+    max_bytes: int = MAX_CONTINUATION_BODY_BYTES,
+) -> dict[str, Any]:
+    """Validate a canonical ``checkpoint_ref`` wire record."""
+    ref = _record(value, _CHECKPOINT_REF_KEYS, "checkpoint_ref")
+    size = ref["bytes"]
+    if (
+        type(ref["schema_version"]) is not int
+        or ref["schema_version"] != 1
+        or not isinstance(ref["checkpoint_id"], str)
+        or _CHECKPOINT_ID.fullmatch(ref["checkpoint_id"]) is None
+        or not isinstance(ref["sha256"], str)
+        or _SHA256.fullmatch(ref["sha256"]) is None
+        or (expected_sha256 is not None and ref["sha256"] != expected_sha256)
+        or type(size) is not int
+        or not min_bytes <= size <= max_bytes
+        or (expected_bytes is not None and size != expected_bytes)
+    ):
+        _fail("invalid_checkpoint_ref")
+    attempt = _normalize_attempt(ref["source_attempt"])
+    if expected_attempt is not None and attempt != dict(expected_attempt):
+        _fail("invalid_checkpoint_ref")
+    return {
+        "schema_version": 1,
+        "checkpoint_id": ref["checkpoint_id"],
+        "sha256": ref["sha256"],
+        "bytes": size,
+        "source_attempt": attempt,
+    }
+
+
+def decode_tool_batch_calls(
+    body: Any,
+    digest: Any,
+    *,
+    min_bytes: int = MIN_CONTINUATION_BODY_BYTES,
+    max_bytes: int = MAX_CONTINUATION_BODY_BYTES,
+    max_calls: int = MAX_CONTINUATION_TOOL_CALLS,
+) -> list[dict[str, Any]]:
+    """Decode and validate a canonical tool-batch JSON blob with duplicate-key rejection."""
+    try:
+        decoded = decode_canonical_json(
+            body, sha256=digest, min_bytes=min_bytes, max_bytes=max_bytes, ensure_ascii=True,
+        )
+    except CanonicalJsonError as error:
+        _fail(f"tool_batch_{error.code}")
+    if not isinstance(decoded, dict) or set(decoded) != {"calls"}:
+        _fail("invalid_tool_batch_shape")
+    calls = decoded["calls"]
+    if not isinstance(calls, list) or not 1 <= len(calls) <= max_calls:
+        _fail("invalid_tool_batch_calls")
+    normalized: list[dict[str, Any]] = []
+    for item in calls:
+        call = _record(item, _TOOL_CALL_KEYS, "tool_batch_call")
+        repairs = call["argument_repairs"]
+        if (
+            not isinstance(call["call_id"], str)
+            or _ID.fullmatch(call["call_id"]) is None
+            or not isinstance(call["tool_id"], str)
+            or _TOOL_ID.fullmatch(call["tool_id"]) is None
+            or not isinstance(call["arguments"], dict)
+            or not isinstance(call["idempotency_key"], str)
+            or not isinstance(call["coerced"], bool)
+            or not isinstance(call["malformed_arguments"], bool)
+            or not isinstance(repairs, list)
+            or any(not isinstance(repair, str) for repair in repairs)
+        ):
+            _fail("invalid_tool_batch_call")
+        normalized.append(call)
+    return normalized

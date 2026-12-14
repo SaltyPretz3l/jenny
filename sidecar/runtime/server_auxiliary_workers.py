@@ -11,46 +11,10 @@ from typing import Any, Protocol
 from sidecar.ai.engines.admitted import InferenceAdmissionError
 from sidecar.ai.error_codes import CMP_RESOURCE_EXCEEDED
 from sidecar.protocol import (
-    CATALOG_INDEX_STEP_METHOD,
-    CATALOG_PURGE_METHOD,
-    CATALOG_SEARCH_METHOD,
-    CATALOG_STATUS_METHOD,
     CHAT_COMPACT_METHOD,
-    COMMIT_GENERATE_MESSAGE_METHOD,
-    CONTEXT_PREVIEW_METHOD,
-    CONVERSATIONS_EMBED_STEP_METHOD,
-    CONVERSATIONS_INDEX_SESSION_METHOD,
-    CONVERSATIONS_INDEX_STATE_METHOD,
-    CONVERSATIONS_PURGE_METHOD,
-    CONVERSATIONS_SEARCH_METHOD,
-    HANDOFF_GENERATE_NOTE_METHOD,
     HARDWARE_PROFILE_METHOD,
-    HARDWARE_VRAM_USAGE_METHOD,
     MCP_INSPECT_METHOD,
     MCP_PROMPT_GET_METHOD,
-    MEMORY_EMBED_STEP_METHOD,
-    MEMORY_LIST_METHOD,
-    MEMORY_REFLECT_METHOD,
-    MODELS_LIST_METHOD,
-    MODELS_OLLAMA_BLOB_METHOD,
-    MODELS_RESIDENT_METHOD,
-    MODELS_UNLOAD_METHOD,
-    SESSION_GENERATE_TITLE_METHOD,
-    SPEECH_PREPARE_METHOD,
-    SPEECH_TRANSCRIBE_METHOD,
-    SUGGESTIONS_GENERATE_METHOD,
-    WORKSPACE_ABANDON_RESTORE_METHOD,
-    WORKSPACE_ACKNOWLEDGE_RECOVERY_REVIEW_METHOD,
-    WORKSPACE_APPLY_SUGGESTED_CHANGES_METHOD,
-    WORKSPACE_CONFIRM_RUNTIME_CHECKPOINT_METHOD,
-    WORKSPACE_LIST_CHANGE_SETS_METHOD,
-    WORKSPACE_LIST_RECOVERY_REVIEW_METHOD,
-    WORKSPACE_PREFLIGHT_UNDO_METHOD,
-    WORKSPACE_REAPPLY_CHANGE_SET_METHOD,
-    WORKSPACE_RECONCILE_RUNTIME_PREPARATIONS_METHOD,
-    WORKSPACE_RELEASE_RUNTIME_CHECKPOINT_METHOD,
-    WORKSPACE_RESTORE_TRASH_ENTRY_METHOD,
-    WORKSPACE_UNDO_CHANGE_SET_METHOD,
 )
 from sidecar.runtime.chat import session_id_from_params
 from sidecar.runtime.inference_admission import bind_auxiliary_cancel_handle
@@ -60,97 +24,17 @@ from sidecar.runtime.request_dispatch_mcp import (
     complete_mcp_inspection,
     prepare_mcp_inspection,
 )
-from sidecar.runtime.rpc import error_response, result_response
+from sidecar.runtime.rpc import (
+    AUXILIARY_FAMILY_BY_METHOD,
+    AUXILIARY_WORKER_METHODS,  # noqa: F401 - re-exported for server_lifecycle_worker and tests.
+    DEFAULT_MAX_ACTIVE_COMPACT_WORKERS,
+    DEFAULT_MAX_ACTIVE_HARDWARE_PROFILE_WORKERS,
+    DEFAULT_MAX_ACTIVE_MCP_INSPECT_WORKERS,
+    DEFAULT_MAX_WORKERS_BY_FAMILY,
+    error_response,
+    result_response,
+)
 
-DEFAULT_MAX_ACTIVE_HARDWARE_PROFILE_WORKERS = 2
-# Manual compaction runs a real model inference; one at a time is plenty and
-# bounds GPU/queue pressure (JCA-004).
-DEFAULT_MAX_ACTIVE_COMPACT_WORKERS = 1
-DEFAULT_MAX_ACTIVE_MCP_INSPECT_WORKERS = 1
-AUXILIARY_FAMILY_BY_METHOD: dict[str, str] = {
-    CONTEXT_PREVIEW_METHOD: "context_preview",
-    MODELS_LIST_METHOD: "models",
-    MODELS_UNLOAD_METHOD: "models",
-    # Its own family: a quick resident-model read. Sharing "models" let the two
-    # engine reads of one listModels (each waiting out a down model server)
-    # hold both slots at launch and reject it with a worker-cap WARN.
-    MODELS_RESIDENT_METHOD: "resident",
-    # Its own family: read-only manifest disk reads that contend with nothing in
-    # "models", and llama-server-ipc-handlers.js fans out OLLAMA_SOURCE_BATCH (4)
-    # of them at once. Sharing a cap of 2 rejected half of every batch, and the
-    # caller caches that rejection as "no GGUF source" for 30s.
-    MODELS_OLLAMA_BLOB_METHOD: "blob",
-    # Dictation: CPU speech recognition off the dispatch loop. The engine's own
-    # lock runs one load or clip at a time; the family admits three so the
-    # transcribe of a short clip can queue behind the prepare its press fired
-    # instead of being refused while the model is still loading, even when an
-    # Esc-discarded transcribe is still finishing ahead of both.
-    SPEECH_PREPARE_METHOD: "speech",
-    SPEECH_TRANSCRIBE_METHOD: "speech",
-    MEMORY_LIST_METHOD: "memory",
-    # Memory vector indexing (row 58 W4): one step at a time, off the dispatch loop.
-    MEMORY_EMBED_STEP_METHOD: "memory_index",
-    HARDWARE_VRAM_USAGE_METHOD: "probe",
-    SUGGESTIONS_GENERATE_METHOD: "inference",
-    COMMIT_GENERATE_MESSAGE_METHOD: "inference",
-    # Row 112 model-written chat name: preemptible through chat.cancel.
-    SESSION_GENERATE_TITLE_METHOD: "inference",
-    # Row 60 W4 /handoff note: one generation, preemptible through chat.cancel.
-    HANDOFF_GENERATE_NOTE_METHOD: "inference",
-    # Background reflection (row 58 W2): preemptible through chat.cancel.
-    MEMORY_REFLECT_METHOD: "inference",
-    WORKSPACE_LIST_CHANGE_SETS_METHOD: "workspace_recovery",
-    WORKSPACE_PREFLIGHT_UNDO_METHOD: "workspace_recovery",
-    WORKSPACE_UNDO_CHANGE_SET_METHOD: "workspace_recovery",
-    WORKSPACE_REAPPLY_CHANGE_SET_METHOD: "workspace_recovery",
-    WORKSPACE_RESTORE_TRASH_ENTRY_METHOD: "workspace_recovery",
-    # WO-26: same off-loop family as above (journal store I/O, never the dispatch loop).
-    WORKSPACE_LIST_RECOVERY_REVIEW_METHOD: "workspace_recovery",
-    WORKSPACE_ACKNOWLEDGE_RECOVERY_REVIEW_METHOD: "workspace_recovery",
-    WORKSPACE_ABANDON_RESTORE_METHOD: "workspace_recovery",
-    WORKSPACE_CONFIRM_RUNTIME_CHECKPOINT_METHOD: "workspace_recovery",
-    WORKSPACE_RELEASE_RUNTIME_CHECKPOINT_METHOD: "workspace_recovery",
-    WORKSPACE_RECONCILE_RUNTIME_PREPARATIONS_METHOD: "workspace_recovery",
-    # Plan Plus C4: shares the single recovery worker so an apply never races an undo.
-    WORKSPACE_APPLY_SUGGESTED_CHANGES_METHOD: "workspace_recovery",
-    # Semantic catalog: index steps and purges write the index one at a time;
-    # searches and status reads stay available while a step runs.
-    CATALOG_INDEX_STEP_METHOD: "catalog",
-    CATALOG_PURGE_METHOD: "catalog",
-    CATALOG_SEARCH_METHOD: "catalog_read",
-    CATALOG_STATUS_METHOD: "catalog_read",
-    # Conversation index: writes (index/purge/embed) one at a time; searches and
-    # the state read stay available while a write runs.
-    CONVERSATIONS_INDEX_SESSION_METHOD: "conversation_index",
-    CONVERSATIONS_PURGE_METHOD: "conversation_index",
-    CONVERSATIONS_EMBED_STEP_METHOD: "conversation_index",
-    CONVERSATIONS_SEARCH_METHOD: "conversation_read",
-    CONVERSATIONS_INDEX_STATE_METHOD: "conversation_read",
-}
-DEFAULT_MAX_WORKERS_BY_FAMILY: dict[str, int] = {
-    "context_preview": 2,
-    "models": 2,
-    "resident": 2,
-    # Must stay >= OLLAMA_SOURCE_BATCH in services/main/llama-server-ipc-handlers.js.
-    "blob": 4,
-    "speech": 3,
-    "memory": 2,
-    "memory_index": 1,
-    "probe": 1,
-    "inference": 1,
-    "workspace_recovery": 1,
-    "catalog": 1,
-    "catalog_read": 2,
-    "conversation_index": 1,
-    "conversation_read": 2,
-}
-AUXILIARY_WORKER_METHODS = frozenset((
-    HARDWARE_PROFILE_METHOD,
-    CHAT_COMPACT_METHOD,
-    MCP_INSPECT_METHOD,
-    MCP_PROMPT_GET_METHOD,
-    *AUXILIARY_FAMILY_BY_METHOD,
-))
 RequestRunner = Callable[..., ProcessOutcome]
 OutcomeSender = Callable[..., None]
 AUXILIARY_CANCELLED_REASON = "auxiliary_cancelled"
@@ -167,16 +51,6 @@ def _cancelled_response(message_id: Any) -> dict[str, Any]:
 
 class AuxiliaryTransport(Protocol):
     def send_control(self, message: dict[str, Any]) -> None: ...
-
-
-class DirectOutcomeTransport:
-    """Adapt the legacy direct writer to the auxiliary transport contract."""
-
-    def __init__(self, writer: Callable[[dict[str, Any]], None]) -> None:
-        self._writer = writer
-
-    def send_control(self, message: dict[str, Any]) -> None:
-        self._writer(message)
 
 
 class AuxiliaryWorkerGate:
@@ -548,12 +422,10 @@ def route_auxiliary_request(  # noqa: PLR0913 -- explicit server-loop wiring
     method: str,
     message: dict[str, Any],
     multiplexer: Any,
-    direct_transport: AuxiliaryTransport,
     hardware_worker_threads: set[Any],
     compact_worker_threads: set[Any],
     request_runner: RequestRunner,
     send_outcome: OutcomeSender,
-    write_outcome_direct: Callable[[ProcessOutcome], None],
     logger: logging.Logger,
     shutdown_gate: AuxiliaryWorkerGate | None = None,
     mcp_worker_threads: set[Any] | None = None,
@@ -571,12 +443,8 @@ def route_auxiliary_request(  # noqa: PLR0913 -- explicit server-loop wiring
     it stalls every later request -- including hardware.profile, whose own
     routing decision is made on that same loop, and chat.cancel.
     """
-    transport = multiplexer if multiplexer is not None else direct_transport
-    outcome_sender: OutcomeSender = (
-        send_outcome
-        if multiplexer is not None
-        else (lambda outcome, **_kwargs: write_outcome_direct(outcome))
-    )
+    transport = multiplexer
+    outcome_sender: OutcomeSender = send_outcome
     if method in {MCP_INSPECT_METHOD, MCP_PROMPT_GET_METHOD}:
         return start_mcp_inspect_worker_if_allowed(
             message=message,
@@ -602,8 +470,12 @@ def route_auxiliary_request(  # noqa: PLR0913 -- explicit server-loop wiring
         # is still mutating history -- the summary would be computed from a
         # snapshot the turn is about to invalidate. Structured result (not a
         # JSON-RPC error) preserves the chat.compact never-throws contract.
-        if multiplexer is not None and multiplexer.has_active_session_turn(
-            session_id_from_params(message.get("params"))
+        if (
+            multiplexer is not None
+            and callable(getattr(multiplexer, "has_active_session_turn", None))
+            and multiplexer.has_active_session_turn(
+                session_id_from_params(message.get("params"))
+            )
         ):
             if message.get("id") is not None:
                 multiplexer.send_control(

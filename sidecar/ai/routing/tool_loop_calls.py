@@ -2,8 +2,9 @@
 
 Host attributes come from that class; hub names use a function-local import to
 keep this module's import fan-out bounded. The cycle-state and blocked-call
-helpers live in ``tool_loop_call_state`` and the approval/execute/settle phases in
-``tool_loop_calls_phases`` (both inherited).
+helpers live in ``tool_loop_call_state`` (inherited through
+``tool_loop_calls_phases``) and the approval/execute/settle phases live in
+``tool_loop_calls_phases``.
 """
 
 from __future__ import annotations
@@ -17,14 +18,13 @@ from sidecar.ai.error_codes import (
     CMP_TOOL_DISABLED,
 )
 from sidecar.ai.routing import plan_mode_transition
-from sidecar.ai.routing.tool_loop_call_state import _ToolCallStateMixin
 from sidecar.ai.routing.tool_loop_calls_phases import _NEXT_PHASE, _ToolCallRoundMixin
 
 logger = logging.getLogger("sidecar.ai.routing.tool_loop")
 
 
-class _ToolCallPhasesMixin(_ToolCallRoundMixin, _ToolCallStateMixin):
-    """P7: the tool-call branch of the loop; cycle-state helpers come from the base."""
+class _ToolCallPhasesMixin(_ToolCallRoundMixin):
+    """P7: the tool-call branch of the loop; round and cycle-state helpers come from the base."""
 
     def _apply_plan_mode_transition(self, outcomes: list[Any]) -> bool:
         was_plan_mode = bool(getattr(self.request_context, "plan_mode", False))
@@ -152,6 +152,9 @@ class _ToolCallPhasesMixin(_ToolCallRoundMixin, _ToolCallStateMixin):
             result, outcomes_len_before_tool_phase
         )
         self._calls_advance_cycle_state(last_error_output, iteration_calls, new_outcomes)
+        import sidecar.ai.routing.tool_loop as _tl_hub
+
+        _tl_hub.exploration_checkpoint.observe_round(self, iteration_calls)
         next_tool_contract, next_tool_payload = self._calls_next_tool_contract(
             plan_mode_exited, outcomes_len_before_tool_phase
         )
@@ -174,6 +177,8 @@ class _ToolCallPhasesMixin(_ToolCallRoundMixin, _ToolCallStateMixin):
     ) -> tuple[Any, bool]:
         """Admit the model's batch: canonicalize, gate, route policy, unknown tools, quota."""
         result, ended = self._calls_canonicalize_batch(result, last_error_output)
+        if not ended:  # a cached cycle recovery offers every tool but runs only tool_search
+            result, ended = self._cycle_discovery_gate(result, last_error_output)
         if ended or self._calls_blocked_by_batch_gate(result, last_error_output):
             return result, True
         result, ended = self._calls_apply_route_policy(result)

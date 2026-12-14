@@ -384,3 +384,9 @@ test('a refused provider save shows its reason on the provider row', async (t) =
   assert.equal(row.getAttribute('data-state'), 'error');
   assert.equal(row.querySelector('.settings-field-error').hidden, false);
 });
+
+test('row 202: the provider list is registered by name, so the default reads "DuckDuckGo", not its id', () => {
+  const descriptors = require('../renderer/shell/renderer-settings-field-descriptors.js');
+  assert.equal(descriptors.describeSettingDefaultValue(descriptors.getSettingDescriptor('webSearchProviderSelect')), WEB_SEARCH_PROVIDERS[0].label);
+  assert.match(WEB_SEARCH_PROVIDERS[0].label, /^DuckDuckGo/);
+});

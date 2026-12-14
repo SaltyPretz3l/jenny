@@ -12,15 +12,8 @@
  * renderer-turn-row-list-utils (one tool call = one timeline row). */
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { loadRendererApp, waitForUi } = require('./helpers/renderer-shell-harness');
+const { loadRendererTestApp, waitForUi } = require('./helpers/renderer-shell-harness');
 
-async function loadRendererTestApp(t, options) {
-  const app = await loadRendererApp(options);
-  t.after(async () => {
-    await app.dispose();
-  });
-  return app;
-}
 
 function createToolSessionStartStream(sessionId, title) {
   return async function startStream(payload, { state }) {
@@ -181,16 +174,18 @@ test('live timeline renders one combined tool card that updates in place', async
   });
   await waitForUi(window, 200);
 
-  // Settled: still one combined card inside the tool article, chart block
-  // present, raw-output details closed, artifact teaser rendered.
-  const toolArticle = window.document.querySelector(`[data-message-id="tool_use_${streamId}_call_live_result_1"]`);
-  assert.ok(toolArticle, 'tool_use article should exist after settle');
-  const settledCards = toolArticle.querySelectorAll('.tool-call-row[data-tool-call-id="call_live_result_1"]');
+  // Settled: still one combined card inside the coalesced turn article (anchored
+  // on the gen-0 reasoning assistant message), chart block present, raw-output
+  // details closed, artifact teaser rendered.
+  const turnArticle = window.document.querySelector(`[data-message-id="assistant_${streamId}"]`);
+  assert.ok(turnArticle, 'turn article should remain anchored on assistant message after settle');
+  const settledCards = window.document.querySelectorAll('.tool-call-row[data-tool-call-id="call_live_result_1"]');
   assert.equal(settledCards.length, 1, 'exactly one tool card after settle');
   const settledCard = settledCards[0];
+  assert.ok(turnArticle.contains(settledCard), 'settled tool card stays inside the coalesced turn article');
   assert.equal(settledCard.getAttribute('data-tool-status'), 'completed');
   assert.equal(
-    toolArticle.querySelector('.tool-result-row'),
+    window.document.querySelector('.tool-result-row'),
     null,
     'no standalone tool_result row after settle'
   );
@@ -218,7 +213,7 @@ test('live and hydrated tool_result rows carry the same duration and stored atta
     createTurnReducerState,
     applyTurnStreamEvent,
   } = require('../renderer/chat/renderer-turn-reducer');
-  const { projectTurnRows } = require('../renderer/chat/renderer-turn-row-projector');
+  const { projectTurnRows } = require('../renderer/chat/renderer-stream-rehydrate');
   const options = Object.freeze({ deterministicRowId: true });
   const attachment = {
     id: 'att-1', kind: 'image', mimeType: 'image/png', byteLength: 10, width: 4, height: 3, assetPath: 'assets/att-1.png',

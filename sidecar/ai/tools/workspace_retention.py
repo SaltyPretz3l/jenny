@@ -496,7 +496,7 @@ def _live_backup_names(guarded: GuardedWorkspaceStore) -> frozenset[str]:
                 guarded.resolve(WorkspaceStoreKind.BACKUPS),
                 max_entries=MAX_STORE_LIST_ENTRIES,
             )
-            if "@v" in candidate.name and candidate.name.endswith(".bak")
+            if "@v" in candidate.name and candidate.name.endswith((".bak", ".bak.gz"))
         )
     except ToolExecutionFailure:
         return frozenset()

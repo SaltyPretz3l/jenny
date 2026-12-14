@@ -1,0 +1,20 @@
+[workspace]
+resolver = "2"
+members = [
+    "jenny-launch",
+    "jenny-team-bridge",
+    "jenny-computer",
+    "jenny-toolchain",
+    "jenny-win-proc",
+    "jenny-ndjson",
+]
+# Kept strictly isolated outside the workspace: cdylib with panic = "unwind",
+# zero non-windows-sys runtime deps, and its own Cargo.lock.
+exclude = ["jenny-file-access"]
+
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+opt-level = 3

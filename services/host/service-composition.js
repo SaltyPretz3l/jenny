@@ -21,6 +21,7 @@ const {
   HOST_MODE_SERVER,
   createHostPorts,
 } = require('./host-ports');
+const { attachBackendDiagnosticLogging } = require('./host-composition-utils');
 const { isRecord } = require('../value-utils');
 
 const HOST_MODEL_ENGINES = Object.freeze(['ollama', 'openai-compatible', 'replay']);
@@ -276,11 +277,8 @@ function createHostedBackend(options = {}) {
     toolPermissionStore,
     projectRootBoundary: projectsRoot ?? configuredWorkspaceRoot,
     memberTurns: options.memberTurns === true, // a team host: turns alternate between members
-    // Streaming and cancellation are required host transport contracts. The
-    // desktop feature service is absent in this composition; pin these here.
     featureFlags: { ...options.featureFlags,
-      session_runtime: buildFeatureFlags(process.env, options.featureFlags).session_runtime,
-      multiplexer: true, chat_cancel: true },
+      session_runtime: buildFeatureFlags(process.env, options.featureFlags).session_runtime },
     ...(noModel ? { sidecarManager: new NoModelSidecarManager() }
       : options.sidecarManager ? { sidecarManager: options.sidecarManager } : {}),
     ...(options.ollamaManager ? { ollamaManager: options.ollamaManager } : {}),
@@ -296,18 +294,7 @@ function createHostedBackend(options = {}) {
   // Propose mode (row 35): the same suggestion record and journaled apply as desktop.
   backend.suggestedChanges = createSuggestedChangesService({ backendService: backend, log });
 
-  const onServiceLog = (entry) => log(entry.level || 'INFO', entry.event || 'backend.service', entry.details || {});
-  const onDiagnosticEntry = (entry) => {
-    if (entry?.event === 'sidecar.diagnostics.oversized_record') {
-      logStore.recordDrop('sidecar', Number(entry?.data?.dropped_count) || 1);
-    }
-    logStore.append(entry, { broadcast: false, persist: true });
-  };
-  const onDiagnosticDrop = (drop) => logStore.recordDrop(drop?.source, drop?.count);
-  backend.on('service-log', onServiceLog);
-  backend.drainEarlyServiceLogs?.().forEach(onServiceLog);
-  backend.on('diagnostic-entry', onDiagnosticEntry);
-  backend.on('diagnostic-drop', onDiagnosticDrop);
+  const detachDiagnostics = attachBackendDiagnosticLogging(backend, { log, logStore, broadcast: false });
 
   let disposed = false;
   let stopPromise = null;
@@ -331,9 +318,7 @@ function createHostedBackend(options = {}) {
     if (disposed) return disposePromise;
     disposed = true;
     backend.dispose();
-    backend.off('service-log', onServiceLog);
-    backend.off('diagnostic-entry', onDiagnosticEntry);
-    backend.off('diagnostic-drop', onDiagnosticDrop);
+    detachDiagnostics();
     disposePromise = (async () => {
       if (stopPromise) await stopPromise.catch(() => null);
       return processLogWriter.flush();

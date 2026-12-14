@@ -22,7 +22,7 @@
     error: 'errored',
   });
 
-  const normalizeId = (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).normalizeId;
+  const normalizeId = (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).normalizeId;
 
   function normalizeSubstatus(value) {
     return normalizeId(value).toLowerCase();

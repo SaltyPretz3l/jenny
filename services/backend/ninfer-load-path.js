@@ -6,6 +6,7 @@
 const { AI_ERROR_CODES } = require('./error-codes');
 const { managedModelKey } = require('../shell-config-engines');
 const { isStrataModel } = require('./strata-load-path');
+const { resolveScannedLlamaServerModel } = require('./llama-server-model-entries');
 
 const SERVER_LABELS = Object.freeze({
   llama_server: 'llama-server',
@@ -105,6 +106,7 @@ function managedServerKindForModel(service, modelId, { routing = false } = {}) {
   const token = managedModelKey(id);
   const managed = service?.configService?.getLocalEngines?.()?.openaiCompatible?.managed || null;
   if (managed?.enabled === true && managed.perModel?.[token]?.engine === 'llama-server') return 'llama-server';
+  if (!managed?.perModel?.[token] && resolveScannedLlamaServerModel(service, id)) return 'llama-server';
   const status = service?.options?.getLlamaServerManager?.()?.getStatus?.() || null;
   if (routing && !['starting', 'ready'].includes(String(status?.state || ''))) return '';
   // status.alias drops :latest, which the catalog id may still carry.

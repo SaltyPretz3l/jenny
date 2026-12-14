@@ -6,8 +6,8 @@
  * is stopped by dispose(), which hideBoardPage() calls; parkBoardPage() keeps the page built and idle instead (resumed by the next show).
  *
  * The page talks to a BoardSource (the project board plan, section 6): the preload bridge
- * while it is present and enabled; with none it says boards are not available (the in-memory source is
- * only used when the caller passes `allowMemorySource`). It lists the current project's boards, opens
+ * while it is present and enabled; with none it says boards are not available (tests may inject
+ * an optional `createMemory` callback). It lists the current project's boards, opens
  * one (the person's last one for that project, saved), draws it read-only, and offers create, rename,
  * duplicate and delete with an Undo toast. It listens to onChanged and re-reads what an event touches; an
  * event for another project's board is ignored. Text from documents reaches the DOM only through
@@ -32,20 +32,18 @@
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   const NAME_MAX = 200;
   const UNDO_TOAST_MS = 8000;
-  const memorySources = new WeakMap(); // one in-memory source per window, so a tab hidden and shown again keeps its boards
   let active = null;
 
   // Where each module lives: the window's global in the app, `require` in a test. A missing module is null.
   const LOCATIONS = Object.freeze({
     jennyBoardModel: '../../../services/boards/board-model',
-    jennyWorkbenchLayoutModel: '../../shared/workbench-layout-model',
+    jennyWorkbenchLayoutModel: '../../../shared/workbench-layout-model',
     rendererIdeWorkbench: '../renderer-ide-workbench',
     inventoryActionButton: '../../inventory/action-button',
     inventoryCanvasSurface: '../../inventory/canvas-surface',
     inventoryBoardCard: '../../inventory/board-card',
     inventoryConnectorLayer: '../../inventory/connector-layer',
     inventoryInlineTitleEditor: '../../inventory/inline-title-editor',
-    rendererBoardSourceMemory: './board-source-memory',
     rendererBoardSourceBridge: './board-source-bridge',
     rendererBoardProject: './board-project',
     rendererBoardLayoutStore: './board-layout-store',
@@ -469,10 +467,7 @@
       const picked = await mod('rendererBoardSourceBridge').chooseBoardSource({
         bridge,
         projectId: project.id,
-        createMemory: opts.allowMemorySource !== true ? null : () => {
-          if (!memorySources.has(windowRef)) memorySources.set(windowRef, mod('rendererBoardSourceMemory').createMemoryBoardSource({ model }));
-          return memorySources.get(windowRef);
-        },
+        createMemory: typeof opts.createMemory === 'function' ? () => opts.createMemory({ model }) : null,
       });
       if (disposed) return;
       if (!picked.source) {

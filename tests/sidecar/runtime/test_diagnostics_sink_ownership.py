@@ -16,10 +16,10 @@ import pytest
 
 import sidecar.runtime.diagnostics as _diag_module
 from sidecar.runtime.diagnostics import (
-    NdjsonRollingFileHandler,
     configure_sidecar_logging,
     shutdown_sidecar_logging,
 )
+from sidecar.runtime.diagnostics_handlers import NdjsonRollingFileHandler
 from sidecar.runtime.diagnostics_queue import (
     BoundedDiagnosticsListener,
     BoundedDiagnosticsQueue,

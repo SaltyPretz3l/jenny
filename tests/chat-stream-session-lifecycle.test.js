@@ -4,7 +4,6 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const { SessionShadowStore } = require('../services/backend/session-shadow-store');
 const { shouldApplyAutomaticSessionTitle } = require('../services/backend/interactive-session-utils');
 const {
   clearActiveTurn,
@@ -502,83 +501,6 @@ test('managed adapter exchange title defers to a title set while the turn stream
   sessionTitles.session_1 = 'New Chat';
   await adapter.applySessionTitle('Exchange title', { reason: 'complete' });
   assert.deepEqual(renames, [{ sessionId: 'session_1', title: 'Exchange title' }]);
-});
-
-test('shadow session store upgrades legacy payloads and round-trips additive Batch 6 transcript fields', () => {
-  const userDataPath = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-shadow-batch6-'));
-  trackDirectory(userDataPath);
-  const storePath = path.join(userDataPath, 'shadow-sessions.json');
-  fs.writeFileSync(storePath, JSON.stringify({
-    schema_version: 2,
-    sessions: {
-      session_shadow_batch6: {
-        id: 'session_shadow_batch6',
-        title: 'Shadow Batch 6',
-        created_at: '2026-04-13T12:00:00.000Z',
-        updated_at: '2026-04-13T12:00:00.000Z',
-        messages: [
-          {
-            id: 'assistant_shadow_batch6',
-            role: 'assistant',
-            content: 'Shadow answer.',
-            timestamp: '2026-04-13T12:00:01.000Z',
-            parent_stream_id: 'stream_shadow_batch6',
-            phases: [
-              {
-                phase_id: 'phase_reasoning_shadow',
-                phase_kind: 'reasoning',
-                iteration: 1,
-                thinking_id: 'think_shadow',
-                render_collapsed: true,
-                entries: [
-                  {
-                    id: 'reason_shadow',
-                    text: 'Shadow reasoning.',
-                    timestamp: '2026-04-13T12:00:00.500Z',
-                  },
-                ],
-              },
-            ],
-            visible_segments: [
-              {
-                segment_id: 'segment_shadow',
-                phase_id: 'phase_text_shadow',
-                text: 'Shadow answer.',
-              },
-            ],
-            tool_steps: [
-              {
-                call_id: 'call_shadow',
-                tool_name: 'read_file',
-                tool_use_message_id: 'tool_use_call_shadow',
-                tool_result_message_id: 'tool_result_call_shadow',
-                status: 'completed',
-              },
-            ],
-          },
-        ],
-      },
-    },
-  }, null, 2));
-
-  const store = new SessionShadowStore(storePath);
-  // The legacy monolithic file migrates into shadow-sessions/_index.json plus
-  // a per-session record; the index carries the current v8 schema marker.
-  const indexPath = path.join(
-    userDataPath,
-    path.basename(storePath, path.extname(storePath)),
-    '_index.json'
-  );
-  const payload = JSON.parse(fs.readFileSync(indexPath, 'utf8'));
-  const [message] = store.getMessages('session_shadow_batch6');
-
-  assert.equal(payload.schema_version, 9);
-  assert.equal(message.parent_stream_id, 'stream_shadow_batch6');
-  assert.equal(message.reasoning.source, 'provider');
-  assert.equal(message.reasoning.entries[0].id, 'reason_shadow');
-  assert.equal(message.phases[0].phase_id, 'phase_reasoning_shadow');
-  assert.equal(message.visible_segments[0].segment_id, 'segment_shadow');
-  assert.equal(message.tool_steps[0].call_id, 'call_shadow');
 });
 
 test('session lifecycle settles question batches and preserves guardrail fallback behavior', async () => {

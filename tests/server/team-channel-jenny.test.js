@@ -13,8 +13,10 @@ const { createChannelJenny, channelJennyEnabled } = require('../../server/team/c
 const { LIMITS } = require('../../server/team/collab-contract');
 const { channelAudience } = require('../../server/team/project-visibility');
 const { createCollabCast } = require('./helpers/team-collab-cast');
+const { pollUntil } = require('./helpers/poll-wait');
 const { createChatFixture } = require('./helpers/team-chat-fixture');
 const { composePool, model } = require('./helpers/team-pool-fixture');
+require('./helpers/no-disk-flush').stubForFile();
 
 const [ALPHA, SECRET, FILE_SECRET] = ['chan_project_alpha', 'zebra-quartz-71', 'file-text-kiwi-55'];
 const sse = (frames) => frames.map((frame) => `data: ${typeof frame === 'string' ? frame : JSON.stringify(frame)}\n\n`).join('');
@@ -22,9 +24,7 @@ const textAnswer = (text) => sse([{ choices: [{ delta: { content: text } }] }, '
 const toolAnswer = (calls) => sse([{ choices: [{ delta: { tool_calls: calls.map((call, index) => ({ index, id: `call_${index}`,
   type: 'function', function: { name: call.name, arguments: JSON.stringify(call.args ?? {}) } })) } }] }, '[DONE]']);
 const tick = () => new Promise((resolve) => { setImmediate(resolve); });
-async function settle(jenny) {
-  for (let i = 0; i < 200 && jenny.inFlight() > 0; i += 1) await new Promise((resolve) => { setTimeout(resolve, 2); });
-}
+const settle = (jenny) => pollUntil(() => jenny.inFlight() === 0, { timeoutMs: 3000, stepMs: 2 });
 
 // A scheduler that answers each job with the next scripted stream; records every request body and cancel.
 function scriptedScheduler(answers) {

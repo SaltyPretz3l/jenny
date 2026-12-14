@@ -229,8 +229,7 @@
   .composer-jump-button,
   .interactive-option-button,
   .interactive-action-button,
-  .interactive-other-confirm,
-  .context-artifact-item {
+  .interactive-other-confirm {
     transition: none;
   }
 

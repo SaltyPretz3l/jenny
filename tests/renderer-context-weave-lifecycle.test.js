@@ -9,9 +9,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const runtime = require('../renderer/shell/renderer-surface-effect-runtime.js');
-const appearanceUtils = require('../renderer/shared/appearance-utils.js');
+const appearanceUtils = require('../shared/appearance-utils.js');
 const { createRafHarness } = require('./helpers/surface-effect-router-harness.js');
 const { buildFixtureContext, withStubbedGlobals } = require('./helpers/surface-effect-conformance.js');
+const { loadCascade } = require('./helpers/css-cascade.js');
 const {
   STYLE_TOKENS,
   HOST_RECT,
@@ -256,13 +257,14 @@ test('dispose removes canvases, cancels frames, unregisters listeners, and is sa
 
 test('the weave token surface has a schema, a foundation floor, and one override per palette', () => {
   const root = path.resolve(__dirname, '..');
-  const foundation = fs.readFileSync(path.join(root, 'styles', 'foundation.css'), 'utf8');
+  // Which sheet holds a token is the point here (a floor in foundation.css, an override in each palette sheet), so each sheet is parsed on its own.
+  const foundation = loadCascade({ sheets: ['styles/foundation.css'] });
   const palettes = fs.readdirSync(path.join(root, 'styles'))
     .filter((name) => /^palette-.*\.css$/.test(name));
-  const paletteCss = palettes.map((name) => [
-    name,
-    fs.readFileSync(path.join(root, 'styles', name), 'utf8'),
-  ]);
+  const paletteCss = palettes.map((name) => [name, loadCascade({ sheets: [`styles/${name}`] })]);
+  const declaresToken = (sheet, token) => sheet.rules.some((rule) => rule.declarations.some(([prop, value]) => prop === token && value !== ''));
+  const mentionsToken = (sheet, token) => sheet.rules.some((rule) => rule.declarations.some(([prop, value]) => prop.includes(token) || value.includes(token)))
+    || sheet.atBlocks('@property').some((block) => block.prelude.includes(token));
   // Derived from the appearance registry rather than a hardcoded count: every
   // preset except the `midnight` baseline (which lives in foundation.css) ships
   // a styles/palette-<id>.css override, and there are no orphan palette files.
@@ -278,13 +280,13 @@ test('the weave token surface has a schema, a foundation floor, and one override
   assert.deepEqual(Array.from(registryTokens).sort(), TOKENS.concat(MOTION_SCALE_TOKEN).sort(),
     'the registry, the runtime schema and these tests must agree on the token set');
   assert.ok(runtime.SURFACE_EFFECT_TOKEN_SCHEMAS[MOTION_SCALE_TOKEN], 'the motion-scale token has a schema');
-  assert.match(foundation, new RegExp(`${MOTION_SCALE_TOKEN}:\\s*[^;]+;`), 'and a foundation floor');
+  assert.ok(declaresToken(foundation, MOTION_SCALE_TOKEN), 'and a foundation floor');
 
   for (const token of TOKENS) {
     assert.ok(runtime.SURFACE_EFFECT_TOKEN_SCHEMAS[token], `${token} has a schema`);
-    assert.match(foundation, new RegExp(`${token}:\\s*[^;]+;`), `${token} has a foundation floor`);
+    assert.ok(declaresToken(foundation, token), `${token} has a foundation floor`);
     for (const [palette, css] of paletteCss) {
-      assert.match(css, new RegExp(`${token}:\\s*[^;]+;`), `${palette} overrides ${token}`);
+      assert.ok(declaresToken(css, token), `${palette} overrides ${token}`);
     }
   }
 
@@ -292,9 +294,9 @@ test('the weave token surface has a schema, a foundation floor, and one override
   // the restyle; they must not survive anywhere as dead tuning.
   for (const token of RETIRED_TOKENS) {
     assert.equal(runtime.SURFACE_EFFECT_TOKEN_SCHEMAS[token], undefined, `${token} has no schema`);
-    assert.doesNotMatch(foundation, new RegExp(token), `${token} is gone from foundation.css`);
+    assert.equal(mentionsToken(foundation, token), false, `${token} is gone from foundation.css`);
     for (const [palette, css] of paletteCss) {
-      assert.doesNotMatch(css, new RegExp(token), `${token} is gone from ${palette}`);
+      assert.equal(mentionsToken(css, token), false, `${token} is gone from ${palette}`);
     }
   }
 });

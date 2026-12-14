@@ -10,11 +10,12 @@
 
 const crypto = require('node:crypto');
 const fs = require('node:fs');
-const net = require('node:net');
 const path = require('node:path');
 
+const { getFreePort } = require('../backend/process-utils');
 const { startLlamaServer } = require('../llama-server-lifecycle');
 const { DEFAULT_FORCE_EXIT_WAIT_MS, createExitSignal, waitForChildExit } = require('../managed-server-process');
+const { createManagedServerStateMachine } = require('../managed-server-state-machine');
 const { validateEmbeddingModel } = require('../embedding-model-profiles');
 
 const MODEL_TAG = 'jenny-embedding';
@@ -31,6 +32,9 @@ const STABLE_RUN_MS = 120_000;
 // executable's path) is reported as this.
 const ERROR_CODE_PATTERN = /^[a-z0-9_:.-]{1,96}$/i;
 
+const EMBEDDING_STATES = Object.freeze(['stopped', 'starting', 'ready', 'stopping', 'failed']);
+const EMBEDDING_DOWN_STATES = Object.freeze(['stopped', 'failed']);
+
 function normalizeLogger(logger) {
   return typeof logger === 'function' ? logger : () => {};
 }
@@ -38,15 +42,7 @@ function normalizeLogger(logger) {
 // Binds port 0 on loopback, reads the port the OS picked, and releases it for
 // the launch (which refuses a port that was taken in between: adopt is off).
 function allocateLoopbackPort() {
-  return new Promise((resolve, reject) => {
-    const server = net.createServer();
-    server.unref();
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => {
-      const { port } = server.address();
-      server.close(() => resolve(port));
-    });
-  });
+  return getFreePort();
 }
 
 function normalizeDevice(value) {
@@ -81,45 +77,41 @@ function createEmbeddingServerManager({
   const log = normalizeLogger(logger);
   const pathApi = platform === 'win32' ? path.win32 : path.posix;
 
-  let chain = Promise.resolve();
   let handle = null;
   // Marked by the launch's exit event: a stop is confirmed by it, not by a liveness probe
   // (on Windows the pid reads gone right after TerminateProcess, before the memory is released).
   let exitSignal = null;
   let currentSpecKey = '';
-  let status = 'stopped';
   let baseUrl = '';
   let apiKey = '';
   let device = '';
   let modelKey = '';
-  let lastError = '';
   let stopping = false;
   // The launch whose crash counts: 0 while nothing ready is running, so an
   // exit during a launch (the launch rejects instead) or after a requested
   // stop is never reported as a crash.
-  let generation = 0;
   let readyGeneration = 0;
   let readyAt = 0;
-  // Set by stopSync (the quit path): no launch starts or survives after it,
-  // including one queued behind a stop that was still awaiting its exit.
-  let disposed = false;
   let failures = { specKey: '', count: 0, lastAt: 0 };
 
   function getState() {
-    return { status, baseUrl, device, modelKey, lastError };
+    return { status: machine.state, baseUrl, device, modelKey, lastError: machine.status.lastError };
   }
 
-  function notify() {
-    if (typeof onStateChange !== 'function') return;
-    try {
-      onStateChange(getState());
-    } catch (_error) { /* an observer must never break the manager */ }
-  }
+  const machine = createManagedServerStateMachine({
+    kind: 'embedding',
+    initialStatus: { lastError: '' },
+    states: EMBEDDING_STATES,
+    downStates: EMBEDDING_DOWN_STATES,
+    log,
+    now,
+    onStateChange: () => {
+      if (typeof onStateChange === 'function') onStateChange(getState());
+    },
+  });
 
   function setStatus(next, error = '') {
-    status = next;
-    lastError = error;
-    notify();
+    machine.setState(next, { lastError: error });
   }
 
   function recordFailure(specKey) {
@@ -150,9 +142,7 @@ function createEmbeddingServerManager({
   }
 
   function enqueue(operation) {
-    const run = chain.then(operation, operation);
-    chain = run.catch(() => {});
-    return run;
+    return machine.serialize(operation);
   }
 
   function forgetFailuresIfStable(specKey) {
@@ -210,7 +200,7 @@ function createEmbeddingServerManager({
   }
 
   function abandonIfDisposed() {
-    if (!disposed) return;
+    if (!machine.isHalted()) return;
     clearConnection();
     setStatus('stopped');
     throw new Error('embedder_stopped');
@@ -248,8 +238,7 @@ function createEmbeddingServerManager({
       throw new Error('embedding_model_refused:unreadable');
     }
 
-    generation += 1;
-    const launchGeneration = generation;
+    const launchGeneration = machine.nextGeneration();
     const model = pathApi.basename(modelPath);
     currentSpecKey = specKey;
     device = nextDevice;
@@ -303,7 +292,7 @@ function createEmbeddingServerManager({
       // eslint-disable-next-line preserve-caught-error -- a spawn error's message names the executable path.
       throw new Error(code);
     }
-    if (disposed) {
+    if (machine.isHalted()) {
       // The quit path ran while this launch was in flight.
       try {
         started.stopSync();
@@ -332,7 +321,7 @@ function createEmbeddingServerManager({
     const pathKey = platform === 'win32' ? pathApi.normalize(spec.modelPath).toLowerCase() : spec.modelPath;
     spec.specKey = `${pathKey}|${spec.device}|${spec.contextSize}`;
     return enqueue(async () => {
-      if (status === 'ready' && handle && currentSpecKey === spec.specKey) {
+      if (machine.state === 'ready' && handle && currentSpecKey === spec.specKey) {
         return { baseUrl, apiKey, modelKey };
       }
       return launch(spec);
@@ -343,15 +332,15 @@ function createEmbeddingServerManager({
     return enqueue(async () => {
       const result = await stopHandle();
       if (!result.confirmed) setStatus('failed', 'embedder_stop_unconfirmed');
-      else if (status !== 'stopped' || lastError) setStatus('stopped');
+      else if (machine.state !== 'stopped' || machine.status.lastError) setStatus('stopped');
       return result;
     });
   }
 
   function stopSync() {
-    disposed = true;
+    machine.halt();
     if (!handle) {
-      if (status === 'ready') setStatus('stopped');
+      if (machine.state === 'ready') setStatus('stopped');
       return;
     }
     const stoppingHandle = handle;
@@ -369,7 +358,7 @@ function createEmbeddingServerManager({
 
   function reset() {
     failures = { specKey: '', count: 0, lastAt: 0 };
-    if (status === 'failed' && !handle) setStatus('stopped');
+    if (machine.state === 'failed' && !handle) setStatus('stopped');
   }
 
   return {

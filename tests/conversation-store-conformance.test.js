@@ -8,7 +8,6 @@ const assert = require('node:assert/strict');
 
 const { ElectronSessionStore } = require('../services/backend/electron-session-store');
 const { JournaledJsonStore } = require('../services/backend/journaled-json-store');
-const { SessionShadowStore } = require('../services/backend/session-shadow-store');
 const { TURN_EVENT_LOG_VERSION } = require('../services/backend/session-turn-events');
 const { TurnEventJournal } = require('../services/backend/turn-event-journal');
 const {
@@ -38,7 +37,6 @@ function message(id, content = 'hello') {
 
 for (const [label, StoreClass] of [
   ['electron', ElectronSessionStore],
-  ['shadow', SessionShadowStore],
 ]) {
   test(`${label} ConversationStore enforces identity, idempotency, and durability epochs`, () => {
     const { store } = makeStore(StoreClass, label);

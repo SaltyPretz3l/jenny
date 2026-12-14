@@ -32,9 +32,7 @@ const OWN_FIELDS = new Set(['timestamp', 'level', 'event']);
 
 const OPEN_FLAGS = fs.constants.O_WRONLY | fs.constants.O_APPEND | fs.constants.O_CREAT | (fs.constants.O_NOFOLLOW ?? 0);
 
-function isPlainObject(value) {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) && Object.getPrototypeOf(value) === Object.prototype;
-}
+const { isPlainObject } = require('../../value-utils');
 
 const noSecret = (text) => !SECRET_PREFIX.test(text) && !KEY_LIKE.test(text);
 

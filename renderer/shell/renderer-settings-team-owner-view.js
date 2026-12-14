@@ -14,7 +14,7 @@
 
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
-    || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+    || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
   const { button, group, note, textInput, fieldRow, confirmBlock, row, codeBlock, ownDevicesOf, stopConfirm } = view;
   const TTL_OPTIONS = [3_600_000, 86_400_000, 604_800_000];
   const ACTIVITY_PREVIEW = 5;

@@ -50,7 +50,7 @@ pub struct Context {
     pub dap: Option<std::sync::Arc<crate::dap::Host>>,
 }
 
-/// Methods that read files or wait for a process. The main loop runs them off its own
+/// Methods that read files, start a process or wait for one. The main loop runs them off its own
 /// thread, so a language server's messages keep moving meanwhile.
 pub fn is_slow(method: &str) -> bool {
     matches!(
@@ -59,6 +59,8 @@ pub fn is_slow(method: &str) -> bool {
             | "targets.discover"
             | "cmake.query"
             | "fs.read"
+            | "lsp.open"
+            | "dap.start"
             | "devcontainer.read"
             | "devcontainer.up"
             | "devcontainer.exec"
@@ -258,6 +260,26 @@ mod tests {
         let (pong, _) = handle(&request("ping", json!({})), &CONTEXT);
         let listed = pong.unwrap()["methods"].as_array().unwrap().len();
         assert_eq!(listed, METHODS.len() + PLANNED_METHODS.len());
+    }
+
+    #[test]
+    fn starting_a_server_or_debugger_leaves_the_read_loop_but_messages_to_it_stay_on_it() {
+        // `open` and `start` canonicalize, stat and spawn: they run on a worker. A session's
+        // `send`, `close` and `stop` need the id their reply names, so they never overtake it,
+        // and they stay on the loop in arrival order.
+        for method in ["lsp.open", "dap.start"] {
+            assert!(is_slow(method), "{method}");
+        }
+        for method in [
+            "lsp.send",
+            "lsp.close",
+            "dap.send",
+            "dap.stop",
+            "ping",
+            "shutdown",
+        ] {
+            assert!(!is_slow(method), "{method}");
+        }
     }
 
     #[test]

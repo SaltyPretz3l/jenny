@@ -61,7 +61,7 @@
     const getIde = typeof deps?.getIde === 'function' ? deps.getIde : () => ({});
     const escapeHtml = typeof deps?.escapeHtml === 'function'
       ? deps.escapeHtml
-      : (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+      : (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
     const callbacks = deps?.callbacks || {};
     const {
       getCursorInfo = () => null,

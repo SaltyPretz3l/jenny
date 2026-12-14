@@ -10,6 +10,7 @@ import pytest
 
 from sidecar.ai.error_codes import CMP_TOOL_COMMAND_ABORTED, CMP_TOOL_EXECUTION_FAILED
 from sidecar.ai.tools.builtins import worktree_change_tracking as tracking
+from sidecar.ai.tools.builtins import worktree_observation
 from sidecar.ai.tools.builtins import worktree_shell_evidence as evidence
 from sidecar.ai.tools.contracts import ToolExecutionFailure, ToolHandlerResult
 
@@ -93,6 +94,8 @@ def test_notes_extend_json_objects_and_append_to_text() -> None:
 
 def test_tracking_keeps_the_names_its_callers_use() -> None:
     assert tracking.SHELL_CHANGE_EVIDENCE_FLAG == evidence.SHELL_CHANGE_EVIDENCE_FLAG
-    assert tracking.shell_change_evidence_enabled is evidence.shell_change_evidence_enabled
-    assert tracking.diff_id_prefix_for is evidence.diff_id_prefix_for
-    assert tracking._is_cache_path is evidence.is_cache_path
+    # The background change window reaches the probe helpers through the observation seam.
+    observation = worktree_observation
+    assert observation.shell_change_evidence_enabled is evidence.shell_change_evidence_enabled
+    assert observation.diff_id_prefix_for is evidence.diff_id_prefix_for
+    assert observation._is_cache_path is evidence.is_cache_path

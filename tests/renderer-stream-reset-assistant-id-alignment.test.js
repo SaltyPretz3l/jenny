@@ -23,7 +23,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const { reconcileTurnRows } = require('../renderer/chat/renderer-turn-reducer');
-const { projectTurnRows } = require('../renderer/chat/renderer-turn-row-projector');
+const { projectTurnRows } = require('../renderer/chat/renderer-stream-rehydrate');
 const {
   STREAM_ID,
   makeRig,

@@ -154,7 +154,7 @@
     const settings = deps || {};
     const escapeHtml = typeof settings.escapeHtml === 'function'
       ? settings.escapeHtml
-      : (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+      : (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
     const sanitizeHtmlFragment = typeof settings.sanitizeHtmlFragment === 'function'
       ? settings.sanitizeHtmlFragment
       : function sanitizeToolTableHtml(html) {
@@ -178,7 +178,9 @@
         })
       : null;
 
+    let renderUntrustedCompact = false;
     function copyButton(copyId, label, className) {
+      if (renderUntrustedCompact) return '';
       const normalizedLabel = String(label || 'Copy');
       if (typeof inventoryActionButton === 'function') {
         return inventoryActionButton({
@@ -278,7 +280,7 @@
         ? ` data-tool-result-outcome="${escapeHtml(opts.resultOutcome)}"`
         : '';
       const footer = shouldClamp && (!capped || fullTextRegistered)
-        ? `<div class="tool-detail-more">${actionButton(moreLabel, copyId)}${capped ? `<span aria-hidden="true"> · </span>${copyButton(copyId, jt('chat.toolDetail.copyAll', 'Copy all ({size})', { size: formatBytes(utf8Bytes(raw)) }), 'tool-detail-copy-all')}` : ''}</div>`
+        ? `<div class="tool-detail-more">${actionButton(moreLabel, copyId)}${capped && !renderUntrustedCompact ? `<span aria-hidden="true"> · </span>${copyButton(copyId, jt('chat.toolDetail.copyAll', 'Copy all ({size})', { size: formatBytes(utf8Bytes(raw)) }), 'tool-detail-copy-all')}` : ''}</div>`
         : (capped
             ? '<div class="tool-detail-more tool-detail-limit-note">' + escapeHtml(jt('chat.toolDetail.previewOnlyLimit', 'Preview only · full payload exceeds the in-memory copy limit.')) + '</div>'
             : '');
@@ -328,7 +330,7 @@
       if (!grid) return '';
       const moreLabel = buildShowMoreLabel(fullLineCount, fullValueCharCount, previewCharCount);
       const footer = shouldClamp && (!hasCappedValue || fullTextRegistered)
-        ? `<div class="tool-detail-more">${actionButton(moreLabel, copyId)}${hasCappedValue ? `<span aria-hidden="true"> · </span>${copyButton(copyId, jt('chat.toolDetail.copyAll', 'Copy all ({size})', { size: formatBytes(utf8Bytes(fullText)) }), 'tool-detail-copy-all')}` : ''}</div>`
+        ? `<div class="tool-detail-more">${actionButton(moreLabel, copyId)}${hasCappedValue && !renderUntrustedCompact ? `<span aria-hidden="true"> · </span>${copyButton(copyId, jt('chat.toolDetail.copyAll', 'Copy all ({size})', { size: formatBytes(utf8Bytes(fullText)) }), 'tool-detail-copy-all')}` : ''}</div>`
         : (hasCappedValue
             ? '<div class="tool-detail-more tool-detail-limit-note">' + escapeHtml(jt('chat.toolDetail.previewOnlyLimit', 'Preview only · full payload exceeds the in-memory copy limit.')) + '</div>'
             : '');
@@ -418,6 +420,9 @@
             status: model.status,
           })
         : 'failure';
+      if (model.untrustedCompact === true) {
+        return { resultOutcome: outcome, captionExtra: '', trailingMarkup: '' };
+      }
       const code = String(model.errorCode || '').trim();
       const codeChip = code && code.toLowerCase() !== 'unknown'
         && errorRecoveryUtils && typeof errorRecoveryUtils.buildErrorCodeChip === 'function'
@@ -447,6 +452,13 @@
         isError: true,
         ...decor,
       });
+    }
+
+    // Row 145 C8: a result that parses to { stdout, stderr, exit_code } is what the command body draws; an Error box would repeat it.
+    function drawnByCommandBody(model) {
+      const text = String(model.outputText || '').trim();
+      if (!text.startsWith('{') || text.length > TOOL_DETAIL_PREVIEW_MAX_CHARS) return false;
+      try { const p = JSON.parse(text); return Number.isInteger(p.exit_code) && ('stdout' in p || 'stderr' in p); } catch (_error) { return false; }
     }
 
     function bashBody(model) {
@@ -518,8 +530,10 @@
       if (parsed.stdout) { parts.push(textSection('Stdout', parsed.stdout, { copyId: `${domToken}-stdout`, pretty: true })); hasStructuredOutput = true; }
       if (parsed.stderr) { parts.push(textSection('Stderr', parsed.stderr, { copyId: `${domToken}-stderr` })); hasStructuredOutput = true; }
       if (parsed.last_expr_repr) { parts.push(textSection('Result', parsed.last_expr_repr, { copyId: `${domToken}-result`, pretty: true })); hasStructuredOutput = true; }
-      const outputImages = toolShellUtils.pythonOutputImages?.(parsed.images, model.trustedAttachmentImages) || { items: [], blocked: 0 };
-      const imageFigures = toolShellUtils.renderPythonOutputImages?.(outputImages.items) || '';
+      const outputImages = !renderUntrustedCompact
+        ? (toolShellUtils.pythonOutputImages?.(parsed.images, model.trustedAttachmentImages) || { items: [], blocked: 0 })
+        : { items: [], blocked: 0 };
+      const imageFigures = !renderUntrustedCompact ? (toolShellUtils.renderPythonOutputImages?.(outputImages.items) || '') : '';
       if (imageFigures) {
         parts.push(`<div class="tool-call-section">${sectionCaption('Images', '')}${imageFigures}</div>`);
         hasStructuredOutput = true;
@@ -615,6 +629,9 @@
 
     function buildDetailBodyMarkup(detailModel) {
       const model = detailModel || {};
+      const previousCompact = renderUntrustedCompact;
+      renderUntrustedCompact = model.untrustedCompact === true;
+      try {
       const kind = String(model.toolKind || model.toolName || '');
       const hasStructuredDiff = Boolean(
         model.metadata
@@ -628,7 +645,7 @@
           ? pythonBody(model, false, decor)
           : (scripted ? bashBody(model) : inputSections(model));
         const { consumed, ...errorOptions } = decor;
-        body = `${specializedErrorBody}${consumed ? '' : errorBody(model, errorOptions)}${scripted ? changedFilesSection(model) : ''}`;
+        body = `${specializedErrorBody}${consumed || (scripted && kind !== 'python_execute' && drawnByCommandBody(model)) ? '' : errorBody(model, errorOptions)}${scripted ? changedFilesSection(model) : ''}`;
       } else if (kind === 'monitor' && model.metadata && model.metadata.monitor) {
         body = monitorBody(model);
       } else if (kind === 'python_execute') {
@@ -647,6 +664,9 @@
         body = '<div class="tool-call-empty">' + escapeHtml(jt('chat.toolDetail.noInputOrOutput', 'No input or output recorded.')) + '</div>';
       }
       return `<div class="tool-detail-body" data-tool-detail-body="true">${body}</div>`;
+      } finally {
+        renderUntrustedCompact = previousCompact;
+      }
     }
 
     return { buildDetailBodyMarkup };

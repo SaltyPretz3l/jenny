@@ -165,9 +165,9 @@ def _validate_sanitization(root: Path) -> list[str]:
 
 def _validate_source_attribution(root: Path) -> list[str]:
     checks = {
-        "sidecar/ai/routing/tool_execution.py": (
+        "sidecar/ai/routing/tool_execution_io.py": (
             (
-                "_build_output_chunk_emitter",
+                "build_output_chunk_emitter",
                 (
                     (
                         "_loop_events.ToolOutputChunkEvent",
@@ -176,6 +176,8 @@ def _validate_source_attribution(root: Path) -> list[str]:
                     ),
                 ),
             ),
+        ),
+        "sidecar/ai/routing/tool_execution.py": (
             (
                 "execute_tool",
                 (

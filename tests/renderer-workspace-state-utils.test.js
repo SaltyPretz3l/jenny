@@ -758,7 +758,7 @@ test('restoreSnapshot preserves MRU order from a rollback snapshot', async () =>
 
 test('cap eviction never removes a session the side-by-side pane shows, and reports the evicted id', async () => {
   const bridge = createWorkspaceShell();
-  const paneModel = require('../renderer/shell/renderer-pane-model');
+  const paneModel = require('../shared/renderer-pane-model');
   // The pane-layout write is timer-driven; keep it out of this rail-only test.
   const controller = createWorkspaceStateController({
     jennyShell: bridge.shell, paneModel, setTimeoutImpl: () => 0, clearTimeoutImpl() {},

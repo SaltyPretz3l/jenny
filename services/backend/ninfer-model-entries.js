@@ -9,6 +9,7 @@
 // is not offered at all rather than offered and refused.
 
 const ENGINE_TYPE = 'openai-compatible';
+const { offlineLocalThinkingCapabilities, readObservedCapabilities } = require('./llama-server-model-entries');
 
 async function ninferModelEntries(service) {
   try {
@@ -26,12 +27,13 @@ async function ninferModelEntries(service) {
       if (!modelId) continue;
       const located = await runtime.artifacts.resolveArtifactPath(pin.id);
       if (located?.ok !== true) continue;
+      const thinking = offlineLocalThinkingCapabilities(modelId, readObservedCapabilities(service, modelId));
       rows.push({
         id: modelId,
         engine_type: ENGINE_TYPE,
         available: true,
         managed: 'ninfer',
-        capabilities: { vision: settings?.vision !== false },
+        capabilities: { vision: settings?.vision !== false, ...(thinking || {}) },
       });
     }
     return rows;

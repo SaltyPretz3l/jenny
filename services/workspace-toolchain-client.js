@@ -15,6 +15,14 @@ const childProcess = require('node:child_process');
 
 const { sanitizeSpawnEnv, JENNY_KEY_RE } = require('./backend/sanitize-spawn-env');
 const { resolveSidecarBinary, sidecarBinaryName } = require('./backend/sidecar-binary');
+const {
+  codedError,
+  createBoundedNdjsonLineReader,
+  createCrashWindowTracker,
+  createPendingRequestRegistry,
+  shutdownChildProcess,
+} = require('./shared/native-stdio-client');
+const { isPlainObject } = require('./value-utils');
 
 const STEM = 'jenny-toolchain';
 const BINARY_NAME = sidecarBinaryName(STEM);
@@ -31,19 +39,9 @@ const ALLOWED_METHODS = Object.freeze([
   'devcontainer.read', 'devcontainer.up', 'devcontainer.exec', 'devcontainer.down',
 ]);
 
-function codedError(code, message = code) {
-  return Object.assign(new Error(message), { code });
-}
-
 /** The packaged or build/sidecar binary, or null (services/backend/sidecar-binary.js). */
 function resolveToolchainBinary(options = {}) {
   return resolveSidecarBinary(STEM, options);
-}
-
-function isPlainObject(value) {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
 }
 
 function createToolchainClient({
@@ -63,7 +61,7 @@ function createToolchainClient({
   let startPromise = null;
   let stopPromise = null;
   let nextId = 1;
-  let crashes = [];
+  const crashes = createCrashWindowTracker({ maxCount: maxCrashes, windowMs: crashWindowMs, now });
   const listeners = new Set();
   const eventListeners = new Set();
   let holds = 0;
@@ -73,22 +71,16 @@ function createToolchainClient({
     try { logger(level, event, fields); } catch (_error) { /* a logger never breaks the client */ }
   }
 
-  function crashLimitReached() {
-    const cutoff = now() - crashWindowMs;
-    crashes = crashes.filter((at) => at > cutoff);
-    return crashes.length >= maxCrashes;
-  }
-
   // Arms the idle stop when the helper has nothing to do, and disarms it otherwise.
   function touchIdle() {
     clearTimeout(idleTimer);
     idleTimer = null;
     const entry = current;
     if (!(idleStopMs > 0) || !entry?.ready || entry.retired || entry.expected) return;
-    if (holds > 0 || entry.pending.size > 0) return;
+    if (holds > 0 || entry.pending.size() > 0) return;
     idleTimer = setTimeout(() => {
       idleTimer = null;
-      if (current !== entry || holds > 0 || entry.pending.size > 0) return;
+      if (current !== entry || holds > 0 || entry.pending.size() > 0) return;
       log('info', 'toolchain.idle_stop', {});
       stop().catch(() => {});
     }, idleStopMs);
@@ -96,12 +88,7 @@ function createToolchainClient({
   }
 
   function rejectPending(entry, code) {
-    const pending = [...entry.pending.values()];
-    entry.pending.clear();
-    for (const item of pending) {
-      clearTimeout(item.timer);
-      item.reject(codedError(code));
-    }
+    entry.pending.rejectMatching(() => true, (item) => item.reject(codedError(code)));
   }
 
   /** Ends an entry once: rejects what waits on it, counts a crash, ends the child by its handle. */
@@ -119,7 +106,7 @@ function createToolchainClient({
       entry.startSettle = null;
       reject(codedError(startCode));
     }
-    if (crash) crashes.push(now());
+    if (crash) crashes.record();
     if (!entry.exited) {
       try { entry.child.kill(); } catch (_error) { /* already gone */ }
     }
@@ -151,16 +138,18 @@ function createToolchainClient({
 
   function handleReply(entry, frame) {
     const id = frame.id;
-    const item = Number.isSafeInteger(id) ? entry.pending.get(id) : undefined;
+    const item = Number.isSafeInteger(id) ? entry.pending.take(id) : null;
     if (!item) {
       // An id this client already issued: the late answer to a timed-out request.
       if (Number.isSafeInteger(id) && id > 0 && id < nextId) return;
       violation(entry);
       return;
     }
-    if (typeof frame.ok !== 'boolean') { violation(entry); return; }
-    entry.pending.delete(id);
-    clearTimeout(item.timer);
+    if (typeof frame.ok !== 'boolean') {
+      item.reject(codedError('helper_protocol_error'));
+      violation(entry);
+      return;
+    }
     touchIdle();
     if (frame.ok) { item.resolve(frame.result); return; }
     const failure = isPlainObject(frame.error) ? frame.error : {};
@@ -179,22 +168,6 @@ function createToolchainClient({
     if (!entry.ready) { handleReady(entry, frame); return; }
     if (Object.hasOwn(frame, 'event')) { handleEvent(frame); return; }
     handleReply(entry, frame);
-  }
-
-  function handleData(entry, chunk) {
-    if (entry.retired || entry.expected) return; // after stop() only the exit matters
-    entry.buffer = Buffer.concat([entry.buffer, chunk]);
-    let newline = entry.buffer.indexOf(10);
-    while (newline >= 0) {
-      let line = entry.buffer.subarray(0, newline);
-      entry.buffer = entry.buffer.subarray(newline + 1);
-      if (line.length > 0 && line[line.length - 1] === 13) line = line.subarray(0, line.length - 1);
-      if (line.length > MAX_FRAME_BYTES) { violation(entry); return; }
-      if (line.length > 0) handleLine(entry, line.toString('utf8'));
-      if (entry.retired) return;
-      newline = entry.buffer.indexOf(10);
-    }
-    if (entry.buffer.length > MAX_FRAME_BYTES) violation(entry);
   }
 
   function handleExit(entry, code, signal) {
@@ -220,15 +193,20 @@ function createToolchainClient({
           env: sanitizeSpawnEnv(baseEnv, { extraDeny: [JENNY_KEY_RE] }),
         });
       } catch (_error) {
-        crashes.push(now());
+        crashes.record();
         reject(codedError('spawn_failed'));
         return;
       }
       const entry = {
-        child, ready: null, buffer: Buffer.alloc(0), pending: new Map(),
+        child, ready: null, pending: createPendingRequestRegistry(),
         expected: false, retired: false, exited: false, startSettle: { resolve, reject },
         startTimer: null, resolveExited: null, exitedPromise: null,
       };
+      const lineReader = createBoundedNdjsonLineReader({
+        maxFrameBytes: MAX_FRAME_BYTES,
+        onLine: (text) => handleLine(entry, text),
+        onOverflow: () => violation(entry),
+      });
       entry.exitedPromise = new Promise((done) => { entry.resolveExited = done; });
       current = entry;
       entry.startTimer = setTimeout(() => retire(entry, { code: 'start_timeout', crash: true }), startTimeoutMs);
@@ -236,7 +214,7 @@ function createToolchainClient({
         if (!entry.ready) retire(entry, { code: 'spawn_failed', crash: true });
       });
       child.on('exit', (code, signal) => handleExit(entry, code, signal));
-      child.stdout?.on('data', (chunk) => handleData(entry, chunk));
+      child.stdout?.on('data', (chunk) => lineReader.push(chunk, () => entry.retired || entry.expected));
       child.stdout?.on('error', () => {});
       child.stderr?.on('data', () => {}); // drained, never logged
       child.stderr?.on('error', () => {});
@@ -249,7 +227,7 @@ function createToolchainClient({
     if (!binaryPath) throw codedError('helper_unavailable');
     if (current?.ready && !current.retired) return current.ready;
     if (startPromise) return startPromise;
-    if (crashLimitReached()) throw codedError('helper_unavailable');
+    if (crashes.limitReached()) throw codedError('helper_unavailable');
     startPromise = launch().finally(() => { startPromise = null; });
     return startPromise;
   }
@@ -274,19 +252,16 @@ function createToolchainClient({
     if (entry?.expected) throw codedError('helper_stopped');
     if (!entry || !entry.ready || entry.retired) throw codedError('helper_exited');
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        entry.pending.delete(id);
+      entry.pending.add(id, { method, resolve, reject }, timeoutMs ?? requestTimeoutMs, () => {
         touchIdle();
         log('warn', 'toolchain.request_failed', { method, code: 'timeout' });
         reject(codedError('timeout'));
-      }, timeoutMs ?? requestTimeoutMs);
-      entry.pending.set(id, { method, resolve, reject, timer });
+      });
       touchIdle();
       try {
         entry.child.stdin.write(`${line}\n`);
       } catch (_error) {
-        entry.pending.delete(id);
-        clearTimeout(timer);
+        entry.pending.take(id);
         reject(codedError('helper_exited'));
       }
     });
@@ -295,20 +270,17 @@ function createToolchainClient({
   async function endEntry(entry) {
     entry.expected = true;
     rejectPending(entry, 'helper_stopped');
-    try {
-      entry.child.stdin.write(`${JSON.stringify({ v: PROTOCOL, id: nextId, method: 'shutdown', params: {} })}\n`);
-      nextId += 1;
-      entry.child.stdin.end();
-    } catch (_error) { /* the child is already going away */ }
-    const waitFor = (ms) => new Promise((done) => {
-      const timer = setTimeout(done, ms);
-      entry.exitedPromise.then(() => { clearTimeout(timer); done(); });
+    await shutdownChildProcess({
+      child: entry.child,
+      writeShutdown: () => {
+        entry.child.stdin.write(`${JSON.stringify({ v: PROTOCOL, id: nextId, method: 'shutdown', params: {} })}\n`);
+        nextId += 1;
+        entry.child.stdin.end();
+      },
+      isDone: () => entry.exited,
+      exitedPromise: entry.exitedPromise,
+      gracefulTimeoutMs: stopTimeoutMs,
     });
-    await waitFor(stopTimeoutMs);
-    if (!entry.exited) {
-      try { entry.child.kill(); } catch (_error) { /* already gone */ }
-      await waitFor(stopTimeoutMs);
-    }
     retire(entry, { code: 'helper_stopped', crash: false });
   }
 
@@ -346,7 +318,7 @@ function createToolchainClient({
         touchIdle();
       };
     },
-    reset() { crashes = []; },
+    reset() { crashes.reset(); },
   });
 }
 

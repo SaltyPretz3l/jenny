@@ -7,7 +7,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { OTHER, CHAN, DOT, ME, micro, flush, msgId, message, memberTeam, snapshot, chatChannel, openChat, heldAnswers, liveTimers, type, key, menu, ROOT,
+const { OTHER, CHAN, DOT, ME, micro, flush, elapse, SEARCH_WAIT_MS, msgId, message, memberTeam, snapshot, chatChannel, openChat, heldAnswers, liveTimers, type, key, menu, ROOT,
   rootMsg, reply, threadAnswer, threadOf, openThreadChat, openThreadFrom, pushMessages, chatPush, searchField: field, searchMatch: match }
   = require('./helpers/team-settings-harness');
 
@@ -22,11 +22,9 @@ const found = (matches) => ({ ok: true, matches, next_cursor: null });
 const range = (from, to, over = {}) => Array.from({ length: to - from + 1 }, (_v, i) => message(from + i, over));
 const token = (seq, over = {}) => `jenny-team:${over.team || OTHER}/${over.channel || CHAN}/${over.seq ?? seq}/${over.id || msgId(seq)}${over.root ? '/' + over.root : ''}`;
 
-// Searches with real timers (the 300 ms wait) and clicks the result for `seq`.
+// Searches (the 300 ms wait runs on the mock clock) and clicks the result for `seq`.
 async function jumpVia(h, seq) {
-  type(h, 'message', field(h));
-  await new Promise((resolve) => setTimeout(resolve, 320));
-  await flush();
+  await elapse(SEARCH_WAIT_MS, () => type(h, 'message', field(h)));
   results(h).find((el) => el.dataset.messageId === msgId(seq)).click();
   await flush();
 }

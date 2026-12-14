@@ -24,7 +24,7 @@
   function noopFn() { /* no-op */ }
   function noopAsync() { return Promise.resolve(null); }
 
-  var normalizeId = (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).normalizeId;
+  var normalizeId = (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).normalizeId;
 
   function isBranchableMessage(message) {
     if (!message || typeof message !== 'object' || Array.isArray(message)) {

@@ -15,7 +15,7 @@ from sidecar.ai.error_codes import CMP_TOOL_APPROVAL_WINDOW_DROPPED
 from sidecar.ai.routing import turn_boundary as tb
 from sidecar.ai.routing.loop_events import ToolExecutingEvent, ToolResultEvent
 from sidecar.ai.routing.loop_runtime import LoopRuntime
-from sidecar.ai.routing.router import ChatRouter, ToolExecutionOutcome
+from sidecar.ai.routing.router import AgentKernel, ToolExecutionOutcome
 from sidecar.ai.routing.tool_call_execution import execute_tool_calls_sequentially
 from sidecar.ai.tools.models import GenerationResult, ToolCallRequest
 from sidecar.protocol import CHAT_DONE_METHOD
@@ -167,7 +167,8 @@ def test_the_boundary_keeps_earlier_calls_and_settles_the_unstarted_suffix() -> 
         assert "not executed" in dropped.output
         assert "waiting for the user's choice" in dropped.output
     # every call owns an executing + result pair, in order, so nothing is orphaned
-    assert [type(e) for e in events] == [ToolExecutingEvent, ToolResultEvent] * 4
+    tool_events = [e for e in events if isinstance(e, (ToolExecutingEvent, ToolResultEvent))]
+    assert [type(e) for e in tool_events] == [ToolExecutingEvent, ToolResultEvent] * 4
     assert [e.call_id for e in events if isinstance(e, ToolResultEvent)] == [
         c.call_id for c in iteration_calls
     ]
@@ -252,7 +253,7 @@ def _router(tmp_path: Any, engine: _Engine, metadata_by_tool: dict[str, dict[str
         ),
         mode="assist",
     )
-    router = ChatRouter(
+    router = AgentKernel(
         config=config, engine=engine, mcp_client=_MCP(), context_builder=ContextBuilder(None)
     )
     router.set_harness_snapshot_provider(lambda **_kwargs: {"tools": {"items": []}})

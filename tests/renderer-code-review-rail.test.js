@@ -188,22 +188,24 @@ test('opening a turn mounts the Changes view in the side panel and reveals that 
   assert.ok(view);
   assert.equal(view.getAttribute('data-changes-view'), 'panel');
   assert.equal(view.getAttribute('data-changes-mode'), 'history');
-  assert.equal(h.document.activeElement.getAttribute('data-changes-item'), 't1::default:a.js');
+  assert.equal(h.document.activeElement.getAttribute('data-diff-id'), 'tc:t1::default:a.js');
 });
 
-test('opening a file goes straight to its detail page; Open in Workspace passes the change id', async () => {
+test('opening a file expands it inline; Open in Workspace passes the change id', async () => {
   const h = buildHarness();
   h.rail.openCodeReviewTarget({ scope: 'file', turnId: 't1', fileKey: 'default:b.js' });
   await settle();
   const view = h.detailPanel.querySelector('.changes-view');
-  assert.equal(view.getAttribute('data-changes-mode'), 'detail');
-  assert.match(h.detailPanel.querySelector('.changes-detail-diff').textContent, /b\.js/);
-  h.detailPanel.querySelector('[data-changes-open-workspace]')
+  assert.equal(view.getAttribute('data-changes-mode'), 'history');
+  const fileEl = h.detailPanel.querySelector('.file-diff[data-diff-id="tc:t1::default:b.js"]');
+  assert.equal(fileEl.getAttribute('data-expanded'), 'true');
+  assert.match(fileEl.querySelector('.file-diff-body').textContent, /b\.js/);
+  fileEl.querySelector('[data-changes-open-workspace]')
     .dispatchEvent(new h.dom.window.MouseEvent('click', { bubbles: true }));
   assert.deepEqual(h.opened, ['c-b.js']);
 });
 
-test('the page text actions attach once per page element, read the ledger detail and dispose with the rail', async () => {
+test('the page text actions attach once per page element, read inline ledger files and dispose with the rail', async () => {
   const created = [];
   const attached = [];
   const disposed = [];
@@ -222,7 +224,7 @@ test('the page text actions attach once per page element, read the ledger detail
   h.rail.renderRailContent({ key: 'split', detailPanel: h.detailPanel, detailEmpty: null });
   assert.equal(created.length, 1);
   assert.deepEqual(attached, [h.detailPanel.querySelector('.changes-detail-page')]);
-  assert.equal(created[0].getLedgerDetail().path, 'b.js');
+  assert.equal(created[0].getLedgerFile('t1::default:b.js').path, 'b.js');
   created[0].openLedgerChange('c-b.js');
   assert.deepEqual(h.opened, ['c-b.js']);
   assert.equal(created[0].getWorkingTreeHunks('b.js'), null, 'no Working tree page, no hunks');
@@ -255,16 +257,12 @@ test('a load failure shows an error instead of a blank panel', async () => {
   assert.equal(h.detailPanel.querySelector('.changes-view'), null);
 });
 
-test('Escape leaves the detail page first, then closes and restores the opener', async () => {
+test('Escape closes inline This chat and restores the opener', async () => {
   const h = buildHarness();
   const opener = h.document.getElementById('opener');
   opener.focus();
   h.rail.openCodeReviewTarget({ scope: 'file', turnId: 't1', fileKey: 'default:a.js' });
   await settle();
-  const first = keydown(h, h.document.activeElement, 'Escape');
-  assert.equal(first.defaultPrevented, true);
-  assert.equal(h.state.ui.artifactReview.mode, 'code_review', 'the view handled Escape');
-  assert.equal(h.detailPanel.querySelector('.changes-view').getAttribute('data-changes-mode'), 'history');
   keydown(h, h.document.activeElement, 'Escape');
   assert.equal(h.state.ui.artifactReview.mode, 'artifact');
   assert.equal(h.document.activeElement, opener);

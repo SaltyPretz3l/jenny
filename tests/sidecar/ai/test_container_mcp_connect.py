@@ -63,7 +63,7 @@ def fakes(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> type[_FakeClient]:
     _FakeClient.on_configure = staticmethod(lambda _client: None)
     monkeypatch.setattr(container_mod, "MemoryStore", lambda path: MagicMock())
     monkeypatch.setattr(container_mod, "ContextBuilder", lambda *a, **kw: MagicMock())
-    monkeypatch.setattr(container_mod, "ChatRouter", lambda **kw: MagicMock())
+    monkeypatch.setattr(container_mod, "AgentKernel", lambda **kw: MagicMock())
     monkeypatch.setattr(container_mod, "HarnessSnapshotBuilder", lambda **kw: MagicMock())
     monkeypatch.setattr(container_mod, "resolve_memory_db_path", lambda cfg: str(tmp_path / "m.db"))
     monkeypatch.setattr(
@@ -202,7 +202,7 @@ def test_reinitialize_still_reuses_the_live_builtin_transport(
     monkeypatch.setattr(MCPClient, "_build_transport", build)
     monkeypatch.setattr(container_mod, "MemoryStore", lambda path: MagicMock())
     monkeypatch.setattr(container_mod, "ContextBuilder", lambda *a, **kw: MagicMock())
-    monkeypatch.setattr(container_mod, "ChatRouter", lambda **kw: MagicMock())
+    monkeypatch.setattr(container_mod, "AgentKernel", lambda **kw: MagicMock())
     monkeypatch.setattr(container_mod, "HarnessSnapshotBuilder", lambda **kw: MagicMock())
     monkeypatch.setattr(container_mod, "resolve_memory_db_path", lambda cfg: str(tmp_path / "m.db"))
     monkeypatch.setattr(
@@ -282,7 +282,7 @@ def test_a_replanned_reinitialize_hands_adopted_transports_back_before_closing(
     monkeypatch.setattr(MCPClient, "_build_transport", build)
     monkeypatch.setattr(container_mod, "MemoryStore", lambda path: MagicMock())
     monkeypatch.setattr(container_mod, "ContextBuilder", lambda *a, **kw: MagicMock())
-    monkeypatch.setattr(container_mod, "ChatRouter", lambda **kw: MagicMock())
+    monkeypatch.setattr(container_mod, "AgentKernel", lambda **kw: MagicMock())
     monkeypatch.setattr(container_mod, "HarnessSnapshotBuilder", lambda **kw: MagicMock())
     monkeypatch.setattr(container_mod, "resolve_memory_db_path", lambda cfg: str(tmp_path / "m.db"))
     monkeypatch.setattr(

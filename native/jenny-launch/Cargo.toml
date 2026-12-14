@@ -17,6 +17,7 @@ path = "src/main.rs"
 
 [dependencies]
 base64 = "0.22"
+jenny-win-proc = { path = "../jenny-win-proc" }
 serde_json = "1"
 
 [target.'cfg(windows)'.dependencies]
@@ -29,10 +30,3 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_Pipes",
     "Win32_System_Threading",
 ] }
-
-[profile.release]
-lto = true
-codegen-units = 1
-panic = "abort"
-strip = true
-opt-level = 3

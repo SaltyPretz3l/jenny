@@ -3,7 +3,6 @@
     "index.html#jumpToBottomButton"
   ],
   "source": [
-    "renderer/chat/renderer-artifact-card-utils.js|\"' + escapeHtml(action.ariaLabel) + '\"|0",
     "renderer/chat/renderer-subagent-monitor-view.js||0",
     "renderer/features/renderer-artifact-panel-chrome-render.js|jt('artifacts.actions.deleteLabel'|0",
     "renderer/features/renderer-artifact-panel-chrome-render.js|jt('artifacts.actions.jumpToChatLabel'|0",
@@ -13,7 +12,6 @@
     "renderer/features/renderer-ide-chip-picker.js||0",
     "renderer/features/renderer-ide-chip-picker.js||1",
     "renderer/features/renderer-ide-map-findings.js|`${def.label|0",
-    "renderer/inventory/action-button.js|\"' + escapeHtml(o.ariaLabel) + '\"|0",
     "renderer/inventory/selection-action-bar.js|\"' + escapeHtml(jt('inventory.selectionActionBar.exportLabel', 'Export selected |0"
   ]
 }

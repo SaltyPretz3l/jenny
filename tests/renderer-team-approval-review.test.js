@@ -442,3 +442,145 @@ test('an Allow kept for a GPU can still be withdrawn: Deny sends a plain deny of
   await flush();
   assert.equal(q(reader, '.team-approval-gpu [data-action="deny"]').disabled, true);
 });
+
+test('approval caret menu anchors to the split button, opens above, and keeps bounded width', async (t) => {
+  const shown = fakeMenu(t);
+  const m = mount(t, { open: opened() });
+  await flush();
+  const caret = q(m, '.tool-approve-caret');
+  assert.ok(caret, 'caret present on write_file card');
+  caret.click();
+  assert.equal(shown.length, 1);
+  assert.equal(shown[0].anchorEl, caret.closest('.tool-approve-split'), 'leading edge aligns with Allow');
+  assert.equal(shown[0].placement, 'above', 'opens upward above the action row');
+  assert.equal(shown[0].className, 'team-approval-more-menu');
+  assert.equal(shown[0].restoreFocusTo, caret);
+});
+
+// ------------------------------------------------------------ row 145 C5: the command card (design spec section 3.3)
+
+const CMD_COPY = 'Isolated copy: it works on a throwaway copy of the project. Nothing it changes is kept.';
+const CMD_NET = 'No internet. It stops by itself after 2 minutes.';
+const CMD_EVERY = 'Commands ask every time. No rule can allow one.';
+const SYNCED = 'Synced: it can change this project’s files. Each changed file can be undone from Changes.';
+const command = (exec, over = {}) => live({ tool_name: 'run_command', summary: 'npm test', ...(exec === undefined ? {} : { exec }), ...over });
+const exec = (over = {}) => ({ cwd: '', mode: 'copy', limit_seconds: 120, protected_paths: [], ...over });
+const factList = (m) => [...card(m).querySelectorAll('.tool-approval-fact')].map((el) => el.textContent.trim());
+const openCommand = async (t, entry, over = {}) => { const m = mount(t, { open: opened({ pending_approvals: [entry], ...over }) }); await flush(); return m; };
+const EDIT_CARD_SNAPSHOT = '<div class="tool-approval-block" data-tool-call-id="call_1" data-call-id="call_1" data-approval-id="appr_1"><div class="tool-approval-head"><span class="status-dot status-dot--pending tool-approval-dot" aria-hidden="true"></span><div class="tool-approval-prompt">Allow edit_file?</div></div><pre class="tool-approval-command"><code>Edit src/styles/tokens.css</code></pre><ul class="tool-approval-facts"><li class="tool-approval-fact" data-approval-fact="scope">Workspace files</li><li class="tool-approval-fact" data-approval-fact="consequence">May change data in this scope.</li></ul><div class="tool-approval-actions"><span class="tool-approve-split"><button type="button" class="tool-approve-btn" data-action="approve" aria-label="Allow edit_file once" title="Allow this tool call" data-approval-scope="once" data-tool-call-id="call_1" data-call-id="call_1" data-approval-id="appr_1">Allow</button><button type="button" class="tool-approve-btn tool-approve-caret" data-action="more" aria-label="More ways to allow" aria-expanded="false" aria-haspopup="menu" title="More ways to allow" data-approval-id="appr_1" data-team-more="rule" data-team-more-label="Always allow edits in this project" data-team-more-note="Always allow saves a rule for edit_file in this project, for everyone’s turns. You can change it under Always allowed on the project’s page."><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 6.5 3.5 3.5 3.5-3.5"></path></svg></button></span><button type="button" class="tool-deny-btn" data-action="deny-guidance" aria-label="Deny edit_file" title="Deny this change. You can tell Jenny what to do instead." data-tool-call-id="call_1" data-call-id="call_1" data-approval-id="appr_1">Deny…</button></div><p class="tool-approval-who" dir="auto">Maya’s turn asked. Anyone who can write in this project and is viewing this conversation can answer.</p></div>';
+
+test('a command card asks Run this command? and keeps the command in its code line', async (t) => {
+  const m = await openCommand(t, command(exec()));
+  assert.equal(text(m, '.tool-approval-prompt'), 'Run this command?');
+  assert.equal(text(m, '.tool-approval-command code'), 'npm test');
+});
+
+test('a command card in an Isolated copy project lists the mode, the limit and the always rule, and no fallback chip', async (t) => {
+  const m = await openCommand(t, command(exec()));
+  assert.deepEqual(factList(m), [CMD_COPY, CMD_NET, CMD_EVERY]);
+  assert.equal(card(m).textContent.includes('Review requested input'), false);
+  const bare = await openCommand(t, command(exec(), { policy_scope: '', policy_consequence: '', reason: '' }));
+  assert.deepEqual(factList(bare), [CMD_COPY, CMD_NET, CMD_EVERY]);
+  assert.equal(bare.root.textContent.includes('Review requested input'), false);
+});
+
+test('a Synced command card says it can change files, with and without protected paths, and cuts a long list at three', async (t) => {
+  const none = await openCommand(t, command(exec({ mode: 'synced' })));
+  assert.deepEqual(factList(none), [SYNCED, CMD_NET, CMD_EVERY]);
+  const some = await openCommand(t, command(exec({ mode: 'synced', protected_paths: ['config', '.env'] })));
+  assert.equal(factList(some)[0], SYNCED + ' Protected paths (config, .env) are left alone.');
+  const three = await openCommand(t, command(exec({ mode: 'synced', protected_paths: ['a', 'b', 'c'] })));
+  assert.equal(factList(three)[0], SYNCED + ' Protected paths (a, b, c) are left alone.');
+  const many = await openCommand(t, command(exec({ mode: 'synced', protected_paths: ['a', 'b', 'c', 'd', 'e'] })));
+  assert.equal(factList(many)[0], SYNCED + ' Protected paths (a, b, c and 2 more) are left alone.');
+});
+
+test('a command card names a subfolder, and stays silent for the top folder', async (t) => {
+  const sub = await openCommand(t, command(exec({ cwd: 'tools/contrast' })));
+  assert.deepEqual(factList(sub), ['Runs in tools/contrast', CMD_COPY, CMD_NET, CMD_EVERY]);
+  for (const cwd of ['', '.']) {
+    const top = await openCommand(t, command(exec({ cwd })));
+    assert.deepEqual(factList(top), [CMD_COPY, CMD_NET, CMD_EVERY], JSON.stringify(cwd));
+  }
+});
+
+test('a command card states the limit the host sends, in minutes or seconds', async (t) => {
+  for (const [limit, said] of [[90, '90 seconds'], [60, '1 minute'], [300, '5 minutes'], [1, '1 second'], [undefined, '2 minutes'], [0, '2 minutes'], ['x', '2 minutes']]) {
+    const m = await openCommand(t, command(exec({ limit_seconds: limit })));
+    assert.equal(factList(m)[1], 'No internet. It stops by itself after ' + said + '.', String(limit));
+  }
+});
+
+test('a command card without exec still says the limit and the always rule, and drops only the mode fact', async (t) => {
+  const m = await openCommand(t, command());
+  assert.deepEqual(factList(m), [CMD_NET, CMD_EVERY]);
+  assert.equal(text(m, '.tool-approval-prompt'), 'Run this command?');
+  assert.equal(m.root.textContent.includes('Review requested input'), false);
+});
+
+test('a command card has no caret and no always choice in any role, and keeps Deny…, Ask a teammate and Discuss in thread', async (t) => {
+  for (const role of ['admin', 'writer']) {
+    const m = mount(t, { role, open: opened({ pending_approvals: [command(exec())] }) });
+    await flush();
+    assert.equal(q(m, '.tool-approve-caret'), null, role);
+    assert.equal(q(m, '.tool-approve-split'), null, role);
+    assert.equal(card(m).querySelector('[data-team-more]'), null, role);
+    assert.equal(text(m, '.tool-deny-btn'), 'Deny…', role);
+    assert.ok(q(m, '[data-conv-act="ask"]'), role + ': Ask a teammate');
+    assert.equal(text(m, '.team-plan-thread [data-project-action="thread-reply"]'), 'Discuss in thread', role);
+  }
+});
+
+test('a command card’s Allow and Deny… keep their place and carry the command tooltips', async (t) => {
+  const m = await openCommand(t, command(exec()));
+  const buttons = [...card(m).querySelectorAll('.tool-approval-actions button')];
+  assert.deepEqual(buttons.map((b) => b.textContent), ['Allow', 'Deny…']);
+  assert.deepEqual(buttons.map((b) => b.title), ['Run this command once', 'Deny this command. You can tell Jenny what to do instead.']);
+  assert.equal(buttons[0].disabled, false);
+});
+
+test('a reader’s command card keeps the reader reason on Allow and Deny…', async (t) => {
+  const m = mount(t, { role: 'reader', open: opened({ pending_approvals: [command(exec())] }) });
+  await flush();
+  const why = 'Only members who can write in this project can answer.';
+  for (const b of card(m).querySelectorAll('.tool-approval-actions button')) assert.deepEqual([b.disabled, b.title], [true, why], b.textContent);
+});
+
+test('Second Eyes on your own command greys Allow and says a command, while an edit keeps its changes sentence', async (t) => {
+  const second = { review: { mode: 'second_eyes', sole_writer: false } };
+  const run = await openCommand(t, command(exec(), { prompter_member_id: DOT }), second);
+  const why = 'Second Eyes is on in jenny-site: someone other than you must allow a command your turn asks for.';
+  const allow = q(run, '.tool-approve-btn[data-approval-scope="once"]');
+  assert.deepEqual([allow.disabled, allow.title, allow.getAttribute('aria-description')], [true, why, why]);
+  assert.equal(text(run, '[data-review-note="lock"]'), why);
+  assert.equal(text(run, '.tool-approval-who'), 'Your turn asked. Another writer or an admin of jenny-site must allow it; you can still deny it.');
+  assert.equal(q(run, '.tool-deny-btn').disabled, false);
+  assert.equal(text(run, '[data-conv-act="ask"]'), 'Ask a teammate to allow…');
+  const edit = await openCommand(t, live({ prompter_member_id: DOT }), second);
+  assert.equal(text(edit, '[data-review-note="lock"]'), 'Second Eyes is on in jenny-site: someone other than you must allow your turn’s changes.');
+  const sole = await openCommand(t, command(exec(), { prompter_member_id: DOT }), { review: { mode: 'second_eyes', sole_writer: true } });
+  assert.equal(text(sole, '[data-review-note="lock"]'), 'Second Eyes is on, but you are the only writer in this project. Add another writer or switch Review policy to Standard in Project Settings.');
+});
+
+test('a command’s folder and protected paths are text: a hostile name makes no element', async (t) => {
+  const hostile = '<img src=x onerror=1>';
+  const m = await openCommand(t, command(exec({ cwd: hostile, mode: 'synced', protected_paths: [hostile, '<b>x</b>'] })));
+  assert.equal(factList(m)[0], 'Runs in ' + hostile);
+  assert.equal(factList(m)[1], SYNCED + ' Protected paths (' + hostile + ', <b>x</b>) are left alone.');
+  assert.equal(card(m).querySelector('img, b'), null);
+  assert.equal(m.root.querySelectorAll('.approval-dock img').length, 0);
+});
+
+test('a command card whose exec is malformed drops the mode fact and shows nothing raw', async (t) => {
+  for (const bad of [null, 'copy', [], exec({ mode: 'weird' }), exec({ cwd: 5, protected_paths: 'x' })]) {
+    const m = await openCommand(t, command(bad));
+    const list = factList(m);
+    assert.equal(list.at(-1), CMD_EVERY, JSON.stringify(bad));
+    assert.equal(list.some((one) => /weird|\[object/.test(one)), false, JSON.stringify(bad));
+  }
+});
+
+test('the edit_file card is byte for byte what it was before the command card', () => {
+  const html = draw({ ...BASE, policy_scope: 'Workspace files', policy_consequence: 'May change data in this scope.', reason: '' }, { me: DOT, nameOf: (id) => ({ [DOT]: 'Dot', [MAYA]: 'Maya' }[id] || id) }).innerHTML;
+  assert.equal(html, EDIT_CARD_SNAPSHOT);
+});

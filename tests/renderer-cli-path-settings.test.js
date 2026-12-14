@@ -14,11 +14,7 @@ const BIN = 'C:\\Users\\Ana\\AppData\\Local\\Programs\\jenny\\resources\\bin';
 const t = (key, fallback) => fallback;
 const windowsState = (onPath) => ({ ok: true, platform: 'win32', supported: true, reason: '', binDir: BIN, manualCommand: '', onPath });
 
-function deferred() {
-  let resolve;
-  const promise = new Promise((done) => { resolve = done; });
-  return { promise, resolve };
-}
+const { deferred } = require('./helpers/deferred');
 
 function mountRow(api) {
   const dom = new JSDOM('<div id="cliPathSettingsMount"></div>');
@@ -132,6 +128,7 @@ test('an unreadable PATH still renders the row with an error and a usable button
 
 test('the Settings page group loads the module and binds it under the update check, once', async () => {
   assert.ok(settingsScriptManifest.some(([src, name]) => src === 'renderer/shell/renderer-settings-cli-path.js' && name === 'rendererSettingsCliPath'));
+  // source-text: createControllerComposition is a monolith that needs the whole app ctx to run; no existing harness drives it
   const composition = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'app', 'renderer-app-controller-composition.js'), 'utf8');
   assert.match(composition, /rendererSettingsCliPath\?\.bindCliPathSettings\?\.\(ctx\.window, ctx\.registerRendererCleanup\)/);
 
@@ -153,7 +150,5 @@ test('the Settings page group loads the module and binds it under the update che
   delete windowRef.jennyShell;
   assert.equal(bindCliPathSettings(windowRef, () => {}), null, 'no bridge, no row');
   assert.equal(windowRef.document.getElementById('cliPathSettingsMount'), null);
-
-  const source = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'shell', 'renderer-settings-cli-path.js'), 'utf8');
-  assert.doesNotMatch(source, /<\s*(button|input|select)\b|createElement\(\s*['"](button|input|select)/i);
+  // The module builds no raw button/input/select: scripts/checks/check_no_raw_html_primitives.py enforces that for renderer/.
 });

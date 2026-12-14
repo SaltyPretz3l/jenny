@@ -132,39 +132,122 @@ async function detectRepoScope(exec, root, { signal = null, fs: fsImpl = fsPromi
   return { isRepo: true, isToplevel, toplevel };
 }
 
-// A root with no `.git` entry of its own cannot be a repository toplevel, so a
-// clean miss stays true until one appears. Remembering it lets a read answer
-// without the whole-root lease and the spawn: an IDE refresh in a plain folder
-// used to refuse a model write under that root (2026-11-11 session review, F6).
-// A failed or stale probe is never remembered.
-const NON_REPO_MEMO_LIMIT = 16;
+// Row 236 W3.1: the repo-scope answer is remembered per root so a burst of reads
+// (status, diff, log, blame, branches, checkIgnored) answers `rev-parse
+// --is-inside-work-tree --show-toplevel` once. Only the answer is kept, never a
+// read result. An entry is keyed by the root's realpath plus the `.git` entry's
+// lstat identity (dev, ino, mtimeMs; `.git` is a directory, or a file for a linked
+// worktree or submodule) and is checked against both on every recall.
+//  - A positive answer (a repository toplevel) lives REPO_SCOPE_POSITIVE_TTL_MS, and
+//    only while `.git` exists with the identity it had before the probe ran.
+//  - A miss (not a repository, or not the toplevel) needs no `.git` entry of its own
+//    and stays true until one appears: remembering it lets a read answer without the
+//    whole-root lease and the spawn, so an IDE refresh in a plain folder cannot refuse
+//    a model write under that root (2026-11-11 session review, F6).
+// Everything is dropped on a workspace root switch, on any git write through the
+// service (before and after the command), and on any failed git command. A failed
+// or stale probe, and an lstat error other than ENOENT, are never remembered.
+const REPO_SCOPE_MEMO_LIMIT = 8;
+const REPO_SCOPE_POSITIVE_TTL_MS = 5000;
 
-function createNonRepoMemo({ fs: fsImpl = fsPromises, path: pathImpl = nodePath } = {}) {
-  const misses = new Map();
+async function snapshotGitEntry(fsImpl, pathImpl, root) {
+  const realRoot = await realpathSafe(fsImpl, root);
+  try {
+    const stat = await fsImpl.lstat(pathImpl.join(root, '.git'));
+    return { realRoot, identity: `${stat.dev}:${stat.ino}:${stat.mtimeMs}:${stat.isDirectory() ? 'd' : 'f'}` };
+  } catch (error) {
+    return error?.code === 'ENOENT' ? { realRoot, identity: null } : null;
+  }
+}
+
+function createRepoScopeMemo({
+  fs: fsImpl = fsPromises,
+  path: pathImpl = nodePath,
+  now = Date.now,
+  ttlMs = REPO_SCOPE_POSITIVE_TTL_MS,
+} = {}) {
+  const entries = new Map();
+  let lastRoot = null;
+  let generation = 0;
+  const isPositive = (detect) => Boolean(detect?.isRepo && detect.isToplevel);
+
+  function clear() {
+    entries.clear();
+    generation += 1;
+  }
+
+  function noteRoot(root) {
+    if (lastRoot !== null && lastRoot !== root) clear();
+    lastRoot = root;
+  }
+
+  async function lookup(root, { missesOnly }) {
+    noteRoot(root);
+    const entry = entries.get(root);
+    if (!entry || (missesOnly && isPositive(entry.detect))) return null;
+    const expired = isPositive(entry.detect) && now() - entry.at > ttlMs;
+    const current = expired ? null : await snapshotGitEntry(fsImpl, pathImpl, root);
+    const same = current && current.realRoot === entry.realRoot && current.identity === entry.identity;
+    if (same && entries.get(root) === entry) return entry.detect;
+    if (entries.get(root) === entry) entries.delete(root);
+    return null;
+  }
+
+  function remember(root, detect, snapshot) {
+    if (!snapshot || detect?.failure || detect?.stale) return;
+    if (isPositive(detect) && snapshot.identity === null) return;
+    entries.delete(root);
+    if (entries.size >= REPO_SCOPE_MEMO_LIMIT) entries.delete(entries.keys().next().value);
+    entries.set(root, { detect, realRoot: snapshot.realRoot, identity: snapshot.identity, at: now() });
+  }
+
   return {
-    remember(root, detect) {
-      if (detect?.failure || detect?.stale || (detect?.isRepo && detect.isToplevel)) return;
-      misses.delete(root);
-      if (misses.size >= NON_REPO_MEMO_LIMIT) misses.delete(misses.keys().next().value);
-      misses.set(root, detect?.isRepo ? 'not_toplevel' : 'not_repo');
+    clear,
+    // A remembered miss only (the caller answers it without the lease), else null.
+    recallMiss: (root) => lookup(root, { missesOnly: true }),
+    // The remembered answer, else one real probe whose result is remembered. The
+    // `.git` identity is read BEFORE the probe, and a write that lands while the
+    // probe runs (generation moved) leaves the answer unremembered.
+    async detect(exec, root, options) {
+      const known = await lookup(root, { missesOnly: false });
+      if (known) return known;
+      const before = generation;
+      const snapshot = await snapshotGitEntry(fsImpl, pathImpl, root);
+      const detected = await detectRepoScope(exec, root, { ...options, fs: fsImpl });
+      if (generation === before) remember(root, detected, snapshot);
+      return detected;
     },
-    // 'not_repo' | 'not_toplevel' | null (unknown: run the real probe).
-    async recall(root) {
-      const kind = misses.get(root);
-      if (!kind) return null;
-      try {
-        await fsImpl.lstat(pathImpl.join(root, '.git'));
-      } catch (error) {
-        if (error?.code === 'ENOENT') return kind;
-      }
-      misses.delete(root);
-      return null;
+    // After a read: git's own index refresh touches the `.git` directory mtime, so a
+    // surviving positive entry (no write, no failure since the probe) takes the
+    // current identity. A `.git` that is gone or a different root is never adopted.
+    async settle(root) {
+      const entry = entries.get(root);
+      if (!entry || !isPositive(entry.detect)) return;
+      const current = await snapshotGitEntry(fsImpl, pathImpl, root);
+      if (current?.identity && current.realRoot === entry.realRoot && entries.get(root) === entry) entry.identity = current.identity;
+    },
+    // Wraps a git executor: a write drops the memo before and after its command,
+    // and any command that does not succeed (or throws) drops it too.
+    wrapExec(exec, { write = false } = {}) {
+      return async (...args) => {
+        if (write) clear();
+        let result;
+        try {
+          result = await exec(...args);
+        } catch (error) {
+          clear();
+          throw error;
+        }
+        if (write) clear();
+        else if (result?.success !== true) entries.clear();
+        return result;
+      };
     },
   };
 }
 
 module.exports = {
-  createNonRepoMemo,
+  createRepoScopeMemo,
   normalizePathForComparison,
   pathsEqual,
   resolveAndCompare,

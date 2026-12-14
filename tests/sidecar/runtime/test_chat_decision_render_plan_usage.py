@@ -45,13 +45,13 @@ def _bound_engine(request_id: str, *, snapshot: dict[str, Any] | None) -> Iterat
         clear_request_context(engine)
 
 
-def _brain(*, engine: Any, feature_flags: dict[str, bool]) -> Any:
+def _brain(*, engine: Any, feature_flags: dict[str, bool] | None = None) -> Any:
     return SimpleNamespace(
         stack=SimpleNamespace(
             config=SimpleNamespace(
                 background_runtime_root=None,
                 engine_type="chatgpt",
-                feature_flags=feature_flags,
+                feature_flags=dict(feature_flags or {}),
                 max_inline_payload_bytes=65_536,
                 model="gpt-5.5",
             ),

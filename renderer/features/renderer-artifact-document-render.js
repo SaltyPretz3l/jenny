@@ -39,7 +39,7 @@
   }
 
   const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
-    || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+    || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
   function normalizeMode(value) {
     return String(value || '').trim().toLowerCase() === 'source' ? 'source' : 'read';
@@ -75,13 +75,16 @@
 
   function renderModeButton(mode, activeMode, label, disabled) {
     const active = mode === activeMode;
-    return (
-      `<button class="artifact-document-mode-button${active ? ' active' : ''}" `
-      + `type="button" data-artifact-document-view="${escapeHtml(mode)}" `
-      + `aria-pressed="${active ? 'true' : 'false'}"${disabled ? ' disabled' : ''}>`
-      + escapeHtml(label)
-      + '</button>'
-    );
+    const actionBtn = (typeof globalThis !== 'undefined' && globalThis.inventoryActionButton)
+      || (typeof require === 'function' ? require('../inventory/action-button') : null);
+    return actionBtn({
+      plain: true,
+      className: `artifact-document-mode-button${active ? ' active' : ''}`,
+      dataset: { 'artifact-document-view': mode },
+      ariaPressed: active,
+      disabled: Boolean(disabled),
+      label,
+    });
   }
 
   function renderOutlineShell(surfaceKey) {
@@ -149,7 +152,13 @@
       + markdownHtml
       + '</article>'
       + '</div>'
-      + `<button class="artifact-document-back-to-top" type="button" data-artifact-document-back-to-top${sourceHiddenAttr}>${escape(jt('artifacts.document.backToTop', 'Back to top'))}</button>`
+      + ((typeof globalThis !== 'undefined' && globalThis.inventoryActionButton) || require('../inventory/action-button'))({
+        plain: true,
+        className: 'artifact-document-back-to-top',
+        hidden: Boolean(sourceHiddenAttr),
+        attrs: { 'data-artifact-document-back-to-top': true },
+        label: jt('artifacts.document.backToTop', 'Back to top'),
+      })
       + '</div>'
       + '</div>'
     );
@@ -222,13 +231,16 @@
       const header = block.querySelector('.markdown-code-header');
       const code = block.querySelector('pre code, pre');
       if (!header || !code) continue;
-      const button = doc.createElement('button');
-      button.className = 'artifact-document-code-copy';
-      button.type = 'button';
-      button.dataset.artifactDocumentCopyCode = 'true';
-      button.setAttribute('aria-label', jt('artifacts.document.copyCode', 'Copy code'));
-      button.title = jt('artifacts.document.copyCode', 'Copy code');
-      button.textContent = jt('common.copy', 'Copy');
+      const actionBtn = (typeof globalThis !== 'undefined' && globalThis.inventoryActionButton)
+        || (typeof require === 'function' ? require('../inventory/action-button') : null);
+      const button = actionBtn.createElement(doc, {
+        plain: true,
+        className: 'artifact-document-code-copy',
+        dataset: { 'artifact-document-copy-code': 'true' },
+        ariaLabel: jt('artifacts.document.copyCode', 'Copy code'),
+        title: jt('artifacts.document.copyCode', 'Copy code'),
+        textContent: jt('common.copy', 'Copy'),
+      });
       header.appendChild(button);
     }
   }
@@ -325,12 +337,15 @@
       shell.dataset.outlineCapped = 'true';
     }
     delete documentNode.dataset.artifactDocumentActiveOutlineId;
+    const actionBtn = (typeof globalThis !== 'undefined' && globalThis.inventoryActionButton)
+      || (typeof require === 'function' ? require('../inventory/action-button') : null);
     for (const item of cappedItems) {
-      const button = doc.createElement('button');
-      button.className = `artifact-document-outline-button artifact-document-outline-button-level-${item.level}`;
-      button.type = 'button';
-      button.dataset.artifactDocumentOutlineTarget = item.id;
-      button.textContent = item.text;
+      const button = actionBtn.createElement(doc, {
+        plain: true,
+        className: `artifact-document-outline-button artifact-document-outline-button-level-${item.level}`,
+        dataset: { 'artifact-document-outline-target': item.id },
+        textContent: item.text,
+      });
       nav.appendChild(button);
     }
     setActiveOutlineItem(documentNode, cappedItems[0]?.id || '');

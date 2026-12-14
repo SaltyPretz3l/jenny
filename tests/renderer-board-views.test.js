@@ -11,7 +11,7 @@ const path = require('node:path');
 const { JSDOM } = require('jsdom');
 
 const model = require('../services/boards/board-model');
-const { createMemoryBoardSource } = require('../renderer/features/board/board-source-memory');
+const { createMemoryBoardSource } = require('./helpers/board-source-memory');
 const boardPage = require('../renderer/features/board/board-page');
 const boardPalette = require('../renderer/features/board/board-palette');
 

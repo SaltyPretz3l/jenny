@@ -282,7 +282,7 @@ def run_router_background_probe(command: list[str], workspace: Path, duration: f
     from sidecar.ai.context.builder import ContextBuilder
     from sidecar.ai.engines.mock import MockEngine
     from sidecar.ai.mcp.client import MCPClient
-    from sidecar.ai.routing.router import ChatRouter
+    from sidecar.ai.routing.router import AgentKernel
     from sidecar.ai.tools.models import GenerationResult, ToolCallRequest
 
     executable = Path(command[0]).resolve()
@@ -331,7 +331,7 @@ def run_router_background_probe(command: list[str], workspace: Path, duration: f
                 )
             ]
         )
-        router = ChatRouter(
+        router = AgentKernel(
             config=RuntimeConfig(
                 engine_type="mock",
                 model="mock-v1",

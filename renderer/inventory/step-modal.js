@@ -13,7 +13,7 @@
   'use strict';
 
   const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
-    || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+    || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
   function sanitizeToken(value, fallback) {
     var normalized = String(value || '').trim();
@@ -26,6 +26,17 @@
       .split(/\s+/)
       .filter(function (token) {
         return /^[A-Za-z0-9_-]+$/.test(token);
+      })
+      .join(' ');
+  }
+
+  // Extra classes for the dialog's <section> (a caller's own modifier, such as the first-run sheet's).
+  function sanitizeSectionClasses(value) {
+    return String(value || '')
+      .trim()
+      .split(/\s+/)
+      .filter(function (token) {
+        return /^[a-z][a-z0-9-]{0,63}$/.test(token);
       })
       .join(' ');
   }
@@ -97,8 +108,10 @@
     var tone = sanitizeToken(opts.tone, 'default');
     var actions = Array.isArray(opts.actions) ? opts.actions.map(renderAction).filter(Boolean) : [];
     var status = String(opts.status || '').trim();
+    var sectionClasses = sanitizeSectionClasses(opts.className);
+    var footerLead = String(opts.footerLeadHtml || '');
     return '<div class="inv-step-modal-backdrop" data-step-modal="' + id + '">'
-      + '<section class="inv-step-modal inv-step-modal--' + tone + '"'
+      + '<section class="inv-step-modal inv-step-modal--' + tone + (sectionClasses ? ' ' + sectionClasses : '') + '"'
       + ' role="dialog" aria-modal="true" tabindex="-1" aria-labelledby="' + id + '-title"'
       + (opts.summary ? ' aria-describedby="' + id + '-summary"' : '') + '>'
       + '<header class="inv-step-modal-header">'
@@ -111,7 +124,7 @@
       + '</header>'
       + renderProgress(opts.progress)
       + '<div class="inv-step-modal-body">' + String(opts.bodyHtml || '') + '</div>'
-      + (actions.length ? '<footer class="inv-step-modal-actions">' + actions.join('') + '</footer>' : '')
+      + (actions.length || footerLead ? '<footer class="inv-step-modal-actions">' + footerLead + actions.join('') + '</footer>' : '')
       + '</section>'
       + '</div>';
   }

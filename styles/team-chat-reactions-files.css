@@ -1,0 +1,505 @@
+/* Slice 2b-2: reactions, pins, a message's earlier versions and "Seen by". Real tokens only; no side bars, no cards
+ * around messages, nothing animates; state is words, a pressed button or a heavier count, never colour alone. */
+.team-reacts {
+  display: flex;
+  flex-wrap: wrap;
+  flex-basis: 100%;
+  gap: 4px;
+}
+
+.team-react {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--font-size-caption);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.team-react:hover {
+  border-color: var(--text-muted);
+  color: var(--text-primary);
+}
+
+.team-react:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-outline);
+  outline-offset: 1px;
+}
+
+.team-react__e {
+  font-size: var(--font-size-body);
+  line-height: 1;
+}
+
+.team-react[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--text-primary);
+}
+
+.team-react[aria-pressed="true"] .team-react__n {
+  font-weight: 600;
+}
+
+.team-react[aria-disabled="true"] {
+  cursor: default;
+  color: var(--text-muted);
+}
+
+.team-react[aria-disabled="true"]:hover {
+  border-color: var(--line-strong);
+  color: var(--text-muted);
+}
+
+.team-react--add {
+  padding: 0 6px;
+  color: var(--text-muted);
+}
+
+.team-react--add svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.team-pinmark,
+.team-seen {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--font-size-caption);
+  color: var(--text-muted);
+}
+
+.team-pinmark svg {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linejoin: round;
+}
+
+button.team-seen,
+button.team-msg__edited {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-size: var(--font-size-caption);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+button.team-seen:hover,
+button.team-msg__edited:hover,
+button.team-seen[aria-expanded="true"],
+button.team-msg__edited[aria-expanded="true"] {
+  color: var(--text-primary);
+  text-decoration: underline;
+}
+
+button.team-seen:focus-visible,
+button.team-msg__edited:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-outline);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
+button.team-msg__edited {
+  margin-inline-start: 6px;
+}
+
+button.team-msg__edited:disabled,
+button.team-seen:disabled {
+  cursor: default;
+  text-decoration: none;
+  color: var(--text-decorative);
+}
+
+.team-icon-btn:disabled {
+  color: var(--text-decorative);
+  cursor: not-allowed;
+  background: transparent;
+}
+
+.team-head__actions .team-icon-btn {
+  font-variant-numeric: tabular-nums;
+}
+
+.team-pins__n {
+  margin-inline-start: 4px;
+  font-size: var(--font-size-caption);
+}
+
+/* One popover look for the picker, the pinned list, the earlier versions and the seen list. */
+.team-pop {
+  position: absolute;
+  z-index: 6;
+  box-sizing: border-box;
+  max-width: calc(100% - 24px);
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-soft);
+  text-align: start;
+}
+
+.team-pop__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 10px 14px 2px;
+  font-size: var(--font-size-footnote);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.team-pop__head .team-icon-btn {
+  margin-inline-start: auto;
+  height: 24px;
+  padding: 0 5px;
+}
+
+.team-pop__note {
+  margin: 0;
+  padding: 2px 14px 10px;
+  font-size: var(--font-size-caption);
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
+.team-pop__note--end {
+  padding-block: 8px 12px;
+  border-block-start: 1px solid var(--line);
+}
+
+.team-pop__note[data-tone="danger"] {
+  color: var(--text-danger-soft);
+}
+
+/* The picker: the host's list as a grid, eight to a row. */
+.team-pop--emoji {
+  width: max-content;
+}
+
+.team-emoji {
+  display: grid;
+  grid-template-columns: repeat(8, 32px);
+  gap: 2px;
+  padding: 4px 8px 8px;
+}
+
+.team-emoji__btn {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font: inherit;
+  font-size: var(--font-size-heading);
+  line-height: 1;
+  cursor: pointer;
+}
+
+.team-emoji__btn:hover {
+  background: var(--rail-hover-bg);
+}
+
+.team-emoji__btn:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-outline);
+  outline-offset: -2px;
+}
+
+.team-emoji__btn[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.team-emoji__btn:disabled {
+  opacity: .3;
+  cursor: not-allowed;
+  background: transparent;
+}
+
+/* The pinned list: search-result rows, each with who pinned it and Unpin. A row is also a message link (.team-msglink),
+ * drawn as a result row, not as the chip. */
+.team-pop--pins {
+  inset-block-start: 46px;
+  inset-inline-end: 18px;
+  width: 420px;
+  max-height: min(520px, calc(100% - 70px));
+  overflow-y: auto;
+}
+
+.team-pin {
+  display: flex;
+  align-items: flex-start;
+}
+
+.team-pin .team-result {
+  flex: 1;
+  min-width: 0;
+  max-width: none;
+  padding-inline: 14px 6px;
+  border: 0;
+  border-radius: 0;
+  font-size: inherit;
+  text-align: start;
+}
+
+.team-pin .team-result.team-msglink {
+  display: block;
+}
+
+.team-pin__thread {
+  margin-inline-start: auto;
+  font-size: var(--font-size-caption);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.team-pin__by,
+.team-pin__why {
+  display: block;
+  margin-block-start: 2px;
+  font-size: var(--font-size-caption);
+  color: var(--text-muted);
+}
+
+.team-pin__why {
+  color: var(--text-danger-soft);
+}
+
+.team-pin .btn {
+  flex: none;
+  margin-block-start: 6px;
+  margin-inline-end: 8px;
+}
+
+/* Earlier versions: time, then the text as it was. Whitespace and one hairline between versions, no boxes. */
+.team-pop--hist {
+  width: 460px;
+  max-height: 380px;
+  overflow-y: auto;
+}
+
+.team-ver {
+  padding: 8px 14px;
+}
+
+.team-ver + .team-ver {
+  border-block-start: 1px solid var(--line);
+}
+
+.team-ver__when {
+  font-size: var(--font-size-caption);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.team-ver__text {
+  margin-block-start: 2px;
+  font-size: var(--font-size-footnote);
+  line-height: 1.5;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.team-ver__text p {
+  margin: 0;
+}
+
+/* Who has seen it. */
+.team-pop--seen {
+  width: 300px;
+  padding-block: 8px;
+}
+
+.team-pop--seen p {
+  margin: 0;
+  padding: 2px 14px;
+  font-size: var(--font-size-footnote);
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.team-pop--seen p b {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+@container teamview (max-width: 720px) {
+  .team-pop--pins {
+    inset-inline: 12px;
+    width: auto;
+  }
+
+  .team-pop--hist {
+    width: auto;
+  }
+}
+
+/* Slice 2c renderer: files (owner picks 2026-11-13, mockup docs/plans/mockups/team-chat-attachments-2026-11 at 0060fb012).
+   The declined forks' rules are not here. No side bars, no new boxes, every state in words. */
+
+/* Files in a message: under the text, above the foot. */
+.team-files {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  margin-block-start: 6px;
+}
+
+/* Pictures (pick 4 A): a fixed height, so nothing below moves when a picture arrives; the width follows the picture. */
+.team-imgs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-inline-size: 100%;
+}
+
+.team-img {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  block-size: 220px;
+  min-inline-size: 120px;
+  max-inline-size: min(400px, 100%);
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--text-muted) 8%, transparent);
+  color: var(--text-muted);
+  cursor: zoom-in;
+}
+
+.team-imgs[data-many="true"] .team-img {
+  block-size: 140px;
+  max-inline-size: min(260px, 100%);
+}
+
+.team-img img {
+  display: block;
+  block-size: 100%;
+  inline-size: auto;
+  max-inline-size: 100%;
+  object-fit: contain;
+}
+
+.team-img:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-outline);
+  outline-offset: 2px;
+}
+
+.team-img[data-state] {
+  inline-size: 240px;
+  cursor: default;
+}
+
+.team-imgs[data-many="true"] .team-img[data-state] {
+  inline-size: 180px;
+}
+
+.team-img__words {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding-inline: 14px;
+  text-align: center;
+  font-size: var(--font-size-caption);
+  line-height: 1.4;
+}
+
+.team-img__words b {
+  font-weight: 500;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+/* Other files (pick 5 A): one flat line, no box. */
+.team-file {
+  display: grid;
+  grid-template-columns: 20px minmax(0, auto) auto;
+  align-items: center;
+  column-gap: 8px;
+  max-inline-size: 100%;
+}
+
+.team-file__glyph {
+  inline-size: 20px;
+  block-size: 20px;
+  color: var(--text-muted);
+}
+
+.team-file__glyph svg,
+.team-file__dl svg {
+  inline-size: 16px;
+  block-size: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.team-file__text {
+  min-inline-size: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 8px;
+}
+
+.team-file__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-inline-size: 360px;
+  color: var(--text-primary);
+}
+
+.team-file__meta {
+  font-size: var(--font-size-caption);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.team-file__meta[data-tone="danger"] {
+  color: var(--text-danger-soft);
+}
+
+.team-file[data-gone="true"] .team-file__name {
+  color: var(--text-muted);
+}
+
+.team-file__dl {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.team-file__dl-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}

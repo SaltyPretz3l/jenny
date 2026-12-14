@@ -317,11 +317,14 @@ test('the manager lookups read the feature flags once per shell-config state, no
   assert.equal(clones, 2, 'a new state reads the flags again');
 });
 
-test('main threads the three managed-engine getters through one spread', () => {
+test('main threads the managed-engine getters and boot hooks through one spread', () => {
   const managedServerGetters = require('../services/main/managed-server-getters');
   const { controller } = buildController({ strata: {}, ownManager: true });
   const getters = managedServerGetters(() => controller);
-  assert.deepEqual(Object.keys(getters).sort(), ['getLlamaServerManager', 'getNinferManager', 'getStrataManager']);
+  assert.deepEqual(
+    Object.keys(getters).sort(),
+    ['abortBootManagedServer', 'emitStartupAuditMark', 'getLlamaServerManager', 'getNinferManager', 'getStrataManager']
+  );
   assert.equal(getters.getLlamaServerManager(), controller.getLlamaServerManager());
   assert.equal(getters.getNinferManager(), controller.getNinferManager());
   assert.equal(getters.getStrataManager(), controller.getStrataManager());

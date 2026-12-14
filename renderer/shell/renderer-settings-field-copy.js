@@ -55,6 +55,12 @@
       sectionId: 'permissions',
       keywords: ['auto', 'approval', 'streak', 'cap', 'limit', jt('settings.fieldCopy.autoApproveStreakCapInput.keywords.turn', 'turn')],
     },
+    knowledgeFoldersGroup: {
+      label: jt('knowledge.foldersHeading', 'Knowledge folders'),
+      description: jt('knowledge.foldersDescription', 'Folders the assistant can search and read with the knowledge tools.'),
+      sectionId: 'tools',
+      keywords: ['knowledge', 'folders', 'documents', 'notes', 'reference'],
+    },
     // The semantic catalog's toggle (renderer-knowledge-catalog.js TOGGLE_ID), inside Knowledge folders.
     'knowledge-catalog-enabled': {
       label: jt('catalog.title', 'Search by meaning'),

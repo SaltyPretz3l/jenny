@@ -38,15 +38,7 @@ function makeSnapshot(overrides = {}) {
   };
 }
 
-function deferred() {
-  let resolve;
-  let reject;
-  const promise = new Promise((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
-}
+const { deferred } = require('./helpers/deferred');
 
 test('health pill combines lifecycle with full runtime-health severity', () => {
   const snapshot = makeSnapshot({

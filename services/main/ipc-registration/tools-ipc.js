@@ -6,6 +6,7 @@ const { DEFAULT_TOOL_DEFAULTS } = require('../../tools/tool-policy-evaluator');
 const { isToolAvailableDuringSessionLockdown } = require('../../backend/session-lockdown-gate');
 const { markAcceptedPlanApproved } = require('../../backend/plan-document-events');
 const { PARKED_APPROVAL_ERROR_CODES } = require('../../backend/error-codes');
+const { isBackendRuntimeReady } = require('../../backend/backend-observed-status');
 
 // Tools domain IPC: the tool catalog (registry tools joined to the sidecar's
 // runtime availability), tool-call approve/deny, accepted-plan build, and the
@@ -13,23 +14,73 @@ const { PARKED_APPROVAL_ERROR_CODES } = require('../../backend/error-codes');
 
 const TOOL_RUNTIME_NOT_READY_REASON = 'Managed sidecar is not ready yet.';
 const TOOL_STATUS_MISSING_REASON = 'Tool availability has not been reported yet.';
+const CONFIG_DISABLED_REASON = 'config disabled';
+const KNOWLEDGE_TOOL_NAMES = new Set(['knowledge_search', 'knowledge_view', 'knowledge_exec']);
 
-function getBackendStatusPhase(backendService) {
+function resolveProjectKnowledgeEnabled(backendService, options) {
+  const knowledgeService = backendService?.knowledgeService;
+  if (!knowledgeService || typeof knowledgeService.getSidecarConfig !== 'function') {
+    return null;
+  }
+  const opts = options && typeof options === 'object' && !Array.isArray(options) ? options : {};
+  const sessionId = typeof opts.sessionId === 'string' ? opts.sessionId.trim() : '';
+  let resolvedProjectId = '';
+  if (sessionId && typeof backendService?.projectAuthority?.captureSession === 'function') {
+    try {
+      const authority = backendService.projectAuthority.captureSession(sessionId);
+      if (authority && typeof authority.project_id === 'string' && authority.project_id.trim()) {
+        resolvedProjectId = authority.project_id.trim();
+      }
+    } catch (_error) {
+      // Unsaved draft or unknown session: fall back to explicit projectId or General.
+    }
+  }
+  if (!resolvedProjectId && typeof opts.projectId === 'string' && opts.projectId.trim()) {
+    resolvedProjectId = opts.projectId.trim();
+  }
+  try {
+    const config = resolvedProjectId
+      ? knowledgeService.getSidecarConfig({ projectId: resolvedProjectId })
+      : knowledgeService.getSidecarConfig();
+    return config?.tools_knowledge_enabled === true;
+  } catch (_error) {
+    return null;
+  }
+}
+
+function applyProjectKnowledgeStatus(name, runtimeStatus, projectKnowledgeEnabled) {
+  if (projectKnowledgeEnabled === null || !KNOWLEDGE_TOOL_NAMES.has(name)) {
+    return runtimeStatus;
+  }
+  const status = runtimeStatus && typeof runtimeStatus === 'object' ? runtimeStatus : { name };
+  if (projectKnowledgeEnabled) {
+    if (status.available !== true && status.reason === CONFIG_DISABLED_REASON) {
+      return { ...status, name, available: true, reason: '' };
+    }
+    return runtimeStatus;
+  }
+  if (status.available === true) {
+    return unavailableRuntimeStatus(name, status, CONFIG_DISABLED_REASON);
+  }
+  return runtimeStatus;
+}
+
+function getBackendStatusSnapshot(backendService) {
   try {
     if (backendService && typeof backendService.getBackendStatus === 'function') {
-      return String(backendService.getBackendStatus()?.phase || '').trim().toLowerCase();
+      return backendService.getBackendStatus() || null;
     }
     if (
       backendService
       && backendService.sidecarManager
       && typeof backendService.sidecarManager.getStatus === 'function'
     ) {
-      return String(backendService.sidecarManager.getStatus()?.phase || '').trim().toLowerCase();
+      return backendService.sidecarManager.getStatus() || null;
     }
   } catch (_error) {
-    return '';
+    return null;
   }
-  return '';
+  return null;
 }
 
 function unavailableRuntimeStatus(name, runtimeStatus, reason) {
@@ -43,8 +94,9 @@ function unavailableRuntimeStatus(name, runtimeStatus, reason) {
 }
 
 function getToolListUnavailableReason(backendService, toolsStatus) {
-  const phase = getBackendStatusPhase(backendService);
-  if (phase && phase !== 'ready') {
+  const status = getBackendStatusSnapshot(backendService);
+  const phase = String(status?.phase || '').trim().toLowerCase();
+  if (phase && !isBackendRuntimeReady(status)) {
     return TOOL_RUNTIME_NOT_READY_REASON;
   }
   if (!Object.keys(toolsStatus).length) {
@@ -101,13 +153,16 @@ function registerToolIpcHandlers(ipcMainLike, {
   ipcAuthorization,
 }) {
   registerIpcInvokeHandlers(ipcMainLike, {
-    'tools.list': () => {
+    'tools.list': (_, options = {}) => {
       const toolsStatus = normalizeRuntimeToolStatusMap(
         backendService && backendService.currentStatus
           ? backendService.currentStatus.tools_status
           : null
       );
       const unavailableReason = getToolListUnavailableReason(backendService, toolsStatus);
+      const projectKnowledgeEnabled = unavailableReason
+        ? null
+        : resolveProjectKnowledgeEnabled(backendService, options);
       const registeredStatusKeys = new Set();
       const registryTools = toolExecutor && toolExecutor.registry
         && typeof toolExecutor.registry.getAllTools === 'function'
@@ -119,7 +174,7 @@ function registerToolIpcHandlers(ipcMainLike, {
         registeredStatusKeys.add(statusKey);
         const runtimeStatus = unavailableReason
           ? unavailableRuntimeStatus(statusKey, toolsStatus[statusKey], unavailableReason)
-          : toolsStatus[statusKey];
+          : applyProjectKnowledgeStatus(statusKey, toolsStatus[statusKey], projectKnowledgeEnabled);
         const entry = normalizeToolListEntry(tool, runtimeStatus);
         if (entry) {
           entries.push(entry);
@@ -131,7 +186,7 @@ function registerToolIpcHandlers(ipcMainLike, {
         }
         const runtimeStatus = unavailableReason
           ? unavailableRuntimeStatus(name, status, unavailableReason)
-          : { ...status, name };
+          : applyProjectKnowledgeStatus(name, { ...status, name }, projectKnowledgeEnabled);
         const entry = normalizeToolListEntry({ name }, runtimeStatus);
         if (entry) {
           entries.push(entry);

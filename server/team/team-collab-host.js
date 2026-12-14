@@ -27,6 +27,10 @@
 //   host's `chatAuditWriter`), the Project Chats' readers and transcripts (`conversations`) and the brain's decisions.
 //   The chat commands reach it as `jenny().brief`; its timer arms at `start` and stops at `dispose`.
 //
+// - Row 145 E1, execution (execution/execution-wiring.js, optional): the settings get the host switch, the mode-change
+//   note and the dependency report as ports; its command family joins the same owner; its volumes go with a deleted
+//   project; it starts with `start` and stops with `dispose`.
+//
 // Names here come from the member store (display names, flattened by the readers); no log line carries one.
 
 const { hostFailure, validParams } = require('../api-contract');
@@ -84,6 +88,7 @@ function readerView({ files, authorize }) {
 function createTeamCollabHost({
   config, store, authorize, approvals, chat, files, pool, folders, publish, logger = null, clock = Date.now,
   guide = () => attempt(getAppGuideService), env = process.env, backend = () => null, sessionAudience = () => new Set(),
+  execution = null,
 }) {
   const directory = store.directory;
   const settingsStore = createProjectSettingsStore({ userDataPath: config.userDataPath, logger });
@@ -93,7 +98,8 @@ function createTeamCollabHost({
   // Whether a member is active now and holds at least the writer role in the project (a stored Allow is re-checked).
   const isWriter = (projectId, memberId) => attempt(() => directory.activeMemberIds().includes(memberId), false) && writerIn(projectId, memberId);
   const settings = createProjectSettings({ store: settingsStore, directory, logger, clock, writersOf,
-    audit: (entry) => approvals.append(entry) });
+    audit: (entry) => approvals.append(entry), executionEnabled: () => execution?.enabled() === true,
+    onModeChanged: (id, mode) => execution?.noteProjectMode(id, mode), depsOf: execution ? (id) => execution.depsOf(id) : null });
   const brainStore = createProjectBrainStore({ userDataPath: config.userDataPath, logger });
   const brainOn = projectBrainEnabled(env);
   const nameOf = (memberId) => attempt(() => store.getMember(memberId)?.display_name ?? null);
@@ -251,7 +257,7 @@ function createTeamCollabHost({
   return Object.freeze({
     // The families the team commands route to (createTeamCommands `settings`), in order: the settings, the brain, the
     // conversation recap, the Changes and, when on, the search.
-    settings: [settings, brain, catchUp, changes, search].filter(Boolean), roleOf, teamCollab, turnContext, projectWriters: writersOf,
+    settings: [settings, brain, catchUp, changes, search, execution?.commands].filter(Boolean), roleOf, teamCollab, turnContext, projectWriters: writersOf,
     routes: singleRoute,
     // Row 225 wave 4: the sensitive names a project carries, for the folders, the upload and the projects list.
     carriedOf: (projectId) => settings.carriedOf(projectId),
@@ -261,11 +267,16 @@ function createTeamCollabHost({
     attach: (host) => [turnContext.attach(host), ...reviewWiring.attach(host)],
     jenny: () => jennyPort,
     // The deleter's step: a deleted project's settings, brain and change copies go with it; true when all are gone.
-    removeProject: (projectId) => [settingsStore.remove(projectId), brainStore.remove(projectId), changes.removeProject(projectId)].every(Boolean),
+    removeProject: (projectId) => [settingsStore.remove(projectId), brainStore.remove(projectId), changes.removeProject(projectId),
+      execution ? execution.removeProject(projectId) : true].every(Boolean),
+    // Row 145 E1: what the execution wiring reads (modes, names) and its dependency report's announce.
+    executionOf: (projectId) => settings.executionOf(projectId), projectNames,
+    announceSettings: (projectId) => settings.notify(projectId, publish),
     // Once at start: settings, brains and change copies of projects that no longer exist; write leftovers.
     start: () => {
       attempt(() => folders?.sweepWrites?.());
       attempt(() => briefs.start());
+      attempt(() => execution?.start());
       return settingsStore.prune(isLive) + brainStore.prune(isLive) + changes.prune(isLive);
     },
     dispose() {
@@ -273,6 +284,7 @@ function createTeamCollabHost({
       jenny.dispose();
       briefs.dispose();
       pulse.dispose();
+      return execution?.dispose();
     },
   });
 }

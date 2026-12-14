@@ -16,6 +16,7 @@ const { BOUNDED, frames, reasonOf, setup } = require('./helpers/team-approvals-f
 const { createRateLimiter } = require('../../server/team/rate-limit');
 const { createTeamCommands } = require('../../server/team/team-commands');
 const { VIEW_LIMIT } = require('../../server/team/team-approvals');
+require('./helpers/no-disk-flush').stubForFile();
 
 const ROW_KEYS = ['id', 'name', 'role', 'root_revision'];
 

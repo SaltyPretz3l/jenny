@@ -51,6 +51,10 @@
  * (`team.onModel`: `state`, `progress`, `received`). No answer or push carries a path, except a root's display path in
  * modelOfferRead's roots; only modelOfferRead and modelProvenance carry hashes and licence text.
  *
+ * Row 145 E1 adds the Team host's command operations: executionStatus and executionSet (the owner's switch and status),
+ * projectExecutionSet (a project's mode) and projectEnvPrepare (its dependencies); the status also rides the `team.onState`
+ * push as `executions`, and an open conversation's live command output is a `team.onProject` conversation event.
+ *
  * Row 151 T3 adds team boards: the `board…` methods (services/team/board-ipc.js) and one push channel
  * (`team.onBoard`: `applied`, `refused`, `reloaded`, `gone`, `list_changed`). A board answer carries the board
  * document and no path.
@@ -260,6 +264,11 @@ module.exports = Object.freeze({
   // Row 223 Phase 3: the project settings the milestone pulse needs (team.project.settings.*).
   'team.projectSettingsGet': invokeMethod('team:project-settings-get'),
   'team.projectSettingsSet': invokeMethod('team:project-settings-set'),
+  // Row 145 E1: the Team host's command switch and status, a project's command mode and its dependency prepare.
+  'team.executionStatus': invokeMethod('team:execution-status'),
+  'team.executionSet': invokeMethod('team:execution-set'),
+  'team.projectExecutionSet': invokeMethod('team:project-execution-set'),
+  'team.projectEnvPrepare': invokeMethod('team:project-env-prepare'),
   // Row 223 Phase 4: the project brain (brief and decisions) and Catch me up on a Project Chat (services/team/ipc-methods-brain.js).
   'team.projectBriefGet': invokeMethod('team:project-brief-get'),
   'team.projectDecisionsList': invokeMethod('team:project-decisions-list'),

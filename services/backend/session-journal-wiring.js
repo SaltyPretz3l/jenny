@@ -8,7 +8,6 @@ const { FileJsonStore } = require('./file-json-store');
 const { JournaledJsonStore } = require('./journaled-json-store');
 const { EPOCH_KEY, isPlainObject, journalPathOf, listJournalEpochs } = require('./journaled-json-files');
 const { safeEmitLog } = require('./session-store-logging');
-const { buildFeatureFlagDefaults } = require('../feature-flags');
 
 // How SessionStorageBackend owns chat files when its `journal` option is set:
 // which store class holds a chat file, how a chat file without a cached store is
@@ -24,15 +23,13 @@ const THRESHOLD_KEYS = ['maxJournalBytes', 'maxJournalBaseRatio', 'idleCompactMs
 const reportedStatuses = new WeakMap();
 
 // null keeps plain FileJsonStore chat files (the shadow store). Anything else
-// makes reads journal-aware. `append: false` is the kill switch: chat files are
-// written by a plain FileJsonStore exactly as before the journal existed (a
-// base without an epoch, which no journal is ever replayed over), while a chat
-// still stored as base + journal is read completely. An unset `append` follows the
-// session_journal flag default, so JENNY_ENABLE_SESSION_JOURNAL=0 reaches every
-// store a tool or script constructs, not only the app's.
+// makes reads journal-aware. `append: false` writes chat files with a plain
+// FileJsonStore (a base without an epoch, which no journal is ever replayed
+// over) while still reading chats stored as base + journal. An unset `append`
+// defaults to true (session journaling graduated always-on in Row 235 W3.1).
 function normalizeJournalOption(journal) {
   if (!journal || typeof journal !== 'object') return null;
-  const normalized = { append: (journal.append ?? buildFeatureFlagDefaults().session_journal) !== false };
+  const normalized = { append: journal.append !== false };
   for (const key of THRESHOLD_KEYS) {
     if (journal[key] !== undefined) normalized[key] = journal[key];
   }

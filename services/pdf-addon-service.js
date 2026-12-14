@@ -40,7 +40,13 @@ const DEFAULT_MANIFEST = require('../config/pdf-addon-manifest.json');
 const { downloadPinnedFile } = require('./pinned-download');
 const { extractWheel } = require('./pdf-addon-wheel');
 const { removeTree } = require('./fs-remove-no-follow');
+const {
+  PUBLISH_RENAME_DELAYS_MS,
+  SHARING_LOCK_ERROR_CODES,
+  renameWithRetryAsync,
+} = require('./shared/durable-fs');
 const { sanitizeSpawnEnv } = require('./backend/sanitize-spawn-env');
+const { isModelLoadingOrPending } = require('./backend/backend-observed-status');
 const { SIDECAR_ALLOWED_ENV } = require('./backend/sidecar-manager');
 const { t } = require('./i18n-main');
 
@@ -57,8 +63,6 @@ const PROBE_TIMEOUT_MS = 90_000;
 const PROBE_OUTPUT_CAP = 64 * 1024;
 const APPLY_POLL_MS = 2_000;
 const PROGRESS_INTERVAL_MS = 250;
-const RENAME_ATTEMPTS = 4;
-const RENAME_RETRY_MS = 500;
 
 function addonError(reason) {
   const error = new Error(reason);
@@ -444,15 +448,11 @@ class PdfAddonService extends EventEmitter {
 
   async _renameWithRetry(from, to) {
     // Windows antivirus can hold freshly written .pyd/.dll files for a moment.
-    for (let attempt = 1; ; attempt += 1) {
-      try {
-        await fs.promises.rename(from, to);
-        return;
-      } catch (error) {
-        if (attempt >= RENAME_ATTEMPTS || !['EPERM', 'EBUSY', 'EACCES'].includes(error?.code)) throw error;
-        await delay(RENAME_RETRY_MS);
-      }
-    }
+    await renameWithRetryAsync(from, to, {
+      delaysMs: PUBLISH_RENAME_DELAYS_MS,
+      sleep: delay,
+      retryCodes: SHARING_LOCK_ERROR_CODES,
+    });
   }
 
   async _probe(addonDir) {
@@ -525,7 +525,7 @@ class PdfAddonService extends EventEmitter {
         const phase = manager?.process ? String(manager.getStatus?.()?.phase || '') : '';
         if (!['ready', 'starting', 'stopping'].includes(phase)) return;
         if (typeof backend._restartManagedSidecar !== 'function') return;
-        if (phase === 'ready' && this._isIdle(backend)) {
+        if (phase === 'ready' && this._isIdle(backend) && !backend._managedInitializeFlight && !isModelLoadingOrPending(backend)) {
           const restarted = await backend._restartManagedSidecar(`pdf_addon_${reason}`);
           if (restarted !== true) this._log('WARN', 'pdf_addon.apply_restart_failed', { reason });
           return;
@@ -563,7 +563,7 @@ class PdfAddonService extends EventEmitter {
       probe: this.installed?.probe || null,
       pendingRemoval: this.pendingRemoval,
     }, null, 2)}\n`);
-    await fs.promises.rename(temp, this.stateFile);
+    await this._renameWithRetry(temp, this.stateFile);
   }
 
   _setPhase(phase) {

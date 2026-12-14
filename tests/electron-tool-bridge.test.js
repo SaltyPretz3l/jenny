@@ -398,3 +398,63 @@ describe('Electron tool bridge: session producer tools and the handoff preparati
     assert.equal(result.error_code, TOOL_ERROR_CODES.DISABLED);
   });
 });
+
+// Row 214 S2. The reverse-RPC abort path end to end: the real bridge, command bridge, sandbox service, execution
+// broker, receipts and settlement, with only the container behind the worker transport scripted. It sits in this file
+// because the unit under test is the bridge's `onElectronToolRequest` abort handling (electron-tool-bridge.js).
+test('a sidecar that drops mid-command cancels the job once, writes a terminal receipt and a restart runs the next command', async (t) => {
+  const { settleExecution } = require('../services/execution/execution-settlement');
+  const { ExecutionReceipts } = require('../services/execution/execution-receipts');
+  const { readyService, scriptedWorker, bridgeHarness } = require('./helpers/desktop-sandbox-lifecycle-fixture');
+  const setup = await readyService(t);
+  const script = scriptedWorker(t, { hold: true });
+  const harness = bridgeHarness(setup);
+  const journal = () => new ExecutionReceipts(setup.service.directory);
+
+  const first = harness.turn('stream-1');
+  const running = first.runCommand('call-1');
+  // The job is admitted and running once the broker waits on it; then the sidecar connection goes away.
+  await script.polling.promise;
+  assert.equal(journal().pending().length, 1, 'the running job is admitted and unsettled');
+  first.controller.abort();
+  const cancelled = await running;
+  await settleExecution(harness.service, 'stream-1'); // the turn's terminal barrier
+  first.close();
+
+  assert.equal(cancelled.success, false);
+  assert.equal(cancelled.metadata.execution.status, 'cancelled');
+  assert.equal(cancelled.metadata.execution.cleanup_confirmed, true);
+  assert.equal(script.worlds[0].cancels, 1, 'the running job is cancelled exactly once');
+  const records = journal();
+  assert.deepEqual(records.records.map(item => item.kind), ['admitted', 'terminal']);
+  assert.equal(records.records[1].result.status, 'cancelled');
+  assert.equal(records.records[1].binding.job_id, script.worlds[0].submits[0].job_id);
+  assert.equal(records.pending().length, 0, 'no job is left admitted');
+  assert.equal(setup.service.active, null);
+  assert.equal(setup.service.getState().state, 'ready');
+  assert.equal(harness.service._desktopSandboxBridgeRequests.size, 0);
+  // The aborted transport cannot return its tool.result, so the bridge persists it through the runtime once.
+  const results = harness.notifications.filter(item => item.method === 'tool.result');
+  assert.equal(results.length, 1);
+  assert.equal(results[0].params.tool_call_id, 'call-1');
+  assert.equal(results[0].params.metadata.execution.status, 'cancelled');
+
+  // The sidecar restarts: a command is refused until the new process acknowledges the execution policy.
+  harness.service.sidecarManager.process = {};
+  const second = harness.turn('stream-2');
+  const refused = await second.runCommand('call-0');
+  assert.equal(refused.success, false);
+  assert.equal(refused.metadata.execution.reason, 'sandbox_policy_unacknowledged');
+  assert.equal(script.worlds.length, 1, 'a refused command starts no worker');
+  harness.service._desktopPolicyProcess = harness.service.sidecarManager.process;
+  script.hold = false;
+  const next = await second.runCommand('call-2');
+  second.close();
+  assert.equal(next.success, true);
+  assert.equal(next.metadata.execution.status, 'completed');
+  assert.equal(next.output.startsWith('ok'), true);
+  assert.deepEqual(journal().records.map(item => item.kind), ['admitted', 'terminal', 'admitted', 'terminal']);
+  assert.equal(journal().pending().length, 0);
+  assert.equal(script.worlds.length, 2);
+  assert.equal(script.worlds[1].cancels, 0);
+});

@@ -220,23 +220,18 @@ function createPanes(t) {
   return { dom, win, document, rig, steady, pane, flush };
 }
 
-test('the window opens under the line, keeps its text across a render and a step, shows the next thought, and is gone when the turn ends', async (t) => {
+test('the window opens by default under the line, keeps its text across a render and a step, toggles closed/open, and is gone when the turn ends', async (t) => {
   turn = 'turn-1';
   const { rig, pane, flush, steady } = createPanes(t);
   const p0 = pane(0, 's1');
   p0.paint([think('a', 'First idea. More', true)]);
-  assert.equal(p0.window().hidden, true, 'closed until asked for');
-  assert.equal(p0.line().getAttribute('aria-expanded'), 'false');
-  assert.equal(p0.line().getAttribute('title'), 'Show the thinking');
-  assert.equal(p0.line().nextElementSibling, p0.window(), 'the window is directly under the line');
-
-  p0.click();
-  assert.equal(p0.window().hidden, false);
+  assert.equal(p0.window().hidden, false, 'open by default when a thought exists');
   assert.equal(p0.line().getAttribute('aria-expanded'), 'true');
   assert.equal(p0.line().getAttribute('title'), 'Hide the thinking');
+  assert.equal(p0.line().nextElementSibling, p0.timeline.querySelector('.now-thought-shell'), 'the thinking shell sits under the live Thinking line');
+  assert.equal(p0.window().closest('.now-thought-shell'), p0.line().nextElementSibling);
   assert.equal(p0.window().textContent, 'First idea. More');
-  assert.ok([...p0.window().children].every((node) => node.matches('p.now-window-para') && node.children.length === 0),
-    'plain text in the app\'s own paragraphs, never the thought\'s markup');
+  assert.ok([...p0.window().children].every((node) => node.matches('p.now-window-para')), 'renders in app paragraphs');
   assert.equal(p0.line().getAttribute('data-now-kind'), 'thinking', 'the stylesheet hides the line\'s sentence while the window shows it');
 
   rig.advance(700);
@@ -249,6 +244,11 @@ test('the window opens under the line, keeps its text across a render and a step
   assert.equal(p0.window().hidden, false, 'it stays open while a step runs');
   assert.equal(p0.window().textContent, 'First idea. More words.', 'keeping the last thought');
   assert.ok(p0.window().hasAttribute('data-settled'));
+  assert.equal(p0.timeline.querySelector('.now-thought-shell').nextElementSibling, p0.line(), 'settled thinking sits above the running tool row');
+  assert.equal(p0.line().getAttribute('role'), 'status', 'tool row is a plain status line');
+  assert.equal(p0.line().hasAttribute('tabindex'), false);
+  p0.click();
+  assert.equal(p0.window().hidden, false, 'clicking the tool row never toggles thinking');
 
   rig.advance(700);
   p0.paint([think('a', 'First idea. More words.'), tool('c1', 'read_file', 'completed'), think('b', 'Second thought.', true)]);
@@ -262,7 +262,9 @@ test('the window opens under the line, keeps its text across a render and a step
   assert.equal(p0.window().hidden, false, 'still open for the rest of the turn');
 
   p0.click();
-  assert.equal(p0.window().hidden, true, 'a second click closes it');
+  assert.equal(p0.window().hidden, true, 'a click closes it');
+  assert.equal(p0.line().getAttribute('aria-expanded'), 'false');
+  assert.equal(p0.line().getAttribute('title'), 'Show the thinking');
   p0.key('a');
   assert.equal(p0.window().hidden, true, 'only Enter and Space open it');
   p0.key('Enter');
@@ -274,12 +276,14 @@ test('the window opens under the line, keeps its text across a render and a step
   assert.ok(p0.window().textContent.length <= WINDOW_MAX_CHARS, 'the window holds the last 8,000 characters');
   assert.ok(p0.window().textContent.endsWith('end.'));
 
+  p0.click();
+  assert.equal(p0.window().hidden, true, 'closed before the turn ends');
   p0.paint([think('a', 'x'), say('f', 'Done', { phase: 'final_answer' })], { turnLive: false });
   await flush();
   assert.equal(p0.line(), null, 'the turn ended');
   turn = 'turn-2';
   p0.paint([think('d', 'New turn.', true)]);
-  assert.equal(p0.window().hidden, true, 'the next turn starts closed: the window is not remembered');
+  assert.equal(p0.window().hidden, false, 'the next turn starts open again: a prior close is not remembered');
   assert.equal(steady.inspect().sessions, 1);
   turn = 'turn-1';
 });
@@ -291,7 +295,6 @@ test('the window shows a thought as its paragraphs and drops a paragraph that on
   const { pane } = createPanes(t);
   const p0 = pane(0, 's1');
   p0.paint([think('a', 'First.\n\nStill writing…\n\nStill writing…', true)]);
-  p0.click();
   assert.deepEqual([...p0.window().querySelectorAll('p.now-window-para')].map((node) => node.textContent), ['First.', 'Still writing…']);
 
   // The top fade follows the reader's own scrolling, not only a paint (a settled thought gets no more paints).
@@ -314,7 +317,6 @@ test('the window follows a thought the patch lane writes between renders, and sh
   const { rig, pane, flush } = createPanes(t);
   const p0 = pane(0, 's1');
   p0.paint([think('a', 'The user', true)]);
-  p0.click();
   assert.equal(p0.window().textContent, 'The user');
   const drawn = p0.timeline.querySelector('.reasoning-row-panel-body p');
   drawn.textContent = 'The user wants three demos.';
@@ -360,9 +362,12 @@ test('a second pane draws its own line and window, and typed words reach the pan
   turn = 'turn-1';
   assert.deepEqual(p0.words(), { name: 'Read', label: 'Read a.js' });
   assert.deepEqual(p1.words(), { name: 'Thinking', label: 'Pane two thinks.' });
-  p1.click();
   assert.equal(p1.window().hidden, false);
   assert.equal(p0.window().hidden, true, 'each pane keeps its own window');
+  p1.click();
+  assert.equal(p1.window().hidden, true, 'pane two toggles on its own');
+  p1.click();
+  assert.equal(p1.window().hidden, false);
 
   const previous = globalThis.rendererSteadyLine;
   globalThis.rendererSteadyLine = steady;
@@ -478,7 +483,6 @@ test('the window grows its paragraphs in place; a window the follow code holds i
   const { pane, flush } = createPanes(t);
   const p0 = pane(0, 's1');
   p0.paint([think('a', 'First.\n\nThe user', true)]);
-  p0.click();
   const win = p0.window();
   const scrolls = [];
   let top = 400;
@@ -508,11 +512,55 @@ test('the window grows its paragraphs in place; a window the follow code holds i
   assert.deepEqual(chased, [win], 'the damped follow is asked to chase it');
 });
 
-test('the row carries its pause note for the stylesheet', (t) => {
+test('a long live thought (>8,000 chars) does not trim the front or snap scrollTop while hovered', async (t) => {
+  turn = 'turn-1';
+  const { pane, flush } = createPanes(t);
+  const p0 = pane(0, 's1');
+  const paras = Array.from({ length: 24 }, (_, i) => `Para-${String(i).padStart(2, '0')} ${'word '.repeat(90)}end${i}.`);
+  const baseText = paras.slice(0, 20).join('\n\n'); // > 9,000 chars
+  p0.paint([think('a', baseText, true)]);
+  const win = p0.window();
+  const initialParas = [...win.querySelectorAll('p.now-window-para')];
+  const firstNode = initialParas[0];
+  const firstText = firstNode.textContent;
+  assert.ok(win.textContent.length <= WINDOW_MAX_CHARS);
+
+  let paused = true;
+  const previous = globalThis.rendererReasoningLiveBoxFollow;
+  globalThis.rendererReasoningLiveBoxFollow = {
+    requestChase: () => {},
+    isBodyPaused: (node) => node === win && paused,
+  };
+  t.after(() => { globalThis.rendererReasoningLiveBoxFollow = previous; });
+
+  const scrolls = [];
+  let top = 400;
+  Object.defineProperty(win, 'scrollHeight', { configurable: true, get: () => 500 });
+  Object.defineProperty(win, 'clientHeight', { configurable: true, get: () => 100 });
+  Object.defineProperty(win, 'scrollTop', { configurable: true, get: () => top, set: (value) => { top = value; scrolls.push(value); } });
+
+  // Stream more paragraphs while hovered (even without data-live-box): front must not shift, scrollTop must not snap.
+  const drawn = p0.timeline.querySelector('.reasoning-row-panel-body p');
+  drawn.textContent = paras.slice(0, 23).join('\n\n');
+  await flush();
+  assert.equal(win.querySelector('p.now-window-para'), firstNode, 'first paragraph node kept');
+  assert.equal(firstNode.textContent, firstText, 'front text never trimmed while hovered');
+  assert.deepEqual(scrolls, [], 'paused window never snaps scrollTop even without data-live-box');
+
+  // Unhover at bottom: next update catches up to the trailing <= 8,000 chars.
+  paused = false;
+  win.setAttribute('data-live-box', 'true');
+  drawn.textContent = paras.join('\n\n');
+  await flush();
+  assert.ok(win.textContent.length <= WINDOW_MAX_CHARS, 'resumes 8,000-char tail once unhovered at bottom');
+  assert.ok(win.textContent.endsWith('end23.'));
+});
+
+test('the thinking shell carries its pause note for the stylesheet', (t) => {
   turn = 'turn-1';
   const { steady } = fresh(t);
-  const row = JSDOM.fragment(render(steady, [think('a', 'Idea.', true)])).querySelector('.chat-row[data-row-kind="now_line"]');
-  assert.equal(row.getAttribute('data-paused-note'), 'Paused while you read');
+  const shell = JSDOM.fragment(render(steady, [think('a', 'Idea.', true)])).querySelector('.now-thought-shell');
+  assert.equal(shell.getAttribute('data-paused-note'), 'Paused while you read');
 });
 
 test('the live thinking window skips Copy buttons and toolbars rendered inside code blocks and tables', async (t) => {
@@ -520,7 +568,6 @@ test('the live thinking window skips Copy buttons and toolbars rendered inside c
   const { pane, flush } = createPanes(t);
   const p0 = pane(0, 's1');
   p0.paint([think('a', 'Checking the helper.', true)]);
-  p0.click();
   const body = p0.timeline.querySelector('.reasoning-row-panel-body');
   body.innerHTML = ''
     + '<div class="reasoning-stream-unit" data-su-fp="u1"><p>Inspecting the code.</p></div>'

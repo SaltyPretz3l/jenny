@@ -15,7 +15,7 @@ const {
 } = require('../services/backend/exclusive-gpu-coordinator');
 
 const OWNER = Object.freeze({ kind: 'builtin', tool_name: 'image_generate', call_id: 'call-1', stream_id: 'stream-1' });
-const PLUGIN_OWNER = Object.freeze({ kind: 'plugin', publisher_id: 'pub', plugin_id: 'plug', operation_id: 'op' });
+const OTHER_OWNER = Object.freeze({ kind: 'builtin', tool_name: 'image_generate', call_id: 'call-other', stream_id: 'stream-other' });
 
 // A fake backend on a managed llama-server (pid 4242) with 24 GB of VRAM that
 // frees itself once the server is gone. Every collaborator records its calls.
@@ -136,7 +136,7 @@ test('step 1: an unavailable VRAM probe fails closed', async () => {
 
 test('step 2: a lease held by a plugin operation refuses the handoff as busy', async () => {
   const h = makeHarness();
-  await h.coordinator.acquireExclusiveLease({ owner: PLUGIN_OWNER });
+  await h.coordinator.acquireExclusiveLease({ owner: OTHER_OWNER });
   await rejectsWith(h.handoff.suspend(OWNER, REQUIREMENTS), CODES.BUSY, 'gpu_busy');
   assert.deepEqual(h.calls, []);
 });
@@ -356,7 +356,7 @@ test('step 9: an unproven orphan with no lease takes one, so chat stays off the 
   assert.equal(h.handoff.launchRefusal(), '');
   // A lease already held by a plugin cannot be taken; the refusal is logged, not thrown.
   const busy = makeHarness({ reconcileRenderProcesses: async () => ({ confirmed: false }) });
-  await busy.coordinator.acquireExclusiveLease({ owner: PLUGIN_OWNER });
+  await busy.coordinator.acquireExclusiveLease({ owner: OTHER_OWNER });
   assert.deepEqual(await busy.handoff.reconcile(), { confirmed: false, released: false });
   assert.equal(busy.handoff.getState().retained, false);
   assert.ok(busy.logs.some((entry) => entry.event === 'gpu_handoff.orphan_lease_unavailable'));

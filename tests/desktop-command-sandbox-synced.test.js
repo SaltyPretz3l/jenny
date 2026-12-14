@@ -199,3 +199,55 @@ test('setMode switches through the transition path, removes mirrors for copy and
   assert.deepEqual(service.getState().modes, ['copy']);
   await assert.rejects(service.setMode({ mode: 'synced' }), /sandbox_settings_invalid/u);
 });
+
+// Row 214 S4: the synced mirror leaves out credential files and the receipt and the result say how many.
+async function plantCredentials(setup) {
+  await fs.writeFile(path.join(setup.workspace, '.env'), 'TOKEN=1');
+  await fs.mkdir(path.join(setup.workspace, 'certs'));
+  await fs.writeFile(path.join(setup.workspace, 'certs', 'server.pem'), 'pem');
+}
+test('a synced run stages no credential file and records and returns what was left out', async (t) => {
+  const setup = await syncedService(t);
+  await plantCredentials(setup);
+  const staged = [];
+  const stage = setup.service.synced.stage.bind(setup.service.synced);
+  setup.service.synced.stage = async (options) => {
+    const result = await stage(options);
+    staged.push(result);
+    return result;
+  };
+  const result = await run(setup);
+  assert.equal(result.omitted_count, 2);
+  assert.deepEqual(result.omitted.map((item) => item.path), ['.env', 'certs/server.pem']);
+  assert.equal(staged[0].index.has('.env'), false);
+  assert.deepEqual(staged[0].delta.files.map((file) => file[0]).sort(), ['a.txt', 'del.txt']);
+  const terminal = setup.service.receipts.records.find((item) => item.kind === 'terminal');
+  assert.equal(terminal.result.omitted_count, 2);
+  assert.deepEqual(terminal.result.omitted, [{ path: '.env', reason: 'sensitive' }, { path: 'certs/server.pem', reason: 'sensitive' }]);
+  assert.equal(await fs.readFile(path.join(setup.workspace, '.env'), 'utf8'), 'TOKEN=1');
+});
+test('a synced run that failed after the command may have started still carries the count', async (t) => {
+  const setup = await syncedService(t, { worker: { fail: sandboxError('sandbox_execution_failed') } });
+  await plantCredentials(setup);
+  const error = await run(setup).then(() => null, (failure) => failure);
+  assert.equal(error.synced.command_may_start, true);
+  assert.equal(error.omitted_count, 2);
+  assert.equal(error.omitted[0].path, '.env');
+});
+test('with the flag off a synced run copies everything and records no omitted fields', async (t) => {
+  const setup = await syncedService(t);
+  setup.service.omitSensitive = false;
+  await plantCredentials(setup);
+  const result = await run(setup);
+  assert.equal('omitted_count' in result, false);
+  const terminal = setup.service.receipts.records.find((item) => item.kind === 'terminal');
+  assert.equal('omitted_count' in terminal.result, false);
+  assert.equal('omitted' in terminal.result, false);
+});
+test('the service reads JENNY_ENABLE_SANDBOX_OMIT_SENSITIVE once at construction', async (t) => {
+  const setup = await fixture(t, { enabled: true });
+  const make = (env) => new DesktopSandboxService({ userDataPath: setup.base, sourceRoot: setup.base, configService: setup.config,
+    launcherFactory: () => fakeLauncher(), env }).omitSensitive;
+  assert.equal(make({}), true);
+  assert.equal(make({ JENNY_ENABLE_SANDBOX_OMIT_SENSITIVE: '0' }), false);
+});

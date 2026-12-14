@@ -26,6 +26,7 @@ const {
 const { readLineRange } = require('../services/workspace-file-lines');
 const { cleanupTrackedResources, createTrackedTempDir } = require('./helpers/resource-cleanup');
 const { fileSymlinkSkip, linkDirectory } = require('./helpers/platform-skips');
+const { buildCommittedRepo, createGitTemplates, initStandardRepo } = require('./helpers/git-template-repo');
 
 const execFileAsync = promisify(execFile);
 
@@ -33,22 +34,17 @@ function git(cwd, args) {
   return execFileAsync('git', args, { cwd, windowsHide: true, encoding: 'utf8' });
 }
 
-async function createRepo({ commit = true } = {}) {
-  const root = createTrackedTempDir('jenny-chatws-git-');
-  await git(root, ['init']);
-  await git(root, ['symbolic-ref', 'HEAD', 'refs/heads/main']);
-  await git(root, ['config', 'user.email', 'jenny@example.invalid']);
-  await git(root, ['config', 'user.name', 'Jenny Tests']);
-  await git(root, ['config', 'commit.gpgsign', 'false']);
-  await git(root, ['config', 'core.autocrlf', 'false']);
-  if (commit) {
-    await fs.writeFile(path.join(root, 'README.md'), 'one\ntwo\nthree\n', 'utf8');
-    await fs.writeFile(path.join(root, 'gone.txt'), 'bye\n', 'utf8');
-    await fs.writeFile(path.join(root, 'old-name.txt'), 'rename me\nline two\nline three\nline four\n', 'utf8');
-    await git(root, ['add', '.']);
-    await git(root, ['commit', '-m', 'initial']);
-  }
-  return root;
+// Each starting repository is built once per file and copied per case (see helpers/git-template-repo.js).
+const templates = createGitTemplates();
+test.after(() => templates.dispose());
+
+function createRepo({ commit = true } = {}) {
+  if (!commit) return templates.copy('unborn', initStandardRepo, 'jenny-chatws-git-');
+  return templates.copy('committed', (dir) => buildCommittedRepo(dir, {
+    'README.md': 'one\ntwo\nthree\n',
+    'gone.txt': 'bye\n',
+    'old-name.txt': 'rename me\nline two\nline three\nline four\n',
+  }), 'jenny-chatws-git-');
 }
 
 function gitService(root, { flag = true } = {}) {

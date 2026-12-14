@@ -70,9 +70,7 @@ function fail(code, extra) {
   return { ok: false, code: String(code || 'failed'), ...extra };
 }
 
-function isPlainObject(value) {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
+const { isRecord: isPlainObject } = require('./value-utils');
 
 /** The `file:` URI for an absolute path. */
 function pathToUri(file) {

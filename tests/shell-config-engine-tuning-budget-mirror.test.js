@@ -59,7 +59,7 @@ test('maxBudgetUsd cleared through the engine-tuning block stays cleared', () =>
 });
 
 test('the top-level maxBudgetUsd mirror validates against the schema range, not a private one', () => {
-  const { getFieldDefinition } = require('../renderer/shared/engine-tuning-schema');
+  const { getFieldDefinition } = require('../shared/engine-tuning-schema');
   const field = getFieldDefinition('maxBudgetUsd');
   assert.equal(normalizeState({ max_budget_usd: field.min }).maxBudgetUsd, field.min);
   assert.equal(normalizeState({ max_budget_usd: field.min / 2 }).maxBudgetUsd, null);

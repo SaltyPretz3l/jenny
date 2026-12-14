@@ -16,7 +16,11 @@
      paints into the live (running/executing) classic block or minimal row; a
      timeline observer repaints it when a render replaces the row. The paired
      tool_result render is authoritative: on settle the tail pane is removed and
-     the normal Output panel takes over. */
+     the normal Output panel takes over.
+     Debt C5: chunks are recorded at once but painted at most once per animation
+     frame (one frame request per burst, never a standing loop); flush(), reset()
+     and dispose() paint what is pending at once. Without a frame API (no window
+     rAF) a chunk paints synchronously, as before. */
 
   // Renderer-side scrollback cap (the sidecar caps the wire volume; this
   // bounds DOM size for a long-running chatty command).
@@ -53,6 +57,8 @@
       isSessionVisible = () => true,
       maxTailLines = MAX_TAIL_LINES,
       maxTrackedCalls = MAX_TRACKED_CALLS,
+      requestFrame: requestFrameOption = null,
+      cancelFrame: cancelFrameOption = null,
     } = options;
     // key (session + stream + call id) -> retained tail. Source of truth for
     // the capped scrollback: chunks that arrive before the async tool_use render
@@ -63,6 +69,55 @@
     let observer = null;
     let observedTimeline = null;
     let disposed = false;
+    // The one pending frame ({ id, cancel }), shared by every tail; null when none is queued.
+    let pendingFrame = null;
+
+    function frameApi() {
+      if (typeof requestFrameOption === 'function') {
+        return { request: requestFrameOption, cancel: typeof cancelFrameOption === 'function' ? cancelFrameOption : () => {} };
+      }
+      const view = getChatTimeline()?.ownerDocument?.defaultView;
+      if (!view || typeof view.requestAnimationFrame !== 'function') return null;
+      return {
+        request: (callback) => view.requestAnimationFrame(callback),
+        cancel: (id) => { if (typeof view.cancelAnimationFrame === 'function') view.cancelAnimationFrame(id); },
+      };
+    }
+
+    function cancelPendingFrame() {
+      const pending = pendingFrame;
+      pendingFrame = null;
+      if (pending) pending.cancel(pending.id);
+    }
+
+    // Paint every visible tail that has unpainted output. A tail with no live row or a hidden
+    // session stays dirty and asks for nothing: the next chunk or the reconcile paints it.
+    function paintDirtyTails() {
+      for (const tail of [...tails.values()]) {
+        if (!tail.dirty || !isVisible(tail)) continue;
+        const row = findLiveRow(tail);
+        if (row) paint(row, tail);
+      }
+    }
+
+    function scheduleFrame() {
+      if (pendingFrame) return true;
+      const api = frameApi();
+      if (!api) return false;
+      const entry = { id: null, cancel: api.cancel };
+      pendingFrame = entry;
+      entry.id = api.request(() => {
+        if (pendingFrame !== entry) return;
+        pendingFrame = null;
+        if (!disposed) paintDirtyTails();
+      });
+      return true;
+    }
+
+    function flush() {
+      cancelPendingFrame();
+      paintDirtyTails();
+    }
 
     function listPanes(scope, key) {
       if (!scope || typeof scope.querySelectorAll !== 'function') return [];
@@ -82,7 +137,8 @@
       for (const pane of listPanes(getChatTimeline(), key)) {
         pane.remove();
       }
-      if (!tails.size) disconnectObserver();
+      if (!tails.size) { disconnectObserver(); cancelPendingFrame(); }
+      else if (pendingFrame && ![...tails.values()].some((other) => other.dirty)) cancelPendingFrame();
     }
 
     function isVisible(tail) {
@@ -103,7 +159,7 @@
       tail = {
         ...identity, key, lines: [], partial: '', droppedUpstream: 0, droppedLocally: 0,
         // Lines recorded so far, and what the painted text node already holds.
-        totalLines: 0, row: null, painted: null,
+        totalLines: 0, row: null, painted: null, dirty: false,
       };
       tails.set(key, tail);
       while (tails.size > maxTrackedCalls) {
@@ -220,6 +276,7 @@
     function paint(row, tail) {
       const pane = ensurePane(row, tail);
       if (!pane) return false;
+      tail.dirty = false;
       const textNode = pane.querySelector('.tool-live-output-text');
       if (!textNode) return false;
       paintLines(textNode, tail);
@@ -319,10 +376,11 @@
       // before the row exists.
       const tail = getTail(identity);
       recordChunk(tail, payload);
+      tail.dirty = true;
       ensureObserver();
       const row = findLiveRow(tail);
       if (!row || !isVisible(tail)) return false;
-      return paint(row, tail);
+      return scheduleFrame() || paint(row, tail);
     }
 
     function settle(identity) {
@@ -340,16 +398,18 @@
     }
 
     function reset() {
+      flush();
       tails.clear();
       disconnectObserver();
     }
 
     function dispose() {
-      disposed = true;
+      if (disposed) return;
       reset();
+      disposed = true;
     }
 
-    return { appendChunk, settle, settleStream, reset, dispose };
+    return { appendChunk, settle, settleStream, flush, reset, dispose };
   }
 
   return { MAX_TAIL_LINES, MAX_TRACKED_CALLS, createToolLiveTail };

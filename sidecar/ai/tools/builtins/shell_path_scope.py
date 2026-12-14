@@ -13,7 +13,10 @@ points outside it counts as outside; a plain relative name is resolved too when
 it exists, which is how such a link is found. Redirects inside a token
 (``0<file``), ``--opt=value`` and ``-Param:value`` are unwrapped first. The
 first operand of a pattern tool (grep, sed, awk) is its pattern or program, not
-a file, unless ``-e``/``-f`` moved the pattern into an option.
+a file, unless ``-e``/``-f`` moved the pattern into an option. A ``cd`` segment
+adds its target as a directory the rest of the chain may run in; every later
+argument must stay inside the root from each of them, since a failed or piped
+``cd`` leaves the chain where it was.
 
 Fail-closed by design: a false positive costs one approval prompt; this module
 never turns a NEEDS_APPROVAL verdict into ALLOWED.
@@ -27,18 +30,20 @@ import shlex
 from pathlib import Path
 
 from sidecar.ai.tools.builtins.shell_command_split import split_compound_command
+from sidecar.ai.tools.builtins.shell_read_extras import cd_operand
 from sidecar.ai.tools.builtins.shell_security import ClassificationResult, CommandVerdict
 from sidecar.ai.tools.builtins.shell_security_tokens import (
     _path_basename,
     _split_powershell_commands,
     _strip_surrounding_quotes,
+    is_null_device,
 )
 
 _URL_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
 # The variable syntax the running shell expands: cmd.exe (run_command on Windows)
 # expands only %NAME% (and %NAME:~0,2% substrings) and leaves `~` alone;
 # PowerShell and sh expand $NAME and `~`.
-_CMD_VARIABLE_RE = re.compile(r"%[A-Za-z_][^%\s]*%")
+_CMD_VARIABLE_RE = re.compile(r"%[A-Za-z_=][^%\s]*%")  # `%=C:%`: a drive's cwd
 _DOLLAR_VARIABLE_RE = re.compile(r"\$\{?(?:env:)?[A-Za-z_][A-Za-z0-9_]*\}?", re.IGNORECASE)
 _DRIVE_RE = re.compile(r"^[A-Za-z]:")
 # PowerShell provider drives (Env:, HKLM:\..., Cert:\...) read outside any directory.
@@ -50,9 +55,16 @@ _WINDOWS_SWITCH_RE = re.compile(r"^/[A-Za-z?](?::|$)")
 _PATTERN_TOOLS = frozenset(
     {"grep", "egrep", "fgrep", "rg", "sed", "awk", "gawk", "mawk", "findstr"}
 )
-_PATTERN_OPTION_RE = re.compile(r"^-(?:e|f)|^--(?:regexp|file|expression)", re.IGNORECASE)
+# findstr `/c:text` and `/g:file` carry the pattern in the option, so no operand is the pattern.
+_PATTERN_OPTION_RE = re.compile(
+    r"^-(?:e|f)|^--(?:regexp|file|expression)|^/[a-z]*[cg]:", re.IGNORECASE
+)
+# findstr switches have several letters (`/off`, `/offline`, `/si`); unquoted, they are options.
+_FINDSTR_SWITCH_RE = re.compile(r"^/[A-Za-z]+(?::\S*)?$")
 # Above this many words the check stops resolving and asks (bounds the approval seam).
 MAX_CHECKED_TOKENS = 512
+# Directories a chain may run in after its `cd` segments; past this it asks.
+MAX_RUN_DIRECTORIES = 8
 
 
 def _pieces(token: str, *, cmd: bool) -> list[str]:
@@ -122,7 +134,9 @@ def _checked_tokens(argv: list[str], *, windows: bool) -> list[str]:
     if tool not in _PATTERN_TOOLS or any(_PATTERN_OPTION_RE.match(arg) for arg in args):
         return argv
     for index, arg in enumerate(args):
-        if not _is_option(arg, windows=windows):
+        if not _is_option(arg, windows=windows) and not (
+            tool == "findstr" and _FINDSTR_SWITCH_RE.match(arg)
+        ):
             # `grep x<C:\secret` reads stdin from a file: a redirect is never a pattern.
             if _REDIRECT_RE.search(arg):
                 return argv
@@ -145,33 +159,46 @@ def find_out_of_root_argument(
     argvs = _segments(command.strip(), powershell=powershell)
     if argvs is None:
         return command.strip()
-    tokens = [token for argv in argvs for token in _checked_tokens(argv, windows=windows)]
-    if len(tokens) > MAX_CHECKED_TOKENS:
+    if sum(len(_checked_tokens(argv, windows=windows)) for argv in argvs) > MAX_CHECKED_TOKENS:
         return f"more than {MAX_CHECKED_TOKENS} arguments"
     cmd = windows and not powershell
-    base = Path(root, cwd or "") if root else None
+    bases = [Path(root, cwd or "")] if root else []
     bound = os.path.normcase(os.path.realpath(root)) if root else ""
-    seen: set[str] = set()
-    for token in tokens:
-        for value in _pieces(token, cmd=cmd):
-            if value in seen or _URL_RE.match(value):
-                continue
-            seen.add(value)
-            # A UNC name is never resolved: realpath would open it over SMB.
-            if _unresolvable(value, cmd=cmd, powershell=powershell) or (
-                windows and _UNC_RE.match(value)
-            ):
-                return value
-            path_like = _path_like(value, windows=windows)
-            if base is None:
-                if path_like:
+    seen: set[tuple[str, int]] = set()
+    for argv in argvs:
+        for token in _checked_tokens(argv, windows=windows):
+            for value in _pieces(token, cmd=cmd):
+                if (value, len(bases)) in seen or _URL_RE.match(value):
+                    continue
+                seen.add((value, len(bases)))
+                if _outside(value, bases, bound, powershell=powershell, windows=windows):
                     return value
-                continue
-            # An existing relative name may be a junction or symlink out of the root.
-            target = os.fspath(base / value)
-            if (path_like or os.path.lexists(target)) and not _inside(target, bound):
-                return value
+        target = cd_operand(argv, powershell=powershell)
+        if target is not None and bases:
+            target = target.replace("^", "") if cmd else target  # cmd.exe drops carets
+            bases = list(dict.fromkeys([*bases, *(base / target for base in bases)]))
+            if len(bases) > MAX_RUN_DIRECTORIES:
+                return f"more than {MAX_RUN_DIRECTORIES} directories to check"
     return None
+
+
+def _outside(value: str, bases: list[Path], bound: str, *, powershell: bool, windows: bool) -> bool:
+    """Whether *value* names a path outside the root from any directory in *bases*."""
+    cmd = windows and not powershell
+    if is_null_device(value, powershell=powershell, windows=windows):
+        return False  # `2>nul`: Windows resolves NUL in every directory
+    # A UNC name is never resolved: realpath would open it over SMB.
+    if _unresolvable(value, cmd=cmd, powershell=powershell) or (windows and _UNC_RE.match(value)):
+        return True
+    path_like = _path_like(value, windows=windows)
+    if not bases:
+        return path_like
+    for base in bases:
+        # An existing relative name may be a junction or symlink out of the root.
+        target = os.fspath(base / value)
+        if (path_like or os.path.lexists(target)) and not _inside(target, bound):
+            return True
+    return False
 
 
 def _inside(path: str, bound: str) -> bool:

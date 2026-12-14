@@ -4,6 +4,7 @@
  */
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { JSDOM } = require('jsdom');
 
 const { createSetupController } = require('../renderer/features/renderer-setup-controller');
 const rendererSetupSceneUtils = require('../renderer/features/setup-scenes/scene-utils');
@@ -18,15 +19,17 @@ function snapshot(workspaceRoot) {
 function makeController(setupService) {
   const logs = [];
   const state = {};
-  let hubStarts = 0;
+  let sheetOpens = 0;
+  const dom = new JSDOM('<!doctype html><body><div id="homeSetupModalRoot"></div></body>');
   const controller = createSetupController({
     state,
     setupService,
-    dom: {},
-    modules: { setupHub: { createSetupHub: () => ({ start() { hubStarts += 1; }, dispose() {} }) } },
+    documentRef: dom.window.document,
+    dom: { homeSetupModalRoot: dom.window.document.getElementById('homeSetupModalRoot') },
+    modules: { scenes: { firstRunSheet: () => ({ mount() { sheetOpens += 1; }, dispose() {} }) } },
     callbacks: { appendClientLog: (level, event) => logs.push([level, event]) },
   });
-  return { controller, state, logs, hubStarts: () => hubStarts };
+  return { controller, state, logs, hubStarts: () => sheetOpens };
 }
 
 for (const [label, getState] of [

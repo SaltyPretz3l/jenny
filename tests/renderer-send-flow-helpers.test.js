@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
+const { JSDOM } = require('jsdom');
 
 const {
   adoptPersistedUserMessageId,
@@ -10,6 +11,7 @@ const {
   cloneQueuedAttachments,
   clipSessionTitle,
   findPendingUserQuestionRef,
+  readActiveUserQuestionDraft,
   replyToPendingUserQuestions,
   resolveMessageCopyText,
   summarizeDurableFailurePreview,
@@ -40,14 +42,12 @@ test('send-flow helpers normalize titles and copy text from visible message segm
   assert.equal(resolveMessageCopyText({ visible_segments: [], content: 'fallback' }), 'fallback');
 });
 
-test('copy text drops source markers only when the source_citations flag is on', () => {
+test('copy text drops source markers on assistant messages and preserves user text', () => {
   const message = { role: 'assistant', visible_segments: [{ text: 'Fact [web:1] and more【web:2】 and [web:1,3].' }], content: 'ignored' };
-  assert.equal(resolveMessageCopyText(message, { source_citations: true }), 'Fact and more and.');
-  assert.equal(resolveMessageCopyText({ role: 'assistant', content: 'Plain [web:2] text' }, { source_citations: true }), 'Plain text');
-  assert.equal(resolveMessageCopyText({ role: 'user', content: 'My note [web:2]' }, { source_citations: true }), 'My note [web:2]', 'a user message keeps what was typed');
-  assert.equal(resolveMessageCopyText(message, { source_citations: false }), 'Fact [web:1] and more【web:2】 and [web:1,3].');
-  assert.equal(resolveMessageCopyText(message), 'Fact [web:1] and more【web:2】 and [web:1,3].');
-  assert.equal(resolveMessageCopyText({ role: 'assistant', content: 'Keep\n\n[web:1] para' }, { source_citations: true }), 'Keep\n\n para');
+  assert.equal(resolveMessageCopyText(message), 'Fact and more and.');
+  assert.equal(resolveMessageCopyText({ role: 'assistant', content: 'Plain [web:2] text' }), 'Plain text');
+  assert.equal(resolveMessageCopyText({ role: 'user', content: 'My note [web:2]' }), 'My note [web:2]', 'a user message keeps what was typed');
+  assert.equal(resolveMessageCopyText({ role: 'assistant', content: 'Keep\n\n[web:1] para' }), 'Keep\n\n para');
 });
 
 test('send-flow clone helpers scrub unsafe keys and tolerate cycles', () => {
@@ -259,6 +259,86 @@ test('replyToPendingUserQuestions answers with the reply and reports whether the
   assert.equal(sent.length, 1);
 });
 
+test('replyToPendingUserQuestions sends the picked answers with the typed note, and a bare reply when nothing is picked', async () => {
+  const sent = [];
+  const chat = { async answerUserQuestions(ref, payload) { sent.push([ref, payload]); return true; } };
+  const questionRef = 'question_ref_1';
+  const answers = [{ id: 'q1', value: 'NAS' }, { id: 'q2', value: '', other: 'both' }];
+  assert.equal(await replyToPendingUserQuestions({ questionRef, reply: '  but not on Fridays ', chat, answers }), true);
+  assert.deepEqual(sent[0], ['question_ref_1', { answers, note: 'but not on Fridays' }]);
+  assert.equal(await replyToPendingUserQuestions({ questionRef, reply: 'Use the NAS', chat, answers: [] }), true);
+  assert.deepEqual(sent[1], ['question_ref_1', { reply: 'Use the NAS' }], 'no picks: today\'s reply');
+  assert.equal(await replyToPendingUserQuestions({ questionRef, reply: 'Use the NAS', chat, answers: [{ id: 'q1', value: '' }] }), true);
+  assert.deepEqual(sent[2], ['question_ref_1', { reply: 'Use the NAS' }], 'an answer with no value is not a pick');
+  assert.equal(await replyToPendingUserQuestions({ questionRef, reply: '', chat, answers }), true);
+  assert.deepEqual(sent[3], ['question_ref_1', { answers }], 'an empty note is left out');
+  assert.equal(await replyToPendingUserQuestions({ questionRef, reply: 'x'.repeat(2001), chat, answers }), false, 'the note keeps the reply cap');
+  assert.equal(sent.length, 4);
+  assert.equal(await replyToPendingUserQuestions({
+    questionRef, reply: 'hi', answers, chat: { async answerUserQuestions() { return false; } },
+  }), false);
+  assert.equal(await replyToPendingUserQuestions({
+    questionRef, reply: 'hi', answers, chat: { async answerUserQuestions() { throw new Error('ipc'); } },
+  }), false);
+});
+
+// The card's own collectors (S2 seam): a stub stands in for renderer-user-questions-actions.js.
+function pickedCard(t, { busy = false, extra = '' } = {}) {
+  const dom = new JSDOM(`<body><div class="chat-pane"><div class="user-questions-block" data-question-ref="question_ref_1"${busy ? ' aria-busy="true"' : ''}>
+    <button class="user-questions-submit-btn" disabled>Submit</button><input type="text" data-user-question-free-text>${extra}
+  </div></div></body>`);
+  t.after(() => dom.window.close());
+  const doc = dom.window.document;
+  const picks = [{ id: 'q1', value: 'NAS' }];
+  // The busy toggle is the card's real one, so a send exercises the shared lock and resync.
+  const { setUserQuestionsBlockBusy } = require('../renderer/chat/renderer-user-questions-actions');
+  globalThis.rendererUserQuestionsActions = { collectUserQuestionAnswers: () => picks, countUserQuestionPicks: () => picks.length, setUserQuestionsBlockBusy };
+  t.after(() => { delete globalThis.rendererUserQuestionsActions; });
+  return { doc, picks, block: doc.querySelector('.user-questions-block'), pane: doc.querySelector('.chat-pane') };
+}
+
+test('readActiveUserQuestionDraft reads the pane\'s live card through the card\'s collectors', (t) => {
+  const { pane, doc, block, picks } = pickedCard(t);
+  assert.deepEqual(readActiveUserQuestionDraft(pane, 'question_ref_1'), { block, answers: picks, pickCount: 1 });
+  assert.deepEqual(readActiveUserQuestionDraft(doc, 'question_ref_1').pickCount, 1, 'a document scope works too');
+  assert.equal(readActiveUserQuestionDraft(pane, 'question_ref_2').block, null, 'another card');
+  assert.equal(readActiveUserQuestionDraft(pane, '').pickCount, 0);
+  assert.equal(readActiveUserQuestionDraft(null, 'question_ref_1').pickCount, 0, 'no pane');
+  globalThis.CSS = { escape: (value) => String(value) };
+  t.after(() => { delete globalThis.CSS; });
+  assert.equal(readActiveUserQuestionDraft(pane, 'question_ref_1').pickCount, 1, 'the CSS.escape path finds it too');
+});
+
+test('readActiveUserQuestionDraft ignores a busy card and falls back to no picks without the card\'s exports', (t) => {
+  const busy = pickedCard(t, { busy: true });
+  assert.deepEqual(readActiveUserQuestionDraft(busy.pane, 'question_ref_1'), { block: null, answers: [], pickCount: 0 });
+  const idle = pickedCard(t);
+  globalThis.rendererUserQuestionsActions = {};
+  assert.deepEqual(readActiveUserQuestionDraft(idle.pane, 'question_ref_1'), { block: null, answers: [], pickCount: 0 });
+  globalThis.rendererUserQuestionsActions = { collectUserQuestionAnswers() { throw new Error('boom'); }, countUserQuestionPicks: () => 1 };
+  assert.equal(readActiveUserQuestionDraft(idle.pane, 'question_ref_1').pickCount, 0, 'a throwing collector reads as no picks');
+});
+
+test('syncQuestionReplyPlaceholder asks for a note once picks exist and restores the default after', () => {
+  const input = { placeholder: 'Message Jenny...', dataset: {} };
+  syncQuestionReplyPlaceholder(input, true, 0);
+  assert.equal(input.placeholder, 'Or answer in your own words…');
+  syncQuestionReplyPlaceholder(input, true, 2);
+  assert.equal(input.placeholder, 'Add a note to your answers…');
+  syncQuestionReplyPlaceholder(input, true, 1);
+  syncQuestionReplyPlaceholder(input, true, 0);
+  assert.equal(input.placeholder, 'Or answer in your own words…', 'clearing the picks goes back');
+  syncQuestionReplyPlaceholder(input, true, 2);
+  syncQuestionReplyPlaceholder(input, false, 2);
+  assert.equal(input.placeholder, 'Message Jenny...', 'the saved default, not a card phrase');
+  assert.deepEqual(input.dataset, {});
+  syncQuestionReplyPlaceholder(input, true, 2);
+  input.placeholder = 'Plan with Jenny...';
+  syncQuestionReplyPlaceholder(input, true, 2);
+  syncQuestionReplyPlaceholder(input, false);
+  assert.equal(input.placeholder, 'Plan with Jenny...', 'a rewrite while swapped out is the one restored');
+});
+
 test('syncQuestionReplyPlaceholder swaps the placeholder while questions wait and restores it after', () => {
   const input = { placeholder: 'Message Jenny...', dataset: {} };
   syncQuestionReplyPlaceholder(input, true);
@@ -286,7 +366,9 @@ test('syncQuestionReplyPlaceholder swaps the placeholder while questions wait an
 
 function questionHarness(t, options = {}) {
   const messages = [{ id: 'u1', role: 'user', content: 'Set up a backup' }, pendingQuestion()];
-  const harness = createControllerHarness(messages, { chatInputValue: options.text ?? 'Use the NAS', isSessionStreaming: true });
+  const harness = createControllerHarness(messages, {
+    chatInputValue: options.text ?? 'Use the NAS', isSessionStreaming: true, ...(options.chatInput ? { chatInput: options.chatInput } : {}),
+  });
   t.after(() => harness.restore());
   harness.state.activeStreamSessionId = 'session-1';
   harness.multiStreamController.registerStream('session-1', 'stream-1');
@@ -310,6 +392,50 @@ test('a typed composer send while a card waits answers it and clears the compose
   assert.equal(harness.calls.startStream.length, 0);
   assert.equal(harness.state.queuedSendBySession.size, 0, 'nothing was queued behind the card');
   assert.ok(harness.calls.logs.some((entry) => entry.event === 'chat.questions_answered_from_composer'));
+});
+
+// A composer whose pane holds a card with one pick (S2 seam stubbed), so the send sees the picks.
+function pickedQuestionHarness(t, options = {}) {
+  const card = pickedCard(t, { extra: '<input type="text" data-user-question-other-input>' });
+  const chatInput = { value: options.text ?? 'but not on Fridays', disabled: false, closest: () => card.pane };
+  const harness = questionHarness(t, { ...options, chatInput });
+  const block = card.block;
+  const lockedDuring = [];
+  const chat = global.window.jennyShell.chat;
+  const answer = chat.answerUserQuestions;
+  chat.answerUserQuestions = async (ref, payload) => {
+    lockedDuring.push([block.getAttribute('aria-busy'), block.querySelector('button').disabled, block.querySelector('input').disabled]);
+    return answer(ref, payload);
+  };
+  return { ...harness, ...card, lockedDuring };
+}
+
+test('a typed send with picks on the card answers with the picks and the typed note, the card locked meanwhile', async (t) => {
+  const harness = pickedQuestionHarness(t);
+  assert.equal(await harness.controller.startPromptSend('but not on Fridays', { attachImageEditDraft: true }), null);
+  assert.deepEqual(harness.answered, [['question_ref_1', { answers: harness.picks, note: 'but not on Fridays' }]]);
+  assert.deepEqual(harness.lockedDuring, [['true', true, true]]);
+  assert.equal(harness.chatInput.value, '');
+  assert.equal(harness.calls.startStream.length, 0);
+});
+
+test('with no picks on the card a typed send is still the bare reply', async (t) => {
+  const harness = pickedQuestionHarness(t);
+  globalThis.rendererUserQuestionsActions = { collectUserQuestionAnswers: () => [{ id: 'q1', value: '' }], countUserQuestionPicks: () => 0 };
+  await harness.controller.startPromptSend('but not on Fridays', { attachImageEditDraft: true });
+  assert.deepEqual(harness.answered, [['question_ref_1', { reply: 'but not on Fridays' }]]);
+  assert.equal(harness.block.getAttribute('aria-busy'), null, 'the card is never locked with nothing picked');
+});
+
+test('a waiter gone while picks were sent unlocks the card and the send goes on as usual', async (t) => {
+  const harness = pickedQuestionHarness(t, { waiterGone: true });
+  await harness.controller.startPromptSend('but not on Fridays', { attachImageEditDraft: true });
+  assert.equal(harness.answered.length, 1);
+  assert.deepEqual(harness.lockedDuring, [['true', true, true]]);
+  assert.equal(harness.block.getAttribute('aria-busy'), 'false', 'the card is live again');
+  assert.equal(harness.block.querySelector('input').disabled, false);
+  assert.equal(harness.block.getAttribute('data-pick-count'), '0', 'the card resynced its count and Submit');
+  assert.equal(harness.calls.logs.some((entry) => entry.event === 'chat.questions_answered_from_composer'), false);
 });
 
 test('a send the card does not take goes on as usual', async (t) => {
@@ -347,4 +473,12 @@ test('a reply longer than the card keeps stays in the composer with a notice', a
   assert.equal(harness.state.queuedSendBySession.size, 0, 'not queued behind the card');
   assert.ok(harness.calls.composerNotices.some((entry) => entry.options.owner === 'questions:reply-length'
     && entry.message.includes('2000')));
+});
+
+test('row 143 S3: optimistic metadata keeps a video as kind video with its own fields', () => {
+  const video = {
+    id: 'video-1', kind: 'video', displayName: 'clip.mp4', mimeType: 'video/mp4', sizeBytes: 900, durationMs: 4000,
+    width: 640, height: 360, stillCount: 8, hasSound: true, assetPath: 'asset://still-0', sourceKind: 'file',
+  };
+  assert.deepEqual(buildOptimisticAttachmentMetadata([{ ...video, extra: 'dropped' }]), [video]);
 });

@@ -12,9 +12,20 @@ from sidecar.ai.engines.chatgpt_subscription_request import (
     non_empty_string,
 )
 from sidecar.ai.engines.http_utils import (
+    MAX_PROVIDER_STREAM_LINE_BYTES as _MAX_STREAM_LINE_BYTES,
+)
+from sidecar.ai.engines.http_utils import (
+    MAX_PROVIDER_STREAM_TOTAL_BYTES as _MAX_STREAM_TOTAL_BYTES,
+)
+from sidecar.ai.engines.http_utils import (
+    iter_cancel_aware_sse_lines as _shared_iter_cancel_aware_sse_lines,
+)
+from sidecar.ai.engines.http_utils import (
     raise_if_cancelled as _raise_if_cancelled_shared,
 )
-from sidecar.ai.engines.http_utils import register_cancel_callback
+from sidecar.ai.engines.http_utils import (
+    register_response_cancel_callback as register_close_cancel_callback,
+)
 from sidecar.ai.engines.provider_http import (
     ProviderHttpError,
     classify_http_response_error,
@@ -31,15 +42,10 @@ from sidecar.ai.tools.models import (
     StreamingEvent,
     ToolCallRequest,
 )
-from sidecar.runtime.bounded_io import iter_bounded_byte_lines
-from sidecar.runtime.chat_models import TerminalChatStateError
-from sidecar.runtime.turn_state import TURN_STATE_CANCELLED
 
 logger = logging.getLogger(__name__)
 
 _SSE_DATA_PREFIX = "data:"
-_MAX_STREAM_LINE_BYTES = 1024 * 1024
-_MAX_STREAM_TOTAL_BYTES = 32 * 1024 * 1024
 _STREAM_READ_CHUNK_BYTES = 64 * 1024
 _MAX_ERROR_BODY_BYTES = 64 * 1024
 _RATE_LIMIT_CODES = frozenset(
@@ -282,43 +288,19 @@ class _CompletionShape:
 
 
 def raise_if_cancelled(cancel_handle: Any) -> None:
-    _raise_if_cancelled_shared(
-        cancel_handle,
-        make_error=lambda: TerminalChatStateError(
-            status=TURN_STATE_CANCELLED,
-            message="ChatGPT request cancelled",
-        ),
-    )
-
-
-def register_close_cancel_callback(cancel_handle: Any, target: Any) -> Any:
-    def _close() -> None:
-        target.close()
-
-    return register_cancel_callback(cancel_handle, _close)
+    _raise_if_cancelled_shared(cancel_handle, message="ChatGPT request cancelled")
 
 
 def iter_cancel_aware_sse_lines(response: Any, cancel_handle: Any) -> Iterable[str]:
-    iter_raw = getattr(response, "iter_raw", None)
-    if callable(iter_raw):
-        # No chunk_size: httpx would hold bytes until a whole block filled,
-        # releasing a stream of small deltas in bursts.
-        chunks = iter_raw(chunk_size=None)
-    else:
-        chunks = (f"{line}\n".encode() for line in response.iter_lines())
-    try:
-        for raw_line in iter_bounded_byte_lines(
-            chunks,
-            max_line_bytes=_MAX_STREAM_LINE_BYTES,
-            max_total_bytes=_MAX_STREAM_TOTAL_BYTES,
-        ):
-            raise_if_cancelled(cancel_handle)
-            yield raw_line.decode("utf-8", errors="replace").rstrip("\r")
-    finally:
-        close = getattr(chunks, "close", None)
-        if callable(close):
-            close()
-    raise_if_cancelled(cancel_handle)
+    return _shared_iter_cancel_aware_sse_lines(
+        response,
+        cancel_handle,
+        check_cancel=raise_if_cancelled,
+        register_close=False,
+        max_line_bytes=_MAX_STREAM_LINE_BYTES,
+        max_total_bytes=_MAX_STREAM_TOTAL_BYTES,
+        rstrip_chars="\r",
+    )
 
 
 def _decode_event_line(line: str) -> tuple[dict[str, Any] | None, bool]:

@@ -23,11 +23,7 @@ function createStaticRootCoordinator(rootPath) {
   });
 }
 
-function deferred() {
-  let resolve;
-  const promise = new Promise((resolvePromise) => { resolve = resolvePromise; });
-  return { promise, resolve };
-}
+const { deferred } = require('./helpers/deferred');
 
 function fakeDirent(name, kind = 'file') {
   return {

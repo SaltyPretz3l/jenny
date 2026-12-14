@@ -55,11 +55,16 @@
 
   /* A setting that cannot be used yet keeps its place (owner, 2026-11-12): greyed out, switched off, not operable
    * (`disabled` and `aria-disabled` on the switch) and saying what makes it available; Settings search still finds it. */
+  // Why the row cannot be used right now, or '' when it can (also read by the Changed settings page, row 202).
+  function unavailableReason(descriptor, state) {
+    if (!descriptor?.enabledWhen || conditionHolds(descriptor.enabledWhen, state)) return '';
+    return descriptor.enabledWhen === 'teamProject' && teamHolds(state)
+      ? jt('settings.notifications.teamProjectUnavailable', 'Available while Someone messages you in a team is on.')
+      : jt('settings.notifications.teamUnavailable', 'Available once this Jenny has joined or hosts a team.');
+  }
   function unavailableRow(binding, descriptor, toggleSwitch, state) {
-    const teamOff = descriptor.enabledWhen === 'teamProject' && teamHolds(state);
     return binding.renderSettingRow(descriptor, false, { inventory: { toggleSwitch }, disabled: true, rowClassName: 'settings-field--unavailable',
-      description: teamOff ? jt('settings.notifications.teamProjectUnavailable', 'Available while Someone messages you in a team is on.')
-        : jt('settings.notifications.teamUnavailable', 'Available once this Jenny has joined or hosts a team.') });
+      description: unavailableReason(descriptor, state) });
   }
 
   /* `container` is the card; the three lists are found inside it so the
@@ -157,5 +162,6 @@
     renderNotificationsSection,
     createNotificationsAdapter,
     bindNotificationsSection,
+    unavailableReason,
   };
 });

@@ -33,6 +33,7 @@ function buildController({ engine = 'api-provider', helper = NINFER_HELPER, flag
   const launches = [];
   const ninferLaunches = [];
   const exits = {};
+  const broadcasts = [];
   const lifecycle = {
     ...llamaLifecycle,
     sweepStaleApiKeyFiles() {},
@@ -71,6 +72,7 @@ function buildController({ engine = 'api-provider', helper = NINFER_HELPER, flag
     emit() {},
     _emitServiceLog: (level, event, fields) => logs.push({ level, event, fields }),
     async refreshManagedConfig(reason) { backend.refreshes.push(reason); },
+    broadcastFeatureState() { broadcasts.push('features'); },
     ninferRuntime: {
       install: { resolveExecutable: () => ({ ok: true, path: 'G:\\engines\\ninfer-serve.exe', version: '0.9.1' }) },
       artifacts: { artifacts: [ARTIFACT], async resolveArtifactPath() { return { ok: true, path: 'G:\\engines\\models\\q.ninfer', artifact: ARTIFACT }; } },
@@ -95,7 +97,7 @@ function buildController({ engine = 'api-provider', helper = NINFER_HELPER, flag
     shutdownAnyLocalOllamaSyncImpl: () => ({ skipped: 'no_owned_state' }),
   });
   backend.options = { getNinferManager: () => controller.getNinferManager(), getLlamaServerManager: () => controller.getLlamaServerManager() };
-  return { controller, backend, logs, launches, ninferLaunches, exits };
+  return { controller, backend, logs, launches, ninferLaunches, exits, broadcasts };
 }
 
 // ---- re-broker -------------------------------------------------------------------
@@ -137,6 +139,30 @@ test('flag off or no pick: a managed server under a cloud primary re-brokers not
     await controller.getNinferManager().ensureRunning({ artifactId: ARTIFACT.id });
     await controller.getNinferManager().stop();
     assert.deepEqual(backend.refreshes, []);
+  }
+});
+
+test('a helper manager state change re-sends the feature state; another manager does not, and a fault never reaches the manager', async () => {
+  const { controller, backend, broadcasts, exits } = buildController();
+  const ninfer = controller.getNinferManager();
+  await ninfer.ensureRunning({ artifactId: ARTIFACT.id });
+  assert.ok(broadcasts.length >= 2, 'starting and ready each send the state');
+  const afterStart = broadcasts.length;
+  await ninfer.stop();
+  assert.ok(broadcasts.length > afterStart, 'stopped sends it');
+  const settled = broadcasts.length;
+  const llama = controller.getLlamaServerManager();
+  assert.equal((await llama.ensureRunning({ modelTag: 'gemma4:12b' })).state, 'ready');
+  await llama.stop();
+  assert.equal(broadcasts.length, settled, 'llama-server is not the picked helper');
+  backend.broadcastFeatureState = () => { throw new Error('window gone'); };
+  assert.equal((await ninfer.ensureRunning({ artifactId: ARTIFACT.id })).state, 'ready');
+  exits.ninfer({ pid: 777, code: 1 });
+  assert.equal(ninfer.getStatus().state, 'crashed');
+  for (const options of [{ flags: { local_subagent_engine: false } }, { helper: { engine: '', model: '' } }]) {
+    const idle = buildController(options);
+    await idle.controller.getNinferManager().ensureRunning({ artifactId: ARTIFACT.id });
+    assert.deepEqual(idle.broadcasts, [], 'no helper picked: nothing to repaint');
   }
 });
 

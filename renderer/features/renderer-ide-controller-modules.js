@@ -58,7 +58,7 @@
     gitFeatureUtils: ['rendererIdeGitFeature', './renderer-ide-git-feature'],
     problemsPanelUtils: ['rendererIdeProblemsPanel', './renderer-ide-problems-panel'],
     debugInspectorUtils: ['rendererIdeDebugInspector', './renderer-ide-debug-inspector'],
-    layoutModel: ['jennyWorkbenchLayoutModel', '../shared/workbench-layout-model'],
+    layoutModel: ['jennyWorkbenchLayoutModel', '../../shared/workbench-layout-model'],
     mruUtils: ['rendererIdeMru', './renderer-ide-mru'],
     chatDockUtils: ['rendererIdeChatDock', './renderer-ide-chat-dock'],
     layoutUtils: ['rendererIdeLayout', './renderer-ide-layout'],

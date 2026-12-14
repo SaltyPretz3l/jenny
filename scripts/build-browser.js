@@ -2,7 +2,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { SUPPORTED_TAGS } = require('../renderer/shared/i18n-utils');
+const { SUPPORTED_TAGS } = require('../shared/i18n-utils');
 
 const BROWSER_INPUTS = Object.freeze(['index.html', 'app.js', 'styles.css']);
 

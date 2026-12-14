@@ -68,7 +68,7 @@
   const textField = resolveModule('inventoryTextField', '../inventory/text-field');
   const chip = resolveModule('inventoryChip', '../inventory/chip');
 
-  const defaultEscapeHtml = (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+  const defaultEscapeHtml = (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
   // Bounded so a huge workspace never balloons the composer prefill.
   const SUMMARY_CHAR_CAP = 4000;

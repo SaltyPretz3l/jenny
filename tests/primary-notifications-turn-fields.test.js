@@ -22,7 +22,7 @@ test('applicationTurnEventFields names known app turns and a check by its title;
 });
 
 async function runTurn(applicationTurn, visiblePrompt) {
-  const service = createManagedChatServiceStub({ featureFlags: { canonical_bridge: true, canonical_turn_events: true } });
+  const service = createManagedChatServiceStub();
   service.sidecarClient = {
     chatSend: async (_params, options = {}) => {
       options.onNotification({ method: 'chat.token', params: { delta: 'Two PRs need review.', sequence: 1 } });

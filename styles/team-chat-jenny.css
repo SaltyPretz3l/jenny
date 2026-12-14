@@ -1,0 +1,362 @@
+/* Row 223 Phase 3: @Jenny in a channel. The scope line above the box while the draft asks her: the composer's hint voice. */
+.team-composer__scope {
+  margin: 0 0 6px;
+  font-size: var(--font-size-footnote);
+  color: var(--text-secondary);
+}
+
+/* @Jenny greyed for someone who may not ask: the entry stays, with its reason as the note. */
+.team-menu .team-row--link[aria-disabled="true"] {
+  color: var(--text-muted);
+  cursor: default;
+}
+
+.team-menu .team-row--link[aria-disabled="true"] .team-row__note {
+  white-space: normal;
+}
+
+/* Her reply's one quiet line reuses .team-turn-line; it only needs room above it. */
+.team-jenny-foot {
+  margin-block-start: 4px;
+}
+
+/* Her answer on its way, last in the thread: the reply in progress takes a message's grid, the live line sits in the log. */
+.team-jenny-live {
+  padding: 2px 18px;
+}
+
+.team-jenny-live__row {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr);
+  column-gap: 12px;
+  margin-top: 9px;
+}
+
+.team-jenny-live__text {
+  white-space: pre-wrap;
+}
+
+/* Continue in Project Chat: one field and two buttons under the reply, no box of its own. */
+.team-promote {
+  display: grid;
+  gap: var(--space-3);
+  max-width: 440px;
+  margin-block-start: var(--space-4);
+}
+
+.team-promote .team-newchan__bar {
+  display: flex;
+  gap: var(--space-3);
+}
+
+.team-promote__error {
+  margin: 0;
+  font-size: var(--font-size-footnote);
+  color: var(--text-danger-emphasis);
+}
+
+/* A milestone is a centred note in the day divider's voice: no avatar, never unread. */
+.team-pulse {
+  display: flex;
+  justify-content: center;
+  align-items: baseline;
+  gap: 8px;
+  margin: 6px 18px;
+  font-size: var(--font-size-caption);
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.team-pulse a {
+  color: var(--text-link);
+  text-decoration: none;
+}
+
+.team-pulse a:hover {
+  text-decoration: underline;
+}
+
+.team-pulse strong {
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.team-pulse time {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Catch me up (row 223 Phase 4): the private recap's line and card stand just above the box, in a slot of their own (an empty one takes no room). */
+[data-team-recap],
+[data-conv-box="recap"] {
+  flex: none;
+  min-inline-size: 0;
+}
+
+[data-team-recap]:empty,
+[data-conv-box="recap"]:empty {
+  display: none;
+}
+
+[data-team-recap] {
+  margin-inline: 18px;
+}
+
+.team-main--chat > [data-team-recap] {
+  box-sizing: border-box;
+  inline-size: min(var(--team-col-max, calc(var(--chat-measure-cap) + 42px)), calc(100% - 36px));
+  max-inline-size: var(--team-col-max, calc(var(--chat-measure-cap) + 42px));
+  margin-inline: auto;
+}
+
+.team-thread [data-team-recap] {
+  margin-inline: 14px;
+}
+
+[data-conv-box="recap"] {
+  inline-size: min(var(--team-col-max, calc(var(--chat-measure-cap) + 42px)), calc(100% - 36px));
+  max-inline-size: var(--team-col-max, calc(var(--chat-measure-cap) + 42px));
+  margin-inline: auto;
+  box-sizing: border-box;
+  padding-inline: var(--space-5);
+}
+
+.team-head__actions [data-catch-up] span {
+  white-space: nowrap;
+}
+
+/* The recap card: one soft tray, the four headings in the markdown voice, a quiet foot. */
+.team-recap {
+  margin-block: var(--space-3);
+  padding: var(--space-4) var(--space-5);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+}
+
+/* Title and buttons on one line; the privacy note on its own line under them, at any width. */
+.team-recap__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--space-4);
+}
+
+.team-recap__title {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.team-recap__note {
+  order: 3;
+  flex-basis: 100%;
+  font-size: var(--font-size-footnote);
+  color: var(--text-secondary);
+}
+
+.team-recap__acts {
+  display: flex;
+  gap: var(--space-2);
+  margin-inline-start: auto;
+}
+
+.team-recap__body :is(h1, h2, h3, h4, h5, h6) {
+  margin: var(--space-4) 0 var(--space-1);
+  font-size: var(--font-size-footnote);
+  font-weight: 600;
+  color: var(--text-secondary);
+  text-transform: none;
+}
+
+.team-recap__body ul {
+  margin: 0;
+  padding-inline-start: 1.2em;
+}
+
+.team-recap__body p {
+  margin: 0;
+}
+
+.team-recap__foot {
+  margin: var(--space-3) 0 0;
+  font-size: var(--font-size-footnote);
+  color: var(--text-muted);
+}
+
+/* Row 223 Phase 7: the search results' kinds row (the inventory segmented control). */
+.team-results__kinds {
+  margin: 0 0 var(--space-3);
+}
+
+/* The reference list and "Pin to board": the composer's own .team-menu with quiet group labels. */
+.team-menu__group {
+  padding: 6px 8px 2px;
+  font-size: var(--font-size-caption);
+  color: var(--text-muted);
+}
+
+.team-menu--refs {
+  inset-block-end: calc(100% + 6px);
+  inset-inline-start: 0;
+  min-inline-size: 320px;
+  max-inline-size: min(440px, 100%);
+}
+
+.team-menu--refs .team-row__note {
+  margin-inline-start: auto;
+  color: var(--text-muted);
+  font-size: var(--font-size-footnote);
+  white-space: nowrap;
+}
+
+/* Picked references: chips above the text, in the staged-files row. */
+.team-refs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding-block: 8px 0;
+  padding-inline: 8px;
+}
+
+.team-ref {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-inline-size: 100%;
+  padding: 2px 4px 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill, 999px);
+  font-size: var(--font-size-footnote);
+}
+
+.team-ref__kind {
+  color: var(--text-muted);
+}
+
+.team-ref__name {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.team-ref .team-icon-btn {
+  inline-size: 18px;
+  block-size: 18px;
+}
+
+.team-ref .team-icon-btn svg {
+  inline-size: 10px;
+  block-size: 10px;
+}
+
+/* The same chip in a sent message is a link. */
+.team-msg .team-ref {
+  cursor: pointer;
+  padding-inline-end: 8px;
+}
+
+.team-msg .team-refs {
+  padding: 4px 0 0;
+}
+
+/* Row 223 Phase 7 (C13, C14): the line over a Project Chat's box while it looks for a message, and the name field inside a menu. */
+.team-landing {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin: 0;
+}
+
+.team-landing[hidden] {
+  display: none;
+}
+
+.team-landing__text {
+  flex: 1;
+  min-inline-size: 0;
+}
+
+.team-menu__edit {
+  padding: 4px 8px;
+}
+
+/* Row 223 L27: guidance of a deny kept under the box while a draft is in it. */
+.team-kept-guidance {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.team-kept-guidance__acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.team-ref[aria-disabled="true"] {
+  color: var(--text-muted);
+  cursor: default;
+}
+
+/* Row 223 L73 (thread marks, owner picks D1 A, D2 A, D3 A): a thread with replies not read on this PC names the count; inside
+   it one quiet line sits above the first new reply. */
+.team-thread-link--new {
+  color: var(--text-primary);
+}
+
+.team-thread__new-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) 14px;
+  font-size: var(--font-size-caption);
+  color: var(--text-link);
+}
+
+.team-thread__new-line::after {
+  content: '';
+  flex: 1;
+  border-block-start: 1px solid var(--line);
+}
+
+.team-main[data-brief] > :is(.team-timeline, .team-composer-root) {
+  display: none;
+}
+
+.team-brief__title {
+  margin: 0;
+  font-size: var(--font-size-heading);
+  font-weight: 600;
+}
+
+.team-brief__pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-6);
+  align-items: end;
+}
+
+.team-brief__group {
+  display: grid;
+  gap: var(--space-3);
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.team-brief__why {
+  margin-block: 0;
+  margin-inline-start: 26px;
+  font-size: var(--font-size-caption);
+  color: var(--text-muted);
+}
+
+.team-brief-root [data-error="true"] {
+  color: var(--text-danger-emphasis);
+}
+
+.team-brief__group .inv-checkbox:has(input:disabled) .inv-checkbox__label,
+.team-thread-link:disabled {
+  color: var(--text-muted);
+}

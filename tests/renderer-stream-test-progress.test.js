@@ -10,6 +10,7 @@ const { JSDOM } = require('jsdom');
 
 const { createToolTestProgress } = require('../renderer/chat/renderer-stream-test-progress.js');
 const summary = require('../renderer/chat/renderer-tool-test-summary.js');
+const { loadCascade } = require('./helpers/css-cascade');
 
 function setup() {
   const dom = new JSDOM(`<body><div id="timeline">
@@ -192,5 +193,141 @@ test('an out-of-order older batch is ignored', async () => {
   assert.equal(progress.apply(event({ sequence: 4, percent: 40, labels: undefined, labelsFrom: undefined })), false);
   await flush();
   assert.equal(row.querySelector('[data-test-progress-meta]').textContent, '60%');
+  window.close();
+});
+
+test('a failure sub-row carries no status dot and "+N more" takes no dot indent', () => {
+  const failures = Array.from({ length: 7 }, (_, index) => ({ file: `t/test_${index}.py`, name: `test_${index}`, at: index / 10 }));
+  const dom = new JSDOM(`<body>${summary.renderFinished('run_command', { test_summary: { runner: 'pytest', unit: 'order', total: 7, total_unit: 'tests', tests: 7, passed: 0, failed: 7, skipped: 0, failures } })}</body>`);
+  const block = dom.window.document.querySelector('.tool-test-progress');
+  assert.equal(block.querySelectorAll('.tool-test-progress-fail').length, 5);
+  assert.equal(block.querySelectorAll('.status-dot').length, 0, 'the red dot is gone from every failure');
+  assert.equal(block.querySelector('.tool-test-progress-fail').firstElementChild.className, 'tool-test-progress-fail-name');
+  const more = loadCascade().rulesFor('.tool-test-progress-more');
+  assert.ok(more.length > 0, 'the +N more rule exists');
+  assert.deepEqual(more.filter((rule) => rule.declarations.some(([prop]) => prop === 'padding-inline-start')).map((rule) => rule.selector), [],
+    'it lines up with the failures, which no longer start after a dot');
+  dom.window.close();
+});
+
+// 2026-12-14 review F3: background test jobs (run_in_background) get the same
+// viewer, painted from the background-jobs bridge push on the run_command row
+// that started the job, whatever that row's status.
+function backgroundSetup() {
+  const dom = new JSDOM(`<body><div id="timeline">
+    <div class="tool-call-row tool-call-row--minimal" data-tool-call-id="c1" data-tool-status="completed" data-expanded="false">
+      <div class="tool-call-row-header"><div class="tool-call-row-toggle" role="button">
+        <span class="tool-call-status-cluster"><span class="tool-call-status">Done</span></span>
+      </div></div>
+    </div></div></body>`, { pretendToBeVisual: true });
+  const { window } = dom;
+  const timeline = window.document.getElementById('timeline');
+  const progress = createToolTestProgress({ getChatTimeline: () => timeline });
+  const listeners = new Set();
+  const bridge = { onChanged: (listener) => { listeners.add(listener); return () => listeners.delete(listener); } };
+  const push = (jobs) => [...listeners].forEach((listener) => listener({ jobs, generatedAt: '2026-12-14T00:00:00.000Z' }));
+  const flush = () => new Promise((resolve) => window.requestAnimationFrame(() => resolve()));
+  return { window, timeline, progress, bridge, listeners, push, flush, row: timeline.querySelector('.tool-call-row') };
+}
+
+const backgroundView = (extra = {}) => ({ runner: 'pytest', unit: 'order', total: 100, totalUnit: 'tests', done: 2, tests: 2,
+  passed: 1, failed: 1, skipped: 0, percent: 2, elapsedMs: 1500, etaMs: 60_000, stage: 0,
+  failures: [{ file: 'tests/a.py', name: 't2', at: 0.02 }], grid: { count: 4, group: 1, px: 6, states: 'pf--' },
+  labelsFrom: 0, labels: [], final: false, ...extra });
+const job = (extra = {}) => ({ jobId: 'job_1', sessionId: 's1', toolCallId: 'c1', state: 'running', command: 'pytest',
+  progress: { percent: 2, done: 2, total: 100, totalUnit: 'tests', failed: 1, failureMarks: [0.02], view: backgroundView() }, ...extra });
+
+test('a live background job paints the viewer on its finished run_command row and leaves with the job', async () => {
+  const { window, progress, bridge, listeners, push, flush, row } = backgroundSetup();
+  assert.equal(progress.watchBackgroundJobs(bridge, (id) => id === 's1'), true);
+  push([job()]);
+  await flush();
+  const block = row.querySelector(':scope > .tool-test-progress[data-test-progress-state="live"]');
+  assert.ok(block, 'the block sits under the completed row header');
+  assert.equal(row.querySelectorAll('.tool-test-progress').length, 1, 'one block per job');
+  assert.equal(row.querySelector('[data-test-progress-meta]').textContent, '2%');
+  assert.match(block.querySelector('[data-test-progress-slot="counts"]').textContent, /^2 of 100 tests · 1 failed/);
+  assert.deepEqual([...block.querySelectorAll('.tool-test-progress-grid .tool-test-progress-cell')].map((cell) => cell.getAttribute('data-s')), ['ok', 'bad', '', '']);
+  assert.equal(block.querySelector('.tool-test-progress-grid .tool-test-progress-cell').hasAttribute('title'), false, 'no labels, no tooltips');
+  assert.equal(block.querySelectorAll('.tool-test-progress-fail').length, 1);
+  push([job({ progress: { ...job().progress, view: backgroundView({ done: 3, tests: 3, passed: 2, percent: 3, grid: { count: 4, group: 1, px: 6, states: 'pfp-' } }) } })]);
+  await flush();
+  assert.equal(row.querySelector('[data-test-progress-meta]').textContent, '3%');
+  push([job({ state: 'completed', progress: null })]);
+  await flush();
+  assert.equal(row.querySelector('.tool-test-progress'), null, 'a finished job takes its block with it');
+  assert.equal(row.querySelector('[data-test-progress-meta]'), null);
+  push([job()]);
+  await flush();
+  assert.ok(row.querySelector('.tool-test-progress'));
+  push([]);
+  await flush();
+  assert.equal(row.querySelector('.tool-test-progress'), null, 'a job gone from the payload takes its block with it');
+  progress.dispose();
+  assert.equal(listeners.size, 0, 'dispose unsubscribes from the bridge');
+  window.close();
+});
+
+test('background jobs of another chat, without a call id, off screen or malformed paint nothing and never throw', async () => {
+  const { window, progress, bridge, push, flush, row } = backgroundSetup();
+  assert.equal(progress.watchBackgroundJobs(null, () => true), false, 'no bridge, nothing to watch');
+  assert.equal(progress.watchBackgroundJobs({}, () => true), false);
+  progress.watchBackgroundJobs(bridge, (id) => id === 's1');
+  push([job({ sessionId: 's2' }), job({ jobId: 'job_2', toolCallId: '' }), job({ jobId: 'job_3', toolCallId: 'not_here' }),
+    job({ jobId: 'job_4', progress: { view: 'x' } }), job({ jobId: 'job_5', progress: { view: { grid: 'x', failures: 'y' } } }),
+    null, 'junk']);
+  await flush();
+  assert.equal(row.querySelector('.tool-test-progress'), null);
+  assert.equal(row.querySelector('[data-test-progress-meta]'), null);
+  assert.doesNotThrow(() => progress.applyBackgroundJobs(undefined));
+  assert.doesNotThrow(() => progress.applyBackgroundJobs({ jobs: 'nope' }));
+  window.close();
+});
+
+test('a foreground run keeps priority on its own row', async () => {
+  const { window, progress, bridge, push, flush, row } = backgroundSetup();
+  row.setAttribute('data-tool-status', 'running');
+  progress.apply(event({ callId: 'c1', percent: 54 }));
+  progress.watchBackgroundJobs(bridge, () => true);
+  push([job()]);
+  await flush();
+  assert.equal(row.querySelector('[data-test-progress-meta]').textContent, '54%', 'the foreground run paints its own row');
+  assert.equal(row.querySelectorAll('.tool-test-progress').length, 1);
+  window.close();
+});
+
+test('the stream surfaces watch the background-jobs bridge for the visible chat only', async (t) => {
+  const { window, timeline, push, bridge, flush, row } = backgroundSetup();
+  const saved = globalThis.jennyShell;
+  globalThis.jennyShell = { backgroundJobs: bridge };
+  t.after(() => { globalThis.jennyShell = saved; });
+  const { createStreamEphemeralSurfaces } = require('../renderer/chat/renderer-stream-handler-wiring.js');
+  const surfaces = createStreamEphemeralSurfaces({ state: { ui: {} }, chatTimeline: timeline, timelineVirtualizer: null,
+    announcer: null, isPaneZeroSession: (id) => id === 's1', appendClientLog() {}, queueSessionRender() {}, runtime: {},
+    approvalToastSessionIds: new Set(), streamSegmentState: new Map(), streamPhaseState: new Map() });
+  push([job({ sessionId: 's2' })]);
+  await flush();
+  assert.equal(row.querySelector('.tool-test-progress'), null, 'another chat\'s job is not painted here');
+  push([job()]);
+  await flush();
+  assert.ok(row.querySelector('.tool-test-progress[data-test-progress-state="live"]'));
+  surfaces.toolTestProgress.dispose();
+  window.close();
+});
+
+test('a run already going at load paints from getState, and another chat\'s job paints once its chat is shown', async () => {
+  const { window, progress, bridge, flush, row } = backgroundSetup();
+  let visible = 's2';
+  bridge.getState = async () => ({ jobs: [job()], generatedAt: '2026-12-14T00:00:00.000Z' });
+  progress.watchBackgroundJobs(bridge, (id) => id === visible);
+  await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
+  await flush();
+  assert.equal(row.querySelector('.tool-test-progress'), null, 'kept, but not painted while another chat is shown');
+  visible = 's1'; // the owner switches to the job's chat; its rows arrive in the timeline
+  row.parentNode.appendChild(row.ownerDocument.createElement('div'));
+  await flush();
+  await flush();
+  assert.ok(row.querySelector('.tool-test-progress[data-test-progress-state="live"]'), 'painted with no new push');
+  progress.dispose();
   window.close();
 });

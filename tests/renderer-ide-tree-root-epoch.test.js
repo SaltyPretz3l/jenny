@@ -5,11 +5,7 @@ const assert = require('node:assert/strict');
 
 const { createIdeTree } = require('../renderer/features/renderer-ide-tree');
 
-function deferred() {
-  let resolve;
-  const promise = new Promise((done) => { resolve = done; });
-  return { promise, resolve };
-}
+const { deferred } = require('./helpers/deferred');
 
 test('delete settlement after a root switch cannot notify the new-root controller', async () => {
   const listing = deferred();

@@ -12,10 +12,6 @@ from collections.abc import Callable
 from typing import Any, Protocol
 
 from sidecar.ai.container import BrainStack
-from sidecar.ai.feature_flags import (
-    FEATURE_CANONICAL_TURN_EVENTS,
-    is_feature_flag_enabled,
-)
 from sidecar.ai.routing.router import ChatDecision, ToolExecutionOutcome
 from sidecar.ai.routing.turn_boundary import TurnBoundary, ends_turn_at_next_step
 from sidecar.ai.routing.turn_event_contract import build_canonical_turn_event
@@ -83,10 +79,6 @@ def _canonical_appender(
     request_id = request_context.request_id
     trace_id = request_context.trace_id
     session_id = request_context.session_id
-    canonical_turn_events_enabled = is_feature_flag_enabled(
-        stack.config.feature_flags or {},
-        FEATURE_CANONICAL_TURN_EVENTS,
-    )
 
     def append_canonical(
         event_type: str,
@@ -95,8 +87,6 @@ def _canonical_appender(
         tool_call_id: str = "",
         emit_live: bool = False,
     ) -> None:
-        if not canonical_turn_events_enabled:
-            return
         canonical_seq = int(seq_state.get("seq", 0)) + 1
         seq_state["seq"] = canonical_seq
         source_payload = dict(payload or {})

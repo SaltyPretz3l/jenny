@@ -5,8 +5,8 @@ from __future__ import annotations
 import json
 import threading
 from collections import OrderedDict
-from collections.abc import Generator
-from typing import Any, Mapping
+from collections.abc import Callable, Generator
+from typing import TYPE_CHECKING, Any, Mapping
 
 from sidecar.ai.engines.base import (
     BaseEngine,
@@ -14,17 +14,17 @@ from sidecar.ai.engines.base import (
     ModelModality,
     clamp_timeout_to_deadline,
 )
-from sidecar.ai.engines.provider_http import ProviderHttpError, ProviderHttpService
-from sidecar.ai.engines.responses_descriptor_stream import (
+from sidecar.ai.engines.chatgpt_model_catalog import normalize_chatgpt_model_catalog
+from sidecar.ai.engines.chatgpt_subscription_stream import (
     build_responses_payload,
     raise_for_initial_status,
     raise_if_cancelled,
     register_close_cancel_callback,
     stream_response_events,
 )
+from sidecar.ai.engines.provider_http import ProviderHttpError, ProviderHttpService
 from sidecar.ai.error_codes import CMP_CLOUD_NETWORK_ERROR
 from sidecar.ai.exceptions import GenerationError
-from sidecar.ai.tools.models import GenerationResult, StreamChunk
 from sidecar.runtime.chat_models import TerminalChatStateError
 from sidecar.runtime.local_engine.request_context import (
     clear_request_context as _clear_shared_request_context,
@@ -40,6 +40,9 @@ from sidecar.runtime.local_engine.request_context import (
 )
 from sidecar.runtime.local_engine.request_context import request_id as active_request_id
 from sidecar.runtime.plan_usage_snapshot import record_plan_usage_snapshot
+
+if TYPE_CHECKING:
+    from sidecar.ai.tools.models import GenerationResult, StreamChunk
 
 _DEFAULT_BASE_URL = "https://chatgpt.com/backend-api/codex"
 _DEFAULT_TIMEOUT_SECONDS = 300.0
@@ -192,12 +195,13 @@ class ChatGPTSubscriptionEngine(BaseEngine):
         model: str,
         access_token: str,
         account_id: str | None,
-        base_url: str | None,
+        base_url: str | None = None,
         timeout_seconds: float = _DEFAULT_TIMEOUT_SECONDS,
         max_reasoning_items: int = _DEFAULT_MAX_CACHED_REASONING_ITEMS,
-        request_profile: str = "openai_responses_v1",
-        stream_profile: str = "openai_responses_sse_v1",
         headers_override: Mapping[str, str] | None = None,
+        authority_check: Callable[[], bool] | None = None,
+        model_catalog: Any = (),
+        provider_label: str | None = None,
     ) -> None:
         resolved_model = str(model or "").strip() or _DEFAULT_MODEL
         token = str(access_token or "").strip()
@@ -214,14 +218,15 @@ class ChatGPTSubscriptionEngine(BaseEngine):
         self._base_url = str(base_url or "").strip().rstrip("/") or _DEFAULT_BASE_URL
         self._timeout_seconds = max(0.05, float(timeout_seconds))
         self._service = ProviderHttpService(
-            provider="chatgpt",
+            provider=provider_label or self._PROVIDER_LABEL,
             base_url=self._base_url,
             headers=headers,
             timeout_seconds=self._timeout_seconds,
         )
         self.model_name = resolved_model
-        self._request_profile = request_profile
-        self._stream_profile = stream_profile
+        self._authority_check = authority_check
+        self._catalog_profiles: dict[str, dict[str, Any]] = {}
+        self.set_model_catalog(model_catalog)
         # Never below the floor, so every direct construction keeps today's behavior.
         self._max_reasoning_items = max(
             _DEFAULT_MAX_CACHED_REASONING_ITEMS,
@@ -246,8 +251,16 @@ class ChatGPTSubscriptionEngine(BaseEngine):
             "thinking": "provider_contract",
         }
 
+    def set_model_catalog(self, value: Any) -> None:
+        self._catalog_profiles = {
+            row["id"]: row for row in normalize_chatgpt_model_catalog(value)
+        }
+
     @property
     def supported_modalities(self) -> set[ModelModality]:
+        profile = self._catalog_profiles.get(self.model_name)
+        if profile is not None and not profile["vision"]:
+            return {ModelModality.TEXT}
         return {ModelModality.TEXT, ModelModality.VISION}
 
     @property
@@ -330,6 +343,9 @@ class ChatGPTSubscriptionEngine(BaseEngine):
             self._reasoning_total_bytes = max(0, self._reasoning_total_bytes)
 
     def get_model_context_length(self) -> int:
+        profile = self._catalog_profiles.get(self.model_name)
+        if profile is not None:
+            return int(profile["context_length"])
         return CHATGPT_MODEL_CONTEXT_LENGTHS.get(
             self.model_name, _DEFAULT_CHATGPT_CONTEXT_LENGTH
         )
@@ -395,7 +411,18 @@ class ChatGPTSubscriptionEngine(BaseEngine):
         )
 
     def _resolve_reasoning_effort(self, effort: str | None) -> str | None:
-        return effort
+        profile = self._catalog_profiles.get(self.model_name)
+        if profile is None:
+            return effort
+        requested = str(effort or "").strip().lower()
+        normalized = {"minimal": "low", "none": "low", "ultra": "max"}.get(
+            requested, requested
+        )
+        return (
+            normalized
+            if normalized in profile["reasoning_efforts"]
+            else str(profile["default_reasoning_effort"])
+        )
 
     def _finalize_payload(
         self,
@@ -421,6 +448,42 @@ class ChatGPTSubscriptionEngine(BaseEngine):
     def _raise_for_initial_status(self, response: Any) -> None:
         raise_for_initial_status(response)
 
+    def _assert_provider_authority(self) -> None:
+        if self._authority_check is None:
+            return
+        try:
+            current = self._authority_check()
+        except Exception:  # noqa: BLE001 - authority failures are fail-closed.
+            current = False
+        if current is not True:
+            raise GenerationError("ChatGPT provider authority is no longer active")
+
+    def _build_request_payload(  # noqa: PLR0913 - mirrors stream_with_tools arguments.
+        self,
+        *,
+        prompt: str,
+        system: str,
+        messages: list[EngineMessage] | None,
+        tools: list[dict[str, Any]],
+        max_tokens: int,
+        reasoning_effort: str | None,
+        request_key: str,
+    ) -> dict[str, Any]:
+        payload = build_responses_payload(
+            model=self.model_name,
+            prompt=prompt,
+            system=system,
+            messages=messages,
+            tools=tools,
+            reasoning_effort=self._resolve_reasoning_effort(reasoning_effort),
+            reasoning_by_call_id=self._reasoning_snapshot(request_key),
+        )
+        return self._finalize_payload(
+            self._with_prompt_cache_key(payload),
+            max_tokens=max_tokens,
+            reasoning_effort=reasoning_effort,
+        )
+
     def stream_with_tools(  # noqa: PLR0913 - BaseEngine transport contract.
         self,
         prompt: str,
@@ -437,23 +500,18 @@ class ChatGPTSubscriptionEngine(BaseEngine):
     ) -> Generator[StreamChunk, None, GenerationResult]:
         import httpx  # Lazy: keeps httpx off the sidecar startup graph.
 
-        _ = (max_tokens, temperature, prompt_cache_enabled, response_format)
+        _ = (prompt_cache_enabled, response_format)
+        self._assert_provider_authority()
         raise_if_cancelled(cancel_handle)
         request_key = self._reasoning_request_key()
-        payload = build_responses_payload(
-            request_profile=self._request_profile,
-            model=self.model_name,
+        payload = self._build_request_payload(
             prompt=prompt,
             system=system,
             messages=messages,
             tools=tools,
-            reasoning_effort=self._resolve_reasoning_effort(reasoning_effort),
-            reasoning_by_call_id=self._reasoning_snapshot(request_key),
-        )
-        payload = self._finalize_payload(
-            self._with_prompt_cache_key(payload),
             max_tokens=max_tokens,
             reasoning_effort=reasoning_effort,
+            request_key=request_key,
         )
         request_timeout = clamp_timeout_to_deadline(
             self._timeout_seconds,
@@ -487,7 +545,6 @@ class ChatGPTSubscriptionEngine(BaseEngine):
                     self._raise_for_initial_status(response)
                     result = yield from stream_response_events(
                         response,
-                        stream_profile=self._stream_profile,
                         model=self.model_name,
                         cancel_handle=cancel_handle,
                         reasoning_sink=reasoning_sink,

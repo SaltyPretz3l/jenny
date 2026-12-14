@@ -71,11 +71,9 @@ def test_native_schema_path_renders_names_only() -> None:
     assert read_file_description not in block
     assert "Example arguments" not in block
     assert "Available now: read_file, grep_search, list_dir" in block
-    assert "come with the tool schemas" in block
-    # Non-schema guidance in the section survives the trim.
-    assert "Skills are guidance only." in block
+    assert "from this block and your tool schemas" in block
+    assert "skills are guidance only" in block
     assert "not shell commands" in block
-    assert "Any tool not listed as available in this block is unavailable" in block
 
 
 def test_prompt_based_path_keeps_full_descriptions() -> None:
@@ -124,8 +122,7 @@ def test_names_only_digest_lists_not_loaded_tools_and_widens_trailer() -> None:
     )
 
     assert "Available now: read_file, tool_search\n" in block
-    assert f"{_NOT_LOADED_PREFIX}edit_file, task_board\n{_WIDENED_TRAILER}" in block
-    assert block.endswith(_WIDENED_TRAILER)
+    assert block.endswith(f"{_NOT_LOADED_PREFIX}edit_file, task_board")
     assert "python_execute" not in block
 
 

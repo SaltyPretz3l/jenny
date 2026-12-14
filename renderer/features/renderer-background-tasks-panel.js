@@ -168,16 +168,8 @@
 
     // ── Painting ──
     function prepareSurface(surface) {
-      if (!surface) return null;
-      surface.detailPanel?.classList?.remove('hidden');
-      for (const hidden of [surface.detailEmpty, surface.metaPane, surface.saveButton, surface.revertButton, surface.revealButton,
-        surface.openExternalButton, surface.deleteButton, surface.editorShell, surface.dirtyBadge]) hidden?.classList?.add('hidden');
-      for (const field of [surface.detailKicker, surface.detailTitle, surface.detailPath, surface.detailStatus, surface.detailNote]) if (field) field.textContent = '';
-      if (surface.detailMeta) surface.detailMeta.innerHTML = '';
-      if (surface.provenanceTimeline) surface.provenanceTimeline.innerHTML = '';
-      const host = surface.previewContent || surface;
-      host?.classList?.remove?.('hidden');
-      return host;
+      const helper = (globalThis.rendererChatRightStack || (typeof require === 'function' ? require('../chat/renderer-chat-right-stack') : null))?.prepareRailPreviewSurface;
+      return helper ? helper(surface) : (surface?.previewContent || surface || null);
     }
 
     // The focused control, as an attribute and value a repaint can find again.

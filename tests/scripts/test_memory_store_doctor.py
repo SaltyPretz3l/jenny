@@ -12,8 +12,9 @@ from scripts.dev.memory_store_doctor import (
     inspect_store,
     repair_store,
 )
+from sidecar.ai.memory.contracts import MAX_QUARANTINE_ROWS
 from sidecar.ai.memory.store import MemoryStore
-from sidecar.ai.memory.store_migrations import MAX_QUARANTINE_ROWS, SCHEMA_VERSION
+from sidecar.ai.memory.store_migrations import SCHEMA_VERSION
 from tests.sidecar.ai.memory.memory_v9_helpers import forget_row, save_row
 
 

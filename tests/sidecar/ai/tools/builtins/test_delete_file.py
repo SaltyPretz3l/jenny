@@ -12,7 +12,9 @@ from sidecar.ai.error_codes import (
     CMP_TOOL_OUTSIDE_WORKSPACE,
 )
 from sidecar.ai.tools.builtins import delete_file as delete_module
+from sidecar.ai.tools.builtins import edit_file as edit_module
 from sidecar.ai.tools.builtins import filesystem as filesystem_module
+from sidecar.ai.tools.builtins import move_file as move_module
 from sidecar.ai.tools.contracts import ToolExecutionFailure
 from sidecar.ai.tools.registry import build_default_registry, build_tool_bindings
 from sidecar.ai.tools.workspace import WorkspaceGuard
@@ -352,3 +354,110 @@ def test_delete_file_bound_by_default_and_gated_by_flag() -> None:
 def test_delete_file_present_in_default_registry() -> None:
     # Confirms the manifest entry and the handler binding agree by name.
     assert "delete_file" in build_default_registry(config=None)
+
+
+def test_delete_file_allows_file_inside_scratch(tmp_path: Path) -> None:
+    target = tmp_path / ".jenny" / "scratch" / "temp.txt"
+    target.parent.mkdir(parents=True)
+    target.write_text("scratch\n", encoding="utf-8")
+
+    result = delete_module.delete_file_tool({"path": ".jenny/scratch/temp.txt"}, _guard(tmp_path))
+
+    assert result.success is True
+    assert not target.exists()
+
+
+def test_delete_file_refusal_hints_at_scratch(tmp_path: Path) -> None:
+    target = tmp_path / ".jenny" / "backups" / "keep.txt"
+    target.parent.mkdir(parents=True)
+    target.write_text("keep\n", encoding="utf-8")
+
+    result = delete_module.delete_file_tool({"path": ".jenny/backups/keep.txt"}, _guard(tmp_path))
+
+    assert result.success is False
+    assert ".jenny/scratch/" in result.output
+    assert target.exists()
+
+
+@windows_only("junctioned .jenny/scratch refusal")
+def test_scratch_junction_is_refused_for_write_and_delete(tmp_path: Path) -> None:
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    victim = elsewhere / "keep.txt"
+    victim.write_text("do not touch\n", encoding="utf-8")
+    (tmp_path / ".jenny").mkdir()
+    make_dir_link(tmp_path / ".jenny" / "scratch", elsewhere)
+
+    write_result = filesystem_module.write_file_tool(
+        {"path": ".jenny/scratch/new.txt", "content": "evil\n"},
+        _guard(tmp_path),
+    )
+    with pytest.raises(ToolExecutionFailure) as leading_slash_exc:
+        filesystem_module.write_file_tool(
+            {"path": "/.jenny/scratch/new.txt", "content": "evil\n"},
+            _guard(tmp_path),
+        )
+    delete_result = delete_module.delete_file_tool(
+        {"path": ".jenny/scratch/keep.txt"},
+        _guard(tmp_path),
+    )
+
+    assert write_result.success is False
+    assert write_result.error_code == CMP_TOOL_INVALID_PATH
+    assert leading_slash_exc.value.code == CMP_TOOL_INVALID_PATH
+    assert not (elsewhere / "new.txt").exists()
+    assert delete_result.success is False
+    assert delete_result.error_code == CMP_TOOL_INVALID_PATH
+    assert victim.read_text(encoding="utf-8") == "do not touch\n"
+
+
+def test_scratch_write_edit_move_delete_round_trip(tmp_path: Path) -> None:
+    guard = _guard(tmp_path)
+
+    written = filesystem_module.write_file_tool(
+        {"path": ".jenny/scratch/draft.txt", "content": "hello world\n"},
+        guard,
+    )
+    assert written.success is True
+
+    edited = edit_module.edit_file_tool(
+        {
+            "file_path": ".jenny/scratch/draft.txt",
+            "old_string": "hello",
+            "new_string": "hi",
+        },
+        guard,
+    )
+    assert edited.success is True
+    assert (tmp_path / ".jenny" / "scratch" / "draft.txt").read_text(encoding="utf-8") == "hi world\n"
+
+    moved = move_module.move_file_tool(
+        {"source": ".jenny/scratch/draft.txt", "destination": ".jenny/scratch/sub/final.txt"},
+        guard,
+    )
+    assert moved.success is True
+    assert not (tmp_path / ".jenny" / "scratch" / "draft.txt").exists()
+    assert (tmp_path / ".jenny" / "scratch" / "sub" / "final.txt").read_text(encoding="utf-8") == "hi world\n"
+
+    deleted = delete_module.delete_file_tool(
+        {"path": ".jenny/scratch/sub/final.txt"},
+        guard,
+    )
+    assert deleted.success is True
+    assert not (tmp_path / ".jenny" / "scratch" / "sub" / "final.txt").exists()
+
+
+def test_move_from_scratch_into_backups_is_refused(tmp_path: Path) -> None:
+    source = tmp_path / ".jenny" / "scratch" / "draft.txt"
+    source.parent.mkdir(parents=True)
+    source.write_text("scratch\n", encoding="utf-8")
+
+    result = move_module.move_file_tool(
+        {"source": ".jenny/scratch/draft.txt", "destination": ".jenny/backups/hijack.txt"},
+        _guard(tmp_path),
+    )
+
+    assert result.success is False
+    assert result.error_code == CMP_TOOL_INVALID_PATH
+    assert source.exists()
+    assert not (tmp_path / ".jenny" / "backups" / "hijack.txt").exists()

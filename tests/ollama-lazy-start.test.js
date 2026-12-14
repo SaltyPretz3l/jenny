@@ -20,11 +20,7 @@ const {
 const { loadModel, unloadManagedModelForShutdown } = require('../services/backend/backend-runtime');
 const { OllamaPullService } = require('../services/ollama-pull-service');
 
-function deferred() {
-  let resolve;
-  const promise = new Promise((done) => { resolve = done; });
-  return { promise, resolve };
-}
+const { deferred } = require('./helpers/deferred');
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 

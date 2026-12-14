@@ -19,7 +19,6 @@ The review may name the turn's restore point (row 34 S5, ``scripted_restore_poin
 
 from __future__ import annotations
 
-import fnmatch
 import hashlib
 import json
 import os
@@ -31,6 +30,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from sidecar.ai.tools import sensitive_paths as shared_paths
 from sidecar.ai.tools.builtins.scripted_restore_point import (  # noqa: F401 - re-exported
     bounded_restore_point,
     restore_point_argument,
@@ -69,10 +69,6 @@ SOURCE_SUFFIXES = frozenset({
     ".py", ".pyi", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".json",
     ".toml", ".cfg", ".ini", ".yaml", ".yml", ".md", ".rst", ".txt",
 })
-SENSITIVE_BASENAME_GLOBS = (
-    ".env*", "*.pem", "*.key", "*.p12", "*.pfx", "id_rsa*", "id_ed25519*",
-    ".npmrc", ".pypirc", ".netrc", "*credentials*", "*secret*", "*.kdbx",
-)
 _NOTE_PREFIX = "This command changed workspace files outside edit_file/write_file: "
 _NOTE_SUFFIX = (
     ". These edits skip the stale-file check and encoding preservation (the "
@@ -132,8 +128,11 @@ def is_source_like(path: str) -> bool:
 
 
 def is_sensitive_path(path: str) -> bool:
-    name = PurePosixPath(path).name.lower()
-    return any(fnmatch.fnmatchcase(name, pattern) for pattern in SENSITIVE_BASENAME_GLOBS)
+    """Broad tier of the shared list on the basename, or any sensitive folder name."""
+    parts = [part for part in re.split(r"[\\/]+", str(path)) if part] or [""]
+    return shared_paths.is_sensitive_basename_broad(parts[-1]) or any(
+        map(shared_paths.is_sensitive_directory_name, parts)
+    )
 
 
 def order_paths(paths: Iterable[str]) -> list[str]:

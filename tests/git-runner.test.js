@@ -30,11 +30,7 @@ function fakeSpawnChild(pid = 4321) {
   return child;
 }
 
-function deferred() {
-  let resolve;
-  const promise = new Promise((done) => { resolve = done; });
-  return { promise, resolve };
-}
+const { deferred } = require('./helpers/deferred');
 
 describe('runGit — options & env wiring (injected exec)', () => {
   test('forwards argv + spawn options and inherits env when scrubEnv is false', async () => {

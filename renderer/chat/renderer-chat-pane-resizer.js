@@ -68,7 +68,7 @@
   function resolvePaneModel() {
     if (typeof module === 'object' && module.exports && typeof require === 'function') {
       try {
-        return require('../shell/renderer-pane-model');
+        return require('../../shared/renderer-pane-model');
       } catch (_) {
         return null;
       }

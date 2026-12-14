@@ -6,7 +6,8 @@
       require('./renderer-user-questions-actions'),
       require('./renderer-chat-tool-row-toggles'),
       require('./renderer-chat-approval-card-bindings'),
-      require('./renderer-chat-message-action-bindings')
+      require('./renderer-chat-message-action-bindings'),
+      require('./renderer-transcript-attachments')
     );
     return;
   }
@@ -16,7 +17,8 @@
     root.rendererUserQuestionsActions || {},
     root.rendererChatToolRowToggles || {},
     root.rendererChatApprovalCardBindings || {},
-    root.rendererChatMessageActionBindings || {}
+    root.rendererChatMessageActionBindings || {},
+    root.rendererTranscriptAttachmentsUtils || {}
   );
 })(typeof globalThis !== 'undefined' ? globalThis : this, function (
   fileDiffBindings,
@@ -24,7 +26,8 @@
   userQuestionsActionsModule,
   toolRowToggles,
   approvalCardBindings,
-  messageActionBindings
+  messageActionBindings,
+  attachmentsUtils
 ) {
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   function createTranscriptEventBindings(deps) {
@@ -174,14 +177,19 @@
         : null,
     }) || {
       checkUserQuestionsLiveness() {},
+      handleDigitKeydown() { return false; },
       handleFieldChange() {},
       handleFieldInput() {},
+      handleFocusout() {},
       handleKeydown() { return false; },
-      handleOtherRowClick() {},
+      handleOptionClick() { return false; },
+      handleOptionPointerdown() {},
+      handleOtherTriggerClick() {},
       submitUserQuestions() {},
       dispose() {},
     };
 
+    const messageAudio = attachmentsUtils.createMessageAudioController(); // row 143 S4: sent audio tiles
     // Minimal tool rows and Answers tool runs: renderer-chat-tool-row-toggles.js.
     const { toggleMinimalToolRow, toggleToolRun } = toolRowToggles.createMinimalToolRowToggles({
       chatTimeline, doc, appendClientLog, renderAll, getToolDetailsTransitionMs,
@@ -189,8 +197,10 @@
 
     function bindTranscriptEvents(registerListener, listenerOptions, bindAbortController) {
       registerListener(chatTimeline, 'click', async (event) => {
+        if (messageAudio.handleClick(event)) return;
         // Option picks refresh through the delegated change listener below.
-        userQuestionsActions.handleOtherRowClick(event);
+        userQuestionsActions.handleOtherTriggerClick(event);
+        userQuestionsActions.handleOptionClick(event);
         if (event.target.closest('[data-user-question-option], [data-user-question-other-toggle]')) return;
 
         const questionsAction = event.target.closest('.user-questions-submit-btn, .user-questions-decline-btn');
@@ -428,6 +438,7 @@
       }, listenerOptions);
 
       registerListener(chatTimeline, 'keydown', (event) => {
+        if (messageAudio.handleKeydown(event)) return;
         const questionBlock = event.target.closest('.user-questions-block');
         if (userQuestionsActions.handleKeydown(event, questionBlock)) {
           return;
@@ -496,6 +507,12 @@
       }, { ...listenerOptions, capture: true });
       registerListener(chatTimeline, 'input', userQuestionsActions.handleFieldInput, listenerOptions);
       registerListener(chatTimeline, 'change', userQuestionsActions.handleFieldChange, listenerOptions);
+      registerListener(chatTimeline, 'pointerdown', userQuestionsActions.handleOptionPointerdown, listenerOptions);
+      registerListener(chatTimeline, 'focusout', userQuestionsActions.handleFocusout, listenerOptions);
+      // Digit keys pick on the active question from anywhere in the chat pane (the
+      // composer and every text field are skipped inside the handler).
+      registerListener(chatTimeline.closest?.('.chat-pane') || chatTimeline, 'keydown',
+        (event) => userQuestionsActions.handleDigitKeydown(event, chatTimeline), listenerOptions);
       registerListener(chatTimeline, 'pointerover', checkQuestionsFromEvent, listenerOptions);
       registerListener(chatTimeline, 'focusin', checkQuestionsFromEvent, listenerOptions);
       chatTimeline.querySelectorAll('.user-questions-block[data-question-ref]').forEach(
@@ -560,6 +577,7 @@
     return { bindTranscriptEvents, dispose: () => {
       disposed = true;
       userQuestionsActions.dispose();
+      messageAudio.dispose();
       approvalCards.dispose();
       if (ownsFileDiffRegistry) fileDiffBindings.disposeFileDiffBindings?.();
     } };

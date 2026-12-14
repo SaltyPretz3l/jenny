@@ -143,6 +143,25 @@ function createSettingsView({
     return fact(doc, jt('remote.pwa.settings.alerts', 'Alerts on this phone'), status, toggle);
   }
 
+  function segmented(doc, { label, choices, current, attr, id, onPick }) {
+    const buttons = choices.map(([value, text]) => {
+      const btn = button(doc, {
+        id,
+        plain: true,
+        className: 'rp-seg__btn',
+        label: text,
+        ariaPressed: value === current,
+        dataset: { [attr]: value },
+      });
+      btn.addEventListener('click', () => { onPick(value); render(); });
+      return btn;
+    });
+    return el(doc, 'div', { className: 'rp-segwrap' }, [
+      el(doc, 'span', { className: 'rp-seglabel', text: label }),
+      el(doc, 'div', { className: 'rp-seg', attrs: { role: 'group' }, aria: { label } }, buttons),
+    ]);
+  }
+
   function render() {
     const doc = container.ownerDocument;
     const { session, connection, bootstrap } = state.get();
@@ -155,6 +174,8 @@ function createSettingsView({
       settings: jt('remote.pwa.settings.openSettings', 'Settings'),
     };
     const chosen = state.openOn();
+    const curTheme = typeof state.theme === 'function' ? state.theme() : 'system';
+    const curSize = typeof state.textSize === 'function' ? state.textSize() : 'default';
     const landing = el(doc, 'ul', { className: 'rp-list', data: { role: 'landing' } }, OPEN_CHOICES
       .filter((value) => value !== 'team' || teamAvailable)
       .map((value) => {
@@ -169,6 +190,33 @@ function createSettingsView({
     const signOutButton = button(doc, { id: 'sign-out', label: jt('remote.pwa.settings.signOut', 'Sign out') });
     signOutButton.addEventListener('click', () => { void signOut(); });
     const body = [
+      el(doc, 'p', { className: 'rp-heading', text: jt('remote.pwa.settings.appearance', 'Appearance') }),
+      el(doc, 'div', { data: { role: 'appearance' } }, [
+        segmented(doc, {
+          label: jt('remote.pwa.settings.theme', 'Theme'),
+          choices: [
+            ['system', jt('remote.pwa.settings.themeSystem', 'System')],
+            ['dark', jt('remote.pwa.settings.themeDark', 'Dark')],
+            ['light', jt('remote.pwa.settings.themeLight', 'Light')],
+          ],
+          current: curTheme,
+          attr: 'theme-choice',
+          id: 'set-theme',
+          onPick: (value) => { if (typeof state.setTheme === 'function') state.setTheme(value); },
+        }),
+        segmented(doc, {
+          label: jt('remote.pwa.settings.textSize', 'Text size'),
+          choices: [
+            ['compact', jt('remote.pwa.settings.sizeCompact', 'Compact')],
+            ['default', jt('remote.pwa.settings.sizeDefault', 'Default')],
+            ['large', jt('remote.pwa.settings.sizeLarge', 'Large')],
+          ],
+          current: curSize,
+          attr: 'size-choice',
+          id: 'set-size',
+          onPick: (value) => { if (typeof state.setTextSize === 'function') state.setTextSize(value); },
+        }),
+      ]),
       el(doc, 'p', { className: 'rp-heading', text: jt('remote.pwa.settings.openHeading', 'When Jenny opens, show') }),
       landing,
       el(doc, 'p', { className: 'rp-heading', text: jt('remote.pwa.settings.connection', 'Connection') }),

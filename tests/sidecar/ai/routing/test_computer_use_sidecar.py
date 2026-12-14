@@ -1,12 +1,14 @@
 """Row 196: the sidecar's seams for the Electron-owned `computer` tool.
 
-The one-changing-step rule, the picture path (newest picture only, the pixels-gone note), the saved
-output, strict safety, the waiting-on-a-person credit and the vision requirement.
+The one-changing-step rule, the picture path (unseen replacement, 4-frame batch eviction, the
+pixels-gone note), the saved output, strict safety, the waiting-on-a-person credit and the vision
+requirement.
 """
 
 from __future__ import annotations
 
 import base64
+import logging
 from types import SimpleNamespace
 from typing import Any
 
@@ -17,7 +19,11 @@ from sidecar.ai.mcp.models import MCPToolDescriptor, MCPToolResult
 from sidecar.ai.mode_policy import MODE_ASSIST
 from sidecar.ai.routing.iteration_limits import COMPUTER_USE_TOOL_ID
 from sidecar.ai.routing.loop_runtime import LoopRuntime
-from sidecar.ai.routing.preview_vision import _with_observations, admit_preview
+from sidecar.ai.routing.preview_vision import (
+    MAX_COMPUTER_PREVIEW_IMAGES,
+    _with_observations,
+    admit_preview,
+)
 from sidecar.ai.routing.tool_call_execution import pre_filter_tool_calls
 from sidecar.ai.routing.tool_execution_ask_user_wait import credit_browser_consent_wait
 from sidecar.ai.routing.tool_resolution import engine_takes_pictures
@@ -138,6 +144,51 @@ def test_a_computer_picture_replaces_every_earlier_one_even_unseen() -> None:
     assert _admit(runtime, "c1")[0] == "queued"
     assert _admit(runtime, "c2")[0] == "queued"
     assert list(runtime.preview_images) == ["c2"]
+
+
+def test_computer_pictures_stay_append_only_through_four_then_batch_flush(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    runtime = LoopRuntime(request_id="req-pic-batch", session_id="sess-pic-batch")
+    # Non-computer preview coexists untouched when computer hits its 4-frame cap.
+    browser_desc = MCPToolDescriptor(
+        name="browser", description="", input_schema={}, side_effecting=False,
+        source_kind="builtin", server_name="electron_tool_bridge",
+    )
+    browser_call = ToolCallRequest(
+        tool_id="browser", call_id="b1", arguments={"action": "screenshot"}
+    )
+    browser_res = MCPToolResult("browser", "ok", True, preview_image=_wire("b1"))
+    assert admit_preview(runtime, _SeeingEngine(), browser_call, browser_res, browser_desc)[0] == "queued"
+    runtime.preview_images["b1"].supplied = True
+
+    for index in range(1, MAX_COMPUTER_PREVIEW_IMAGES + 1):
+        key = f"c{index}"
+        assert _admit(runtime, key)[0] == "queued"
+        runtime.preview_images[key].supplied = True
+    assert list(runtime.preview_images) == ["b1", "c1", "c2", "c3", "c4"]
+
+    with caplog.at_level(logging.INFO):
+        assert _admit(runtime, "c5")[0] == "queued"
+    assert list(runtime.preview_images) == ["b1", "c5"]
+    evict_records = [
+        rec for rec in caplog.records if getattr(rec, "event", None) == "ai.router.preview_images_evicted"
+    ]
+    assert len(evict_records) == 1
+    assert evict_records[0].data == {
+        "reason": "computer_cap",
+        "evicted_count": MAX_COMPUTER_PREVIEW_IMAGES,
+        "kept_count": 2,
+    }
+    runtime.preview_images["c5"].supplied = True
+
+    # Next 3 desktop frames stay append-only again before the following flush at c9.
+    for key in ("c6", "c7", "c8"):
+        assert _admit(runtime, key)[0] == "queued"
+        runtime.preview_images[key].supplied = True
+    assert list(runtime.preview_images) == ["b1", "c5", "c6", "c7", "c8"]
+    assert _admit(runtime, "c9")[0] == "queued"
+    assert list(runtime.preview_images) == ["b1", "c9"]
 
 
 def test_a_computer_step_without_a_picture_admits_nothing() -> None:

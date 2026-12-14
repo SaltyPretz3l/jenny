@@ -4,172 +4,36 @@ const fs = require('fs/promises');
 const path = require('path');
 const crypto = require('crypto');
 
-const {
-  inferLanguageFromPath,
-  normalizeArtifactKind,
-  normalizeGeneratedArtifactMetadata,
-  normalizeLanguage,
-  normalizeMimeType,
-} = require('./artifact-metadata-utils');
+const { normalizeMimeType } = require('./artifact-metadata-utils');
 const {
   ARTIFACT_ERROR_CODES,
   artifactError,
 } = require('./artifact-workspace-errors');
-const { parsePngDimensions } = require('./png-metadata-utils');
-const { createPreviewScreenshot } = require('./preview-screenshot-store');
 const { isJennyStateDirRoot } = require('./workspace-root-identity');
-const { ensureJennyDirGitignore } = require('./jenny-project-dir');
 const { ArtifactSessionAuthority, createSessionArtifactWorkspaceFacade } = require('./artifact-session-authority');
 const { cloneSessionArtifactsForBranch } = require('./artifact-branch-workspace');
 const { resolveRealPath, assertRealPathInside, assertSessionScratchDirUnredirected } = require('./artifact-scratch-containment');
 const { deleteSessionArtifactsForScope, prepareSessionArtifactDeletion } = require('./artifact-session-cleanup');
 const { removeFile } = require('./fs-remove-no-follow');
 const { removeTree } = require('./fs-remove-no-follow');
-const { isExternalOpenAllowed } = require('./shared/external-open-policy');
+const { installPrototypeMethods } = require('./shared/install-prototype-methods');
+const { artifactCreateMethods } = require('./artifact-workspace-create');
+const { artifactResolveMethods } = require('./artifact-workspace-resolve');
+const {
+  MAX_BINARY_ARTIFACT_BYTES,
+  RASTER_IMAGE_MIMES,
+  MAX_BRANCH_CLONE_TOTAL_BYTES,
+  MAX_BRANCH_CLONE_ENTRIES,
+  MAX_EDITABLE_BYTES,
+  SESSION_ARTIFACT_ROOT,
+  sanitizeSessionId,
+  isRedactedArtifactPath,
+  isDataUrlPreviewMimeType,
+  toRendererSafeArtifact,
+  isPathInside,
+  getEditableStateForContent,
+} = require('./artifact-workspace-names');
 
-const MAX_EDITABLE_BYTES = 512 * 1024;
-const RASTER_IMAGE_MIMES = new Map([['.png', 'image/png'], ['.jpg', 'image/jpeg'], ['.jpeg', 'image/jpeg'], ['.webp', 'image/webp'], ['.gif', 'image/gif'], ['.bmp', 'image/bmp']]);
-const MAX_BINARY_ARTIFACT_BYTES = 10 * 1024 * 1024;
-const MAX_BRANCH_CLONE_TOTAL_BYTES = 128 * 1024 * 1024;
-const MAX_BRANCH_CLONE_ENTRIES = 5000;
-const SESSION_ARTIFACT_ROOT = path.join('.jenny', 'artifacts');
-const REDACTED_PATH_TOKEN = '[redacted:path]';
-const IMAGE_PREVIEW_DATA_URL_MIME_TYPES = new Set([
-  'image/png',
-  'image/jpeg',
-  'image/jpg',
-  'image/webp',
-]);
-const EXTENSION_PATTERN = /^\.[a-z0-9]+(?:[._-][a-z0-9]+)*$/;
-
-function slugify(value, fallback = 'artifact') {
-  const normalized = String(value || '')
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '');
-  return normalized || fallback;
-}
-
-function sanitizeSessionId(sessionId) {
-  const normalized = String(sessionId || '')
-    .trim()
-    .replace(/[^a-zA-Z0-9_-]+/g, '-')
-    .replace(/-+/g, '-')
-    .replace(/^-+|-+$/g, '');
-  if (!normalized) {
-    throw artifactError(
-      ARTIFACT_ERROR_CODES.INVALID_SESSION,
-      'A valid session id is required for artifact operations.'
-    );
-  }
-  return normalized;
-}
-
-function buildArtifactId(sessionId, fileName) {
-  const seed = crypto.randomBytes(4).toString('hex');
-  return `artifact_file_${sanitizeSessionId(sessionId)}_${slugify(fileName, 'file')}_${seed}`;
-}
-
-function normalizeExtension(value) {
-  const normalized = String(value || '').trim().toLowerCase();
-  if (!normalized) {
-    return '';
-  }
-  const candidate = normalized.startsWith('.') ? normalized : `.${normalized}`;
-  if (!EXTENSION_PATTERN.test(candidate)) {
-    throw artifactError(
-      ARTIFACT_ERROR_CODES.EXTENSION_INVALID,
-      'Artifact extension must be a simple file extension.'
-    );
-  }
-  return candidate;
-}
-
-function isRedactedArtifactPath(value) {
-  return String(value || '').trim() === REDACTED_PATH_TOKEN;
-}
-
-function isDataUrlPreviewMimeType(value) {
-  return IMAGE_PREVIEW_DATA_URL_MIME_TYPES.has(String(value || '').trim().toLowerCase());
-}
-
-function toRendererSafeArtifact(artifact) {
-  if (!artifact || typeof artifact !== 'object') {
-    return artifact;
-  }
-  return {
-    ...artifact,
-    absolute_path: String(artifact.absolute_path || '').trim() ? REDACTED_PATH_TOKEN : '',
-  };
-}
-
-function isPathInside(pathImpl, parentPath, childPath) {
-  const relative = pathImpl.relative(parentPath, childPath);
-  return !relative.startsWith('..') && !pathImpl.isAbsolute(relative);
-}
-
-function getEditableStateForContent(content) {
-  return Buffer.byteLength(String(content || ''), 'utf8') <= MAX_EDITABLE_BYTES;
-}
-
-function extensionForArtifact({ artifactKind, language, extension, fileName }) {
-  const explicitExtension = normalizeExtension(extension);
-  if (explicitExtension) {
-    return explicitExtension;
-  }
-  const fileNameExtension = path.extname(String(fileName || '').trim()).toLowerCase();
-  if (fileNameExtension) {
-    return fileNameExtension;
-  }
-  const normalizedLanguage = normalizeLanguage(language);
-  const normalizedKind = normalizeArtifactKind(artifactKind);
-  if (normalizedKind === 'image') {
-    return '.png';
-  }
-  switch (normalizedLanguage) {
-    case 'markdown':
-      return '.md';
-    case 'javascript':
-      return '.js';
-    case 'typescript':
-      return '.ts';
-    case 'python':
-      return '.py';
-    case 'powershell':
-      return '.ps1';
-    case 'shell':
-    case 'bash':
-      return '.sh';
-    case 'json':
-      return '.json';
-    case 'html':
-      return '.html';
-    case 'css':
-      return '.css';
-    case 'yaml':
-      return '.yml';
-    case 'toml':
-      return '.toml';
-    case 'sql':
-      return '.sql';
-    default:
-      return normalizedKind === 'script' ? '.txt' : '.md';
-  }
-}
-
-function extensionForMimeType(mimeType) {
-  const normalized = String(mimeType || '').trim().toLowerCase();
-  if (normalized === 'image/png') return '.png';
-  if (normalized === 'image/jpeg' || normalized === 'image/jpg') return '.jpg';
-  if (normalized === 'image/webp') return '.webp';
-  return '';
-}
-
-function normalizeFileStem(value, fallback) {
-  const normalized = slugify(value, fallback);
-  return normalized || fallback;
-}
 class ArtifactWorkspaceService {
   constructor({
     configService,
@@ -280,180 +144,6 @@ class ArtifactWorkspaceService {
     if (!isPathInside(this._path, parentPath, targetPath)) {
       throw artifactError(code, message);
     }
-  }
-
-  async _writeSessionArtifact(sessionId, { prepare }, scope) {
-    const workspaceRoot = await this._requireWorkspaceRootForScope(scope);
-    const scratchDir = this._buildSessionScratchDir(workspaceRoot, sessionId);
-    this._assertSessionScopeCurrent(scope);
-    await this._fs.mkdir(scratchDir, { recursive: true });
-    this._assertSessionScopeCurrent(scope);
-    await ensureJennyDirGitignore(this._path.join(workspaceRoot, '.jenny'), { fs: this._fs });
-    this._assertSessionScopeCurrent(scope);
-
-    const realWorkspaceRoot = await this._fs.realpath(workspaceRoot);
-    this._assertSessionScopeCurrent(scope);
-    const realScratchDir = await this._fs.realpath(scratchDir);
-    this._assertSessionScopeCurrent(scope);
-    this._assertScratchDirUnredirected(realWorkspaceRoot, realScratchDir, sessionId);
-    this._assertPathInside(
-      realWorkspaceRoot,
-      realScratchDir,
-      ARTIFACT_ERROR_CODES.REAL_PATH_ESCAPES,
-      'Session scratch directory escapes the configured workspace root.'
-    );
-
-    const { artifactKind, title, fileStem, extension, write, metadata } = prepare();
-    let fileName = '';
-    let absolutePath = '';
-    await this._withArtifactWriteLock(`${realScratchDir}:create:${fileStem}${extension}`, async () => {
-      this._assertSessionScopeCurrent(scope);
-      fileName = `${fileStem}${extension}`;
-      absolutePath = this._path.join(realScratchDir, fileName);
-      let suffix = 2;
-      while (await this._pathExists(absolutePath)) {
-        this._assertSessionScopeCurrent(scope);
-        fileName = `${fileStem}-${suffix}${extension}`;
-        absolutePath = this._path.join(realScratchDir, fileName);
-        suffix += 1;
-      }
-      this._assertSessionScopeCurrent(scope);
-      await write(absolutePath, scope);
-    });
-
-    this._assertSessionScopeCurrent(scope);
-    const realWrittenPath = await this._fs.realpath(absolutePath);
-    this._assertSessionScopeCurrent(scope);
-    if (!isPathInside(this._path, realScratchDir, realWrittenPath)) {
-      await removeFile(absolutePath, { fsImpl: this._fs }).catch(() => {});
-      throw artifactError(
-        ARTIFACT_ERROR_CODES.REAL_PATH_ESCAPES,
-        'Artifact real path escaped the session scratch directory.'
-      );
-    }
-
-    const displayPath = this._path.relative(realWorkspaceRoot, realWrittenPath).replace(/\\/g, '/');
-    const normalizedMetadata = normalizeGeneratedArtifactMetadata(metadata({
-      fileName,
-      displayPath,
-      realWrittenPath,
-    }));
-
-    return {
-      output: `Created ${artifactKind} "${title}" at ${displayPath}`,
-      metadata: normalizedMetadata,
-    };
-  }
-
-  async createArtifact(sessionId, input = {}) {
-    return this._createArtifact(sanitizeSessionId(sessionId), input, null); }
-
-  async _createArtifact(sessionId, input = {}, admittedAuthority = null) {
-    const safeSessionId = sanitizeSessionId(sessionId);
-    const scope = this._captureSessionScope(safeSessionId, admittedAuthority);
-    return this._writeSessionArtifact(safeSessionId, {
-      prepare: () => {
-        const artifactKind = normalizeArtifactKind(input.artifactKind || input.artifact_kind);
-        const title = String(input.title || '').trim() || (artifactKind === 'script' ? 'Scratch script' : 'Scratch document');
-        const language = normalizeLanguage(input.language);
-        const requestedFileName = String(input.fileName || input.file_name || '').trim();
-        const extension = extensionForArtifact({
-          artifactKind,
-          language,
-          extension: input.extension,
-          fileName: requestedFileName,
-        });
-        const fileStem = normalizeFileStem(
-          requestedFileName ? this._path.basename(requestedFileName, this._path.extname(requestedFileName)) : title,
-          artifactKind === 'script' ? 'scratch-script' : 'scratch-doc'
-        );
-        const content = String(input.content || '');
-        return {
-          artifactKind,
-          title,
-          fileStem,
-          extension,
-          write: (absolutePath, writeScope) => this._writeFileAtomic(absolutePath, content, writeScope),
-          metadata: ({ fileName, displayPath, realWrittenPath }) => ({
-            artifact_id: buildArtifactId(safeSessionId, fileName),
-            artifact_kind: artifactKind,
-            title,
-            file_name: fileName,
-            display_path: displayPath,
-            absolute_path: realWrittenPath,
-            language: language || inferLanguageFromPath(fileName),
-            editable: getEditableStateForContent(content),
-            status: 'available',
-          }),
-        };
-      },
-    }, scope);
-  }
-
-  async createBinaryArtifact(sessionId, input = {}) {
-    return this._createBinaryArtifact(sanitizeSessionId(sessionId), input, null); }
-
-  async _createBinaryArtifact(sessionId, input = {}, admittedAuthority = null) {
-    const safeSessionId = sanitizeSessionId(sessionId);
-    const scope = this._captureSessionScope(safeSessionId, admittedAuthority);
-    if (input.previewScreenshot === true) {
-      return createPreviewScreenshot(this, safeSessionId, input, buildArtifactId, scope);
-    }
-    const content = Buffer.isBuffer(input.content)
-      ? input.content
-      : Buffer.from(input.content || []);
-    if (content.length > MAX_BINARY_ARTIFACT_BYTES) {
-      throw artifactError(
-        ARTIFACT_ERROR_CODES.OVERSIZED,
-        'Binary artifact exceeds Jenny\'s screenshot artifact limit.'
-      );
-    }
-
-    return this._writeSessionArtifact(safeSessionId, {
-      prepare: () => {
-        const artifactKind = normalizeArtifactKind(input.artifactKind || input.artifact_kind);
-        const mimeType = String(input.mimeType || input.mime_type || '').trim().toLowerCase();
-        const title = String(input.title || '').trim() || 'Generated image';
-        const requestedFileName = String(input.fileName || input.file_name || '').trim();
-        const extension = normalizeExtension(input.extension)
-          || this._path.extname(requestedFileName).toLowerCase()
-          || extensionForMimeType(mimeType)
-          || (artifactKind === 'image' ? '.png' : '.bin');
-        const fileStem = normalizeFileStem(
-          requestedFileName ? this._path.basename(requestedFileName, this._path.extname(requestedFileName)) : title,
-          artifactKind === 'image' ? 'generated-image' : 'binary-artifact'
-        );
-        return {
-          artifactKind,
-          title,
-          fileStem,
-          extension,
-          write: (absolutePath, writeScope) => this._writeBufferAtomic(absolutePath, content, writeScope),
-          metadata: ({ fileName, displayPath, realWrittenPath }) => {
-            const hasValidatedPngDimensions = (input.png_validated === true || input.pngValidated === true)
-              && Number(input.width) > 0
-              && Number(input.height) > 0;
-            const dimensions = mimeType === 'image/png' && !hasValidatedPngDimensions
-              ? parsePngDimensions(content)
-              : { width: 0, height: 0 };
-            return {
-              artifact_id: buildArtifactId(safeSessionId, fileName),
-              artifact_kind: artifactKind,
-              title,
-              file_name: fileName,
-              display_path: displayPath,
-              absolute_path: realWrittenPath,
-              language: '',
-              mime_type: mimeType,
-              width: Number(input.width || dimensions.width || 0),
-              height: Number(input.height || dimensions.height || 0),
-              editable: false,
-              status: 'available',
-            };
-          },
-        };
-      },
-    }, scope);
   }
 
   async readArtifact(sessionId, artifactId) {
@@ -567,155 +257,6 @@ class ArtifactWorkspaceService {
     const result = await this._openPathImpl(artifact.absolute_path);
     this._assertSessionScopeCurrent(scope);
     return { ok: !result, result, artifact: toRendererSafeArtifact(artifact) };
-  }
-
-  async resolveArtifact(sessionId, artifactId, { requireEditable = false } = {}) {
-    return this._resolveArtifactForSession(
-      sanitizeSessionId(sessionId), artifactId, { requireEditable }, null
-    );
-  }
-
-  async _resolveArtifactForSession(sessionId, artifactId, options = {}, admittedAuthority = null) {
-    const scope = this._captureSessionScope(sessionId, admittedAuthority);
-    return this._resolveArtifact(sessionId, artifactId, options, scope);
-  }
-
-  async _resolveArtifact(sessionId, artifactId, { requireEditable = false } = {}, scope) {
-    const targetId = String(artifactId || '').trim();
-    const safeSessionId = sanitizeSessionId(sessionId);
-    if (!targetId) {
-      throw artifactError(
-        ARTIFACT_ERROR_CODES.INVALID_ARTIFACT_ID,
-        'Artifact id is required.'
-      );
-    }
-
-    const workspaceRoot = await this._requireWorkspaceRootForScope(scope);
-    const sessionScratchDir = this._buildSessionScratchDir(workspaceRoot, safeSessionId);
-    const messages = await Promise.resolve(this._sessionMessageReader(safeSessionId));
-    this._assertSessionScopeCurrent(scope);
-    const toolResults = Array.isArray(messages) ? messages : [];
-    for (const message of toolResults) {
-      const artifacts = Array.isArray(message?.tool_result?.generated_artifacts)
-        ? message.tool_result.generated_artifacts
-        : [];
-      const match = artifacts.find((entry) => String(entry?.artifact_id || '').trim() === targetId);
-      if (!match) {
-        continue;
-      }
-      const normalized = normalizeGeneratedArtifactMetadata(match);
-      if (!normalized) {
-        continue;
-      }
-      const storedAbsolutePath = String(normalized.absolute_path || '').trim();
-      const resolvedPath = isRedactedArtifactPath(storedAbsolutePath)
-        ? this._path.resolve(this._path.join(workspaceRoot, normalized.display_path))
-        : this._path.resolve(storedAbsolutePath);
-      const rootResolved = this._path.resolve(workspaceRoot);
-      this._assertPathInside(
-        rootResolved,
-        resolvedPath,
-        ARTIFACT_ERROR_CODES.PATH_OUTSIDE_ROOT,
-        'Artifact path is outside the configured workspace root.'
-      );
-      const sessionScratchResolved = this._path.resolve(sessionScratchDir);
-      this._assertPathInside(
-        sessionScratchResolved,
-        resolvedPath,
-        ARTIFACT_ERROR_CODES.PATH_OUTSIDE_SCRATCH,
-        'Artifact path is outside the session scratch directory.'
-      );
-      // Symlink/junction guard: require the real path to stay within the
-      // real session scratch directory (which in turn lives inside the
-      // real workspace root). This blocks junctions that would let an
-      // artifact read/write escape the per-session sandbox even when the
-      // lexical path looks confined.
-      this._assertSessionScopeCurrent(scope);
-      const stats = await this._fs.stat(resolvedPath).catch(() => null);
-      this._assertSessionScopeCurrent(scope);
-      let effectivePath;
-      const realScratchDir = await this._fs
-        .realpath(sessionScratchResolved)
-        .catch(() => sessionScratchResolved);
-      this._assertSessionScopeCurrent(scope);
-      const realWorkspaceRoot = await this._fs
-        .realpath(rootResolved)
-        .catch(() => rootResolved);
-      this._assertSessionScopeCurrent(scope);
-      this._assertScratchDirUnredirected(realWorkspaceRoot, realScratchDir, safeSessionId);
-      this._assertPathInside(
-        realWorkspaceRoot,
-        realScratchDir,
-        ARTIFACT_ERROR_CODES.REAL_PATH_ESCAPES,
-        'Session scratch directory escapes the workspace root.'
-      );
-      const realParentDir = await this._fs
-        .realpath(this._path.dirname(resolvedPath))
-        .catch(() => this._path.dirname(resolvedPath));
-      this._assertSessionScopeCurrent(scope);
-      this._assertPathInside(
-        realScratchDir,
-        realParentDir,
-        ARTIFACT_ERROR_CODES.REAL_PATH_ESCAPES,
-        'Artifact real path escapes the session scratch directory.'
-      );
-      if (stats) {
-        const realPath = await this._fs.realpath(resolvedPath).catch(() => resolvedPath);
-        this._assertSessionScopeCurrent(scope);
-        this._assertPathInside(
-          realScratchDir,
-          realPath,
-          ARTIFACT_ERROR_CODES.REAL_PATH_ESCAPES,
-          'Artifact real path escapes the session scratch directory.'
-        );
-        effectivePath = realPath;
-      } else {
-        effectivePath = this._path.join(realParentDir, this._path.basename(resolvedPath));
-      }
-      const actualDisplayPath = this._path.relative(rootResolved, effectivePath).replace(/\\/g, '/');
-      const refreshed = {
-        ...normalized,
-        file_name: this._path.basename(effectivePath),
-        display_path: actualDisplayPath,
-        absolute_path: effectivePath,
-        status: stats?.isFile() ? 'available' : 'missing',
-        editable: Boolean(normalized.editable) && Boolean(stats?.isFile()) && Number(stats.size || 0) <= MAX_EDITABLE_BYTES,
-      };
-      if (requireEditable && !refreshed.editable) {
-        throw artifactError(
-          ARTIFACT_ERROR_CODES.NOT_EDITABLE,
-          'Artifact is not editable in Jenny.'
-        );
-      }
-      this._assertSessionScopeCurrent(scope);
-      return refreshed;
-    }
-    throw artifactError(
-      ARTIFACT_ERROR_CODES.NOT_FOUND,
-      'Artifact not found for this session.'
-    );
-  }
-
-  _assertArtifactCanExternalAction(artifact, actionName) {
-    if (artifact.status !== 'available') {
-      throw artifactError(
-        ARTIFACT_ERROR_CODES.FILE_UNAVAILABLE,
-        'Artifact file is unavailable.'
-      );
-    }
-    // Reveal only selects the file in the OS file manager and runs nothing, so
-    // it stays available for code artifacts. Open hands the path to the OS
-    // opener: the shared allowlist (services/shared/external-open-policy.js)
-    // applies to both the recorded name and the path actually passed.
-    if (actionName !== 'opened') return;
-    if ((artifact.artifact_kind === 'image' && RASTER_IMAGE_MIMES.get(this._path.extname(artifact.absolute_path).toLowerCase()) !== artifact.mime_type)
-      || !isExternalOpenAllowed(artifact.absolute_path)
-      || (artifact.file_name && !isExternalOpenAllowed(artifact.file_name))) {
-      throw artifactError(
-        ARTIFACT_ERROR_CODES.DANGEROUS_EXTENSION,
-        `Artifact extension is dangerous and cannot be ${actionName} externally.`
-      );
-    }
   }
 
   async _resolveRealPath(targetPath) {
@@ -964,6 +505,8 @@ class ArtifactWorkspaceService {
     return next;
   }
 }
+
+installPrototypeMethods(ArtifactWorkspaceService.prototype, artifactCreateMethods, artifactResolveMethods);
 
 module.exports = {
   MAX_BINARY_ARTIFACT_BYTES, RASTER_IMAGE_MIMES,

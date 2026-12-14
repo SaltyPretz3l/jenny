@@ -1,5 +1,5 @@
 (function(root,factory){
-  if(typeof module==='object' && module.exports){module.exports=factory(require('../shared/string-utils'));return;}
+  if(typeof module==='object' && module.exports){module.exports=factory(require('../../shared/string-utils'));return;}
   root.inventoryActivityList=factory(root.stringUtils);
 })(typeof globalThis!=='undefined'?globalThis:this,function(strings){
   'use strict';

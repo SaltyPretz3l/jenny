@@ -18,7 +18,7 @@
     || (typeof require === 'function' ? require('./renderer-dashboard-widgets-core') : {});
 
   const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
-    || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+    || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
   function resolvePrimitives(deps = {}) {
     return {

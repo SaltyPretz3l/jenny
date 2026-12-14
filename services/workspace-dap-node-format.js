@@ -23,7 +23,7 @@ const SCOPE_NAMES = {
 };
 
 const clip = (text, max) => (text.length > max ? `${text.slice(0, max)}...` : text);
-const isPlainObject = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+const { isRecord: isPlainObject } = require('./value-utils');
 const escapeRegExp = (ch) => ch.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const isHiddenStderr = (line) => HIDDEN_STDERR.some((prefix) => line.startsWith(prefix));
 

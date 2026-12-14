@@ -11,7 +11,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const ROOT = path.join(__dirname, '..');
-const { escapeHtml } = require('../renderer/shared/string-utils');
+const { escapeHtml } = require('../shared/string-utils');
 const inventoryCheckbox = require('../renderer/inventory/checkbox');
 const inventoryNumberInput = require('../renderer/inventory/number-input');
 const inventoryActionButton = require('../renderer/inventory/action-button');
@@ -60,9 +60,9 @@ test('the uninstall-window action button keeps its local escaper with the same s
 
 test('renderer escapeHtml copies stay limited to files that cannot reach string-utils', () => {
   const allowed = new Set([
-    'renderer/shared/string-utils.js', // the canonical helper
+    'shared/string-utils.js', // the canonical helper
+    'shared/safe-markdown.js', // standalone shared markdown renderer (zero sibling deps)
     // Load before renderer/shared/string-utils.js in index.html.
-    'renderer/shared/markdown-raw-html-policy.js',
     'renderer/shared/markdown-utils.js',
     // uninstall.html loads these without string-utils.
     'renderer/inventory/action-button.js',
@@ -82,7 +82,8 @@ test('renderer escapeHtml copies stay limited to files that cannot reach string-
     }
   };
   walk(path.join(ROOT, 'renderer'));
+  walk(path.join(ROOT, 'shared'));
   const unexpected = found.filter((file) => !allowed.has(file));
   assert.deepEqual(unexpected, [], `resolve escapeHtml from stringUtils instead of a local copy: ${unexpected.join(', ')}`);
-  assert.ok(found.includes('renderer/shared/string-utils.js'), 'the walk must see the canonical helper');
+  assert.ok(found.includes('shared/string-utils.js'), 'the walk must see the canonical helper');
 });

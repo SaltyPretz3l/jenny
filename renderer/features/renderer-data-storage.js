@@ -19,18 +19,25 @@
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   const jtn = (globalThis.jennyI18n && globalThis.jennyI18n.tn) || function (k, count, params, one, other) { return jt.call(null, k, count === 1 ? one : other, params); };
   const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
-    || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+    || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
   const MODAL_ID = 'data-storage-clear';
   const MEASURE_ALL = '*';
   const MIN_SHARE = 2;
 
   // Fixed id order is the tie-break for equal sizes; the list itself sorts by bytes.
-  const CATEGORY_ORDER = ['chats', 'artifacts', 'logs', 'caches', 'leftovers', 'engines', 'personal'];
-  function categoryCopy(id) {
+  const CATEGORY_ORDER = ['chats', 'artifacts', 'jenny_other', 'logs', 'caches', 'leftovers', 'engines', 'personal'];
+  function categoryCopy(id, row) {
     switch (id) {
       case 'chats': return { title: jt('dataStorage.chats.title', 'Chats & attachments'), help: jt('dataStorage.chats.help', 'Your chats, their attachments and history.'), noun: jt('dataStorage.chats.noun', 'chats') };
       case 'artifacts': return { title: jt('dataStorage.artifacts.title', 'Artifacts & generated images'), help: jt('dataStorage.artifacts.help', 'Files Jenny made for chats in this project.'), noun: jt('dataStorage.artifacts.noun', 'artifacts & generated images') };
+      case 'jenny_other': return {
+        title: jt('dataStorage.jenny_other.title', 'Other .jenny files'),
+        help: row && row.includesImageModelSet
+          ? jt('dataStorage.jenny_other.helpWithImageModels', "Files in this project's .jenny folder that Jenny does not manage (includes the image model set). Not cleared automatically.")
+          : jt('dataStorage.jenny_other.help', "Files in this project's .jenny folder that Jenny does not manage. Not cleared automatically."),
+        noun: jt('dataStorage.jenny_other.noun', 'other .jenny files'),
+      };
       case 'logs': return { title: jt('dataStorage.logs.title', 'Logs & diagnostics'), help: jt('dataStorage.logs.help', 'Kept 30 days to help fix problems. Clearing is safe.'), noun: jt('dataStorage.logs.noun', 'logs & diagnostics') };
       case 'caches': return { title: jt('dataStorage.caches.title', 'Caches'), help: jt('dataStorage.caches.help', 'Rebuilt automatically. Clearing can make the next start a little slower.'), noun: jt('dataStorage.caches.noun', 'caches') };
       case 'leftovers': return { title: jt('dataStorage.leftovers.title', 'Leftovers'), help: jt('dataStorage.leftovers.help', 'Copies kept by Reset, damaged files set aside, crash temp files.'), noun: jt('dataStorage.leftovers.noun', 'leftovers') };
@@ -64,6 +71,7 @@
         available: entry.available !== false,
         partial: entry.partial === true,
         locationDisplay: String(entry.locationDisplay || ''),
+        includesImageModelSet: entry.includesImageModelSet === true,
       }));
     rows.sort((a, b) => (b.bytes - a.bytes) || (CATEGORY_ORDER.indexOf(a.id) - CATEGORY_ORDER.indexOf(b.id)));
     const reported = result.totalBytes == null ? NaN : Number(result.totalBytes); // a partial re-measure reports null
@@ -128,8 +136,7 @@
     // The group's own card: the Settings nav button carries the same data-settings-section, so never query by it.
     const card = () => { const el = group(); return (el && el.closest('.settings-card')) || null; };
     const mount = () => doc.getElementById('dataStorageMount');
-    const isEnabled = () => state?.features?.featureFlags?.data_usage_page !== false
-      && typeof api()?.getStorageUsage === 'function' && Boolean(prim.field() && prim.button());
+    const isEnabled = () => typeof api()?.getStorageUsage === 'function' && Boolean(prim.field() && prim.button());
 
     // ── Rendering ────────────────────────────────────────────────────────────
     function ensureFrame() {
@@ -199,7 +206,7 @@
     }
 
     function rowHtml(id, row) {
-      const copy = categoryCopy(id);
+      const copy = categoryCopy(id, row);
       if (!copy) return '';
       return prim.field()({
         id: 'data-storage-' + id,
@@ -219,7 +226,7 @@
         if (!row.available || !row.locationDisplay) return;
         const field = rowsHost.querySelector('[data-settings-field="data-storage-' + row.id + '"] .settings-field-help');
         if (!field) return;
-        const copy = categoryCopy(row.id);
+        const copy = categoryCopy(row.id, row);
         field.insertAdjacentHTML('beforeend', ' <span class="data-storage-where">' + button({
           id: 'storage-reveal',
           label: row.locationDisplay,

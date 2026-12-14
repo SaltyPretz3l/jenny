@@ -58,6 +58,29 @@ test('attached and tool figures share the frame with Copy and Save as only, and 
   assert.equal(legacy.querySelector('img').getAttribute('alt'), 'chart');
 });
 
+test('row 143 S4: a source figure takes a viewer kind, no tools, a class, a split caption and a meta line; the defaults stay', () => {
+  const plain = figure.renderSourceFigure({ kind: 'attachment', id: 'att-1', sessionId: '', src: 'file:///a.png', alt: 'cat.png', caption: 'cat.png', labels: LABELS });
+  assert.deepEqual([...parse(plain).querySelectorAll('[data-image-action]')].map((b) => b.dataset.imageAction), ['copy', 'save-as'], 'an image keeps its copy and save-as tools');
+  assert.equal(parse(plain).querySelector('.inv-artifact-figure-meta'), null);
+  assert.equal(parse(plain).querySelector('.inv-artifact-figure-title').innerHTML, 'cat.png');
+  assert.equal(parse(plain).querySelector('.inv-artifact-figure-frame').getAttribute('title'), LABELS.viewAria);
+  const video = parse(figure.renderSourceFigure({
+    kind: 'attachment', viewerKind: 'video', id: 'vid-1', sessionId: '', src: 'file:///a_s01.jpg', alt: 'a<b>.mp4', caption: 'a<b>.mp4',
+    captionParts: ['a<b>', '.mp4'], meta: '0:08 · 8 stills, no sound', actions: [], className: 'inv-artifact-figure--video',
+    labels: { ...LABELS, viewAria: 'View the 8 stills from a', viewTitle: 'View the 8 stills' },
+  }));
+  const frame = video.querySelector('.inv-artifact-figure-frame');
+  assert.deepEqual([frame.dataset.imageViewerOpen, frame.dataset.imageId, frame.getAttribute('aria-label'), frame.getAttribute('title')], ['video', 'vid-1', 'View the 8 stills from a', 'View the 8 stills']);
+  assert.deepEqual([...video.querySelector('figure').classList], ['inv-artifact-figure', 'inv-artifact-figure--attachment', 'inv-artifact-figure--video']);
+  assert.equal(video.querySelector('.inv-artifact-figure-actions'), null, 'no tools');
+  const title = video.querySelector('.inv-artifact-figure-title');
+  assert.deepEqual([title.getAttribute('title'), title.textContent, video.querySelector('.attachment-name-stem').textContent, video.querySelector('.attachment-name-ext').textContent], ['a<b>.mp4', 'a<b>.mp4', 'a<b>', '.mp4']);
+  assert.equal(video.querySelector('figcaption b'), null);
+  assert.equal(video.querySelector('.inv-artifact-figure-title + .inv-artifact-figure-meta').textContent, '0:08 · 8 stills, no sound');
+  const noExt = parse(figure.renderSourceFigure({ kind: 'attachment', id: 'v', sessionId: '', src: 'file:///a.jpg', alt: 'x', caption: 'clip', captionParts: ['clip', ''], labels: LABELS }));
+  assert.equal(noExt.querySelector('.attachment-name-ext'), null);
+});
+
 test('pending figure reserves the image ratio, numeric strings included, and escapes its caption', () => {
   for (const [opts, ratio, size] of [[{}, null, ''], [{ width: 0, height: 768 }, null, ''],
     [{ width: 1024, height: 768 }, '--inv-image-ratio: 1024 / 768', '1024 × 768 · '], [{ width: '512', height: '512' }, '--inv-image-ratio: 512 / 512', '512 × 512 · ']]) {
@@ -142,3 +165,37 @@ test('a generated or tool picture gets a Pin tool after its others while the fla
   assert.ok(pin.querySelector('svg[aria-hidden="true"]'));
   assert.equal(parse(figure.renderFigure({ labels: LABELS })).querySelector('button'), null, 'an id-less figure has no tools');
 });
+
+// Merged from tests/inventory-artifact-figure-css.test.js (row 235 W4.6)
+(() => {
+  const assert = require('node:assert/strict');
+  const test = require('node:test');
+  const { assertDeclares, loadCascade } = require('./helpers/css-cascade');
+
+  // Scoped to the figure's own sheet.
+  const css = loadCascade({ sheets: ['renderer/inventory/inventory-artifact-figure.css'] });
+  const NARROW = '@container invfigure (max-width: 239px)';
+
+  // Gate 2026-10-14 F13: a 112 px chart thumbnail was covered by its hover
+  // cluster, so a click in the middle hit Copy instead of opening the viewer.
+  test('a narrow figure moves its tools out from over the image', () => {
+    assertDeclares(css, '.inv-artifact-figure:not(.inv-artifact-figure--attachment):not(.inv-artifact-figure--pending)', { container: 'invfigure / inline-size' });
+    assert.ok(css.rulesMatching(() => true, { at: NARROW }).length > 0, 'the narrow-figure container query exists');
+    assertDeclares(css, '.inv-artifact-figure-actions', { position: 'static', opacity: '1', 'pointer-events': 'auto' }, { at: NARROW });
+    // Off the dark overlay the light icon colour would vanish on a light theme.
+    assertDeclares(css, '.inv-artifact-figure-tool', { color: 'var(--text-muted)' }, { at: NARROW });
+  });
+
+  test('the narrow-figure overrides come after the base tool rules they override', () => {
+    const narrow = css.rulesMatching(() => true, { at: '@container invfigure' });
+    const base = css.rulesFor('.inv-artifact-figure-tool:focus-visible', { at: null });
+    assert.ok(narrow.length > 0 && base.length > 0);
+    assert.ok(Math.min(...narrow.map((rule) => rule.order)) > Math.max(...base.map((rule) => rule.order)));
+  });
+
+  test('attachments size to their content, so they never become an inline-size container', () => {
+    const attachment = css.rulesFor('.inv-artifact-figure--attachment');
+    assert.ok(attachment.length > 0);
+    assert.deepEqual(attachment.flatMap((rule) => rule.declarations.map(([prop]) => prop)).filter((prop) => /container/.test(prop)), []);
+  });
+})();

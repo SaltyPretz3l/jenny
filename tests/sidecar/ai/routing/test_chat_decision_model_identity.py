@@ -2,7 +2,7 @@
 
 Unit coverage for the overlay render/append function itself lives in
 `tests/sidecar/ai/context/test_runtime_overlays_model_identity.py`. This file
-covers only the wiring -- that the real `ChatRouter.build_chat_decision` call
+covers only the wiring -- that the real `AgentKernel.build_chat_decision` call
 site in `sidecar/ai/routing/chat_decision.py` actually reaches
 `append_model_identity_runtime_system_message` on every turn, including
 sub-agent (depth > 0) turns and turns with no `session_id` -- unlike the
@@ -20,9 +20,10 @@ from typing import Any
 
 from sidecar.ai.config import RuntimeConfig
 from sidecar.ai.context.builder import ContextBuilder
-from sidecar.ai.routing.router import ChatRouter
+from sidecar.ai.routing.router import AgentKernel
 from sidecar.ai.tools.models import GenerationResult
 from sidecar.runtime.chat_models import ChatRequestContext
+from tests.sidecar.fakes import StubMCPClient as _StubMCPClient
 
 
 class _StubEngine:
@@ -39,30 +40,12 @@ class _StubEngine:
         return None
 
 
-class _StubMCPClient:
-    @property
-    def available_tools(self) -> list[Any]:
-        return []
-
-    def tool_descriptor(self, _tool_name: str) -> Any | None:
-        return None
-
-    def execute_tool(
-        self,
-        tool_name: str,
-        arguments: dict[str, Any],
-        *,
-        timeout_seconds: float | None = None,
-    ) -> Any:
-        raise AssertionError("no tool calls are expected in this test")
-
-
-def _build_router(*, config: RuntimeConfig, engine: _StubEngine) -> ChatRouter:
+def _build_router(*, config: RuntimeConfig, engine: _StubEngine) -> AgentKernel:
     if not config.tools_workspace_root and not config.agent_workspace_root:
         config = replace(config, tools_workspace_root="C:/workspace")
     if config.mode == "chat":
         config = replace(config, mode="assist")
-    return ChatRouter(
+    return AgentKernel(
         config=config,
         engine=engine,
         mcp_client=_StubMCPClient(),
@@ -77,7 +60,7 @@ def _spy_model_identity_overlay(monkeypatch: Any) -> list[dict[str, Any]]:
         calls.append(kwargs)
 
     monkeypatch.setattr(
-        "sidecar.ai.routing.chat_decision.append_model_identity_runtime_system_message",
+        "sidecar.ai.routing.system_messages.append_model_identity_runtime_system_message",
         spy,
     )
     return calls

@@ -25,9 +25,10 @@ from sidecar.ai.context.runtime_message_markers import (
     PRIMARY_CHAT_OVERLAY_HEADING,
     RUNTIME_SYSTEM_MESSAGE_HEADINGS,
 )
-from sidecar.ai.routing.router import ChatRouter
+from sidecar.ai.routing.router import AgentKernel
 from sidecar.ai.tools.models import GenerationResult
 from sidecar.runtime.chat_models import ChatRequestContext
+from tests.sidecar.fakes import StubMCPClient as _StubMCPClient
 
 
 class _CapturingEngine:
@@ -45,18 +46,6 @@ class _CapturingEngine:
         return None
 
 
-class _StubMCPClient:
-    @property
-    def available_tools(self) -> list[Any]:
-        return []
-
-    def tool_descriptor(self, _tool_name: str) -> Any | None:
-        return None
-
-    def execute_tool(self, *_args: Any, **_kwargs: Any) -> Any:
-        raise AssertionError("no tool calls are expected in this test")
-
-
 def _model_facing(
     *, session_role: str | None, user_text: str = "hello", engine_type: str = "mock"
 ) -> list[dict[str, object]]:
@@ -67,7 +56,7 @@ def _model_facing(
         mode="assist",
     )
     engine = _CapturingEngine()
-    router = ChatRouter(
+    router = AgentKernel(
         config=config,
         engine=engine,
         mcp_client=_StubMCPClient(),

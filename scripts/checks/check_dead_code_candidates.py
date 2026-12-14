@@ -35,15 +35,29 @@ ROOT = Path(__file__).resolve().parents[2]
 ENTRYPOINTS = [
     ROOT / "index.html",
     ROOT / "mermaid-frame.html",
+    ROOT / "sketch-frame.html",
     # Hosted browser client: scripts/build-browser.js copies this page and
     # bundles its app.js with esbuild (the page's <script src> names it).
     ROOT / "renderer" / "browser" / "index.html",
+    # Remote Control phone PWA: scripts/build-remote-pwa.js copies index.html
+    # and bundles app.js and sw.js (index.html uses root-relative /app.js).
+    ROOT / "renderer" / "remote" / "index.html",
+    ROOT / "renderer" / "remote" / "app.js",
+    ROOT / "renderer" / "remote" / "sw.js",
+    # Computer Use overlay surfaces loaded directly by BrowserWindow.loadFile.
+    ROOT / "renderer" / "computer-pill" / "frame.html",
+    ROOT / "renderer" / "computer-pill" / "pill.html",
     ROOT / "main.js",
     ROOT / "preload.js",
     ROOT / "tests" / "helpers" / "renderer-shell-harness-support.js",
     ROOT / "package.json",
     ROOT / "scripts" / "checks" / "run_all.py",
 ]
+
+# Pure contract/vocabulary modules intentionally referenced only by tests and docs.
+CONTRACT_ONLY_ALLOWLIST = (
+    "services/team/project-reasons.js",
+)
 
 # Files loaded by a computed path no static pattern can follow. Globs are
 # relative to ROOT and evaluated at scan time.
@@ -112,9 +126,9 @@ RE_HTML_SCRIPT = re.compile(
     r"<script\b[^>]*\bsrc\s*=\s*(?P<quote>['\"])(?P<ref>[^'\"]+)(?P=quote)"
 )
 # App-root-relative lazy script paths: ensureScript({ src: 'renderer/...js' }),
-# script.src = 'renderer/...js', lazy-pane tables, and './renderer/...' workers.
+# script.src = 'renderer/...js', lazy-pane/board manifests, and './renderer/...' workers.
 RE_APP_ROOT_SCRIPT = re.compile(
-    r"(?P<quote>['\"])(?:\./)?(?P<ref>renderer/[A-Za-z0-9_./-]+\.js)(?P=quote)"
+    r"(?P<quote>['\"])(?:\./)?(?P<ref>(?:renderer|shared|services/boards)/[A-Za-z0-9_./-]+\.js)(?P=quote)"
 )
 # path.join(__dirname, 'a', 'b.js') / path.resolve(__dirname, '..', 'x.html')
 RE_DIRNAME_JOIN = re.compile(
@@ -342,6 +356,10 @@ def launcher_targets(files: list[Path]) -> set[Path]:
 
 def _initial_entries() -> list[Path]:
     entries = {p.resolve() for p in ENTRYPOINTS if p.exists()}
+    for rel_path in CONTRACT_ONLY_ALLOWLIST:
+        candidate = ROOT / rel_path
+        if candidate.is_file():
+            entries.add(candidate.resolve())
     for pattern in DYNAMIC_ENTRY_GLOBS:
         entries.update(p.resolve() for p in ROOT.glob(pattern) if p.is_file())
     entries.update(package_script_targets(ROOT))

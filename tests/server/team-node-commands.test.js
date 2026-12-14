@@ -9,6 +9,7 @@ const nodeTest = require('node:test');
 
 const { createNodeRates } = require('../../server/team/node-commands');
 const { MARKER, closeHook, createNodeCommandsFixture, model, registerParams, until } = require('./helpers/team-node-fixture');
+require('./helpers/no-disk-flush').stubForFile();
 
 // A hang fails its own test instead of the whole file.
 const test = (name, fn) => nodeTest(name, { timeout: 20_000 }, fn);

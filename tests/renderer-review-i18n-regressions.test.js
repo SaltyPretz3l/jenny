@@ -7,7 +7,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { createRequire } = require('node:module');
 const { JSDOM } = require('jsdom');
-const { createI18n } = require('../renderer/shared/i18n-utils');
+const { createI18n } = require('../shared/i18n-utils');
 
 function localizedModule(relative, i18n) {
   const filename = path.resolve(__dirname, '..', relative);
@@ -19,15 +19,16 @@ function localizedModule(relative, i18n) {
 
 test('setup status translations remain inside their aria-label attributes', async (t) => {
   const hostile = 'Translated " data-injected="yes';
-  const i18n = { t: (key, fallback) => ['setup.hub.pending', 'setup.hub.needsAttention', 'setup.hub.running'].includes(key) ? hostile : fallback };
-  const sceneModule = localizedModule('renderer/features/setup-scenes/scene-setup-hub.js', i18n);
+  const i18n = { t: (key, fallback) => key.startsWith('setup.firstRun.glyph') ? hostile : fallback };
+  const sceneModule = localizedModule('renderer/features/setup-scenes/scene-first-run-sheet.js', i18n);
   const dom = new JSDOM('<div id="root"></div>');
   const host = dom.window.document.getElementById('root');
-  const scene = sceneModule.createScene({ state: { steps: {} },
-    setupService: { detectOllama: async () => ({ installed: true, running: true }) } });
+  const route = () => ({ title: () => 'Row', description: () => '', presence: () => 'present',
+    view: () => ({ glyph: 'pending', badgeHtml: '', detailHtml: '', ready: false }), mount() {}, dispose() {} });
+  const scene = sceneModule.createScene({ variant: 'reopened', shellState: {}, routeFactories: { ollama: route, builtin: route, server: route } });
   t.after(() => { scene.dispose(); dom.window.close(); });
   scene.mount(host);
-  const glyph = () => host.querySelector('[data-setup-model-route] .setup-hub-glyph');
+  const glyph = () => host.querySelector('.setup-hub-glyph');
   assert.equal(glyph().getAttribute('aria-label'), hostile);
   assert.equal(host.querySelector('[data-injected]'), null);
   await new Promise((resolve) => setImmediate(resolve));

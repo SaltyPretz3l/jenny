@@ -14,8 +14,8 @@ const vm = require('node:vm');
 const { JSDOM } = require('jsdom');
 
 const { normalizePersistedToolResultMetadata } = require('../services/backend/tool-result-diff-metadata');
-const messageUtils = require('../renderer/chat/renderer-turn-tree-projector-message-utils');
-const { projectTurnRows } = require('../renderer/chat/renderer-turn-row-projector');
+const messageUtils = require('../shared/renderer-turn-tree-projector-message-utils');
+const { projectTurnRows } = require('../renderer/chat/renderer-stream-rehydrate');
 const { createTurnRowRenderUtils } = require('../renderer/chat/renderer-turn-row-render-utils');
 
 const REAL_TOOL_METADATA = Object.freeze({
@@ -60,6 +60,26 @@ test('message-derived projection metadata keeps ask_user result_kind and answers
   assert.deepEqual(cloned.answers, REAL_TOOL_METADATA.answers);
   assert.notEqual(cloned.answers, REAL_TOOL_METADATA.answers);
   assert.equal(messageUtils.cloneSubagentReportMetadata({ result_kind: 'something_else' }), null);
+});
+
+test('a composer note beside the picks survives the persisted normalizer and the message-derived clone', () => {
+  const withNote = { ...REAL_TOOL_METADATA, note: `  Also check Windows.${'x'.repeat(2100)}  ` };
+  const persisted = normalizePersistedToolResultMetadata(withNote);
+  assert.equal(persisted.note.length, 2000);
+  assert.ok(persisted.note.startsWith('Also check Windows.'));
+  assert.deepEqual(persisted.answers, REAL_TOOL_METADATA.answers);
+  const cloned = messageUtils.cloneSubagentReportMetadata(withNote);
+  assert.equal(cloned.note, persisted.note);
+  assert.deepEqual(cloned.answers, REAL_TOOL_METADATA.answers);
+
+  for (const blank of ['   ', '', 7, null]) {
+    assert.equal('note' in normalizePersistedToolResultMetadata({ ...REAL_TOOL_METADATA, note: blank }), false);
+    assert.equal('note' in messageUtils.cloneSubagentReportMetadata({ ...REAL_TOOL_METADATA, note: blank }), false);
+  }
+  // A declined result has no note to keep.
+  const declined = { result_kind: 'user_questions_declined', note: 'stray' };
+  assert.equal('note' in normalizePersistedToolResultMetadata(declined), false);
+  assert.equal('note' in messageUtils.cloneSubagentReportMetadata(declined), false);
 });
 
 test('hydration-shaped events render the settled receipt end-to-end through the real whitelist', () => {
@@ -193,8 +213,9 @@ test('late persisted ask_user call owns its earlier execution before the answer'
   assert.equal(call.tool_call_id, 'c1');
   assert.equal(call.payload.state, 'completed');
   assert.equal(call.payload.user_questions_result_kind, 'user_questions_answered');
-  assert.deepEqual(call.source_events, ['t:tool_executing', 't:tool_use']);
-  assert.deepEqual(rows.flatMap(row => row.source_events).sort(), events.map(event => event.event_id).sort());
+  assert.ok(call.source_events.includes('t:tool_executing'));
+  assert.ok(call.source_events.includes('t:tool_use'));
+  assert.deepEqual([...new Set(rows.flatMap(row => row.source_events))].sort(), events.map(event => event.event_id).sort());
   assert.deepEqual(events.map(event => event.kind), [
     'tool_executing', 'tool_result', 'assistant_text_segment', 'tool_use',
   ], 'projection must not rewrite the canonical record');
@@ -292,7 +313,7 @@ test('production wiring persists an expired question through the session-message
   });
 });
 
-test('stream tool handlers register the browser global name the bindings fall back to', () => {
+test('stream tool handlers register the browser global name the bindings fall back to', (t) => {
   const source = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'chat', 'renderer-stream-handler-tools.js'), 'utf8');
   const sandbox = {};
   sandbox.globalThis = sandbox;
@@ -300,7 +321,31 @@ test('stream tool handlers register the browser global name the bindings fall ba
   assert.equal(typeof sandbox.rendererStreamHandlerTools, 'object');
   assert.equal(typeof sandbox.rendererStreamHandlerTools.markUserQuestionsStale, 'function');
 
-  const bindingsSource = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'chat', 'renderer-chat-event-transcript-bindings.js'), 'utf8');
-  assert.match(bindingsSource, /globalThis\.rendererStreamHandlerTools/);
-  assert.doesNotMatch(bindingsSource, /rendererStreamToolHandlers/);
+  // Browser shape: the tools module's global is what the transcript bindings hand to the
+  // user-questions actions. Record that hand-off; a retired-name decoy must not be picked up.
+  const actionsModule = require('../renderer/chat/renderer-user-questions-actions');
+  const transcriptBindings = require('../renderer/chat/renderer-chat-event-transcript-bindings');
+  const { window } = new JSDOM('<!doctype html><body><div id="chatTimeline"></div></body>');
+  const realCreate = actionsModule.createUserQuestionsActions;
+  const hadTools = Object.prototype.hasOwnProperty.call(globalThis, 'rendererStreamHandlerTools');
+  const previousTools = globalThis.rendererStreamHandlerTools;
+  const received = [];
+  actionsModule.createUserQuestionsActions = (deps) => { received.push(deps.streamToolHandlers); return realCreate(deps); };
+  globalThis.rendererStreamHandlerTools = sandbox.rendererStreamHandlerTools;
+  globalThis.rendererStreamToolHandlers = { decoy: true };
+  t.after(() => {
+    actionsModule.createUserQuestionsActions = realCreate;
+    if (hadTools) globalThis.rendererStreamHandlerTools = previousTools; else delete globalThis.rendererStreamHandlerTools;
+    delete globalThis.rendererStreamToolHandlers;
+    window.close();
+  });
+  const bindings = transcriptBindings.createTranscriptEventBindings({
+    chatTimeline: window.document.getElementById('chatTimeline'),
+    state: { currentSessionId: 'session-a', ui: {} },
+    appendClientLog() {},
+  });
+  t.after(() => bindings.dispose?.());
+
+  assert.equal(received.length, 1);
+  assert.equal(received[0], sandbox.rendererStreamHandlerTools, 'bindings read the global the tools module registers');
 });

@@ -137,7 +137,7 @@ test('ask card renders per-question skip for unresolved questions only', () => {
   // q3 is the only unresolved question -> exactly one skip button.
   assert.equal((markup.match(/data-interactive-skip-question="true"/g) || []).length, 1);
   assert.match(markup, /title="Skip this question"/);
-  assert.match(markup, /data-interactive-skip-question="true"[^>]*\n[^>]*data-question-id="q3"/);
+  assert.match(markup, /<button[^>]*data-interactive-skip-question="true"[^>]*data-question-id="q3"[^>]*>/);
   assert.match(markup, /data-question-state="answered"/);
   assert.match(markup, /data-question-state="skipped"/);
   assert.match(markup, /interactive-question-skipped-note/);
@@ -152,10 +152,10 @@ test('ask card renders the Other input only inside its own question', () => {
   const markup = buildInteractivePanelMarkup(makeBatch(), draft, makeHelpers());
 
   assert.equal((markup.match(/data-interactive-other-input="true"/g) || []).length, 1);
-  assert.match(markup, /data-interactive-other-input="true"[^>]*\n[^>]*data-batch-id="qb_stacked"\n[^>]*data-question-id="q1"/);
+  assert.match(markup, /<input[^>]*data-interactive-other-input="true"[^>]*data-batch-id="qb_stacked"[^>]*data-question-id="q1"[^>]*>/);
   // Empty text -> confirm stays disabled, submit stays disabled.
-  assert.match(markup, /data-interactive-other-confirm="true"[^>]*\n\s*disabled/);
-  assert.match(markup, /data-interactive-submit="true"\n[^>]*data-batch-id="qb_stacked"\n\s*disabled/);
+  assert.match(markup, /<button[^>]*\bdisabled\b[^>]*data-interactive-other-confirm="true"[^>]*>/);
+  assert.match(markup, /<button[^>]*\bdisabled\b[^>]*data-interactive-submit="true"[^>]*data-batch-id="qb_stacked"[^>]*>/);
 });
 
 test('ask card footer gates submit on full resolution and offers skip-all only when 2+ remain', () => {
@@ -163,7 +163,7 @@ test('ask card footer gates submit on full resolution and offers skip-all only w
   const helpers = makeHelpers();
 
   const fresh = buildInteractivePanelMarkup(batch, makeDraft(), helpers);
-  assert.match(fresh, /data-interactive-submit="true"\n[^>]*data-batch-id="qb_stacked"\n\s*disabled/);
+  assert.match(fresh, /<button[^>]*\bdisabled\b[^>]*data-interactive-submit="true"[^>]*data-batch-id="qb_stacked"[^>]*>/);
   assert.match(fresh, /Skip all \(3\)/);
   assert.match(fresh, /3 questions remaining\./);
 
@@ -172,7 +172,7 @@ test('ask card footer gates submit on full resolution and offers skip-all only w
     makeDraft({ selections: { q1: 'oauth', q2: 'evergreen' }, skippedByQuestionId: { q3: true } }),
     helpers
   );
-  assert.doesNotMatch(resolved, /data-interactive-submit="true"\n[^>]*data-batch-id="qb_stacked"\n\s*disabled/);
+  assert.doesNotMatch(resolved, /<button[^>]*\bdisabled\b[^>]*data-interactive-submit="true"[^>]*data-batch-id="qb_stacked"[^>]*>/);
   assert.doesNotMatch(resolved, /data-interactive-skip-all/);
   assert.match(resolved, /Review answers - some were skipped\./);
 });

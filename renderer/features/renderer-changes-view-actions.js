@@ -20,9 +20,63 @@
 
   const TYPING_SELECTOR = 'input, textarea, select, [contenteditable=""], [contenteditable="true"]';
   const WORKING_TREE_FILE = '.file-diff[data-diff-id^="wt:"]';
+  const THIS_CHAT_FILE = '.file-diff[data-diff-id^="tc:"]';
   // The focusable header of a file on either page.
   const FILE_HEADERS = '[data-file-diff-toggle], .changes-history-file[data-changes-item]';
   const OPEN_FILE_EVENT = 'ide:open-file-at-line';
+
+  function filterHistoryTurns(turns, filter) {
+    const needle = String(filter || '').trim().toLowerCase();
+    const list = Array.isArray(turns) ? turns : [];
+    if (!needle) return list;
+    const out = [];
+    for (const turn of list) {
+      const files = Array.isArray(turn && turn.files)
+        ? turn.files.filter((file) => String((file && file.path) || '').toLowerCase().includes(needle))
+        : [];
+      if (files.length) out.push({ ...turn, files });
+    }
+    return out;
+  }
+
+  function captureFocusKey(element) {
+    if (!element || typeof element.closest !== 'function') return null;
+    const gap = element.closest('[data-changes-gap-at]');
+    if (gap) return { attr: 'data-changes-gap-at', value: gap.getAttribute('data-changes-gap-at'), diffId: gap.closest('.file-diff')?.getAttribute('data-diff-id') || '' };
+    const edit = element.closest('[data-changes-edit-step]');
+    if (edit) return { attr: 'data-changes-edit-step', value: edit.getAttribute('data-changes-edit-step'), editIndex: edit.getAttribute('data-changes-edit-index') || '' };
+    const toggle = element.closest('[data-file-diff-toggle]');
+    if (toggle) return { attr: 'data-diff-id', value: toggle.getAttribute('data-diff-id'), within: '[data-file-diff-toggle]' };
+    const open = element.closest('[data-changes-open-workspace]');
+    if (open) return { attr: 'data-changes-file-path', value: open.getAttribute('data-changes-file-path') || '', within: '[data-changes-open-workspace]' };
+    const undo = element.closest('[data-changes-undo], [data-changes-redo]');
+    if (undo) return { turnAction: undo.getAttribute('data-changes-undo') || undo.getAttribute('data-changes-redo') || '' };
+    const item = element.closest('[data-changes-item]');
+    if (item) return { attr: 'data-changes-item', value: item.getAttribute('data-changes-item') };
+    return null;
+  }
+
+  function restoreFocusKey(container, key) {
+    if (!key || !container) return false;
+    if (key.turnAction) {
+      const target = findTurnAction(container, key.turnAction);
+      if (target && typeof target.focus === 'function') { target.focus({ preventScroll: true }); return true; }
+      return false;
+    }
+    const candidates = container.querySelectorAll(key.within || `[${key.attr}]`);
+    for (const candidate of candidates) {
+      if (candidate.getAttribute(key.attr) !== key.value) continue;
+      if (key.diffId && candidate.closest('.file-diff')?.getAttribute('data-diff-id') !== key.diffId) continue;
+      if (key.editIndex !== undefined && (candidate.getAttribute('data-changes-edit-index') || '') !== key.editIndex) continue;
+      if (typeof candidate.focus === 'function') { candidate.focus({ preventScroll: true }); return true; }
+    }
+    if (key.diffId) {
+      const fallback = Array.from(container.querySelectorAll('[data-file-diff-toggle]'))
+        .find((el) => el.getAttribute('data-diff-id') === key.diffId);
+      if (fallback && typeof fallback.focus === 'function') { fallback.focus({ preventScroll: true }); return true; }
+    }
+    return false;
+  }
 
   function isTyping(target) {
     return Boolean(target && typeof target.closest === 'function' && target.closest(TYPING_SELECTOR));
@@ -133,13 +187,21 @@
       function resolveFile(rowEl) {
         const active = doc.activeElement;
         const anchor = rowEl || (active && pageEl.contains(active) ? active : null);
-        // Working tree and Whole branch rows are both `wt:` rows; only This chat reads the ledger.
+        // Working tree and Whole branch rows are `wt:` rows; This chat inline rows are `tc:` rows.
         const working = pageEl.dataset.changesScope === 'working_tree' || pageEl.dataset.changesScope === 'branch';
         let fileEl = anchor ? anchor.closest(WORKING_TREE_FILE) : null;
         if (!fileEl && !rowEl && working) fileEl = pageEl.querySelector(WORKING_TREE_FILE);
         if (fileEl) return { source: 'working_tree', path: fileEl.getAttribute('data-diff-id').slice(3) };
-        // A hidden ledger keeps its last detail in memory while the Working tree shows.
-        const detail = working ? null : deps.getLedgerDetail();
+        if (!working) {
+          let tcEl = anchor ? anchor.closest(THIS_CHAT_FILE) : null;
+          if (!tcEl && !rowEl) tcEl = pageEl.querySelector(THIS_CHAT_FILE);
+          if (tcEl && typeof deps.getLedgerFile === 'function') {
+            const info = deps.getLedgerFile(tcEl.getAttribute('data-diff-id').slice(3));
+            if (info && info.path) return { source: 'ledger', path: info.path, detail: info };
+          }
+        }
+        // Fallback for suggestion detail page or legacy ledger detail.
+        const detail = working ? null : deps.getLedgerDetail?.();
         return detail && detail.path ? { source: 'ledger', path: detail.path, detail } : { source: '', path: '' };
       }
 
@@ -155,7 +217,7 @@
         openInIde: (_line, rowEl) => {
           const file = resolveFile(rowEl);
           if (file.source === 'working_tree') deps.openWorkingTreeFile(file.path);
-          else if (file.detail?.changeId) deps.openLedgerChange?.(file.detail.changeId);
+          else if (file.detail?.changeId || file.path) deps.openLedgerChange?.(file.detail?.changeId || '', { path: file.path });
         },
         openFileAtLine: (line, rowEl) => {
           win.dispatchEvent(new win.CustomEvent(OPEN_FILE_EVENT, {
@@ -216,5 +278,263 @@
     return { attach, dispose };
   }
 
-  return { buildFileMenuItems, buildUnifiedPatch, createChangesPageActions, findTurnAction, isTyping, nextItemKey, scrollTurnIntoView };
+  // "?" tooltip popover mounted outside <ul role="listbox"> for valid ARIA.
+  function createTooltipPopover({ getMountEl, getItemElements, getElementKey, getText }) {
+    let popover = null;
+    let anchor = null;
+
+    function close() {
+      if (anchor) anchor.removeAttribute('aria-describedby');
+      anchor = null;
+      if (popover && popover.parentNode) popover.parentNode.removeChild(popover);
+      popover = null;
+    }
+
+    function open(key) {
+      close();
+      const mountEl = getMountEl();
+      const text = getText(key);
+      const target = getItemElements().find((el) => getElementKey(el) === key);
+      const container = mountEl && mountEl.querySelector('.changes-view');
+      if (!text || !target || !container) return;
+      const doc = mountEl.ownerDocument;
+      popover = doc.createElement('div');
+      popover.className = 'changes-popover';
+      popover.setAttribute('role', 'tooltip');
+      popover.id = 'changes-popover';
+      popover.textContent = text;
+      target.setAttribute('aria-describedby', popover.id);
+      anchor = target;
+      container.appendChild(popover);
+    }
+
+    function handleFocusOut(event) {
+      const mountEl = getMountEl();
+      if (popover && mountEl && !mountEl.contains(event.relatedTarget)) close();
+    }
+
+    return { close, open, isOpen: () => Boolean(popover), handleFocusOut };
+  }
+
+  function createChangesViewEvents(ctx) {
+    const SUGGESTION_PREFIX = ctx.suggestionPrefix || 's:';
+
+    function handleSuggestedClick(target) {
+      if (ctx.actions.handleClick(target)) return true;
+      if (target.closest('[data-changes-show-history]')) { ctx.onShowHistory(); return true; }
+      if (target.closest('[data-changes-show-suggested]')) { ctx.onShowSuggested(); return true; }
+      if (target.closest('[data-changes-back-to-chat]')) { ctx.onBackToChatClick(); return true; }
+      const explain = target.closest('[data-changes-explain]');
+      if (explain) {
+        ctx.togglePopover(SUGGESTION_PREFIX + explain.getAttribute('data-changes-explain'));
+        return true;
+      }
+      return false;
+    }
+
+    function handleClick(event) {
+      const mountEl = ctx.getMountEl();
+      const target = event.target;
+      if (!target || typeof target.closest !== 'function' || !mountEl || !mountEl.contains(target)) return;
+      const barHost = target.closest('[data-changes-bar-host]');
+      if (barHost) { const bar = ctx.getBar(); if (bar) bar.handleClick(event, barHost); return; }
+      if (handleSuggestedClick(target)) return;
+      const undo = ctx.getUndo();
+      for (const [attr, method] of [['data-changes-undo', 'openUndo'], ['data-changes-redo', 'redo']]) {
+        const control = target.closest(`[${attr}]`);
+        if (!control || control.disabled || !undo || typeof undo[method] !== 'function') continue;
+        const turn = ctx.getTurns().find((item) => item.turnId === control.getAttribute(attr));
+        if (turn) undo[method](turn, ctx.undoOptions(turn));
+        return;
+      }
+      if (target.closest('[data-changes-back]')) { ctx.showList(); return; }
+      const editStep = target.closest('[data-changes-edit-step]');
+      if (editStep) {
+        ctx.selectEdit(editStep.getAttribute('data-changes-edit-step'), Number(editStep.getAttribute('data-changes-edit-index')));
+        return;
+      }
+      const gitLink = target.closest('[data-changes-open-git]');
+      if (gitLink) { if (ctx.openInGit) ctx.openInGit(gitLink.getAttribute('data-changes-open-git')); return; }
+      const workspaceLink = target.closest('[data-changes-open-workspace]');
+      if (workspaceLink && ctx.openInWorkspace) {
+        ctx.openInWorkspace(workspaceLink.getAttribute('data-changes-open-workspace'), {
+          path: workspaceLink.getAttribute('data-changes-file-path') || '',
+          sessionId: ctx.getSessionId(),
+        });
+        return;
+      }
+      const diffToggle = target.closest('[data-file-diff-toggle]');
+      if (diffToggle) {
+        const diffId = String(diffToggle.getAttribute('data-diff-id') || '');
+        if (diffId.startsWith('tc:')) ctx.toggleFile(diffId.slice(3));
+        return;
+      }
+      const item = target.closest('[data-changes-item]');
+      if (item) ctx.openItem(item.getAttribute('data-changes-item'));
+    }
+
+    function handleInput(event) {
+      const target = event.target;
+      if (!target || typeof target.closest !== 'function') return;
+      if (target.closest('[data-changes-tc-filter-input]')) {
+        ctx.onFilterInput(String(target.value || '').slice(0, 200));
+        return;
+      }
+      const barHost = target.closest('[data-changes-bar-host]');
+      const bar = ctx.getBar();
+      if (barHost && bar) bar.handleInput(event, barHost);
+    }
+
+    function handleKeydown(event) {
+      const mountEl = ctx.getMountEl();
+      if (!mountEl || !mountEl.contains(event.target)) return;
+      if (event.key === 'Escape' && ctx.isFilterOpen() && event.target.closest?.('[data-changes-tc-filter-input]')) {
+        event.preventDefault();
+        if (typeof event.stopPropagation === 'function') event.stopPropagation();
+        if (ctx.getFilter()) {
+          const input = mountEl.querySelector('[data-changes-tc-filter-input]');
+          if (input) input.value = '';
+          ctx.onFilterInput('');
+          return;
+        }
+        ctx.toggleFilter();
+        return;
+      }
+      const bar = ctx.getBar();
+      if (ctx.getMode() === 'suggestion' && bar) {
+        const barHost = mountEl.querySelector('[data-changes-bar-host]');
+        if (barHost && bar.handleKeydown(event, barHost)) return;
+      }
+      if (isTyping(event.target) || ctx.actions.handleKeydown(event)) return;
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      if (event.key === 'Escape') {
+        if (ctx.popover.isOpen()) { ctx.popover.close(); event.preventDefault(); return; }
+        if (ctx.getMode() === 'suggestion') { ctx.showList(); event.preventDefault(); }
+        return;
+      }
+      const item = event.target.closest && (
+        event.target.closest('[data-changes-item]')
+        || (ctx.host === 'panel' && ctx.getMode() === 'history' ? event.target.closest('[data-file-diff-toggle]') : null)
+      );
+      if (!item) return;
+      const els = ctx.itemElements();
+      const keys = els.map(ctx.elementKey);
+      const index = keys.indexOf(ctx.elementKey(item));
+      const next = nextItemKey(keys, index, event.key);
+      if ((event.key === 'Enter' || event.key === ' ') && item.hasAttribute('data-changes-item')) {
+        event.preventDefault();
+        ctx.openItem(keys[index]);
+        return;
+      } else if (event.key === '?') {
+        event.preventDefault();
+        ctx.togglePopover(keys[index]);
+        return;
+      }
+      if (next) {
+        event.preventDefault();
+        ctx.moveFocus(next);
+      }
+    }
+
+    return { handleClick, handleInput, handleKeydown };
+  }
+
+  function createListFocusHelper({ host, getMountEl, getMode, getFocusKey, setFocusKey, closePopover }) {
+    function itemElements() {
+      const mountEl = getMountEl();
+      if (!mountEl) return [];
+      const selector = host === 'panel' && getMode() === 'history' ? '[data-file-diff-toggle]' : '[data-changes-item]';
+      return Array.from(mountEl.querySelectorAll(selector));
+    }
+
+    function elementKey(el) {
+      if (!el) return '';
+      if (el.hasAttribute('data-changes-item')) return el.getAttribute('data-changes-item') || '';
+      const diffId = el.getAttribute('data-diff-id') || '';
+      return diffId.startsWith('tc:') ? diffId.slice(3) : diffId;
+    }
+
+    function focusCurrent() {
+      const mountEl = getMountEl();
+      if (!mountEl) return;
+      const key = getFocusKey();
+      const target = itemElements().find((el) => elementKey(el) === key)
+        || itemElements()[0]
+        || mountEl.querySelector('[data-changes-back]')
+        || mountEl.querySelector('.changes-view');
+      if (target && typeof target.focus === 'function') target.focus();
+    }
+
+    function moveFocus(nextKey) {
+      if (!nextKey) return;
+      const listMode = getMode() !== 'history' || host !== 'panel';
+      for (const el of itemElements()) {
+        const isTarget = elementKey(el) === nextKey;
+        if (listMode) el.setAttribute('tabindex', isTarget ? '0' : '-1');
+        if (isTarget) el.focus();
+      }
+      setFocusKey(nextKey);
+      closePopover();
+    }
+
+    function focusTurnAction(turnId) {
+      const mountEl = getMountEl();
+      const target = mountEl && (findTurnAction(mountEl, turnId) || mountEl.querySelector('.changes-view'));
+      if (target && typeof target.focus === 'function') target.focus();
+    }
+
+    return { itemElements, elementKey, focusCurrent, moveFocus, focusTurnAction };
+  }
+
+  function createElapsedTimer({ getMountEl, formatElapsed, setIntervalFn, clearIntervalFn }) {
+    let timer = null;
+    function sync(active) {
+      if (active && !timer && typeof setIntervalFn === 'function') {
+        timer = setIntervalFn(() => {
+          const mountEl = getMountEl();
+          const el = mountEl && mountEl.querySelector('[data-changes-elapsed-start]');
+          const start = el ? Number(el.getAttribute('data-changes-elapsed-start')) : 0;
+          if (el && start) el.textContent = formatElapsed(Date.now() - start);
+        }, 1000);
+      } else if (!active && timer) {
+        clearIntervalFn(timer);
+        timer = null;
+      }
+    }
+    function stop() { sync(false); }
+    return { sync, stop };
+  }
+
+  function resolveChangesViewDeps(deps = {}) {
+    const noop = function () {};
+    const fn = (value, fallback = null) => (typeof value === 'function' ? value : fallback);
+    return {
+      host: deps.host === 'panel' ? 'panel' : 'dock',
+      getTurnViewModels: fn(deps.getTurnViewModels, () => []),
+      buildLedger: fn(deps.buildLedger),
+      getSessionId: fn(deps.getSessionId, () => ''),
+      getWorkspaceId: fn(deps.getWorkspaceId, () => ''),
+      getTurnTime: fn(deps.getTurnTime),
+      openChangeDiff: fn(deps.openChangeDiff, noop),
+      openSuggestionDiff: fn(deps.openSuggestionDiff),
+      openInWorkspace: fn(deps.openInWorkspace),
+      getGitState: fn(deps.getGitState),
+      subscribeGit: fn(deps.subscribeGit),
+      openInGit: fn(deps.openInGit),
+      onBackToChat: fn(deps.onBackToChat, noop),
+      onHeaderStateChange: fn(deps.onHeaderStateChange, noop),
+      getUndo: fn(deps.getUndoController, () => deps.undoController || null),
+      getClient: fn(deps.getSuggestedClient, () => globalThis.rendererSuggestedChangesClient?.getSharedClient?.() || null),
+      createBar: fn(deps.createBarController, (options) => globalThis.rendererSuggestionBarController?.createSuggestionBarController?.(options) || null),
+      appendClientLog: fn(deps.appendClientLog, noop),
+      setIntervalFn: fn(deps.setInterval, globalThis.setInterval),
+      clearIntervalFn: fn(deps.clearInterval, globalThis.clearInterval),
+    };
+  }
+
+  return {
+    buildFileMenuItems, buildUnifiedPatch, captureFocusKey, createChangesPageActions, createChangesViewEvents,
+    createElapsedTimer, createListFocusHelper, createTooltipPopover, filterHistoryTurns, findTurnAction, isTyping,
+    nextItemKey, resolveChangesViewDeps, restoreFocusKey, scrollTurnIntoView,
+  };
 });

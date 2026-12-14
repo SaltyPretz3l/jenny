@@ -15,7 +15,7 @@ from sidecar.ai.error_codes import (
     CMP_TOOL_EXECUTION_FAILED,
 )
 from sidecar.ai.tools.builtins.regex_safety import compile_safe_pattern
-from sidecar.ai.tools.builtins.shell_background import (
+from sidecar.ai.tools.builtins.shell_background_process import (
     ManagedBackgroundProcess,
     release_managed_background_process,  # noqa: F401 -- reached via the hub by _MonitorStreamingMixin
     spawn_managed_background_process,

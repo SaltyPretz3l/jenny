@@ -78,6 +78,32 @@ test('prepareAttachmentEntries rejects sensitive credential-shaped paths', () =>
   assert.equal(isSensitiveAttachmentPath(regularFile), false);
 });
 
+test('isSensitiveAttachmentPath reads the core tier of the shared sensitive-path list', () => {
+  const dir = path.join(path.resolve('/'), 'work', 'project');
+  // Row 214 S1: newly refused through services/tools/sensitive-paths.json.
+  for (const name of ['backup.p12', 'cert.PFX', 'vault.kdbx', '.pypirc', '.envrc', '.environment', 'id_rsa2', '.pem']) {
+    assert.equal(isSensitiveAttachmentPath(path.join(dir, name)), true, name);
+  }
+  for (const name of ['credentials', 'Login Data', 'cookies.sqlite', '.env.local', 'id_ecdsa.pub', 'server.key']) {
+    assert.equal(isSensitiveAttachmentPath(path.join(dir, name)), true, name);
+  }
+  assert.equal(isSensitiveAttachmentPath(path.join(dir, '.aws', 'notes.txt')), true);
+  assert.equal(isSensitiveAttachmentPath(path.join(dir, '.GnuPG', 'notes.txt')), true);
+  // The broad tier is for change review only: these stay attachable.
+  for (const name of ['secret-santa.pdf', 'my-credentials-guide.txt', 'credentials.json', 'notes.txt', 'env.py']) {
+    assert.equal(isSensitiveAttachmentPath(path.join(dir, name)), false, name);
+  }
+});
+
+test('prepareAttachmentEntries refuses a .p12 bundle as sensitive', () => {
+  const tempDir = createTrackedTempDir('jenny-shell-attachments-p12-');
+  const bundle = writeTempFile(tempDir, 'backup.p12', 'PKCS12');
+  const payload = prepareAttachmentEntries([bundle], { cwd: tempDir });
+  assert.equal(payload.accepted.length, 0);
+  assert.equal(payload.rejected.length, 1);
+  assert.match(payload.rejected[0].reason, /sensitive/i);
+});
+
 test('prepareAttachmentEntries rejects images under sensitive paths outside the workspace root', () => {
   const tempDir = createTrackedTempDir('jenny-shell-attachments-sensitive-image-');
   const sshDir = path.join(tempDir, '.ssh');
@@ -135,7 +161,7 @@ test('prepareAttachmentEntries rejects bytes beyond the cap when stat is stale',
     isFile: () => true,
     size: 10,
   }));
-  t.mock.method(fs, 'realpathSync', value => value);
+  t.mock.method(fs.realpathSync, 'native', value => value);
   t.mock.method(fs, 'fstatSync', () => ({ isFile: () => true, size: 10 }));
   t.mock.method(fs, 'readFileSync', () => fileBytes);
   t.mock.method(fs, 'openSync', () => 41);
@@ -451,4 +477,22 @@ test('asset path collectors preserve flat per-entry ordering for mixed attachmen
     'C:/safe/generated_preview.png',
     'C:/safe/capture.png',
   ]);
+});
+
+test('a short-name spelling of a credential folder is rejected before the file is read', (t) => {
+  const tempDir = createTrackedTempDir('jenny-attachment-short-name-');
+  const real = path.join(tempDir, '.docker');
+  fs.mkdirSync(real);
+  writeTempFile(real, 'config.json', '{"auths":{}}');
+  const alias = path.join(tempDir, 'DOCKER~1');
+  let aliased = false;
+  try { aliased = fs.lstatSync(alias, { bigint: true }).ino === fs.lstatSync(real, { bigint: true }).ino; } catch { /* no alias */ }
+  if (!aliased) {
+    if (process.env.JENNY_REQUIRE_SHORT_NAMES === '1') assert.fail('8.3 names are off on the test volume');
+    t.skip('this volume has no 8.3 short names');
+    return;
+  }
+  const payload = prepareAttachmentEntries([path.join(alias, 'config.json')], { cwd: tempDir });
+  assert.equal(payload.accepted.length, 0);
+  assert.match(payload.rejected[0].reason, /Sensitive credential/);
 });

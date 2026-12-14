@@ -12,7 +12,7 @@ const { createManagedChatStreamRuntime } = require('../../services/backend/chat-
 const { acknowledgeFinalizedTurnPersistence } = require('../../services/backend/managed-sidecar-chat-turn-seams');
 const { CanonicalTurnEventCollector } = require('../../services/backend/canonical-turn-event-collector');
 const { handleToolNotification } = require('../../services/backend/chat-stream-tool-handling');
-const { projectTurnTree } = require('../../renderer/chat/renderer-turn-tree-projector');
+const { projectTurnTree } = require('../../shared/renderer-turn-tree-projector');
 
 function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-managed-identities-'));

@@ -19,6 +19,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { JSDOM } = require('jsdom');
 
+const { loadCascade } = require('./helpers/css-cascade');
 const { loadRendererApp, waitForUi } = require('./helpers/renderer-shell-harness');
 const { createAttachmentEventBindings } = require('../renderer/features/renderer-attachment-event-utils');
 const { createSidebarController } = require('../renderer/shell/renderer-sidebar-utils');
@@ -470,12 +471,11 @@ test('pane 0\'s tray renders the row 153 items; a pane target renders its own qu
 });
 
 test('the drop treatment keys off a pane root only; nothing keys off the whole view (W3-1)', () => {
-  const css = require('fs').readFileSync(require('path').join(__dirname, '..', 'styles', 'chat-composer.css'), 'utf8');
-  const start = css.indexOf('.chat-pane.chat-drop-active .composer::after');
-  assert.notEqual(start, -1, 'precondition: the pane drop treatment exists');
-  const selector = css.slice(css.lastIndexOf('}', start) + 1, css.indexOf('{', start)).split(',').map((part) => part.trim());
-  assert.deepEqual(selector, ['.chat-pane.chat-drop-active .composer::after'], 'one selector: #chatPane0 and pane 1 each light their own composer');
-  assert.equal(css.includes('.chat-view.chat-drop-active'), false, 'a view-level highlight would light both panes');
+  const css = loadCascade();
+  const treatment = css.rulesFor('.chat-pane.chat-drop-active .composer::after');
+  assert.notEqual(treatment.length, 0, 'precondition: the pane drop treatment exists');
+  assert.deepEqual(treatment.map((rule) => rule.selectors), treatment.map(() => ['.chat-pane.chat-drop-active .composer::after']), 'one selector: #chatPane0 and pane 1 each light their own composer');
+  assert.deepEqual(css.rulesMatching(/\.chat-view\.chat-drop-active/).map((rule) => rule.selector), [], 'a view-level highlight would light both panes');
 });
 
 test('the vision gate counts the queue it is handed (the sending pane\'s), defaulting to the live queue', () => {

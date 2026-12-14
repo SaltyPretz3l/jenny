@@ -1,15 +1,8 @@
 /* Retirement regression for the former blanket auto-approve Settings surface. */
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { loadRendererApp, waitForUi } = require('./helpers/renderer-shell-harness');
+const { loadRendererTestApp, waitForUi } = require('./helpers/renderer-shell-harness');
 
-async function loadRendererTestApp(t, options) {
-  const app = await loadRendererApp(options);
-  t.after(async () => {
-    await app.dispose();
-  });
-  return app;
-}
 
 test('renderer Tools settings no longer exposes or persists blanket auto-approval', async (t) => {
   const { window } = await loadRendererTestApp(t, {

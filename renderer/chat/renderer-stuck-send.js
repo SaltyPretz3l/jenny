@@ -72,7 +72,12 @@
     try {
       // The bridge answers a start that did not come up with its status, not a throw.
       const status = await retryStart();
-      if (status?.phase && status.phase !== 'ready') throw new Error(String(status.phase));
+      const runtimeHelper = globalThis.jennyModelLoadFailure
+        || (typeof require === 'function' ? require('../shared/model-load-failure') : null);
+      const runtimeReady = runtimeHelper?.isBackendRuntimeReady
+        ? runtimeHelper.isBackendRuntimeReady(status)
+        : status?.phase === 'ready';
+      if (status?.phase && status.phase !== 'ready' && !runtimeReady) throw new Error(String(status.phase));
       if (!isClosed()) notices.clear?.({ owner: NOTICE_OWNER });
       return true;
     } catch (error) {

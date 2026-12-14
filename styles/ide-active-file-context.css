@@ -60,24 +60,34 @@
   display: none;
 }
 
-/* ── Large-file degraded-mode notice (floats over the editor, top-right) ── */
+/* ── Large-file degraded-mode notice: a one-line band of fixed height above the editor text ──
+   The notice is a child of the editor host. While it shows, the host's top edge drops by the band height and the
+   notice sits in the strip that opens above it, so it covers no editor line at any window width (row 236). */
+.ide-editor-host {
+  --ide-large-file-notice-height: 36px;
+}
+
+.ide-editor-host:has(> .ide-large-file-notice:not(.hidden)) {
+  inset-block-start: var(--ide-large-file-notice-height);
+}
+
 .ide-large-file-notice {
   position: absolute;
-  top: 8px;
-  inset-inline-end: 16px;
+  inset-block-start: calc(-1 * var(--ide-large-file-notice-height));
+  inset-inline: 0;
   z-index: 30;
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 10px;
-  max-width: calc(100% - 32px);
-  padding: 6px 10px;
-  border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
-  border-radius: 8px;
+  box-sizing: border-box;
+  block-size: var(--ide-large-file-notice-height);
+  padding: 0 10px;
+  border-block-end: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
   background: color-mix(in srgb, var(--bg-surface) 92%, transparent);
   color: var(--text-secondary);
   font-size: var(--font-size-footnote);
   line-height: 1.4;
-  box-shadow: 0 2px 8px rgb(0 0 0 / 30%);
+  white-space: nowrap;
 }
 
 .ide-large-file-notice.hidden {
@@ -85,11 +95,15 @@
 }
 
 .ide-large-file-notice-label {
+  flex: 1 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .ide-large-file-notice-restore {
+  /* .btn's 40 px floor would overhang the 36 px band onto line 1 (gate run 2026-12-12). */
+  --btn-min-height: 26px;
   flex-shrink: 0;
   padding: 2px 8px;
   border: 1px solid var(--line-strong);

@@ -71,11 +71,7 @@ function makeKnowledgeBridgeStub(overrides) {
   };
 }
 
-function deferred() {
-  let resolve;
-  const promise = new Promise((onResolve) => { resolve = onResolve; });
-  return { promise, resolve };
-}
+const { deferred } = require('./helpers/deferred');
 
 function createHarness(t, { state, knowledge } = {}) {
   const dom = makeDom();
@@ -98,26 +94,7 @@ async function settle() {
   await new Promise((resolve) => setImmediate(resolve));
 }
 
-test('flag OFF renders nothing (the surface does not exist in the DOM)', async (t) => {
-  const state = makeState({ features: { featureFlags: { knowledge_layer: false } } });
-  let getStateCalls = 0;
-  let subscribeCalls = 0;
-  const knowledge = makeKnowledgeBridgeStub({
-    getState: async (payload) => { getStateCalls += 1; return { schemaVersion: 1, revision: 0, roots: [], enabled: false, projectId: payload.project_id }; },
-    onChanged: () => { subscribeCalls += 1; return () => {}; },
-  });
-  const { dom, controller } = createHarness(t, { state, knowledge });
-  controller.bind();
-  controller.render();
-  await settle();
-  assert.equal(dom.window.document.getElementById('knowledgeFoldersGroup'), null);
-  // Flag off means the IPC handlers are not even registered — the UI must
-  // never probe them when hidden.
-  assert.equal(getStateCalls, 0, 'must not invoke knowledge.getState when the flag is off');
-  assert.equal(subscribeCalls, 0, 'must not subscribe to knowledge.onChanged when the flag is off');
-});
-
-test('flag ON renders the group with rows from knowledge.getState', async (t) => {
+test('renders the group with rows from knowledge.getState', async (t) => {
   const { dom, controller } = createHarness(t);
   controller.bind();
   controller.render();

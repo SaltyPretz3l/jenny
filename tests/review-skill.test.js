@@ -60,6 +60,7 @@ test('the bundled review skill is /review, read-only, and reports through report
 });
 
 test('the skill body tells the model to call report_findings once and not repeat the findings', () => {
+  // source-text: the wording of a bundled SKILL.md is consumed only by the review model, so no code path can observe it.
   const body = fs.readFileSync(path.resolve(__dirname, '..', 'skills', 'review', 'SKILL.md'), 'utf8');
   assert.match(body, /Call `report_findings` once/);
   assert.match(body, /Do not repeat them/);

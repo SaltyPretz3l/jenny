@@ -382,7 +382,7 @@ test('Advanced and its limits companion build one skeleton before engine state, 
     assert.equal(host.querySelector('[data-settings-field="limitsRow-ollamaRequest"]').hidden, true);
     assert.equal(host.querySelector('.settings-fold-count').textContent, '1 modified');
     assert.deepEqual(marked.sort(), ['advanced', 'runtimeLimits']);
-    pending.resolve({ values: { cloudMaxToolsPerTurn: 7 }, fields: require('../renderer/shared/engine-tuning-schema').ENGINE_TUNING_FIELDS });
+    pending.resolve({ values: { cloudMaxToolsPerTurn: 7 }, fields: require('../shared/engine-tuning-schema').ENGINE_TUNING_FIELDS });
     await settle();
     assert.equal(host.querySelector('[data-draft="limit_local_descendants"]'), input);
     targets.advancedTuningActions.querySelector('[data-tuning-reset-all="arm"]').click();

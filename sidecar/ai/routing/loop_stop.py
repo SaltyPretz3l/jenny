@@ -7,7 +7,6 @@ testable in isolation.
 
 from __future__ import annotations
 
-import json
 import logging
 import math
 from dataclasses import dataclass
@@ -17,18 +16,30 @@ from typing import Any, Callable, Sequence
 from sidecar.ai.error_codes import (
     CMP_LOOP_BUDGET_EXCEEDED,
     CMP_LOOP_CYCLE_DETECTED,
+    CMP_LOOP_STUCK_SUSPECTED,
     CMP_LOOP_WALL_CLOCK_EXCEEDED,
+    CMP_TOOL_RESOURCE_ADMISSION,
 )
 from sidecar.ai.routing.loop_events import StopEvent
 from sidecar.ai.routing.loop_runtime import LoopRuntime
-from sidecar.ai.routing.stuck_loop_detector import detect_stuck_loop
+from sidecar.ai.routing.stuck_loop_detector import (
+    PATTERN_MICRO_READ_STEPPING,
+    detect_stuck_loop,
+    find_repeating_period,
+)
 from sidecar.ai.routing.tool_observation import (
     KIND_TURN_FAILED,
     ToolObservationStore,
+    is_pending_tool_outcome,
     result_digest,
     tool_argument_fingerprint,
 )
 from sidecar.ai.tools.models import ToolCallRequest
+
+
+def is_harness_admission_fault(outcome: Any) -> bool:
+    """True for a harness-side admission failure: the call never started, so it is no model loop."""
+    return getattr(outcome, "error_code", None) == CMP_TOOL_RESOURCE_ADMISSION
 
 
 class StopDecision(Enum):
@@ -46,9 +57,34 @@ class StopReason:
     subcode: str | None = None
 
 
-# Six entries so the alternating check can see three full A/B rounds.
-CYCLE_HISTORY_DEPTH = 6
-SEMANTIC_STUCK_LOOP_WINDOW = 8
+# Twelve entries so periodic cycle checks can see three full rounds up to
+# period 4 (and low-novelty thrashing across a 9-batch tail).
+CYCLE_HISTORY_DEPTH = 12
+_CYCLE_MAX_PERIOD = 4
+_CYCLE_REPEAT_ROUNDS = 3
+_LOW_NOVELTY_WINDOW = 9
+_LOW_NOVELTY_MAX_UNIQUE = 3
+# Turn-wide zero-novelty tracking catches long-period loops (period > 4, e.g.
+# repeating a 20-35 file grep walk) that look 100% unique inside the 12-batch
+# sliding window. Threshold 8 (= max_period * (rounds - 1)) lets period-2..4
+# checks fire with their specific hints first while stopping long loops early.
+_MAX_SEEN_TOOL_SIGNATURES = 2048
+_REPEATED_SEEN_STREAK_THRESHOLD = 8
+_REPEATED_SEEN_WINDOW = 16
+_REPEATED_SEEN_WINDOW_MIN_REPEATS = 13
+SEMANTIC_STUCK_LOOP_WINDOW = 12
+# Exploration checkpoint (``exploration_checkpoint`` owns the count and the
+# earlier nudge): this many read-only rounds in a row wind the turn down once.
+EXPLORATION_WIND_DOWN_AFTER = 80
+EXPLORATION_WIND_DOWN_HINT = (
+    f"You have spent {EXPLORATION_WIND_DOWN_AFTER} tool rounds in a row only reading "
+    "and searching. Stop calling tools. Answer the user from "
+    "what you have gathered, say plainly what you verified and what you could "
+    "not, and name the next step you would take."
+)
+# Fetch enough non-delta rows to see ≥ 12 completed tool outcomes even when
+# each call emits requested + started + observed rows.
+_SEMANTIC_STORE_FETCH_LIMIT = 64
 
 # Refines ``terminal_status: "runtime_error"`` for the semantic stuck-loop
 # guardrail. Documented in ``docs/operations/turn-diagnostic-schema.md``.
@@ -83,24 +119,21 @@ class LoopState:
     tool_call_history: tuple[tuple[str, ...], ...] = ()
     error_output_history: tuple[str, ...] = ()
     current_tool_signatures: tuple[str, ...] | None = None
+    # Turn-wide zero-novelty counters (maintained by advance_cycle_history).
+    repeated_seen_streak: int = 0
+    repeated_seen_window: tuple[bool, ...] = ()
     # True once the runner has already spent its one summarize-and-stop
     # cycle hint this turn; cycle detections then become terminal STOPs
     # instead of recoverable DEGRADEs.
     cycle_hint_attempted: bool = False
+    # Consecutive read-only rounds (exploration_checkpoint).
+    exploration_streak: int = 0
 
 
 def _tool_call_signature(call: ToolCallRequest, digest: str | None = None) -> str:
     """Fingerprint a call, optionally including its normalized result digest."""
     signature = f"{call.tool_id}:{tool_argument_fingerprint(call.arguments)}"
     return signature if digest is None else f"{signature}:{digest}"
-
-
-def _pending_result(output: str) -> bool:
-    try:
-        value = json.loads(output)
-    except (ValueError, RecursionError):
-        return False
-    return isinstance(value, dict) and value.get("state") in ("running", "queued", "pending")
 
 
 def _result_aware_signatures(
@@ -110,9 +143,10 @@ def _result_aware_signatures(
     signatures = []
     for call in calls:
         outcome = by_call_id.get(call.call_id)
+        if is_pending_tool_outcome(outcome) or is_harness_admission_fault(outcome):
+            continue  # a wait poll or a harness fault: neither counts toward a cycle
         output = outcome.output if outcome is not None else ""
-        if not _pending_result(output):
-            signatures.append(_tool_call_signature(call, result_digest(output)))
+        signatures.append(_tool_call_signature(call, result_digest(output)))
     return tuple(signatures)
 
 
@@ -135,8 +169,34 @@ def advance_cycle_history(  # noqa: PLR0913 - explicit cycle state and execution
     loop.current_tool_signatures = signatures if result_aware else None
     if signatures:
         history = (*history, signatures)[-CYCLE_HISTORY_DEPTH:]
+        if result_aware:
+            seen = getattr(loop, "seen_tool_signatures", None)
+            if not isinstance(seen, dict):
+                seen = {}
+                loop.seen_tool_signatures = seen
+            all_seen_before = all(sig in seen for sig in signatures)
+            for sig in signatures:
+                if sig in seen:
+                    seen.pop(sig, None)
+                seen[sig] = None
+            while len(seen) > _MAX_SEEN_TOOL_SIGNATURES:
+                seen.pop(next(iter(seen)), None)
+            prior_streak = int(getattr(loop, "repeated_seen_streak", 0) or 0)
+            loop.repeated_seen_streak = prior_streak + 1 if all_seen_before else 0
+            prior_window = tuple(getattr(loop, "repeated_seen_window", ()) or ())
+            loop.repeated_seen_window = (
+                *prior_window,
+                all_seen_before,
+            )[-_REPEATED_SEEN_WINDOW:]
     if error_output is not None:
-        errors = (*errors, error_output)[-CYCLE_HISTORY_DEPTH:]
+        # A harness admission fault is not the model repeating itself: no count, no reset.
+        if not any(is_harness_admission_fault(o) and o.output == error_output for o in outcomes):
+            errors = (*errors, error_output)[-CYCLE_HISTORY_DEPTH:]
+    elif signatures:
+        # A non-wait batch succeeded: reset the consecutive-error buffer so an
+        # earlier deterministic failure separated by successful edits does not
+        # trip the 2-strike error check on a later retry.
+        errors = ()
     return history, errors
 
 
@@ -169,6 +229,7 @@ class StopController:
             self._checks.append(self._check_budget)
         if self._enable_cycle_detection:
             self._checks.append(self._check_cycle)
+            self._checks.append(self._check_exploration)
 
     def evaluate(self, state: LoopState) -> StopReason | None:
         """Run all checks.  Return first non-None stop reason, or None.
@@ -254,7 +315,8 @@ class StopController:
         try:
             recent = store.recent_events(
                 request_id=self._runtime.request_id,
-                limit=SEMANTIC_STUCK_LOOP_WINDOW,
+                limit=_SEMANTIC_STORE_FETCH_LIMIT,
+                exclude_deltas=True,
             )
             if state.cycle_hint_attempted and self._semantic_hint_sequence:
                 recent = tuple(
@@ -267,6 +329,19 @@ class StopController:
             return None
         if finding is None:
             return None
+        user_hint = (
+            (
+                "You stepped through the same file in many tiny read_file slices. "
+                "Stop calling tools, summarize what you found so far, and tell the "
+                "user what remains unread."
+            )
+            if finding.pattern == PATTERN_MICRO_READ_STEPPING
+            else (
+                "The recent observation pattern suggests the model is stuck. "
+                "Stop calling tools, summarize what you have, and tell the "
+                "user what you could not resolve."
+            )
+        )
         if not state.cycle_hint_attempted:
             self._record_semantic_hint_watermark()
             return StopReason(
@@ -276,11 +351,7 @@ class StopController:
                     "and summarizing the work completed so far."
                 ),
                 code=finding.code,
-                user_hint=(
-                    "The recent observation pattern suggests the model is stuck. "
-                    "Stop calling tools, summarize what you have, and tell the "
-                    "user what you could not resolve."
-                ),
+                user_hint=user_hint,
                 subcode=SUBCODE_GUARDRAIL_ABORTED,
             )
         self._runtime.audit(
@@ -298,11 +369,7 @@ class StopController:
                 "making more tool calls."
             ),
             code=finding.code,
-            user_hint=(
-                "The recent observation pattern suggests the model is stuck. "
-                "Stop calling tools, summarize what you have, and tell the "
-                "user what you could not resolve."
-            ),
+            user_hint=user_hint,
             subcode=SUBCODE_GUARDRAIL_ABORTED,
         )
 
@@ -384,6 +451,18 @@ class StopController:
             user_hint=user_hint,
         )
 
+    @staticmethod
+    def _check_exploration(state: LoopState) -> StopReason | None:
+        """A long read-only run that never reports winds down once (exploration_checkpoint)."""
+        if state.exploration_streak < EXPLORATION_WIND_DOWN_AFTER or state.cycle_hint_attempted:
+            return None
+        return StopReason(
+            decision=StopDecision.DEGRADE,
+            message="Read-only exploration ran long.",
+            code=CMP_LOOP_STUCK_SUSPECTED,
+            user_hint=EXPLORATION_WIND_DOWN_HINT,
+        )
+
     def _check_cycle(self, state: LoopState) -> StopReason | None:
         current_signatures = state.current_tool_signatures
         if current_signatures is None:
@@ -414,29 +493,81 @@ class StopController:
                 ),
             )
 
-        # A/B alternation: three full rounds of the same two batches. The
-        # semantic ``stuck_loop_detector`` cannot catch this — observation
-        # signatures exclude tool arguments and real streams record several
-        # observation kinds per call, so its period-2 tail never matches.
-        # Batch signatures here include the args hash, so exactly the
-        # pathological alternation trips and an A/B/A compare-two-files
-        # pattern stays legitimate.
-        last_six_signatures = signature_history[-6:]
-        if (
-            current_signatures
-            and len(last_six_signatures) == 6
-            and last_six_signatures[0] == last_six_signatures[2] == last_six_signatures[4]
-            and last_six_signatures[1] == last_six_signatures[3] == last_six_signatures[5]
-            and last_six_signatures[0] != last_six_signatures[1]
+        # Periodic cycles (period 2..4 repeated 3 full rounds): covers A/B
+        # alternation as well as A/B/C and A/B/C/D cycles that escape the
+        # 3-in-4 burst check. Batch signatures include the args hash and
+        # result digest, so an A/B/A compare-two-files pattern or a loop whose
+        # results change stays legitimate.
+        if current_signatures:
+            period = find_repeating_period(
+                signature_history,
+                min_period=2,
+                max_period=_CYCLE_MAX_PERIOD,
+                rounds=_CYCLE_REPEAT_ROUNDS,
+            )
+            if period is not None:
+                user_hint = (
+                    (
+                        "The last several tool calls alternated between the same "
+                        "two requests without new information. Stop calling "
+                        "tools, summarize what you found so far, and tell the "
+                        "user what you could not resolve."
+                    )
+                    if period == 2
+                    else (
+                        f"The last several tool calls repeated the same "
+                        f"{period}-step cycle without new information. Stop "
+                        "calling tools, summarize what you found so far, and "
+                        "tell the user what you could not resolve."
+                    )
+                )
+                return self._cycle_reason(
+                    state,
+                    message="Detected repeated tool calls. Please review and adjust.",
+                    user_hint=user_hint,
+                )
+
+        # Low-novelty thrashing: nine consecutive batches drawn from at most
+        # three identical (tool, args, result) signatures catches jittered
+        # loops (e.g. A,B,C,B,A,C,A,C,B) without flagging legitimate edit+test
+        # cycles where each edit has distinct arguments.
+        if current_signatures and len(signature_history) >= _LOW_NOVELTY_WINDOW:
+            recent_tail = signature_history[-_LOW_NOVELTY_WINDOW:]
+            if (
+                len(set(recent_tail)) <= _LOW_NOVELTY_MAX_UNIQUE
+                and recent_tail.count(current_signatures) >= 2
+            ):
+                return self._cycle_reason(
+                    state,
+                    message="Detected repeated tool calls. Please review and adjust.",
+                    user_hint=(
+                        "The last several tool calls kept repeating the same few "
+                        "requests without new information. Stop calling tools, "
+                        "summarize what you found so far, and tell the user what "
+                        "you could not resolve."
+                    ),
+                )
+
+        # Turn-wide zero-novelty loop: catches long-period cycles (period > 4)
+        # where every call in a sustained streak — or >= 13 of the last 16
+        # non-pending batches — repeats an earlier (tool, args, output) pair
+        # from this same turn with identical results.
+        if current_signatures and (
+            state.repeated_seen_streak >= _REPEATED_SEEN_STREAK_THRESHOLD
+            or (
+                len(state.repeated_seen_window) >= _REPEATED_SEEN_WINDOW
+                and state.repeated_seen_window[-1]
+                and sum(state.repeated_seen_window) >= _REPEATED_SEEN_WINDOW_MIN_REPEATS
+            )
         ):
             return self._cycle_reason(
                 state,
                 message="Detected repeated tool calls. Please review and adjust.",
                 user_hint=(
-                    "The last several tool calls alternated between the same "
-                    "two requests without new information. Stop calling "
-                    "tools, summarize what you found so far, and tell the "
-                    "user what you could not resolve."
+                    "The recent tool calls kept repeating searches or reads "
+                    "already run earlier in this turn with identical results. "
+                    "Stop calling tools, summarize what you found so far, and "
+                    "tell the user what you could not resolve."
                 ),
             )
 

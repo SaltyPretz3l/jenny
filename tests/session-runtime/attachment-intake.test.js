@@ -39,15 +39,16 @@ test('attachments:prepare uses the originating session project instead of the UI
   assert.match(result.rejected[0].reason, /session.*project folder/);
 });
 
-test('unavailable project filesystem denies text without blocking explicit image imports', async () => {
+// JB-005: a page-supplied image path gets the same root rule as text; real drops go through prepareDroppedPaths.
+test('unavailable project filesystem denies a page-supplied image path as it denies text', async () => {
   const preparedCalls = [];
   const handlers = registerWithAttachmentDeps({ workspaceRoot: 'C:/ui-other', preparedCalls,
     backendService: { projectAuthority: { captureSession() { throw Object.assign(new Error('root_unavailable'), { code: PROJECT_ERROR_CODES.UNAVAILABLE, reason: 'root_unavailable' }); } } } });
   const result = await handlers.get('attachments:prepare')({},
     ['C:/imports/photo.png', 'C:/ui-other/notes.md'], { session_id: 'session-a' });
-  assert.deepEqual(preparedCalls, [['C:/imports/photo.png']]);
-  assert.equal(result.accepted.length, 1);
-  assert.equal(result.rejected.length, 1);
+  assert.deepEqual(preparedCalls.flat(), []);
+  assert.equal(result.accepted.length, 0);
+  assert.equal(result.rejected.length, 2);
 });
 
 function importFixture(t, dialog = {}) {

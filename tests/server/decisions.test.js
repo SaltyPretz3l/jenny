@@ -88,6 +88,28 @@ test('question answers validate the exact live batch and convert to backend ids'
   }]);
 });
 
+test('a 240-character string option keeps its id equal to its label and can be answered', () => {
+  const calls = [];
+  const long = `${'Rebuild the whole skeleton, '.repeat(10)}and verify it`.slice(0, 240);
+  assert.equal(long.length, 240);
+  const backend = {
+    pendingUserQuestions: new Map([['questions_1', {
+      questionRef: 'questions_1', streamId: 'stream_1', sessionId: 'session_1', callId: 'call_2',
+      questions: [{ id: 'depth', prompt: 'How deep?', options: ['Shallow', long] }],
+    }]]),
+    answerUserQuestions(ref, payload) { calls.push({ ref, payload }); return true; },
+    declineUserQuestions() { return true; },
+  };
+  const adapter = createDecisionAdapter({ backend });
+  const [option] = adapter.listQuestions('session_1', 'stream_1')[0].questions[0].options.slice(1);
+  assert.deepEqual(option, { id: long, label: long });
+  assert.deepEqual(adapter.answerQuestions({
+    sessionId: 'session_1', streamId: 'stream_1', questionRef: 'questions_1',
+    answers: [{ question_id: 'depth', answer: long }],
+  }), { ok: true, question_ref: 'questions_1', answered: true });
+  assert.deepEqual(calls[0].payload, { answers: [{ id: 'depth', value: long }] });
+});
+
 test('question ids with punctuation and Unicode round-trip through the API and live batch', () => {
   const calls = [];
   const questions = ['build.target', '目標'].map(id => ({ id, prompt: 'Target?', options: ['yes', 'no'] }));
@@ -144,6 +166,17 @@ test('listApprovals carries the exact presentation for write_file and edit_file 
   assert.deepEqual(byId.a2.exact_approval, exact);
   assert.equal(Object.hasOwn(byId.a3, 'exact_approval'), false, 'not a tool the team offers');
   assert.equal(byId.a4.exact_approval, null, 'none was built: null, so the card fails closed');
+});
+
+// Row 214 Q7: a credential file's presentation arrives without its contents, and the card must be able to say so.
+test('listApprovals keeps the hidden-contents marker of a sensitive write and adds none otherwise', () => {
+  const hidden = { kind: 'write', lines: 3 };
+  const sensitive = { schema_version: 1, fields: [{ name: 'file_path', text: '.env' }], bytes: 40, sha256: 'c'.repeat(64), sensitive: true, hidden };
+  const [marked, plain] = exactBackend([['a1', 'write_file', sensitive], ['a2', 'write_file', exactFields('hello')]])
+    .listApprovals('session_1', 'stream_1').map((entry) => entry.exact_approval);
+  assert.deepEqual(marked, { schema_version: 1, fields: [{ name: 'file_path', text: '.env' }], bytes: 13, sha256: 'c'.repeat(64), sensitive: true, hidden });
+  assert.equal(Object.hasOwn(plain, 'sensitive'), false);
+  assert.equal(Object.hasOwn(plain, 'hidden'), false);
 });
 
 test('listApprovals passes the too-large shape and drops a malformed presentation', () => {

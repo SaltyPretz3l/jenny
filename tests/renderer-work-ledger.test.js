@@ -7,13 +7,12 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const { JSDOM } = require('jsdom');
 
 const toolCallUtils = require('../renderer/chat/tool-call-utils');
 const { createTurnRowListUtils } = require('../renderer/chat/renderer-turn-row-list-utils');
 const toolRenderUtils = require('../renderer/chat/renderer-turn-row-tool-render-utils');
+const { assertDeclares, loadCascade } = require('./helpers/css-cascade');
 
 function toolRow(callId, toolName, extra = {}) {
   return {
@@ -209,12 +208,16 @@ test('while the turn runs the heading names only finished steps; a turn with no 
   noted.dom.window.close();
 
   const thinkingNow = { row_id: 'row:now', turn_id: 'turn-1', kind: 'reasoning', payload: {} };
-  for (const rows of [[...reads(2), thinkingNow], [say('n1'), ...reads(2), thinkingNow]]) {
-    for (const turnLive of [true, false]) {
-      const after = ledgerDom(rows, { turnLive });
-      assert.equal(after.shown('turn-1:reasoning:row:now'), false, `thinking after the last step is not kept in view (live ${turnLive})`);
-      after.dom.window.close();
-    }
+  for (const turnLive of [true, false]) {
+    const silent = ledgerDom([...reads(2), thinkingNow], { turnLive });
+    assert.equal(silent.shown('turn-1:reasoning:row:now'), false, `silent turn folds thinking under heading (live ${turnLive})`);
+    assert.equal(silent.text('.tool-run-thoughts'), '· 1 thought', `silent heading counts folded thought (live ${turnLive})`);
+    silent.dom.window.close();
+    const narrated = ledgerDom([say('n1'), ...reads(2), thinkingNow], { turnLive });
+    assert.equal(narrated.shown('turn-1:reasoning:row:now'), true, `narrated turn keeps standalone finished thought visible (live ${turnLive})`);
+    assert.equal(narrated.row('turn-1:reasoning:row:now').hasAttribute('data-ledger-nested'), false);
+    assert.equal(narrated.heading.querySelector('.tool-run-thoughts'), null, 'narrated heading omits thought count');
+    narrated.dom.window.close();
   }
 
   const gap = (callId) => ({ row_id: `gap:${callId}`, turn_id: 'turn-1', kind: 'approval_gap', tool_call_id: callId, payload: { tool_call_id: callId, state: 'awaiting_approval' } });
@@ -483,7 +486,8 @@ test('rows in view only ever gain rows at the end, and a running turn shows what
     const finished = ledgerDom(final, { turnLive: false });
     assert.deepEqual(inView(running.document), inView(finished.document), `${name}: running and finished show the same rows`);
     assert.deepEqual(inView(finished.document), previous, `${name}: finishing the turn moves nothing`);
-    assert.equal(finished.document.querySelectorAll('.chat-row[data-row-kind="reasoning"][data-ledger-show="true"]').length, 0, `${name}: finished thinking is not in view`);
+    const expectedThoughts = name === 'thinking after the last step' ? 2 : 0;
+    assert.equal(finished.document.querySelectorAll('.chat-row[data-row-kind="reasoning"][data-ledger-show="true"]').length, expectedThoughts, `${name}: standalone thoughts in narrated turns stay visible; silent turns fold`);
     running.dom.window.close();
     finished.dom.window.close();
   }
@@ -560,9 +564,31 @@ test('lines changed ride after the sentence, outside it; one edit with no count 
 });
 
 test('the stylesheet shows a run line under a closed heading and nests an opened run', () => {
-  const css = fs.readFileSync(path.join(__dirname, '..', 'styles', 'chat-thread-rail.css'), 'utf8');
-  assert.match(css, /\.chat-timeline:not\(\[data-transcript-view="answers"\]\) \.chat-row\[data-row-kind="tool_run"\]\[data-ledger-show="true"\]\s*\{\s*display:\s*flex;/);
+  const css = loadCascade();
+  assertDeclares(css, '.chat-timeline:not([data-transcript-view="answers"]) .chat-row[data-row-kind="tool_run"][data-ledger-show="true"]', { display: 'flex' });
   // An opened run's steps are members too: one indent, the same as the rows under an open heading.
-  assert.match(css, /\.chat-row\[data-ledger-member\]\[data-ledger-show="true"\]\s*\{\s*padding-inline-start:\s*var\(--tl-indent\);/);
-  assert.doesNotMatch(css, /\[data-ledger-nested="true"\]\s*\{\s*padding-inline-start/, 'no second indent for nested rows');
+  assertDeclares(css, '.chat-row[data-ledger-member][data-ledger-show="true"]', { 'padding-inline-start': 'var(--tl-indent)' });
+  const nested = css.rulesMatching((rule) => rule.selectors.some((selector) => selector.endsWith('[data-ledger-nested="true"]'))
+    && rule.declarations.some(([prop]) => prop === 'padding-inline-start'));
+  assert.deepEqual(nested.map((rule) => rule.selector), [], 'no second indent for nested rows');
+});
+
+test('narrated turns keep standalone thoughts visible while silent turns fold them with a live-synced heading count', () => {
+  const { refreshToolRunSummary } = require('../renderer/chat/renderer-stream-tool-patch-utils');
+  const th = (id, status = 'complete') => ({ row_id: `row:${id}`, turn_id: 'turn-1', kind: 'reasoning', payload: { status } });
+  const narrated = ledgerDom([th('t0'), ...reads(1), th('t_in'), ...reads(1, 'completed', 2), say('n1'), th('t2'), ...reads(1, 'completed', 3), th('t_live', 'streaming')], { turnLive: true });
+  assert.equal(narrated.shown('turn-1:reasoning:row:t0'), true, 'opening standalone thought stays visible');
+  assert.equal(narrated.shown('turn-1:reasoning:row:t_in'), false, 'thought inside a multi-step run stays folded in that run');
+  assert.equal(narrated.shown('turn-1:reasoning:row:t2'), true, 'thought beside lone step stays visible');
+  assert.equal(narrated.shown('turn-1:reasoning:row:t_live'), false, 'streaming thought stays hidden for steady line');
+  narrated.dom.window.close();
+
+  const silent = ledgerDom([th('s1'), ...reads(1), th('s2'), ...reads(1, 'running', 2)], { turnLive: true });
+  assert.equal(silent.text('.tool-run-thoughts'), '· 2 thoughts');
+  const liveStep = silent.document.querySelector('.chat-row[data-tool-call-id="r2"]');
+  liveStep.querySelector('[data-tool-status]').setAttribute('data-tool-status', 'completed');
+  refreshToolRunSummary(liveStep, 400);
+  assert.equal(silent.text('.tool-run-summary'), 'Read 2 files');
+  assert.equal(silent.text('.tool-run-thoughts'), '· 2 thoughts', 'live patch keeps silent thought count');
+  silent.dom.window.close();
 });

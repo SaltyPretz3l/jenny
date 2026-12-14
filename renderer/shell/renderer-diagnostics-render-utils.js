@@ -41,7 +41,7 @@
   // Overview, runtime facts and Activity markup live in their own modules.
   var jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   var escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
-    || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+    || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
   var diagnosticsState = page.diagnosticsState;
   var selectedRunId = page.selectedRunId;
   var scrollLogsToBottom = activityView.scrollLogsToBottom;

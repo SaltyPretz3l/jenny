@@ -81,8 +81,8 @@ function mountCard(t, { answerResult = true, questions } = {}) {
     questionRef: 'question-ref',
     questions: questions || [
       { id: 'single', prompt: 'Pick one', options: ['Alpha', 'Beta', 'Gamma'], multi_select: false, allow_other: true },
-      { id: 'multi', prompt: 'Pick many', options: ['One', 'Two'], multi_select: true, allow_other: true },
-      { id: 'free', prompt: 'Add notes', options: [], multi_select: false, allow_other: false },
+      { id: 'multi', prompt: 'Pick many', options: ['One', 'Two'], multi_select: true, allow_other: true, optional: true },
+      { id: 'free', prompt: 'Add notes', options: [], multi_select: false, allow_other: false, optional: true },
     ],
   })}</div></body>`);
   const { window } = dom;
@@ -129,36 +129,67 @@ function mountCard(t, { answerResult = true, questions } = {}) {
     progress: root.querySelector('.user-questions-progress') };
 }
 
-test('Submit is disabled until a question is answered and the count follows the answers', (t) => {
-  const { root, submit, progress, type } = mountCard(t);
+const REQUIRED_THREE = [
+  { id: 'single', prompt: 'Pick one', options: ['Alpha', 'Beta', 'Gamma'], multi_select: false, allow_other: true },
+  { id: 'multi', prompt: 'Pick many', options: ['One', 'Two'], multi_select: true, allow_other: true },
+  { id: 'free', prompt: 'Add notes', options: [], multi_select: false, allow_other: false },
+];
+
+test('Submit stays disabled until every required question is answered; the wait line and count follow', (t) => {
+  const { root, submit, progress, type } = mountCard(t, { questions: REQUIRED_THREE });
+  const wait = root.querySelector('.user-questions-wait');
   assert.equal(submit.disabled, true);
   assert.equal(progress.textContent, '0 of 3 answered');
+  assert.equal(wait.textContent, 'Answer 3 more to submit');
   root.querySelector('[data-user-question-option][value="Beta"]').click();
-  assert.equal(submit.disabled, false);
   assert.equal(progress.textContent, '1 of 3 answered');
+  assert.equal(wait.textContent, 'Answer 2 more to submit');
+  assert.equal(submit.disabled, true);
   const free = root.querySelector('[data-user-question-free-text]');
   type(free, 'some notes');
   assert.equal(progress.textContent, '2 of 3 answered');
   type(free, '   ');
   assert.equal(progress.textContent, '1 of 3 answered', 'whitespace is not an answer');
+  type(free, 'some notes');
   const multi = root.querySelector('[data-user-question-option][value="One"]');
   multi.click();
-  assert.equal(progress.textContent, '2 of 3 answered');
+  assert.equal(progress.textContent, '3 of 3 answered');
+  assert.equal(submit.disabled, false);
+  assert.equal(wait.hidden, true);
   multi.click();
-  assert.equal(progress.textContent, '1 of 3 answered');
-  type(free, '');
-  root.querySelector('[data-user-question-option][value="Beta"]').click();
-  assert.equal(submit.disabled, false, 'a re-clicked radio stays picked');
+  assert.equal(submit.disabled, true, 'unticking the last multi-select pick un-answers it');
+  assert.equal(wait.textContent, 'Answer 1 more to submit');
+});
+
+test('an optional question is not required and keeps its count out of the total', (t) => {
+  const { root, submit, progress } = mountCard(t);
+  assert.equal(progress.textContent, '0 of 1 answered');
+  root.querySelector('[data-user-question-option][value="Alpha"]').click();
+  assert.equal(progress.textContent, '1 of 1 answered');
+  assert.equal(submit.disabled, false, 'the optional multi and free-text questions can stay empty');
 });
 
 test('clearing the only answer disables Submit again', (t) => {
-  const { root, submit, progress, type } = mountCard(t);
+  const { root, submit, progress, type } = mountCard(t, { questions: [
+    { id: 'free', prompt: 'Add notes', options: [], multi_select: false, allow_other: false },
+  ] });
   const free = root.querySelector('[data-user-question-free-text]');
+  assert.equal(free.getAttribute('placeholder'), 'Type your answer');
   type(free, 'notes');
   assert.equal(submit.disabled, false);
   type(free, '');
   assert.equal(submit.disabled, true);
-  assert.equal(progress.textContent, '0 of 3 answered');
+  assert.equal(progress.textContent, '0 of 1 answered');
+});
+
+test('a card of only optional questions needs at least one answer to submit', (t) => {
+  const { root, submit, type } = mountCard(t, { questions: [
+    { id: 'free', prompt: 'Anything else', options: [], optional: true },
+  ] });
+  assert.equal(root.querySelector('[data-user-question-free-text]').getAttribute('placeholder'), 'Type an answer, or leave it blank');
+  assert.equal(submit.disabled, true);
+  type(root.querySelector('[data-user-question-free-text]'), 'yes');
+  assert.equal(submit.disabled, false);
 });
 
 test('Enter on the focused Skip button declines instead of submitting', async (t) => {
@@ -170,6 +201,21 @@ test('Enter on the focused Skip button declines instead of submitting', async (t
   if (!event.defaultPrevented) skip.click(); // the browser's own activation of a focused button
   await settle();
   assert.deepEqual(calls.decline, [['question-ref']]);
+  assert.equal(calls.answer.length, 0);
+});
+
+test('Enter on an incomplete card moves focus to the next unanswered required question instead of submitting', async (t) => {
+  const { root, window, calls, keydown, settle } = mountCard(t, { questions: REQUIRED_THREE });
+  const alpha = root.querySelector('[data-user-question-option][value="Alpha"]');
+  alpha.click();
+  const event = keydown(alpha, 'Enter');
+  assert.equal(event.defaultPrevented, true);
+  assert.equal(window.document.activeElement, root.querySelector('[data-user-question-id="multi"] [data-user-question-option]'));
+  keydown(window.document.activeElement, 'Enter');
+  assert.equal(window.document.activeElement, root.querySelector('[data-user-question-free-text]'));
+  const textarea = root.querySelector('[data-user-question-free-text]');
+  assert.equal(keydown(textarea, 'Enter').defaultPrevented, false, 'plain Enter in free text is a new line');
+  await settle();
   assert.equal(calls.answer.length, 0);
 });
 
@@ -185,87 +231,176 @@ test('typing in Other selects it, clears a picked option and ships the text', as
   assert.equal(alpha.checked, false, 'a single-select radio group clears the old pick');
   type(field, '');
   assert.equal(toggle.checked, true, 'clearing the text leaves Other ticked');
-  assert.equal(root.querySelector('.user-questions-progress').textContent, '0 of 3 answered');
+  assert.equal(root.querySelector('.user-questions-progress').textContent, '0 of 1 answered');
   type(field, 'Delta');
   submit.click();
   await settle();
   assert.deepEqual(calls.answer[0][1].answers[0], { id: 'single', value: '', other: 'Delta' });
 });
 
-test('a pointer click on the Other row lands in its text field; arrow-key selection keeps focus on the radio', async (t) => {
-  const { root, window, settle } = mountCard(t);
-  const toggle = root.querySelector('[data-user-question-other-toggle]');
-  const field = root.querySelector('[data-user-question-other-input]');
-  // Arrow keys select a radio with a detail-0 click: focus must stay on it.
-  toggle.focus();
-  toggle.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true, detail: 0 }));
-  await settle();
-  assert.equal(toggle.checked, true);
-  assert.equal(window.document.activeElement, toggle, 'keyboard selection keeps arrowing possible');
-  // A pointer click on the row's glyph ticks Other through the label and moves into the field.
-  toggle.checked = false;
-  root.querySelector('.user-questions-other-option .user-questions-glyph')
-    .dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
+test('the Other row opens its field in place, and an empty blur folds it back', async (t) => {
+  const { root, window } = mountCard(t);
+  const row = root.querySelector('[data-user-question-id="single"] .user-questions-other-option');
+  const trigger = row.querySelector('.user-questions-other-trigger');
+  const toggle = row.querySelector('[data-user-question-other-toggle]');
+  const field = row.querySelector('[data-user-question-other-input]');
+  const alpha = root.querySelector('[data-user-question-option][value="Alpha"]');
+  assert.equal(row.dataset.open, 'false');
+  alpha.click();
+  // A pointer click on the quiet row: the label ticks Other; the caret lands in the field.
+  trigger.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
   await new Promise((resolve) => setTimeout(resolve, 5));
   assert.equal(toggle.checked, true);
+  assert.equal(alpha.checked, false, 'ticking Other clears the radio pick');
+  assert.equal(row.dataset.open, 'true');
   assert.equal(window.document.activeElement, field);
+  // Leaving the field empty folds the row back and unticks Other.
+  field.dispatchEvent(new window.FocusEvent('focusout', { bubbles: true, relatedTarget: null }));
+  assert.equal(row.dataset.open, 'false');
+  assert.equal(toggle.checked, false);
+  assert.equal(alpha.checked, true, 'the pick that opening Other cleared comes back');
+  // Text keeps it open through a blur.
+  toggle.checked = true;
+  row.dataset.open = 'true';
+  field.value = 'Mine';
+  field.dispatchEvent(new window.Event('input', { bubbles: true }));
+  field.dispatchEvent(new window.FocusEvent('focusout', { bubbles: true, relatedTarget: null }));
+  assert.equal(row.dataset.open, 'true');
+  assert.equal(toggle.checked, true);
+  // Picking another row while Other holds text keeps the text but not the selection.
+  alpha.click();
+  assert.equal(toggle.checked, false);
+  assert.equal(field.value, 'Mine');
 });
 
-test('digit keys pick a row of the focused question and toggle multi-select rows', (t) => {
-  const { root, keydown, window } = mountCard(t);
-  const alpha = root.querySelector('[data-user-question-option][value="Alpha"]');
+test('keyboard selection of Other also lands in its field', async (t) => {
+  const { root, window } = mountCard(t);
+  const toggle = root.querySelector('[data-user-question-other-toggle]');
+  toggle.focus();
+  toggle.click(); // a keyboard activation: detail 0
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(window.document.activeElement, root.querySelector('[data-user-question-other-input]'));
+});
+
+test('digit keys act on the active question only, and the active question moves after a pick', (t) => {
+  const { root, keydown, window } = mountCard(t, { questions: REQUIRED_THREE });
+  const keys = (id) => Array.from(root.querySelectorAll(`[data-user-question-id="${id}"] .user-questions-key`)).map((key) => key.textContent);
+  const body = window.document.body;
+  assert.deepEqual(keys('single'), ['1', '2', '3', '4']);
+  assert.deepEqual(keys('multi'), ['1', '2', '3']);
   const beta = root.querySelector('[data-user-question-option][value="Beta"]');
-  alpha.focus();
-  const event = keydown(alpha, '2');
+  // Nothing has focus: the key still reaches the active card (bound on the pane).
+  const event = keydown(body.querySelector('#chatTimeline'), '2');
   assert.equal(event.defaultPrevented, true);
   assert.equal(beta.checked, true);
-  assert.equal(window.document.activeElement, beta);
+  assert.equal(root.querySelector('[data-user-question-id="single"]').dataset.active, 'false');
+  assert.equal(root.querySelector('[data-user-question-id="multi"]').dataset.active, 'true');
+  assert.deepEqual(keys('single'), ['', '', '', ''], 'the answered question gives up its numbers');
   assert.equal(root.querySelector('.user-questions-progress').textContent, '1 of 3 answered');
-
+  // The next digit reaches the multi-select question and toggles.
   const one = root.querySelector('[data-user-question-option][value="One"]');
-  keydown(one, '1');
+  keydown(root, '1');
   assert.equal(one.checked, true);
+  assert.equal(beta.checked, true, 'the earlier pick is untouched');
+  assert.equal(window.document.activeElement, one, 'a multi-select pick keeps focus so its digits stay with it');
   keydown(one, '1');
   assert.equal(one.checked, false, 'a multi-select digit toggles');
-
-  // A digit unticks a multi-select Other as well as ticking it.
-  const multiOther = root.querySelector('[data-user-question-id="multi"] [data-user-question-other-toggle]');
-  keydown(one, '3');
-  assert.equal(multiOther.checked, true);
+  keydown(one, '1');
+  // With focus inside the multi-select question, its digits stay with it.
   one.focus();
+  keydown(one, '2');
+  assert.equal(root.querySelector('[data-user-question-option][value="Two"]').checked, true);
+  // Digit on the Other slot opens the field.
   keydown(one, '3');
-  assert.equal(multiOther.checked, false);
-
-  // Row 4 of the single-select question is Other: pick it and land in its field.
-  keydown(beta, '4');
-  assert.equal(root.querySelector('[data-user-question-other-toggle]').checked, true);
-  assert.equal(window.document.activeElement, root.querySelector('[data-user-question-other-input]'));
-  assert.equal(beta.checked, false);
-
-  const field = root.querySelector('[data-user-question-other-input]');
+  assert.equal(root.querySelector('[data-user-question-id="multi"] [data-user-question-other-toggle]').checked, true);
+  assert.equal(window.document.activeElement, root.querySelector('[data-user-question-id="multi"] [data-user-question-other-input]'));
+  // Text fields, modifiers, a missing row and a busy card are left alone.
+  const field = root.querySelector('[data-user-question-id="multi"] [data-user-question-other-input]');
   assert.equal(keydown(field, '1').defaultPrevented, false, 'a digit typed into a text field is left alone');
-  assert.equal(keydown(beta, '1', { ctrlKey: true }).defaultPrevented, false);
-  assert.equal(keydown(beta, '9').defaultPrevented, false, 'no such row');
+  assert.equal(keydown(root, '1', { ctrlKey: true }).defaultPrevented, false);
+  assert.equal(keydown(root, '1', { isComposing: true }).defaultPrevented, false);
+  assert.equal(keydown(root, '9').defaultPrevented, false, 'no such row');
+  assert.equal(keydown(root, '1', { repeat: true }).defaultPrevented, false, 'a held key does not run on through the questions');
+  root.querySelector('.user-questions-block').setAttribute('aria-busy', 'true');
+  assert.equal(keydown(root, '1').defaultPrevented, false);
 });
 
-test('Shift+Enter in the free-text field adds a line; Enter submits once an answer exists', async (t) => {
+test('a digit does nothing while the composer has focus', (t) => {
+  const { root, keydown, window } = mountCard(t, { questions: REQUIRED_THREE });
+  const composer = window.document.createElement('textarea');
+  window.document.body.appendChild(composer);
+  composer.focus();
+  const event = new window.KeyboardEvent('keydown', { key: '1', bubbles: true, cancelable: true });
+  composer.dispatchEvent(event);
+  assert.equal(event.defaultPrevented, false);
+  assert.equal(root.querySelector('[data-user-question-option]:checked'), null);
+  assert.equal(keydown(root, '1').defaultPrevented, true, 'while the same digit on the pane picks');
+});
+
+test('a pointer click on a picked single-select row clears it; Space keeps it', (t) => {
+  const { root, window, submit } = mountCard(t);
+  const alpha = root.querySelector('[data-user-question-option][value="Alpha"]');
+  const label = alpha.closest('label');
+  const press = () => label.dispatchEvent(new window.Event('pointerdown', { bubbles: true }));
+  press();
+  label.click();
+  assert.equal(alpha.checked, true, 'the first click picks');
+  assert.equal(submit.disabled, false);
+  press();
+  label.click();
+  assert.equal(alpha.checked, false, 'a second pointer click clears the pick');
+  assert.equal(submit.disabled, true);
+  assert.equal(root.querySelector('.user-questions-progress').textContent, '0 of 1 answered');
+  label.click();
+  assert.equal(alpha.checked, true);
+  alpha.click(); // keyboard Space: no pointerdown, so a native radio stays picked
+  assert.equal(alpha.checked, true);
+});
+
+test('every state change announces the pick count on the block', (t) => {
+  const { root, window, type } = mountCard(t);
+  const block = root.querySelector('.user-questions-block');
+  const seen = [];
+  window.document.addEventListener('jenny:user-questions-changed', (event) => seen.push(event.detail));
+  root.querySelector('[data-user-question-option][value="Alpha"]').click();
+  type(root.querySelector('[data-user-question-free-text]'), 'note');
+  assert.deepEqual(seen.at(-1), { questionRef: 'question-ref', pickCount: 2 });
+  assert.equal(seen.length >= 2, true);
+  block.dispatchEvent(new window.Event('change', { bubbles: true }));
+  assert.equal(seen.at(-1).pickCount, 2, 'idempotent');
+});
+
+test('Ctrl+Enter in the free-text field submits a complete card; Shift+Enter and plain Enter add lines', async (t) => {
   const { root, calls, keydown, type, settle } = mountCard(t);
   const free = root.querySelector('[data-user-question-free-text]');
   assert.equal(free.tagName, 'TEXTAREA');
+  root.querySelector('[data-user-question-option][value="Alpha"]').click();
   type(free, 'first line');
-  const shifted = keydown(free, 'Enter', { shiftKey: true });
-  assert.equal(shifted.defaultPrevented, false);
+  assert.equal(keydown(free, 'Enter', { shiftKey: true }).defaultPrevented, false);
+  assert.equal(keydown(free, 'Enter').defaultPrevented, false);
   await settle();
   assert.equal(calls.answer.length, 0);
-  const plain = keydown(free, 'Enter');
-  assert.equal(plain.defaultPrevented, true);
+  assert.equal(root.querySelector('.user-questions-enter-hint').textContent, 'Ctrl+Enter to submit');
+  assert.equal(keydown(free, 'Enter', { ctrlKey: true }).defaultPrevented, true);
   await settle();
   assert.equal(calls.answer.length, 1);
 });
 
+test('the footer hint follows the card: keys while a question is active, Enter once ready', (t) => {
+  const { root } = mountCard(t, { questions: [
+    { id: 'single', prompt: 'Pick one', options: ['Alpha', 'Beta'], multi_select: false, allow_other: false },
+  ] });
+  const hint = root.querySelector('.user-questions-enter-hint');
+  assert.equal(hint.textContent, 'Keys pick for the highlighted question');
+  root.querySelector('[data-user-question-option][value="Alpha"]').click();
+  assert.equal(hint.textContent, 'Enter to submit');
+});
+
 test('Enter does nothing while no question is answered', async (t) => {
-  const { root, calls, keydown, settle } = mountCard(t);
-  keydown(root.querySelector('[data-user-question-free-text]'), 'Enter');
+  const { root, calls, keydown, settle } = mountCard(t, { questions: [
+    { id: 'single', prompt: 'Pick one', options: ['Alpha', 'Beta'] },
+  ] });
+  keydown(root.querySelector('[data-user-question-option]'), 'Enter');
   await settle();
   assert.equal(calls.answer.length, 0);
 });
@@ -282,16 +417,16 @@ test('a failed send restores the card and keeps Submit enabled for the surviving
   assert.equal(root.querySelector('[data-user-question-other-input]').disabled, false);
 });
 
-test('a demoted card keeps the prompts it asked in its stale receipt', async (t) => {
+test('a demoted card keeps the prompts it asked in its stale stamp', async (t) => {
   const { root, settle } = mountCard(t, { answerResult: false });
   root.querySelector('[data-user-question-option][value="Alpha"]').click();
   root.querySelector('.user-questions-submit-btn').click();
   await settle();
   const receipt = root.querySelector('.user-questions-receipt');
   assert.ok(receipt);
-  assert.match(receipt.querySelector('.user-questions-receipt-status').textContent, /These questions are no longer active/);
+  assert.match(receipt.querySelector('summary').textContent, /These questions are no longer active/);
   assert.deepEqual(
-    Array.from(receipt.querySelectorAll('.user-questions-receipt-prompt')).map((node) => node.textContent),
+    Array.from(receipt.querySelectorAll('.user-questions-qa-q')).map((node) => node.textContent),
     ['Pick one', 'Pick many', 'Add notes']
   );
   assert.equal(root.querySelector('.user-questions-block').getAttribute('aria-label'), 'These questions are no longer active');

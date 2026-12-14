@@ -3,6 +3,7 @@ const path = require('path');
 const { isChildPath } = require('./backend/path-utils');
 const { sameFileIdentity } = require('./versioned-workspace-file-bytes');
 const { t } = require('./i18n-main');
+const { isSensitiveBasename, isSensitiveProfileDirectoryName } = require('./tools/sensitive-paths');
 
 const {
   AUDIO_EXTENSION_TO_MIME,
@@ -18,6 +19,7 @@ const {
   isAudioAttachment,
   isImageAttachment,
   isTextAttachment,
+  isVideoAttachment,
   normalizeAttachmentMetadata,
   normalizeAttachmentMetadataList,
 } = require('./attachment-metadata');
@@ -77,31 +79,6 @@ const ALLOWED_TEXT_EXTENSIONS = new Set([
 const ALLOWED_IMAGE_EXTENSIONS = new Set(IMAGE_EXTENSION_TO_MIME.keys());
 const ALLOWED_AUDIO_EXTENSIONS = new Set(AUDIO_EXTENSION_TO_MIME.keys());
 
-const SENSITIVE_DIRECTORY_NAMES = new Set([
-  '.ssh',
-  '.aws',
-  '.kube',
-  '.docker',
-  '.config',
-  '.gnupg',
-]);
-
-const SENSITIVE_EXACT_FILENAMES = new Set([
-  '.env',
-  '.netrc',
-  '.pgpass',
-  '.npmrc',
-  'credentials',
-  'cookies.sqlite',
-  'login data',
-]);
-
-const SENSITIVE_FILENAME_PATTERNS = [
-  /^\.env(?:[._-].*)?$/i,
-  /^id_(?:rsa|ecdsa|ed25519)(?:[._-].*)?$/i,
-  /^.+\.(?:pem|key)$/i,
-];
-
 function sanitizePromptName(filePath, cwd) {
   const absolutePath = path.resolve(String(filePath || ''));
   const baseName = path.basename(absolutePath);
@@ -149,7 +126,7 @@ function isSensitiveAttachmentPath(filePath) {
     return false;
   }
 
-  if (segments.some((segment) => SENSITIVE_DIRECTORY_NAMES.has(segment))) {
+  if (segments.some((segment) => isSensitiveProfileDirectoryName(segment))) {
     return true;
   }
 
@@ -176,15 +153,8 @@ function isSensitiveAttachmentPath(filePath) {
     return true;
   }
 
-  if (SENSITIVE_EXACT_FILENAMES.has(baseName)) {
-    return true;
-  }
-
-  if (baseName === 'config' && (segments.includes('.aws') || segments.includes('.kube'))) {
-    return true;
-  }
-
-  return SENSITIVE_FILENAME_PATTERNS.some((pattern) => pattern.test(baseName));
+  // The core tier only: the broad *secret* / *credentials* globs would refuse secret-santa.pdf.
+  return isSensitiveBasename(baseName);
 }
 
 function createRejectedEntry(filePath, reason, extra = {}) {
@@ -329,10 +299,11 @@ function prepareAttachmentEntries(filePaths, options = {}) {
     let buffer;
     try {
       options.assertAuthority?.();
-      const readPath = fs.realpathSync(absolutePath);
+      // The native resolver expands a Windows 8.3 short name (DOCKER~1), so the credential-folder check sees the real name.
+      const readPath = fs.realpathSync.native(absolutePath);
       if (isSensitiveAttachmentPath(readPath)) throw new Error('Sensitive credential or browser-profile files cannot be attached.');
       if (Object.hasOwn(options, 'textRoot') && (!options.textRoot
-        || !isChildPath(fs.realpathSync(options.textRoot), readPath))) {
+        || !isChildPath(fs.realpathSync.native(options.textRoot), readPath))) {
         throw new Error(t('main.attachments.outsideProject', 'File is outside this session’s project folder, so it cannot be attached.'));
       }
       const beforeOpen = fs.statSync(readPath);
@@ -340,7 +311,7 @@ function prepareAttachmentEntries(filePaths, options = {}) {
       try {
         options.assertAuthority?.();
         if (!sameFileIdentity(beforeOpen, fs.fstatSync(fileDescriptor))
-          || fs.realpathSync(absolutePath) !== readPath
+          || fs.realpathSync.native(absolutePath) !== readPath
           || !beforeOpen.isFile()) throw new Error(t('error.tool.fileChangedSinceRead', 'File changed since last read; re-read and retry.'));
         const boundedBuffer = Buffer.allocUnsafe(MAX_FILE_SIZE_BYTES + 1);
         let bytesRead = 0;
@@ -359,7 +330,7 @@ function prepareAttachmentEntries(filePaths, options = {}) {
         }
         buffer = boundedBuffer.subarray(0, bytesRead);
         options.assertAuthority?.();
-        if (fs.realpathSync(absolutePath) !== readPath) throw new Error(t('error.tool.fileChangedSinceRead', 'File changed since last read; re-read and retry.'));
+        if (fs.realpathSync.native(absolutePath) !== readPath) throw new Error(t('error.tool.fileChangedSinceRead', 'File changed since last read; re-read and retry.'));
       } finally {
         fs.closeSync(fileDescriptor);
       }
@@ -419,7 +390,7 @@ function budgetAttachmentEntries(entries, options = {}) {
   let usedChars = 0;
 
   for (const entry of Array.isArray(entries) ? entries : []) {
-    if (isImageAttachment(entry) || isAudioAttachment(entry)) {
+    if (isImageAttachment(entry) || isAudioAttachment(entry) || isVideoAttachment(entry)) {
       accepted.push({
         ...entry,
         budgetTruncated: false,
@@ -494,6 +465,7 @@ module.exports = {
   isAudioAttachment,
   isImageAttachment,
   isTextAttachment,
+  isVideoAttachment,
   normalizeAttachmentMetadata,
   normalizeAttachmentMetadataList,
   prepareAttachmentEntries,

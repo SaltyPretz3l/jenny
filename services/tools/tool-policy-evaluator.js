@@ -13,6 +13,7 @@ const {
   commandMatchesPrefix,
   normalizeCommandMatchKeys,
 } = require('./command-prefix');
+const { MANIFEST_TOOLS } = require('./tool-manifest-index');
 
 /**
  * Pure policy evaluator for tool execution decisions.
@@ -39,107 +40,15 @@ const DELEGATE_COMPATIBILITY_TOOL_IDS = Object.freeze([
   'subagent_batch',
 ]);
 
-const DEFAULT_TOOL_DEFAULTS = Object.freeze({
-  // Exact-content consent is owned by the Electron tool, even in Auto mode.
-  session_message: 'auto',
-  // Consent is asked inside the tool, so per-call policy stays out of the way.
-  browser: 'auto',
-  // Row 196: the same for the computer tool; its program grants, opens and file dialogs ask inside it.
-  computer: 'auto',
-  // Row 197 D5 A / D6 A: the Live tab's tools run only the owner's confirmed command and take a picture; no card.
-  run_view_look: 'auto',
-  run_view_restart: 'auto',
-  exit_plan_mode: 'ask',
-  // Draws a card under the reply and nothing else; the user's click is an ordinary chat message.
-  suggest_next_step: 'auto',
-  read_file: 'auto',
-  glob_files: 'auto',
-  grep_search: 'auto',
-  write_file: 'ask',
-  edit_file: 'ask',
-  // Plan Plus: records a suggestion for review and writes nothing.
-  propose_change: 'auto',
-  run_command: 'ask',
-  run_temp_script: 'ask',
-  monitor: 'ask',
-  check_monitor: 'auto',
-  create_artifact: 'ask',
-  // Home writes only touch Jenny's own Home surfaces, every write is
-  // attributed and one-click-undoable, and deletes self-gate behind an
-  // explicit confirm round-trip; without this entry the non-read-only
-  // descriptor falls through to 'ask'.
-  home: 'auto',
-  // `verify` executes shell, so its descriptor is honestly side-effecting —
-  // but the model can only pick WHICH of the user's own saved Test Runner
-  // configurations to run; it can never author or compose the command. That
-  // bound is the safety argument, the same shape as `home` above. A gate that
-  // prompted every turn would not be a gate, so the default is auto and stays
-  // user-overridable through the normal per-tool policy rules.
-  verify: 'auto',
-  // Side-effecting: writes one PNG into the session artifact store and parks the
-  // chat engine for the render, but bounded to the user's own installed engine
-  // and saved model set; nothing leaves the machine.
-  image_generate: 'auto',
-  // `task_board`'s manifest declares per-action side_effecting (add/update/
-  // complete: true, list: false), so without this scalar entry every
-  // mutation would fall through to the side-effecting 'ask' default on every
-  // call. Same safety argument as `home`: every write only touches the
-  // user's own persisted Open Loops store, is badged `agent_task`, and stays
-  // editable/deferrable/archivable/deletable through the existing follow-up
-  // actions the user already controls. A user policy rule still overrides
-  // this default in either direction.
-  task_board: 'auto',
-  // `project_notes`'s manifest declares per-action side_effecting (append/
-  // replace: true, read: false), so without this scalar entry every write
-  // would fall through to the side-effecting 'ask' default. Same safety
-  // argument as `task_board`: every write only touches the user's own
-  // per-project note, is attributed to the assistant, is bounded (20,000
-  // characters, refused while the user is typing) and is one-click undoable
-  // from the chat and the Notes rail. A user policy rule still overrides.
-  project_notes: 'auto',
-  // The in-session todo list is the model's own scratch state; approval is
-  // for the user's files and commands (owner, 2026-09-22).
-  todo_write: 'auto',
-  // Jenny's memory: every write is bounded, attributed to Jenny, suppressible
-  // and one-click undoable; consent rides the per-request memory policy
-  // (pause / ask before saving), not a per-call prompt.
-  memory: 'auto',
-  recall_tool_output: 'auto',
-  conversations_recent: 'auto',
-  // Session directory (row 69): the reads only project facts of chats in the caller's scope. Stopping
-  // another chat cancels work the user started, so it always asks; user rules may still override.
-  sessions_list: 'auto',
-  session_status: 'auto',
-  session_transcript: 'auto',
-  session_stop: 'ask',
-  // Row 136: the order chats use the model in. Undoable, and the person's own pick stands, so no card.
-  session_prioritize: 'auto',
-  // Row 88: reading the allowlisted settings is free; every change shows the user a card.
-  settings_get: 'auto',
-  settings_change: 'ask',
-  // Row 94 P1: every change to another chat asks; chat_configure also shows its card in Auto (sidecar).
-  chat_organize: 'ask',
-  chat_configure: 'ask',
-  // Row 94 P2: listing projects is free; creating one binds a folder, so it shows its card even in Auto (sidecar).
-  project_create: 'ask',
-  projects_list: 'auto',
-  // Row 94 P3: moving the view writes nothing; the renderer asks with a chip while the user is busy.
-  app_view: 'auto',
-  // Row 94 P4: an export writes a new file and terminal_run types into the user's terminal: both show their card
-  // even in Auto (sidecar). Reading the terminal is free.
-  session_export: 'ask',
-  terminal_read: 'auto',
-  terminal_run: 'ask',
-  // Row 85: listing scheduled checks is free; every change asks, with its card even in Auto (sidecar).
-  schedule_list: 'auto',
-  schedule_change: 'ask',
-  // Row 86: reading the facts since the user was last present is free.
-  away_digest: 'auto',
-  // Row 69 W4b: reads the bundled app guide only.
-  jenny_help: 'auto',
-  conversation_open: 'auto',
-  conversations_search: 'auto',
-});
+// Derived from services/tools/tool-manifest.json (`policy_default` field) so
+// Electron and Python share one single source of truth (row 235 W3.3).
+const DEFAULT_TOOL_DEFAULTS = Object.freeze(
+  Object.fromEntries(
+    MANIFEST_TOOLS
+      .filter((entry) => typeof entry.policy_default === 'string' && VALID_DECISIONS.has(entry.policy_default))
+      .map((entry) => [entry.name, entry.policy_default])
+  )
+);
 
 const DEFAULT_SAFETY_FOR_SIDE_EFFECTING = 'ask';
 const DEFAULT_SAFETY_FOR_READ_ONLY = 'auto';
@@ -753,5 +662,13 @@ module.exports = {
   buildPolicyDecisionMetadata,
   DEFAULT_TOOL_DEFAULTS,
   evaluatePolicy,
+  MAX_LEGACY_POLICY_COUNT,
+  MAX_POLICY_ID_CHARS,
+  MAX_POLICY_MATCH_TEXT_CHARS,
+  MAX_POLICY_REASON_CHARS,
+  MAX_POLICY_RULE_COUNT,
+  MAX_POLICY_TOOL_NAME_CHARS,
+  MAX_POLICY_VERSION,
   normalizePolicySnapshot,
+  VALID_DECISIONS,
 };

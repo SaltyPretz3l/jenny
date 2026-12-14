@@ -25,7 +25,7 @@
 
   var jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
-    || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+    || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
   /* ── Error classification ── */
 
@@ -146,14 +146,14 @@
    * below) never offers: the click guard would only refuse them as stale. */
   var SUPERSEDED_ACTION_IDS = {
     retry: true, retry_turn: true, 'retry-tool': true, 'skip-tool': true,
-    resume_paused_reply: true, rerun_interrupted_reply: true,
+    resume_paused_reply: true, rerun_interrupted_reply: true, continue_turn: true,
   };
 
   function resolveErrorSeverity(message) {
     var m = message && typeof message === 'object' ? message : {};
     var recoveryClass = normalizeToken(m.recoveryClass || m.recovery_class);
     if (recoveryClass === 'cancelled' || recoveryClass === 'denied'
-      || recoveryClass === 'run_mode_changed' || recoveryClass === 'input_changed'
+      || recoveryClass === 'run_mode_changed' || recoveryClass === 'input_changed' || recoveryClass === 'approval_preempted'
       || recoveryClass === 'app_restart' || recoveryClass === 'app_restart_rerun'
       || CALM_RUNTIME_WAIT_CLASSES[recoveryClass] === true) return 'calm';
     var status = normalizeToken(m.terminalStatus || m.terminal_status || m.status);
@@ -182,6 +182,7 @@
     start_new_session: { icon: 'skip', label: jt('chat.errorRecovery.startNewSession', 'Start new session') },
     resume_paused_reply: { icon: 'retry', label: jt('chat.errorRecovery.resumeReply', 'Resume') },
     rerun_interrupted_reply: { icon: 'retry', label: jt('chat.errorRecovery.rerunReply', 'Run again') },
+    continue_turn: { icon: 'retry', label: jt('chat.errorRecovery.continueTurn', 'Continue') },
     open_console: { icon: '', label: jt('chat.errorRecovery.openConsole', 'Open Console') },
   };
 
@@ -207,6 +208,7 @@
     runtime: 'loop',
     run_mode_changed: 'loop',
     input_changed: 'loop',
+    approval_preempted: 'loop',
     /* Runtime waits derive their buttons from the loop taxonomy, matching the
      * classId renderer-runtime-refusals.js reports for the same reasons. */
     session_busy: 'loop',
@@ -520,7 +522,7 @@
       hint = '';
     }
     /* The changed stop's message is the sidecar's reason token; the title and hint say it in words. */
-    if (backendRecoveryClass === 'input_changed') message = '';
+    if (backendRecoveryClass === 'input_changed' || backendRecoveryClass === 'approval_preempted') message = '';
     var nextActionLabel = normalizeActionText(o.nextActionLabel) || normalizeActionText(o.next_action_label);
     var nextAction = normalizeActionText(o.nextAction) || normalizeActionText(o.next_action);
     /* Retryability follows the SAME source as errorClass: a backend-classified
@@ -562,7 +564,7 @@
           streamId: streamId,
           /* Resume / Run again is the only exit on a calm "Jenny closed" card, so it leads. */
           primary: index === 0 && (severity === 'danger' || action.id === 'resume_paused_reply'
-            || action.id === 'rerun_interrupted_reply'),
+            || action.id === 'rerun_interrupted_reply' || action.id === 'continue_turn'),
         });
       }).filter(Boolean);
       actionIds = backendActions.map(function mapRecoveryActionId(action) {
@@ -677,7 +679,7 @@
      * for CMP-AI-0005), while setup/context stay excluded — fixing those in
      * Settings or a new session, not by re-sending the same request. */
     var hasRetryLikeAction = actionIds.some(function isRetryLike(id) {
-      return id === 'retry' || id === 'retry_turn' || id === 'retry-tool';
+      return id === 'retry' || id === 'retry_turn' || id === 'retry-tool' || id === 'continue_turn'; /* Continue: never replay */
     });
     if (messageId && !hasRetryLikeAction && !superseded && !retryUnavailable && (retryable || errorClass === 'provider' || errorClass === 'credit_balance_low')) {
       var universalRetry = buildActionButton({

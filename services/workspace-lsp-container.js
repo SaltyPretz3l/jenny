@@ -95,9 +95,7 @@ async function resolveContainerServer({ language, exec, workspaceFolder, project
 const REFUSED = new Error('outside_container');
 const DROPPED = Symbol('dropped');
 
-function isPlainObject(value) {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
+const { isRecord: isPlainObject } = require('./value-utils');
 
 // A copy of `value` with the URIs and the path renamed by `rules`. `rules.deep()` answers for
 // a part nested deeper than MAX_DEPTH: it throws (a refusal) or returns DROPPED.

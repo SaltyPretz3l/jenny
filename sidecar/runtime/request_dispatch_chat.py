@@ -35,10 +35,6 @@ from sidecar.ai.error_codes import (
     CMP_CHAT_STREAM_FAILED,
     CMP_PROTO_VERSION_MISMATCH,
 )
-from sidecar.ai.feature_flags import (
-    FEATURE_CANONICAL_TURN_EVENTS,
-    FEATURE_PHASE_EVENTS,
-)
 from sidecar.ai.routing.iteration_limits import effective_max_tools_per_turn
 from sidecar.ai.routing.plan_mode_transition import context_with_plan_decision
 from sidecar.ai.routing.route_policy_runtime import with_request_safety
@@ -551,7 +547,6 @@ def _run_approval_rounds(
     trace_id: str,
     session_id: str | None,
     phase_events_enabled: bool,
-    canonical_turn_events_enabled: bool,
     canonical_seq_state: dict[str, int],
     started_at: float,
 ) -> tuple[Any, ProcessOutcome | None]:
@@ -601,7 +596,6 @@ def _run_approval_rounds(
         _emit_approval_wait_started(
             ask, approval_round=approval_round, write_message=write_message,
             phase_events_enabled=phase_events_enabled,
-            canonical_turn_events_enabled=canonical_turn_events_enabled,
             canonical_seq_state=canonical_seq_state, request_id=request_id,
             trace_id=trace_id, session_id=session_id,
         )
@@ -621,7 +615,6 @@ def _run_approval_rounds(
         _emit_approval_resolved(
             ask, approval_resolution, approval_round=approval_round,
             write_message=write_message, phase_events_enabled=phase_events_enabled,
-            canonical_turn_events_enabled=canonical_turn_events_enabled,
             canonical_seq_state=canonical_seq_state, request_id=request_id,
             trace_id=trace_id, session_id=session_id,
         )
@@ -717,14 +710,7 @@ def process_chat_send_request(
 
     touch_workspace_active_use(brain_container, params)
     started_at = perf_counter()
-    phase_events_enabled = _rd_hub.is_feature_flag_enabled(
-        getattr(brain_container.stack.config, "feature_flags", {}) or {},
-        FEATURE_PHASE_EVENTS,
-    )
-    canonical_turn_events_enabled = _rd_hub.is_feature_flag_enabled(
-        getattr(brain_container.stack.config, "feature_flags", {}) or {},
-        FEATURE_CANONICAL_TURN_EVENTS,
-    )
+    phase_events_enabled = True
     canonical_seq_state = {"seq": 0}
 
     refusal = _version_refusal(
@@ -807,7 +793,6 @@ def process_chat_send_request(
             stream_notifications=stream_notifications, cancel_handle=cancel_handle,
             request_id=request_id, trace_id=trace_id, session_id=session_id,
             phase_events_enabled=phase_events_enabled,
-            canonical_turn_events_enabled=canonical_turn_events_enabled,
             canonical_seq_state=canonical_seq_state, started_at=started_at,
         )
         if outcome is not None:

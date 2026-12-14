@@ -50,7 +50,7 @@ test('scoped skills configuration allocates no additional watcher and ignores se
  selectedRoot = path.join(root, 'other');
  assert.deepEqual(service.getSidecarConfig({ authority }), scoped);
  assert.equal(scoped.skills_project_root, path.join(root, 'alpha', '.jenny', 'skills'));
- assert.equal(service._watchTimer, null);
+ assert.deepEqual(service._watcher.snapshot().watched, []);
  const unbound = service.getSidecarConfig({ authority: { project_id: 'project_general', root_path: null } });
  assert.equal(unbound.skills_project_root, null);
  assert.equal(unbound.skills_project_enabled, false);

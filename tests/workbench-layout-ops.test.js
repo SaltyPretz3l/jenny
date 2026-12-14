@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const model = require('../renderer/shared/workbench-layout-model');
+const model = require('../shared/workbench-layout-model');
 const ops = require('../renderer/shared/workbench-layout-ops');
 const { fromLegacy } = require('../renderer/shared/workbench-layout-legacy');
 const fx = require('./helpers/workbench-layout-fixtures');

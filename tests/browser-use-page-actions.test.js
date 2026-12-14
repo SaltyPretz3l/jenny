@@ -407,6 +407,15 @@ test('a blocked popup navigation is attached and explained', async () => {
   assert.match(result.message, /navigate/);
 });
 
+test('a load that failed only because it was a download is a refusal with a way round', async () => {
+  const blocked = { host: 'localhost', reason: 'download' };
+  const error = Object.assign(new Error('download'), { code: 'ERR_FAILED' });
+  const h = harness({ wc: { loadURL: async () => { throw error; } }, gateExtras: { takeWithheld: () => null, takeBlockedNavigation: () => blocked } });
+  const result = await h.actions.navigate({ url: 'http://localhost:8790/media/a.webp' });
+  assert.deepEqual([result.ok, result.status, result.blockedNavigation], [false, 'download_refused', blocked]);
+  assert.match(result.message, /^Refused: this address is a file download.*<img>/);
+});
+
 test('a reader failure after the action keeps the action status', async () => {
   const h = harness({ replies: { read: new Error('document replaced') } });
   const result = await h.actions.click({ ref: 'r12' });

@@ -19,11 +19,7 @@ function createState() {
   };
 }
 
-function deferred() {
-  let resolve;
-  const promise = new Promise((done) => { resolve = done; });
-  return { promise, resolve };
-}
+const { deferred } = require('./helpers/deferred');
 
 test('drawer scopes updates to one model and reports runtime acknowledgement', async () => {
   const dom = new JSDOM('<!doctype html><body></body>', { url: 'http://localhost/' });

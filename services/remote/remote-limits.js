@@ -4,6 +4,7 @@
 // The port range and the webhook address cap are defined once, in the config
 // normalizer (which may load at boot; this file may not).
 const { DEFAULT_PORT, MIN_PORT, MAX_PORT, WEBHOOK_URL_MAX_LENGTH } = require('../shell-config-remote-control');
+const { createRateLimiter } = require('../host/http-primitives');
 
 const KIB = 1024;
 const MIB = 1024 * KIB;
@@ -84,12 +85,7 @@ const REMOTE_LIMITS = Object.freeze({
   TAILSCALE_OUTPUT_MAX_BYTES: 512 * KIB,
 });
 
-// A sliding-window rate limit per key: at most `max` admitted hits in any
-// `windowMs`, so a burst cannot straddle two fixed windows and double the
-// budget. A refused hit is not recorded, so a caller that keeps pushing is
-// admitted again as soon as its oldest hit leaves the window. The table is
-// bounded: when it is full and every row is still live, `onFull: 'refuse'`
-// refuses a new key and `onFull: 'evict'` drops the least recently used one.
+// A sliding-window rate limit per key backed by services/host/http-primitives.js.
 function createSlidingWindowLimiter({
   now = Date.now,
   max,
@@ -98,46 +94,15 @@ function createSlidingWindowLimiter({
   onFull = 'refuse',
 } = {}) {
   if (!Number.isInteger(max) || max < 1) throw new TypeError('rate limit needs a positive max');
-  const rows = new Map(); // key -> ascending hit times inside the window
-
-  function trim(hits, at) {
-    let drop = 0;
-    while (drop < hits.length && hits[drop] <= at - windowMs) drop += 1;
-    if (drop) hits.splice(0, drop);
-    return hits;
-  }
-
-  function sweep(at) {
-    for (const [key, hits] of rows) {
-      if (trim(hits, at).length === 0) rows.delete(key);
-    }
-  }
-
-  // -> true when the hit is admitted (and counted), false when it is over the limit.
-  function hit(key) {
-    const at = now();
-    let hits = rows.get(key);
-    if (!hits) {
-      if (rows.size >= maxKeys) {
-        sweep(at);
-        if (rows.size >= maxKeys) {
-          if (onFull === 'refuse') return false;
-          rows.delete(rows.keys().next().value);
-        }
-      }
-      hits = [];
-    } else {
-      trim(hits, at);
-      // Most recently used last, so eviction takes the idlest row.
-      rows.delete(key);
-    }
-    rows.set(key, hits);
-    if (hits.length >= max) return false;
-    hits.push(at);
-    return true;
-  }
-
-  return Object.freeze({ hit, size: () => rows.size });
+  const limiter = createRateLimiter({
+    mode: 'sliding',
+    limit: max,
+    windowMs,
+    maxKeys,
+    onFull,
+    now,
+  });
+  return Object.freeze({ hit: limiter.hit, size: limiter.size });
 }
 
 module.exports = { REMOTE_LIMITS, KIB, MIB, createSlidingWindowLimiter };

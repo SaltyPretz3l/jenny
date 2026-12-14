@@ -857,11 +857,9 @@ test('envelope compat-only subtrees drop the thread toggle; subtrees with visibl
 });
 
 test('compat-only thread nodes are removed from layout by the rail stylesheet (HB-023)', () => {
-  const fs = require('node:fs');
-  const path = require('node:path');
-  const css = fs.readFileSync(path.join(__dirname, '..', 'styles', 'chat-thread-rail.css'), 'utf8');
-  const rule = /\.chat-thread-node\[data-thread-compat-only="true"\]\s*\{[^}]*display:\s*none;[^}]*\}/;
-  assert.match(css, rule, 'compat-only nodes must not take a flex-gap slot in .chat-thread-children');
+  const { assertDeclares, loadCascade } = require('./helpers/css-cascade');
+  // Compat-only nodes must not take a flex-gap slot in .chat-thread-children.
+  assertDeclares(loadCascade(), '.chat-thread-node[data-thread-compat-only="true"]', { display: 'none' });
 });
 
 test('thread child container ids are collision-free across case, punctuation, and Unicode', () => {

@@ -1,15 +1,8 @@
 'use strict';
 
+const fs = require('node:fs');
 const { TOOL_ERROR_CODES } = require('../../backend/error-codes');
-const {
-  normalizeComparablePath,
-} = require('../../worktree-path-policy');
-const {
-  getToolsWorkspaceRoot,
-  getWorkspaceRootCoordinator,
-  getWorkspaceRootTransitionBroker,
-  transitionToolsWorkspaceRoot,
-} = require('./worktree-root-config');
+const { normalizeComparablePath } = require('../../worktree-path-policy');
 const { normalizeString } = require('../../shared/normalize');
 const {
   invalidArguments,
@@ -26,20 +19,27 @@ const BLOCKED_MESSAGE = 'Active worktree deletion was blocked before filesystem 
 
 function comparable(value) {
   const text = normalizeString(value);
-  return text ? normalizeComparablePath(text) : '';
+  if (!text) return '';
+  try {
+    const resolved = typeof fs.realpathSync?.native === 'function'
+      ? fs.realpathSync.native(text)
+      : fs.realpathSync(text);
+    return normalizeComparablePath(resolved);
+  } catch (_error) {
+    return normalizeComparablePath(text);
+  }
 }
 
-function blockedResult(transition) {
+function blockedResult(message) {
   return {
-    content: BLOCKED_MESSAGE,
+    content: message || BLOCKED_MESSAGE,
     summary: 'Worktree delete blocked',
     isError: true,
     errorCode: TOOL_ERROR_CODES.EXECUTION_FAILED,
     metadata: {
       result_kind: RESULT_KIND,
-      reason: transition?.code || 'root_transition_failed',
+      reason: 'chat_worktree_transition_failed',
       active_root_unchanged: true,
-      blockers: transition?.blockers || undefined,
     },
   };
 }
@@ -63,10 +63,12 @@ module.exports = {
     if (!context.worktreeService || typeof context.worktreeService.deleteWorktree !== 'function') {
       return unavailable();
     }
-    const configService = context.configService || context.backendService?.configService || null;
-    const workspaceRootCoordinator = getWorkspaceRootCoordinator(context);
-    const workspaceRootTransitionBroker = getWorkspaceRootTransitionBroker(context);
-    if (!workspaceRootCoordinator || !workspaceRootTransitionBroker) {
+    const authorityService = context.backendService?.sessionExecutionAuthority || null;
+    if (
+      !context.executionAuthority
+      || !authorityService
+      || typeof authorityService.prepareWorktreeTransition !== 'function'
+    ) {
       return unavailable();
     }
     const idArgument = readStringArgument(input, 'worktree_id', {
@@ -76,40 +78,39 @@ module.exports = {
     if (idArgument.error) {
       return invalidArguments(RESULT_KIND, { label: LABEL, content: idArgument.error });
     }
-    const transitionRoot = (target, mode, signal) => transitionToolsWorkspaceRoot(
-      workspaceRootCoordinator,
-      workspaceRootTransitionBroker,
-      target,
-      { mode, signal }
-    );
-    const activeRoot = getToolsWorkspaceRoot(configService, workspaceRootCoordinator);
-    const activeRootComparable = comparable(activeRoot);
+    const activeRootComparable = comparable(context.workingDirectory);
+
+    const resetChatToPrimary = () => {
+      const commit = authorityService.prepareWorktreeTransition(context.executionAuthority, {
+        operationId: context.callId,
+        toolName: 'worktree_delete',
+        arguments: input,
+        nextWorktreePath: null,
+      });
+      return commit();
+    };
 
     // The service calls this only after ownership, path-policy and dirty
-    // checks pass, so a refusal never moves the active root at all.
+    // checks pass, so a refusal never moves this chat's active root.
     let beforeRemoveRan = false;
-    let clearedBeforeDelete = false;
-    let blockedTransition = null;
+    let committedReset = null;
+    let blockedError = null;
     const beforeRemove = async ({ worktree_path: worktreePath }) => {
       beforeRemoveRan = true;
       if (!activeRootComparable || comparable(worktreePath) !== activeRootComparable) {
         return { proceed: true };
       }
-      const clearTransition = await transitionRoot(
-        '',
-        'worktree_delete_clear',
-        context.abortSignal || null
-      );
-      if (clearTransition?.committed !== true) {
-        blockedTransition = clearTransition || {};
+      try {
+        committedReset = resetChatToPrimary();
+        return { proceed: true };
+      } catch (error) {
+        blockedError = error;
         return {
           proceed: false,
-          reason: clearTransition?.code || 'root_transition_failed',
+          reason: 'chat_worktree_transition_failed',
           message: BLOCKED_MESSAGE,
         };
       }
-      clearedBeforeDelete = clearTransition.changed === true;
-      return { proceed: true };
     };
 
     const request = {
@@ -123,13 +124,10 @@ module.exports = {
 
     const result = await context.worktreeService.deleteWorktree(request);
     if (!result.success) {
-      if (blockedTransition) {
-        return blockedResult(blockedTransition);
+      if (blockedError) {
+        return blockedResult(BLOCKED_MESSAGE);
       }
-      // Integrity rollback is not canceled with the original request.
-      const restored = clearedBeforeDelete
-        ? await transitionRoot(activeRoot, 'worktree_delete_restore', null)
-        : null;
+      const restored = committedReset ? committedReset.rollback() : true;
       return {
         content: result.message || 'Worktree delete failed.',
         summary: 'Worktree delete failed',
@@ -140,30 +138,23 @@ module.exports = {
           reason: result.reason || 'execution_failed',
           dirty_summary: result.dirty_summary || undefined,
           rollback: result.rollback || undefined,
-          active_root_unchanged: !clearedBeforeDelete || restored?.committed === true,
-          active_root_rollback_failed:
-            clearedBeforeDelete && restored?.committed !== true ? true : undefined,
+          active_root_unchanged: !committedReset || restored === true,
+          active_root_rollback_failed: committedReset && restored !== true ? true : undefined,
         },
       };
     }
+
     const worktree = result.worktree || {};
     const status = result.status || 'deleted';
     const deletedActiveRoot = Boolean(
       activeRootComparable && comparable(worktree.worktree_path) === activeRootComparable
     );
-    let activeRootCleared = clearedBeforeDelete;
+    let activeRootCleared = Boolean(committedReset?.activeRootChanged);
     let activeRootClearFailed = false;
-    // A pruned-missing or already-deleted entry never reached beforeRemove;
-    // clear a root that still points at it.
     if (deletedActiveRoot && !beforeRemoveRan) {
       try {
-        const clearTransition = await transitionRoot(
-          '',
-          'worktree_delete_clear',
-          context.abortSignal || null
-        );
-        activeRootCleared = clearTransition?.committed === true;
-        activeRootClearFailed = !activeRootCleared;
+        committedReset = resetChatToPrimary();
+        activeRootCleared = Boolean(committedReset?.activeRootChanged);
       } catch (error) {
         activeRootClearFailed = true;
         context.logger?.('WARN', 'worktree.delete_active_root_clear_failed', {
@@ -171,12 +162,16 @@ module.exports = {
         });
       }
     }
+
+    if (committedReset) {
+      context.backendService?.chatWorkspace?.notifyWorktreeChanged?.(context.sessionId);
+    }
+
     let activeRootNote = '';
-    // Row 129 C10: say what the deletion did to this chat's tools, and what to do next.
     if (activeRootClearFailed) {
-      activeRootNote = " This chat's tools were working in that worktree and the folder could not be cleared, so they still point at the deleted folder. Call worktree_select to pick another worktree, or ask the user to choose a folder.";
+      activeRootNote = " This chat's tools were working in that worktree and could not be reset to the primary checkout. Call worktree_select to pick another worktree, or move this chat to reset it.";
     } else if (activeRootCleared) {
-      activeRootNote = " This chat's tools were working in that worktree, so they now have no folder. Call worktree_select to pick another worktree, or ask the user to choose a folder, before using file tools.";
+      activeRootNote = " This chat's tools were working in that worktree, so they returned to the project's primary folder. Call worktree_select if you want to switch to another worktree.";
     }
     const pruned = status === 'pruned_missing';
     return {
@@ -185,6 +180,12 @@ module.exports = {
         : `Deleted worktree "${worktree.branch || worktree.id || ''}".${activeRootNote}`,
       summary: pruned ? 'Pruned missing worktree' : 'Deleted worktree',
       isError: false,
+      ...(committedReset?.executionContext ? {
+        worktreeRootTransition: {
+          call_id: context.callId,
+          execution_context: committedReset.executionContext,
+        },
+      } : {}),
       metadata: {
         result_kind: RESULT_KIND,
         status,

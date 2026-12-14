@@ -6,11 +6,9 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const { JSDOM } = require('jsdom');
 
 const fx = require('./helpers/board-hostile-fixtures');
+const { loadCascade } = require('./helpers/css-cascade');
 const K = require('./helpers/board-team-page-kit');
 
 const { host, TEAM, PROJECT, DOT, MAYA, boardId, teamBoard, tick } = K;
@@ -484,23 +482,25 @@ test('keyboard: Take back stays reachable by Tab, the toggle is a button with ar
   assert.deepEqual([button.tagName, button.disabled, button.tabIndex, button.hidden, button.closest('[hidden]')], ['BUTTON', false, 0, false, null]);
   button.focus();
   assert.equal(m.doc.activeElement, button);
-  const css = fs.readFileSync(path.join(__dirname, '..', 'styles', 'board-team.css'), 'utf8');
-  const { window } = new JSDOM(`<!doctype html><style>${css}</style>`);
+  const css = loadCascade();
   const hidden = [];
   const opacity = [];
   const moving = [];
   const MOVING = ['transition', 'transition-property', 'transition-duration', 'animation', 'animation-name', 'animation-duration', 'scroll-behavior'];
-  const scan = (list, media) => [...list].forEach((rule) => {
-    if (rule.media) { scan(rule.cssRules, rule.media.mediaText || media); return; } // a style rule has cssRules too in this CSSOM: only a media rule is entered
-    if (!rule.style) return;
-    if (/board-team-history__take/.test(rule.selectorText)) {
-      if (rule.style.getPropertyValue('visibility') === 'hidden' || rule.style.getPropertyValue('display') === 'none') hidden.push(rule.selectorText);
-      if (rule.style.getPropertyValue('opacity')) opacity.push([rule.selectorText, media || '', rule.style.getPropertyValue('opacity')]);
+  // The Take back control is found by selector wherever its rules live; "moves nothing" is about board-team.css itself.
+  for (const rule of css.rulesMatching(/board-team-history__take/)) {
+    const media = rule.at.map((condition) => condition.replace(/^@media\s*/, '')).join(' ');
+    const valueOf = (prop) => rule.declarations.filter(([name]) => name === prop).map(([, value]) => value).pop() || '';
+    if (valueOf('visibility') === 'hidden' || valueOf('display') === 'none') hidden.push(rule.selector);
+    if (valueOf('opacity')) opacity.push([rule.selector, media, valueOf('opacity')]);
+  }
+  for (const rule of css.rulesMatching(() => true, { sheet: 'board-team.css' })) {
+    if (rule.at.some((condition) => /prefers-reduced-motion:\s*reduce/.test(condition))) continue;
+    for (const prop of MOVING) {
+      const value = rule.declarations.filter(([name]) => name === prop).map(([, v]) => v).pop() || '';
+      if (value && value !== 'none' && !/^0s?$/.test(value) && value !== 'auto') moving.push(`${rule.selector} ${prop}`);
     }
-    if (!/prefers-reduced-motion:\s*reduce/.test(media || '')) MOVING.forEach((prop) => { const value = rule.style.getPropertyValue(prop); if (value && value !== 'none' && !/^0s?$/.test(value) && value !== 'auto') moving.push(`${rule.selectorText} ${prop}`); });
-  });
-  scan(window.document.styleSheets[0].cssRules, '');
-  window.close();
+  }
   assert.deepEqual(hidden, []);
   assert.ok(opacity.some(([sel, media, value]) => !media && value === '0' && !/hover|focus/.test(sel)), 'resting: opacity 0');
   assert.ok(opacity.some(([sel, media, value]) => !media && value === '1' && /hover/.test(sel) && /focus-within/.test(sel + opacity.map((o) => o[0]).join(' '))), 'on the hovered or focused row');

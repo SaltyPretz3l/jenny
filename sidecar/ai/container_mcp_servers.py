@@ -314,6 +314,14 @@ def _default_mcp_servers(
             config.tools_python_runtime_wheelhouse_dir or "",
         ]
     )
+    args.extend(
+        [
+            "--dataset-enabled", "1" if config.tools_dataset_enabled else "0",
+            "--dataset-timeout-seconds", str(config.tools_dataset_timeout_seconds),
+            "--dataset-max-memory-mb", str(config.tools_dataset_max_memory_mb),
+            "--dataset-max-spill-gb", str(config.tools_dataset_max_spill_gb),
+        ]
+    )
     # SECURITY: run_command runs *inside* this subprocess, so the shell-security
     # command classifier and git-operation telemetry are inert unless their
     # feature flags cross the boundary. Forward the flags the subprocess

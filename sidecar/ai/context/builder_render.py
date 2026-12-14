@@ -19,6 +19,7 @@ from sidecar.ai.context.builder_shared import (
     loadable_tool_names,
     looks_like_current_info_request,
     looks_like_source_architecture_request,
+    read_batching_guidance,
     render_not_loaded_tools_line,
     requested_tool_families,
     shell_work_guidance,
@@ -36,12 +37,38 @@ class _BuilderRenderMixin:
     # The renderer takes the request-effective root from the hub instead of
     # reading ``_workspace_root``: an unbound request must render no block.
     @staticmethod
-    def _render_workspace_manifest_block(*, enabled: bool, workspace_root: Path | None) -> str:
+    def _manifest_read_state(
+        tool_statuses: list[RuntimeToolStatus] | tuple[RuntimeToolStatus, ...] | None,
+    ) -> str:
+        if tool_statuses is None:
+            return "available"
+        if any(
+            status.name == "workspace_manifest_read" and status.available is True
+            for status in tool_statuses
+        ):
+            return "available"
+        if "workspace_manifest_read" in loadable_tool_names(tool_statuses):
+            return "deferred"
+        return "unavailable"
+
+    @classmethod
+    def _render_workspace_manifest_block(
+        cls,
+        *,
+        enabled: bool,
+        workspace_root: Path | None,
+        tool_statuses: list[RuntimeToolStatus] | tuple[RuntimeToolStatus, ...] | None = None,
+        include_git: bool = True,
+    ) -> str:
         if enabled is not True or workspace_root is None:
             return ""
         from sidecar.ai.tools.workspace_manifest import render_workspace_manifest_block
 
-        return render_workspace_manifest_block(workspace_root)
+        return render_workspace_manifest_block(
+            workspace_root,
+            manifest_read_state=cls._manifest_read_state(tool_statuses),
+            include_git=include_git,
+        )
 
     def build_memory_recall_system_message(
         self,
@@ -106,12 +133,10 @@ class _BuilderRenderMixin:
         if not families:
             return ""
 
-        lines = [
-            "## Requested Tool Availability",
-            "Use the request-scoped executable-tool contract as the source of truth.",
-        ]
+        lines = ["## Requested Tool Availability"]
         loadable = frozenset(loadable_tool_names(tool_statuses))
         rendered_loadable = False
+        rendered_unavailable = False
         for family in families:
             family_statuses = [
                 status
@@ -124,52 +149,42 @@ class _BuilderRenderMixin:
                 and status.name
             ]
             for status in family_statuses:
-                if status.available is True:
-                    lines.append(
-                        f"- `{status.name}` is available for this request. "
-                        "If it is needed, call it directly; do not simulate tool use in prose."
-                    )
+                if status.available is True and status.applicable is True:
                     continue
                 if status.name in loadable:
                     rendered_loadable = True
                     lines.append(
-                        f"- `{status.name}` is not loaded this turn, but it is available: "
-                        f"call `tool_search` with `select:{status.name}` to load it, "
-                        "then call it directly."
+                        f"- `{status.name}` is not loaded this turn: "
+                        f"call `tool_search` with `select:{status.name}` to load it, then call it."
                     )
                     continue
-                reason = str(status.reason or "runtime/backend unavailable").strip()
-                lines.append(f"- `{status.name}` is unavailable for this request: {reason}.")
-        if len(lines) <= 2:
+                rendered_unavailable = True
+                if status.available is True and status.applicable is False:
+                    precondition_ids = status.unmet_preconditions or ("unknown",)
+                    reason = " ".join(
+                        PRECONDITION_RENDER.get(pid, (pid, pid))[0] for pid in precondition_ids
+                    )
+                else:
+                    reason = str(status.reason or "runtime/backend unavailable").strip()
+                lines.append(f"- `{status.name}` is unavailable: {reason}.")
+        if len(lines) <= 1:
             return ""
-        lines.append(
-            "If the user explicitly requests a tool and it is available, call it directly."
-        )
-        lines.append(
-            "Tool names are Jenny tool IDs, not shell commands; do not use `run_command` "
-            "with `which`, `where`, or `Get-Command` to check a listed tool."
-        )
         if rendered_loadable:
             lines.append(
-                "A tool marked not loaded is not a blocker: load it with `tool_search`; "
-                "do not work around it with `run_command` or `run_temp_script`."
+                "Load not-loaded tools with `tool_search`; do not work around them with "
+                "`run_command` or `run_temp_script`."
             )
+        if rendered_unavailable:
             lines.append(
-                "If a requested tool is unavailable (not merely not loaded), "
-                "state the exact blocker from this block."
+                "State the exact blocker for unavailable tools; do not simulate them."
             )
-        else:
-            lines.append(
-                "If the requested tool is unavailable, state the exact blocker from this block."
-            )
-        lines.append(
-            "Do not mentally run, simulate, pretend, or describe using unavailable tools."
-        )
         return "\n".join(lines)
 
     @staticmethod
     def _render_tool_loop_guidance(
         tool_statuses: list[RuntimeToolStatus] | tuple[RuntimeToolStatus, ...] | None,
+        *,
+        sub_agent: bool = False,
     ) -> str:
         """Guide available tool use and prevent repetitive failure loops."""
         if tool_statuses is None:
@@ -177,41 +192,33 @@ class _BuilderRenderMixin:
         available = [status for status in tool_statuses if status.available is True]
         if not available:
             return ""
+        if sub_agent:
+            lead = (
+                "- Call tools directly without status narration. Return a concise, "
+                "evidence-backed report as soon as you have enough to answer.\n"
+            )
+        else:
+            lead = (
+                '- Call tools directly without mechanical narration ("Calling tool \'X\'..."); '
+                "add a brief update only for a material finding, changed approach, or milestone, "
+                "and continue directly into your final answer without re-greeting or restating "
+                "the request.\n"
+                "- End your turn with a direct answer as soon as you have enough evidence.\n"
+            )
         guidance = (
             "## Tool Use Discipline\n"
-            "- Before the first tool call, give one concise update about what "
-            "you expect to learn.\n"
-            "- After tools have started, do not acknowledge the request again. "
-            "Add another update only for a material finding, changed approach, "
-            "or meaningful milestone; otherwise call the next tool directly.\n"
-            "- The user already sees what you wrote before your tool calls, in "
-            "the same reply. Your final answer continues it: do not greet, "
-            "introduce yourself, or restate the request again; start with what "
-            "the tools showed.\n"
-            '- If a tool returns an error or "not found", do not immediately '
-            "retry with a near-identical argument. Try a different path, a "
-            "different tool, or stop and summarize.\n"
-            "- If two consecutive tool calls fail for the same apparent reason, "
-            "change approach or tell the user what you found and could not resolve. "
-            "A transient tool-infrastructure failure may receive one safe retry "
-            "when the operation is read-only or known not to have started.\n"
-            "- After roughly 4 tool calls with no information gain, successful "
-            "state change, or new verification evidence, reassess the approach "
-            "and summarize if blocked. Tool or infrastructure failures do not "
-            "count as lack of progress. Continue when the next call tests a "
-            "materially different hypothesis or advances the current task.\n"
-            "- End your turn with an assistant reply (not another tool call) "
-            "as soon as you have enough to answer.\n"
-            "- Never narrate mechanical tool status (e.g. \"Calling tool "
-            "'X'...\"); call the tool directly instead. Execution is already "
-            "shown to the user by the harness.\n"
-            "- Never state that a file was read, created, or updated, or that "
-            "a task is complete, unless a successful tool result for that "
-            "exact action exists earlier in this conversation."
+            f"{lead}"
+            "- If a tool fails or returns empty/not-found, change arguments, try another "
+            "tool, or report the blocker instead of repeating the same call (one safe retry "
+            "is fine for a transient read-only error).\n"
+            "- After roughly 4 tool calls with no new information or state change, stop "
+            "re-checking the same files or searches and answer with what you found.\n"
+            "- Never claim a file was read, created, or updated, or a task completed, "
+            "without a successful tool result in this conversation."
         )
         guidance += code_search_guidance(available)
+        guidance += read_batching_guidance(available)
         guidance += shell_work_guidance(available)
-
         if any(status.name in {"knowledge_search", "knowledge_view"} for status in available):
             guidance += "\n\n" + KNOWLEDGE_SCOPE_GUIDANCE
         return guidance
@@ -310,7 +317,24 @@ class _BuilderRenderMixin:
         )
 
     @staticmethod
+    def _render_blocked_tools_lines(blocked: list[RuntimeToolStatus]) -> list[str]:
+        if not blocked:
+            return []
+        lines = ["Available, but will fail until fixed:"]
+        for status in blocked:
+            precondition_ids = status.unmet_preconditions or ("unknown",)
+            render_pairs = [
+                PRECONDITION_RENDER.get(precondition_id, (precondition_id, precondition_id))
+                for precondition_id in precondition_ids
+            ]
+            reason = " ".join(pair[0] for pair in render_pairs)
+            fix = " ".join(pair[1] for pair in render_pairs)
+            lines.append(f"- `{status.name}` — {reason} Fix: {fix}")
+        return lines
+
+    @classmethod
     def _render_executable_tools(
+        cls,
         tool_statuses: list[RuntimeToolStatus] | tuple[RuntimeToolStatus, ...] | None,
         *,
         native_tool_schemas: bool = False,
@@ -334,46 +358,37 @@ class _BuilderRenderMixin:
             for status in tool_statuses
             if status.available is True and status.applicable is False
         ]
-        lines = [
-            "## Executable Tools",
-            "This is the current capability digest for this request. "
-            "If the user asks what tools or capabilities are available, answer from this block; "
-            "do not call diagnostic or harness-inspection tools to inventory capabilities.",
-            "Skills are guidance only. Only tools listed as available in this block may be called.",
-            "Tool names in this block are Jenny tool IDs, not shell commands. "
-            "Do not use `run_command` with `which`, `where`, or `Get-Command` "
-            "to check a listed tool; call the listed tool directly when needed.",
-        ]
-        if available and native_tool_schemas:
-            lines.append(
-                "Full descriptions and parameters come with the tool schemas."
-            )
-            lines.append(
-                "Available now: " + ", ".join(status.name for status in available)
-            )
-        elif available:
-            lines.append("Available now:")
-            for status in available:
-                description = status.description.strip() if status.description else ""
-                suffix = f": {description}" if description else ""
-                example = format_tool_arguments_example(status.input_schema)
-                if example != "{}":
-                    suffix = f"{suffix} Example arguments: {example}"
-                lines.append(f"- `{status.name}`{suffix}")
-        if blocked:
-            lines.append("Available, but will fail until fixed:")
-            for status in blocked:
-                precondition_ids = status.unmet_preconditions or ("unknown",)
-                render_pairs = [
-                    PRECONDITION_RENDER.get(
-                        precondition_id,
-                        (precondition_id, precondition_id),
-                    )
-                    for precondition_id in precondition_ids
-                ]
-                reason = " ".join(pair[0] for pair in render_pairs)
-                fix = " ".join(pair[1] for pair in render_pairs)
-                lines.append(f"- `{status.name}` — {reason} Fix: {fix}")
+        if native_tool_schemas:
+            lines = [
+                "## Executable Tools",
+                "Answer capability questions from this block and your tool schemas; "
+                "skills are guidance only.",
+                "Only listed tools may be called; Jenny tool IDs are not shell commands "
+                "(never probe them via `run_command` with `which`/`where`/`Get-Command`).",
+            ]
+            if available:
+                lines.append("Available now: " + ", ".join(status.name for status in available))
+        else:
+            lines = [
+                "## Executable Tools",
+                "This is the current capability digest for this request. "
+                "If the user asks what tools or capabilities are available, answer from this block; "
+                "do not call diagnostic or harness-inspection tools to inventory capabilities.",
+                "Skills are guidance only. Only tools listed as available in this block may be called.",
+                "Tool names in this block are Jenny tool IDs, not shell commands. "
+                "Do not use `run_command` with `which`, `where`, or `Get-Command` "
+                "to check a listed tool; call the listed tool directly when needed.",
+            ]
+            if available:
+                lines.append("Available now:")
+                for status in available:
+                    description = status.description.strip() if status.description else ""
+                    suffix = f": {description}" if description else ""
+                    example = format_tool_arguments_example(status.input_schema)
+                    if example != "{}":
+                        suffix = f"{suffix} Example arguments: {example}"
+                    lines.append(f"- `{status.name}`{suffix}")
+        lines.extend(cls._render_blocked_tools_lines(blocked))
         if not available and not blocked:
             lines.append("No executable tools are available for this request.")
         loadable = loadable_tool_names(tool_statuses)
@@ -381,13 +396,12 @@ class _BuilderRenderMixin:
             # MQ-013: name the budget-deferred tools so the model knows they exist
             # and how to load them; the leading system message survives compaction.
             lines.append(render_not_loaded_tools_line(loadable))
+        if not native_tool_schemas:
             lines.append(
                 "Any tool not listed in this block as available or not loaded "
                 "is unavailable for this request."
-            )
-        else:
-            lines.append(
-                "Any tool not listed as available in this block is unavailable for this request."
+                if loadable
+                else "Any tool not listed as available in this block is unavailable for this request."
             )
         return "\n".join(lines)
 
@@ -448,46 +462,35 @@ class _BuilderRenderMixin:
         latest_user_content: str,
         workspace_root: Path | None = None,
     ) -> str:
+        _ = workspace_root
         if tool_statuses is None or not looks_like_source_architecture_request(latest_user_content):
             return ""
         by_name = {status.name: status for status in tool_statuses if status.name}
-        filesystem_statuses = [
-            by_name[name] for name in sorted(_FILESYSTEM_TOOL_NAMES) if name in by_name
-        ]
-        available_filesystem = [
-            status for status in filesystem_statuses if status.available is True
-        ]
-        if available_filesystem:
-            # Name the bound folder (never assume it is the Jenny repository);
-            # the full path already appears in the session-environment block.
-            folder = workspace_root.name if workspace_root is not None else ""
-            workspace_line = (
-                f"The workspace bound to this request is the `{folder}` folder. "
-                if folder
-                else "A workspace folder is bound to this request. "
-            )
-            return (
-                "## Workspace Source Access\n"
-                f"{workspace_line}"
-                "For repo, source-code, architecture, file, reducer, or pipeline questions, "
-                "inspect the workspace with `read_file`, `grep_search`, `glob_files`, and `list_dir` "
-                "when those tools are available; do not claim you lack access to source files. "
-                "`jenny_status` is only for runtime capability diagnostics; it is not a substitute "
-                "for reading source files."
-            )
+        read_names = ("read_file", "grep_search", "glob_files", "list_dir")
+        if any(
+            name in by_name and by_name[name].available is True for name in read_names
+        ):
+            return ""
+        jenny_status_available = (
+            "jenny_status" in by_name and by_name["jenny_status"].available is True
+        )
+        jenny_status_note = (
+            " Do not substitute `jenny_status` for source-code inspection."
+            if jenny_status_available
+            else ""
+        )
         loadable = frozenset(loadable_tool_names(tool_statuses))
-        loadable_filesystem = [
-            name
-            for name in ("read_file", "grep_search", "glob_files", "list_dir")
-            if name in loadable
-        ]
+        loadable_filesystem = [name for name in read_names if name in loadable]
         if loadable_filesystem:
             return (
                 "## Workspace Source Access\n"
                 "Filesystem source tools are not loaded this turn: call `tool_search` with "
                 f"`select:{','.join(loadable_filesystem)}` to load them, then inspect the "
-                "workspace. Do not substitute `jenny_status` for source-code inspection."
+                f"workspace.{jenny_status_note}"
             )
+        filesystem_statuses = [
+            by_name[name] for name in sorted(_FILESYSTEM_TOOL_NAMES) if name in by_name
+        ]
         reason = "filesystem tools unavailable"
         for status in filesystem_statuses:
             if status.reason:
@@ -496,8 +499,8 @@ class _BuilderRenderMixin:
         return (
             "## Workspace Source Access\n"
             f"Filesystem source tools are unavailable for this request: {reason}. "
-            "If the user asks for repository/source architecture, state this exact blocker. "
-            "Do not substitute `jenny_status` for source-code inspection."
+            f"If the user asks for repository/source architecture, state this exact blocker."
+            f"{jenny_status_note}"
         )
 
     @staticmethod

@@ -96,7 +96,10 @@
     var measured = view.measured > 0 || counts.tools > 0 || counts.recent > 0 || counts.slow > 0;
     var failure = String(phaseState.error || '').trim();
     var loaded = hasLoaded(phaseState, status);
-    var backendReady = phaseUtils.classifyBackendPhase(ctx.backend && ctx.backend.phase) === 'ready';
+    var runtimeHelper = globalThis.jennyModelLoadFailure
+      || (typeof require === 'function' ? require('../shared/model-load-failure') : null);
+    var backendReady = phaseUtils.classifyBackendPhase(ctx.backend && ctx.backend.phase) === 'ready'
+      || Boolean(runtimeHelper && typeof runtimeHelper.isBackendRuntimeReady === 'function' && runtimeHelper.isBackendRuntimeReady(ctx.backend));
 
     var emptyHost = node('diagnosticsPerformanceEmpty');
     var note = '';

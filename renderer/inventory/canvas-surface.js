@@ -16,6 +16,7 @@
   'use strict';
 
   var jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d) { return d; };
+  var cameraMath = globalThis.jennyViewportCameraMath || require('../shared/viewport-camera-math');
   var DEFAULT_MIN_ZOOM = 0.1;
   var DEFAULT_MAX_ZOOM = 4;
   var DEFAULT_FIT_PADDING = 48;
@@ -77,16 +78,14 @@
     element.appendChild(layer);
     element.appendChild(marquee);
 
-    function clampZoom(zoom) { return Math.min(maxZoom, Math.max(minZoom, zoom)); }
+    function clampZoom(zoom) { return cameraMath.clampScale(zoom, minZoom, maxZoom, 1); }
     function viewportRect() { return element.getBoundingClientRect(); }
 
     function toBoard(clientX, clientY) {
-      var rect = viewportRect();
-      return { x: (clientX - rect.left - view.x) / view.zoom, y: (clientY - rect.top - view.y) / view.zoom };
+      return cameraMath.clientToContent({ x: clientX, y: clientY }, { x: view.x, y: view.y, scale: view.zoom }, viewportRect());
     }
     function toClient(x, y) {
-      var rect = viewportRect();
-      return { x: x * view.zoom + view.x + rect.left, y: y * view.zoom + view.y + rect.top };
+      return cameraMath.contentToClient({ x: x, y: y }, { x: view.x, y: view.y, scale: view.zoom }, viewportRect());
     }
 
     function apply() {
@@ -126,25 +125,30 @@
     function zoomAt(point, factor) {
       var clientX = finite(point && point.x, finite(point && point.clientX, 0));
       var clientY = finite(point && point.y, finite(point && point.clientY, 0));
-      var rect = viewportRect();
-      var anchor = toBoard(clientX, clientY);
-      var zoom = clampZoom(view.zoom * finite(factor, 1));
-      return setView({ x: clientX - rect.left - anchor.x * zoom, y: clientY - rect.top - anchor.y * zoom, zoom: zoom });
+      var next = cameraMath.zoomTowardPoint(
+        { x: view.x, y: view.y, scale: view.zoom },
+        { x: clientX, y: clientY },
+        view.zoom * finite(factor, 1),
+        viewportRect(),
+        { minScale: minZoom, maxScale: maxZoom },
+      );
+      return setView({ x: next.x, y: next.y, zoom: next.scale });
     }
     function fit(bounds, padding) {
-      var empty = !bounds || !Number.isFinite(bounds.x) || !Number.isFinite(bounds.y)
-        || !Number.isFinite(bounds.w) || !Number.isFinite(bounds.h) || (bounds.w <= 0 && bounds.h <= 0);
-      if (empty) return setView({ x: 0, y: 0, zoom: 1 });
       var pad = Math.max(0, finite(padding, DEFAULT_FIT_PADDING));
       var rect = viewportRect();
-      var width = Math.max(1, bounds.w);
-      var height = Math.max(1, bounds.h);
-      var zoom = clampZoom(Math.min(1, Math.max(1, rect.width - 2 * pad) / width, Math.max(1, rect.height - 2 * pad) / height));
-      return setView({
-        x: (rect.width - width * zoom) / 2 - bounds.x * zoom,
-        y: (rect.height - height * zoom) / 2 - bounds.y * zoom,
-        zoom: zoom,
+      var target = cameraMath.computeFitTransform({
+        bounds: bounds,
+        viewport: { width: rect.width, height: rect.height },
+        minScale: minZoom,
+        maxScale: maxZoom,
+        maxFitScale: 1,
+        padding: pad,
+        minUsableSize: 1,
+        requirePositiveViewport: false,
       });
+      if (!target) return setView({ x: 0, y: 0, zoom: 1 });
+      return setView({ x: target.x, y: target.y, zoom: target.scale });
     }
 
     function listen(target, type, callback, capture) {

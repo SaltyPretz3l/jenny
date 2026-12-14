@@ -1,14 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { loadRendererApp, waitForUi } = require('./helpers/renderer-shell-harness');
+const { loadRendererTestApp, waitForUi } = require('./helpers/renderer-shell-harness');
 
-async function loadRendererTestApp(t, options) {
-  const app = await loadRendererApp(options);
-  t.after(async () => {
-    await app.dispose();
-  });
-  return app;
-}
 
 function buildSidebarSession(id, title, updatedAt, extra = {}) {
   return {
@@ -281,6 +274,8 @@ test('the overflow trigger stays pinned visible while its menu is open', async (
     true,
     'opening the menu pins the trigger visible'
   );
+  // Chat's Chats tab More menu reads the same list (renderer-chat-workbench.js).
+  assert.equal(window.rendererChatsPanelMenuItems().map((item) => item.label).join('|'), 'Sweep empty chats');
 
   doc.body.dispatchEvent(new window.MouseEvent('mousedown', { bubbles: true }));
   await waitForUi(window, 10);

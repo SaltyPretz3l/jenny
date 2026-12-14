@@ -211,10 +211,10 @@ def test_prompt_worker_routing_duplicate_limit_and_cancellation() -> None:
     def route(message_id: int) -> bool:
         return workers.route_auxiliary_request(method=MCP_PROMPT_GET_METHOD,
             message={"jsonrpc": "2.0", "id": message_id, "method": MCP_PROMPT_GET_METHOD},
-            multiplexer=None, direct_transport=transport, hardware_worker_threads=set(),
+            multiplexer=transport, hardware_worker_threads=set(),
             compact_worker_threads=set(), mcp_worker_threads=mcp_workers,
-            request_runner=request_runner, send_outcome=lambda *_a, **_k: None,
-            write_outcome_direct=lambda outcome: controls.append(outcome.response),
+            request_runner=request_runner,
+            send_outcome=lambda outcome, **_k: controls.append(outcome.response),
             logger=logging.getLogger(__name__))
     try:
         assert MCP_PROMPT_GET_METHOD in workers.AUXILIARY_WORKER_METHODS

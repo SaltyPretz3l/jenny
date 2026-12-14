@@ -453,30 +453,6 @@ describe('importSession', () => {
     assert.ok(messages.slice(0, 7).every((message) => message.id.startsWith('msg_')));
   });
 
-  it('mirrors imported sessions into the shadow store', () => {
-    const store = createMockSessionStore();
-    const shadowStore = createMockShadowStore();
-    const payload = JSON.stringify({
-      format: 'jenny-session-export',
-      format_version: 1,
-      session: {
-        title: 'Exported Chat',
-        messages: [
-          { id: 'msg_1', role: 'user', content: 'Hello' },
-        ],
-      },
-    });
-
-    const result = importSession(store, payload, null, { shadowStore });
-
-    assert.ok(result);
-    const shadowSession = shadowStore.getSession(result.id);
-    assert.ok(shadowSession);
-    assert.equal(shadowSession.id, result.id);
-    assert.ok(shadowSession.title.includes('imported'));
-    assert.equal(shadowSession.messages.length, 1);
-  });
-
   it('imports exported branch sessions as fresh root sessions without dangling lineage', () => {
     const store = createMockSessionStore();
     const payload = JSON.stringify({
@@ -886,5 +862,24 @@ describe('addressed session messages (role:context) in export and import', () =>
     const result = importSession(store, payloadOf([{ id: 'x', role: 'context', content: 'hi' }], 1));
     assert.equal(result.dropped_context_row_count, 1);
     assert.deepEqual(store.getSession(result.id).messages, []);
+  });
+});
+
+describe('video attachments in export (row 143 S3)', () => {
+  it('keeps the video entry but never its local path, and packages no media for it', () => {
+    const session = {
+      id: 'sess_video', title: 'Clip', created_at: '2026-12-12T00:00:00Z', updated_at: '2026-12-12T01:00:00Z',
+      messages: [{
+        id: 'msg_user', role: 'user', content: 'What happens?',
+        attachments: [{ id: 'video_1', kind: 'video', displayName: 'trip.mp4', stillCount: 8, assetPath: 'C:/Users/me/AppData/x/video/1_aaaaaaaaaaaa_s01.jpg' }],
+      }],
+    };
+    const store = createMockSessionStore({ sess_video: session });
+    const attachmentStore = { resolveSafePath() { throw new Error('video media is not read'); } };
+    const exported = JSON.parse(exportSession(store, session.id, attachmentStore, { requireManagedMedia: true })).session;
+    const [attachment] = exported.messages[0].attachments;
+    assert.equal(attachment.kind, 'video');
+    assert.equal(attachment.assetPath, undefined);
+    assert.equal(attachment._exportedData, undefined);
   });
 });

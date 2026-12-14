@@ -20,7 +20,7 @@
   const MAX_STRIP_DOTS = 3;
 
   const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
-    || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+    || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
   function resolveActionButton(actionButton) {
     if (typeof actionButton === 'function') {

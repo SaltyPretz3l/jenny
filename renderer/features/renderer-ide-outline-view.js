@@ -77,7 +77,7 @@
     const actionButton = resolveModule('inventoryActionButton', '../inventory/action-button');
     const escapeHtml = typeof d.escapeHtml === 'function'
       ? d.escapeHtml
-      : (globalRef.stringUtils || resolveModule('stringUtils', '../shared/string-utils')).escapeHtml;
+      : (globalRef.stringUtils || resolveModule('stringUtils', '../../shared/string-utils')).escapeHtml;
 
     // doc = { path, version, status, symbols, truncated, server? }; status: none | unsupported | loading | too-large | ready.
     // server: true when the symbols came from the file's language server (so a server turning ready or failing re-reads them).
@@ -91,6 +91,10 @@
     let stale = true;
     let timer = null;
     let lastMarkup = '';
+    // The tree mounted in the host and the inputs it was built from: a caret move that changes none of them
+    // skips buildMarkup. collapsedRevision counts every real add or delete in any collapsed set.
+    let mounted = null;
+    let collapsedRevision = 0;
     let boundHost = null;
     let disposed = false;
     let byKey = new Map();
@@ -114,6 +118,7 @@
       if (!set) {
         set = new Set();
         collapsedByPath.set(path, set);
+        collapsedRevision += 1;
         while (collapsedByPath.size > MAX_REMEMBERED_FILES) collapsedByPath.delete(collapsedByPath.keys().next().value);
       }
       return set;
@@ -186,7 +191,9 @@
       activeKey = key;
       if (!key) return;
       const collapsed = collapsedFor(doc.path);
+      const openBefore = collapsed.size;
       for (let i = 0; i < chain.length - 1; i += 1) collapsed.delete(chain[i].key);
+      if (collapsed.size !== openBefore) collapsedRevision += 1;
       revealActive = true;
     }
 
@@ -304,6 +311,16 @@
       return target;
     }
 
+    function treeKey() {
+      return { path: doc.path, version: doc.version, status: doc.status, truncated: doc.truncated, sortMode, collapsedRevision, symbols: doc.symbols, title: jt('ide.workbench.view.outline', 'Outline') };
+    }
+
+    function isMounted(tree) {
+      if (!mounted || !tree || mounted.tree !== tree) return false;
+      const key = treeKey();
+      return Object.keys(key).every((name) => mounted.key[name] === key[name]);
+    }
+
     function paint() {
       const host = getMountEl();
       if (!host || !isVisible()) {
@@ -311,14 +328,19 @@
         return false;
       }
       bindHost(host);
-      const markup = buildMarkup();
       const focused = host.ownerDocument?.activeElement || null;
       const hadFocus = Boolean(focused && host.contains(focused));
       // A header button keeps focus across the repaint (Sort, Collapse All by keyboard).
       const focusedAction = hadFocus ? focused.closest?.('[data-ide-outline-action]')?.getAttribute('data-ide-outline-action') || '' : '';
-      if (markup !== lastMarkup || !host.querySelector('.ide-outline-tree')) {
-        host.innerHTML = markup;
-        lastMarkup = markup;
+      let tree = host.querySelector('.ide-outline-tree');
+      if (!isMounted(tree)) {
+        const markup = buildMarkup();
+        if (markup !== lastMarkup || !tree) {
+          host.innerHTML = markup;
+          lastMarkup = markup;
+          tree = host.querySelector('.ide-outline-tree');
+        }
+        mounted = { tree, key: treeKey() };
       }
       syncActive(host);
       const target = syncRoving(host);
@@ -351,18 +373,21 @@
       if (next === isOpen) return false;
       if (next) collapsed.delete(key);
       else collapsed.add(key);
+      collapsedRevision += 1;
       paint();
       return true;
     }
 
     function collapseAll() {
       const collapsed = collapsedFor(doc.path);
+      const openBefore = collapsed.size;
       (function walk(list) {
         for (const symbol of list) {
           if (symbol.children.length) collapsed.add(symbol.key);
           walk(symbol.children);
         }
       })(doc.symbols);
+      if (collapsed.size !== openBefore) collapsedRevision += 1;
       // A collapsed child's row is gone: keyboard focus falls back to its top-level ancestor.
       const top = providers.findActivePath(doc.symbols, byKey.get(focusedKey)?.line || 0)[0];
       if (focusedKey) focusedKey = top ? top.key : '';
@@ -467,6 +492,7 @@
       unbindHost();
       boundHost = host;
       lastMarkup = '';
+      mounted = null;
       host.addEventListener('click', handleClick);
       host.addEventListener('keydown', handleKeydown);
     }
@@ -510,6 +536,7 @@
     function handleWorkspaceRootCommitted() {
       loader.invalidate();
       collapsedByPath.clear();
+      collapsedRevision += 1;
       setDoc({ path: '', version: null, status: 'none', symbols: [], truncated: '' });
       activeKey = '';
       focusedKey = '';

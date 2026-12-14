@@ -3,11 +3,7 @@ const assert = require('node:assert/strict');
 
 const { createSetupController } = require('../renderer/features/renderer-setup-controller');
 
-function deferred() {
-  let resolve;
-  const promise = new Promise((done) => { resolve = done; });
-  return { promise, resolve };
-}
+const { deferred } = require('./helpers/deferred');
 
 test('controller ignores hydration that resolves after disposal', async () => {
   const hydration = deferred();

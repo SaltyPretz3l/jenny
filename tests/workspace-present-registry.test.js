@@ -18,7 +18,6 @@ const {
 const { ELECTRON_BRIDGE_TOOL_NAMES } = require('../services/backend/electron-tool-bridge');
 const {
   buildFeatureFlags,
-  INTERNAL_FEATURE_FLAG_KEYS,
   FEATURE_OVERRIDE_KEYS,
   normalizeFeatureOverrides,
 } = require('../services/feature-flags');
@@ -91,7 +90,7 @@ test('tools_workspace_present_enabled is an internal default-on flag rolled back
   assert.equal(defaults.tools_workspace_present_enabled, true);
   assert.equal(enabled.tools_workspace_present_enabled, true);
   assert.equal(disabled.tools_workspace_present_enabled, false);
-  assert.ok(INTERNAL_FEATURE_FLAG_KEYS.includes('tools_workspace_present_enabled'));
+  assert.equal(FEATURE_OVERRIDE_KEYS.includes('tools_workspace_present_enabled'), false);
   assert.ok(!FEATURE_OVERRIDE_KEYS.includes('tools_workspace_present_enabled'));
   assert.deepEqual(
     normalizeFeatureOverrides({ tools_workspace_present_enabled: true }),

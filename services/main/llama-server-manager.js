@@ -34,6 +34,7 @@ const {
   shouldRetryWithoutAcceleration,
 } = require('./llama-server-acceleration-launch');
 const { planLaunchMemory } = require('../backend/llama-server-memory-fit');
+const { launchMemoryLayout } = require('../backend/llama-server-launch-layout');
 const {
   cardSampleOption, directLoadArgs, planLaunchFit, shouldReplanLive, startWithFitRetry,
 } = require('./llama-server-launch-plan');
@@ -87,6 +88,7 @@ function normalizeSpec(spec, { platform = process.platform } = {}) {
 // What every stop and failed launch resets.
 const STOPPED_RESET = Object.freeze({
   pid: 0, reused: false, accelerationMode: 'off', accelerationReason: '', accelerationDrafter: '', contextSize: 0, servedContextSize: 0,
+  memoryLayout: null,
 });
 
 function sameMtp(left, right) {
@@ -177,6 +179,8 @@ function createLlamaServerManager({
       accelerationReason: '',
       accelerationDrafter: '',
       contextSize: 0, servedContextSize: 0,
+      // Row 187 W2: what the running server's argv says about layers and cache (llama-server-launch-layout.js); null when unknown.
+      memoryLayout: null,
       mmproj: '',
       runtimeLabel: '', runtimeAuto: false,
       reused: false,
@@ -385,7 +389,7 @@ function createLlamaServerManager({
       accelerationMode: 'off',
       accelerationReason: '',
       accelerationDrafter: '',
-      contextSize: 0, servedContextSize: 0,
+      contextSize: 0, servedContextSize: 0, memoryLayout: null,
       lastError: `llama_server_exited:${exitReason(info)}`,
     });
     log('WARN', 'llama.server.crashed_pending_recovery', {
@@ -436,9 +440,11 @@ function createLlamaServerManager({
       alias: stripLatestTag(launchOptions.modelTag),
       modelPath: launchOptions.modelPath,
       profileId: plan.profileId,
+      memoryLayout: null,
       lastError: '',
     });
     let nextHandle;
+    let launchedArgs = null; // the argv of the attempt that came up, for status.memoryLayout
     try {
       // Cap the context where every layer still fits on the GPU (q8_0 KV,
       // acceleration headroom kept free); llama-server-memory-fit.js says why,
@@ -461,11 +467,12 @@ function createLlamaServerManager({
           memory, ownArgs: profileExtraArgs, binaryPath: launchOptions.binaryPath,
         })];
         try {
+          launchedArgs = [...profileExtraArgs, ...memoryArgs, ...accel.extraArgs];
           nextHandle = await lifecycle.startLlamaServer({
             ...spawnOptions,
             ...launchExtras,
             ...cardSampleOption(fit),
-            extraArgs: [...profileExtraArgs, ...memoryArgs, ...accel.extraArgs],
+            extraArgs: launchedArgs,
             abortSignal: abortController.signal,
             onExit,
             onEngineActivity,
@@ -493,11 +500,12 @@ function createLlamaServerManager({
           abortController = sm.beginStartup();
           accelerationMode = 'off';
           accelerationReason = 'spawn_failed';
+          launchedArgs = [...profileExtraArgs, ...memoryArgs];
           nextHandle = await lifecycle.startLlamaServer({
             ...spawnOptions,
             ...launchExtras,
             // The fitted context assumes the memory args; only acceleration is dropped.
-            extraArgs: [...profileExtraArgs, ...memoryArgs],
+            extraArgs: launchedArgs,
             abortSignal: abortController.signal,
             onExit,
             onEngineActivity,
@@ -505,7 +513,7 @@ function createLlamaServerManager({
         }
       };
       await startWithFitRetry(fit, startServer, { getSignal: () => abortController.signal, log });
-      if (!nextHandle.reused && plan.featureFlags?.prefill_progress === true) {
+      if (!nextHandle.reused) {
         const capability = await probeCapabilitiesAsync({ binaryPath: launchOptions.binaryPath });
         log('INFO', 'llama.server.prefill_capability', { supported: supportsPrefillProgress(capability), build: capability.build, commit: capability.commit });
       }
@@ -545,6 +553,7 @@ function createLlamaServerManager({
         accelerationDrafter: reportedDrafter,
         contextSize: reportedContextSize,
         servedContextSize: nextHandle.reused ? 0 : fit.memory.contextSize, // after the memory plan's cap
+        memoryLayout: nextHandle.reused ? null : launchMemoryLayout(launchedArgs),
         mmproj: nextHandle.reused ? 'unknown' : String(nextHandle.mmproj || ''),
         runtimeLabel: nextHandle.reused ? 'unknown' : String(launchOptions.runtimeLabel || ''),
         runtimeAuto: !nextHandle.reused && launchOptions.runtimeSource === 'auto',

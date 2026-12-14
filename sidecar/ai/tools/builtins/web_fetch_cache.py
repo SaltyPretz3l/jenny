@@ -10,10 +10,9 @@ import threading
 import time
 from collections import OrderedDict
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from sidecar.ai.error_codes import CMP_WEB_CONTENT_TOO_LARGE, CMP_WEB_FETCH_FAILED
-from sidecar.ai.feature_flags import fetch_main_content_enabled
 from sidecar.ai.tools.builtins.web_extract import (
     convert_html_for_fetch,
     decode_text_body,
@@ -28,8 +27,6 @@ if TYPE_CHECKING:
     from sidecar.ai.tools.builtins.web_http import UrlReadResult, ValidatedUrl
 
 CONTENT_MODES = ("main", "full")
-# Main text by default; JENNY_ENABLE_FETCH_MAIN_CONTENT=0 restores the old conversion.
-_main_content = True
 
 
 def coerce_content_mode(value: object) -> str:
@@ -39,18 +36,8 @@ def coerce_content_mode(value: object) -> str:
     return "main"
 
 
-def configure_main_content(config: Any) -> bool:
-    """Read the main-content flag from ``config``; True when the setting changed."""
-    global _main_content  # noqa: PLW0603 - set by configure_web_tools, one tools process
-    previous = _main_content
-    _main_content = fetch_main_content_enabled(config)
-    return _main_content != previous
-
-
 def mode_cache_key(key: str, content_mode: str) -> str:
     """``main`` keeps the plain key; ``full`` adds a NUL suffix no validated URL carries."""
-    if not _main_content:
-        return key
     if "\x00" in key:
         return ""  # a requested URL holding a NUL could name another entry: no cache
     return f"{key}\x00full" if key and content_mode == "full" else key
@@ -168,12 +155,12 @@ def build_cached_fetch_entry(
     body = decode_text_body(result.payload, content_type)
     content_format = "text"
     html_truncated = False
-    extraction = {"returned": "full", "reason": "not_html"} if _main_content else None
+    extraction: dict[str, str] | None = {"returned": "full", "reason": "not_html"}
     if is_html:
         conversion = convert_html_for_fetch(
             body,
             content_mode=content_mode,
-            main_content=_main_content,
+            main_content=True,
             base_url=result.final_url,
         )
         body, html_truncated = conversion.markdown, conversion.truncated

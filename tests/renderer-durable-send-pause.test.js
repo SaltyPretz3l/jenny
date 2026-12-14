@@ -311,3 +311,48 @@ test('a detached paused row carries the runtime resumable answer and defaults to
   assert.deepEqual(h.state.runtimeSendController.listPending('session-1').map(row => [row.key, row.resumable]),
     [['work:work_1', false], ['work:work_2', true], ['work:work_3', true]]);
 });
+
+// 2026-12-14 review F2: a reply a restart interrupted had already run (45 tool
+// calls), yet its delivered prompt was greyed as an unsent queued message whose
+// Withdraw put the text back in the composer. A started paused row is an
+// interrupted reply: a strip row with Discard, never a queued bubble.
+test('a started paused row is an interrupted reply even when a composer entry owns it', async t => {
+  const { JSDOM } = require('jsdom');
+  const queueView = require('../renderer/chat/renderer-runtime-queue-view');
+  let row = summary(1, { status: 'paused', started: true, recovery_kind: 'restart_paused', resumable: false });
+  const { h, calls } = queueHarness(t, {
+    snapshot: () => ({ ok: true, next_cursor: null, work: [row] }),
+    getWork: payload => workRead('paused', 9)(payload),
+    cancel: () => { row = { ...row, status: 'cancelled' }; return { ok: true, work_id: 'work_1', cleanup_confirmed: true }; },
+  });
+  await h.controller.startPromptSend('yes please');
+  await h.state.runtimeSendController.refreshPending();
+  const rows = h.state.runtimeSendController.listPending('session-1');
+  assert.deepEqual(rows.map(entry => [entry.key, entry.detached, entry.interrupted, entry.recoveryKind, entry.userId,
+    entry.position, entry.resumable]), [['work:work_1', true, true, 'restart_paused', undefined, null, false]]);
+  const userId = h.state.messagesBySession.get('session-1').find(message => message.role === 'user').id;
+  const dom = new JSDOM(`<div id="timeline"><article class="chat-entry" data-message-id="${userId}"></article></div><div id="runtimeQueue"></div>`);
+  t.after(() => dom.window.close());
+  const doc = dom.window.document;
+  const putBack = [];
+  const actions = { withdraw: entry => h.state.runtimeSendController.withdraw(entry.key), resume() {}, putDraft: texts => putBack.push(...texts) };
+  assert.equal(queueView.syncQueuedBubbles({ timeline: doc.getElementById('timeline'), rows, actions }).size, 0);
+  assert.equal(doc.querySelector('[data-queued-send]'), null, 'the delivered prompt is never greyed');
+  queueView.renderRuntimeQueue({ state: { currentSessionId: 'session-1', sessions: [] }, host: doc.getElementById('runtimeQueue'), rows, actions });
+  assert.equal(doc.querySelector('.runtime-queue__status').textContent, 'Interrupted by a restart');
+  assert.equal(doc.querySelector('.runtime-queue__action--resume'), null);
+  assert.equal(await h.state.runtimeSendController.withdraw(rows[0].key), true);
+  assert.deepEqual(calls.cancels, [{ work_id: 'work_1', expected_revision: 9 }]);
+  assert.deepEqual(putBack, [], 'Discard never puts the delivered prompt back in the composer');
+  assert.deepEqual(h.state.runtimeSendController.listPending('session-1'), []);
+});
+
+test('a paused row that never started keeps the queued bubble, Resume and Withdraw', async t => {
+  const { h } = queueHarness(t, { snapshot: () => ({ ok: true, next_cursor: null,
+    work: [summary(1, { status: 'paused', started: false, recovery_kind: 'restart_paused', resumable: true })] }) });
+  await h.controller.startPromptSend('held while the runtime was off');
+  await h.state.runtimeSendController.refreshPending();
+  const [row] = h.state.runtimeSendController.listPending('session-1');
+  assert.deepEqual([row.key.startsWith('durable_'), Boolean(row.userId), row.queued, row.detached, row.interrupted],
+    [true, true, true, undefined, undefined]);
+});

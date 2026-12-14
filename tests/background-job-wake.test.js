@@ -252,7 +252,7 @@ test('the prompt strips control characters and backticks from the command and bo
   assert.ok(line.length < 160, line);
 });
 
-test('wiring: tracker settles wake, reads are noted, the kill switch holds', async () => {
+test('wiring: tracker settles wake and reads are noted', async () => {
   const backend = new EventEmitter();
   const submits = [];
   let settled = null;
@@ -269,8 +269,4 @@ test('wiring: tracker settles wake, reads are noted, the kill switch holds', asy
   assert.equal(submits.length, 1);
   assert.match(submits[0].prompt, /bbbbbbbbbbbb/);
   assert.doesNotMatch(submits[0].prompt, /3869b0f37a73/);
-  backend.featureFlags = { background_job_wake: false };
-  settled(job({ jobId: 'cccccccccccc' }));
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(submits.length, 1, 'the kill switch stops the wake');
 });

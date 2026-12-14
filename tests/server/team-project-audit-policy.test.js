@@ -122,3 +122,41 @@ test('file_reverted and file_edited_inline: the actor and a byte count, nothing 
   assert.deepEqual(readAll(audit).map((item) => [item.kind, item.detail.bytes]), [['file_reverted', 12], ['file_edited_inline', 12]]);
   assert.deepEqual(Object.keys(PROJECT_AUDIT_KIND_RULES.file_reverted.detail), ['0']);
 });
+
+// Row 145 E1 (schema 5): a project's execution mode and a dependency prepare's start and finish, numbers only.
+const execEntry = (kind, detail, overrides = {}) => ({ kind, project_id: P, session_id: null, actor_member_id: ACTOR,
+  prompter_member_id: null, tool_name: null, decision: null, detail, ...overrides });
+
+test('execution_mode_changed and env_prepare_started/finished: the actor and bounded numbers, nothing else', (t) => {
+  const { audit } = openAudit(t);
+  for (const mode of [0, 1, 2]) assert.equal(audit.append(execEntry('execution_mode_changed', { mode })).ok, true, String(mode));
+  assert.equal(audit.append(execEntry('env_prepare_started', null)).ok, true);
+  assert.equal(audit.append(execEntry('env_prepare_finished', { ok: 1, duration_ms: 42_000, manifests: 2 })).ok, true);
+  assert.equal(audit.append(execEntry('env_prepare_finished', { ok: 0, duration_ms: 0, manifests: 0 })).ok, true);
+  const broken = [['execution_mode_changed', { mode: 3 }], ['execution_mode_changed', { mode: 'copy' }], ['execution_mode_changed', null],
+    ['execution_mode_changed', { mode: 1, rev: 2 }], ['env_prepare_started', { manifests: 1 }], ['env_prepare_finished', null],
+    ['env_prepare_finished', { ok: 2, duration_ms: 1, manifests: 1 }], ['env_prepare_finished', { ok: 1, duration_ms: -1, manifests: 1 }],
+    ['env_prepare_finished', { ok: 1, duration_ms: 1, manifests: 1, command: 1 }]];
+  for (const [kind, detail] of broken) assert.throws(() => audit.append(execEntry(kind, detail)), TypeError, `${kind} ${JSON.stringify(detail)}`);
+  for (const overrides of [{ actor_member_id: null }, { session_id: SESSION }, { tool_name: 'run_command' }, { prompter_member_id: PROMPTER }]) {
+    assert.throws(() => audit.append(execEntry('env_prepare_started', null, overrides)), TypeError, JSON.stringify(overrides));
+  }
+  assert.deepEqual(readAll(audit).map((entry) => entry.kind), ['execution_mode_changed', 'execution_mode_changed', 'execution_mode_changed',
+    'env_prepare_started', 'env_prepare_finished', 'env_prepare_finished']);
+});
+
+test('a schema 4 file opens and is written as schema 5; a schema 4 file holding a schema 5 kind is refused and kept', (t) => {
+  const { audit, file } = openAudit(t);
+  audit.append(policyEntry());
+  const doc = JSON.parse(fs.readFileSync(file, 'utf8'));
+  fs.writeFileSync(file, JSON.stringify({ ...doc, schema_version: 4 }));
+  const older = new ProjectAudit({ filePath: file });
+  assert.deepEqual(older.read({ projectId: P }).entries.map((entry) => entry.kind), ['review_policy_changed']);
+  assert.deepEqual(older.append(execEntry('execution_mode_changed', { mode: 1 })), { ok: true, seq: 2 });
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).schema_version, 5);
+  const bytes = JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), schema_version: 4 });
+  fs.writeFileSync(file, bytes);
+  const refused = new ProjectAudit({ filePath: file });
+  assert.equal(refused.append(policyEntry()).ok, false);
+  assert.equal(fs.readFileSync(file, 'utf8'), bytes);
+});

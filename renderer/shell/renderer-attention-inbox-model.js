@@ -439,6 +439,32 @@
     return [...set].sort().join(FIELD);
   }
 
+  /* The summaries' share of the fingerprint, walked once per sessions revision. Every writer of the
+   * summary list (patch, upsert, remove, rekey, the list refresh) bumps `state.sessionsRevision`; an
+   * array replacement or a length change also moves the key by itself, so only a same-length
+   * in-place edit depends on the bump. */
+  var sessionKeyCache = new WeakMap();
+
+  function sessionKeysOf(state) {
+    var sessions = Array.isArray(state.sessions) ? state.sessions : [];
+    var revision = state.sessionsRevision || 0;
+    var cached = sessionKeyCache.get(state);
+    if (cached && cached.sessions === sessions && cached.length === sessions.length && cached.revision === revision) return cached.key;
+    var key = sessions.map(function sourceOf(summary) {
+      if (!summary || typeof summary !== 'object') return '';
+      var batch = summary.pending_question_batch;
+      var questions = batch && Array.isArray(batch.questions) ? batch.questions.length : 0;
+      // The title is in here because a conversation renamed mid-wait must
+      // rename its row, and nothing else in these sources would say so.
+      // The intro, clipped as the model clips it: revised under one batch id.
+      return String(summary.id || '') + PART + String(summary.title || '')
+        + PART + String((batch && batch.batch_id) || '') + PART + questions
+        + PART + String((batch && batch.intro_text) || '').slice(0, 120) + PART + String(summary.failed_delivery_count || 0);
+    }).join(FIELD);
+    sessionKeyCache.set(state, { sessions: sessions, length: sessions.length, revision: revision, key: key });
+    return key;
+  }
+
   /* A cheap read of the sources THEMSELVES, taken before the model is built.
    * render() runs on every workspace-chrome pass, which during streaming is
    * every frame, and a model build is two source scans, a facts-helper call
@@ -467,18 +493,7 @@
       return [view.parked_id, view.session_id, view.call_id, view.tool_name, view.preview, view.parked_at, view.expires_at,
         origin.application_turn, origin.label, view.status, view.exact_approval === null ? '0' : '1'].join(PART);
     }).join(FIELD);
-    var sessions = Array.isArray(state.sessions) ? state.sessions : [];
-    var sessionKeys = sessions.map(function sourceOf(summary) {
-      if (!summary || typeof summary !== 'object') return '';
-      var batch = summary.pending_question_batch;
-      var questions = batch && Array.isArray(batch.questions) ? batch.questions.length : 0;
-      // The title is in here because a conversation renamed mid-wait must
-      // rename its row, and nothing else in these sources would say so.
-      // The intro, clipped as the model clips it: revised under one batch id.
-      return String(summary.id || '') + PART + String(summary.title || '')
-        + PART + String((batch && batch.batch_id) || '') + PART + questions
-        + PART + String((batch && batch.intro_text) || '').slice(0, 120) + PART + String(summary.failed_delivery_count || 0);
-    }).join(FIELD);
+    var sessionKeys = sessionKeysOf(state);
     var cardKeys = (Array.isArray(extras.questionCards) ? extras.questionCards : []).map(function keyOf(card) {
       return [card.sessionId, card.callId, card.questionCount, String(card.introText || '').slice(0, 120)].join(PART);
     }).join(FIELD);

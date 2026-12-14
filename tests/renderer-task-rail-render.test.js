@@ -187,6 +187,26 @@ test('buildSessionChecklist treats malformed and cleared latest results as autho
   });
 });
 
+test('buildSessionChecklist memoizes the unchanged messages array and rescans when it changes (F8)', () => {
+  const messages = [
+    todoResult([{ content: 'Active work', status: 'in_progress' }, { content: 'Done work', status: 'completed' }], {
+      timestamp: '2026-09-21T08:30:00.000Z',
+    }),
+  ];
+  const first = buildSessionChecklist(messages);
+  // Every keystroke repaints the rail with the same array reference: the cached result comes back, not a rescan.
+  const second = buildSessionChecklist(messages);
+  assert.equal(second, first, 'the same array reference returns the exact cached result');
+  // An appended message invalidates the cache.
+  const grown = [...messages, { kind: 'assistant', content: 'a new turn' }];
+  const third = buildSessionChecklist(grown);
+  assert.notEqual(third, first, 'an appended message rescans');
+  assert.deepEqual(third.items, first.items, 'the checklist itself is unchanged by a non-todo message');
+  // A replaced array with the same content is a different reference and rescans.
+  const copy = [...messages];
+  assert.notEqual(buildSessionChecklist(copy), first, 'a new array reference rescans');
+});
+
 test('buildSessionChecklist keeps the finished snapshot when todo_write clears an all-completed list', () => {
   const snapshot = todoResult([
     { content: 'First', status: 'completed' },

@@ -25,11 +25,7 @@ class RuntimeProjectionError extends Error {
   }
 }
 
-function isPlainRecord(value) {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const prototype = Object.getPrototypeOf(value);
-  return prototype === Object.prototype || prototype === null;
-}
+const { isPlainObject: isPlainRecord } = require('../value-utils');
 
 function hasOnlyKeys(value, allowed) {
   return isPlainRecord(value) && Object.keys(value).every(key => allowed.includes(key));
@@ -170,12 +166,18 @@ function projectSummary(summary) {
   if (resumable !== null && (summary.status !== 'paused' || typeof resumable !== 'boolean')) {
     throw new RuntimeProjectionError();
   }
+  // F2 (2026-12-14): whether the work already ran (it has an attempt) and why
+  // the runtime paused it; null when the row was not read (finished rows).
+  const started = Object.hasOwn(summary, 'started') ? summary.started : null;
+  const recoveryKind = Object.hasOwn(summary, 'recovery_kind') ? summary.recovery_kind : null;
+  if ((started !== null && typeof started !== 'boolean')
+    || (recoveryKind !== null && !RECOVERY_KINDS.includes(recoveryKind))) throw new RuntimeProjectionError();
   return Object.freeze({ work_id: summary.work_id, project_id: summary.project_id,
     session_id: summary.session_id, turn_id: summary.turn_id, purpose: summary.purpose,
     status: summary.status, revision: summary.revision,
     submission_sequence: summary.submission_sequence,
     created_at: summary.created_at, updated_at: summary.updated_at, admission_wait: admissionWait,
-    resumable });
+    resumable, started, recovery_kind: recoveryKind });
 }
 
 function nullableCount(value) {

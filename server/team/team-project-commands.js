@@ -76,21 +76,16 @@ function createProjectAnnouncer({ directory, publish, logger = null } = {}) {
   return announce;
 }
 
-// The one subscriber to the store's project changes: it announces each and, for a
-// change of who may hold a lease, drops the named members' control leases in that
-// project (`revokeLeases(projectId, memberIds)`, slice 3-7) and asks the pool to look at
+// The one subscriber to the store's project changes: it announces each and asks the pool to look at
 // its scheduler leases again. Nothing it calls can throw into the store. Returns the unsubscribe.
-// `dropViewers(event)` (slice 3-6b, team-approvals.js `dropForProject`) runs beside the lease revocation, and
-// `dropFiles(event)` (slice 3-8b, team-project-files.js) beside it: uploads and manifests the member lost.
-function subscribeProjectChanges({ store, announce, pool = () => null, revokeLeases = () => {}, dropViewers = () => {},
+// `dropViewers(event)` (slice 3-6b, team-approvals.js `dropForProject`) and `dropFiles(event)` (slice 3-8b,
+// team-project-files.js) drop viewers, uploads and manifests the member lost.
+function subscribeProjectChanges({ store, announce, pool = () => null, dropViewers = () => {},
   dropFiles = () => {}, logger = null } = {}) {
   const log = safeLogger(logger);
   const offProjects = store.onProjectChange((event) => {
     announce(event.project_id, event.reason, event.member_ids);
     if (!RECHECK_REASONS.has(event.reason)) return;
-    try { revokeLeases(event.project_id, event.member_ids); } catch {
-      log('WARN', 'team_project.lease_revoke_failed', { reason: event.reason });
-    }
     try { dropViewers(event); } catch { log('WARN', 'team_project.viewer_drop_failed', { reason: event.reason }); }
     try { dropFiles(event); } catch { log('WARN', 'team_project.files_drop_failed', { reason: event.reason }); }
     try { pool()?.recheckLeases(); } catch { log('WARN', 'team_project.pool_recheck_failed', { reason: event.reason }); }

@@ -115,10 +115,11 @@ test('when the flag turns on, board blocks already in the page get their rows: a
 
 test('a mockup block loads renderer-mockup-block.js and calls render; a reply with none loads nothing; a failed load is retried', async () => {
   const loader = loadFreshRuntimeLoader();
-  const prev = { loader: global.scriptLoaderUtils, mockup: global.rendererMockupBlock, frames: global.rendererHtmlArtifactFrameUtils };
+  const prev = { loader: global.scriptLoaderUtils, mockup: global.rendererMockupBlock, frames: global.rendererHtmlArtifactFrameUtils, csp: global.jennyHtmlArtifactCsp };
   const loaded = [];
   const rendered = [];
   let failNext = true;
+  global.jennyHtmlArtifactCsp = { buildHtmlArtifactCsp() { return ''; } };
   global.rendererHtmlArtifactFrameUtils = { createHtmlArtifactFrame() {} };
   global.scriptLoaderUtils = {
     ensureScript({ src, isReady }) {
@@ -153,6 +154,7 @@ test('a mockup block loads renderer-mockup-block.js and calls render; a reply wi
     global.scriptLoaderUtils = prev.loader;
     if (prev.mockup === undefined) delete global.rendererMockupBlock; else global.rendererMockupBlock = prev.mockup;
     if (prev.frames === undefined) delete global.rendererHtmlArtifactFrameUtils; else global.rendererHtmlArtifactFrameUtils = prev.frames;
+    if (prev.csp === undefined) delete global.jennyHtmlArtifactCsp; else global.jennyHtmlArtifactCsp = prev.csp;
   }
 });
 
@@ -165,6 +167,7 @@ test('renderSketchBlocks also hands a mockup block to its module, and loads the 
   global.scriptLoaderUtils = {
     ensureScript({ src, isReady }) {
       loaded.push(src);
+      if (src.endsWith('html-artifact-csp.js')) global.jennyHtmlArtifactCsp = { HTML_ARTIFACT_FRAME_CSP: '' };
       if (src.endsWith('renderer-html-artifact-frame-utils.js')) global.rendererHtmlArtifactFrameUtils = { createHtmlArtifactFrame() {} };
       if (src.endsWith('renderer-mockup-block.js')) global.rendererMockupBlock = { render() {} };
       return Promise.resolve(Boolean(isReady()));
@@ -175,11 +178,12 @@ test('renderSketchBlocks also hands a mockup block to its module, and loads the 
     const container = { querySelector: (selector) => (selector === 'pre > code.language-mockup' ? {} : null), ownerDocument: null };
     assert.equal(loader.renderSketchBlocks(container, {}), false, 'sketch itself is off and has no block');
     for (let i = 0; i < 6; i += 1) await new Promise((resolve) => setImmediate(resolve));
-    assert.deepEqual(loaded, ['renderer/features/renderer-html-artifact-frame-utils.js', 'renderer/features/renderer-mockup-block.js']);
+    assert.deepEqual(loaded, ['shared/html-artifact-csp.js', 'renderer/features/renderer-html-artifact-frame-utils.js', 'renderer/features/renderer-mockup-block.js']);
   } finally {
     loader._resetForTests();
     global.scriptLoaderUtils = prev.loader;
     if (prev.mockup === undefined) delete global.rendererMockupBlock; else global.rendererMockupBlock = prev.mockup;
     if (prev.frames === undefined) delete global.rendererHtmlArtifactFrameUtils; else global.rendererHtmlArtifactFrameUtils = prev.frames;
+    if (prev.csp === undefined) delete global.jennyHtmlArtifactCsp; else global.jennyHtmlArtifactCsp = prev.csp;
   }
 });

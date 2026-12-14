@@ -13,6 +13,7 @@ const test = require('node:test');
 
 const { TeamChatStore } = require('../../services/host/team-chat-store');
 const { createTeamProjectFixture } = require('./helpers/team-project-fixture');
+require('./helpers/no-disk-flush').stubForFile();
 
 const reconciled = (h) => h.store.audit.read({ limit: 100 }).entries.filter((entry) => entry.kind === 'project_reconciled')
   .map((entry) => [entry.project_id, entry.detail, entry.actor_member_id]);

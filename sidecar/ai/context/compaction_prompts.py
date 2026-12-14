@@ -13,10 +13,6 @@ import re
 from typing import Any
 
 from sidecar.ai.context.context_rows import format_context_row_for_compaction
-from sidecar.ai.feature_flags import (
-    FEATURE_COMPACTION_REJECT_TRUNCATED_SUMMARY,
-    is_default_on_flag_enabled,
-)
 
 # ---------------------------------------------------------------------------
 # Full compaction prompt
@@ -83,11 +79,9 @@ _TRUNCATED_SUMMARY_REMINDER = (
 )
 
 
-def compaction_reply(text: str, finish_reason: str | None, feature_flags: Any) -> str:
-    """Carry the finish reason (row 60 kill switch: a plain ``str`` restores the old parse)."""
-    if is_default_on_flag_enabled(feature_flags, FEATURE_COMPACTION_REJECT_TRUNCATED_SUMMARY):
-        return CompactionReply(text, finish_reason=finish_reason)
-    return str(text)
+def compaction_reply(text: str, finish_reason: str | None, _feature_flags: Any = None) -> str:
+    """Carry the provider's completion reason through summary parsing."""
+    return CompactionReply(text, finish_reason=finish_reason)
 
 
 class CompactionReply(str):
@@ -180,7 +174,9 @@ def recover_untagged_summary(response_text: str) -> str | None:
     closed or not, never counts toward the minimum.
     """
     candidate = strip_analysis_blocks(response_text)
-    opened = _SUMMARY_OPEN_RE.search(candidate)
+    # The last opener: an echoed "<summary> block with all five sections." comes before it.
+    openers = list(_SUMMARY_OPEN_RE.finditer(candidate))
+    opened = openers[-1] if openers else None
     if opened is not None:
         candidate = candidate[opened.end():]
         closed = _SUMMARY_CLOSE_RE.search(candidate)

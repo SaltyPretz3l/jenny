@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "_comment": "Jenny's short list of models for her built-in engine, shown in first-run setup (row 191). A starting default: re-check it at each release cut (the repositories still exist, each version is still one file, a newer model is not plainly better) and change it here, in this one file. Three Gemma 4 Q4_K_M tiers and Qwen3.8 27B (UD-Q4_K_M) on top (owner, 2026-12-13; Qwen4-35B-A3B was asked for too but its 4-bit build is split in two files, so it is left out). hfAddress is a public Hugging Face repository in the form services/hf-gguf-repo.js parseHfAddress accepts; versionId is the quant label the repository listing names the version by. downloadBytes is the file size read from each repository's listing on 2026-12-13, shown before the download; the live listing in the main process still supplies the real sizes and checksums. minVramBytes is the graphics memory the model wants (the Gemma entries from the recommendation catalog; Qwen3.8 27B from services/model-fit-estimator.js at a 32k context, 18,735 MB); the offer picks the largest entry that fits and the smallest when the card is unknown or only the smallest fits.",
+  "models": [
+    {
+      "id": "gemma-4-e2b-it-q4",
+      "label": "Gemma 4 E2B",
+      "hfAddress": "unsloth/gemma-4-E2B-it-GGUF",
+      "versionId": "Q4_K_M",
+      "downloadBytes": 3106738272,
+      "minVramBytes": 0
+    },
+    {
+      "id": "gemma-4-e4b-it-q4",
+      "label": "Gemma 4 E4B",
+      "hfAddress": "unsloth/gemma-4-E4B-it-GGUF",
+      "versionId": "Q4_K_M",
+      "downloadBytes": 4977171584,
+      "minVramBytes": 6442450944
+    },
+    {
+      "id": "gemma-4-12b-it-q4",
+      "label": "Gemma 4 12B",
+      "hfAddress": "unsloth/gemma-4-12B-it-GGUF",
+      "versionId": "Q4_K_M",
+      "downloadBytes": 7121861440,
+      "minVramBytes": 11114905600
+    },
+    {
+      "id": "qwen3.8-27b-ud-q4",
+      "label": "Qwen3.8 27B",
+      "hfAddress": "unsloth/Qwen3.8-27B-GGUF",
+      "versionId": "UD-Q4_K_M",
+      "downloadBytes": 16564259744,
+      "minVramBytes": 19645071360
+    }
+  ]
+}

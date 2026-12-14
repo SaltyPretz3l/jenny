@@ -1,35 +1,12 @@
 /* renderer/chat/renderer-session-rail.js - one session rail per chat pane (UMD).
-
-   Row 59 checkpoint 2 (chat workspace parity spec, "Session rail"). The controller owns, for ONE pane:
-   the data (window.jennyShell.chatWorkspace, contract C2), the rail's place in the Chat workbench's
-   Session view, the disclosure sections and their persistence, and focus. Markup lives in
-   renderer-session-rail-render.js, words and rules in renderer-session-rail-model.js, styling in
-   styles/chat-session-rail.css (which keys off the attribute this controller writes).
-
-   The pane element carries data-session-rail="hosted|hidden":
-     hosted    row 190: the focused pane's rail lives in the Chat workbench's Session view
-               (configure({ getHost })). No room in the pane, no toggle, no resizer: the workbench
-               owns the width.
-     hidden    another pane's rail is hosted, or the rail is not available here (no bridge, no
-               session, a pane hosted in the Workspace dock). It waits, unpainted, inside the pane.
-
-   Data: getSummary on mount and on a session/input change, a refetch on onChanged for this pane's
-   session (debounced, one request in flight), and an optional visible-rail freshness timer. A summary for another session is
-   never painted: a session change clears to "checking" first. Every listener, observer, timer
-   and the bridge subscription is released by dispose().
-
-   Row 204 (the Session hub): Project, Run mode and Summarize act on THIS rail's own session through the seams the app
-   hands over (getProjectSwitcher, getRunModeControl, getCompactionCoordinator, each a mount option or a configure()
-   port); a seam that is missing leaves its control disabled with a reason. No click reaches into the composer.
-   attention() tells the rail icon what to show (a warning from 75% of the window, a pulse while something runs).
-
-   Row 195: a rail nobody can see (the stack is folded, another tab or another room is in front) fetches nothing
-   and runs no timer; it notes that it is behind and refreshes once when it shows again (isShown + syncHosts).
-   Background tasks and Jenny's checklist take their rows from injected readers (getRunningRows, getFinishedCount,
-   getChecklist), a run opens through openRun / openRuns and a linked chat stops through stopRun, and isFullAuto names
-   the run mode; each is a mount option or a configure() port. A detail open names this rail's own pane, so the
-   action lands in the pane the rail shows. Row 206: the Changes row's Review menu (inventoryContextMenu) closes
-   cleanly when a repaint replaces its caret, and focus returns to the caret. */
+   Row 59 cp2 / Row 190 / Row 195 / Row 204 / Row 206 / Row 237 Slice 3.
+   Owns ONE pane's Session column data (`chatWorkspace.*`), workbench Session host (`data-session-rail="hosted|hidden"`),
+   disclosure state, focus, and hub actions (Project, Worktree switcher, Run mode, Summarize, Changes menu).
+   Markup lives in renderer-session-rail-render.js, pure model in renderer-session-rail-model.js,
+   lazy builders in renderer-session-rail-sections.js and renderer-session-rail-worktrees.js,
+   styling in styles/chat-session-rail.css + styles/chat-session-rail-worktrees.css.
+   A hidden rail fetches nothing and runs no timer; a session change clears to checking and closes open menus;
+   dispose() releases every listener, observer, menu, timer, and bridge subscription. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
     module.exports = factory(require('./renderer-session-rail-model'), require('./renderer-session-rail-render'), require('./renderer-session-rail-performance'), require('./renderer-context-preview'), require('./renderer-session-rail-jobs'));
@@ -57,7 +34,7 @@
 
   // App-level function ports; the hub's seams and facts (row 204) are among them.
   const PORTS = ['openSession', 'getRunningRows', 'getFinishedCount', 'stopRun', 'openRun', 'openRuns', 'getChecklist', 'isFullAuto', 'getProjectSwitcher',
-    'getRunModeControl', 'getCompactionCoordinator', 'openSettings', 'isStreaming', 'getMessageCount', 'getMemoryOn', 'getModelTuning', 'getActiveModel', 'readMemoryTitles', 'openChatDialog', 'getDialogCount'];
+    'getRunModeControl', 'getCompactionCoordinator', 'openSettings', 'isStreaming', 'getMessageCount', 'getMemoryOn', 'getModelTuning', 'getActiveModel', 'readMemoryTitles', 'openChatDialog', 'getDialogCount', 'showToast'];
   const configured = { openSession: null, getHost: null, isShown: null, getRunningRows: null, openRun: null, openRuns: null, getChecklist: null, isFullAuto: null }; // Row 59 cp5a: a linked Background tasks row opens its chat (app-level port)
   const mountedByPane = new WeakMap(); // pane -> its live rail's api; a remount retires it
   const liveRails = new Set(); // every mounted rail, for syncHosts()
@@ -68,6 +45,7 @@
     if (options && 'isShown' in options) configured.isShown = typeof options.isShown === 'function' ? options.isShown : null;
   };
   const syncHosts = () => { liveRails.forEach((api) => api.syncHost()); }; // row 190: after the host or the focused pane changed
+  const refreshChecklist = (sessionId) => { liveRails.forEach((api) => { if (!sessionId || api.getSessionId() === sessionId) api.repaint(); }); }; // a live todo_write result: the shown rails of that chat repaint
   // Row 204: what the focused chat's rail asks of the rail icon ({ tone: 'warn' } | { pulse: true } | null); a pure read.
   const attention = (sessionId) => {
     for (const api of liveRails) if (api.getMode() === 'hosted' && (!sessionId || api.getSessionId() === sessionId)) return api.attention();
@@ -142,6 +120,10 @@
     const perf = performanceRail ? performanceRail.createRailPerformance({ win, doc, jt, getSessionId, idPrefix, bridge: o.performance, shown: false, onAttention: () => signalAttention() }) : null;
     let tableUi = null; // Row 206 C25: the Context table's open rows, auto-compact choice and memory titles (its lazy module, on first need)
     const table = () => tableUi || (tableUi = contextPreview.contextTable()?.createTableUi({ win, root: tray, port, getSessionId: () => sessionId, paint: () => paint(), refresh: () => scheduleFetch() }) || null);
+    let worktreeMenu = null; // Row 237 Slice 3: lazy worktree picker menu (renderer-session-rail-worktrees.js)
+    const worktrees = () => worktreeMenu || (worktreeMenu = (o.worktreesModule || win.rendererSessionRailWorktrees)?.createWorktreeMenu?.({
+      win, doc, tray, bridge, jt, getSessionId: () => sessionId, scheduleFetch, getShowToast: () => port('showToast'),
+    }) || null);
 
     // ── Mode ─────────────────────────────────────────────────────────────
     function hostedElsewhere() {
@@ -170,6 +152,7 @@
     function noteVisibility() {
       const now = visible();
       if (perf) perf.setVisible(now);
+      if (!now) worktreeMenu?.close?.({ restoreFocus: false });
       if (now !== wasVisible) jobs?.sync?.(); // the running rows' clock ticks only while the rail shows
       if (now && !wasVisible) {
         countsOwed = true;
@@ -225,7 +208,8 @@
             && summary?.context?.data?.scope === 'next_send' && summary.context.data.breakdown) {
             incoming.context = { ...summary.context, state: 'stale' };
           }
-          summary = incoming; status = 'ready';
+          const worktree = model.worktreeChange(summary, incoming, sid); summary = incoming; status = 'ready'; // row 237 F2: tell the bar
+          if (worktree) try { win.dispatchEvent(new win.CustomEvent('jenny:session-worktree-changed', { detail: worktree })); } catch (_error) { /* no listener */ }
           const rev = Number.isSafeInteger(response.coordination_revision) ? response.coordination_revision : response.summary.revision;
           // A summary read before a later setView landed carries an older view: keep the newer one.
           if (Number.isSafeInteger(rev) && rev >= revision) {
@@ -263,6 +247,7 @@
       const next = String(getSessionId() || '').trim();
       if (next === sessionId) return false;
       sessionId = next;
+      worktreeMenu?.close?.({ restoreFocus: false });
       if (perf) perf.setSession(next);
       summary = null;
       status = 'checking';
@@ -306,7 +291,8 @@
         compactPending: compaction?.isPending?.(sessionId) === true,
         runMode: String(runControl?.currentRunMode?.(sessionId) || ''),
         seams: { move: Boolean(port('getProjectSwitcher')), runMode: typeof runControl?.setRunMode === 'function', compact: typeof compaction?.invoke === 'function',
-          settings: Boolean(port('openSettings')), stopRun: Boolean(port('stopRun')), dialogs: Boolean(port('openChatDialog')) },
+          settings: Boolean(port('openSettings')), stopRun: Boolean(port('stopRun')), dialogs: Boolean(port('openChatDialog')),
+          worktreeSwitch: Boolean(bridge && typeof bridge.listWorktrees === 'function' && typeof bridge.selectWorktree === 'function') },
         memory: typeof memory === 'boolean' ? memory : null, contextTable: table()?.snapshot(data) || null,
         counts: { instructions: read('getDialogCount', 'instructions', sessionId, { fresh }), memory: read('getDialogCount', 'memory', sessionId, { fresh }) }, // row 206 C20
       };
@@ -346,8 +332,14 @@
       try { win.dispatchEvent(new win.Event('jenny:side-signals-changed')); } catch (_error) { /* no listener, no event */ }
     }
 
-    // A repaint that replaced the Changes caret closes its open menu, and the new caret (if any) takes the focus.
-    const dropStaleMenu = () => { if (menuCaret && !menuCaret.isConnected) { win.inventoryContextMenu?.hide?.({ restoreFocus: false }); tray.querySelector('[data-rail-changes-menu]')?.focus(); } };
+    // A repaint that replaced an open menu anchor closes it cleanly and focuses its replacement.
+    const dropStaleMenu = () => {
+      if (menuCaret && !menuCaret.isConnected) {
+        win.inventoryContextMenu?.hide?.({ restoreFocus: false });
+        tray.querySelector('[data-rail-changes-menu]')?.focus();
+      }
+      worktreeMenu?.dropStale?.();
+    };
     function paint(paintOptions) {
       if (disposed) return;
       if (!visible()) { signalAttention(undefined, false); return; }
@@ -462,6 +454,8 @@
       const sid = sessionId;
       if (el.hasAttribute('data-rail-project')) {
         void Promise.resolve(port('getProjectSwitcher')?.()).then((switcher) => switcher?.openMoveMenu?.(el, [sid], { source: 'session_hub', onMoved: () => scheduleFetch() })).catch(() => null);
+      } else if (el.hasAttribute('data-rail-worktree')) {
+        worktrees()?.toggle?.(el);
       } else if (el.hasAttribute('data-rail-summarize')) {
         const coordinator = port('getCompactionCoordinator')?.();
         if (typeof coordinator?.invoke === 'function') settle(coordinator.invoke(sid, { source: 'session_hub' }));
@@ -489,16 +483,23 @@
       menu.show({ items, anchorEl: caret, restoreFocusTo: caret, rootEl: tray, ariaLabel: caret.getAttribute('aria-label') || '',
         onHide: () => { caret.setAttribute('aria-expanded', 'false'); if (menuCaret === caret) menuCaret = null; } });
     }
-    disposers.push(() => { if (menuCaret) win.inventoryContextMenu?.hide?.({ restoreFocus: false }); tableUi?.dispose(); });
+    disposers.push(() => { if (menuCaret) win.inventoryContextMenu?.hide?.({ restoreFocus: false }); worktreeMenu?.dispose?.(); tableUi?.dispose(); });
 
     // ── Events ───────────────────────────────────────────────────────────
-    listen(tray, 'inv-segmented-change', (event) => { // Ask | Auto | Plan (a click or the arrow keys)
+    listen(tray, 'inv-segmented-change', (event) => {
       if (event.target?.closest?.('[data-rail-runmode]') && event.detail?.value) setRunMode(event.detail.value);
+    });
+    listen(tray, 'keydown', (event) => {
+      if (event.key !== 'ArrowDown') return;
+      const trigger = event.target?.closest?.('[data-rail-worktree]');
+      if (!trigger || trigger.disabled || !tray.contains(trigger)) return;
+      event.preventDefault();
+      worktrees()?.toggle?.(trigger);
     });
     listen(tray, 'click', (event) => {
       const target = event.target && event.target.closest ? event.target : null;
       if (!target || jobs?.handleClick(event) || tableUi?.handleClick(event)) return;
-      const action = target.closest('[data-rail-project], [data-rail-summarize], [data-rail-fullauto-off], [data-rail-changes-menu], [data-rail-copy-path], [data-rail-open-settings], [data-rail-open-dialog]');
+      const action = target.closest('[data-rail-project], [data-rail-worktree], [data-rail-summarize], [data-rail-fullauto-off], [data-rail-changes-menu], [data-rail-copy-path], [data-rail-open-settings], [data-rail-open-dialog]');
       if (action && tray.contains(action)) {
         event.preventDefault();
         return void (action.disabled || hubAction(action));
@@ -580,6 +581,7 @@
       getMode: currentMode,
       getSessionId: () => sessionId,
       attention: () => attention(),
+      repaint: () => { if (!disposed && visible()) paint(); },
       syncHost: () => {
         if (disposed) return;
         if (currentMode() !== lastMode || (lastMode === 'hosted' && rail.parentNode !== hostEl())) applyMode();
@@ -594,5 +596,5 @@
     return api;
   }
 
-  return { mountSessionRail, configure, syncHosts, attention };
+  return { mountSessionRail, configure, syncHosts, attention, refreshChecklist };
 });

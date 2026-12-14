@@ -1,7 +1,7 @@
 'use strict';
 
 // Making room for one request, and the retention sweep (review round two, R07-F01; TEAM_CHAT_SPEC "2c host as
-// built", "Review round two fixes"). Methods installed on TeamChatStore.prototype.
+// built", "Review round two fixes"). Composed collaborator taking TeamChatStore's narrow storeContext.
 //
 // The whole plan is made before the first prune and must prove that the request fits: the segment bytes a prune
 // frees plus the attachment blobs it frees (credited per segment from the loaded index: a message's blobs go with
@@ -45,21 +45,38 @@ function blobCredits(state, heldBy) {
   return credits;
 }
 
-const roomMethods = {
+// The next oldest segment of a channel for the tree limit, from its metadata (the lane, once planned), or null.
+function treeStep(state, lanes, guard) {
+  const cursor = lanes.get(state.doc.channel_id)?.cursor ?? 0;
+  const meta = state.doc.segments[cursor];
+  return meta && !guard.has(meta.n) ? cursor + 1 : null;
+}
+
+// The shortest prefix past the lane's cursor that ends in a segment freeing a blob, all of it removable; or null.
+function blobStep(entry, guard) {
+  const { segments } = entry.state.doc;
+  for (let to = entry.cursor + 1; to <= segments.length; to += 1) {
+    if (guard.has(segments[to - 1].n)) return null;
+    if (entry.credits[to].files > entry.credits[entry.cursor].files) return to;
+  }
+  return null;
+}
+
+function createTeamChatRoom(ctx) {
+  function blobRoom(freed, upload) {
+    return ctx.blobs.total() - freed.blobBytes + upload.bytes <= ctx.limits.attachmentMaxBytes
+      && ctx.blobs.fileCount() - freed.files + 1 <= ctx.limits.attachmentMaxFiles;
+  }
+
   // Whether the request fits once `freed` is removed: the tree (segments and blobs) and, for an upload, the
   // attachment bytes and files.
-  _roomFits(delta, upload, freed = NOTHING_FREED) {
-    if (this.totalBytes() - freed.tree + delta > this._limits.treeMaxBytes) return false;
-    return upload === null || this._blobRoom(freed, upload);
-  },
-
-  _blobRoom(freed, upload) {
-    return this._blobs.total() - freed.blobBytes + upload.bytes <= this._limits.attachmentMaxBytes
-      && this._blobs.fileCount() - freed.files + 1 <= this._limits.attachmentMaxFiles;
-  },
+  function roomFits(delta, upload, freed = NOTHING_FREED) {
+    if (ctx.totalBytes() - freed.tree + delta > ctx.limits.treeMaxBytes) return false;
+    return upload === null || blobRoom(freed, upload);
+  }
 
   // Map(channel id -> prefix length) that makes the request fit, or null. `target` null is the sweep.
-  _planRoom(target, protectedNs, incoming, delta, upload) {
+  function planRoom(target, protectedNs, incoming, delta, upload) {
     const freed = { tree: 0, blobBytes: 0, files: 0 };
     const lanes = new Map();
     const guardOf = (state) => (state === target ? protectedNs : headOnly(state.doc.segments));
@@ -67,9 +84,9 @@ const roomMethods = {
     const lane = (state) => {
       const id = state.doc.channel_id;
       if (!lanes.has(id)) {
-        this._loadChannel(state);
-        this._blobsReady(state);
-        lanes.set(id, { state, cursor: 0, credits: blobCredits(state, (messageId) => this._blobs.heldBy(id, messageId)) });
+        ctx.loadChannel(state);
+        ctx.blobsReady(state);
+        lanes.set(id, { state, cursor: 0, credits: blobCredits(state, (messageId) => ctx.blobs.heldBy(id, messageId)) });
       }
       return lanes.get(id);
     };
@@ -82,8 +99,8 @@ const roomMethods = {
       entry.cursor = to;
     };
     if (target) {
-      const ownOf = () => planChannelPrune({ segments: target.doc.segments, protectedNs, now: this._clock(),
-        limits: this._limits, incoming });
+      const ownOf = () => planChannelPrune({ segments: target.doc.segments, protectedNs, now: ctx.clock(),
+        limits: ctx.limits, incoming });
       // Planned from metadata, then again on the loaded segments (a load may rewrite a torn head's metadata).
       if (ownOf() > 0) {
         const entry = lane(target);
@@ -91,15 +108,15 @@ const roomMethods = {
         if (own > 0) take(entry, own);
       }
     }
-    const states = [...this._channels.values()].filter((state) => !state.broken
+    const states = [...ctx.channels.values()].filter((state) => !state.broken
       && !(upload && state !== target && schema.channelKind(state.doc.channel_id) === 'dm'));
-    while (!this._roomFits(delta, upload, freed)) {
-      const blobShort = upload !== null && !this._blobRoom(freed, upload);
+    while (!roomFits(delta, upload, freed)) {
+      const blobShort = upload !== null && !blobRoom(freed, upload);
       let best = null;
       for (const state of states) {
         // A channel with no attachment frees none: it is not loaded for an upload short of attachment room.
-        if (blobShort && !lanes.has(state.doc.channel_id) && !this._blobs.holdsFiles(state.doc.channel_id)) continue;
-        const step = blobShort ? this._blobStep(lane(state), guardOf(state)) : treeStep(state, lanes, guardOf(state));
+        if (blobShort && !lanes.has(state.doc.channel_id) && !ctx.blobs.holdsFiles(state.doc.channel_id)) continue;
+        const step = blobShort ? blobStep(lane(state), guardOf(state)) : treeStep(state, lanes, guardOf(state));
         if (step === null) continue;
         const key = state.doc.segments[step - 1].newest_at;
         if (!best || key < best.key || (key === best.key && state.doc.channel_id < best.state.doc.channel_id)) {
@@ -111,77 +128,64 @@ const roomMethods = {
     }
     return new Map([...lanes.values()].filter((entry) => entry.cursor > 0)
       .map((entry) => [entry.state.doc.channel_id, entry.cursor]));
-  },
-
-  // The shortest prefix past the lane's cursor that ends in a segment freeing a blob, all of it removable; or null.
-  _blobStep(entry, guard) {
-    const { segments } = entry.state.doc;
-    for (let to = entry.cursor + 1; to <= segments.length; to += 1) {
-      if (guard.has(segments[to - 1].n)) return null;
-      if (entry.credits[to].files > entry.credits[entry.cursor].files) return to;
-    }
-    return null;
-  },
-
-  // Plans first, then commits every prune the plan names; refuses with nothing removed when no plan fits.
-  _makeRoom(state, protectedNs, incoming, delta, upload = null) {
-    const plan = this._planRoom(state, protectedNs, incoming, delta, upload);
-    if (plan === null) refuse('limit', 'team_chat_storage_limit');
-    const reports = [...plan].map(([id, count]) => this._prune(this._channels.get(id), count));
-    if (!this._roomFits(delta, upload)) refuse('limit', 'team_chat_storage_limit');
-    return reports;
-  },
+  }
 
   // Commits the removal of the channel's `count` oldest segments (loading the channel only now), then unlinks
   // them. A whole commit on its own.
-  _prune(state, count) {
-    this._loadChannel(state);
+  function prune(state, count) {
+    ctx.loadChannel(state);
     const doc = state.doc;
     const removed = doc.segments.slice(0, count);
     const kept = doc.segments.slice(count);
     const floorSeq = removed[removed.length - 1].last_seq + 1;
     const { removedIds, orphanIds } = prunedThreads(state.entries, floorSeq);
     const gone = (messageId) => removedIds.has(messageId) || orphanIds.has(messageId);
-    this._commitChannel(state, { ...doc, segments: kept, floor_seq: floorSeq, rev: doc.rev + 1, bytes: sumBytes(kept),
+    ctx.commitChannel(state, { ...doc, segments: kept, floor_seq: floorSeq, rev: doc.rev + 1, bytes: sumBytes(kept),
       pins: doc.pins.filter((messageId) => !gone(messageId)) });
     channels.forgetMessages(state, gone);
-    this._dropBlobs(state, gone);
+    ctx.dropBlobs(state, gone);
     for (const meta of removed) {
       const name = `seg-${meta.n}.json`;
-      if (!this._files.remove(this._file(doc.channel_id, name), doc.channel_id)) state.strays.push(name);
+      if (!ctx.files.remove(ctx.file(doc.channel_id, name), doc.channel_id)) state.strays.push(name);
     }
-    this._files.written = 0;
+    ctx.files.written = 0;
     const report = {
       channel_id: doc.channel_id, reason: 'pruned', floor_seq: floorSeq, channel_rev: state.doc.rev,
       pin_count: state.doc.pins.length,
       segments_removed: count, messages_removed: removedIds.size, replies_removed: orphanIds.size,
       bytes_removed: sumBytes(removed),
     };
-    this._log('INFO', 'team_chat.pruned', { ...report, channel_id: logChannel(report.channel_id) });
-    this._pruned.push(report);
+    ctx.log('INFO', 'team_chat.pruned', { ...report, channel_id: logChannel(report.channel_id) });
+    ctx.pruned.push(report);
     return report;
-  },
+  }
 
-  // Each channel's count and age limits (head kept), then the tree limit when a plan fits it; nothing for the tree
-  // when none does (best effort, never a prune that frees what cannot help).
-  applyRetention() {
-    return this._afterLoads(() => this._mutate(() => {
-      for (const [id, count] of planSweep({ states: [...this._channels.values()], now: this._clock(), limits: this._limits })) {
-        this._prune(this._channels.get(id), count);
-      }
-      const plan = this._planRoom(null, null, 0, 0, null);
-      for (const [id, count] of plan ?? []) this._prune(this._channels.get(id), count);
-      for (const state of this._channels.values()) if (state.loaded) this._sweep(state);
-      return { ok: true, pruned: [...this._pruned] };
-    }));
-  },
-};
+  return {
+    roomFits,
 
-// The next oldest segment of a channel for the tree limit, from its metadata (the lane, once planned), or null.
-function treeStep(state, lanes, guard) {
-  const cursor = lanes.get(state.doc.channel_id)?.cursor ?? 0;
-  const meta = state.doc.segments[cursor];
-  return meta && !guard.has(meta.n) ? cursor + 1 : null;
+    // Plans first, then commits every prune the plan names; refuses with nothing removed when no plan fits.
+    makeRoom(state, protectedNs, incoming, delta, upload = null) {
+      const plan = planRoom(state, protectedNs, incoming, delta, upload);
+      if (plan === null) refuse('limit', 'team_chat_storage_limit');
+      const reports = [...plan].map(([id, count]) => prune(ctx.channels.get(id), count));
+      if (!roomFits(delta, upload)) refuse('limit', 'team_chat_storage_limit');
+      return reports;
+    },
+
+    // Each channel's count and age limits (head kept), then the tree limit when a plan fits it; nothing for the tree
+    // when none does (best effort, never a prune that frees what cannot help).
+    applyRetention() {
+      return ctx.afterLoads(() => ctx.mutate(() => {
+        for (const [id, count] of planSweep({ states: [...ctx.channels.values()], now: ctx.clock(), limits: ctx.limits })) {
+          prune(ctx.channels.get(id), count);
+        }
+        const plan = planRoom(null, null, 0, 0, null);
+        for (const [id, count] of plan ?? []) prune(ctx.channels.get(id), count);
+        for (const state of ctx.channels.values()) if (state.loaded) ctx.sweep(state);
+        return { ok: true, pruned: [...ctx.pruned] };
+      }));
+    },
+  };
 }
 
-module.exports = { blobCredits, roomMethods };
+module.exports = { blobCredits, createTeamChatRoom };

@@ -10,6 +10,7 @@ from typing import Any, cast
 
 import pytest
 
+from sidecar.ai.tools import workspace_durable_io
 from sidecar.ai.tools import workspace_mutation_journal_store as journal_store
 from sidecar.ai.tools.workspace_mutation_journal_contract import (
     EMPTY_SHA256,
@@ -366,7 +367,11 @@ def test_first_write_fsyncs_new_store_hierarchy(
     workspace.mkdir()
     recovery = tmp_path / "recovery"
     synced: list[Path] = []
-    monkeypatch.setattr(journal_store, "_fsync_directory", lambda path: synced.append(path.absolute()))
+    monkeypatch.setattr(
+        workspace_durable_io,
+        "fsync_directory",
+        lambda path, **_kwargs: synced.append(path.absolute()),
+    )
     result = WorkspaceMutationJournalStore(recovery).write_transition(_create_record(workspace, 2))
     assert result.ok is True
     assert (recovery / "v1").absolute() in synced

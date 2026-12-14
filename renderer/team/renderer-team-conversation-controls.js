@@ -31,7 +31,7 @@
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   const jtn = (key, count, params, one, other) => (globalThis.jennyI18n && globalThis.jennyI18n.tn ? globalThis.jennyI18n.tn(key, count, params, one, other) : jt.call(null, key, count === 1 ? one : other, params));
   const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
-    || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+    || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
   // The inventory's builders: the app's globals, or under Node the modules at first use (the app's `require` throws).
   const inv = () => globalThis.inventory || {};
@@ -228,7 +228,8 @@
       const button = chipOf({ domId: ids.chip, label: jt('team.conv.prefs.tools', 'Tools'), count, iconHtml: SLIDERS, hasPopup: true, ariaControls: opened ? ids.tools : '', title: label,
         ariaLabel: say('chipLabel', v, jt('team.conv.prefs.chipLabel', 'Tools for this conversation: {on} of {total} on', { on: v.count, total: v.total })),
         className: 'composer-tools-chip' + (count ? ' composer-tools-chip--off' : '') + (opened ? ' inv-chip--open' : '') });
-      const chip = withAttrs(button.replace('aria-expanded="false"', 'aria-expanded="' + opened + '"'), v.locked ? 'aria-disabled="true"' : '');
+      const extra = [v.locked ? 'aria-disabled="true"' : '', !v.available || v.count === 0 ? 'data-chip-idle="true"' : ''].filter(Boolean).join(' ');
+      const chip = withAttrs(button.replace('aria-expanded="false"', 'aria-expanded="' + opened + '"'), extra);
       return '<span class="team-conv-ctl team-conv-ctl--tools">' + chip + (opened ? panelHtml(v) : '') + '</span>';
     }
 

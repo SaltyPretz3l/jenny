@@ -143,11 +143,9 @@ function childIds(element) {
   return [...element.children].map((child) => child.id || `<${child.tagName.toLowerCase()}>`);
 }
 
-function templateSourceSlice() {
-  const start = INDEX_HTML.indexOf('<template id="chatPaneTemplate">');
-  const end = INDEX_HTML.indexOf('</template>', start);
-  assert.ok(start > 0 && end > start, 'index.html carries exactly one #chatPaneTemplate block');
-  return INDEX_HTML.slice(start, end + '</template>'.length);
+// Every element under `root` that matches `selector`, including inside any template nested in it.
+function inside(root, selector) {
+  return [...root.querySelectorAll(selector), ...[...root.querySelectorAll('template')].flatMap((nested) => inside(nested.content, selector))];
 }
 
 function cloneTemplateInto(documentRef) {
@@ -186,11 +184,8 @@ test('one-pane identity: #chatView ids are the pre-W1 set plus exactly the three
   const template = documentRef.getElementById('chatPaneTemplate');
   assert.equal(template.tagName.toLowerCase(), 'template');
   assert.equal(template.content.querySelectorAll('[id]').length, 0, 'the template carries no id');
-  assert.equal(
-    new RegExp('\\sid="').test(templateSourceSlice().replace('<template id="chatPaneTemplate">', '')),
-    false,
-    'no id attribute anywhere inside the template source'
-  );
+  assert.equal(documentRef.querySelectorAll('#chatPaneTemplate').length, 1, 'index.html carries exactly one #chatPaneTemplate block');
+  assert.equal(inside(template.content, '[id]').length, 0, 'no id attribute anywhere inside the template, nested templates included');
 });
 
 test('structure: the wrapper holds exactly the four pane children', () => {
@@ -358,12 +353,10 @@ test('resolver: a cloned template resolves exactly the 18 hosts and null for the
   assert.equal(inspector.hasAttribute('aria-labelledby'), false, 'its target would be an id');
 });
 
-test('the template carries no raw button, input or select (DOM and source text)', () => {
+test('the template carries no raw button, input or select (nested templates included)', () => {
   const documentRef = indexHtmlDocument();
   const template = documentRef.getElementById('chatPaneTemplate');
-  assert.equal(template.content.querySelectorAll('button, input, select').length, 0);
-  const primitive = new RegExp('<(button|input|select)\\b', 'i');
-  assert.equal(primitive.test(templateSourceSlice()), false, 'the raw-primitive allowance cannot move');
+  assert.equal(inside(template.content, 'button, input, select').length, 0, 'the raw-primitive allowance cannot move');
 });
 
 test('the template copies pane 0 i18n markers and never invents one', () => {

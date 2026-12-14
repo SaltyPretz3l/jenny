@@ -29,7 +29,7 @@
   };
 
   const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
-    || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+    || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
   function titleForArtifact(artifact) {
     return String(artifact?.title || artifact?.generatedFile?.title || artifact?.generatedFile?.fileName || 'Artifact').trim() || 'Artifact';

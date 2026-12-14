@@ -20,6 +20,8 @@ const { createHostCore } = require('../../server/host-core');
 const { OPERATIONS, createProjectFiles } = require('../../server/team/project-files');
 const { dataFrames } = require('./helpers/session-scope-fixture');
 const { createTeamProjectFixture } = require('./helpers/team-project-fixture');
+const { pollUntil } = require('./helpers/poll-wait');
+require('./helpers/no-disk-flush').stubForFile();
 
 const BOUNDED = { timeout: 60_000 };
 const MIB = 1024 * 1024;
@@ -52,7 +54,7 @@ async function setup(t, { files = {}, ...rest } = {}) {
   const stagingEntries = () => fs.readdirSync(h.files.stagingRoot);
   // A dropped upload's staging goes in the background: wait for it, boundedly.
   const stagingEmpty = async () => {
-    for (let tries = 0; tries < 100 && stagingEntries().length > 0; tries += 1) await new Promise((resolve) => setTimeout(resolve, 10));
+    await pollUntil(() => stagingEntries().length === 0, { timeoutMs: 1000, stepMs: 10 });
     assert.deepEqual(stagingEntries(), []);
   };
   return { h, projectId, folderOf, begin, upload, op, stagingEntries, stagingEmpty };

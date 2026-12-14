@@ -2,6 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { isChildPath } = require('./backend/path-utils');
+const videoGroup = require('./attachment-video-group');
 
 // Matches MAX_IMAGE_SIZE_BYTES in attachment-service.js (cannot import due to circular dependency).
 // Sits at the MAX_FRAME_BYTES ceiling in services/backend/sidecar-client.js; a near-cap
@@ -12,7 +13,9 @@ const MAX_AUDIO_SIZE_BYTES = 25_000_000;
 
 const IMAGE_DIRECTORY = 'images';
 const AUDIO_DIRECTORY = 'audio';
-const KIND_DIRECTORIES = Object.freeze([IMAGE_DIRECTORY, AUDIO_DIRECTORY]);
+const VIDEO_DIRECTORY = 'video';
+const KIND_DIRECTORIES = Object.freeze([IMAGE_DIRECTORY, AUDIO_DIRECTORY, VIDEO_DIRECTORY]);
+const KIND_TO_DIRECTORY = Object.freeze({ image: IMAGE_DIRECTORY, audio: AUDIO_DIRECTORY, video: VIDEO_DIRECTORY });
 const DEFAULT_ORPHAN_ASSET_MIN_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 const MAX_FAILED_CODES = 8;
 const MAX_FAILED_CODE_LENGTH = 32;
@@ -245,6 +248,12 @@ function resolveRealPathForNewPath(targetPath) {
   return path.resolve(String(targetPath || ''));
 }
 
+// The store's own helpers the video-group module uses (it cannot require this module back).
+const VIDEO_KIT = Object.freeze({
+  MAX_AUDIO_SIZE_BYTES, audioMimeTypeFromBytes, createAttachmentId, imageMimeTypeFromBytes,
+  normalizeDurationMs, realpathExisting, sameSegment, sanitizeDisplayName, toBuffer,
+});
+
 class AttachmentAssetStore {
   constructor({ rootDir, nativeImage }) {
     this.rootDir = normalizeRootDir(rootDir);
@@ -260,7 +269,7 @@ class AttachmentAssetStore {
 
   ensureKindDir(kind) {
     this.ensureRootDir();
-    const directoryName = kind === 'audio' ? AUDIO_DIRECTORY : IMAGE_DIRECTORY;
+    const directoryName = KIND_TO_DIRECTORY[kind] || IMAGE_DIRECTORY;
     const kindDir = path.join(this.rootDir, directoryName);
     fs.mkdirSync(kindDir, { recursive: true });
     return kindDir;
@@ -292,7 +301,7 @@ class AttachmentAssetStore {
     if (!this.rootDir) {
       return '';
     }
-    const directoryName = kind === 'audio' ? AUDIO_DIRECTORY : kind === 'image' ? IMAGE_DIRECTORY : '';
+    const directoryName = KIND_TO_DIRECTORY[kind] || '';
     return directoryName ? path.join(this.rootDir, directoryName) : this.rootDir;
   }
 
@@ -438,11 +447,26 @@ class AttachmentAssetStore {
     };
   }
 
+  // Row 143 S3: a video's stored group (services/attachment-video-group.js).
+  saveVideoDerivatives(input = {}) {
+    return videoGroup.saveVideoDerivatives(this, input, VIDEO_KIT);
+  }
+
+  resolveVideoGroup(primaryPath) {
+    return videoGroup.resolveVideoGroup(this, primaryPath, VIDEO_KIT);
+  }
+
+  _expandVideoGroup(assetPath) {
+    return videoGroup.expandVideoGroup(this, assetPath, VIDEO_KIT);
+  }
+
   deleteAssets(assetPaths) {
     const deletedPaths = [];
     const failedCodes = new Set();
     let failedCount = 0;
-    for (const rawPath of Array.isArray(assetPaths) ? assetPaths : []) {
+    const expanded = (Array.isArray(assetPaths) ? assetPaths : [])
+      .flatMap((rawPath) => this._expandVideoGroup(this.normalizeAssetPath(rawPath)));
+    for (const rawPath of expanded) {
       // Deletes the file under the current root that an old-root path names.
       const assetPath = this.normalizeAssetPath(rawPath);
       if (!assetPath || !this.isManagedAssetPath(assetPath)) {
@@ -475,7 +499,7 @@ class AttachmentAssetStore {
     // root's realpath, read once per sweep.
     const referenced = new Set(
       (Array.isArray(referencedAssetPaths) ? referencedAssetPaths : [])
-        .map((value) => this.normalizeAssetPath(value))
+        .flatMap((value) => this._expandVideoGroup(this.normalizeAssetPath(value)))
     );
     let rootRealPath = '';
     try {
@@ -497,7 +521,7 @@ class AttachmentAssetStore {
     const nowMs = Number.isFinite(Number(options.nowMs)) ? Number(options.nowMs) : Date.now();
     const minAgeMs = Math.max(Number(options.minAgeMs ?? DEFAULT_ORPHAN_ASSET_MIN_AGE_MS), 0);
     const assetPaths = [];
-    for (const kindDirName of [IMAGE_DIRECTORY, AUDIO_DIRECTORY]) {
+    for (const kindDirName of KIND_DIRECTORIES) {
       const kindDir = path.join(this.rootDir, kindDirName);
       let entries;
       try {
@@ -555,6 +579,7 @@ module.exports = {
   MAX_IMAGE_SIZE_BYTES,
   MIME_TO_AUDIO_EXTENSION,
   MIME_TO_IMAGE_EXTENSION,
+  VIDEO_EXTENSION_TO_MIME: videoGroup.VIDEO_EXTENSION_TO_MIME,
   createAttachmentId,
   inferMimeTypeFromPath,
   normalizeRootDir,

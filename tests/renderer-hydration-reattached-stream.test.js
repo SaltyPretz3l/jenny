@@ -9,8 +9,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { projectTurnTree } = require('../renderer/chat/renderer-turn-tree-projector');
-const { projectTurn } = require('../renderer/chat/renderer-turn-row-projector');
+const { projectTurnTree } = require('../shared/renderer-turn-tree-projector');
+const { projectTurn } = require('../renderer/chat/renderer-stream-rehydrate');
 const { buildMessageProjectionFingerprint } = require('../renderer/chat/renderer-message-index-utils');
 const { createHydrationPipeline } = require('../renderer/chat/renderer-render-pipeline-hydration');
 const { indexRowsByRenderMessageId } = require('../renderer/chat/renderer-render-message-index-utils');

@@ -32,6 +32,11 @@ from sidecar.ai.config import read_environment_value
 from sidecar.ai.error_codes import CMP_TOOL_DISABLED
 from sidecar.ai.tools.builtins.python_runtime import bootstrap_subprocess
 from sidecar.ai.tools.builtins.python_runtime.job_object import JobObject
+from sidecar.ai.tools.builtins.python_runtime.posix_limits import (  # noqa: F401 - constants re-exported
+    _POSIX_CPU_GRACE_SECONDS,
+    _POSIX_NOFILE_LIMIT,
+    _posix_preexec_fn,
+)
 from sidecar.ai.tools.contracts import ToolExecutionFailure
 
 PYTHON_RESULT_SCHEMA_VERSION = 1
@@ -198,7 +203,10 @@ def _remove_tree(path: Path) -> None:
         shutil.rmtree(path, onerror=_force_remove_readonly)
 
 
-def _read_result_payload(result_path: Path) -> dict[str, object]:
+def _read_result_payload(
+    result_path: Path,
+    validate: Callable[[object], dict[str, object]] | None = None,
+) -> dict[str, object]:
     try:
         initial_stat = result_path.lstat()
     except OSError as error:
@@ -236,7 +244,7 @@ def _read_result_payload(result_path: Path) -> dict[str, object]:
         payload = json.loads(b"".join(chunks).decode("utf-8", errors="strict"))
     except (UnicodeDecodeError, ValueError, RecursionError) as error:
         raise RuntimeError("python runtime wrapper returned malformed JSON") from error
-    return _validate_result_payload(payload)
+    return (validate or _validate_result_payload)(payload)
 
 
 def _validate_result_payload(payload: object) -> dict[str, object]:
@@ -260,57 +268,6 @@ def _validate_result_payload(payload: object) -> dict[str, object]:
     ):
         raise RuntimeError("python runtime wrapper returned an invalid expression payload")
     return {str(key): value for key, value in payload.items()}
-
-
-_POSIX_NOFILE_LIMIT = 256
-_POSIX_CPU_GRACE_SECONDS = 5
-
-
-def _posix_preexec_fn(
-    *,
-    memory_limit_mb: int,
-    timeout_seconds: int,
-) -> Callable[[], None]:
-    """Build a ``preexec_fn`` that caps child resources on POSIX.
-
-    Sets RLIMIT_CPU to ``timeout_seconds + grace``, RLIMIT_AS to the
-    memory cap, RLIMIT_NOFILE to a small bound, and RLIMIT_CORE to 0
-    to disable core dumps.  Then ``os.setsid()`` so the child owns a
-    new session/process-group that parent cleanup can signal in full
-    with ``killpg``.
-
-    No-op on platforms that do not expose the ``resource`` module
-    (Windows); callers should only wire this on POSIX in the first
-    place.
-    """
-    cpu_limit = max(1, int(timeout_seconds) + _POSIX_CPU_GRACE_SECONDS)
-    mem_bytes = max(1, int(memory_limit_mb)) * 1024 * 1024
-
-    def _apply_limits() -> None:  # pragma: no cover — runs in forked child
-        try:
-            import resource  # POSIX-only module
-        except ImportError:
-            return
-        setrlimit = getattr(resource, "setrlimit", None)
-        if not callable(setrlimit):
-            return
-        limits = (
-            (getattr(resource, "RLIMIT_CPU", None), (cpu_limit, cpu_limit)),
-            (getattr(resource, "RLIMIT_AS", None), (mem_bytes, mem_bytes)),
-            (
-                getattr(resource, "RLIMIT_NOFILE", None),
-                (_POSIX_NOFILE_LIMIT, _POSIX_NOFILE_LIMIT),
-            ),
-            (getattr(resource, "RLIMIT_CORE", None), (0, 0)),
-        )
-        for resource_key, resource_limits in limits:
-            if resource_key is not None:
-                setrlimit(resource_key, resource_limits)
-        setsid = getattr(os, "setsid", None)
-        if callable(setsid):
-            setsid()
-
-    return _apply_limits
 
 
 def _minimal_path(venv_python: Path, *, posix: bool) -> str:
@@ -433,7 +390,6 @@ def execute_sandboxed(  # noqa: PLR0913 - keyword-only sandbox inputs.
     if abort_event is not None and abort_event.is_set():
         raise _refuse_before_launch(work_dir, SandboxExecutionCancelled(cleanup_confirmed=True))
     work_dir = work_dir or create_scratch_dir()
-    launch_directory = working_directory
     script_path = work_dir / "_script.py"
     result_path = work_dir / "_result.json"
     wrapper_path = Path(__file__).with_name("_exec_wrapper.py")
@@ -445,12 +401,47 @@ def execute_sandboxed(  # noqa: PLR0913 - keyword-only sandbox inputs.
         None if working_directory == work_dir else working_directory,
         posix=(os.name != "nt"),
     )
+    return run_managed_child(
+        script_args=[str(wrapper_path), str(script_path), str(result_path), str(work_dir)],
+        venv_python=venv_python,
+        env=env,
+        launch_directory=working_directory,
+        work_dir=work_dir,
+        result_path=result_path,
+        timeout_seconds=timeout_seconds,
+        memory_limit_mb=memory_limit_mb,
+        abort_event=abort_event,
+    )
 
+
+def run_managed_child(  # noqa: PLR0913 - keyword-only launch inputs.
+    *,
+    script_args: list[str],
+    venv_python: Path,
+    env: dict[str, str],
+    launch_directory: Path,
+    work_dir: Path,
+    result_path: Path,
+    timeout_seconds: int,
+    memory_limit_mb: int,
+    abort_event: threading.Event | None = None,
+    validate_result: Callable[[object], dict[str, object]] | None = None,
+    ledger_label: str = "python_sandbox",
+    cpu_seconds: int | None = None,
+) -> SandboxExecutionResult:
+    """Run one managed-runtime script under the sandbox limits and read its result file.
+
+    The one launch path for ``python_execute`` and the dataset worker: the Job
+    Object (or POSIX rlimits), the deadline, the abort event, the pipe byte
+    cap and the owned-process ledger. ``work_dir`` is owned from here on:
+    removed on any failure and by the result's ``cleanup``.
+    """
     preexec_fn: Callable[[], None] | None = None
     if os.name != "nt":
         preexec_fn = _posix_preexec_fn(
             memory_limit_mb=memory_limit_mb,
             timeout_seconds=timeout_seconds,
+            cpu_seconds=cpu_seconds,
         )
     creationflags = 0
     if os.name == "nt":
@@ -464,13 +455,7 @@ def execute_sandboxed(  # noqa: PLR0913 - keyword-only sandbox inputs.
     try:
         with JobObject(memory_limit_mb=memory_limit_mb, max_processes=5) as job:
             proc = subprocess.Popen(
-                [
-                    *bootstrap_subprocess.managed_python_argv(venv_python),
-                    str(wrapper_path),
-                    str(script_path),
-                    str(result_path),
-                    str(work_dir),
-                ],
+                [*bootstrap_subprocess.managed_python_argv(venv_python), *script_args],
                 cwd=str(launch_directory),
                 env=env,
                 # The sidecar's own stdin is the JSON-RPC pipe; user code
@@ -484,7 +469,7 @@ def execute_sandboxed(  # noqa: PLR0913 - keyword-only sandbox inputs.
                 preexec_fn=preexec_fn,
                 creationflags=creationflags,
             )
-            ledger_ticket = owned_process_tracking.record(proc.pid, "python_sandbox")
+            ledger_ticket = owned_process_tracking.record(proc.pid, ledger_label)
             job.assign(proc)
             job.resume(proc)
             _, wrapper_stderr = _capture_wrapper_output(
@@ -503,7 +488,7 @@ def execute_sandboxed(  # noqa: PLR0913 - keyword-only sandbox inputs.
                 "python runtime wrapper did not produce a result file"
                 + (f": {wrapper_stderr.strip()}" if wrapper_stderr.strip() else "")
             )
-        payload = _read_result_payload(result_path)
+        payload = _read_result_payload(result_path, validate_result)
         return SandboxExecutionResult(
             work_dir=work_dir,
             payload=payload,

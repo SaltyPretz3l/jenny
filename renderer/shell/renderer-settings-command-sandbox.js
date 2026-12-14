@@ -141,6 +141,7 @@
   function reasonMessage(reason, context = {}) {
     reason = String(reason || '');
     if (reason === 'docker_missing') return jt('settings.commandSandbox.dockerMissing', 'Install and start Docker independently, then Retry.');
+    if (reason === 'platform_unsupported') return jt('settings.commandSandbox.platformUnsupported', 'This PC cannot run the command sandbox: its Docker uses a kind of processor the sandbox is not built for.');
     if (reason === 'docker_local_daemon_required') return jt('settings.commandSandbox.localDaemon', 'Select a local Docker context, then Retry. Remote Docker daemons are unavailable.');
     if (reason === 'docker_linux_cgroup_v2_required') return jt('settings.commandSandbox.linuxEngine', 'Start Docker with a Linux engine supporting cgroup v2, then Retry.');
     if (reason === 'snapshot_limit') {

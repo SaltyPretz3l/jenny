@@ -24,7 +24,7 @@
   if (!textUtils || typeof textUtils.quotedArgumentMarkup !== 'function') {
     throw new Error('renderer-approval-text must load before renderer/chat/renderer-approval-edit-diff.js');
   }
-  const { boundedText, quotedArgumentMarkup } = textUtils;
+  const { boundedText, quotedArgumentMarkup, hiddenContents } = textUtils;
 
   // Old lines times new lines, counted on the part that differs. Past it the fields are shown whole.
   const DIFF_GUARD_CELLS = 250000;
@@ -242,6 +242,15 @@
     return { kind: 'edit', markup: markup + extrasMarkup(map, placed, escapeHtml) };
   }
 
+  // A sensitive file: its path and small fields, and the one line that its contents are hidden, never a diff or a content block.
+  function hiddenPayload(hidden, escapeHtml) {
+    const map = fieldMap({ fields: hidden.fields });
+    if (!map) return { kind: 'hidden', markup: hidden.noteMarkup + wholeFieldsMarkup(hidden.fields, escapeHtml) };
+    const pathField = firstPresent(map, PATH_FIELDS);
+    const markup = (pathField ? fileMarkup(pathField, map.get(pathField), escapeHtml) : '') + hidden.noteMarkup;
+    return { kind: 'hidden', markup: markup + extrasMarkup(map, new Set(pathField ? [pathField] : []), escapeHtml) };
+  }
+
   function writePayload(map, escapeHtml) {
     const contentField = firstPresent(map, CONTENT_FIELDS);
     if (!contentField) return null;
@@ -272,8 +281,10 @@
   function renderExactPayload(exact, toolName, escapeHtml) {
     const fields = exact && Array.isArray(exact.fields) ? exact.fields : [];
     const map = fieldMap(exact);
+    const hidden = toolName === 'edit_file' || toolName === 'write_file' ? hiddenContents(exact, escapeHtml) : null;
     let placed = null;
-    if (map) {
+    if (hidden) placed = hiddenPayload(hidden, escapeHtml);
+    else if (map) {
       if (toolName === 'edit_file') placed = editPayload(map, escapeHtml);
       else if (toolName === 'write_file') placed = writePayload(map, escapeHtml);
       else placed = commandPayload(map, toolName, escapeHtml);

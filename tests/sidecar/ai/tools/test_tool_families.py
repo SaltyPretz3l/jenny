@@ -22,7 +22,8 @@ def test_foundation_families_registered(family: str) -> None:
     assert family in KNOWN_TOOL_FAMILIES
     # browser/rich_files tools are retired; their names classify old transcripts.
     assert family in TOOL_FAMILY_NAMES or family in RETIRED_TOOL_FAMILY_NAMES
-    assert family in TOOL_FAMILY_ALIASES
+    if family in TOOL_FAMILY_NAMES:
+        assert family in TOOL_FAMILY_ALIASES
 
 
 @pytest.mark.parametrize("family", _FOUNDATION_FAMILIES)
@@ -57,13 +58,11 @@ def test_rich_files_family_resolves_inspect_tools(tool_name: str) -> None:
     assert tool_family_for_status(name=tool_name, tool_family=None) == "rich_files"
 
 
-def test_requested_rich_files_keywords_resolve_family() -> None:
-    assert "rich_files" in requested_tool_families("inspect this pdf")
-    assert "rich_files" in requested_tool_families("show image dimensions")
-    assert "rich_files" in requested_tool_families("inspect this spreadsheet")
-    assert "rich_files" in requested_tool_families("inspect this document")
-    assert "rich_files" in requested_tool_families("summarize this presentation")
-    assert "rich_files" in requested_tool_families("inspect this notebook")
+def test_retired_rich_files_and_diagram_keywords_do_not_trigger_requested_availability() -> None:
+    assert "rich_files" not in requested_tool_families("inspect this pdf")
+    assert "rich_files" not in requested_tool_families("show image dimensions")
+    assert "rich_files" not in requested_tool_families("inspect this spreadsheet")
+    assert "diagram" not in requested_tool_families("draw a mermaid diagram flowchart")
 
 
 @pytest.mark.parametrize(
@@ -81,8 +80,10 @@ def test_git_family_resolves_worktree_tracking_tools(tool_name: str) -> None:
     assert tool_family_for_status(name=tool_name, tool_family=None) == "git"
 
 
-def test_requested_browser_keyword_resolves_browser_family() -> None:
-    assert "browser" in requested_tool_families("use the browser")
+def test_requested_browser_and_computer_keywords_resolve_active_families() -> None:
+    assert "browser_use" in requested_tool_families("use the browser")
+    assert "browser" not in requested_tool_families("use the browser")
+    assert "computer_use" in requested_tool_families("use the computer tool with mouse and keyboard")
 
 
 @pytest.mark.parametrize("family", _FOUNDATION_FAMILIES)

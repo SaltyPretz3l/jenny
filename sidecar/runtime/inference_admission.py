@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import itertools
 import json
 import logging
 import secrets
@@ -11,7 +10,7 @@ import time
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Any, Callable, Iterator, Mapping
+from typing import Any, Callable, Iterator
 
 from sidecar.ai.engines.admitted import (
     InferenceAdmissionDeferred,
@@ -19,11 +18,9 @@ from sidecar.ai.engines.admitted import (
     InferenceAttemptContext,
     InferenceAttemptOutcome,
 )
-from sidecar.protocol import API_VERSION, JSONRPC_VERSION, RUNTIME_OPERATION_METHOD
+from sidecar.protocol import API_VERSION
 from sidecar.runtime.execution_context import ExecutionContext
-from sidecar.runtime.multiplexer import ApprovalResponseCancelledError
 
-_RPC_IDS = itertools.count(40_000_000)
 _MAX_TOKEN_CEILING = 1_000_000_000_000
 _MAX_REQUEST_BYTES = 1024 * 1024
 _MAX_REQUEST_TOKEN_CHARS = 128
@@ -97,27 +94,20 @@ def _reason(value: Any, fallback: str) -> str:
     return str(reason or fallback)[:200]
 
 
-@contextmanager
-def _closing(reader: Callable[[float], dict[str, Any]]) -> Iterator[None]:
-    try:
-        yield
-    finally:
-        close = getattr(reader, "close", None)
-        if callable(close):
-            close()
+_EXCHANGE_ERRORS = {
+    "bridge_unavailable": "inference_authority_bridge_unavailable",
+    "not_serializable": "inference_request_not_serializable",
+    "too_large": "inference_request_too_large",
+    "reader_unavailable": "inference_response_bridge_unavailable",
+    "write_failed": "inference_request_write_failed",
+    "cancelled": "inference_admission_cancelled",
+    "timeout": "inference_authority_timeout",
+    "incomplete": "inference_authority_incomplete",
+    "read_failed": "inference_response_read_failed",
+}
 
 
-def _response_error_reason(response: Mapping[str, Any]) -> str | None:
-    error = response.get("error")
-    if not isinstance(error, Mapping):
-        return None
-    data = error.get("data")
-    if isinstance(data, Mapping):
-        return _reason(data.get("reason") or data.get("message"), "inference_rejected")
-    return _reason(error.get("message"), "inference_rejected")
-
-
-def _exchange(  # noqa: C901, PLR0912, PLR0913
+def _exchange(  # noqa: PLR0913
     *,
     params: dict[str, Any],
     operation_id: str,
@@ -127,62 +117,41 @@ def _exchange(  # noqa: C901, PLR0912, PLR0913
     cancel_handle: Any,
     timeout_seconds: float,
 ) -> dict[str, Any]:
-    if not callable(write_message) or not callable(response_reader_factory):
-        raise InferenceAdmissionRefused("inference_authority_bridge_unavailable")
-    rpc_id = next(_RPC_IDS)
-    message = {
-        "jsonrpc": JSONRPC_VERSION,
-        "api_version": API_VERSION,
-        "id": rpc_id,
-        "method": RUNTIME_OPERATION_METHOD,
-        "params": params,
-    }
-    try:
-        encoded_size = len(json.dumps(message, ensure_ascii=False, separators=(",", ":")).encode())
-    except (TypeError, ValueError, OverflowError) as error:
-        raise InferenceAdmissionRefused("inference_request_not_serializable") from error
-    if encoded_size > _MAX_REQUEST_BYTES:
-        raise InferenceAdmissionRefused("inference_request_too_large")
+    from sidecar.runtime.reverse_rpc import (
+        ReverseRpcError,
+        is_exact_schema_version,
+        response_error_reason,
+        runtime_operation_exchange,
+    )
 
     try:
-        reader = response_reader_factory(rpc_id, cancel_handle=cancel_handle)
-    except Exception as error:
-        raise InferenceAdmissionRefused("inference_response_bridge_unavailable") from error
-    with _closing(reader):
-        try:
-            write_message(message)
-        except Exception as error:
-            raise InferenceAdmissionRefused("inference_request_write_failed") from error
-        deadline = time.monotonic() + min(max(float(timeout_seconds), 0.1), 30.0)
-        while True:
-            if cancel_handle is not None and bool(getattr(cancel_handle, "cancelled", False)):
-                raise InferenceAdmissionRefused("inference_admission_cancelled")
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise InferenceAdmissionRefused("inference_authority_timeout")
-            try:
-                response = reader(remaining)
-            except (TimeoutError, ApprovalResponseCancelledError) as error:
-                raise InferenceAdmissionRefused("inference_authority_incomplete") from error
-            except Exception as error:
-                raise InferenceAdmissionRefused("inference_response_read_failed") from error
-            if not isinstance(response, Mapping) or response.get("id") != rpc_id:
-                continue
-            response_error = _response_error_reason(response)
-            if response_error is not None:
-                raise InferenceAdmissionRefused(response_error)
-            result = response.get("result")
-            if (
-                not isinstance(result, dict)
-                or not _REQUIRED_RESULT_FIELDS.issubset(result)
-                or set(result) - _RESULT_FIELDS
-                or result.get("schema_version") != 1
-                or result.get("operation_id") != operation_id
-                or result.get("status") not in expected_statuses
-                or ("reason" in result and not isinstance(result["reason"], str))
-            ):
-                raise InferenceAdmissionRefused("inference_authority_response_malformed")
-            return result
+        response = runtime_operation_exchange(
+            params=params,
+            write_message=write_message,
+            response_reader_factory=response_reader_factory,
+            cancel_handle=cancel_handle,
+            timeout_seconds=min(max(float(timeout_seconds), 0.1), 30.0),
+            max_request_bytes=_MAX_REQUEST_BYTES,
+        )
+    except ReverseRpcError as error:
+        raise InferenceAdmissionRefused(
+            _EXCHANGE_ERRORS.get(error.stage, "inference_rejected")
+        ) from error
+    response_error = response_error_reason(response, "inference_rejected")
+    if response_error is not None:
+        raise InferenceAdmissionRefused(response_error)
+    result = response.get("result")
+    if (
+        not isinstance(result, dict)
+        or not _REQUIRED_RESULT_FIELDS.issubset(result)
+        or set(result) - _RESULT_FIELDS
+        or not is_exact_schema_version(result.get("schema_version"))
+        or result.get("operation_id") != operation_id
+        or result.get("status") not in expected_statuses
+        or ("reason" in result and not isinstance(result["reason"], str))
+    ):
+        raise InferenceAdmissionRefused("inference_authority_response_malformed")
+    return result
 
 
 def _cancelled(cancel_handle: Any) -> bool:
@@ -328,6 +297,7 @@ def _build_callback(  # noqa: PLR0913
     attempt_request_id: str | None = None,
     require_budget: bool = False,
     wait_for_capacity: bool = False,
+    _authority_revision_cell: list[str] | None = None,
 ) -> Callable[[InferenceAttemptContext], RuntimeInferenceLease]:
     trusted_request_id = _token(request_id, "request_id", _MAX_REQUEST_TOKEN_CHARS)
     trusted_session_id = (
@@ -338,12 +308,22 @@ def _build_callback(  # noqa: PLR0913
     trusted_authority_revision = _token(
         authority_revision, "authority_revision", _MAX_REQUEST_TOKEN_CHARS
     )
+    authority_revision_cell = (
+        _authority_revision_cell
+        if _authority_revision_cell is not None
+        else [trusted_authority_revision]
+    )
     trusted_engine_type = _token(engine_type, "engine_type", _MAX_ENGINE_TYPE_CHARS)
     expected_attempt_request_id = (
         trusted_request_id
         if attempt_request_id is None
         else _token(attempt_request_id, "request_id", _MAX_REQUEST_TOKEN_CHARS)
     )
+
+    def _set_authority_revision(next_revision: str) -> None:
+        authority_revision_cell[0] = _token(
+            next_revision, "authority_revision", _MAX_REQUEST_TOKEN_CHARS
+        )
 
     def _admit(context: InferenceAttemptContext) -> RuntimeInferenceLease:
         if (
@@ -362,7 +342,7 @@ def _build_callback(  # noqa: PLR0913
                 "kind": "inference",
                 "request_id": trusted_request_id,
                 "session_id": trusted_session_id,
-                "authority_revision": trusted_authority_revision,
+                "authority_revision": authority_revision_cell[0],
                 "operation_id": operation_id,
             }
             result = _exchange(
@@ -412,7 +392,7 @@ def _build_callback(  # noqa: PLR0913
         return _build_callback(
             request_id=trusted_request_id,
             session_id=trusted_session_id,
-            authority_revision=trusted_authority_revision,
+            authority_revision=authority_revision_cell[0],
             engine_type=trusted_engine_type,
             write_message=write_message,
             response_reader_factory=response_reader_factory,
@@ -420,6 +400,7 @@ def _build_callback(  # noqa: PLR0913
             attempt_request_id=request_id,
             require_budget=require_budget,
             wait_for_capacity=wait_for_capacity,
+            _authority_revision_cell=authority_revision_cell,
         )
 
     _admit.requires_budget = require_budget  # type: ignore[attr-defined]
@@ -428,11 +409,13 @@ def _build_callback(  # noqa: PLR0913
         # Only the configured fallback executor uses this capability. The app
         # independently validates provider locality, current grants and budget.
         return _build_callback(request_id=trusted_request_id, session_id=trusted_session_id,
-            authority_revision=trusted_authority_revision, engine_type=provider,
+            authority_revision=authority_revision_cell[0], engine_type=provider,
             write_message=write_message, response_reader_factory=response_reader_factory,
             cancel_handle=cancel_handle, attempt_request_id=expected_attempt_request_id,
-            require_budget=require_budget, wait_for_capacity=wait_for_capacity)
+            require_budget=require_budget, wait_for_capacity=wait_for_capacity,
+            _authority_revision_cell=authority_revision_cell)
     _admit.bind_provider = _bind_provider  # type: ignore[attr-defined]
+    _admit.set_authority_revision = _set_authority_revision  # type: ignore[attr-defined]
     return _admit
 
 

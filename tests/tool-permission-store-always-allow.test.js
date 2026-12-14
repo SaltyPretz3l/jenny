@@ -47,7 +47,7 @@ describe('ToolPermissionStore scoped always-allow grants', () => {
     const grant = store.grantAlwaysAllow('write_file', { path: 'docs/a.md' }, AUTHORITY);
     const persisted = JSON.parse(fs.readFileSync(filePath, 'utf8'));
 
-    assert.equal(persisted.schema_version, 2);
+    assert.equal(persisted.schema_version, 3);
     assert.equal(persisted.scoped_grants.length, 1);
     assert.deepEqual(persisted.scoped_grants[0].authority, AUTHORITY);
     assert.equal(persisted.scoped_grants[0].path_prefix, 'docs/a.md');

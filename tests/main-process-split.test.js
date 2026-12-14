@@ -11,6 +11,7 @@ const MAIN_OWNER_MODULES = [
   'services/main/ipc-handler-registration.js',
   'services/main/main-window-composition.js',
   'services/main/runtime-service-composition.js',
+  'services/main/runtime-service-composition-post-window.js',
   'services/main/runtime-shutdown.js',
   'services/main/startup-retention-tasks.js',
   'services/main/gpu-memory-sample.js',
@@ -63,11 +64,15 @@ test('main process root delegates coupled Electron wiring to services/main owner
   assert.match(mainSource, /workspaceProcessServices = registerIpcHandlers\(\) \|\| \{\}/);
   assert.match(mainSource, /getWorkspaceTestRunnerService: \(\) => workspaceProcessServices\.workspaceTestRunnerService \|\| null/);
   assert.match(mainSource, /stopRuntime: \(context\) => stopRuntimeBeforeQuit\(context\)/);
-  assert.match(mainSource, /onEmergencyShutdown: runEmergencyRuntimeShutdownSync/);
+  // 2026-12-14 harness review F1: the exit wiring stamps the run record (services/main/run-record.js).
+  assert.match(mainSource, /require\('\.\/services\/main\/run-record'\)\.createRunExitHooks\(\{[^\n]*runEmergencyShutdown: runEmergencyRuntimeShutdownSync/);
+  assert.match(mainSource, /onEmergencyShutdown: exitHooks\.onEmergencyShutdown/);
+  assert.match(mainSource, /registerEmergencyShutdownHandlers\(process, exitHooks\)/);
   assert.match(mainSource, /getRuntimeShutdownController\(\)\.stopRuntimeBeforeQuit\(context\)/);
 
   assert.doesNotMatch(mainSource, /^function createBackendService\(/m);
-  assert.doesNotMatch(mainSource, /^function createRuntimeServices\(/m);
+  assert.doesNotMatch(mainSource, /^function createPreWindowServices\(/m);
+  assert.doesNotMatch(mainSource, /^function createPostWindowServices\(/m);
   assert.doesNotMatch(mainSource, /^function registerIpcHandlers\(/m);
   assert.doesNotMatch(mainSource, /^function createWindow\(/m);
   assert.doesNotMatch(mainSource, /^async function startLlamaServerBeforeBackend\(/m);
@@ -82,6 +87,7 @@ test('main process root delegates coupled Electron wiring to services/main owner
 
   const backendWiring = readSource('services/main/backend-service-wiring.js');
   const runtimeComposition = readSource('services/main/runtime-service-composition.js');
+  const postWindowComposition = readSource('services/main/runtime-service-composition-post-window.js');
   const ipcRegistration = readSource('services/main/ipc-handler-registration.js');
   const windowComposition = readSource('services/main/main-window-composition.js');
   const shutdownRuntime = readSource('services/main/runtime-shutdown.js');
@@ -89,7 +95,8 @@ test('main process root delegates coupled Electron wiring to services/main owner
   const featureSettingsFacade = readSource('services/main/feature-settings-facade.js');
 
   assert.match(backendWiring, /function createBackendServiceWithDeps\(/);
-  assert.match(runtimeComposition, /function createRuntimeServicesWithDeps\(/);
+  assert.match(runtimeComposition, /function createPreWindowCoreServices\(/);
+  assert.match(postWindowComposition, /function createPostWindowRuntimeServices\(/);
   assert.match(ipcRegistration, /function registerMainIpcHandlers\(/);
   assert.match(windowComposition, /function createMainWindowWithDeps\(/);
   assert.match(shutdownRuntime, /function createRuntimeShutdownController\(/);
@@ -108,7 +115,7 @@ test('main startup marks preserve their honest boundaries and captured sync time
 
   const syncTimestamp = mainSource.indexOf('const mainSyncInitStartedAt = Date.now();');
   const syncMark = mainSource.indexOf("emitStartupAuditMark('main-sync-init-start'");
-  const runtimeComposition = mainSource.indexOf('createRuntimeServices();');
+  const runtimeComposition = mainSource.indexOf('createPreWindowServices();');
   assert.ok(syncTimestamp < syncMark && syncMark < runtimeComposition);
   assert.match(
     mainSource.slice(syncMark, runtimeComposition),
@@ -198,4 +205,27 @@ test('main.js passes every null-defaulting getter that registerMainIpcHandlers r
   }
   const missing = nullDefaults.filter((name) => !passed.has(name));
   assert.deepEqual(missing, []);
+});
+
+// Row 236 W1.3: restore-service (982 lines) is read when a restore actually runs, not with the IPC handlers.
+test('the data-lifecycle IPC registration and service load restore-service only on first restore use', () => {
+  const { execFileSync } = require('child_process');
+  const script = `
+    const path = require('path');
+    const restore = path.join(${JSON.stringify(ROOT)}, 'services', 'data-lifecycle', 'restore-service.js');
+    const loaded = () => Boolean(require.cache[restore]);
+    require(path.join(${JSON.stringify(ROOT)}, 'services', 'main', 'data-lifecycle-ipc-registration.js'));
+    const { DataLifecycleService } = require(path.join(${JSON.stringify(ROOT)}, 'services', 'data-lifecycle', 'data-lifecycle-service.js'));
+    const afterRequire = loaded();
+    const service = new DataLifecycleService({
+      userDataPath: path.join(${JSON.stringify(ROOT)}, 'no-such-profile'),
+      documentsPath: path.join(${JSON.stringify(ROOT)}, 'no-such-documents'),
+      sessionStore: null,
+    });
+    const afterConstruct = loaded();
+    service.findRestoreCandidates();
+    process.stdout.write(JSON.stringify({ afterRequire, afterConstruct, afterRestoreUse: loaded() }));
+  `;
+  const out = JSON.parse(execFileSync(process.execPath, ['-e', script], { cwd: ROOT, encoding: 'utf8' }));
+  assert.deepEqual(out, { afterRequire: false, afterConstruct: false, afterRestoreUse: true });
 });

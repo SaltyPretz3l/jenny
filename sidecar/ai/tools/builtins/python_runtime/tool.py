@@ -23,6 +23,9 @@ from sidecar.ai.tools.builtins.python_runtime.interpreter import (
     configured_memory_limit_mb,
     configured_timeout_seconds,
     ensure_runtime_venv,
+    invalidate_runtime_validation_stamp,
+    is_runtime_import_fault,
+    is_runtime_wrapper_fault,
     redact_paths,
 )
 from sidecar.ai.tools.builtins.python_runtime.output import (
@@ -118,6 +121,92 @@ def _spill_store(workspace: WorkspaceGuard) -> Any:
         return None
 
 
+def _run_once(
+    code: str, workspace: WorkspaceGuard, config: Any
+) -> tuple[Any, Path, Path | None]:
+    """Ensure the runtime, then run ``code``: ``(result, authority_root, scratch_root)``."""
+    try:
+        deadline_monotonic = time.monotonic() + configured_bootstrap_budget_seconds(config)
+        venv_python = ensure_runtime_venv(
+            config,
+            deadline_monotonic=deadline_monotonic,
+        )
+    except subprocess.TimeoutExpired as error:
+        # The phase context already stamped which step ran out of time
+        # and a redacted detail; a pip timeout is the likeliest bootstrap
+        # failure, so this branch must not report the coarsest phase.
+        failed_phase = str(getattr(error, "failed_phase", "") or "").strip() or "bootstrap"
+        raise ToolExecutionFailure(
+            code=CMP_TOOL_PYTHON_EXECUTION_FAILED,
+            message=(
+                "python runtime bootstrap timed out during "
+                f"{bootstrap_phase_label(failed_phase)}"
+            ),
+            retryable=True,
+            error_details={
+                "failed_phase": failed_phase,
+                "failure_class": "limit_exceeded",
+                "error_type": type(error).__name__,
+                "error_message": redact_paths(
+                    str(getattr(error, "bootstrap_error_message", None) or error)
+                ),
+                "phase_timings_json": getattr(error, "phase_timings_json", "") or "{}",
+            },
+        ) from error
+    bound_workspace = workspace.root is not None and workspace.root.is_dir()
+    working_directory_kind = "workspace_root" if bound_workspace else "scratch_fallback"
+    log_event(
+        logger,
+        logging.INFO,
+        component="ai.tools.python_runtime",
+        event="ai.tools.python_runtime.execution.started",
+        message="Python runtime execution started.",
+        status="ok",
+        data={"working_directory_kind": working_directory_kind},
+    )
+    abort_event = cancellation.current_abort_event()
+    # Created last, so nothing can raise between the scratch directory's creation
+    # and execute_sandboxed taking ownership of it.
+    authority_root, scratch_root = _bound_roots(workspace)
+    result = execute_sandboxed(
+        code=code,
+        venv_python=venv_python,
+        timeout_seconds=configured_timeout_seconds(config),
+        memory_limit_mb=configured_memory_limit_mb(config),
+        working_directory=authority_root,
+        work_dir=scratch_root,
+        abort_event=abort_event,
+    )
+    return result, authority_root, scratch_root
+
+
+def _run_with_runtime_recovery(
+    code: str, workspace: WorkspaceGuard, config: Any
+) -> tuple[Any, Path, Path | None]:
+    """Run once; when the runtime itself failed, forget its import stamp and run once more.
+
+    A restart trusts a stamp that says the runtime's packages import, so a package
+    that vanished since is only noticed here: the code reports one of the runtime's
+    own modules missing, or the exec wrapper never produced a result. The code's own
+    errors never reach the retry.
+    """
+    try:
+        outcome = _run_once(code, workspace, config)
+    except RuntimeError as error:
+        if not is_runtime_wrapper_fault(error):
+            raise
+    else:
+        raw_payload = getattr(outcome[0], "payload", None)
+        if not (isinstance(raw_payload, dict) and is_runtime_import_fault(raw_payload.get("error"))):
+            return outcome
+        try:
+            outcome[0].cleanup()
+        except Exception:  # noqa: BLE001 - the retry's own result is what matters.
+            logger.warning("Python runtime scratch cleanup failed before a retry.")
+    invalidate_runtime_validation_stamp(config)
+    return _run_once(code, workspace, config)
+
+
 def python_execute_tool(
     arguments: dict[str, object], workspace: WorkspaceGuard
 ) -> ToolHandlerResult:
@@ -147,59 +236,8 @@ def python_execute_tool(
     sandbox_result = None
     call_started_at = time.time()
     try:
-        try:
-            deadline_monotonic = time.monotonic() + configured_bootstrap_budget_seconds(
-                config
-            )
-            venv_python = ensure_runtime_venv(
-                config,
-                deadline_monotonic=deadline_monotonic,
-            )
-        except subprocess.TimeoutExpired as error:
-            # The phase context already stamped which step ran out of time
-            # and a redacted detail; a pip timeout is the likeliest bootstrap
-            # failure, so this branch must not report the coarsest phase.
-            failed_phase = str(getattr(error, "failed_phase", "") or "").strip() or "bootstrap"
-            raise ToolExecutionFailure(
-                code=CMP_TOOL_PYTHON_EXECUTION_FAILED,
-                message=(
-                    "python runtime bootstrap timed out during "
-                    f"{bootstrap_phase_label(failed_phase)}"
-                ),
-                retryable=True,
-                error_details={
-                    "failed_phase": failed_phase,
-                    "failure_class": "limit_exceeded",
-                    "error_type": type(error).__name__,
-                    "error_message": redact_paths(
-                        str(getattr(error, "bootstrap_error_message", None) or error)
-                    ),
-                    "phase_timings_json": getattr(error, "phase_timings_json", "") or "{}",
-                },
-            ) from error
-        bound_workspace = workspace.root is not None and workspace.root.is_dir()
-        working_directory_kind = "workspace_root" if bound_workspace else "scratch_fallback"
-        log_event(
-            logger,
-            logging.INFO,
-            component="ai.tools.python_runtime",
-            event="ai.tools.python_runtime.execution.started",
-            message="Python runtime execution started.",
-            status="ok",
-            data={"working_directory_kind": working_directory_kind},
-        )
-        abort_event = cancellation.current_abort_event()
-        # Created last, so nothing can raise between the scratch directory's creation
-        # and execute_sandboxed taking ownership of it.
-        authority_root, scratch_root = _bound_roots(workspace)
-        sandbox_result = execute_sandboxed(
-            code=code,
-            venv_python=venv_python,
-            timeout_seconds=configured_timeout_seconds(config),
-            memory_limit_mb=configured_memory_limit_mb(config),
-            working_directory=authority_root,
-            work_dir=scratch_root,
-            abort_event=abort_event,
+        sandbox_result, authority_root, scratch_root = _run_with_runtime_recovery(
+            code, workspace, config
         )
         payload, trusted_attachments = format_python_output(
             sandbox_result.payload,

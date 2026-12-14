@@ -13,6 +13,7 @@ const { deriveTeamId } = require('../../server/team/ids');
 const { readReadyMarker } = require('../../server/team/ready-marker');
 const { MEMBERS_FILE, MemberStore } = require('../../server/team/member-store');
 const { createFakeBridgeSpawner } = require('./helpers/fake-bridge');
+const { DEFAULT_LIMITS } = require('../../server/team/transport/host-bridge');
 const { waitFor } = require('./helpers/fake-team-transport');
 const { createClosedListener, createTeamHostFixture, randomKey } = require('./helpers/team-host-fixture');
 const { LOCAL_COMMAND } = require('../../server/team/member-schema');
@@ -269,6 +270,8 @@ test('a bridge child that exits after ready reports team_transport_down and stop
 // ends at the bridge's start timeout (10 s), the parent hears `stopped` alone, and the host leaves
 // no listener, lock, ready marker or bridge child behind.
 test('a stop during a silent bridge start ends with stopped alone and leaves nothing', async (t) => {
+  // The bridge's 10 s start timeout is the mock clock's to run: the poll below yields on setImmediate, which is not mocked.
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const fx = createTeamHostFixture(t, { keySource: 'parent_channel' });
   const silent = createFakeBridgeSpawner(fx.fake, { silent: true });
   const parent = fx.newParent();
@@ -279,8 +282,10 @@ test('a stop during a silent bridge start ends with stopped alone and leaves not
     return listener;
   } });
   parent.emit({ type: 'start', host_key: fx.hostKey });
-  await waitFor(() => silent.children.length === 1);
+  for (let turn = 0; silent.children.length !== 1 && turn < 5000; turn += 1) await new Promise((resolve) => { setImmediate(resolve); });
+  assert.equal(silent.children.length, 1, 'the bridge child was spawned');
   parent.emit({ type: 'stop' });
+  t.mock.timers.tick(DEFAULT_LIMITS.startTimeoutMs);
   await assert.rejects(starting, (error) => error.reason === 'team_transport_down');
   assert.deepEqual(parent.sent, [{ type: 'stopped' }]);
   assert.equal(fx.lock.released, 1);
@@ -317,7 +322,13 @@ test('a team start refuses a single-owner profile that holds auth.json and creat
 const RELAY_URL = 'https://relay.example.org';
 const RELAY_TOKEN = 'tok-relay-5b';
 const PUBLIC_MAPPED = '203.0.113.7:45123';
-const pause = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+// The host's reach debounce runs on the mock clock: let the child's lines arrive, move the clock, let the callbacks finish.
+const drain = async () => { for (let i = 0; i < 5; i += 1) await new Promise((resolve) => { setImmediate(resolve); }); };
+async function advance(t, ms) {
+  await drain();
+  t.mock.timers.tick(ms);
+  await drain();
+}
 
 function internetHost(t, { internet, relayToken = RELAY_TOKEN, extra = {} } = {}) {
   const fx = createTeamHostFixture(t, { keySource: 'parent_channel', directPort: 45123 });
@@ -345,28 +356,30 @@ test('5-5b: a change that keeps the verdict sends nothing; ten changes inside th
   const { fx, parent, starting } = internetHost(t, { internet: { map_port: true, public_address: null, relay_url: RELAY_URL },
     extra: { reachDebounceMs: 150 } });
   await starting;
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const child = fx.spawner.last();
   assert.deepEqual(reaches(parent), [{ type: 'reach', result: 'not_reachable', reason: 'relay_connecting' }]);
   child.write({ t: 'mapping', state: 'requesting', external: null });
-  await pause(250);
+  await advance(t, 250);
   assert.equal(reaches(parent).length, 1, 'still relay_connecting: nothing sent');
   // Each line moves the verdict (relay_connected, relay_connecting, ...): only the debounce holds them back.
   for (let index = 0; index < 10; index += 1) {
     child.write({ t: 'relay', state: index % 2 === 0 ? 'connected' : 'connecting' });
   }
   child.write({ t: 'relay', state: 'connected' });
-  await pause(20);
+  await advance(t, 20);
   assert.equal(reaches(parent).length, 1, 'nothing before the debounce ends');
-  await pause(300);
+  await advance(t, 300);
   assert.deepEqual(reaches(parent).slice(1), [{ type: 'reach', result: 'relay', reason: 'relay_connected' }]);
   child.write({ t: 'mapping', state: 'mapped', external: PUBLIC_MAPPED });
-  await pause(300);
+  await advance(t, 300);
   assert.equal(fx.logText().includes('203.0.113.7'), false, 'the mapped address is in no log');
 });
 
 test('5-5b: a throw while reporting after a change is one WARN; the child lives and the last verdict sent stands', async (t) => {
   const { fx, parent, starting } = internetHost(t, { internet: { map_port: false, public_address: null, relay_url: RELAY_URL } });
   await starting;
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   const child = fx.spawner.last();
   const send = parent.send.bind(parent);
   let broken = true;
@@ -375,15 +388,15 @@ test('5-5b: a throw while reporting after a change is one WARN; the child lives 
     return send(message);
   };
   child.write({ t: 'relay', state: 'connected' });
-  await pause(200);
+  await advance(t, 200);
   assert.deepEqual(fx.logs.filter((entry) => entry.event === 'team.reach_judge_failed').map((entry) => [entry.level, entry.fields]),
     [['WARN', {}]]);
   broken = false;
   child.write({ t: 'relay', state: 'connecting' });
-  await pause(200);
+  await advance(t, 200);
   assert.equal(reaches(parent).length, 1, 'relay_connecting was the last verdict sent: nothing new');
   child.write({ t: 'relay', state: 'connected' });
-  await pause(200);
+  await advance(t, 200);
   assert.deepEqual(reaches(parent).slice(1), [{ type: 'reach', result: 'relay', reason: 'relay_connected' }]);
 });
 
@@ -560,4 +573,16 @@ test('R09-F02: a headless start over an unfinished delete or restore refuses wit
   fs.rmSync(path.join(fx.profile, MEMBERS_FILE));
   assert.equal((await startOutcome(fx)).started, false);
   assert.equal(fs.existsSync(path.join(fx.profile, MEMBERS_FILE)), false);
+});
+
+test('standalone headless host mirrors operational events into <logPath>/host.log and closes cleanly on stop', async (t) => {
+  const fx = createTeamHostFixture(t, { keySource: 'secret_file' });
+  const host = await fx.start(null, { standaloneLog: true });
+  await host.stop();
+  const logFile = path.join(fx.profile, 'logs', 'host.log');
+  assert.equal(fs.existsSync(logFile), true);
+  const events = fs.readFileSync(logFile, 'utf8').trim().split('\n').map((l) => JSON.parse(l).event);
+  assert.ok(events.includes('team.listening'), 'listening event reached host.log');
+  assert.equal(events.at(-1), 'team.host_log.closed', 'teardown flushed and closed host.log');
+  assert.equal(fs.readFileSync(logFile, 'utf8').includes(fx.hostKey), false, 'host key never reaches host.log');
 });

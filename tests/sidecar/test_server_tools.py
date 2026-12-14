@@ -54,7 +54,7 @@ def test_process_message_chat_send_tool_execution_streams_tool_events(tmp_path) 
     methods = [item["method"] for item in outcome.notifications]
     assert "tool.executing" in methods
     assert "tool.result" in methods
-    assert methods[-1] == "chat.done"
+    assert [m for m in methods if m != "turn.event"][-1] == "chat.done"
 
 
 def test_process_message_chat_send_rejects_request_disabled_tool_call_without_chat_error(
@@ -97,7 +97,7 @@ def test_process_message_chat_send_rejects_request_disabled_tool_call_without_ch
     assert "chat.error" not in methods
     assert "tool.executing" in methods
     assert "tool.result" in methods
-    assert methods[-1] == "chat.done"
+    assert [m for m in methods if m != "turn.event"][-1] == "chat.done"
     tool_result = next(
         item
         for item in outcome.notifications
@@ -239,7 +239,7 @@ def test_process_message_chat_send_rejects_plan_mode_side_effecting_tool_call_wi
     assert "chat.error" not in methods
     assert "tool.executing" in methods
     assert "tool.result" in methods
-    assert methods[-1] == "chat.done"
+    assert [m for m in methods if m != "turn.event"][-1] == "chat.done"
     tool_result = next(
         item
         for item in outcome.notifications
@@ -323,7 +323,7 @@ def test_process_message_chat_send_degrades_when_workspace_not_set() -> None:
     ]
     assert "chat.error" not in methods, "a missing workspace root must not hard-fail the turn"
     assert "CMP-CFG-0001" not in codes
-    assert methods[-1] == "chat.done"
+    assert [m for m in methods if m != "turn.event"][-1] == "chat.done"
 
 
 def test_process_message_chat_send_rejects_traversal_escape(tmp_path) -> None:
@@ -365,7 +365,7 @@ def test_process_message_chat_send_rejects_traversal_escape(tmp_path) -> None:
     assert tool_result["params"]["success"] is False
     assert tool_result["params"]["error_code"] == "CMP-TOOL-0003"
     assert "secret" not in str(tool_result["params"]["output"])
-    assert outcome.notifications[-1]["method"] == "chat.done"
+    assert [n["method"] for n in outcome.notifications if n["method"] != "turn.event"][-1] == "chat.done"
 
 
 def test_process_message_chat_send_rejects_symlink_escape(tmp_path) -> None:
@@ -411,7 +411,7 @@ def test_process_message_chat_send_rejects_symlink_escape(tmp_path) -> None:
     assert tool_result["params"]["success"] is False
     assert tool_result["params"]["error_code"] == "CMP-TOOL-0003"
     assert "secret" not in str(tool_result["params"]["output"])
-    assert outcome.notifications[-1]["method"] == "chat.done"
+    assert [n["method"] for n in outcome.notifications if n["method"] != "turn.event"][-1] == "chat.done"
 
 
 def test_run_chat_send_with_optional_approval_executes_after_approval(
@@ -512,7 +512,7 @@ def test_process_message_chat_send_blocks_tool_calls_in_chat_mode(tmp_path) -> N
     tool_result = next(item for item in outcome.notifications if item["method"] == "tool.result")
     assert tool_result["params"]["success"] is False
     assert tool_result["params"]["error_code"] == "CMP-MODE-0002"
-    assert outcome.notifications[-1]["method"] == "chat.done"
+    assert [n["method"] for n in outcome.notifications if n["method"] != "turn.event"][-1] == "chat.done"
 
 
 def test_process_message_chat_send_sanitizes_tool_output(tmp_path) -> None:
@@ -655,7 +655,7 @@ def test_process_message_chat_send_blocks_shell_tool_by_default(tmp_path) -> Non
     tool_result = next(item for item in outcome.notifications if item["method"] == "tool.result")
     assert tool_result["params"]["success"] is False
     assert tool_result["params"]["error_code"] == "CMP-TOOL-0002"
-    assert outcome.notifications[-1]["method"] == "chat.done"
+    assert [n["method"] for n in outcome.notifications if n["method"] != "turn.event"][-1] == "chat.done"
 
 
 @windows_only("drives a real 'cmd /c exit 3' through the shell tool")
@@ -700,7 +700,7 @@ def test_process_message_chat_send_reports_non_zero_shell_exit_as_failed_result(
     tool_output = str(tool_result["params"]["output"]).lower()
     assert '"ok": false' in tool_output
     assert '"exit_code": 3' in tool_output
-    assert outcome.notifications[-1]["method"] == "chat.done"
+    assert [n["method"] for n in outcome.notifications if n["method"] != "turn.event"][-1] == "chat.done"
 
 
 def test_process_message_chat_send_supports_quoted_paths_for_write_and_read(tmp_path) -> None:

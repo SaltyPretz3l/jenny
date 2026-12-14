@@ -1,41 +1,23 @@
 /* services/shell-config-migrations.js - The CONFIG_VERSION ladder for shell-config.json.
  *
- * Extracted from shell-config-state.js as a behavior-preserving move: the
- * forward-only migrateState() steps (v2..v62) and the CONFIG_VERSION they
+ * Forward-only stateful migrateState() steps (v5..v63) and the CONFIG_VERSION they
  * climb to live here; shell-config-state.js re-exports CONFIG_VERSION and calls
- * migrateState() from normalizeState(). Add a new step here and bump
- * CONFIG_VERSION in the same change.
+ * migrateState() from normalizeState(). Pure additive-only steps whose normalizers
+ * run unconditionally in normalizeState() (and subsumed intermediate steps) were
+ * pruned in row 235 W1.3 and pinned by tests/release-compat/test_shell_config_migration_ladder.js.
+ * Add any new stateful step here and bump CONFIG_VERSION in the same change.
  */
-const { normalizeRunMode } = require('./backend/session-preferences-patch');
 const { normalizeFeatureOverrides } = require('./feature-flags');
 const {
-  normalizeCompanion,
-  normalizeSkillSettings,
-  normalizeTelemetrySettings,
   normalizeTipsSettings,
-  normalizeToolsSettings,
-  normalizeSafetyMode,
-  normalizeUiLanguage,
-  normalizeUnattendedGuardMinutes,
-  normalizeAutoApproveStreakCap,
   normalizeWorkspaceState,
 } = require('./shell-config-normalizers');
-const {
-  normalizeAssistantIdentity,
-  normalizeSetupState,
-} = require('./shell-config-setup-state');
 const {
   harvestLegacyEngineTuning,
   stripLegacyEngineTuningKeys,
 } = require('./shell-config-engine-tuning');
 const {
-  normalizeOfflineIntelligence,
-  normalizeLocalEngines,
-  normalizeCodexCliSettings,
-} = require('./shell-config-engines');
-const {
   APP_ZOOM_DEFAULT,
-  normalizeChatUiSettings,
   normalizeWindowUiSettings,
 } = require('./shell-config-zoom-state');
 const { normalizeHomeConfig } = require('./home-config-schema');
@@ -50,30 +32,19 @@ const {
   normalizePendingLegacyStreamInactivitySeconds,
 } = require('./shell-config-model-tuning');
 const { normalizeFollowUp } = require('./shell-config-followups-schema');
-const { normalizeSessionRuntime } = require('./shell-config-session-runtime');
+const { migrateCommandSandboxIntro } = require('./shell-config-command-sandbox');
 
-const CONFIG_VERSION = 62;
+const CONFIG_VERSION = 63;
 const RETIRED_ENGINE_TUNING_KEYS = Object.freeze([
   'maxLoopIterations',
   'tokenBudgetReservedForSummary',
   'tokenBudgetToolOverhead',
   'tokenBudgetAutoCompactRatio',
 ]);
-// v61 (owner decision 2026-12-09): work budgets that were raised, as [old default, new default].
-const RAISED_WORK_BUDGET_DEFAULTS = Object.freeze({
-  maxToolsPerTurn: [200, 500],
-  cloudMaxToolsPerTurn: [200, 500],
-  maxChatLoopIterations: [40, 300],
-  cloudMaxChatLoopIterations: [40, 300],
-  maxWebToolCallsPerTurn: [30, 100],
-  cloudMaxWebToolCallsPerTurn: [30, 100],
-  maxCodeIntelligenceToolCallsPerTurn: [16, 50],
-  maxSubAgentLoopIterations: [25, 60],
-});
-// v62: v61 checked strictly above the Nov-11 defaults, missing pre-Nov-11 raises
-// (0f3a0157f had no migration, e.g. maxToolsPerTurn 40 from default 20), stored
-// values equal to an old default, and session/task/wall-clock budgets. Each entry
-// is [original default, current default]; [original, current) is cleared once.
+// v62 (strictly subsumes v61): clear pre-Nov-11 and Nov-11 work-budget raises
+// plus stored values equal to an old default, while keeping intentional lowerings
+// below the original default and overrides at or above the current default.
+// Each entry is [original default, current default]; [original, current) is cleared once.
 const RAISED_WORK_BUDGET_DEFAULTS_V62 = Object.freeze({
   maxToolsPerTurn: [20, 500],
   cloudMaxToolsPerTurn: [200, 500],
@@ -104,38 +75,13 @@ function dropRaisedWorkBudgetOverrides(migrated, ranges, { inclusiveLower = fals
   }
 }
 
-
 function migrateState(value = {}, validWorkspaceSessionIds = null) {
   const source = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
   const parsedVersion = Number(source.version ?? 1);
   const version = Number.isSafeInteger(parsedVersion) && parsedVersion >= 1 ? parsedVersion : 1;
   const migrated = { ...source };
-  if (version < 2) {
-    migrated.offlineIntelligence = normalizeOfflineIntelligence(
-      source.offlineIntelligence || source.offline_intelligence
-    );
-  }
-  if (version < 3) {
-    migrated.workspace = normalizeWorkspaceState(
-      source.workspace || source.workspace_state,
-      validWorkspaceSessionIds
-    );
-  }
-  if (version < 4) {
-    migrated.companion = normalizeCompanion(source.companion);
-  }
   if (version < 5) {
     migrated.followUps = [];
-  }
-  if (version < 6) {
-    migrated.skills = normalizeSkillSettings(source.skills);
-    migrated.tips = normalizeTipsSettings(source.tips);
-  }
-  if (version < 7) {
-    migrated.tools = normalizeToolsSettings(source.tools, source);
-    migrated.featureOverrides = normalizeFeatureOverrides(
-      source.featureOverrides || source.feature_overrides
-    );
   }
   if (version < 10) {
     migrated.followUps = Array.isArray(source.followUps)
@@ -155,159 +101,17 @@ function migrateState(value = {}, validWorkspaceSessionIds = null) {
         .filter((followUp) => followUp.id)
       : [];
   }
-  if (version < 12) {
-    migrated.chatUi = normalizeChatUiSettings(source.chatUi || source.chat_ui, source);
-  }
-  if (version < 13) {
-    // No downgrade path: older shells will re-run this migration on read, which is
-    // idempotent because normalizeLocalEngines fills defaults for missing keys.
-    migrated.localEngines = normalizeLocalEngines(source.localEngines || source.local_engines);
-  }
-  if (version < 14) {
-    migrated.telemetry = normalizeTelemetrySettings(source.telemetry || source, source);
-  }
-  if (version < 15) {
-    migrated.setup = normalizeSetupState(source.setup || source.onboarding);
-    migrated.assistantIdentity = normalizeAssistantIdentity(
-      source.assistantIdentity || source.assistant_identity
-    );
-  }
-  if (version < 19) {
-    migrated.codexCli = normalizeCodexCliSettings(source.codexCli || source.codex_cli);
-  }
-  if (version < 20) {
-    // jen-e desktop overlay was removed in the lean-harness trim. Drop its
-    // persisted config key without throwing on legacy payloads that still
-    // carry it; unknown keys are otherwise ignored on read.
-    delete migrated.jenE;
-    delete migrated.jen_e;
-  }
-  if (version < 21) {
-    // local_speech (STT/TTS) was removed in the lean-harness trim. Drop its
-    // persisted config key without throwing on legacy payloads that still
-    // carry it; unknown keys are otherwise ignored on read.
-    delete migrated.speech;
-  }
-  if (version < 22) {
-    // auto_dream (background memory consolidation) was removed in the
-    // lean-harness trim. Drop its persisted feature override so legacy payloads
-    // that still carry it do not resurface the toggle; normalizeFeatureOverrides
-    // already filters unknown keys, this makes the removal explicit.
-    if (migrated.featureOverrides && typeof migrated.featureOverrides === 'object') {
-      delete migrated.featureOverrides.auto_dream;
-    }
-    if (migrated.feature_overrides && typeof migrated.feature_overrides === 'object') {
-      delete migrated.feature_overrides.auto_dream;
-    }
-  }
-  if (version < 23) {
-    // Home dashboard config (link-tile groups).
-    migrated.home = normalizeHomeConfig(source.home);
-  }
   // A slice already in the per-root store shape (v37+, e.g. a current file
-  // whose version key was lost) skips the flat v24-v35 steps: they would drop
-  // its preferences and roots. The v36 step normalizes it as a store.
+  // whose version key was lost) skips the flat v35 step: it would drop its
+  // preferences and roots. The v36 step normalizes it as a store.
   const flatIde = !isStructuredWorkspaceIde(source.workspaceIde || source.workspace_ide);
-  if (version < 24 && flatIde) {
-    // Workspace IDE page UI state (open tabs, rail layout).
-    migrated.workspaceIde = normalizeWorkspaceIde(source.workspaceIde || source.workspace_ide);
-  }
-  if (version < 25 && flatIde) {
-    // Workspace IDE editor preferences (fontSize/tabSize/minimap/lineNumbers/
-    // renderWhitespace/eol). Base off the already-migrated slice so a v24 payload
-    // keeps its tabs/rail layout and only gains the new defaults; normalizeWorkspaceIde
-    // is idempotent so re-normalizing is harmless.
-    migrated.workspaceIde = normalizeWorkspaceIde(migrated.workspaceIde || source.workspaceIde || source.workspace_ide);
-  }
-  if (version < 26 && flatIde) {
-    // Workspace IDE bottom panel: Terminal + Problems were re-homed out of the
-    // rail into a collapsible bottom container, adding bottomPanelOpen/Height/
-    // ActiveView and dropping 'terminal'/'problems' from the railPanel whitelist.
-    // normalizeWorkspaceIde is idempotent and now omits those rail values, so a
-    // single re-run BOTH fills the new defaults AND coerces a stale
-    // railPanel:'terminal'/'problems' back to 'explorer'. Base off the already-
-    // migrated slice so tabs + editor prefs survive the v24/v25 chain.
-    migrated.workspaceIde = normalizeWorkspaceIde(migrated.workspaceIde || source.workspaceIde || source.workspace_ide);
-  }
-  if (version < 27 && flatIde) {
-    // Workspace IDE secondary sidebar: a second static side container opposite
-    // the primary rail, hosting one of the existing rail panels. Adds
-    // secondaryPanelOpen/secondaryPanel/secondaryWidth. normalizeWorkspaceIde is
-    // idempotent and now fills those defaults, so a single re-run off the
-    // already-migrated slice keeps tabs/rail/editor/bottom-panel state intact.
-    migrated.workspaceIde = normalizeWorkspaceIde(migrated.workspaceIde || source.workspaceIde || source.workspace_ide);
-  }
-  if (version < 28 && flatIde) {
-    // Workspace IDE secondary sidebar moves from a second-instance "clone" model
-    // to a single-instance per-panel LOCATION model (VSCode "Move View"): adds
-    // panelLocations (id -> 'primary'|'secondary', all 'primary' by default).
-    // No seeding from the old secondaryPanel/secondaryPanelOpen clone fields —
-    // the feature was unpushed, a clone != a location, and a clean all-primary
-    // default is least-surprising. normalizeWorkspaceIde is idempotent and now
-    // fills the panelLocations default + cross-validates the active railPanel/
-    // secondaryPanel against it, so one re-run off the already-migrated slice
-    // keeps tabs/rail/editor/bottom-panel state intact.
-    migrated.workspaceIde = normalizeWorkspaceIde(migrated.workspaceIde || source.workspaceIde || source.workspace_ide);
-  }
-  if (version < 29 && flatIde) {
-    // v29 added the Workspace IDE inline-autocomplete preferences (the feature
-    // was removed 2026-10-01; normalizing now drops those keys). The step stays
-    // a plain re-normalize: normalizeWorkspaceIde is idempotent, so one re-run
-    // off the already-migrated slice keeps all prior IDE state intact.
-    migrated.workspaceIde = normalizeWorkspaceIde(migrated.workspaceIde || source.workspaceIde || source.workspace_ide);
-  }
-  if (version < 30) {
-    // Scratchpad goes from a single { text, updatedAt } blob to multiple named
-    // notes (tabs). normalizeHomeConfig -> normalizeHomeScratchpad promotes a
-    // legacy { text } into one seed note ("Note 1") and always emits >= 1 note,
-    // so re-normalizing the already-migrated home slice BOTH seeds the new
-    // multi-note shape AND leaves an already-v30 payload untouched. Base off
-    // migrated.home (set at v23) so links/widgets/calendar/focusMode
-    // survive the chain.
-    migrated.home = normalizeHomeConfig(migrated.home || source.home);
-  }
-  if (version < 31 && flatIde) {
-    // Workspace IDE debounced auto-save adds `autoSaveEnabled` (DEFAULT-OFF —
-    // this writes the user's files, so existing configs must NOT silently start
-    // auto-writing; normalizeWorkspaceIde defaults a missing/non-true value to
-    // false). normalizeWorkspaceIde is idempotent, so a single re-run off the
-    // already-migrated slice fills the new default while keeping all prior IDE
-    // state intact (the v24–v29 idiom).
-    migrated.workspaceIde = normalizeWorkspaceIde(migrated.workspaceIde || source.workspaceIde || source.workspace_ide);
-  }
-  if (version < 32 && flatIde) {
-    // Workspace IDE pinned tabs now persist across restart. Previously the
-    // normalizer stripped `pinned` from each open tab (runtime-only); the
-    // schema now passes it through. This migration is a pure re-normalize:
-    // old configs simply have no pinned tabs, so there is nothing to backfill.
-    // normalizeWorkspaceIde is idempotent, so a single re-run off the
-    // already-migrated slice keeps all prior IDE state intact (the v24–v31 idiom).
-    migrated.workspaceIde = normalizeWorkspaceIde(migrated.workspaceIde || source.workspaceIde || source.workspace_ide);
-  }
-  if (version < 33) {
-    // Overall app zoom (Electron webContents.setZoomFactor) adds the windowUi
-    // slice. Old configs have no windowUi, so normalizeWindowUiSettings fills
-    // the current default — nothing to backfill.
-    migrated.windowUi = normalizeWindowUiSettings(source.windowUi || source.window_ui, source);
-  }
-  if (version < 34 && flatIde) {
-    // Workspace IDE editor column rulers (`rulers`, array of column ints, default
-    // []) + save-time hygiene (`formatOnSave`/`trimTrailingWhitespace`/
-    // `insertFinalNewline`, all DEFAULT-OFF). Old configs have none, so
-    // normalizeWorkspaceIde defaults rulers to [] and the bools to false —
-    // nothing to backfill. Idempotent re-run off the already-migrated slice keeps
-    // prior IDE state intact (the v24–v33 idiom; normalizeState also re-normalizes
-    // workspaceIde unconditionally on every read).
-    migrated.workspaceIde = normalizeWorkspaceIde(migrated.workspaceIde || source.workspaceIde || source.workspace_ide);
-  }
   if (version < 35 && flatIde) {
-    // The default Workspace IDE rail layout split: Explorer + Search dock left
-    // (primary rail), Jenny's Changes + Source Control dock right (secondary
-    // sidebar, collapsed). Flip a slice still on the prior default; keep any
-    // customized layout (detection + flip live in workspace-ide-config-schema.js).
+    // Flip a flat Workspace IDE slice still on the pre-v35 default rail layout;
+    // keep any customized layout (detection + flip live in workspace-ide-config-schema.js).
+    const normalizedFlat = normalizeWorkspaceIde(source.workspaceIde || source.workspace_ide);
     migrated.workspaceIde = migrateWorkspaceIdeSplitDefault(
       source.workspaceIde || source.workspace_ide,
-      migrated.workspaceIde
+      normalizedFlat
     );
   }
   if (version < 36) {
@@ -316,7 +120,6 @@ function migrateState(value = {}, validWorkspaceSessionIds = null) {
       migrated.toolsWorkspaceRoot || source.tools_workspace_root
     );
   }
-  if (version < 37) migrated.workspaceIde = normalizeWorkspaceIdeStore(migrated.workspaceIde);
   if (version < 38) {
     const rawOldOverrides = source.featureOverrides || source.feature_overrides;
     const oldOverrideSource = rawOldOverrides && typeof rawOldOverrides === 'object'
@@ -351,46 +154,13 @@ function migrateState(value = {}, validWorkspaceSessionIds = null) {
     delete migrated.preserveThinking;
     delete migrated.preserve_thinking;
   }
-  if (version < 39) {
-    const rawOverrides = migrated.featureOverrides || source.featureOverrides || source.feature_overrides;
-    const overrideSource = rawOverrides && typeof rawOverrides === 'object'
-      && !Array.isArray(rawOverrides) ? rawOverrides : {};
-    const nextOverrides = { ...overrideSource };
-    delete nextOverrides.memory_extraction;
-    delete nextOverrides.session_memory;
-    delete nextOverrides.cron_scheduler;
-    migrated.featureOverrides = normalizeFeatureOverrides(nextOverrides);
-    delete migrated.feature_overrides;
-  }
-  if (version < 40) {
-    const rawOverrides = migrated.featureOverrides || source.featureOverrides || source.feature_overrides;
-    const overrideSource = rawOverrides && typeof rawOverrides === 'object'
-      && !Array.isArray(rawOverrides) ? rawOverrides : {};
-    const nextOverrides = { ...overrideSource };
-    delete nextOverrides.cost_tracker;
-    migrated.featureOverrides = normalizeFeatureOverrides(nextOverrides);
-    delete migrated.feature_overrides;
-  }
-  // v41 introduced memory.captureSuggestions; retired 2026-10-14 without a
-  // version bump, the key is dropped on load. The memory section now carries
-  // the memory v2 switches; normalizeMemorySettings defaults a missing one.
   if (version < 42) {
+    // v39/v40/v42 normalized featureOverrides to drop retired keys prior to v45.
     const rawOverrides = migrated.featureOverrides || source.featureOverrides || source.feature_overrides;
     const overrideSource = rawOverrides && typeof rawOverrides === 'object'
       && !Array.isArray(rawOverrides) ? rawOverrides : {};
-    const nextOverrides = { ...overrideSource };
-    delete nextOverrides.prompt_cache;
-    delete nextOverrides.tool_search;
-    migrated.featureOverrides = normalizeFeatureOverrides(nextOverrides);
+    migrated.featureOverrides = normalizeFeatureOverrides(overrideSource);
     delete migrated.feature_overrides;
-  }
-  if (version < 43) {
-    // Generation profiles are additive and default-empty. The bounded
-    // normalizer preserves every v42 stream-timeout entry while discarding any
-    // malformed forward-written profile independently.
-    migrated.modelTuning = normalizeModelTuning(
-      migrated.modelTuning || source.modelTuning || source.model_tuning
-    );
   }
   if (version < 44) {
     // Personal and project skill bodies are trust-bearing context. Historical
@@ -435,64 +205,22 @@ function migrateState(value = {}, validWorkspaceSessionIds = null) {
     migrated.featureOverrides = normalizeFeatureOverrides(nextOverrides);
     delete migrated.feature_overrides;
   }
-  if (version < 46) {
-    // Retired the inline-autocomplete GPU opt-in. Re-normalizing drops it from
-    // both legacy flat and v37+ store shapes while preserving every remaining
-    // global preference and root-scoped IDE state.
-    migrated.workspaceIde = normalizeWorkspaceIdeStore(
-      migrated.workspaceIde || source.workspaceIde || source.workspace_ide
-    );
-  }
-  if (version < 47) {
-    // Personality v3 retired the four canned profiles and the custom-text
-    // overlay: the assistant identity is now the NAME only, and tone lives in
-    // the user-owned PERSONALITY.md note. The personality-workspace v3
-    // migration reads the retired `profile` / `customText` values from the
-    // on-disk shell-config before this bump drops them, so no user text is
-    // lost. Re-normalizing is what removes the keys; agentName is preserved.
-    // The personality-workspace v3 migration is what carries any retired
-    // customText into PERSONALITY.md; it snapshots shell-config.json at
-    // service construction, before this bump can rewrite the file.
-    migrated.assistantIdentity = normalizeAssistantIdentity(
-      migrated.assistantIdentity || source.assistantIdentity || source.assistant_identity
-    );
-    delete migrated.assistant_identity;
-  }
   if (version < 48) {
     // Move legacy flat tuning keys into the owned engineTuning block, then strip
     // the flats; forward-only like every block above.
     migrated.engineTuning = harvestLegacyEngineTuning(migrated, source);
     stripLegacyEngineTuningKeys(migrated);
   }
-  if (version < 49) {
-    migrated.defaultRunMode = normalizeRunMode(migrated.defaultRunMode);
-  }
   if (version < 50) {
-    // W7a retired browser/apply_patch; re-normalizing strips the nested
-    // tools.browser/tools.applyPatch keys through the allowlist-shaped schema.
+    // W7a retired browser/apply_patch; strip legacy flat aliases before
+    // normalizeToolsSettings reads them as fallbacks.
     delete migrated.tools_browser_enabled;
     delete migrated.toolsBrowserEnabled;
     delete migrated.tools_apply_patch_enabled;
     delete migrated.toolsApplyPatchEnabled;
   }
-  if (version < 51) {
-    migrated.skills = normalizeSkillSettings(migrated.skills || source.skills);
-  }
-  if (version < 52) {
-    migrated.uiLanguage = normalizeUiLanguage(source.uiLanguage);
-    migrated.safetyMode = normalizeSafetyMode(source.safetyMode);
-    migrated.unattendedGuardMinutes = normalizeUnattendedGuardMinutes(
-      source.unattendedGuardMinutes
-    );
-  }
-  if (version < 54) migrated.sessionRuntime = normalizeSessionRuntime(source.session_runtime || source.sessionRuntime);
-  if (version < 55) {
-    migrated.autoApproveStreakCap = normalizeAutoApproveStreakCap(source.autoApproveStreakCap);
-  }
   if (version < 56) {
-    // Split view: the workspace gains its pane layout (panes, focusedPaneId,
-    // splitRatio). A v55 file has none, so one pane is seeded from the active
-    // tab; openSessionIds is untouched and never grown from the panes.
+    // Split view: seed the v56 workspace pane layout before v60 checks tabPanes.
     migrated.workspace = normalizeWorkspaceState(
       migrated.workspace || migrated.workspace_state,
       validWorkspaceSessionIds
@@ -526,17 +254,6 @@ function migrateState(value = {}, validWorkspaceSessionIds = null) {
       migrated[containerKey] = nextTuning;
     }
   }
-  if (version < 59) {
-    // Home weather was retired on the owner's decision (DPR-010, 2026-10-02):
-    // it polled Open-Meteo with a saved location and no visible control.
-    // Forget any stored coordinates once; normalizeHomeConfig no longer
-    // carries the key either.
-    const home = migrated.home || source.home;
-    if (home && typeof home === 'object' && !Array.isArray(home)) {
-      const { weather: _retiredWeather, ...homeWithoutWeather } = home;
-      migrated.home = homeWithoutWeather;
-    }
-  }
   if (version < 60) {
     // Chat tabs belong to a pane (row 190 Wave 3). A two-pane workspace seeds
     // its pane-1 session into the sparse `tabPanes` map; every other tab stays
@@ -551,21 +268,18 @@ function migrateState(value = {}, validWorkspaceSessionIds = null) {
         : workspace;
     }
   }
-  if (version < 61) {
-    // The work budgets were raised. A stored value strictly between the old and
-    // the new default was a raise and would now read as a lowering, so drop it
-    // once and let the new default apply. Lowered values and values at or above
-    // the new default are kept.
-    dropRaisedWorkBudgetOverrides(migrated, RAISED_WORK_BUDGET_DEFAULTS);
-  }
   if (version < 62) {
-    // Follow-up to v61: also clear pre-Nov-11 raises (such as maxToolsPerTurn: 40
-    // from the old 20 default), stored values equal to an old default, and the
-    // omitted session/task/wall-clock budgets, while keeping intentional lowerings
-    // below the original default and overrides at or above the current default.
+    // Clear pre-Nov-11 and Nov-11 work-budget raises, stored values equal to an
+    // old default, and session/task/wall-clock budgets, while keeping intentional
+    // lowerings below the original default and overrides at or above current default.
     dropRaisedWorkBudgetOverrides(migrated, RAISED_WORK_BUDGET_DEFAULTS_V62, {
       inclusiveLower: true,
     });
+  }
+  if (version < 63) {
+    // Row 214 Q3: a profile with no file yet is new and may start in the command sandbox; an existing
+    // profile keeps its setting, and one with the sandbox off is offered the choice once.
+    migrated.commandSandbox = migrateCommandSandboxIntro(migrated.commandSandbox, Object.keys(source).length === 0);
   }
   migrated.version = CONFIG_VERSION;
   return migrated;

@@ -64,8 +64,11 @@
   // A row's rank is the seq of the event the projector sorted it by (its first
   // source event, painted as data-source-event-id). A row whose event is not
   // canonical yet (a live row before its turn persists) is skipped.
+  // A follow-up card is drawn at the end of its turn on purpose (renderer-turn-row-list-utils.js
+  // splitDockedEntries, data-turn-docked), so its position says nothing about its event.
   function rankRow(rowEl, index) {
     if (!SEQ_RANKED_ROW_KINDS.has(text(rowEl.getAttribute('data-row-kind')))) return null;
+    if (rowEl.getAttribute('data-turn-docked') === 'true') return null;
     const eventId = text(rowEl.getAttribute('data-source-event-id'));
     return eventId && index.has(eventId) ? index.get(eventId) : null;
   }
@@ -104,6 +107,7 @@
         phase: text(rowEl.getAttribute('data-assistant-phase')),
         messageId: text(rowEl.getAttribute('data-source-message-id')),
         live: Boolean(rowEl.closest(LIVE_ROW_LIST_SELECTOR)),
+        docked: rowEl.getAttribute('data-turn-docked') === 'true',
       };
       current.allRows.push(row);
       if (row.rank !== null) current.rows.push(row);
@@ -134,7 +138,7 @@
         if (later.kind === 'reasoning' && answer.messageId && later.messageId === answer.messageId) {
           return { problem: 'answer_before_reasoning', before: describeRow(answer), after: describeRow(later) };
         }
-        if (later.kind === 'tool_call') {
+        if (later.kind === 'tool_call' && !later.docked) {
           return { problem: 'final_answer_not_last', before: describeRow(answer), after: describeRow(later) };
         }
       }

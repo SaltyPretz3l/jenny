@@ -237,7 +237,7 @@ def test_approval_rounds_honor_turn_tool_call_limit_above_base_config(
         approval_response_reader=None, approval_response_waiter_factory=None,
         approval_timeout_seconds=30.0, stream_notifications=False,
         cancel_handle=None, request_id="r1", trace_id="t1", session_id="s1",
-        phase_events_enabled=False, canonical_turn_events_enabled=False,
+        phase_events_enabled=False,
         canonical_seq_state={}, started_at=0.0,
     )
     assert outcome is None

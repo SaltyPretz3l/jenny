@@ -5,7 +5,8 @@ on:
     paths:
       - 'server/**'
       - 'services/**'
-      - 'reasoning-effort-profiles.js'
+      - 'shared/**'
+      - 'shared/reasoning-effort-profiles.js'
       - 'config/**'
       - 'renderer/browser/**'
       - 'renderer/shared/**'
@@ -24,9 +25,14 @@ on:
       - 'tests/sidecar/test_host*.py'
       - 'scripts/build-browser.js'
       - 'scripts/packaging/**'
+      - 'native/Cargo.toml'
+      - 'native/Cargo.lock'
+      - 'native/.cargo/**'
       - 'native/jenny-file-access/**'
       - 'native/jenny-team-bridge/**'
       - 'native/jenny-toolchain/**'
+      - 'native/jenny-win-proc/**'
+      - 'native/jenny-ndjson/**'
       - 'package*.json'
       - 'Dockerfile'
       - 'Dockerfile.team'
@@ -83,13 +89,13 @@ jobs:
       # toolchain, then the built binary against the JS client's method allowlist.
       - name: Toolchain helper crate gates
         shell: bash
-        working-directory: native/jenny-toolchain
+        working-directory: native
         run: |
           export PATH="$HOME/.cargo/bin:$PATH"
           rustup component add clippy rustfmt --toolchain 1.99.1
-          cargo fmt --check
-          cargo clippy --release --all-targets --locked -- -D warnings
-          cargo test --release --locked
+          cargo fmt --all --check
+          cargo clippy -p jenny-toolchain -p jenny-ndjson -p jenny-win-proc --release --all-targets --locked -- -D warnings
+          cargo test -p jenny-toolchain -p jenny-ndjson -p jenny-win-proc --release --locked
       - name: Toolchain helper end-to-end test (built binary)
         run: |
           python scripts/packaging/build_toolchain.py
@@ -99,12 +105,31 @@ jobs:
       - run: docker compose -f compose.team.yml config --quiet
       - name: Build local image (no publication)
         run: docker build --platform linux/amd64 -t jenny-host:ci .
+      # Evidence only (owner decision, row 214 S5): nothing here pushes or publishes an image.
+      # The id is the local image config digest; a registry digest exists only after an owner publication.
+      - name: Record the image id and creation time
+        run: |
+          mkdir -p hosted-evidence
+          image_id="$(docker image inspect --format '{{.Id}}' jenny-host:ci)"
+          image_created="$(docker image inspect --format '{{.Created}}' jenny-host:ci)"
+          printf '{"image":"jenny-host:ci","id":"%s","created":"%s","commit":"%s"}\n' \
+            "$image_id" "$image_created" "$GITHUB_SHA" > hosted-evidence/image.json
+          {
+            echo '### Hosted image evidence'
+            echo "- id: \`$image_id\`"
+            echo "- created: $image_created"
+            echo "- commit: $GITHUB_SHA"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Emit the hosted inputs SBOM
+        run: python scripts/packaging/emit_sbom.py --hosted-inputs --output hosted-evidence/hosted-sbom.json
       - name: Fresh-volume owner, entrypoint, readiness, login and SSE smoke
         run: bash scripts/packaging/smoke-host-container.sh jenny-host:ci
       - name: Guided setup, hidden input, repeat setup and durable restart
         run: node scripts/packaging/smoke-host-setup.js jenny-host:ci
       - name: Localhost browser and offline command sandbox qualification
         run: node scripts/packaging/smoke-host-setup.js jenny-host:ci --localhost
+      - name: Backup, restore and rollback of the five state volumes
+        run: node scripts/packaging/probe-host-backup.js jenny-host:ci
       - name: Real image runtime, persistence and cancellation contracts
         run: >-
           docker run --rm --read-only --cap-drop ALL --security-opt no-new-privileges:true
@@ -114,6 +139,14 @@ jobs:
           --env JENNY_TEST_PYTHON=/opt/jenny-venv/bin/python
           --entrypoint node jenny-host:ci
           --test tests/server/stdio-persistence.test.js tests/server/stdio-decisions.test.js
+      - name: Upload the image evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hosted-image-evidence
+          path: hosted-evidence/
+          if-no-files-found: error
+          retention-days: 30
   windows-host:
     # The file tools of a Windows team host: the Rust crate native/jenny-file-access on a clean
     # Windows runner, the shipped library built and loaded, and the hosted file tests with
@@ -188,11 +221,11 @@ jobs:
           cargo test --release --locked --features test-seams --target-dir target/seams
       - name: Toolchain helper crate gates
         shell: bash
-        working-directory: native/jenny-toolchain
+        working-directory: native
         run: |
-          cargo fmt --check
-          cargo clippy --release --all-targets --locked -- -D warnings
-          cargo test --release --locked
+          cargo fmt --all --check
+          cargo clippy -p jenny-toolchain -p jenny-ndjson -p jenny-win-proc --release --all-targets --locked -- -D warnings
+          cargo test -p jenny-toolchain -p jenny-ndjson -p jenny-win-proc --release --locked
       - name: Toolchain helper end-to-end test (built binary)
         shell: bash
         run: |

@@ -9,10 +9,12 @@ from __future__ import annotations
 
 import json
 import logging
+from dataclasses import dataclass
 from typing import Any
 
 from sidecar.ai.context.compaction import is_compaction_summary_content
 from sidecar.ai.context.compaction_window import _tool_call_name, is_mid_turn_nudge_row
+from sidecar.ai.context.token_budget import estimate_messages_tokens
 from sidecar.runtime.diagnostics import log_event
 
 WINDOW_SHAPE_MAX_ROWS = 128
@@ -163,4 +165,79 @@ def record_compaction_cost(engine: Any, request_id: Any, phase: str, result: Any
             strategy=str(result.strategy or "micro"),
             tokens_before=int(result.tokens_before or 0),
             tokens_after=int(result.tokens_after or 0),
+        )
+
+
+# Provider-calibrated whole-prompt counts for the compaction divider and logs.
+#
+# ``compact_context`` counts messages only, with the char estimator, which reads about 2x low
+# against the provider's own prompt count. The Context meter shows the provider's count, so a
+# divider reading ``91k -> 8k`` beside a ~201k meter looks wrong. These numbers are display only:
+# the freed-token and stall checks stay in estimate units.
+MIN_SCALE = 1.0
+MAX_SCALE = 4.0
+
+
+def fixed_prompt_tokens(loop: Any, tracker: Any) -> int:
+    """Prompt tokens outside the message estimate that no compaction frees, in the tracker's
+    units: the tool schemas, and the system prompt when no leading system row carries it (a
+    turn's working messages start with it, so it is usually already in the estimate)."""
+    meter_tools = getattr(tracker, "meter_tool_tokens", None)
+    fixed = int(meter_tools()) if callable(meter_tools) else 0
+    rows = loop.working_messages
+    system = str(getattr(loop, "system_prompt", "") or "")
+    if system and not (rows and isinstance(rows[0], dict) and rows[0].get("role") == "system"):
+        row = {"role": "system", "content": system}
+        fixed += estimate_messages_tokens([row], getattr(tracker, "backend", None))
+    return fixed
+
+
+def calibrated_compaction_tokens(
+    tokens_before: int,
+    tokens_after: int,
+    *,
+    measurement: Any | None,
+    fixed: int,
+) -> tuple[int, int]:
+    """Whole-prompt ``(before, after)`` for a compaction, or the raw pair without a measurement.
+
+    ``measurement`` has ``provider_tokens`` (the provider's count for the last request) and
+    ``estimate`` (the message estimate of that same request). ``fixed`` is the prompt outside the
+    message estimate that compaction never frees (tool schemas, a detached system prompt).
+    """
+    if measurement is None:
+        return tokens_before, tokens_after
+    before = int(measurement.provider_tokens) + max(0, tokens_before - int(measurement.estimate))
+    scale = min(MAX_SCALE, max(MIN_SCALE, before / max(1, tokens_before + fixed)))
+    return before, min(before, round((tokens_after + fixed) * scale))
+
+
+@dataclass(frozen=True)
+class CompactionDisplay:
+    """One compaction's calibration inputs, taken before the pass runs."""
+
+    measurement: Any | None
+    fixed: int
+    tokens_before: int
+
+    @property
+    def before(self) -> int:
+        """The window's whole-prompt count before the pass (the raw estimate when unmeasured)."""
+        return calibrated_compaction_tokens(
+            self.tokens_before, self.tokens_before, measurement=self.measurement, fixed=self.fixed
+        )[0]
+
+    def pair(self, result_before: int, result_after: int, held_tokens: int = 0) -> tuple[int, int]:
+        """``(before, after)`` to show for a finished pass.
+
+        Unmeasured, the pass's own counts pass through. Measured, the window estimate is the base
+        and ``held_tokens`` (a turn-context row that sat out the pass) rejoins the after side.
+        """
+        if self.measurement is None:
+            return result_before, result_after
+        return calibrated_compaction_tokens(
+            self.tokens_before,
+            result_after + held_tokens,
+            measurement=self.measurement,
+            fixed=self.fixed,
         )

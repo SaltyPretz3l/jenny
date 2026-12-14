@@ -2,17 +2,10 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 
 const {
-  loadRendererApp,
+  loadRendererTestApp,
   waitForUi,
 } = require('./helpers/renderer-shell-harness');
 
-async function loadRendererTestApp(t, options) {
-  const app = await loadRendererApp(options);
-  t.after(async () => {
-    await app.dispose();
-  });
-  return app;
-}
 
 test('renderer coalesces tool-first completed turns and preserves source-owned rows', async (t) => {
   const { window, shell } = await loadRendererTestApp(t);

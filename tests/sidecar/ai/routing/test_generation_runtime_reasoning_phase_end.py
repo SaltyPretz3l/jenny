@@ -148,9 +148,3 @@ def test_reasoning_then_text_opens_and_closes_both_phases() -> None:
     completed = {e.phase_kind for e in events if isinstance(e, PhaseCompletedEvent)}
     assert started == {"reasoning", "text"}
     assert completed == {"reasoning", "text"}
-
-
-def test_phase_events_are_not_emitted_when_the_flag_is_off() -> None:
-    events = _run(_ReasonThenTextEngine(), feature_flags={})
-
-    assert not [e for e in events if isinstance(e, (PhaseStartedEvent, PhaseCompletedEvent))]

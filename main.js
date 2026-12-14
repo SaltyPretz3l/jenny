@@ -59,7 +59,7 @@ const { createLogRedactionPrefixesProvider } = require('./services/main/client-l
 const { createMainWindowWithDeps, resolveWindowIconPath } = require('./services/main/main-window-composition');
 const { runAtNavigationCommit } = require('./services/main/navigation-commit-gate');
 const { shouldRevealWindowInactive } = require('./services/agent-quiet-launch');
-const { createRuntimeServicesWithDeps, resolveUiLanguage } = require('./services/main/runtime-service-composition');
+const { createPreWindowCoreServices, resolveUiLanguage } = require('./services/main/runtime-service-composition');
 const { scheduleStartupRetentionTasks } = require('./services/main/startup-retention-tasks');
 const dataLifecycleStartup = require('./services/main/data-lifecycle-startup');
 const { registerFramePrivilegedSchemes } = require('./services/sketch-frame-protocol');
@@ -111,6 +111,8 @@ let usageHistory;
 let updateService;
 let windowStateService;
 let windowStateDisplayUnsubscribe = null;
+let windowVisibility; // pre-window hook: the window's hide/show signal reaches services built after it
+let preWindowCore;
 let mainErrorHardening;
 const systemArch = String(process.arch || '').trim().toLowerCase();
 // GPU telemetry is ambient — a slow idle cadence is plenty. The system-stats
@@ -243,7 +245,7 @@ const createWindow = () => createMainWindowWithDeps({
     mainWindow = nextWindow;
   },
   getWindowExitGuard: () => workspaceProcessServices.windowExitGuard,
-  onWindowVisibilityChange: (visible) => systemStats?.visibilityPause?.setVisible(visible),
+  onWindowVisibilityChange: (visible) => windowVisibility?.setVisible(visible),
   getInitialAppZoomFactor: () => {
     try {
       const percent = Number(shellConfigService?.getWindowUiState?.().appZoomPercent);
@@ -318,60 +320,56 @@ const createBackendService = () => {
   startPostWindowServices = created.startPostWindowServices;
 };
 
-const createRuntimeServices = () => {
-  const created = createRuntimeServicesWithDeps({
+// Phase 1 of 2: the services the window needs before it exists.
+const createPreWindowServices = () => {
+  preWindowCore = createPreWindowCoreServices({
     app,
-    BrowserWindow,
-    nativeImage,
-    powerMonitor,
     screen,
-    shell,
     processRef: process,
-    rootDir: __dirname,
     systemArch,
     previousWindowStateDisplayUnsubscribe: windowStateDisplayUnsubscribe,
     createUnavailableGpuMemorySample,
     onGpuMemoryReset: resetGpuMemorySample,
-    getBackendService: () => backendService,
-    getCurrentSystemStatsPayload,
-    getSystemStats: () => systemStats,
-    refreshGpuMemorySample,
-    probeSetupReadiness,
     sendBridgeEvent,
     getMainWindow: () => mainWindow,
-    ...require('./services/main/managed-server-getters')(getRuntimeShutdownController),
     log,
     onCoreLoggingReady: (core) => {
       logStore = core.logStore;
       processLogWriter = core.processLogWriter;
     },
   });
-  logStore = created.logStore;
-  processLogWriter = created.processLogWriter;
-  windowStateService = created.windowStateService;
-  windowStateDisplayUnsubscribe = created.windowStateDisplayUnsubscribe;
-  updateService = created.updateService;
-  updateService.authorizeQuit = () => workspaceProcessServices.windowExitGuard?.authorizeNextQuit?.();
-  updateService.revokeQuitAuthorization = () => workspaceProcessServices.windowExitGuard?.revokeQuitAuthorization?.();
-  shellConfigService = created.shellConfigService;
-  skillsService = created.skillsService;
-  knowledgeService = created.knowledgeService;
-  mcpDiscoveryService = created.mcpDiscoveryService;
-  setupService = created.setupService;
-  ollamaInstallService = created.ollamaInstallService;
-  reaInstallService = created.reaInstallService;
-  attachmentAssetStore = created.attachmentAssetStore;
-  personalityWorkspace = created.personalityWorkspace;
-  artifactService = created.artifactService;
-  worktreeService = created.worktreeService;
-  automationService = created.automationService;
-  systemStats = created.systemStats;
-  toolExecutor = created.toolExecutor;
-  toolPermissionStore = created.toolPermissionStore;
-  workspaceIdeSnapshotStore = created.workspaceIdeSnapshotStore;
-  browserSessionService = created.browserSessionService;
-  usageHistory = created.usageHistory;
-  refreshElectronToolRegistry = created.refreshElectronToolRegistry;
+  ({
+    logStore, processLogWriter, windowStateService, windowStateDisplayUnsubscribe, shellConfigService, windowVisibility,
+  } = preWindowCore);
+};
+
+// Phase 2 of 2: every other service, built at the start of the navigation-commit
+// callback, before createBackendService() and registerIpcHandlers() use them.
+const createPostWindowServices = () => {
+  const { createPostWindowRuntimeServices } = require('./services/main/runtime-service-composition-post-window');
+  ({
+    updateService, skillsService, knowledgeService, mcpDiscoveryService, setupService, ollamaInstallService,
+    reaInstallService, attachmentAssetStore, personalityWorkspace, artifactService, worktreeService,
+    automationService, systemStats, toolExecutor, toolPermissionStore, workspaceIdeSnapshotStore,
+    browserSessionService, usageHistory, refreshElectronToolRegistry,
+  } = createPostWindowRuntimeServices({
+    core: preWindowCore,
+    app,
+    nativeImage,
+    powerMonitor,
+    shell,
+    processRef: process,
+    rootDir: __dirname,
+    getBackendService: () => backendService,
+    getCurrentSystemStatsPayload,
+    refreshGpuMemorySample,
+    probeSetupReadiness,
+    sendBridgeEvent,
+    getMainWindow: () => mainWindow,
+    getWindowExitGuard: () => workspaceProcessServices.windowExitGuard,
+    ...require('./services/main/managed-server-getters')(getRuntimeShutdownController),
+    log,
+  }));
 };
 function getProactiveStatePayload() {
   const state = shellConfigService.getState();
@@ -497,6 +495,7 @@ const stopRuntimeBeforeQuit = (context) => {
   return getRuntimeShutdownController().stopRuntimeBeforeQuit(context);
 };
 const runEmergencyRuntimeShutdownSync = () => getRuntimeShutdownController().runEmergencyRuntimeShutdownSync();
+const exitHooks = require('./services/main/run-record').createRunExitHooks({ getUserDataPath: () => app.getPath('userData'), log, runEmergencyShutdown: runEmergencyRuntimeShutdownSync, getProcessLogWriter: () => processLogWriter });
 function startDeferredServices() {
   if (deferredServicesStarted || mainLifecycle?.isAppQuitting?.()) { return; }
   deferredServicesStarted = true;
@@ -596,7 +595,7 @@ function startMainProcess() {
             ts_ms: mainSyncInitStartedAt,
             startupMs: Math.max(mainSyncInitStartedAt - mainModuleEntryAt, 0),
           });
-          createRuntimeServices();
+          createPreWindowServices();
           for (const entry of restoreLogs) log(...entry);
           flushStartupAuditMarks();
           // Deny-by-default permission guard, display-media picker, and the
@@ -616,6 +615,7 @@ function startMainProcess() {
             getShellConfigService: () => shellConfigService,
           }));
           log('INFO', 'app.ready', { startupMs: getStartupElapsedMs(), preloadBundle: preloadBundle.status, ...describeMainEntry({ mainModuleEntryAt, appStartupStartedAt }) });
+          exitHooks.begin();
           if (isAgentMode(process.env)) {
             log('INFO', 'app.agent_mode_active', {
               userDataOverridden: profileLocation.kind === 'user-data-override',
@@ -636,7 +636,7 @@ function startMainProcess() {
             appQuit: () => app.quit(),
             appExit: (exitCode = 0) => app.exit(exitCode),
             stopRuntime: (context) => stopRuntimeBeforeQuit(context),
-            onEmergencyShutdown: runEmergencyRuntimeShutdownSync,
+            onEmergencyShutdown: exitHooks.onEmergencyShutdown,
             quitPreflight: () => workspaceProcessServices.windowExitGuard?.requestQuitPreflight?.() ?? true,
             log,
           });
@@ -648,6 +648,7 @@ function startMainProcess() {
           bootLoadTimer.mark('post_window');
           createWindow();
           await runAtNavigationCommit(mainWindow?.webContents, () => {
+            createPostWindowServices();
             createBackendService();
             scheduleStartupRetentionTasks({ artifactService, backendService, attachmentAssetStore, log });
             workspaceProcessServices = registerIpcHandlers() || {};
@@ -700,16 +701,7 @@ function startMainProcess() {
         handleBootFailure(emitFailedBackendStatus(detail), detail);
       });
 
-      registerEmergencyShutdownHandlers(process, {
-        onExit: () => {
-          runEmergencyRuntimeShutdownSync();
-        },
-        onSignal: (signal) => {
-          runEmergencyRuntimeShutdownSync();
-          const exitCode = signal === 'SIGINT' ? 130 : 143;
-          process.exit(exitCode);
-        },
-      });
+      registerEmergencyShutdownHandlers(process, exitHooks);
     },
   });
 }

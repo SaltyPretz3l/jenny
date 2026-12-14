@@ -21,6 +21,7 @@ const durable = require('../../services/host/durable-json');
 const { removeTreeSync } = require('../../services/fs-remove-no-follow');
 const journals = require('../../server/team/boards/board-host-journal');
 const { createTeamBoards } = require('../../server/team/boards/team-boards');
+require('./helpers/no-disk-flush').stubForFile();
 
 const P = 'project_alpha';
 const ALICE = 'member_alice';

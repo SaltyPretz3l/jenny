@@ -90,15 +90,9 @@
     });
   }
 
+  // Row 191: "Set up a model" reopens the first-run sheet, which names the model that fits this computer.
   function noModelCopy(view) {
-    const recommended = view.recommended && view.recommended.tag ? view.recommended : null;
-    const size = recommended ? formatSize(Number(recommended.downloadSizeMb) * 1024 * 1024) : '';
     const subtitle = [jt('hero.noModel.subtitle', 'Jenny needs a model before she can reply.')];
-    if (recommended) {
-      subtitle.push(size
-        ? jt('hero.noModel.fitsWithSize', '{model} fits this computer ({size} download).', { model: recommended.tag, size })
-        : jt('hero.noModel.fits', '{model} fits this computer.', { model: recommended.tag }));
-    }
     const hasButton = typeof actionButton === 'function';
     const link = (action, label) => ({ action, label,
       html: hasButton ? actionButton({ plain: true, className: 'hero-hint-link', label, dataset: { 'hero-action': action } }) : '' });
@@ -110,10 +104,8 @@
     return {
       title: jt('hero.noModel.title', 'Pick a model to start'),
       subtitle: subtitle.join(' '),
-      actionsHtml: (recommended
-        ? button('primary', jt('hero.noModel.download', 'Download {model}', { model: recommended.tag }), 'download', recommended.tag)
-        : '')
-        + button(recommended ? 'secondary' : 'primary', jt('hero.noModel.browse', 'Browse models'), 'browse', ''),
+      actionsHtml: button('primary', jt('hero.noModel.setUp', 'Set up a model'), 'setup', '')
+        + button('secondary', jt('hero.noModel.browse', 'Browse models'), 'browse', ''),
       hint: parts ? parts.map((part) => part.label ?? part).join('') : sentence,
       hintAction: parts && hasButton ? { parts } : null,
       composerLine: jt('hero.noModel.composerLine', 'Send turns on once a model is ready.'),
@@ -250,7 +242,7 @@
       const action = button.dataset.heroAction;
       const tag = button.dataset.heroModel;
       try {
-        if (action === 'download') return await d.startPull?.(tag);
+        if (action === 'setup') return d.windowRef?.jennySetupResume?.();
         if (action === 'cancel-download') return await d.cancelPull?.(tag);
         // cloud, api-key: the ChatGPT and Add provider rows are in Settings › Models.
         if (['browse', 'showFits', 'cloud', 'api-key'].includes(action)) return d.openSettingsSection?.('models');

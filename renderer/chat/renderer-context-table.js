@@ -21,7 +21,7 @@
    Every name, id and title is untrusted text and is escaped. Copy goes through jt(). */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('../shared/string-utils'), require('../inventory/action-button'), require('./renderer-context-preview'), require('../shared/log-view-utils'));
+    module.exports = factory(require('../../shared/string-utils'), require('../inventory/action-button'), require('./renderer-context-preview'), require('../shared/log-view-utils'));
     return;
   }
   root.rendererContextTable = factory(root.stringUtils, root.inventoryActionButton, root.rendererContextPreview, root.logViewUtils);

@@ -4,8 +4,8 @@ const path = require('path');
 const os = require('os');
 
 const { DATA_ERROR_CODES } = require('../backend/error-codes');
+const { buildDefaultArchiveRoot } = require('../data-lifecycle/archive-service');
 const { DataLifecycleService, REMOVAL_CHOICES } = require('../data-lifecycle/data-lifecycle-service');
-const { describeRestoreCandidate } = require('../data-lifecycle/restore-service');
 const { cleanupJennyData } = require('../data-lifecycle/cleanup-service');
 const { StorageUsageService } = require('../data-lifecycle/storage-usage');
 const { CATEGORY_IDS, isCategoryId } = require('../data-lifecycle/storage-usage-registry');
@@ -18,6 +18,7 @@ const {
 const { registerIpcInvokeHandlers } = require('../ipc-contract');
 const { t } = require('../i18n-main');
 const { getStorageRoot } = require('./storage-roots');
+const { createArchiveDestinationGate } = require('./archive-destination-gate');
 const {
   createTrustedSenderAuthorizer,
 } = require('./ipc-sender-authorization');
@@ -95,7 +96,7 @@ function normalizeStorageRequest(payload, kind) {
 }
 
 // getStorageUsage takes nothing (measure every category) or { categoryIds } with
-// 1..7 closed category ids (measure just those). Any other shape or key is refused.
+// 1..8 closed category ids (measure just those). Any other shape or key is refused.
 function normalizeUsageRequest(payload) {
   if (payload === undefined || payload === null) return {};
   if (typeof payload !== 'object' || Array.isArray(payload)) return null;
@@ -184,8 +185,15 @@ function registerDataLifecycleIpcHandlers(ipcMainLike, {
   log = () => {},
   storageUsage = null,
   storageUsageEnabled = () => true,
+  getDefaultArchiveRoot = () => '',
+  now = Date.now,
 } = {}) {
   if (!service) throw new TypeError('registerDataLifecycleIpcHandlers requires service.');
+  // JB-006: one picked archive folder per sender, and main's own question before a plain archive.
+  const archiveGate = createArchiveDestinationGate({
+    dialogImpl: dialog, getWindow: getMainWindow, getDefaultRoot: getDefaultArchiveRoot, now, log,
+  });
+  const senderSlot = (event) => `sender:${event?.sender?.id}`;
   const authorization = {
     authorize: createTrustedSenderAuthorizer({ getMainWindow, log }),
     unauthorizedResult: unauthorizedDataLifecycleResult,
@@ -208,19 +216,11 @@ function registerDataLifecycleIpcHandlers(ipcMainLike, {
     'dataLifecycle.clearCategory': storageRequest('clear', (usage, request) => usage.clearCategory(request)),
     'dataLifecycle.revealCategory': storageRequest('reveal', (usage, request) => usage.revealCategory(request)),
     'dataLifecycle.getOverview': () => noThrow(() => service.getOverview()),
-    'dataLifecycle.chooseArchiveDestination': () => noThrow(async () => {
-      const result = await dialog.showOpenDialog(getMainWindow(), {
-        title: t('main.dialog.dataLifecycle.chooseArchiveFolder', 'Choose Jenny archive folder'),
-        properties: ['openDirectory', 'createDirectory'],
-      });
-      if (result.canceled || !result.filePaths?.[0]) {
-        return dataLifecycleResult('canceled', { destinationRoot: '' });
-      }
-      return dataLifecycleResult('selected', { destinationRoot: result.filePaths[0] });
-    }),
-    'dataLifecycle.createArchive': (_event, payload) => noThrow(() => {
+    'dataLifecycle.chooseArchiveDestination': (event) => noThrow(() => archiveGate.chooseDestination(senderSlot(event))),
+    'dataLifecycle.createArchive': (event, payload) => noThrow(async () => {
       const options = normalizeArchiveOptions(payload);
-      return options ? service.createArchive(options) : invalid();
+      if (!options) return invalid();
+      return (await archiveGate.admit(senderSlot(event), options)) || service.createArchive(options);
     }),
     'dataLifecycle.previewWorkspaceArchive': () => noThrow(() => service.previewWorkspaceArchive()),
     'dataLifecycle.findRestoreCandidates': (_event, payload) => noThrow(async () => {
@@ -233,6 +233,7 @@ function registerDataLifecycleIpcHandlers(ipcMainLike, {
         return dataLifecycleResult('canceled', { candidates: [] });
       }
       try {
+        const { describeRestoreCandidate } = require('../data-lifecycle/restore-service');
         return dataLifecycleResult('selected', { candidates: [describeRestoreCandidate(result.filePaths[0])] });
       } catch (error) {
         return dataLifecycleFailure(error);
@@ -283,9 +284,10 @@ function registerDataLifecycleRuntime(ipcMainLike, {
   const userDataPath = app.getPath('userData');
   const storageRoot = getStorageRoot(app);
   const runtimePath = path.join(homeDir, '.companion');
+  const documentsPath = app.getPath('documents');
   const service = new DataLifecycleService({
     userDataPath,
-    documentsPath: app.getPath('documents'),
+    documentsPath,
     runtimePath,
     storageRoot,
     appVersion: typeof app.getVersion === 'function' ? app.getVersion() : '',
@@ -331,7 +333,9 @@ function registerDataLifecycleRuntime(ipcMainLike, {
   const registration = registerDataLifecycleIpcHandlers(ipcMainLike, {
     service,
     storageUsage,
-    storageUsageEnabled: () => backendService.featureFlags?.data_usage_page !== false,
+    storageUsageEnabled: () => true,
+    // The same root the service archives to when the page names none (shown in the overview).
+    getDefaultArchiveRoot: () => buildDefaultArchiveRoot(documentsPath, process.env, userDataPath),
     dialog,
     getMainWindow,
     sendBridgeEvent,

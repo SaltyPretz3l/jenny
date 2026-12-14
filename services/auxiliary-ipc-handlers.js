@@ -13,6 +13,7 @@ const {
   registerUsageIpcHandlers,
 } = require('./main/ipc-registration/system-ipc');
 const { registerMcpIpcHandlers, registerSetupIpcHandlers } = require('./main/ipc-registration/setup-ipc');
+const { createAppBuiltinOffer } = require('./setup-builtin-offer');
 const {
   registerCompanionIpcHandlers,
   registerHomeIpcHandlers,
@@ -93,7 +94,12 @@ function registerAuxiliaryIpcHandlers({
     backendService, personalityWorkspace, dialog, getMainWindow, getProtectedRoots, log, ipcAuthorization,
   });
   registerRuntimeDiagnosticsIpcHandlers(ipcMainLike, { backendService, ipcAuthorization });
-  registerSetupIpcHandlers(ipcMainLike, { setupService, ollamaInstallService, ipcAuthorization });
+  registerSetupIpcHandlers(ipcMainLike, {
+    setupService, ollamaInstallService, ipcAuthorization,
+    builtinOfferService: createAppBuiltinOffer({
+      backendService, processRef, repoRoot: require('node:path').join(__dirname, '..'), logger: log,
+    }),
+  });
   registerMcpIpcHandlers(ipcMainLike, { mcpDiscoveryService, reaInstallService, ipcAuthorization });
   registerHomeIpcHandlers(ipcMainLike, {
     schedulerService, shellConfigService, homeAssistantService, projectNotesService,

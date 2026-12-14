@@ -136,11 +136,7 @@ function makeHarness({ settings = makeSettings(), accel, managed = null, acceler
 
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
-function createDeferred() {
-  let resolve;
-  const promise = new Promise((res) => { resolve = res; });
-  return { promise, resolve };
-}
+const { createDeferred } = require('./helpers/deferred');
 
 test('starts stopped and startFromSettings honors autostart=false without launching', async () => {
   const h = makeHarness({ settings: makeSettings({ autostart: false }) });

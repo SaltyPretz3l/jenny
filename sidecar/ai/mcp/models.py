@@ -42,6 +42,10 @@ class MCPToolResult:
     trusted_attachments: tuple[dict[str, Any], ...] = ()
     # Live Electron preview only; consumed before outcomes/events are formed.
     preview_image: dict[str, Any] | None = field(default=None, repr=False, compare=False)
+    # Row 237: live Electron per-chat worktree switch; consumed transiently, never persisted.
+    worktree_root_transition: dict[str, Any] | None = field(
+        default=None, repr=False, compare=False
+    )
 
 
 @dataclass(frozen=True)

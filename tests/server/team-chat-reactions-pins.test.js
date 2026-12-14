@@ -16,6 +16,7 @@ const { boundEdits } = require('../../services/host/team-chat-pages');
 const { createTeamChatCommandsFixture } = require('./helpers/team-chat-commands-fixture');
 const { createChatFixture, ALICE, BOB, ALICE_DEVICE } = require('./helpers/team-chat-fixture');
 const { createTeamHttpFixture, waitUntil } = require('./helpers/team-http-fixture');
+require('./helpers/no-disk-flush').stubForFile();
 
 const THUMB = REACTION_EMOJI[0];
 const CHANNEL = 'chan_team';

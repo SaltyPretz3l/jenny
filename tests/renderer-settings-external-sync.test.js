@@ -89,7 +89,7 @@ test('chatUi digest quiet hours fold in through the shared normalizer (row 86)',
   const { sync, state, calls, restore } = makeHarness();
   t.after(restore);
   const support = require('../renderer/shell/renderer-settings-support');
-  assert.equal(support.normalizeDigestQuietStart, require('../renderer/shared/string-utils').normalizeDigestQuietStart, 'one normalizer, not a copy');
+  assert.equal(support.normalizeDigestQuietStart, require('../shared/string-utils').normalizeDigestQuietStart, 'one normalizer, not a copy');
   assert.deepEqual(sync.applyChatUi({ digestQuietStart: '23:30', digestQuietEnd: '07:00' }), ['digestQuietStart']);
   assert.equal(state.digestQuietStart, '23:30');
   assert.deepEqual(sync.applyChatUi({ digestQuietStart: '23:45', digestQuietEnd: '05:30' }).sort(), ['digestQuietEnd', 'digestQuietStart']);

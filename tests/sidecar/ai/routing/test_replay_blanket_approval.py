@@ -30,7 +30,7 @@ from sidecar.ai.config import (
 from sidecar.ai.context.builder import ContextBuilder
 from sidecar.ai.engines.replay import ReplayEngine
 from sidecar.ai.mcp.models import MCPToolDescriptor, MCPToolResult
-from sidecar.ai.routing.router import ChatRouter
+from sidecar.ai.routing.router import AgentKernel
 from sidecar.ai.tools.builtins.artifacts import create_artifact_tool
 from sidecar.ai.tools.workspace import WorkspaceGuard
 from sidecar.runtime.chat import resume_chat_send_response_from_approval_plan
@@ -367,7 +367,7 @@ def _build_replay_router(
     snapshot: ToolPolicySnapshot | None,
     safety_mode: str = "normal",
     script_path: str | None = None,
-) -> ChatRouter:
+) -> AgentKernel:
     workspace = tmp_path / "workspace"
     workspace.mkdir(exist_ok=True)
     config = RuntimeConfig(
@@ -381,7 +381,7 @@ def _build_replay_router(
     )
     engine = ReplayEngine(script_path=script_path or _write_file_script(tmp_path), delay_ms=0)
     engine.load_model("replay-default")
-    return ChatRouter(
+    return AgentKernel(
         config=config,
         engine=engine,
         mcp_client=_FileMCPClient(workspace),  # type: ignore[arg-type]
@@ -395,7 +395,7 @@ def _build_artifact_router(
     script_path: str | None = None,
     snapshot: ToolPolicySnapshot | None = None,
     safety_mode: str = "paranoid",
-) -> ChatRouter:
+) -> AgentKernel:
     workspace = tmp_path / "workspace"
     workspace.mkdir(exist_ok=True)
     (workspace / "plan-context.txt").write_text("plan context", encoding="utf-8")
@@ -424,7 +424,7 @@ def _build_artifact_router(
         delay_ms=0,
     )
     engine.load_model("replay-default")
-    return ChatRouter(
+    return AgentKernel(
         config=config,
         engine=engine,
         mcp_client=_ArtifactMCPClient(workspace),  # type: ignore[arg-type]
@@ -432,7 +432,7 @@ def _build_artifact_router(
     )
 
 
-def _run_oneshot(router: ChatRouter, request_id: str) -> Any:
+def _run_oneshot(router: AgentKernel, request_id: str) -> Any:
     # approvals_pre_granted=False is the real first-send posture: Electron only
     # flips it per-call after an approval round-trip, so this is exactly the
     # state in which the blanket rule must remove the prompt.

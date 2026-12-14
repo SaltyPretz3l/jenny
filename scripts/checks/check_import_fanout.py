@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ast
+from collections.abc import Iterator
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -112,7 +113,7 @@ WIRING_CAPS = {
     # capped (CHAT_PANEL_SUMMARY_FIXES.md). Row 66 (2026-10-20): the count-source
     # ladder owner (context_count) so the next-send estimate counts in the
     # send's units (9 -> 10).
-    (ROOT / "sidecar/ai/context/preview.py").resolve(): 10,
+    (ROOT / "sidecar/ai/context/preview.py").resolve(): 8,
     # Row-48 review (2026-10-09): keep canonical error and request-preference
     # owners explicit instead of importing incidental re-exports through
     # delegate_contracts/config. Parent-reviewed composition edges, exactly 7.
@@ -178,7 +179,9 @@ WIRING_CAPS = {
     # command grant owner, read_only_command_grant (30 -> 31). Explicit security edge.
     # Row 104 S6 (2026-11-03): admission/outcome helpers moved to tool_execution_admission
     # and tool_execution_outcomes (31 -> 30); the security edges above stay in this file.
-    (ROOT / "sidecar/ai/routing/tool_execution.py").resolve(): 30,
+    # Row 235 W4.4 (2026-12-10): routed duplicate collaborator imports through their owners
+    # and extracted lazy dispatch I/O helpers to tool_execution_io (30 -> 13).
+    (ROOT / "sidecar/ai/routing/tool_execution.py").resolve(): 13,
     # Row 102 (2026-11-01): leaves the concrete baseline below (15 -> 16): the
     # read-only dispatch check lets a read-only command through and names the
     # refusal for any other run_command (read_only_command_grant). Security edge.
@@ -206,16 +209,18 @@ CONCRETE_EDGE_BASELINE = {
     # (context_count) and publishes its scale to the engine (15 -> 16).
     # Row 105 W2-G (2026-11-03): the budget preflight moved to chat_decision_preflight (16 -> 14).
     # Row 230 R1: the tool filter and the liveness probe left chat_decision (14 -> 13).
-    (ROOT / "sidecar/ai/routing/chat_decision.py").resolve(): 13,
+    (ROOT / "sidecar/ai/routing/chat_decision.py").resolve(): 12,
     (ROOT / "sidecar/ai/routing/generation_runtime.py").resolve(): 15,
-    (ROOT / "sidecar/ai/routing/generation_runtime_stream.py").resolve(): 12,
     (ROOT / "sidecar/ai/routing/route_policy_runtime.py").resolve(): 12,
-    (ROOT / "sidecar/ai/routing/sub_agent_invocation.py").resolve(): 7,
+    # Row 232 Slice A1 (2026-12-09): sub_agent_invocation.py left this table
+    # once TYPE_CHECKING-only imports stopped counting as runtime fan-out (7 -> 6).
     # tool_loop_calls.py left this table on 2026-12-06: dropping the duplicate
     # parse-success count took it to the limit of 6.
     # Row 207 (2026-12-05): the final-response phases moved to tool_loop_finalize_phases (8 -> 7).
     (ROOT / "sidecar/ai/routing/tool_loop_finalize.py").resolve(): 7,
-    (ROOT / "sidecar/ai/routing/tool_loop_recovery.py").resolve(): 7,
+    # Row 232 Slice A3 (2026-12-09): tool_loop_recovery.py left this table after
+    # approval_with_recovery moved to tool_loop_calls_phases and emit_degradation_status
+    # moved to tool_loop_result (7 -> 6).
     (ROOT / "sidecar/ai/tools/assembly.py").resolve(): 9,
     # 2026-10-19 tool review (C7 #1/#10): the manifest's git commands take the
     # neutralizing config and environment from the git_process owner, and the
@@ -227,11 +232,39 @@ CONCRETE_EDGE_BASELINE = {
 }
 
 
+def _is_type_checking_expr(expr: ast.expr) -> bool:
+    if isinstance(expr, ast.Name):
+        return expr.id == "TYPE_CHECKING"
+    if isinstance(expr, ast.Attribute):
+        return expr.attr == "TYPE_CHECKING" and isinstance(expr.value, ast.Name)
+    return False
+
+
+def _iter_runtime_ast_nodes(root: ast.AST) -> Iterator[ast.AST]:
+    """Yield AST nodes reachable at runtime, skipping ``if TYPE_CHECKING:`` bodies."""
+    stack: list[ast.AST] = [root]
+    while stack:
+        current = stack.pop()
+        yield current
+        if isinstance(current, ast.If):
+            if _is_type_checking_expr(current.test):
+                stack.extend(current.orelse)
+                continue
+            if (
+                isinstance(current.test, ast.UnaryOp)
+                and isinstance(current.test.op, ast.Not)
+                and _is_type_checking_expr(current.test.operand)
+            ):
+                stack.extend(current.body)
+                continue
+        stack.extend(ast.iter_child_nodes(current))
+
+
 def count_internal_imports(path: Path) -> int:
     tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
     imported: set[str] = set()
     package_parts = path.parent.relative_to(ROOT).parts
-    for node in ast.walk(tree):
+    for node in _iter_runtime_ast_nodes(tree):
         if isinstance(node, ast.ImportFrom):
             if node.level:
                 parts = package_parts[:len(package_parts) - node.level + 1]
@@ -275,10 +308,17 @@ def main() -> int:
                 f"CONCRETE_EDGE_BASELINE pin of {pin}; lower the pin (or drop it at "
                 f"{wiring_cap} or fewer)"
             )
-    for pinned in CONCRETE_EDGE_BASELINE:
+    for pinned, pin in CONCRETE_EDGE_BASELINE.items():
         if not pinned.is_file():
             violations.append(
                 f"{pinned.relative_to(ROOT)} is pinned in CONCRETE_EDGE_BASELINE but is gone"
+            )
+            continue
+        wiring_cap = WIRING_CAPS.get(pinned, MAX_IMPORTS)
+        if pin <= wiring_cap:
+            violations.append(
+                f"{pinned.relative_to(ROOT)} has redundant CONCRETE_EDGE_BASELINE pin {pin} "
+                f"(already covered by wiring cap {wiring_cap}); drop it from CONCRETE_EDGE_BASELINE"
             )
 
     if violations:

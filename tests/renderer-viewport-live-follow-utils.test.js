@@ -369,3 +369,24 @@ test('live follow arms the programmatic marker only for a write that moves the v
   liveFollow.startLiveStreamingFollow();
   assert.deepEqual(reasons, ['live_follow'], 'a moving write is still attributed');
 });
+
+test('a reader scroll-away logs chat.follow_released with its path; an already-released follow logs nothing more', () => {
+  const logs = [];
+  const scrollContainer = { scrollTop: 300, scrollHeight: 1000, clientHeight: 400, querySelector() { return null; } };
+  const state = { ui: { followLatest: true } };
+  const liveFollow = createViewportLiveFollowUtils({
+    state,
+    chatThreadScroll: scrollContainer,
+    requestViewportFrame() { return 0; },
+    cancelViewportFrame() {},
+    appendClientLog: (level, event, details) => logs.push({ level, event, details }),
+  });
+  liveFollow.releaseFollowForUserScrollAway('animator_reader_away');
+  liveFollow.releaseFollowForUserScrollAway('animator_reader_away');
+  assert.equal(state.ui.followLatest, false);
+  assert.equal(logs.length, 1);
+  assert.equal(logs[0].event, 'chat.follow_released');
+  assert.equal(logs[0].details.why, 'animator_reader_away');
+  assert.equal(logs[0].details.scrollTop, 300);
+  assert.equal(logs[0].details.scrollHeight, 1000);
+});

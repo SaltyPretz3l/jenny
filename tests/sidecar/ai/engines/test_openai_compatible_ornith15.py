@@ -284,3 +284,77 @@ def test_load_model_reads_the_thinking_control_from_props(monkeypatch: pytest.Mo
     assert engine._local_runtime_capability_sources["thinking"] == "server_props"
     engine.unload_model()
     assert engine._served_thinking_control is None
+
+
+def test_qwen4_props_clamps_medium_effort_caps_thinking_budget_and_enables_parallel_tools(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from sidecar.ai.engines import vllm_engine as vllm_engine_module
+
+    qwen4_props = {
+        "chat_template_caps": {
+            "supports_reasoning_effort": True,
+            "supports_parallel_tool_calls": True,
+            "reasoning_effort_levels": ["low", "high", "xhigh"],
+        },
+        "chat_template": "{%- set enable_thinking = enable_thinking | default(none) -%}",
+    }
+    engine = OpenAICompatibleEngine()
+    monkeypatch.setattr(engine, "_query_models", lambda: [{"id": "qwen4-35b-a3b-ud-q4_k_xl"}])
+    monkeypatch.setattr(vllm_engine_module, "probe_server_modalities", lambda **_kwargs: qwen4_props)
+    engine.load_model("qwen4-35b-a3b-ud-q4_k_xl")
+
+    captured: list[dict[str, object]] = []
+
+    def _post_json(_path: str, payload: dict[str, object]) -> dict[str, object]:
+        captured.append(dict(payload))
+        return {"choices": [{"message": {"content": "ok"}}]}
+
+    engine._service.post_json = _post_json  # type: ignore[method-assign]
+    tool = [{"name": "read_file", "description": "Read a file.", "parameters": {"type": "object"}}]
+
+    engine.generate_with_tools(prompt="hi", tools=tool, reasoning_effort="medium", max_tokens=16_384)
+    engine.generate_with_tools(prompt="hi", tools=tool, reasoning_effort="xhigh", max_tokens=16_384)
+    engine.generate_with_tools(prompt="hi", tools=[], reasoning_effort="default", max_tokens=16_384)
+    engine.generate_with_tools(prompt="hi", tools=[], reasoning_effort="none", max_tokens=16_384)
+
+    medium_req, xhigh_req, default_req, none_req = captured
+    assert medium_req["reasoning_effort"] == "high"
+    assert medium_req["thinking_budget_tokens"] == 7_987
+    assert medium_req["parallel_tool_calls"] is True
+    assert xhigh_req["reasoning_effort"] == "xhigh"
+    assert xhigh_req["thinking_budget_tokens"] == 7_987
+    assert default_req["thinking_budget_tokens"] == 7_987
+    assert "parallel_tool_calls" not in default_req
+    assert none_req["chat_template_kwargs"] == {"enable_thinking": False}
+    assert "thinking_budget_tokens" not in none_req
+
+
+def test_qwen4_without_props_detects_thinking_and_controls_effort(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from sidecar.ai.engines import vllm_engine as vllm_engine_module
+
+    engine = OpenAICompatibleEngine()
+    monkeypatch.setattr(engine, "_query_models", lambda: [{"id": "qwen4-35b-a3b-ud-q4_k_xl"}])
+    monkeypatch.setattr(vllm_engine_module, "probe_server_modalities", lambda **_kwargs: None)
+    engine.load_model("qwen4-35b-a3b-ud-q4_k_xl")
+
+    assert OpenAICompatibleEngine._detect_thinking("qwen4-35b-a3b-ud-q4_k_xl") is True
+    assert engine._thinking is True
+
+    none_payload = _wire_payload(
+        "none",
+        model="qwen4-35b-a3b-ud-q4_k_xl",
+        control=None,
+    )
+    assert none_payload["chat_template_kwargs"] == {"enable_thinking": False}
+    assert none_payload["reasoning_effort"] == "none"
+
+    medium_payload = _wire_payload(
+        "medium",
+        model="qwen4-35b-a3b-ud-q4_k_xl",
+        control=None,
+    )
+    assert medium_payload["chat_template_kwargs"] == {"enable_thinking": True}
+    assert medium_payload["reasoning_effort"] == "high"

@@ -344,4 +344,26 @@ def dispatch_tool_call(  # noqa: PLR0913
     return result
 
 
-__all__ = ["dispatch_tool_call"]
+def admit_synthetic_tool_call(  # noqa: PLR0913 - mirrors admit_scoped_tool_call
+    *,
+    runtime: Any,
+    call: Any,
+    descriptor: Any,
+    tool_arguments: dict[str, Any],
+    visible_arguments: dict[str, Any],
+    builtin_server_name: str,
+    timeout_seconds: float | None,
+) -> None:
+    admit_scoped_tool_call(
+        runtime=runtime,
+        call=call,
+        descriptor=descriptor,
+        tool_arguments=tool_arguments,
+        visible_arguments=visible_arguments,
+        builtin_server_name=builtin_server_name,
+        timeout_seconds=timeout_seconds,
+        inject_trusted_envelope=False,
+    )
+
+
+__all__ = ["admit_synthetic_tool_call", "dispatch_tool_call"]

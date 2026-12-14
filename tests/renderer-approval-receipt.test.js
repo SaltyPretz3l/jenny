@@ -19,7 +19,7 @@ const {
   createTurnReducerState,
   reconcileTurnRows,
 } = require('../renderer/chat/renderer-turn-reducer');
-const { projectTurn, projectTurnRows } = require('../renderer/chat/renderer-turn-row-projector');
+const { projectTurn, projectTurnRows } = require('../renderer/chat/renderer-stream-rehydrate');
 const { createTurnRowToolRenderUtils } = require('../renderer/chat/renderer-turn-row-tool-render-utils');
 const { waitForToolApproval } = require('../services/backend/chat-stream-tool-handling');
 const { CanonicalTurnEventCollector } = require('../services/backend/canonical-turn-event-collector');
@@ -427,7 +427,7 @@ test('a request that waited and ran out, or changed after it was asked, has its 
 
 test('row 221: the step note takes the words of a Team step as text; without them the local label is unchanged', () => {
   const { renderApprovalNote } = require('../renderer/chat/renderer-approval-receipts');
-  const { escapeHtml } = require('../renderer/shared/string-utils');
+  const { escapeHtml } = require('../shared/string-utils');
   const open = (decision) => `<span class="tool-call-meta tool-call-approval-note" data-approval-decision="${decision}">`;
   assert.equal(renderApprovalNote({ decision: 'allowed', approvalScope: 'once' }, escapeHtml), `${open('allowed')}<span aria-hidden="true">✓ </span>Allowed once</span>`);
   assert.equal(renderApprovalNote({ decision: 'denied' }, escapeHtml, ''), `${open('denied')}Denied</span>`);

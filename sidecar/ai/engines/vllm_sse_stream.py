@@ -10,11 +10,20 @@ import uuid
 from typing import TYPE_CHECKING, Any, cast
 
 from sidecar.ai.engines.engine_events import ENGINE_EVENT_PREFILL, EngineEvent, PrefillProgress
-from sidecar.ai.engines.ollama_stream_transport import (
-    raise_if_cancelled as _raise_if_cancelled,
+from sidecar.ai.engines.http_utils import (
+    MAX_PROVIDER_STREAM_LINE_BYTES as _MAX_PROVIDER_STREAM_LINE_BYTES,
 )
-from sidecar.ai.engines.ollama_stream_transport import (
-    register_response_cancel_callback as _register_close_cancel_callback,
+from sidecar.ai.engines.http_utils import (
+    MAX_PROVIDER_STREAM_TOTAL_BYTES as _MAX_PROVIDER_STREAM_TOTAL_BYTES,
+)
+from sidecar.ai.engines.http_utils import (
+    iter_bounded_sse_lines as _shared_iter_bounded_sse_lines,
+)
+from sidecar.ai.engines.http_utils import (
+    iter_cancel_aware_sse_lines as _shared_iter_cancel_aware_sse_lines,
+)
+from sidecar.ai.engines.http_utils import (
+    raise_if_cancelled as _raise_if_cancelled,
 )
 from sidecar.ai.routing.provider_stream_normalizer import (
     FINISH_REASON_INCOMPLETE,
@@ -25,7 +34,6 @@ from sidecar.ai.utils.coercion import (
     coerce_non_negative_int,
     coerce_positive_finite_float,
 )
-from sidecar.runtime.bounded_io import BoundedIOError, iter_bounded_byte_lines
 from sidecar.runtime.vllm_engine_support import GenerationUsage
 
 if TYPE_CHECKING:
@@ -38,51 +46,39 @@ logger = logging.getLogger("sidecar.ai.engines.vllm_engine_generation")
 
 _SSE_DATA_PREFIX = "data: "
 _SSE_DONE_SENTINEL = "[DONE]"
-_MAX_PROVIDER_STREAM_LINE_BYTES = 1024 * 1024
-_MAX_PROVIDER_STREAM_TOTAL_BYTES = 32 * 1024 * 1024
 _MAX_PREFILL_CONTEXT_TOKENS = 1_048_576
 
 
+def _log_vllm_stream_bounded() -> None:
+    logger.warning(
+        "vLLM stream exceeded its bounded transport contract.",
+        extra={
+            "event": "ai.engines.vllm.stream_bounded",
+            "max_line_bytes": _MAX_PROVIDER_STREAM_LINE_BYTES,
+            "max_total_bytes": _MAX_PROVIDER_STREAM_TOTAL_BYTES,
+        },
+    )
+
+
 def _iter_bounded_sse_lines(response: Any):
-    iter_raw = getattr(response, "iter_raw", None)
-    if callable(iter_raw):
-        # No chunk_size: httpx would hold bytes until a whole block filled,
-        # releasing a stream of small deltas in bursts.
-        chunks = iter_raw(chunk_size=None)
-    else:
-        # Deterministic test doubles historically expose only iter_lines().
-        chunks = (
-            f"{line}\n".encode("utf-8", errors="replace")
-            for line in response.iter_lines()
-        )
-    try:
-        for raw_line in iter_bounded_byte_lines(
-            chunks,
-            max_line_bytes=_MAX_PROVIDER_STREAM_LINE_BYTES,
-            max_total_bytes=_MAX_PROVIDER_STREAM_TOTAL_BYTES,
-        ):
-            yield raw_line.decode("utf-8", errors="replace").rstrip("\r\n")
-    except BoundedIOError:
-        logger.warning(
-            "vLLM stream exceeded its bounded transport contract.",
-            extra={
-                "event": "ai.engines.vllm.stream_bounded",
-                "max_line_bytes": _MAX_PROVIDER_STREAM_LINE_BYTES,
-                "max_total_bytes": _MAX_PROVIDER_STREAM_TOTAL_BYTES,
-            },
-        )
-        raise
+    return _shared_iter_bounded_sse_lines(
+        response,
+        max_line_bytes=_MAX_PROVIDER_STREAM_LINE_BYTES,
+        max_total_bytes=_MAX_PROVIDER_STREAM_TOTAL_BYTES,
+        on_bounded_error=_log_vllm_stream_bounded,
+    )
 
 
 def _iter_cancel_aware_sse_lines(response: Any, cancel_handle: Any):
-    unregister_cancel = _register_close_cancel_callback(cancel_handle, response)
-    try:
-        _raise_if_cancelled(cancel_handle)
-        for line in _iter_bounded_sse_lines(response):
-            _raise_if_cancelled(cancel_handle)
-            yield line
-    finally:
-        unregister_cancel()
+    return _shared_iter_cancel_aware_sse_lines(
+        response,
+        cancel_handle,
+        check_cancel=_raise_if_cancelled,
+        register_close=True,
+        max_line_bytes=_MAX_PROVIDER_STREAM_LINE_BYTES,
+        max_total_bytes=_MAX_PROVIDER_STREAM_TOTAL_BYTES,
+        on_bounded_error=_log_vllm_stream_bounded,
+    )
 
 
 def _decode_sse_chunk(line: str) -> dict[str, Any] | None:

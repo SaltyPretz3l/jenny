@@ -9,22 +9,10 @@ are plain module-level functions.
 from __future__ import annotations
 
 import logging
-from dataclasses import replace
 from typing import TYPE_CHECKING, Any, Callable
 
-from sidecar.ai.error_codes import (
-    CMP_LOOP_TOOL_INTERRUPTED,
-    CMP_TOOL_POLICY_DENIED,
-)
-from sidecar.ai.feature_flags import FEATURE_SHELL_HEAD_TAIL_OUTPUT as _HEAD_TAIL
-from sidecar.ai.feature_flags import is_default_on_flag_enabled as _default_on
 from sidecar.ai.routing import delegate as _delegate
-from sidecar.ai.routing import edit_errors as _edit_errors
-from sidecar.ai.routing import harness_helpers as _harness_helpers
-from sidecar.ai.routing import loop_events as _loop_events
 from sidecar.ai.routing import resource_pressure as _resource_pressure
-from sidecar.ai.routing import route_policy_runtime as _route_policy_runtime
-from sidecar.ai.routing import tool_authority as _tool_authority
 from sidecar.ai.routing import tool_dispatch as _tool_dispatch
 from sidecar.ai.routing import tool_execution_admission as _admission
 from sidecar.ai.routing import tool_execution_ask_user_wait as _ask_user_wait
@@ -32,16 +20,7 @@ from sidecar.ai.routing import tool_execution_outcomes as _outcomes
 from sidecar.ai.routing import tool_execution_results as _results
 from sidecar.ai.routing import tool_execution_snapshots as _snap
 from sidecar.ai.routing import tool_execution_tool_handlers as _handlers
-from sidecar.ai.routing import tool_observation as _tool_observation
 from sidecar.ai.routing import tool_resource_deferral as _tool_resource_deferral
-from sidecar.ai.routing import tool_restored_inputs as _tool_restored_inputs
-from sidecar.ai.routing.tool_resolution import contract_entry_for_call
-from sidecar.ai.tools import assembly as _tools_assembly
-from sidecar.ai.tools import plan_artifact_policy as _plan_artifact_policy
-from sidecar.ai.tools import read_only_command_grant as _read_only
-from sidecar.ai.tools.builtins import shell_security as _shell_security
-from sidecar.ai.tools.catalog import BUILTIN_MCP_SERVER_NAME
-from sidecar.ai.tools.policy import ToolPolicyDecision
 from sidecar.runtime import operation_ledger as _operation_ledger
 from sidecar.runtime.chat_models import TerminalChatStateError
 from sidecar.runtime.electron_tool_bridge import (
@@ -49,36 +28,44 @@ from sidecar.runtime.electron_tool_bridge import (
     execute_electron_tool,
 )
 from sidecar.runtime.tool_execution_support import (
-    FEATURE_SHELL_SECURITY,
     MCPError,
     ToolCallRequest,
     ToolExecutionFailure,
-    classify_command,
-    escalate_out_of_root,
-    is_feature_flag_enabled,
+    classify_command,  # noqa: F401 - hub seam for tool_execution_approval & tests
+    is_feature_flag_enabled,  # noqa: F401 - hub seam for tool_execution_approval
     scan_tool_arguments,
 )
 from sidecar.runtime.turn_state import current_live_run_mode_state
 
 if TYPE_CHECKING:
+    from sidecar.ai.routing import edit_errors as _edit_errors  # noqa: F401 - lazy __getattr__
+    from sidecar.ai.routing import tool_restored_inputs as _tool_restored_inputs
+    from sidecar.ai.routing.tool_resolution import (
+        contract_entry_for_call,  # noqa: F401 - lazy __getattr__
+    )
+    from sidecar.ai.tools import (
+        read_only_command_grant as _read_only,  # noqa: F401 - lazy __getattr__
+    )
+    from sidecar.ai.tools.policy import ToolPolicyDecision
     from sidecar.runtime.tool_execution_support import ApprovalRequest, ToolExecutionOutcome
 
-MAX_RESPONSE_CHARS = _harness_helpers.MAX_RESPONSE_CHARS
 # Hub attributes below have consumers outside this module (router.py, tool_recall.py,
-# tool_execution_tool_handlers.py) or are monkeypatch seams in tests; keep each one live.
+# tool_execution_approval.py, tool_execution_tool_handlers.py) or are monkeypatch seams in tests.
+MAX_RESPONSE_CHARS = _results.MAX_RESPONSE_CHARS
+BUILTIN_MCP_SERVER_NAME = _outcomes.BUILTIN_MCP_SERVER_NAME
 assistant_tool_call_message = _results.assistant_tool_call_message
 bounded_tool_output = _results.bounded_tool_output
 tool_result_message = _results.tool_result_message
 _merge_result_metadata = _results.merge_result_metadata
 derive_idempotency_key = _operation_ledger.derive_idempotency_key
 inject_idempotency_key = _operation_ledger.inject_idempotency_key
-increment_counter_for_kernel = _route_policy_runtime.increment_counter_for_kernel
-KIND_TOOL_EXECUTION_FAILED = _tool_observation.KIND_TOOL_EXECUTION_FAILED
-KIND_TOOL_EXECUTION_OBSERVED = _tool_observation.KIND_TOOL_EXECUTION_OBSERVED
-KIND_TOOL_EXECUTION_STARTED = _tool_observation.KIND_TOOL_EXECUTION_STARTED
-blocked_tool_error_code = _tools_assembly.blocked_tool_error_code
-blocked_tool_message = _tools_assembly.blocked_tool_message
-blocked_tool_metadata = _tools_assembly.blocked_tool_metadata
+_route_policy_runtime = _admission._route_policy_runtime
+_tools_assembly = _admission._tools_assembly
+_plan_artifact_policy = _snap._plan_artifact_policy
+increment_counter_for_kernel = _admission.increment_counter_for_kernel
+KIND_TOOL_EXECUTION_FAILED = _outcomes.KIND_TOOL_EXECUTION_FAILED
+KIND_TOOL_EXECUTION_OBSERVED = _outcomes.KIND_TOOL_EXECUTION_OBSERVED
+KIND_TOOL_EXECUTION_STARTED = _outcomes.KIND_TOOL_EXECUTION_STARTED
 execute_delegate_tool = _delegate.execute_delegate_tool
 apply_tool_pressure_backoff = _resource_pressure.apply_tool_pressure_backoff
 build_tool_pressure_backoff_decision = _resource_pressure.build_tool_pressure_backoff_decision
@@ -94,8 +81,9 @@ _blocked_outcome = _admission.blocked_outcome
 _audit_tool_event = _outcomes.audit_tool_event
 
 # Lazy import helpers -- resolved once and cached at module level so that
-# the heavy ``router`` module is *never* imported at module-load time.
+# heavy/runtime-only modules are *never* imported at sidecar startup.
 _router_module: Any = None
+_io_module: Any = None
 
 
 def _router() -> Any:
@@ -107,71 +95,29 @@ def _router() -> Any:
     return _router_module
 
 
+def _io() -> Any:
+    global _io_module
+    if _io_module is None:
+        from sidecar.ai.routing import tool_execution_io as _mod
+
+        _io_module = _mod
+    return _io_module
+
+
+_LAZY_IO_EXPORTS = frozenset({"_edit_errors", "_read_only", "contract_entry_for_call"})
+
+
+def __getattr__(name: str) -> Any:
+    if name in _LAZY_IO_EXPORTS:
+        return getattr(_io(), name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
 logger = logging.getLogger(__name__)
 
 
-# W2-1 live tool-output tail: host-side re-bounding of transport chunk
-# payloads. The builtin server already sanitizes and bounds what it emits, but
-# the notification arrives over an MCP transport any stdio server can write
-# to — treat it as untrusted and re-validate shape + sizes here.
-_MAX_CHUNK_LINES = 50
-_MAX_CHUNK_LINE_CHARS = 4_000
-
-
-# Only run_command streams live output today; scoping the emitter here keeps
-# every other tool's dispatch (and its test fakes) byte-identical.
-_STREAMING_OUTPUT_TOOLS = frozenset({"run_command"})
-
-
 def _build_output_chunk_emitter(runtime: Any, call: ToolCallRequest) -> Any:
-    if runtime is None or not callable(getattr(runtime, "emit", None)):
-        return None
-    tool_name = str(call.tool_id or "")
-    if tool_name not in _STREAMING_OUTPUT_TOOLS:
-        return None
-    call_id = str(call.call_id or "").strip()
-    if not call_id:
-        return None
-
-    def _coerce_count(params: dict[str, Any], key: str) -> int:
-        try:
-            return max(0, int(params.get(key) or 0))
-        except (TypeError, ValueError):
-            return 0
-
-    def _emit(params: Any) -> None:
-        if not isinstance(params, dict):
-            return
-        raw_lines = params.get("lines")
-        lines: list[dict[str, str]] = []
-        if isinstance(raw_lines, list):
-            for item in raw_lines[:_MAX_CHUNK_LINES]:
-                if not isinstance(item, dict):
-                    continue
-                stream = "stderr" if item.get("stream") == "stderr" else "stdout"
-                text = str(item.get("text") or "")[:_MAX_CHUNK_LINE_CHARS]
-                if text:
-                    lines.append({"stream": stream, "text": text})
-        partial = str(params.get("partial") or "")[:_MAX_CHUNK_LINE_CHARS]
-        raw_progress = params.get("test_progress")
-        test_progress = raw_progress if isinstance(raw_progress, dict) else None
-        if not lines and not partial and test_progress is None:
-            return
-        runtime.emit(
-            _loop_events.ToolOutputChunkEvent(
-                call_id=call_id,
-                tool_name=tool_name,
-                sequence=_coerce_count(params, "sequence"),
-                lines=tuple(lines),
-                partial=partial,
-                emitted_lines=_coerce_count(params, "emitted_lines"),
-                dropped_lines=_coerce_count(params, "dropped_lines"),
-                elapsed_ms=_coerce_count(params, "elapsed_ms"),
-                test_progress=test_progress,
-            )
-        )
-
-    return _emit
+    return _io().build_output_chunk_emitter(runtime, call)
 
 
 def _dispatch_tool_call(
@@ -190,6 +136,7 @@ def _dispatch_tool_call(
     on_dispatch_ready: Callable[[], None] | None = None,
     decision_snapshot: Any = None,
 ):
+    io_mod = _io()
     return _tool_dispatch.dispatch_tool_call(
         kernel=kernel, call=call, tool_arguments=tool_arguments, descriptor=descriptor,
         request_id=request_id, session_id=session_id, runtime=runtime,
@@ -200,18 +147,10 @@ def _dispatch_tool_call(
         electron_request_type=ElectronToolBridgeRequest,
         electron_executor=execute_electron_tool, logger=logger,
         on_dispatch_ready=on_dispatch_ready, decision_snapshot=decision_snapshot,
-        read_only_grant=lambda: _read_only.read_only_grant(kernel, call, descriptor, runtime),
+        read_only_grant=lambda: io_mod._read_only.read_only_grant(
+            kernel, call, descriptor, runtime
+        ),
     )
-
-
-def _tool_timeout_for_runtime(
-    kernel: Any,
-    runtime: Any | None,
-    call: ToolCallRequest | None = None,
-) -> float | None:
-    from sidecar.ai.routing import iteration_limits as _iteration_limits
-
-    return _iteration_limits.tool_timeout_for_runtime(kernel._config, runtime, call)
 
 
 def approval_if_needed(
@@ -231,7 +170,7 @@ def approval_if_needed(
     approval_mode: str = "prompt",
     execution_context: Any | None = None,
 ) -> ApprovalRequest | None:
-    # Keep every check per-call for tool_loop_recovery.approval_with_recovery.
+    # Keep every check per-call for tool_loop_calls_phases.approval_with_recovery.
     # The phases live in tool_execution_approval, imported on the first call.
     from sidecar.ai.routing import tool_execution_approval as _approval
 
@@ -273,25 +212,13 @@ def classify_run_command_for_approval(
     descriptor_name: str,
     execution_context: Any | None = None,
 ) -> Any | None:
-    if not is_feature_flag_enabled(kernel._config.feature_flags or {}, FEATURE_SHELL_SECURITY):
-        return None
-    raw_command = _shell_security.shell_command_for_tool(descriptor_name, call.arguments)
-    if raw_command is None:
-        return None
-    powershell = _shell_security.shell_command_uses_powershell(descriptor_name, call.arguments)
-    cwd = call.arguments.get("cwd")
-    # An ALLOWED read must not reach outside the request's root (security review item 1);
-    # a request context without a root binds none, so every path-like argument asks.
-    root = (
-        getattr(execution_context, "root_path", None)
-        if execution_context is not None
-        else getattr(kernel._config, "tools_workspace_root", None)
-    )
-    return escalate_out_of_root(
-        classify_command(raw_command, powershell=powershell),
-        root=root,
-        cwd=cwd if isinstance(cwd, str) else None,
-        powershell=powershell,
+    from sidecar.ai.routing import tool_execution_approval as _approval
+
+    return _approval.classify_run_command_for_approval(
+        kernel,
+        call,
+        descriptor_name=descriptor_name,
+        execution_context=execution_context,
     )
 
 
@@ -341,7 +268,7 @@ def execute_tool(
         nonlocal failure_audited
         if dispatch_started and not failure_audited:
             failure_audited = True
-            code = str(getattr(error, "code", "") or "") or CMP_LOOP_TOOL_INTERRUPTED
+            code = str(getattr(error, "code", "") or "") or _outcomes.CMP_LOOP_TOOL_INTERRUPTED
             _audit_tool_event(runtime, KIND_TOOL_EXECUTION_FAILED, call, error_code=code)
 
     def _mark_dispatch_ready() -> None:
@@ -359,8 +286,10 @@ def execute_tool(
             except TerminalChatStateError as error:
                 _audit_started_failure(error)
                 raise
+
     mod = _router()
     ToolExecutionOutcome_ = mod.ToolExecutionOutcome
+    io_mod = _io()
     request_context = getattr(runtime, "request_context", None)
     refusal = getattr(request_context, "preparation_refusal", None)
     preparation_reason = refusal(call.tool_id) if callable(refusal) else None
@@ -372,30 +301,26 @@ def execute_tool(
         )
     execution_context = getattr(request_context, "execution_context", None)
     logical_turn_id = str(getattr(runtime, "logical_turn_id", "") or request_id)
-    if restored_inputs is not None:
-        frozen_inputs = restored_inputs.bind_for_attempt(
-            call=call, session_id=session_id, logical_turn_id=logical_turn_id,
-            execution_context=execution_context,
-        )
-        _tool_restored_inputs.refuse_restored_mode_drift(
-            frozen_inputs,
-            read_only=bool(getattr(request_context, "read_only", False)),
-            approved_plan=getattr(request_context, "approved_plan", None),
-            trusted_plan_artifact_write=bool(trusted_plan_artifact_write),
-        )
-    else:
-        frozen_inputs = freeze_effective_execution_inputs(
-            kernel, call, session_id=session_id,
-            read_snapshot_cache=read_snapshot_cache, tool_contract=tool_contract,
-            plan_mode=bool(getattr(request_context, "plan_mode", False)),
-            read_only=bool(getattr(request_context, "read_only", False)),
-            approved_plan=getattr(request_context, "approved_plan", None),
-            trusted_plan_artifact_write=trusted_plan_artifact_write,
-            turn_id=logical_turn_id, execution_context=execution_context,
-            request_context=request_context, request_outcomes=request_outcomes,
-        )
+    frozen_inputs = _snap.resolve_execution_inputs(
+        kernel,
+        call,
+        session_id=session_id,
+        logical_turn_id=logical_turn_id,
+        read_snapshot_cache=read_snapshot_cache,
+        tool_contract=tool_contract,
+        trusted_plan_artifact_write=trusted_plan_artifact_write,
+        request_context=request_context,
+        execution_context=execution_context,
+        restored_inputs=restored_inputs,
+        request_outcomes=request_outcomes,
+    )
     scan_tool_arguments(call.arguments, tool_name=call.tool_id)
     visible_tool_arguments = dict(frozen_inputs.visible_tool_arguments)
+    bound_root = (
+        getattr(execution_context, "root_path", None)
+        if execution_context is not None
+        else getattr(getattr(kernel, "_config", None), "tools_workspace_root", None)
+    )
     apply_tool_pressure_backoff(
         tool_name=call.tool_id,
         request_id=request_id,
@@ -403,32 +328,20 @@ def execute_tool(
         runtime=runtime,
         decision=build_tool_pressure_backoff_decision(
             config=getattr(kernel, "_config", None),
-            root=(
-                getattr(execution_context, "root_path", None)
-                if execution_context is not None
-                else getattr(getattr(kernel, "_config", None), "tools_workspace_root", None)
-            ),
+            root=bound_root,
+            tool_name=call.tool_id,
         ),
     )
-    entry, descriptor = contract_entry_for_call(kernel, tool_contract, call.tool_id)
+    entry, descriptor = io_mod.contract_entry_for_call(kernel, tool_contract, call.tool_id)
     if entry is not None and not entry.available:
         _mark_dispatch_ready()
         return _blocked_outcome(ToolExecutionOutcome_, call, entry.reason, visible_tool_arguments)
-    host_allowed, host_reason = _route_policy_runtime.hosted_tool_dispatch_decision(
-        descriptor if descriptor is not None else call.tool_id,
-        getattr(kernel, "_config", None),
-    )
-    if not host_allowed:
-        raise ToolExecutionFailure(
-            code=CMP_TOOL_POLICY_DENIED,
-            message=host_reason or "tool denied by hosted execution policy",
-            retryable=False,
-        )
-    _route_policy_runtime.require_desktop_tool_dispatch(
-        descriptor if descriptor is not None else call.tool_id, getattr(kernel, "_config", None)
-    )
-    _route_policy_runtime.require_helper_write_dispatch(
-        request_context, descriptor, call.tool_id, frozen_inputs.effective_tool_arguments,
+    _admission.enforce_host_and_desktop_dispatch(
+        kernel,
+        request_context,
+        descriptor,
+        call,
+        frozen_inputs.effective_tool_arguments,
         synthetic=call.tool_id in _handlers.SYNTHETIC_TOOL_HANDLERS,
     )
     # Delegate validation normalizes aliases and isolates malformed array items.
@@ -445,18 +358,15 @@ def execute_tool(
     if validation_outcome is not None:
         _mark_dispatch_ready()
         return validation_outcome
-    tool_arguments = dict(frozen_inputs.effective_tool_arguments)
-    # The reserved plan-artifact marker never reaches a handler.
-    tool_arguments.pop(_plan_artifact_policy.PLAN_ARTIFACT_WRITE_ARG, None)
-    timeout_seconds = _tool_timeout_for_runtime(kernel, runtime, call)
+    tool_arguments = _snap.strip_internal_execution_args(frozen_inputs.effective_tool_arguments)
+    timeout_seconds = _ask_user_wait.resolve_tool_timeout_for_runtime(kernel, runtime, call)
     # Sidecar-owned synthetic tools run in-process through one name -> handler table.
     synthetic_handler = _handlers.SYNTHETIC_TOOL_HANDLERS.get(call.tool_id)
     if synthetic_handler is not None:
-        _tool_authority.admit_scoped_tool_call(
+        _tool_dispatch.admit_synthetic_tool_call(
             runtime=runtime, call=call, descriptor=descriptor, tool_arguments=tool_arguments,
             visible_arguments=visible_tool_arguments,
             builtin_server_name=BUILTIN_MCP_SERVER_NAME, timeout_seconds=timeout_seconds,
-            inject_trusted_envelope=False,
         )
         _mark_dispatch_ready()
         return synthetic_handler(
@@ -484,6 +394,13 @@ def execute_tool(
                 tool_arguments["_jenny_session_offline_lockdown"] = (
                     getattr(request_context, "session_offline_lockdown", False) is True
                 )
+            response_max_chars = _results.prepare_read_file_budget(
+                kernel,
+                call,
+                descriptor,
+                tool_arguments,
+                builtin_server_name=BUILTIN_MCP_SERVER_NAME,
+            )
             result = _dispatch_tool_call(
                 kernel=kernel, call=call, descriptor=descriptor,
                 tool_arguments=tool_arguments, admission_arguments=visible_tool_arguments,
@@ -524,41 +441,37 @@ def execute_tool(
         ) from error
     _ask_user_wait.credit_browser_consent_wait(runtime, call, descriptor, result)
     # Row 224 C8b: a builtin write's result gains the file's language-server errors (never raises).
-    result = _edit_errors.add_edit_errors(
+    result = io_mod.apply_edit_errors(
         result, call=call, descriptor=descriptor, runtime=runtime, request_id=request_id,
         session_id=session_id, config=kernel._config,
     )
     result_tool_name = str(result.tool_name or call.tool_id or "")
-    sanitized_output, router_output_truncated = bounded_tool_output(
+    sanitized_output, router_output_truncated, sanitized_full = bounded_tool_output(
         result.output,
         tool_name=result_tool_name,
-        max_chars=MAX_RESPONSE_CHARS,
-        keep_edges=_default_on(getattr(kernel._config, "feature_flags", None), _HEAD_TAIL),
+        max_chars=response_max_chars,
+        keep_edges=True,
+        keep_full=True,
     )
     metadata = _results.merge_result_metadata(result.metadata, audit_metadata)
-    from sidecar.ai.routing import preview_vision as _preview_vision
-
-    delivery, notice = _preview_vision.admit_preview(
-        runtime, getattr(kernel, "_engine", None), call, result, descriptor,
+    _results.attach_spill_note(
+        metadata, root=bound_root, result=result, tool_name=result_tool_name,
+        sanitized_output=sanitized_full, truncated=router_output_truncated,
     )
-    if delivery:
-        metadata["model_delivery_status"] = delivery
-        sanitized_output += "\n" + notice
+    sanitized_output = io_mod.admit_preview_notice(
+        runtime, getattr(kernel, "_engine", None), call, result, descriptor,
+        metadata, sanitized_output,
+    )
+    io_mod.record_worktree_transition(runtime, call, result)
     outcome = _outcomes.finalize_tool_outcome(
         call=call, result=result, descriptor=descriptor, runtime=runtime,
         metadata=metadata, sanitized_output=sanitized_output,
         router_output_truncated=router_output_truncated,
-        max_response_chars=MAX_RESPONSE_CHARS,
+        max_response_chars=response_max_chars,
         visible_tool_arguments=visible_tool_arguments,
         outcome_type=ToolExecutionOutcome_,
     )
     # Row 184 W2: an image read_file or python_execute made is shown to a vision model.
-    delivery, notice = _preview_vision.admit_tool_images(
+    return io_mod.admit_tool_images_outcome(
         runtime, getattr(kernel, "_engine", None), call, outcome, descriptor,
-    )
-    if not delivery:
-        return outcome
-    return replace(
-        outcome, output=f"{outcome.output}\n{notice}",
-        metadata={**outcome.metadata, "model_delivery_status": delivery},
     )

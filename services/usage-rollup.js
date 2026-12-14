@@ -35,9 +35,7 @@ const COST_DECIMALS = 1e6;
 const MAX_COST_USD = 1e12;
 const DAY_KEY_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
 
-function isObject(value) {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-}
+const { isRecord: isObject } = require('./value-utils');
 
 function boundedText(value, limit = MAX_ID_CHARS) {
   return normalizeText(value).slice(0, limit);

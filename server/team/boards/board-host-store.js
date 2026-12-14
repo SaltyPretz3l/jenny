@@ -40,6 +40,7 @@ const idx = require('./board-host-index');
 const journals = require('./board-host-journal');
 const { Answer, answers, codeOf, createBoardLoader, stop } = require('./board-host-load');
 const { createBoardSweep } = require('./board-host-sweep');
+const { createKeyedQueue } = require('../../../services/keyed-queue');
 
 const { LIMITS } = model;
 const { INVALID, LIMIT, NOT_FOUND, READ_ONLY, STORAGE, TRASH, UNAVAILABLE } = answers;
@@ -52,7 +53,7 @@ const CONFLICTS = new Set(['stale', 'exists', 'missing_target']);
 // The applied operations that take an item off a board (the audit's "bulk removal" count).
 const REMOVALS = new Set(['card.remove', 'connector.remove', 'group.remove']);
 
-const isPlainObject = (v) => v !== null && typeof v === 'object' && Object.getPrototypeOf(v) === Object.prototype;
+const { isPlainObject } = require('../../../services/value-utils');
 const isRev = (v) => Number.isSafeInteger(v) && v >= 0;
 const projectKey = (projectId) => `p:${projectId}`;
 const boardKey = (projectId, boardId) => `b:${projectId}/${boardId}`;
@@ -77,7 +78,7 @@ function validProposals(list) {
 }
 
 function createBoardHostStore({ files, clock, makeId, log, limits, onChange = null, pause }) {
-  const queues = new Map();
+  const queue = createKeyedQueue();
   const removedAt = new Map(); // project id -> the ticket of its first removeProject
   let tickets = 0;
 
@@ -93,13 +94,7 @@ function createBoardHostStore({ files, clock, makeId, log, limits, onChange = nu
     }
   }
 
-  function run(key, body) {
-    const result = (queues.get(key) || Promise.resolve()).then(body);
-    const settled = result.then(() => {}, () => {});
-    queues.set(key, settled);
-    settled.then(() => { if (queues.get(key) === settled) queues.delete(key); });
-    return result;
-  }
+  const run = (key, body) => queue.run(key, body);
 
   const gone = (projectId, ticket) => removedAt.has(projectId) && removedAt.get(projectId) < ticket;
 
@@ -486,9 +481,7 @@ function createBoardHostStore({ files, clock, makeId, log, limits, onChange = nu
     const ticket = ++tickets;
     removedAt.set(projectId, Math.min(removedAt.get(projectId) ?? ticket, ticket));
     while (removedAt.size > REMOVED_MAX) removedAt.delete(removedAt.keys().next().value);
-    const tails = [...queues].filter(([key]) => key === projectKey(projectId) || key.startsWith(`b:${projectId}/`))
-      .map(([, tail]) => tail);
-    await Promise.all(tails);
+    await queue.drainMatching((key) => key === projectKey(projectId) || key.startsWith(`b:${projectId}/`));
     return run(projectKey(projectId), () => call(async () => {
       const result = await files.removeProjectDir(projectId);
       forgetProject(projectId);

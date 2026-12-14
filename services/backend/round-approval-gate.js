@@ -38,9 +38,9 @@ function roundApplies(service, toolName, oneOffOnly) {
   }
 }
 
-function exactOrNull(toolName, input) {
+function exactOrNull(toolName, input, sensitiveOptions) {
   try {
-    return buildExactApprovalPresentation(toolName, input);
+    return buildExactApprovalPresentation(toolName, input, sensitiveOptions);
   } catch {
     return null;
   }
@@ -48,7 +48,7 @@ function exactOrNull(toolName, input) {
 
 // The later calls this card may offer with its own: `[{ callId, summary, exactApproval }]`, in order. The list stops
 // at the first hint that is not a well-formed call of the same tool whose exact input can be shown.
-function roundOfferFor(service, { toolName, callId, params, oneOffOnly, exactApproval } = {}) {
+function roundOfferFor(service, { toolName, callId, params, oneOffOnly, exactApproval, sensitiveOptions } = {}) {
   const hints = params?.round_calls;
   if (!roundApplies(service, toolName, oneOffOnly) || !exactApproval?.sha256 || !Array.isArray(hints)) return [];
   const offer = [];
@@ -58,7 +58,7 @@ function roundOfferFor(service, { toolName, callId, params, oneOffOnly, exactApp
     const hintId = isPlainObject(hint) && typeof hint.tool_call_id === 'string' ? hint.tool_call_id.trim() : '';
     if (!hintId || hintId.length > MAX_CALL_ID_CHARS || seen.has(hintId) || hint.tool_name !== toolName
       || !isPlainObject(hint.tool_input)) break;
-    const exact = exactOrNull(toolName, hint.tool_input);
+    const exact = exactOrNull(toolName, hint.tool_input, sensitiveOptions);
     if (!exact?.sha256) break;
     bytes += exact.bytes;
     if (bytes > MAX_ROUND_BYTES) break;

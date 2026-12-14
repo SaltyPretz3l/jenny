@@ -24,7 +24,7 @@ const GPU = { schema_version: 1, sequence: 4, sampled_at: 99, cadence_ms: 15000,
   managed_process: null, external_processes: [], other_process_count: 0, truncated: false,
   warning: { warning_id: null, state: 'clear', since: null, evidence_codes: [], dismissed_until: null, last_confirmed_state: 'clear' } };
 
-function fixture({ telemetry = { schemaVersion: 1, showCounter: false, gpuWarningsEnabled: true }, dismiss } = {}) {
+function fixture({ telemetry = { schemaVersion: 1, showCounter: false, gpuWarningsEnabled: true }, dismiss, modelSplits } = {}) {
   let time = 1_000;
   const timers = new Map();
   let timerId = 0;
@@ -41,7 +41,7 @@ function fixture({ telemetry = { schemaVersion: 1, showCounter: false, gpuWarnin
   const tracker = { dismiss: dismiss || ((id) => (id === WARNING_ID ? { ok: true } : { ok: false, reason: 'stale_warning' })) };
   const intake = createInferenceIntake({ now: () => time });
   const service = createPerformanceService({
-    shellConfig, intake, sampler, tracker, now: () => time,
+    shellConfig, intake, sampler, tracker, now: () => time, modelSplits,
     emitChanged: (event) => events.push(event),
     setTimer: (fn, ms) => { timers.set(++timerId, { fn, at: time + ms }); return timerId; },
     clearTimer: (id) => timers.delete(id),
@@ -59,7 +59,8 @@ function fixture({ telemetry = { schemaVersion: 1, showCounter: false, gpuWarnin
 test('getSnapshot answers settings, the session inference and the GPU snapshot', () => {
   const f = fixture();
   let result = f.service.getSnapshot({ schema_version: 1, session_id: 'sess_1' });
-  assert.deepEqual(Object.keys(result).sort(), ['gpu', 'inference', 'ok', 'settings']);
+  assert.deepEqual(Object.keys(result).sort(), ['gpu', 'inference', 'model_memory_split', 'ok', 'settings']);
+  assert.deepEqual(result.model_memory_split, [], 'no source: an empty list');
   assert.equal(result.ok, true);
   assert.deepEqual(result.settings, { schema_version: 1, show_counter: false, gpu_warnings_enabled: true });
   assert.equal(result.inference, null, 'null before any associated request');
@@ -74,6 +75,23 @@ test('getSnapshot answers settings, the session inference and the GPU snapshot',
   const host = f.service.getSnapshot({ schema_version: 1, session_id: null });
   assert.equal(host.inference, null, 'the host scope never carries inference');
   assert.deepEqual(host.gpu, GPU);
+});
+
+test('model_memory_split comes from the source with the latest GPU sample, only while the counter is on (row 187 W2)', () => {
+  const seen = [];
+  const entry = { model_name: 'Qwen4-35B-A3B', engine: 'llama-server', pid: 4100, available: false, reason: 'not_gguf' };
+  const f = fixture({ modelSplits: (gpu) => { seen.push(gpu); return [entry]; } });
+  assert.deepEqual(f.service.getSnapshot({ schema_version: 1, session_id: 'sess_1' }).model_memory_split, [], 'counter off: not read');
+  assert.equal(seen.length, 0);
+  f.service.updateSettings({ schema_version: 1, show_counter: true });
+  assert.deepEqual(f.service.getSnapshot({ schema_version: 1, session_id: 'sess_1' }).model_memory_split, [entry]);
+  assert.deepEqual(seen, [GPU], 'the same sample the reply carries');
+  const throwing = fixture({ telemetry: { schemaVersion: 1, showCounter: true, gpuWarningsEnabled: false }, modelSplits: () => { throw new Error('disk'); } });
+  const reply = throwing.service.getSnapshot({ schema_version: 1, session_id: 'sess_1' });
+  assert.equal(reply.ok, true, 'a failing source never fails the snapshot');
+  assert.deepEqual(reply.model_memory_split, []);
+  const junk = fixture({ telemetry: { schemaVersion: 1, showCounter: true, gpuWarningsEnabled: false }, modelSplits: () => 'nope' });
+  assert.deepEqual(junk.service.getSnapshot({ schema_version: 1, session_id: 'sess_1' }).model_memory_split, []);
 });
 
 test('getSnapshot rejects anything but the closed request with CMP-PERFORMANCE-0001', () => {
@@ -219,6 +237,21 @@ test('GPU news is emitted only when the state or the warning changes', () => {
     warning: { ...GPU.warning, state: 'possible_spill', warning_id: WARNING_ID } });
   f.service.noteGpuSample();
   assert.equal(f.events.length, count + 2, 'a warning transition is immediate');
+});
+
+test('row 187 W2: while the counter is on, every new sample is news (the rail\'s GPU use refreshes when idle)', () => {
+  const f = fixture({ telemetry: { schemaVersion: 1, showCounter: true, gpuWarningsEnabled: true } });
+  f.service.noteGpuSample();
+  const count = f.events.length;
+  f.setGpu({ ...GPU, sequence: 5, sampled_at: 120 });
+  f.service.noteGpuSample();
+  f.advance(300);
+  assert.equal(f.events.length, count + 1, 'a fresher sample is announced through the rate limit');
+  assert.deepEqual(f.events.at(-1), { session_id: null, terminal: false, scope: 'gpu' });
+  f.service.noteGpuSample();
+  f.advance(300);
+  assert.equal(f.events.length, count + 1, 'the same sample twice is not news');
+  assert.equal(f.service.isCounterOn(), true);
 });
 
 test('dispose stops listening, clears timers and disposes the sampler once', () => {

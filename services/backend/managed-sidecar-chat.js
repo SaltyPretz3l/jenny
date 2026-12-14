@@ -8,6 +8,7 @@ const { resolveSessionTranscriptAnswer } = require('./session-transcript-queries
 const { applySessionTitleAtSend, prepareManagedSession } = require('./managed-sidecar-session-preflight');
 const { validateImageAttachmentsForManagedSend } = require('./managed-sidecar-attachments');
 const { waitForToolApproval } = require('./chat-stream-tool-handling');
+const { createLiveWorkspaceRoot } = require('./chat-stream-background-jobs');
 const {
   createManagedChatStreamRuntime,
 } = require('./chat-stream-managed-runtime');
@@ -88,7 +89,7 @@ async function startManagedSidecarChatStream(service, {
   sessionHandoffPreparation = null, sessionHandoff = null, applicationTurn = '',
 }) {
   const {
-    audioAttachments, exchangeTitle, existingSession, imageAttachments, normalizedAttachments,
+    audioAttachments, videoAttachments, exchangeTitle, existingSession, imageAttachments, normalizedAttachments,
     requestedSessionId, resolvedSessionId, sessionStartDate, textAttachments, transcriptPrompt,
   } = prepareManagedSession(service, {
     sessionId, prompt, visiblePrompt, attachments, normalizedInteractiveResponse, normalizedPreferences,
@@ -142,15 +143,13 @@ async function startManagedSidecarChatStream(service, {
     // CTL-001 anchor reuse: a validated edit-resend anchor re-uses the EDITED
     // durable user message; anything else falls back to a fresh user row.
     const editedAnchorMessageId = activeTurnLease.editedMessageId || '';
-    const canonicalBridgeEnabled = service.featureFlags?.canonical_bridge === true
-      && service.featureFlags?.canonical_turn_events === true;
     const turnEventCollector = new CanonicalTurnEventCollector({
       store: service.sessionStore,
       turnId,
       attemptId: streamId,
       sessionId: resolvedSessionId,
       journal: service.turnEventJournal,
-      canonicalPrimary: canonicalBridgeEnabled,
+      canonicalPrimary: true,
       featureFlags: service.featureFlags || null,
       logger: typeof service._emitServiceLog === 'function'
         ? (level, event, details) => service._emitServiceLog(level, event, details)
@@ -188,7 +187,7 @@ async function startManagedSidecarChatStream(service, {
       turnLease: activeTurnLease, runtimeAdmission,
       getSuspendedDecision: () => controller._runtimeDecisionControl?.suspendedDecision(),
       exchangeTitle, isUserStop: () => controller.signal.reason?.cancel_reason === CANCEL_REASON_USER,
-      turnEventCollector, canonicalBridge: canonicalBridgeEnabled,
+      turnEventCollector,
       onVisibleCompletion: () => {
         streamWatchdog.clear();
       },
@@ -322,7 +321,7 @@ async function startManagedSidecarChatStream(service, {
       const modelTimingStartedAt = Date.now();
       runtimeAssertCurrent?.();
       // streamId: this turn is already in activeStreams (attachController, above), so the engine-switch guard must not count it as somebody else's live response.
-      model = await service._resolveModel(requestedModel, requestedEngine, streamId);
+      model = await service._resolveModel(requestedModel, requestedEngine, streamId, { signal: controller.signal });
       lockdownRequest.assertResolvedEngine(); // catalog hints / engine pins can switch engines during resolution
       // The Live tab's look and the computer tool (row 196) go only to a local engine: decided now that the resolver has picked it (only adds denials).
       requestToolPreferences = withComputerEngineGate(service, withRunViewEngineGate(service, requestToolPreferences));
@@ -459,10 +458,11 @@ async function startManagedSidecarChatStream(service, {
         ...runtime.getEventBase(),
       });
 
+      const liveWorkspaceRoot = createLiveWorkspaceRoot(service, executionAuthority);
       const toolContext = {
         seenToolCalls,
         toolSummaries,
-        workspaceRoot: service.sessionExecutionAuthority.requireCurrent(executionAuthority).root_path || '',
+        get workspaceRoot() { return liveWorkspaceRoot(); },
         executionAuthority,
         model,
         resolvedSessionId,
@@ -486,14 +486,14 @@ async function startManagedSidecarChatStream(service, {
       const sidecarRequestStartedAt = emitManagedTurnPreSendTelemetry(service, {
         recordTimingMarker, resolvedSessionId, streamId, requestTraceId, canonicalSessionMessages,
         effectiveMode, engineType, model, contextPreferences, contextAssemblyBreakdown, preparedMessages,
-        textAttachments, imageAttachments, audioAttachments, requestToolPreferences, normalizedDebugOptions,
+        textAttachments, imageAttachments, audioAttachments, videoAttachments, requestToolPreferences, normalizedDebugOptions,
         sessionTimingStartedAt, contextAssemblyStartedAt, contextAssemblyCompletedAt, promptContributions,
       });
       const chatSendParams = buildManagedChatSendParams(service, {
         resolvedSessionId, requestId, turnId, requestTraceId, promotionLogger, lockdownRequest,
         sessionSummary, sessionMessages, normalizedPreferences, toolContext, safetyPolicy, activeTurnLease,
         sessionStartDate, effectiveMode, normalizedInteractiveResponse, preparedMessages, canonicalSessionMessages,
-        exchangeTitle, requestedModel, requestedEngine, imageAttachments, audioAttachments, memoryPolicy, contextBlocks,
+        exchangeTitle, requestedModel, requestedEngine, imageAttachments, audioAttachments, videoAttachments, memoryPolicy, contextBlocks,
         requestToolPreferences, sessionHandoffPreparation, requestApprovalMode, engineType, normalizedDebugOptions,
         skillInvocation, executionAuthority,
       });

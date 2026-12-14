@@ -1,11 +1,16 @@
-function createDeferred() {
+'use strict';
+
+function deferred() {
   let resolve;
-  const promise = new Promise((resolvePromise) => {
-    resolve = resolvePromise;
+  let reject;
+  const promise = new Promise((res, rej) => {
+    resolve = res;
+    reject = rej;
   });
-  return { promise, resolve };
+  return { promise, resolve, reject };
 }
 
 module.exports = {
-  createDeferred,
+  deferred,
+  createDeferred: deferred,
 };

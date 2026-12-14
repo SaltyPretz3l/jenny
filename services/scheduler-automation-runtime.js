@@ -4,6 +4,30 @@ const crypto = require('crypto');
 const path = require('path');
 
 const { normalizeString } = require('./shared/normalize');
+const { isModelLoadingOrPending, whenModelSettled } = require('./backend/local-engine-status');
+
+function disarmModelSettleRetick(scheduler) {
+  if (!scheduler) return;
+  const unsub = scheduler._unsubModelSettle;
+  scheduler._unsubModelSettle = null;
+  scheduler._waitingForModelSettle = false;
+  if (typeof unsub === 'function') {
+    try { unsub(); } catch (_err) { /* ignore */ }
+  }
+}
+
+function armModelSettleRetick(scheduler) {
+  if (!scheduler || scheduler._waitingForModelSettle) return;
+  if (typeof scheduler.backendService?.on !== 'function') return;
+  scheduler._waitingForModelSettle = true;
+  scheduler._unsubModelSettle = whenModelSettled(scheduler.backendService, () => {
+    scheduler._unsubModelSettle = null;
+    scheduler._waitingForModelSettle = false;
+    if (scheduler.started && scheduler._initialized) {
+      void scheduler.runTick('model_settled');
+    }
+  });
+}
 
 const AUTOMATION_RUN_TASK_NAME = 'automation_run';
 const DEFAULT_AUTOMATION_RUNTIME_BUDGET_MS = 5 * 60 * 1000;
@@ -216,6 +240,9 @@ async function reconcileAutomationRuns(scheduler, tasksPath, tasks) {
       }
     }
   }
+  if (isModelLoadingOrPending(scheduler?.backendService)) {
+    armModelSettleRetick(scheduler);
+  }
   return changed;
 }
 
@@ -241,6 +268,10 @@ function buildAutomationSnapshot({ task, runId, startedAt, workspaceRoot, result
 }
 
 async function dispatchAutomationTask(scheduler, tasksPath, task) {
+  if (isModelLoadingOrPending(scheduler?.backendService)) {
+    armModelSettleRetick(scheduler);
+    return { status: 'deferred', task: task.task, reason: 'model_loading' };
+  }
   const taskId = normalizeString(task.id);
   const startedAt = scheduler.nowProvider().toISOString();
   const runId = buildAutomationRunId({ taskId, startedAt });
@@ -318,7 +349,9 @@ async function dispatchAutomationTask(scheduler, tasksPath, task) {
 
 module.exports = {
   AUTOMATION_RUN_TASK_NAME,
+  armModelSettleRetick,
   buildAutomationRunId,
+  disarmModelSettleRetick,
   dispatchAutomationTask,
   hasActiveAutomationRun,
   reconcileAutomationRuns,

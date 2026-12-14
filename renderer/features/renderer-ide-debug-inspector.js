@@ -39,7 +39,7 @@
   const asyncFence = globalRef.rendererAsyncFence
     || (typeof require === 'function' ? require('../shared/async-fence') : {});
   const ansiStreamUtils = globalRef.rendererAnsiStreamUtils
-    || (typeof require === 'function' ? require('../shared/ansi-stream-utils') : {});
+    || (typeof require === 'function' ? require('../../shared/ansi-stream-utils') : {});
 
   const ACTION_ID = 'jenny.debug.inspect-node';
   const ACTION_LABEL = jt('ide.debug.actionLabel', 'Debug this file (Node Inspector)');

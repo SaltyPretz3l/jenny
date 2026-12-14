@@ -25,7 +25,7 @@ const MAX_PATHS = 50;
 // write-back refused with why, and applied files that run later on this computer.
 const REFUSED_REASONS = new Set(['protected', 'conflict', 'type_changed', 'outbox_invalid', 'parent_invalid',
   'path_invalid', 'path_short_name', 'path_reserved_name', 'symlink', 'special', 'hardlink',
-  'unreadable', 'not_empty', 'write_failed', 'unknown']);
+  'unreadable', 'not_empty', 'write_failed', 'sensitive', 'unknown']);
 const MAX_REFUSED_PATHS = 50;
 const MAX_HOST_RUN_PATHS = 20;
 const MAX_COUNT = 100000;

@@ -292,16 +292,16 @@ test('measureComposerToolbar counts the Chat chip, the break after the group, an
 });
 
 test('chat and dock share the one-line fit and natural slot widths', () => {
-  const fs = require('node:fs');
-  const path = require('node:path');
-  const root = path.join(__dirname, '..');
-  const stripComments = (css) => css.replace(/\/\*[\s\S]*?\*\//g, '');
-  const fitCss = stripComments(fs.readFileSync(path.join(root, 'styles', 'chat-composer-fit.css'), 'utf8'));
-  const dockCss = stripComments(fs.readFileSync(path.join(root, 'styles', 'ide-chat-dock.css'), 'utf8'));
-  assert.match(fitCss, /:is\(\.chat-view, \.ide-chat-dock-body\) \.composer \.composer-toolbar\s*\{[^}]*flex-wrap: nowrap;/);
-  assert.match(fitCss, /:is\(\.chat-view, \.ide-chat-dock-body\) \.composer:not\(\[data-toolbar-compact\]\)[^{]*\{[^}]*flex-shrink: 0;/);
-  assert.doesNotMatch(dockCss, /#composer[^{}]*\{[^}]*order:|\.composer-toolbar-(?:left|right)[^{]*\{[^}]*display: contents;|flex: 1 1 0;/);
-  assert.equal(/composer-settings-group|data-toolbar-compact/.test(dockCss), false, 'the dock never styles the group or the compact state');
+  const { assertDeclares, loadCascade } = require('./helpers/css-cascade');
+  const css = loadCascade(), shared = ':is(.chat-view, .ide-chat-dock-body) .composer';
+  assertDeclares(css, `${shared} .composer-toolbar`, { 'flex-wrap': 'nowrap' });
+  const slots = css.rulesMatching((rule) => rule.selectors.some((selector) => selector.startsWith(`${shared}:not([data-toolbar-compact])`)));
+  assert.ok(slots.some((rule) => rule.declarations.some(([prop, value]) => prop === 'flex-shrink' && value === '0')), 'a natural-width slot never shrinks');
+  const dock = css.rules.filter((rule) => rule.sheet === 'styles/ide-chat-dock.css'); // claims about the dock's own sheet; the fit sheet styles the group
+  assert.ok(dock.length > 0, 'the dock sheet is in the cascade');
+  const has = (rule, test) => rule.declarations.some(([prop, value]) => test(prop, value));
+  assert.deepEqual(dock.filter((rule) => (rule.selector.includes('#composer') && has(rule, (prop) => prop === 'order')) || (/\.composer-toolbar-(?:left|right)/.test(rule.selector) && has(rule, (prop, value) => prop === 'display' && value === 'contents')) || has(rule, (prop, value) => prop === 'flex' && value === '1 1 0')).map((rule) => rule.selector), []);
+  assert.deepEqual(dock.filter((rule) => /composer-settings-group|data-toolbar-compact/.test(rule.selector)).map((rule) => rule.selector), [], 'the dock never styles the group or the compact state');
 });
 
 test('the settings group owns the project slot while the remaining rail controls stay siblings', async (t) => {
@@ -695,4 +695,42 @@ test('a press on a row label (focus leaves to nothing) keeps the compact list op
   assert.equal(ctx.settings.isOpen(), true);
   ctx.byId('outside').focus();
   assert.equal(ctx.settings.isOpen(), false);
+});
+
+test('a chip added on the left or a longer project name rechecks the fit; the left popover does not', async (t) => {
+  const html = MARKUP
+    .replace('<button type="button" id="attach"></button>',
+      '<button type="button" id="attach"></button><div class="composer-toggle-slot"><span id="composerChatChipHost"><button type="button" class="inv-chip">Tools</button></span>'
+      + '<div class="inv-popover composer-chat-panel" hidden><p id="toolsList"></p></div></div>')
+    .replace('<div class="composer-plan-usage-slot"></div>',
+      '<div class="composer-plan-usage-slot"></div><div class="composer-project-pill-slot"><button type="button" class="inv-chip"><span class="inv-chip-label">General</span></button></div>');
+  const ctx = mount(t, { html });
+  ctx.flush();
+  assert.equal(ctx.composer.hasAttribute('data-toolbar-compact'), false);
+
+  // The Browser chip lands after the first fit, with no toolbar resize: the row must fold instead of spilling past Send.
+  ctx.measured.reading = { available: 500, needed: 560 };
+  const browser = ctx.doc.createElement('button');
+  browser.className = 'inv-chip composer-browser-chip';
+  ctx.doc.getElementById('composerChatChipHost').appendChild(browser);
+  await ctx.settle();
+  ctx.flush();
+  assert.equal(ctx.composer.hasAttribute('data-toolbar-compact'), true, 'the left chip collapses the overflowing row');
+
+  ctx.measured.reading = { available: 900, needed: 600 };
+  ctx.settings.recheck();
+  ctx.flush();
+  ctx.flush();
+  assert.equal(ctx.composer.hasAttribute('data-toolbar-compact'), false);
+
+  const before = ctx.measured.count;
+  ctx.group.querySelector('.composer-project-pill-slot .inv-chip-label').textContent = 'Incremental Base2';
+  await ctx.settle();
+  ctx.flush();
+  assert.equal(ctx.measured.count, before + 1, 'a renamed project measures once');
+
+  ctx.doc.getElementById('toolsList').textContent = 'browser_open';
+  await ctx.settle();
+  ctx.flush();
+  assert.equal(ctx.measured.count, before + 1, 'the Tools popover\'s contents measure nothing');
 });

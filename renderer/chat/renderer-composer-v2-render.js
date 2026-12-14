@@ -10,6 +10,7 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function (inventoryActionButton, inventoryChip, composerState) {
   'use strict';
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
+  const jtn = (key, count, params, one, other) => (globalThis.jennyI18n?.tn ? globalThis.jennyI18n.tn(key, count, params, one, other) : jt.call(null, key, count === 1 ? one : other, params));
   const BLOCKED_SEND_REASONS = Object.freeze({
     NO_SESSION: jt('composer.sendBlocked.noSession', 'Start a conversation first.'),
     NOT_AUTHENTICATED: jt('composer.sendBlocked.notAuthenticated', 'Sign in to send messages.'),
@@ -423,10 +424,20 @@
   // { text, tone } for the line, or null when it has nothing to add. A running reply alone says
   // nothing here (2026-12-05: "Jenny is working" repeated the steady line, the Stop button and the
   // jump button); the line speaks only when it tells you something: a draft will queue, or a card
-  // above waits for your answer.
-  function describeComposerStatus({ running = false, waiting = false, queueHint = false, runModeLabel = '' } = {}) {
+  // above waits for your answer. `waiting` is a tool approval. A question card waiting in the pane
+  // (`question: { picks, hasText }`) is already told by the card, so its line says only how a typed
+  // message joins the card's picks, and nothing while none are clicked (ask_user overhaul, C11).
+  function describeComposerStatus({ running = false, waiting = false, question = null, queueHint = false, runModeLabel = '' } = {}) {
     if (!running) return null;
     if (waiting) return { text: jt('composer.status.waiting', 'Waiting for your answer above.'), tone: 'pending' };
+    if (question) {
+      const count = Math.max(0, Number(question.picks) || 0);
+      if (!count) return null;
+      const params = { count };
+      return { tone: 'pending', text: question.hasText
+        ? jtn('chat.questions.composerMergeSending', count, params, 'Sends with your {count} pick', 'Sends with your {count} picks')
+        : jtn('chat.questions.composerMergeHint', count, params, 'Anything you type is sent with your {count} pick', 'Anything you type is sent with your {count} picks') };
+    }
     if (!queueHint) return null;
     return { text: jt('composer.status.enterQueuesAlone', 'Enter queues your message (runs in {runMode})', { runMode: runModeLabel }), tone: 'active' };
   }

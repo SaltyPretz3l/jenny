@@ -36,7 +36,7 @@ async function handleElectronToolRequest(client, message) {
   const params = message.params && typeof message.params === 'object' ? message.params : {};
   const requestId = String(params.request_id || '').trim();
   const handler = requestId ? client.electronToolHandlers.get(requestId) : null;
-  if (requestId && client._batch4TransportEnabled() && client._isCancelledRequestKey(requestId)) {
+  if (requestId && client._isCancelledRequestKey(requestId)) {
     client.logger?.('WARN', 'sidecar.late_electron_tool_request', {
       request_id: requestId, trace_id: String(params.trace_id || requestId).trim() || requestId,
       late_event: true, incoming_method: 'tool.execute_electron', incoming_id: message.id,

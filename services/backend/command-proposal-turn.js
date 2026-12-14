@@ -24,6 +24,7 @@ const { t } = require('../i18n-main');
 const { API_VERSION } = require('./sidecar-client');
 const { CANCEL_DRAIN_MS, commandExecuteProposal } = require('./sidecar-client-command-proposal');
 const { waitForToolApproval, handleToolNotification } = require('./chat-stream-tool-handling');
+const { createLiveWorkspaceRoot } = require('./chat-stream-background-jobs');
 const { createManagedChatStreamRuntime } = require('./chat-stream-managed-runtime');
 const { CanonicalTurnEventCollector } = require('./canonical-turn-event-collector');
 const { buildManagedSidecarChatSendOptions } = require('./electron-tool-bridge');
@@ -201,11 +202,9 @@ async function startCommandProposalTurn(service, { work, proposal, turnLease, ru
     let terminalSettledAt;
     let requestSent = false;
     let commandOutcome = null;
-    const canonicalBridge = service.featureFlags?.canonical_bridge === true
-      && service.featureFlags?.canonical_turn_events === true;
     const turnEventCollector = new CanonicalTurnEventCollector({
       store: service.sessionStore, turnId, attemptId: streamId, sessionId,
-      journal: service.turnEventJournal, canonicalPrimary: canonicalBridge,
+      journal: service.turnEventJournal, canonicalPrimary: true,
       featureFlags: service.featureFlags || null,
       logger: typeof service._emitServiceLog === 'function'
         ? (level, event, details) => service._emitServiceLog(level, event, details) : null,
@@ -224,7 +223,7 @@ async function startCommandProposalTurn(service, { work, proposal, turnLease, ru
     const runtime = createManagedChatStreamRuntime({
       service, resolvedSessionId: sessionId, streamId, traceId: streamId, normalizedPreferences,
       normalizedInteractiveResponse: null, normalizedAttachments: [], transcriptPrompt, userMessageId,
-      turnLease, runtimeAdmission, turnEventCollector, canonicalBridge,
+      turnLease, runtimeAdmission, turnEventCollector,
       isUserStop: () => controller.signal.reason?.cancel_reason === CANCEL_REASON_USER,
       onVisibleCompletion: () => watchdog.clear(),
     });
@@ -250,9 +249,10 @@ async function startCommandProposalTurn(service, { work, proposal, turnLease, ru
       if (!client?.process || client.connected === false) {
         throw refusal('command_proposal_sidecar_unavailable', FAULT_ERROR);
       }
+      const liveWorkspaceRoot = createLiveWorkspaceRoot(service, executionAuthority);
       const toolContext = {
         seenToolCalls: new Set(), toolSummaries: new Map(),
-        workspaceRoot: service.sessionExecutionAuthority.requireCurrent(executionAuthority).root_path || '',
+        get workspaceRoot() { return liveWorkspaceRoot(); },
         executionAuthority, model: 'command', resolvedSessionId: sessionId, streamId,
         adapter: runtime.adapter, turnEventCollector,
         get eventBase() { return runtime.getEventBase(); },

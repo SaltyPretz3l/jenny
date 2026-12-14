@@ -13,7 +13,7 @@
 //   write also needs the CSRF header derived from that session.
 // - Static files come from a memory map built at start; no request path ever
 //   reaches the file system.
-// - Sockets are tracked so stop, revoke and Forget All sever them at once.
+// - Sockets are tracked by device and origin, so stop, revoke, sign-out, Forget All and a dropped origin sever them at once.
 //
 // This module owns no policy: the command router, the pairing service, the
 // asset store and the event bus are handed in.
@@ -25,13 +25,15 @@ const { parsePairRequest } = require('./remote-contracts');
 const { createDeviceActor, transportCapabilities } = require('./remote-policy');
 const { csrfMatches } = require('./remote-device-store');
 const { assertBindableAddress, isPrivateIpv4 } = require('./remote-lan-bind');
+const { readBodyBytes } = require('../host/http-primitives');
 
 const LOOPBACK = '127.0.0.1';
 const API = REMOTE_LIMITS.API_PREFIX;
 const COOKIE_HTTPS = '__Host-jenny-remote';
 const COOKIE_HTTP = 'jenny-remote';
 const CSRF_HEADER = 'x-jenny-csrf';
-// Tailscale Serve adds the tailnet client's address here (UNVERIFIED against its source; absent means loopback).
+// Read on the Tailscale Serve entry only: Serve adds the tailnet client's address here (UNVERIFIED against its
+// source; absent means loopback). A custom HTTPS origin's proxy may pass a client's header through, so it is never read there (D3).
 const FORWARDED_FOR_HEADER = 'x-forwarded-for';
 const FORWARDED_FOR_MAX = 256;
 const PAIR_BODY_MAX_BYTES = 4 * 1024;
@@ -39,6 +41,7 @@ const COOKIE_HEADER_MAX = 4096;
 const HOST_MAX = 255;
 const MAX_CONNECTIONS = 64;
 const ASSET_ID_RE = /^rasset_[a-f0-9]{32}$/;
+const SESSION_ASSET_RE = /^\/sessions\/([A-Za-z0-9][A-Za-z0-9._:@-]{0,127})\/assets\/([A-Za-z0-9][A-Za-z0-9._:-]{0,127})$/;
 const TOKEN_RE = /^[A-Za-z0-9_-]{16,128}$/;
 const UPLOAD_KINDS = Object.freeze({
   image: REMOTE_LIMITS.UPLOAD_IMAGE_MAX_BYTES,
@@ -113,31 +116,9 @@ function sendError(response, err, extraHeaders) {
 // Reads at most `limit` bytes. A body that declares or delivers more ends the
 // connection: the rest is never read.
 function readBody(request, limit) {
-  return new Promise((resolve, reject) => {
-    const declared = header(request, 'content-length');
-    if (declared && (!/^\d{1,12}$/.test(declared) || Number(declared) > limit)) {
-      reject(remoteError('payload_too_large'));
-      return;
-    }
-    const chunks = [];
-    let size = 0;
-    let done = false;
-    const finish = (fn, value) => {
-      if (done) return;
-      done = true;
-      fn(value);
-    };
-    request.on('data', (chunk) => {
-      size += chunk.length;
-      if (size > limit) {
-        finish(reject, remoteError('payload_too_large'));
-        return;
-      }
-      chunks.push(chunk);
-    });
-    request.on('end', () => finish(resolve, Buffer.concat(chunks, size)));
-    request.on('error', () => finish(reject, remoteError('invalid_request', 'body')));
-    request.on('aborted', () => finish(reject, remoteError('invalid_request', 'body')));
+  return readBodyBytes(request, limit, {
+    onTooLarge: () => remoteError('payload_too_large'),
+    onError: () => remoteError('invalid_request', 'body'),
   });
 }
 
@@ -162,14 +143,14 @@ function decodeName(value) {
   }
 }
 
-// The client a pairing attempt is counted against: the socket's address, except
-// on the loopback listener, where the only peer is a local proxy (Tailscale
-// Serve, or the owner's HTTPS proxy) and the last hop of its forwarded address
-// names the real client. A header that is missing or is not an address leaves
-// the loopback address as the key. The LAN listener never trusts a header.
-function clientAddressOf(request, listener) {
+// The client a pairing attempt is counted against, for the origin entry it came in on: the socket's
+// address, except on loopback, where the peer is a local proxy. Behind Tailscale Serve the last hop of the
+// forwarded address names the client (missing or not an address: the loopback address is the key); behind
+// any other loopback origin every attempt shares one key per origin. The LAN listener never trusts a header.
+function clientAddressOf(request, entry) {
   const direct = String(request.socket?.remoteAddress || '').replace(/^::ffff:/, '');
-  if (listener !== 'loopback' || (direct !== LOOPBACK && direct !== '::1')) return direct;
+  if (entry?.listener !== 'loopback' || (direct !== LOOPBACK && direct !== '::1')) return direct;
+  if (entry.kind !== 'tailscale') return `origin:${entry.origin}`;
   const raw = header(request, FORWARDED_FOR_HEADER);
   if (!raw || raw.length > FORWARDED_FOR_MAX) return direct;
   const last = raw.split(',').pop().trim();
@@ -196,12 +177,15 @@ function createRemoteHttpServer({
   onError = () => {},
 } = {}) {
   if (typeof getOrigins !== 'function' || !deviceStore || !pairing || !eventBus
-    || typeof dispatch !== 'function' || !assets || typeof assets.precheck !== 'function') {
+    || typeof dispatch !== 'function' || !assets || typeof assets.precheck !== 'function' || typeof assets.reserve !== 'function') {
     throw new TypeError('remote_http_server_dependencies');
   }
   const servers = new Map(); // listener -> http.Server
   const sockets = new Set();
   const deviceSockets = new Map(); // device id -> Set<socket>
+  const originSockets = new Map(); // origin -> Set<socket>, recorded once a request's Host matched it
+  // A socket carrying a pair request is not cut by the session it is replacing.
+  const pairingSockets = new WeakSet();
   let heartbeat = null;
   let closing = false;
   const uploadLimiter = createSlidingWindowLimiter({
@@ -229,20 +213,23 @@ function createRemoteHttpServer({
     return origin === entry.origin;
   }
 
-  function bindSocket(request, deviceId) {
-    const socket = request.socket;
+  function bindTo(map, key, socket) {
     if (!socket) return;
-    let set = deviceSockets.get(deviceId);
+    let set = map.get(key);
     if (!set) {
       set = new Set();
-      deviceSockets.set(deviceId, set);
+      map.set(key, set);
     }
     if (set.has(socket)) return;
     set.add(socket);
     socket.once('close', () => {
       set.delete(socket);
-      if (set.size === 0 && deviceSockets.get(deviceId) === set) deviceSockets.delete(deviceId);
+      if (set.size === 0 && map.get(key) === set) map.delete(key);
     });
+  }
+
+  function bindSocket(request, deviceId) {
+    bindTo(deviceSockets, deviceId, request.socket);
   }
 
   // -> { actor, session, token } or throws unauthorized.
@@ -291,11 +278,10 @@ function createRemoteHttpServer({
     if (!isJsonRequest(request)) throw remoteError('invalid_request', 'content_type');
     const body = parseJsonBody(await readBody(request, PAIR_BODY_MAX_BYTES));
     const pairRequest = parsePairRequest(body);
-    const paired = pairing.redeem(pairRequest, {
-      origin: entry.origin,
-      transport: entry.transport,
-      remoteAddress: clientAddressOf(request, entry.listener),
-    });
+    const proof = { origin: entry.origin, transport: entry.transport, remoteAddress: clientAddressOf(request, entry) };
+    let paired;
+    if (request.socket) pairingSockets.add(request.socket);
+    try { paired = pairing.redeem(pairRequest, proof); } finally { pairingSockets.delete(request.socket); }
     const actor = createDeviceActor({
       deviceId: paired.device.device_id,
       label: paired.device.label,
@@ -374,8 +360,11 @@ function createRemoteHttpServer({
       scope: header(request, 'x-jenny-asset-scope') || 'personal',
       targetId: header(request, 'x-jenny-asset-target'),
     };
-    assets.precheck(actor, meta, { size: declaredLength(request) });
-    return { actor, kind, meta };
+    const size = declaredLength(request);
+    assets.precheck(actor, meta, { size });
+    // JB-012: the body's bytes count against the waiting-uploads cap while it is read.
+    const release = assets.reserve(actor.device_id, kind, size);
+    return { actor, kind, meta, release };
   }
 
   async function handleUpload(request, response, entry) {
@@ -386,12 +375,18 @@ function createRemoteHttpServer({
       unreadBodies.add(request);
       throw err;
     }
-    const { actor, kind, meta } = admitted;
-    const bytes = await readBody(request, UPLOAD_KINDS[kind]);
-    if (bytes.length === 0) throw remoteError('invalid_request', 'empty');
-    assertStillPaired(actor);
-    const stored = await assets.upload(actor, meta, bytes);
-    sendJson(response, 200, { ok: true, data: stored });
+    const { actor, kind, meta, release } = admitted;
+    // Given back once: when the upload ends, fails, or the phone drops the connection.
+    response.once('close', release);
+    try {
+      const bytes = await readBody(request, UPLOAD_KINDS[kind]);
+      if (bytes.length === 0) throw remoteError('invalid_request', 'empty');
+      assertStillPaired(actor);
+      const stored = await assets.upload(actor, meta, bytes);
+      sendJson(response, 200, { ok: true, data: stored });
+    } finally {
+      release();
+    }
   }
 
   async function handleAssetRead(request, response, entry, assetId) {
@@ -404,6 +399,21 @@ function createRemoteHttpServer({
       'Content-Type': inline ? found.mime : 'application/octet-stream',
       'Content-Length': found.bytes.length,
       'Content-Disposition': inline ? 'inline' : 'attachment',
+    });
+    response.end(found.bytes);
+  }
+
+  async function handleSessionAssetRead(request, response, entry, sessionId, attachmentId) {
+    if (!originOk(request, entry, false)) throw remoteError('unauthorized', 'origin');
+    const { actor } = authenticate(request, entry);
+    if (typeof assets.readSessionImage !== 'function') throw remoteError('not_found');
+    const found = await assets.readSessionImage(actor, sessionId, attachmentId);
+    if (!found || found.inline !== true || !INLINE_MIMES.has(found.mime)) throw remoteError('not_found');
+    response.writeHead(200, {
+      ...baseHeaders(),
+      'Content-Type': found.mime,
+      'Content-Length': found.bytes.length,
+      'Content-Disposition': 'inline',
     });
     response.end(found.bytes);
   }
@@ -433,6 +443,7 @@ function createRemoteHttpServer({
       sendJson(response, 421, { ok: false });
       return;
     }
+    bindTo(originSockets, entry.origin, request.socket);
     const method = request.method;
     const rawUrl = typeof request.url === 'string' ? request.url : '';
     const queryAt = rawUrl.indexOf('?');
@@ -451,6 +462,10 @@ function createRemoteHttpServer({
       if (sub.startsWith('/assets/') && method === 'GET') {
         const assetId = sub.slice('/assets/'.length);
         if (ASSET_ID_RE.test(assetId)) return handleAssetRead(request, response, entry, assetId);
+      }
+      if (method === 'GET' && sub.startsWith('/sessions/')) {
+        const match = SESSION_ASSET_RE.exec(sub);
+        if (match) return handleSessionAssetRead(request, response, entry, match[1], match[2]);
       }
       throw remoteError('not_found');
     }
@@ -533,7 +548,7 @@ function createRemoteHttpServer({
     closing = true;
     if (heartbeat) clearInterval(heartbeat);
     heartbeat = null;
-    for (const socket of [...sockets]) socket.destroy();
+    destroyAll(sockets);
   }
 
   function close() {
@@ -546,18 +561,22 @@ function createRemoteHttpServer({
     }))).then(() => undefined);
   }
 
-  // Drops every open connection and keeps listening (Forget All).
-  function dropConnections() {
-    for (const socket of [...sockets]) socket.destroy();
-  }
-
-  // Drops every connection that authenticated as this device.
-  function severDevice(deviceId) {
-    const set = deviceSockets.get(deviceId);
-    if (!set) return 0;
-    const open = [...set];
+  function destroyAll(list) {
+    const open = [...list];
     for (const socket of open) socket.destroy();
     return open.length;
+  }
+
+  // Drops every open connection and keeps listening (Forget All).
+  const dropConnections = () => { destroyAll(sockets); };
+  // Drops every connection that authenticated as this device.
+  const severDevice = (deviceId) => destroyAll(deviceSockets.get(deviceId) || []);
+  // JB-010: drops every connection that came in on these origins (they left the table).
+  const severOrigins = (origins) => destroyAll(new Set(origins.flatMap((origin) => [...(originSockets.get(origin) || [])])));
+  // Drops this device's connections on one origin only (a sign-out there, or a session replaced there).
+  function severDeviceOrigin(deviceId, origin) {
+    const onOrigin = originSockets.get(origin) || new Set();
+    return destroyAll([...(deviceSockets.get(deviceId) || [])].filter((socket) => onOrigin.has(socket) && !pairingSockets.has(socket)));
   }
 
   return Object.freeze({
@@ -565,6 +584,8 @@ function createRemoteHttpServer({
     sever,
     close,
     severDevice,
+    severOrigins,
+    severDeviceOrigin,
     dropConnections,
     isListening: () => servers.size > 0,
     socketCount: () => sockets.size,

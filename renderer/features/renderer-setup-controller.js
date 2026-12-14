@@ -22,6 +22,21 @@
   var globalRef = typeof globalThis !== 'undefined' ? globalThis : null;
   var DISCLOSURE_VERSION = sceneUtils && sceneUtils.DISCLOSURE_VERSION || '1';
 
+  // The first-run rule, shared with boot (renderer-app-shell-services-composition.js decides from it whether to load
+  // the Setup scenes): a loaded state whose disclosure is unacknowledged, or whose first run is neither finished nor
+  // complete, opens a flow.
+  function acknowledgementDue(setup) {
+    return Boolean(setup) && setup.loaded === true && String(setup.acknowledgedVersion || '') !== DISCLOSURE_VERSION;
+  }
+
+  function firstRunDone(setup) {
+    return setup.firstRunCompleted === true || setup.setupComplete === true;
+  }
+
+  function isFirstRunFlowDue(setup) {
+    return Boolean(setup) && setup.loaded === true && (acknowledgementDue(setup) || !firstRunDone(setup));
+  }
+
   function isTerminalStatus(status) {
     return sceneUtils && typeof sceneUtils.isTerminalStatus === 'function'
       ? sceneUtils.isTerminalStatus(status)
@@ -138,10 +153,6 @@
     var d = deps || {};
     var state = d.state;
     var setupService = d.setupService;
-    var workspaceRootService = d.workspaceRootService || null;
-    var chooseWorkspaceRoot = typeof d.chooseWorkspaceRoot === 'function'
-      ? d.chooseWorkspaceRoot
-      : null;
     var dom = d.dom || {};
     var modules = d.modules || {};
     var callbacks = d.callbacks || {};
@@ -151,6 +162,7 @@
     var showToastMessage = typeof callbacks.showToastMessage === 'function' ? callbacks.showToastMessage : noop;
     var showShellErrorToast = typeof callbacks.showShellErrorToast === 'function' ? callbacks.showShellErrorToast : noop;
     var renderAfterSetupChange = typeof callbacks.renderAfterSetupChange === 'function' ? callbacks.renderAfterSetupChange : noop;
+    var setActiveView = typeof callbacks.setActiveView === 'function' ? callbacks.setActiveView : noop;
 
     if (!state.setup) {
       state.setup = makeDefaultState();
@@ -158,21 +170,24 @@
 
     var sceneFactories = modules.scenes || {};
     var stepModal = modules.stepModal || null;
-    var hubFactory = modules.setupHub && typeof modules.setupHub.createSetupHub === 'function'
-      ? modules.setupHub.createSetupHub
-      : null;
     var persistPreferredModel = typeof d.persistPreferredModel === 'function' ? d.persistPreferredModel : null;
-    var persistFeatureSettings = typeof d.persistFeatureSettings === 'function' ? d.persistFeatureSettings : null;
-    var getFeatureSettings = typeof d.getFeatureSettings === 'function' ? d.getFeatureSettings : null;
+    // whenScenesReady(callback): runs callback once the scenes are present, or after a failed load (row 236 W1.2).
+    var whenScenesReady = typeof d.whenScenesReady === 'function' ? d.whenScenesReady : null;
 
     var modalRoot = dom.homeSetupModalRoot || null;
     var activeScene = null;
-    var activeFlow = null;
+    var activeSceneName = '';
+    var sheetVariant = '';
     var modalLifecycle = null;
     var disposed = false;
     var lifecycleGeneration = 0;
     var completeInFlight = null;
-    var acknowledgementGate = null; var acknowledgementSceneMissingLogged = false;
+    var sheetSceneMissingLogged = false;
+    // Row 191: one first-run sheet replaces the accept screen, the hub and its step screens.
+    var SHEET = 'firstRunSheet';
+    // Old tile names still reach the sheet with the matching row open (Diagnostics opens 'ollamaEngine').
+    var TILE_ROUTE = { ollamaEngine: 'ollama', localEngine: 'ollama', modelLibrary: 'ollama', localModel: 'ollama', endpoint: 'server' };
+    var ROUTE_IDS = { ollama: true, builtin: true, server: true };
 
     function ensureModalRoot() {
       if (modalRoot) return modalRoot;
@@ -261,6 +276,10 @@
         && !Array.isArray(source.setup_state)
         ? source.setup_state
         : null;
+      // The sheet reads Jenny's engine state from shell state on each render.
+      if (activeScene && typeof activeScene.refresh === 'function') {
+        try { activeScene.refresh(); } catch (_error) { /* the scene logs its own failures */ }
+      }
       if (!nextSetupState) {
         return state.setup;
       }
@@ -279,58 +298,129 @@
     }
 
     function needsAcknowledgement() {
-      return state.setup.loaded === true
-        && String(state.setup.acknowledgedVersion || '') !== DISCLOSURE_VERSION;
+      return acknowledgementDue(state.setup);
     }
 
-    function maybeStartFirstRunFlow() {
+    function maybeStartFirstRunFlow(scenesSettled) {
       if (disposed) return;
       var setup = state.setup;
       if (!setup || setup.loaded !== true) return;
-      if (needsAcknowledgement()) {
-        startAcknowledgementGate();
+      // A due flow waits for scenes that load on first use instead of logging them missing.
+      if (scenesSettled !== true && whenScenesReady && isFirstRunFlowDue(setup)) {
+        whenScenesReady(function startOnceScenesSettle() { maybeStartFirstRunFlow(true); });
         return;
       }
-      if (setup.firstRunCompleted === true || setup.setupComplete === true) return;
-      if (activeFlow || !hubFactory) return;
-      startLinearFlow();
+      if (sheetOpen()) return;
+      if (needsAcknowledgement()) {
+        openFirstRunSheet(variantFor(setup));
+        return;
+      }
+      if (firstRunDone(setup)) return;
+      // Accepted but never finished (an older flow, or a crash between the two saves): the model choice only;
+      // Close counts as "set up later" so it does not reopen on every launch.
+      openFirstRunSheet('reopened', '', { closeAsLater: true });
     }
 
-    function startAcknowledgementGate() {
-      if (disposed || acknowledgementGate) return acknowledgementGate;
-      if (typeof sceneFactories.acknowledgement !== 'function') {
-        if (!acknowledgementSceneMissingLogged) {
-          appendClientLog('ERROR', 'setup.acknowledgement_scene_missing', {});
-          acknowledgementSceneMissingLogged = true;
+    function sheetOpen() {
+      return activeSceneName === SHEET && activeScene !== null;
+    }
+
+    // D7 A: an owner who accepted an older text and finished first run sees only the changed text.
+    function variantFor(setup) {
+      if (!acknowledgementDue(setup)) return 'reopened';
+      return String(setup.acknowledgedVersion || '') && firstRunDone(setup) ? 'changed' : 'first';
+    }
+
+    async function saveAcceptance() {
+      var generation = lifecycleGeneration;
+      try {
+        var snapshot = await setupService.updateState({ acknowledgedVersion: DISCLOSURE_VERSION, acknowledgedAt: new Date().toISOString(), steps: { acknowledgement: 'done' } });
+        if (disposed || generation !== lifecycleGeneration) return;
+        applySnapshot(snapshot);
+        if (String(state.setup.acknowledgedVersion || '') !== DISCLOSURE_VERSION) {
+          throw new Error('Acknowledgement was not persisted.');
+        }
+      } catch (error) {
+        if (!disposed && generation === lifecycleGeneration) appendClientLog('WARN', 'setup.acknowledgement_persist_failed',
+          { message: errorMessage(error) });
+        throw error;
+      }
+    }
+
+    // The shell hands over the composer it already holds (dom.chatInput); setup does not look it up itself.
+    function focusComposer() {
+      var input = dom.chatInput || null;
+      if (!input || typeof input.focus !== 'function') return;
+      try { input.focus({ preventScroll: true }); } catch (_error) { /* ignore */ }
+    }
+
+    async function finishSheet(variant, options) {
+      if (variant === 'changed') {
+        closeModal();
+        return state.setup;
+      }
+      await finishSetup();
+      if (!disposed && options && options.started === true) focusComposer();
+      return state.setup;
+    }
+
+    // The sheet's buttons for "Jenny's engine did not start": the same retry, copy and Diagnostics the app uses elsewhere.
+    function engineActions() {
+      var win = (documentRef && documentRef.defaultView) || globalRef || {};
+      return {
+        onEngineRetry: function onEngineRetry() {
+          var backend = win.jennyShell && win.jennyShell.backend;
+          return backend && typeof backend.retryStart === 'function' ? backend.retryStart() : null;
+        },
+        copyDetails: function copyDetails() {
+          var status = state.backend || {};
+          var text = ['runtime_phase', 'phase', 'error', 'message', 'detail']
+            .filter(function has(key) { return status[key] && typeof status[key] !== 'object'; })
+            .map(function line(key) { return key + ': ' + status[key]; }).join('\n');
+          var clipboard = win.navigator && win.navigator.clipboard;
+          if (!clipboard || typeof clipboard.writeText !== 'function') return null;
+          return Promise.resolve(clipboard.writeText(text || 'phase: failed')).then(function copied() {
+            showToastMessage(jt('setup.firstRun.detailsCopied', 'Details copied.'));
+          });
+        },
+        openDiagnostics: function openDiagnostics() {
+          closeModal();
+          setActiveView('logs');
+        },
+      };
+    }
+
+    function openFirstRunSheet(variant, openRoute, flags) {
+      if (disposed) return null;
+      if (typeof sceneFactories[SHEET] !== 'function') {
+        if (!sheetSceneMissingLogged) {
+          appendClientLog('ERROR', 'setup.first_run_sheet_missing', {});
+          sheetSceneMissingLogged = true;
         }
         return null;
       }
+      var route = ROUTE_IDS[openRoute] === true ? openRoute : '';
+      if (sheetOpen() && sheetVariant === variant && !route) return activeScene;
+      // The first and changed variants stay up until the accept is saved; only the reopened one closes.
+      var blocking = variant !== 'reopened';
       var closeIgnoredLogged = false;
-      acknowledgementGate = openScene('acknowledgement', {
-        onRequestClose: function ignoreClose(reason) {
+      var scene = openScene(SHEET, Object.assign(engineActions(), {
+        variant: variant,
+        openRoute: route,
+        saveAcceptance: saveAcceptance,
+        finish: function finish(options) { return finishSheet(variant, options); },
+        // Focus starts on the open row, not on the first enabled footer button.
+        initialFocusSelector: variant === 'changed' ? '' : '.first-run-routes [role="radio"][tabindex="0"]',
+        closeModal: flags && flags.closeAsLater ? function closeAsLater() { return finishSetup(); } : null,
+        onRequestClose: blocking ? function ignoreClose(reason) {
+          // Once the accept is saved (a later step failed and shows Retry), Escape is "set up later".
+          if (!needsAcknowledgement()) { void finishSheet(variant, { started: false }); return; }
           if (closeIgnoredLogged) return;
-          appendClientLog('INFO', 'setup.acknowledgement_close_ignored', { reason: reason }); closeIgnoredLogged = true;
-        },
-        onContinue: async function persistAcknowledgement() {
-          var generation = lifecycleGeneration;
-          try {
-            var snapshot = await setupService.updateState({ acknowledgedVersion: DISCLOSURE_VERSION, acknowledgedAt: new Date().toISOString(), steps: { acknowledgement: 'done' } });
-            if (disposed || generation !== lifecycleGeneration) return;
-            applySnapshot(snapshot);
-            if (String(state.setup.acknowledgedVersion || '') !== DISCLOSURE_VERSION) {
-              throw new Error('Acknowledgement was not persisted.');
-            }
-            closeModal();
-            acknowledgementGate = null;
-            if (!(state.setup.firstRunCompleted || state.setup.setupComplete)) startLinearFlow();
-          } catch (error) {
-            if (!disposed && generation === lifecycleGeneration) appendClientLog('WARN', 'setup.acknowledgement_persist_failed',
-              { message: errorMessage(error) });
-            throw error;
-          }
-        },
-      });
-      return acknowledgementGate;
+          appendClientLog('INFO', 'setup.first_run_close_ignored', { reason: reason }); closeIgnoredLogged = true;
+        } : null,
+      }));
+      if (scene) sheetVariant = variant;
+      return scene;
     }
 
     async function init() {
@@ -402,23 +492,6 @@
       return state.setup;
     }
 
-    async function applyAssistantIdentity(patch) {
-      if (disposed) return state.setup;
-      var generation = lifecycleGeneration;
-      try {
-        var snapshot = await setupService.updateState({ assistantIdentity: patch || {} });
-        if (disposed || generation !== lifecycleGeneration) return state.setup;
-        if (snapshot) applySnapshot(snapshot);
-      } catch (error) {
-        if (disposed || generation !== lifecycleGeneration) return state.setup;
-        appendClientLog('WARN', 'setup.identity_update_failed', {
-          message: errorMessage(error),
-        });
-        throw error;
-      }
-      return state.setup;
-    }
-
     async function completeSetup() {
       if (disposed) return state.setup;
       if (completeInFlight) return completeInFlight;
@@ -470,8 +543,8 @@
 
     // Escape affordance for the step modal (the shell renders no ✕ button):
     // The shared lifecycle arbitrates Escape and focus, while the scene owns
-    // the semantic result. An in-flight Cancel wins over a plain close.
-    var ESCAPE_ACTION_ORDER = ['cancelPull', 'cancel', 'finishGateCancel', 'close', 'skip'];
+    // the semantic result: Reset onboarding's Cancel, or Close (Help, the reopened sheet).
+    var ESCAPE_ACTION_ORDER = ['cancel', 'close'];
 
     function requestModalClose() {
       var rootEl = activeScene ? ensureModalRoot() : null;
@@ -496,6 +569,8 @@
         try { activeScene.dispose(); } catch (_error) { /* ignore */ }
       }
       activeScene = null;
+      activeSceneName = '';
+      sheetVariant = '';
       var rootEl = ensureModalRoot();
       if (rootEl) rootEl.innerHTML = '';
     }
@@ -505,8 +580,8 @@
     }
 
     function openScene(name, overrides) {
-      if (name !== 'acknowledgement' && needsAcknowledgement()) {
-        return startAcknowledgementGate();
+      if (name !== SHEET && needsAcknowledgement()) {
+        return openFirstRunSheet(variantFor(state.setup));
       }
       var factory = sceneFactories && sceneFactories[name];
       if (typeof factory !== 'function') {
@@ -521,33 +596,25 @@
         state: state.setup,
         shellState: state,
         windowRef: documentRef && documentRef.defaultView || globalRef,
-        documentRef: documentRef,
         setupService: setupService,
-        workspaceRootService: workspaceRootService,
-        chooseWorkspaceRoot: chooseWorkspaceRoot,
-        stepModal: stepModal,
         applySnapshot: applySnapshot,
-        refreshState: refresh,
         markStep: markStep,
-        applyAssistantIdentity: applyAssistantIdentity,
         closeModal: (overrides && overrides.closeModal) || closeModal,
         reopenFirstRun: reopenFirstRun,
         showToastMessage: showToastMessage,
         showShellErrorToast: showShellErrorToast,
         appendClientLog: appendClientLog,
         persistPreferredModel: persistPreferredModel,
-        persistFeatureSettings: persistFeatureSettings,
-        getFeatureSettings: getFeatureSettings,
       };
-      if (overrides && typeof overrides.openStep === 'function') sceneDeps.openStep = overrides.openStep;
-      if (overrides && typeof overrides.finish === 'function') sceneDeps.finish = overrides.finish;
-      if (overrides && typeof overrides.attemptComplete === 'function') sceneDeps.attemptComplete = overrides.attemptComplete;
-      if (overrides && typeof overrides.onContinue === 'function') sceneDeps.onContinue = overrides.onContinue;
+      ['variant', 'openRoute', 'saveAcceptance', 'finish', 'onEngineRetry', 'copyDetails', 'openDiagnostics'].forEach(function copySheetOverride(key) {
+        if (overrides && overrides[key] !== undefined) sceneDeps[key] = overrides[key];
+      });
       var scene = factory(sceneDeps);
       if (!scene) {
         return null;
       }
       activeScene = scene;
+      activeSceneName = name;
       try {
         if (typeof scene.mount === 'function') {
           scene.mount(rootEl);
@@ -566,6 +633,7 @@
           lifecycle.open({
             id: 'setup-' + name,
             onRequestClose: (overrides && overrides.onRequestClose) || requestModalClose,
+            initialFocusSelector: (overrides && overrides.initialFocusSelector) || undefined,
           });
         });
       }
@@ -573,96 +641,30 @@
     }
 
     function openTile(name) {
+      if (Object.prototype.hasOwnProperty.call(TILE_ROUTE, name)) return resumeSetup(TILE_ROUTE[name]);
       return openScene(name);
     }
 
-    var STEP_SCENE = sceneUtils && sceneUtils.STEP_SCENE
-      ? sceneUtils.STEP_SCENE
-      : { workspaceRoot: 'workspaceRoot', localModel: 'modelLibrary', endpoint: 'endpoint',
-          localEngine: 'ollamaEngine', personality: 'personality', skills: 'skills', capabilities: 'capabilities' };
-
-    // Single construction point for relaunch auto-start + explicit Resume.
-    // The hub owns navigation; scenes remain standalone and return here by
-    // closing through the override below.
-    function createHub() {
-      var hub = null;
-      function openStep(stepId) { return hub && hub.openStep(stepId); }
-      function finish(options) { return hub && hub.finish(options); }
-      hub = hubFactory({
-        renderHub: function renderHub() {
-          return openScene('setupHub', {
-            closeModal: function quietClose() { return finish({ force: true }); },
-            openStep: openStep,
-            finish: finish,
-            attemptComplete: async function attemptComplete() {
-              await completeSetup();
-              return state.setup;
-            },
-          });
-        },
-        renderStep: function renderStep(stepId) {
-          return openScene(STEP_SCENE[stepId], {
-            closeModal: function returnToHub() { return hub.returnToHub(); },
-          });
-        },
-        onFinish: finishSetup,
-        appendClientLog: appendClientLog,
-      });
-      return hub;
-    }
-
-    function disposeActiveFlow() {
-      if (activeFlow && typeof activeFlow.dispose === 'function') {
-        try { activeFlow.dispose(); } catch (_error) { /* ignore */ }
-      }
-      activeFlow = null;
-    }
-
-    function startHub() {
-      activeFlow = createHub();
-      if (activeFlow && typeof activeFlow.start === 'function') activeFlow.start();
-      return activeFlow;
-    }
-
-    function startLinearFlow() {
+    // Explicit "Resume setup" / "Set up a model": the sheet over the current view. A due accept opens the
+    // first (or changed) variant; otherwise only the model choice, with the asked-for row open.
+    function resumeSetup(openRoute) {
       if (needsAcknowledgement()) {
-        return startAcknowledgementGate();
+        return openFirstRunSheet(variantFor(state.setup));
       }
-      if (!hubFactory) {
-        return null;
-      }
-      return startHub();
+      resumeStandDownTicket += 1;
+      return openFirstRunSheet('reopened', typeof openRoute === 'string' ? openRoute : '');
     }
 
-    // Explicit "Resume setup" entry point. Setup opens over the current view;
-    // a second call while the hub is active keeps the in-progress surface.
-    function resumeSetup() {
-      if (needsAcknowledgement()) {
-        return startAcknowledgementGate();
-      }
-      if (activeFlow) {
-        return activeFlow;
-      }
-      if (!hubFactory) {
-        resumeStandDownTicket += 1;
-        showFromSettings();
-        return null;
-      }
-      return startHub();
-    }
-
-    // Reset onboarding reopens first run where the user is: acknowledgement, then the Hub.
+    // Reset onboarding reopens first run where the user is.
     function reopenFirstRun() {
       if (disposed) return null;
-      disposeActiveFlow();
-      acknowledgementGate = null;
-      return startLinearFlow();
+      disposeActiveScene();
+      return openFirstRunSheet(variantFor(state.setup));
     }
 
     async function finishSetup(_options) {
       if (disposed) return state.setup;
       var generation = lifecycleGeneration;
-      disposeActiveFlow();
       try {
         await setupService.updateState({ firstRunCompleted: true });
         if (disposed || generation !== lifecycleGeneration) return state.setup;
@@ -716,8 +718,7 @@
     }
 
     function showFromSettings() {
-      if (needsAcknowledgement()) return startAcknowledgementGate();
-      return null;
+      return resumeSetup();
     }
 
     function computeCanFinish(setup) {
@@ -734,7 +735,7 @@
         && !!setup
         && setup.loaded === true
         && setup.setupComplete !== true
-        && activeFlow === null
+        && !sheetOpen()
         && canFinish === true
         && allStepsTerminal(setup.steps);
     }
@@ -751,10 +752,10 @@
     // DEFERRED by a microtask so a caller that applies a snapshot and THEN
     // opens the flow within one synchronous run wins. Settings' "Run setup
     // again" persists setupComplete:false, applies the snapshot (which lands
-    // here) and calls resumeSetup() before the microtask drains -- by then activeFlow
-    // is set, the re-check fails, and the auto-finish stands down instead of
-    // undoing the reset the user just asked for.
-    // Flag-off Resume advances a ticket so the same deferred attempt stands down without a hub instance.
+    // here) and calls resumeSetup() before the microtask drains -- by then the
+    // sheet is open, the re-check fails, and the auto-finish stands down instead of
+    // undoing the reset the user just asked for. Resume also advances a ticket, so
+    // the same deferred attempt stands down even if the sheet could not open.
     var autoFinishLatched = false;
     var resumeStandDownTicket = 0;
 
@@ -806,9 +807,7 @@
     function dispose() {
       disposed = true;
       lifecycleGeneration += 1;
-      disposeActiveFlow();
       disposeActiveScene();
-      acknowledgementGate = null;
       if (modalLifecycle) modalLifecycle.dispose();
       modalLifecycle = null;
       if (globalRef && globalRef.jennySetupResume === resumeSetup) {
@@ -825,11 +824,9 @@
       applySnapshot: applySnapshot,
       applyBackendStatus: applyBackendStatus,
       markStep: markStep,
-      applyAssistantIdentity: applyAssistantIdentity,
       completeSetup: completeSetup,
       openScene: openScene,
       openTile: openTile,
-      startLinearFlow: startLinearFlow,
       resumeSetup: resumeSetup,
       openHelp: openHelp,
       openFactoryReset: openFactoryReset,
@@ -847,6 +844,7 @@
 
   return {
     createSetupController: createSetupController,
+    isFirstRunFlowDue: isFirstRunFlowDue,
     allStepsTerminal: allStepsTerminal,
     mergeSetupPayload: mergeSetupPayload,
     makeDefaultState: makeDefaultState,

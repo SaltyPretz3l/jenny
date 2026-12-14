@@ -14,9 +14,22 @@
   background: none;
 }
 
-/* Drawn: the drawing stands in for the code. The source stays in the page for copy and search tools. */
-.markdown-sketch-block[data-sketch-rendered="true"] > :is(.markdown-code-header, pre, .markdown-code-expand-overlay) {
+/* Drawn: the drawing stands in for the code. The source stays in the page for copy, search and View source. */
+.markdown-sketch-block[data-sketch-rendered="true"]:not([data-sketch-source="open"]) > :is(.markdown-code-header, pre, .markdown-code-expand-overlay) {
   display: none;
+}
+
+.markdown-sketch-block[data-sketch-rendered="true"][data-sketch-source="open"] > .markdown-code-header {
+  margin-block-start: var(--space-2);
+  border-start-start-radius: var(--markdown-code-block-radius);
+  border-start-end-radius: var(--markdown-code-block-radius);
+  background: var(--markdown-code-block-bg);
+}
+
+.markdown-sketch-block[data-sketch-rendered="true"][data-sketch-source="open"] > pre {
+  border-end-start-radius: var(--markdown-code-block-radius);
+  border-end-end-radius: var(--markdown-code-block-radius);
+  background: var(--markdown-code-block-bg);
 }
 
 /* Refused: the note and the problems come first, then the source as the code block it was. */

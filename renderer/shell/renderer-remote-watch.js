@@ -11,7 +11,7 @@
    throwing getState leaves it inert. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('../shared/string-utils'), require('./renderer-health-pill-facts'), require('../inventory/action-button'));
+    module.exports = factory(require('../../shared/string-utils'), require('./renderer-health-pill-facts'), require('../inventory/action-button'));
     return;
   }
   root.rendererRemoteWatch = factory(root.stringUtils, root.rendererHealthPillFacts, root.inventoryActionButton);

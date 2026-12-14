@@ -5,8 +5,15 @@ from sidecar.ai.error_codes import (
     CMP_LOOP_REPEATED_OBSERVATIONS,
     CMP_LOOP_STUCK_SUSPECTED,
 )
+from sidecar.ai.routing.loop_runtime import LoopRuntime
+from sidecar.ai.routing.loop_stop import (
+    LoopState,
+    StopController,
+    StopDecision,
+)
 from sidecar.ai.routing.stuck_loop_detector import (
     PATTERN_ALTERNATING_CYCLE,
+    PATTERN_MICRO_READ_STEPPING,
     PATTERN_REPEATED_ERRORS,
     PATTERN_REPEATED_OBSERVATION,
     detect_stuck_loop,
@@ -19,6 +26,7 @@ from sidecar.ai.routing.tool_observation import (
     KIND_TOOL_EXECUTION_OBSERVED,
     KIND_TOOL_EXECUTION_STARTED,
     ToolObservationEvent,
+    ToolObservationStore,
 )
 
 
@@ -31,6 +39,7 @@ def _event(
     request_id: str = "req",
     sequence: int = 0,
     argument_fingerprint: str = "args-shared",
+    micro_read_target: str = "",
 ) -> ToolObservationEvent:
     return ToolObservationEvent(
         kind=kind,
@@ -42,6 +51,7 @@ def _event(
         error_code=error_code,
         sequence=sequence,
         _argument_fingerprint=argument_fingerprint,
+        _micro_read_target=micro_read_target,
     )
 
 
@@ -315,3 +325,255 @@ def test_signature_volatility_resilient() -> None:
     finding = detect_stuck_loop(events)
     assert finding is not None
     assert finding.pattern == PATTERN_REPEATED_OBSERVATION
+
+
+# ---------------------------------------------------------------------------
+# Pattern 4 — micro_read_stepping
+# ---------------------------------------------------------------------------
+
+
+def test_micro_read_stepping_fires_on_six_consecutive_tiny_slices() -> None:
+    events: list[ToolObservationEvent] = []
+    seq = 1
+    for step in range(6):
+        fp = f"args-offset-{394 + step * 2}"
+        events.append(
+            _event(
+                KIND_MODEL_TOOL_REQUESTED,
+                tool_name="read_file",
+                sequence=seq,
+                argument_fingerprint=fp,
+            )
+        )
+        seq += 1
+        events.append(
+            _event(
+                KIND_TOOL_EXECUTION_STARTED,
+                tool_name="read_file",
+                sequence=seq,
+                argument_fingerprint=fp,
+                micro_read_target="server/team/chat-room.js",
+            )
+        )
+        seq += 1
+        events.append(
+            _event(
+                KIND_TOOL_EXECUTION_OBSERVED,
+                tool_name="read_file",
+                sequence=seq,
+                argument_fingerprint=fp,
+                micro_read_target="server/team/chat-room.js",
+            )
+        )
+        seq += 1
+
+    finding = detect_stuck_loop(events)
+    assert finding is not None
+    assert finding.pattern == PATTERN_MICRO_READ_STEPPING
+    assert finding.code == CMP_LOOP_STUCK_SUSPECTED
+    assert "server/team/chat-room.js" in finding.summary
+
+
+def test_micro_read_stepping_does_not_fire_below_threshold_or_across_files() -> None:
+    five_same = tuple(
+        _event(
+            KIND_TOOL_EXECUTION_OBSERVED,
+            tool_name="read_file",
+            sequence=index,
+            argument_fingerprint=f"fp-{index}",
+            micro_read_target="a.py",
+        )
+        for index in range(5)
+    )
+    assert detect_stuck_loop(five_same) is None
+
+    two_files = five_same + (
+        _event(
+            KIND_TOOL_EXECUTION_OBSERVED,
+            tool_name="read_file",
+            sequence=99,
+            argument_fingerprint="fp-other",
+            micro_read_target="b.py",
+        ),
+    )
+    assert detect_stuck_loop(two_files) is None
+
+
+def test_micro_read_stepping_resets_when_model_switches_tool_or_reads_large_chunk() -> None:
+    six_micro = tuple(
+        _event(
+            KIND_TOOL_EXECUTION_OBSERVED,
+            tool_name="read_file",
+            sequence=index,
+            argument_fingerprint=f"fp-{index}",
+            micro_read_target="a.py",
+        )
+        for index in range(6)
+    )
+    large_read = (
+        _event(
+            KIND_TOOL_EXECUTION_OBSERVED,
+            tool_name="read_file",
+            sequence=7,
+            argument_fingerprint="fp-large",
+            micro_read_target="",
+        ),
+    )
+    assert detect_stuck_loop(six_micro + large_read) is None
+
+
+def test_stop_controller_catches_micro_read_stepping_through_streaming_deltas() -> None:
+    store = ToolObservationStore(max_events_per_turn=64)
+    store.ensure_turn(request_id="req_micro")
+    emitted: list[object] = []
+    runtime = LoopRuntime(
+        emit=emitted.append,
+        request_id="req_micro",
+        observation_store=store,
+    )
+    controller = StopController(runtime=runtime, observation_store=store)
+
+    for step in range(6):
+        # Heavy streaming reasoning deltas must not evict tool observations.
+        for chunk in range(15):
+            runtime.audit(KIND_MODEL_REASONING_DELTA, summary=f"len={chunk + 1}")
+        call_id = f"call-{step}"
+        args = {"path": "server/team/chat-room.js", "offset": 394 + step * 2, "limit": 2}
+        runtime.record_tool_executing(call_id=call_id, tool_name="read_file", arguments=args)
+        runtime.audit(KIND_MODEL_TOOL_REQUESTED, tool_call_id=call_id, tool_name="read_file")
+        runtime.audit(KIND_TOOL_EXECUTION_STARTED, tool_call_id=call_id, tool_name="read_file")
+        runtime.audit(KIND_TOOL_EXECUTION_OBSERVED, tool_call_id=call_id, tool_name="read_file")
+
+    reason = controller.evaluate(
+        LoopState(iteration=7, max_iterations=50, elapsed_seconds=1.2)
+    )
+    assert reason is not None
+    assert reason.decision is StopDecision.DEGRADE
+    assert reason.code == CMP_LOOP_STUCK_SUSPECTED
+    assert "tiny read_file slices" in reason.user_hint
+    assert emitted == []
+
+
+def test_real_interleaved_stream_catches_repeat_period_three_and_period_four() -> None:
+    from sidecar.ai.routing.loop_stop import SEMANTIC_STUCK_LOOP_WINDOW
+    from sidecar.ai.routing.tool_observation import result_digest
+
+    def _record(
+        runtime: LoopRuntime,
+        call_id: str,
+        tool_name: str,
+        arguments: dict[str, object],
+        output: str,
+        *,
+        pending: bool = False,
+    ) -> None:
+        # Real order: requested BEFORE record_tool_executing.
+        runtime.audit(KIND_MODEL_TOOL_REQUESTED, tool_call_id=call_id, tool_name=tool_name)
+        runtime.record_tool_executing(call_id=call_id, tool_name=tool_name, arguments=arguments)
+        runtime.audit(KIND_TOOL_EXECUTION_STARTED, tool_call_id=call_id, tool_name=tool_name)
+        runtime.audit(
+            KIND_TOOL_EXECUTION_OBSERVED,
+            tool_call_id=call_id,
+            tool_name=tool_name,
+            _result_digest=result_digest(output),
+            _pending_result=pending,
+        )
+
+    store = ToolObservationStore()
+    store.ensure_turn(request_id="req_r")
+    rt = LoopRuntime(request_id="req_r", observation_store=store)
+    for i in range(4):
+        _record(rt, f"c-{i}", "grep_search", {"path": "a.js", "pattern": "x"}, "line 2")
+    f_rep = detect_stuck_loop(
+        store.recent_events(request_id="req_r", limit=64, exclude_deltas=True),
+        window=SEMANTIC_STUCK_LOOP_WINDOW,
+    )
+    assert f_rep is not None and f_rep.pattern == PATTERN_REPEATED_OBSERVATION
+
+    for period in (3, 4):
+        st = ToolObservationStore()
+        rid = f"req_p{period}"
+        st.ensure_turn(request_id=rid)
+        r = LoopRuntime(request_id=rid, observation_store=st)
+        for i in range(period * 3):
+            pat = f"p{i % period}"
+            _record(r, f"p-{i}", "grep_search", {"path": "h.js", "pattern": pat}, f"m:{pat}")
+        finding = detect_stuck_loop(
+            st.recent_events(request_id=rid, limit=64, exclude_deltas=True),
+            window=SEMANTIC_STUCK_LOOP_WINDOW,
+        )
+        assert finding is not None
+        assert finding.pattern == PATTERN_ALTERNATING_CYCLE
+        assert f"{period}-step cycle" in finding.summary
+
+    # Changing outputs and pending polls must never false-positive.
+    for pending, make_out in (
+        (False, lambda i: f"progress={i}"),
+        (True, lambda _i: '{"state":"running"}'),
+    ):
+        st = ToolObservationStore()
+        st.ensure_turn(request_id="req_ok")
+        r = LoopRuntime(request_id="req_ok", observation_store=st)
+        for i in range(6):
+            _record(r, f"ok-{i}", "remote_lookup", {"k": "v"}, make_out(i), pending=pending)
+        assert (
+            detect_stuck_loop(
+                st.recent_events(request_id="req_ok", limit=64, exclude_deltas=True),
+                window=SEMANTIC_STUCK_LOOP_WINDOW,
+            )
+            is None
+        )
+
+
+def test_repeated_errors_allows_tdd_distinct_failures_and_post_fix_success() -> None:
+    from sidecar.ai.routing.loop_stop import SEMANTIC_STUCK_LOOP_WINDOW
+    from sidecar.ai.routing.tool_observation import result_digest
+
+    # Normal TDD: 3 failing pytest runs with distinct failure outputs + edits between them.
+    tdd_events = (
+        ToolObservationEvent(
+            kind=KIND_TOOL_EXECUTION_FAILED, request_id="r", tool_name="run_command",
+            error_code="CMP-TOOL-0008", sequence=1, _argument_fingerprint="pytest",
+            _result_digest=result_digest("FAILED test_one"),
+        ),
+        _event(KIND_TOOL_EXECUTION_OBSERVED, tool_name="edit_file", sequence=2, argument_fingerprint="e1"),
+        ToolObservationEvent(
+            kind=KIND_TOOL_EXECUTION_FAILED, request_id="r", tool_name="run_command",
+            error_code="CMP-TOOL-0008", sequence=3, _argument_fingerprint="pytest",
+            _result_digest=result_digest("FAILED test_two"),
+        ),
+        _event(KIND_TOOL_EXECUTION_OBSERVED, tool_name="edit_file", sequence=4, argument_fingerprint="e2"),
+        ToolObservationEvent(
+            kind=KIND_TOOL_EXECUTION_FAILED, request_id="r", tool_name="run_command",
+            error_code="CMP-TOOL-0008", sequence=5, _argument_fingerprint="pytest",
+            _result_digest=result_digest("FAILED test_three"),
+        ),
+    )
+    assert detect_stuck_loop(tdd_events, window=SEMANTIC_STUCK_LOOP_WINDOW) is None
+
+    # Approval-resume shape: 3 identical failures followed by a successful edit -> must not fire.
+    same_digest = result_digest("FAILED test_same")
+    resumed_events = (
+        ToolObservationEvent(
+            kind=KIND_TOOL_EXECUTION_FAILED, request_id="r", tool_name="run_command",
+            error_code="CMP-TOOL-0008", sequence=1, _argument_fingerprint="pytest",
+            _result_digest=same_digest,
+        ),
+        _event(KIND_TOOL_EXECUTION_OBSERVED, tool_name="read_file", sequence=2, argument_fingerprint="r1"),
+        ToolObservationEvent(
+            kind=KIND_TOOL_EXECUTION_FAILED, request_id="r", tool_name="run_command",
+            error_code="CMP-TOOL-0008", sequence=3, _argument_fingerprint="pytest",
+            _result_digest=same_digest,
+        ),
+        _event(KIND_TOOL_EXECUTION_OBSERVED, tool_name="read_file", sequence=4, argument_fingerprint="r2"),
+        ToolObservationEvent(
+            kind=KIND_TOOL_EXECUTION_FAILED, request_id="r", tool_name="run_command",
+            error_code="CMP-TOOL-0008", sequence=5, _argument_fingerprint="pytest",
+            _result_digest=same_digest,
+        ),
+        _event(KIND_TOOL_EXECUTION_OBSERVED, tool_name="edit_file", sequence=6, argument_fingerprint="fix"),
+    )
+    assert detect_stuck_loop(resumed_events, window=SEMANTIC_STUCK_LOOP_WINDOW) is None
+    # Before the successful edit (ending on the 3rd identical failure), it DOES fire.
+    finding = detect_stuck_loop(resumed_events[:-1], window=SEMANTIC_STUCK_LOOP_WINDOW)
+    assert finding is not None and finding.pattern == PATTERN_REPEATED_ERRORS

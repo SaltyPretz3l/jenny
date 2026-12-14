@@ -2,10 +2,10 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createSettingsOverlayRenderer } = require('../renderer/shell/renderer-settings-overlays');
+const { createComposerPopoverRenderer } = require('../renderer/shell/renderer-settings-chrome');
 
-test('settings overlays expose the + menu popover without the removed auth overlay or Commands popover API', () => {
-  const renderer = createSettingsOverlayRenderer({
+test('composer popover renderer exposes the + menu popover without the removed auth overlay or Commands popover API', () => {
+  const renderer = createComposerPopoverRenderer({
     state: { ui: { composerPopoverOpen: false } },
     windowRef: {},
     dom: {},

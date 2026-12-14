@@ -7,6 +7,77 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
 
+  // Where a turn's card rows are drawn, read by renderer-turn-row-list-utils.js: the
+  // handoff preparation row that the New session card stands in for, and the follow-up cards drawn last.
+  // Both vocabularies: the wire's and the projector's (stopped, abandoned, timed out).
+  const FAILED_TOOL_STATES = new Set(['error', 'failed', 'denied', 'cancelled', 'errored', 'timed_out', 'interrupted', 'abandoned']);
+  const HIDDEN_HANDOFF_TOOL = 'complete_session_handoff';
+  const DOCKED_CARD_TOOLS = new Set(['suggest_next_step', 'propose_session']);
+
+  const text = (value) => String(value == null ? '' : value).trim();
+  const payloadOf = (row) => (row && row.payload && typeof row.payload === 'object' ? row.payload : null);
+  const isToolRow = (row) => {
+    const kind = text(row && row.kind);
+    return kind === 'tool_call' || kind === 'tool_step';
+  };
+  const isFailed = (payload) => Boolean(payload) && FAILED_TOOL_STATES.has(text(payload.state));
+
+  // F3c (2026-10-27): the New session card in the same chat is the receipt for its handoff, so the
+  // preparation turn's complete_session_handoff row is not drawn while it runs or once it succeeded.
+  // A failed or refused handoff keeps its ordinary row: a failure is never hidden.
+  function isHiddenHandoffRow(row, resultRow) {
+    const payload = payloadOf(row) || {};
+    if (!isToolRow(row) || text(payload.tool_name) !== HIDDEN_HANDOFF_TOOL) return false;
+    const result = payloadOf(resultRow);
+    if (isFailed(payload) || isFailed(result)) return false;
+    const metadata = (result && result.metadata) || payload.metadata || null;
+    if (metadata && typeof metadata === 'object') return metadata.result_kind === 'session_handoff';
+    return !result; // still running: the card shows "Preparing the new chat…"
+  }
+
+  // Follow-up cards are the turn's "what next" (owner, 2026-12-14): drawn after the answer and outside
+  // the steps heading wherever the model called them, so a reply written after the call still reads
+  // above the card. Only a settled, successful call docks, by the rule the cards themselves draw by
+  // (renderer-next-step-card.js isSuccessful): a running or failed call keeps its ordinary row where it ran.
+  const isFollowUpCardRow = (row) => isToolRow(row) && DOCKED_CARD_TOOLS.has(text((payloadOf(row) || {}).tool_name));
+  function isDockedCardRow(row, resultRow) {
+    if (!isFollowUpCardRow(row)) return false;
+    const payload = payloadOf(row);
+    const result = payloadOf(resultRow) || {};
+    if (result.is_error === true || result.result_is_error === true || payload.result_is_error === true) return false;
+    return text(result.state || payload.state) === 'completed';
+  }
+
+  // Text before a follow-up card is the reply (renderer-turn-row-list-utils.js leadsIntoDecision), unless
+  // the call is already known to have failed.
+  function leadsIntoCard(row) {
+    return isFollowUpCardRow(row) && !isFailed(payloadOf(row)) && payloadOf(row).result_is_error !== true;
+  }
+
+  // Splits a turn's row entries ({ row, markup, dividerMarkup, dividers, pairedToolResultRow }) into the
+  // entries drawn in order and the docked cards drawn after them; `stamp` marks a docked card's markup.
+  // A time-gap divider a docked card carried stays where it was: on the next entry drawn in order, or
+  // before the docked cards when nothing follows.
+  function splitDockedEntries(allEntries, stamp) {
+    const entries = [];
+    const docked = [];
+    let held = { markup: '', dividers: [] };
+    const withHeld = (entry) => (held.markup || held.dividers.length
+      ? { ...entry, dividerMarkup: held.markup + entry.dividerMarkup, dividers: [...held.dividers, ...entry.dividers] }
+      : entry);
+    for (const entry of allEntries) {
+      if (!isDockedCardRow(entry.row, entry.pairedToolResultRow)) {
+        entries.push(withHeld(entry));
+        held = { markup: '', dividers: [] };
+        continue;
+      }
+      held = { markup: held.markup + entry.dividerMarkup, dividers: [...held.dividers, ...entry.dividers] };
+      docked.push({ ...entry, markup: stamp(entry.markup), dividerMarkup: '', dividers: [] });
+    }
+    if (docked.length) docked[0] = withHeld(docked[0]);
+    return { entries, docked };
+  }
+
   // Tool rows that render as an interactive card instead of the generic tool row:
   // the ask_user question block and receipt, the session proposal cards
   // (propose_git_action, propose_command, propose_session; renderer-proposal-cards.js) and the
@@ -66,6 +137,8 @@
       const answered = resultKind === 'user_questions_answered';
       // A reply typed in the composer settles as answered with no per-question answers.
       const reply = answered && typeof payload.user_questions_reply === 'string' ? payload.user_questions_reply : '';
+      // A note typed in the composer beside the card's picks.
+      const note = answered && typeof payload.user_questions_note === 'string' ? payload.user_questions_note.trim() : '';
       if (!renderUserQuestionsReceipt
         || !Array.isArray(questions)
         || (answered && !reply && !Array.isArray(payload.user_questions_answers))
@@ -78,6 +151,7 @@
         resultKind,
         answers: Array.isArray(payload.user_questions_answers) ? payload.user_questions_answers : [],
         ...(reply ? { reply } : {}),
+        ...(note ? { note } : {}),
       }, { escapeHtml });
     }
 
@@ -105,5 +179,5 @@
     return { buildUserQuestionsMarkup, buildProposalMarkup, buildNextStepMarkup, buildInteractiveCardMarkup };
   }
 
-  return { createInteractiveCards };
+  return { createInteractiveCards, isHiddenHandoffRow, isDockedCardRow, leadsIntoCard, splitDockedEntries };
 });

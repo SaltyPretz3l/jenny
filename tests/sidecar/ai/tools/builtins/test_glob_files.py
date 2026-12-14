@@ -37,6 +37,7 @@ def test_glob_files_finds_basic_matches(tmp_path: Path) -> None:
         "scan_complete": True,
         "truncation_reason": None,
         "ignored_directories_skipped": 0,
+        "skipped_sensitive_files": 0,
     }
     assert "src/app.py" in result.output
     assert "notes.txt" not in result.output

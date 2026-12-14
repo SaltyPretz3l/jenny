@@ -14,7 +14,7 @@
  */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('../shared/string-utils'));
+    module.exports = factory(require('../../shared/string-utils'));
     return;
   }
   root.rendererCodeReviewRail = factory(root.stringUtils || {});
@@ -241,16 +241,16 @@
       }
     }
 
-    // This chat's unmodified lines (row 206 C39): the module probes the file and draws them, or asks for the greyed labels.
+    // This chat's unified diff body (fileDiffView + after_hash gap opener; no legacy renderDiffHunks fallback).
     let chatLines = null;
-    function ledgerDiffBody(change) {
+    function ledgerDiffBody(change, extra) {
       const factory = globalThis.rendererChangesChatLines?.createChatLines;
       chatLines = chatLines || (typeof factory === 'function' ? factory({
         getBridge: getChatWorkspace, getSessionId: () => normalizeId(getActiveSessionId()), escapeHtml, actionButton: globalThis.inventoryActionButton,
         fileDiffView: globalThis.rendererFileDiffView, codeHighlight: globalThis.rendererCodeHighlight, log: appendClientLog, onChange: () => view?.render?.(),
       }) : null);
-      const result = chatLines?.renderBody(change, view?.getHistory?.());
-      return result?.html || renderDiffBody(change, result || undefined);
+      const html = chatLines?.renderDiff?.(change, view?.getHistory?.(), extra);
+      return html || (typeof renderDiffBody === 'function' ? renderDiffBody(change, extra) : '');
     }
     const onHostClick = (event) => { chatLines?.handleClick(event.target); };
 
@@ -266,8 +266,11 @@
         getWorkspaceId: () => normalizeId(getWorkspaceId()) || 'default',
         buildLedger: buildJennyChangeLedgerFromTurnViewModels,
         getTurnTime,
-        renderDiffBody: typeof renderDiffBody === 'function' ? ledgerDiffBody : null,
+        renderDiffBody: ledgerDiffBody,
         openInWorkspace,
+        openInGit: () => openInGit(),
+        getGitState: (path) => { const st = workingTree?.getState?.(); return st && st.status === 'ready' ? (st.files.includes(path) ? 'changed' : 'clean') : null; },
+        onHeaderStateChange: () => workingTree?.refreshHeader?.(),
         getUndoController,
         onBackToChat: () => closeCodeReview(),
         escapeHtml,
@@ -405,9 +408,10 @@
         panel.appendChild(pageEl);
         pageActions = getPageActionsModule()?.createChangesPageActions({
           getLedgerDetail: () => view?.getDetail() || null,
+          getLedgerFile: (key) => view?.getFileInfo?.(key) || null,
           getWorkingTreeHunks: (path) => workingTree?.getFileHunks(path) || null,
           openWorkingTreeFile: (path) => openWorkingTreeFile(path),
-          openLedgerChange: (changeId) => openInWorkspace?.(changeId),
+          openLedgerChange: (changeId, extra) => openInWorkspace?.(changeId, { ...extra, sessionId: normalizeId(getActiveSessionId()) || ownerSessionId }),
           log: appendClientLog,
         }) || null;
         pageActions?.attach(pageEl);
@@ -452,6 +456,8 @@
         openInWorkspace: (path) => openWorkingTreeFile(path),
         openInGit: () => openInGit(),
         onScopeChange: (next) => { pageScope = next === 'working_tree' || next === 'branch' ? next : 'this_chat'; applyScope(); },
+        getThisChatState: () => view?.getHeaderState?.() || null,
+        onThisChatTool: (kind) => (kind === 'filter' ? view?.toggleFilter?.() : view?.toggleExpandAll?.()),
         getChatChangedPaths: collectChatChangedPaths,
         subscribeChatChanges: (callback) => getSuggestedClient()?.subscribe?.((changedSessionId) => {
           if (normalizeId(changedSessionId) === (normalizeId(getActiveSessionId()) || ownerSessionId)) callback();
@@ -484,8 +490,10 @@
         return;
       }
       workingTreeEl.hidden = false;
-      page.mount(workingTreeEl);
-      page.setScope(pageScope);
+      const alreadyMounted = workingTreeEl.classList.contains('changes-wt');
+      if (!alreadyMounted) page.mount(workingTreeEl);
+      if (page.getScope() !== pageScope) page.setScope(pageScope);
+      else if (alreadyMounted) page.mount(workingTreeEl);
       if (pendingFindings && pageScope === 'working_tree') {
         const findings = pendingFindings;
         pendingFindings = null;

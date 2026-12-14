@@ -16,7 +16,7 @@ const WINDOWS_PROCESS_QUERY = 'Get-CimInstance Win32_Process | Select-Object Pro
 // Rows are { pid, ppid, createdMs } with createdMs null where the platform does
 // not report it (ps). Any malformed row fails the whole listing.
 async function listProcessRows({
-  platform = process.platform, execFileImpl = execFile, timeoutMs = 5000,
+  platform = process.platform, execFileImpl = execFile, timeoutMs = 5000, signal = null,
 } = {}) {
   const failed = { ok: false, rows: [] };
   try {
@@ -27,6 +27,7 @@ async function listProcessRows({
         : ['-eo', 'pid=,ppid='], {
         windowsHide: true, env: sanitizeSpawnEnv(process.env),
         timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024, encoding: 'utf8',
+        ...(signal ? { signal } : {}),
       }, (error, stdout) => error ? reject(error) : resolve(String(stdout || '')));
     });
     let rows;
@@ -198,6 +199,6 @@ async function killTreeWithProof(pid, {
 }
 
 module.exports = {
-  CLOCK_SLACK_MS, listProcessRows, enumerateDescendants, selectRootSurvivors, terminatePids,
+  CLOCK_SLACK_MS, listProcessRows, indexRows, collectDescendants, enumerateDescendants, selectRootSurvivors, terminatePids,
   confirmAllGone, killTreeWithProof,
 };

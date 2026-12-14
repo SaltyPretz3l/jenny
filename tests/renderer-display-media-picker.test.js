@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const { createDisplayMediaPicker } = require('../renderer/features/renderer-display-media-picker');
-const stringUtils = require('../renderer/shared/string-utils');
+const stringUtils = require('../shared/string-utils');
 
 const SCREEN = {
   id: 'screen:0:0',

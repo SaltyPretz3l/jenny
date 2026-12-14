@@ -46,6 +46,24 @@
   text-overflow: ellipsis;
 }
 
+/* A model load: the name gives way and the "· m:ss" clock stays whole (gate 2026-12-12: a long
+   model name clipped the clock at every width). */
+.workbench-health-pill-label--clocked {
+  display: inline-flex;
+  min-width: 0;
+}
+
+.workbench-health-pill-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.workbench-health-pill-clock {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+
 .workbench-health-pill:hover,
 .workbench-health-pill[aria-expanded="true"] {
   background: var(--toprail-item-hover-bg);

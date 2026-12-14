@@ -13,11 +13,30 @@
  */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('../shared/string-utils'), require('./renderer-code-highlight'));
+    module.exports = factory(
+      require('../../shared/string-utils'),
+      require('./renderer-code-highlight'),
+      require('../../shared/unified-diff-lines'),
+    );
     return;
   }
-  root.rendererDiffHunksRender = factory(root.stringUtils || {}, root.rendererCodeHighlight || {});
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (stringUtils, codeHighlight) {
+  root.rendererDiffHunksRender = factory(
+    root.stringUtils || {},
+    root.rendererCodeHighlight || {},
+    root.sharedUnifiedDiffLines || {},
+  );
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (stringUtils, codeHighlight, unifiedDiffLines) {
+  const classifyHunkLine = typeof unifiedDiffLines.classifyHunkLine === 'function'
+    ? unifiedDiffLines.classifyHunkLine
+    : function fallbackClassifyHunkLine(line) {
+      const text = String(line == null ? '' : line);
+      if (text === '') return { kind: 'ctx', content: '' };
+      const marker = text.charAt(0);
+      if (marker === '+') return { kind: 'add', content: text.slice(1) };
+      if (marker === '-') return { kind: 'del', content: text.slice(1) };
+      if (marker === ' ') return { kind: 'ctx', content: text.slice(1) };
+      return { kind: 'meta', content: text };
+    };
   const defaultEscape = typeof stringUtils.escapeHtml === 'function'
     ? stringUtils.escapeHtml
     : function fallbackEscape(value) { return String(value == null ? '' : value); };
@@ -56,33 +75,31 @@
       let newLine = newStart;
       const rawLines = Array.isArray(hunk?.lines) ? hunk.lines : [];
       const linesHtml = rawLines.map(function renderLine(line) {
-        const text = String(line || '');
-        const marker = text.charAt(0);
-        const content = text.slice(1);
+        const classified = classifyHunkLine(line);
         let lineClass;
         let gutterOld;
         let gutterNew;
         let markerChar;
-        if (marker === '+') {
+        if (classified.kind === 'add') {
           lineClass = 'diff-line-add';
           gutterOld = '';
           gutterNew = String(newLine++);
           markerChar = '+';
-        } else if (marker === '-') {
+        } else if (classified.kind === 'del') {
           lineClass = 'diff-line-remove';
           gutterOld = String(oldLine++);
           gutterNew = '';
           markerChar = '-';
-        } else if (marker === ' ' || text === '') {
+        } else if (classified.kind === 'ctx') {
           lineClass = 'diff-line-context';
           gutterOld = String(oldLine++);
           gutterNew = String(newLine++);
           markerChar = ' ';
         } else {
-          return `<div class="diff-line diff-line-meta"><span class="diff-gutter diff-gutter-old"></span><span class="diff-gutter diff-gutter-new"></span><span class="diff-marker"></span><span class="diff-content"${highlightAttrs}>${escape(text)}</span></div>`;
+          return `<div class="diff-line diff-line-meta"><span class="diff-gutter diff-gutter-old"></span><span class="diff-gutter diff-gutter-new"></span><span class="diff-marker"></span><span class="diff-content"${highlightAttrs}>${escape(classified.content)}</span></div>`;
         }
         const lineAttrs = (gutterOld ? ` data-old-line="${escape(gutterOld)}"` : '') + (gutterNew ? ` data-new-line="${escape(gutterNew)}"` : '');
-        return `<div class="diff-line ${lineClass}"${lineAttrs}><span class="diff-gutter diff-gutter-old">${escape(gutterOld)}</span><span class="diff-gutter diff-gutter-new">${escape(gutterNew)}</span><span class="diff-marker">${markerChar}</span><span class="diff-content"${highlightAttrs}>${escape(content)}</span></div>`;
+        return `<div class="diff-line ${lineClass}"${lineAttrs}><span class="diff-gutter diff-gutter-old">${escape(gutterOld)}</span><span class="diff-gutter diff-gutter-new">${escape(gutterNew)}</span><span class="diff-marker">${markerChar}</span><span class="diff-content"${highlightAttrs}>${escape(classified.content)}</span></div>`;
       }).join('');
       const separator = hunkIdx === 0 ? ''
         : (settings.gapLabels === true ? separatorHtml(hunks[hunkIdx - 1], hunk, escape, settings.gapReason) : '<div class="diff-hunk-separator">...</div>');

@@ -12,6 +12,7 @@ const test = require('node:test');
 const { PARAM_SCHEMAS } = require('../../server/api-contract');
 const { createAuthorizer } = require('../../server/team/authorize');
 const { createTeamChatCommandsFixture } = require('./helpers/team-chat-commands-fixture');
+require('./helpers/no-disk-flush').stubForFile();
 
 const FORBIDDEN = 'CMP-HOST-0003';
 const DM = `chan_dm_${'a'.repeat(64)}`;

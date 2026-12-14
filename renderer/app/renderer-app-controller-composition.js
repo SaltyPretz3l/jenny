@@ -86,7 +86,20 @@
     }).catch(() => null);
   };
   ctx.registerRendererCleanup(() => { remoteWatchDisposed = true; remoteWatch?.stop(); });
-  (ctx.window.requestIdleCallback ? (fn) => ctx.window.requestIdleCallback(fn, { timeout: 4000 }) : (fn) => ctx.window.setTimeout(fn, 1500))(startRemoteWatch);
+  const onIdle = ctx.window.requestIdleCallback ? (fn) => ctx.window.requestIdleCallback(fn, { timeout: 4000 }) : (fn) => ctx.window.setTimeout(fn, 1500);
+  onIdle(startRemoteWatch);
+  /* Row 214 Q3: the one-time toast offering an existing profile the command sandbox; lazy, started once the app is idle. */
+  let sandboxOffer = null; let sandboxOfferDisposed = false;
+  const startSandboxOffer = () => {
+    const win = ctx.window;
+    if (sandboxOfferDisposed || !win.jennyShell?.commandSandbox) return;
+    Promise.resolve(win.scriptLoaderUtils?.ensureScript?.({ src: 'renderer/shell/renderer-command-sandbox-offer.js', isReady: () => Boolean(win.rendererCommandSandboxOffer) })).then((ok) => {
+      if (!ok || sandboxOfferDisposed) return;
+      let storage = null; try { storage = win.localStorage; } catch (_error) { /* blocked */ }
+      (sandboxOffer = win.rendererCommandSandboxOffer.createCommandSandboxOffer({ bridge: win.jennyShell.commandSandbox, showToastMessage: (...a) => ctx.showToastMessage(...a), openSettingsSection: (id) => ctx.openSettingsSection(id), storage })).start();
+    }).catch(() => null);
+  };
+  ctx.registerRendererCleanup(() => { sandboxOfferDisposed = true; sandboxOffer?.stop(); }); onIdle(startSandboxOffer);
   const backendStatusTaskFence = ctx.window.rendererAsyncFence.createDisposalFence();
   const backendStatusTimeoutHandles = new Set();
   function scheduleBackendStatusTask(task) {
@@ -468,6 +481,15 @@
       textField: ctx.window.inventoryTextField,
       getState: () => ctx.state,
       actions: pinEditorActions,
+      // The Home dashboard manager is lazy, so a boot with stored pins has no homeConfig until Home
+      // opens: read the stored config once and adopt it only while nothing complete is in state.
+      hydrate: async () => {
+        const home = ctx.window.jennyShell?.home;
+        const isComplete = ctx.window.rendererDashboardScratchpadActions?.isCompleteHomeConfig;
+        if (typeof home?.getConfig !== 'function' || typeof isComplete !== 'function') return;
+        const config = await home.getConfig();
+        if (isComplete(config) && !isComplete(ctx.state.homeConfig)) ctx.state.homeConfig = config;
+      },
       onOpenInHome: (noteId) => {
         ctx.setActiveView('home');
         if (pinEditorActions && typeof pinEditorActions.setActiveNote === 'function') {

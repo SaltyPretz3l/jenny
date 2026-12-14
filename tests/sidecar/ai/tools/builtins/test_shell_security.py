@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from types import SimpleNamespace
 
 import pytest
@@ -133,6 +134,11 @@ def test_git_read_subcommands_allowed(cmd: str) -> None:
         "git reset --hard HEAD~1",
         "git cherry-pick abc123",
         "git checkout -b new-branch",
+        "git worktree add --detach review eab254e79",
+        "git worktree prune",
+        "git worktree remove review",
+        "git worktree",
+        "git worktree list --expire now",
     ],
 )
 def test_git_write_subcommands_need_approval(cmd: str) -> None:
@@ -178,6 +184,10 @@ def test_git_global_options_skipped() -> None:
         "git stash list",
         "git config --get-all remote.origin.fetch",
         "git config --list",
+        "git merge-base --is-ancestor eab254e79 HEAD",
+        "git merge-base main HEAD",
+        "git worktree list",
+        "git worktree list --porcelain",
         "git config -l",
         "git -C repo -c color.ui=false status",
     ],
@@ -350,7 +360,7 @@ def test_approval_required_executables(cmd: str) -> None:
 @pytest.mark.parametrize(
     "cmd",
     [
-        "node --version",
+        "node app.js",
         "node -e \"console.log(1)\"",
         "npm install left-pad",
         "npx cowsay hi",
@@ -460,7 +470,7 @@ def test_classify_returns_executable_name() -> None:
 
 
 def test_windows_exe_extension_stripped() -> None:
-    result = classify_command("node.exe --version")
+    result = classify_command("node.exe app.js")
     assert result.executable == "node"
     assert result.verdict is CommandVerdict.NEEDS_APPROVAL
 
@@ -604,3 +614,67 @@ def test_launch_vectors_need_approval(cmd: str, reason: str) -> None:
 def test_launch_lookalikes_stay_allowed(cmd: str) -> None:
     result = classify_command(cmd)
     assert result.verdict is CommandVerdict.ALLOWED, f"{cmd!r} -> {result}"
+
+
+# ── Read forms beyond the allowlists (2026-12-11 session review) ──────
+
+# The null device of the shell run_command uses on this platform.
+_DISCARD = "2>nul" if os.name == "nt" else "2>/dev/null"
+
+
+@pytest.mark.parametrize(
+    "cmd",
+    [
+        "cd /d D:\\Work\\jenny && git show 81762302a -- sidecar/ai/routing/loop_stop.py",
+        "cd sidecar && git log -5",
+        "chdir sidecar",
+        "findstr /n /c:run_view sidecar\\x.py",
+        "git show HEAD -- a.py | findstr /C:run_view",
+        "git grep -n saved_tool_output -- sidecar",
+        "git grep -o foo",
+        "python --version",
+        f"python --version {_DISCARD} & py --version {_DISCARD} & node --version",
+        f"git log -3 {_DISCARD}",
+    ],
+)
+def test_read_only_extras_are_allowed(cmd: str) -> None:
+    result = classify_command(cmd)
+    assert result.verdict is CommandVerdict.ALLOWED, f"{cmd!r} -> {result}"
+
+
+@pytest.mark.parametrize(
+    ("cmd", "reason"),
+    [
+        ("cd", "cd needs exactly one directory operand"),
+        ("cd -", "cd needs exactly one directory operand"),
+        ("cd Program Files", "cd needs exactly one directory operand"),
+        ("cd /d G:\\x && python -m pytest tests", "executable requires approval: python"),
+        ("cd /d G:\\x && node --test a.test.js", "executable requires approval: node"),
+        ("findstr /f:files.txt needle", "findstr reads a file or directory list: /f:files.txt"),
+        ("findstr /g:patterns.txt x.py", "findstr reads a file or directory list: /g:patterns.txt"),
+        ("findstr /s /d:..\\other x *.py", "findstr reads a file or directory list: /d:..\\other"),
+        ("git grep -Ovim foo", "git grep pager option runs a program"),
+        ("git grep -nO foo", "git grep pager option runs a program"),
+        ("git grep --open-files-in-pager=vim foo", "git grep pager option runs a program"),
+        ("git grep --op=calc.exe foo", "git grep pager option runs a program"),
+        ("cd.exe sidecar", "not the cd builtin: cd.exe"),
+        ("cd lin*", "cd operand the shell would rewrite"),
+        ("cd %=C:% && dir", "cd operand the shell would rewrite"),
+        ("cd !USERPROFILE!", "cd operand the shell would rewrite"),
+        ("cd sidecar,..", "cd operand the shell would rewrite"),
+        ("cd ...", "cd operand the shell would rewrite"),
+        ("cd sidecar.", "cd operand the shell would rewrite"),
+        ("dotnet --version", "executable requires approval: dotnet"),
+        ("git -c diff.x.textconv=calc show", "git launch config: diff.x.textconv"),
+        ("echo x > $null", "output overwrite redirect"),
+        ("python --version extra", "executable requires approval: python"),
+        ("cargo --version", "executable requires approval: cargo"),
+        ("rustc --version", "executable requires approval: rustc"),
+        ("python --version 2>out.txt", "output overwrite redirect"),
+        ("git log > NUL.txt", "output overwrite redirect"),
+    ],
+)
+def test_read_only_extras_keep_their_guards(cmd: str, reason: str) -> None:
+    result = classify_command(cmd)
+    assert result.verdict is CommandVerdict.NEEDS_APPROVAL, f"{cmd!r} -> {result}"
+    assert result.reason == reason

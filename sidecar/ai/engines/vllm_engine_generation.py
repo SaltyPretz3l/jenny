@@ -270,6 +270,7 @@ class _VLLMGenerationMixin(_JsonModeMixin, _VLLMCompletionMixin):
                     truncated=truncated_calls,
                     prefill=prefill,
                     metrics=metrics,
+                    tools=tools,
                 )
             _collect_normalized_tool_calls(
                 list(normalizer.finalize()), tool_calls, truncated=truncated_calls
@@ -361,6 +362,8 @@ class _VLLMGenerationMixin(_JsonModeMixin, _VLLMCompletionMixin):
         tool_defs = _build_tools_payload(tools)
         if tool_defs:
             payload["tools"] = tool_defs
+            if getattr(self, "_served_parallel_tool_calls", None) is True:
+                payload["parallel_tool_calls"] = True
         payload["stream"] = True
         payload["stream_options"] = {"include_usage": True}
         num_predict = self._fit_output_to_window(payload)

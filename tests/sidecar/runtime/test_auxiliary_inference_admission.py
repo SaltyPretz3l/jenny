@@ -502,7 +502,6 @@ def test_commit_worker_completes_real_multiplexer_admit_and_settle_roundtrip(  #
             method=COMMIT_GENERATE_MESSAGE_METHOD,
             message=message,
             multiplexer=multiplexer,
-            direct_transport=SimpleNamespace(send_control=lambda _message: None),
             hardware_worker_threads=set(),
             compact_worker_threads=set(),
             family_worker_threads=family_workers,
@@ -510,7 +509,6 @@ def test_commit_worker_completes_real_multiplexer_admit_and_settle_roundtrip(  #
             send_outcome=lambda outcome, **_kwargs: multiplexer.send_control(
                 outcome.response
             ),
-            write_outcome_direct=lambda _outcome: None,
             logger=LOG,
         )
         assert admit_sent.wait(1.0)

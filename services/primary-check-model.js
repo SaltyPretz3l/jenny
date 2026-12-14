@@ -19,6 +19,7 @@ const fs = require('node:fs');
 const { readGgufHeader, GENERAL_ONLY } = require('./gguf-header');
 const { CLOUD_ENGINE_TYPES, classifyModelSize } = require('./model-size-class');
 const { managedModelKey } = require('./shell-config-engines');
+const { isModelLoadingOrPending } = require('./backend/local-engine-status');
 const { modelInstallState, resolveDefaultChatModel } = require('./backend/backend-chat-model-resolution');
 const { inferEngineTypeFromModel } = require('./backend/backend-service-utils');
 const { managedServerKindForModel } = require('./backend/ninfer-load-path');
@@ -79,11 +80,13 @@ function createCheckModelGate(service, { readSizeLabel = createSizeLabelReader()
 
   // (summary, { override }) -> { status, model, engine_type, params_b, source }
   return async function checkModel(summary, { override = false } = {}) {
+    const loading = isModelLoadingOrPending(service);
     const picked = resolve(summary);
-    if (!picked) return { status: ready() ? 'unavailable' : 'pending', model: '', engine_type: '', params_b: null, source: 'unknown' };
+    if (!picked) return { status: (!loading && ready()) ? 'unavailable' : 'pending', model: '', engine_type: '', params_b: null, source: 'unknown' };
     const { model } = picked;
     const engineType = engineTypeFor(service, model, picked);
     const answer = (status, size = {}) => ({ status, model, engine_type: engineType, params_b: size.params_b ?? null, source: size.source || 'unknown' });
+    if (loading) return answer('pending');
     if (CLOUD_ENGINE_TYPES.has(engineType)) return answer('fit', { source: 'cloud' });
     if (!ready()) return answer('pending');
     const list = await Promise.resolve().then(() => service.listModels?.()).catch(() => null);

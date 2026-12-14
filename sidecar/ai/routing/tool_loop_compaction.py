@@ -16,8 +16,12 @@ from sidecar.ai.context.compaction import (
     trim_browser_outlines,
 )
 from sidecar.ai.context.compaction_diagnostics import (
+    CompactionDisplay,
     compaction_window_shape,
     record_compaction_cost,
+)
+from sidecar.ai.context.compaction_diagnostics import (
+    fixed_prompt_tokens as _fixed_prompt_tokens,
 )
 from sidecar.ai.context.compaction_prompts import resolve_compaction_prompt
 from sidecar.ai.context.token_budget import (
@@ -168,7 +172,7 @@ def _estimate_window(loop: Any, backend: Any) -> int:
 
 
 def _measured_context(
-    loop: Any, tokens_now: int, num_tools: int, estimate_threshold: int
+    loop: Any, tokens_now: int, num_tools: int, estimate_threshold: int, freed_tokens: int = 0
 ) -> tuple[int, bool, float] | None:
     """The provider's count read in the estimate's units, or None when it cannot be
     trusted for this history: (tokens now, over the trigger, threshold scale).
@@ -183,7 +187,8 @@ def _measured_context(
     measurement = _appended_since_measurement(loop)
     if measurement is None or tracker is None:
         return None
-    total = measurement.provider_tokens + max(0, int(tokens_now) - measurement.estimate)
+    delta = max(0, int(tokens_now) - measurement.estimate)
+    total = max(0, measurement.provider_tokens + delta - max(0, int(freed_tokens)))
     threshold = provider_compact_threshold(
         getattr(tracker, "budget", None), getattr(tracker, "raw_context_window", 0), num_tools
     )
@@ -199,20 +204,6 @@ def _measured_context(
     target = threshold * MICRO_TARGET * (tokens_now + fixed) / total - fixed
     scale = min(1.0, max(0.0, target / (estimate_threshold * MICRO_TARGET)))
     return current, True, scale
-
-
-def _fixed_prompt_tokens(loop: Any, tracker: Any) -> int:
-    """Prompt tokens outside the message estimate that no compaction frees, in the tracker's
-    units: the tool schemas, and the system prompt when no leading system row carries it (a
-    turn's working messages start with it, so it is usually already in the estimate)."""
-    meter_tools = getattr(tracker, "meter_tool_tokens", None)
-    fixed = int(meter_tools()) if callable(meter_tools) else 0
-    rows = loop.working_messages
-    system = str(getattr(loop, "system_prompt", "") or "")
-    if system and not (rows and isinstance(rows[0], dict) and rows[0].get("role") == "system"):
-        row = {"role": "system", "content": system}
-        fixed += estimate_messages_tokens([row], getattr(tracker, "backend", None))
-    return fixed
 
 
 def _trim_browser_outlines(loop: Any, tracker: Any, num_tools: int) -> None:
@@ -232,6 +223,42 @@ def _trim_browser_outlines(loop: Any, tracker: Any, num_tools: int) -> None:
         logger.warning("Browser outline trimming failed; continuing.", exc_info=True)
 
 
+def _resolve_compaction_budget(
+    loop: Any, base_budget: Any, tokens_before: int, num_tools: int, force: bool
+) -> tuple[Any, int, float, bool, bool]:
+    """Reserve preview tokens, releasing supplied screenshots if they alone trip compaction."""
+    preview_tokens = loop.runtime._preview_context_tokens(loop.working_messages)
+    budget = base_budget.with_reserved_tokens(preview_tokens) if preview_tokens else base_budget
+    threshold = budget.auto_compact_threshold(num_tools)
+    measured = None if force else _measured_context(loop, tokens_before, num_tools, threshold)
+    current, over, scale = measured or (tokens_before, force or tokens_before > threshold, 1.0)
+    release = getattr(loop.runtime, "_release_preview_headroom", None)
+    if over and not force and preview_tokens > 0 and callable(release):
+        released = release(
+            loop.working_messages, base_budget=base_budget, preview_tokens=preview_tokens
+        )
+        if isinstance(released, tuple):
+            budget, freed = released
+            threshold = budget.auto_compact_threshold(num_tools)
+            rechecked = (
+                _measured_context(loop, tokens_before, num_tools, threshold, freed)
+                if measured is not None
+                else None
+            )
+            loop.request_measurement = None
+            current, over, scale = rechecked or (tokens_before, tokens_before > threshold, 1.0)
+    return budget, current, scale, over, force or measured is not None
+
+
+def _reset_compaction_cache_baseline(loop: Any, *, reason: str) -> None:
+    cache_source_key = getattr(loop, "cache_source_key", None)
+    reset_prefix = getattr(loop.kernel, "reset_prefix_baseline", None)
+    if cache_source_key and callable(reset_prefix):
+        reset_prefix(cache_source_key, reason=reason)
+    if loop.cache_break_detector is not None:
+        loop.cache_break_detector.reset_baseline(cache_source_key, reason=reason)
+
+
 def compact_tool_loop_context(
     loop: Any,
     *,
@@ -240,33 +267,31 @@ def compact_tool_loop_context(
 ) -> int:
     """Compact an expanded tool-loop history and return its current token count."""
     tracker = loop.budget_tracker
+    base_budget = getattr(tracker, "budget", None)
     _trim_browser_outlines(loop, tracker, num_tools)
-    preview_tokens = loop.runtime._preview_context_tokens(loop.working_messages)
-    budget = getattr(tracker, "budget", None)
+    previews = getattr(loop.runtime, "preview_images", None)
+    trim = getattr(loop.runtime, "_trim_preview_images_for_budget", None)
+    if isinstance(previews, dict) and previews and callable(trim):
+        evicted = trim(loop.working_messages, budget=base_budget, num_tools=num_tools)
+        if isinstance(evicted, int) and not isinstance(evicted, bool) and evicted > 0:
+            loop.request_measurement = None
     backend = getattr(tracker, "backend", None)
-    if budget is not None and preview_tokens:
-        budget = budget.with_reserved_tokens(preview_tokens)
     tokens_before = _estimate_window(loop, backend)
     # The meter's message estimate, the way context.preview counts it: never the
     # provider-measured rescale below, which only steers the compaction decision.
     loop.meter_estimate_tokens = tokens_before
-    if budget is None or not is_feature_flag_enabled(
+    measured = _appended_since_measurement(loop)  # the rechecks below may drop it
+    if base_budget is None or not is_feature_flag_enabled(
         loop.feature_flags,
         FEATURE_CONTEXT_COMPACTION,
     ):
+        loop.runtime._preview_context_tokens(loop.working_messages)
         return tokens_before
-    measured = None if force else _measured_context(
-        loop, tokens_before, num_tools, budget.auto_compact_threshold(num_tools)
+    budget, current_tokens, threshold_scale, should_compact, force_pass = (
+        _resolve_compaction_budget(loop, base_budget, tokens_before, num_tools, force)
     )
-    # The figure the loop's stop rule reads, in the estimate's units.
-    current_tokens = tokens_before
-    threshold_scale = 1.0
-    if measured is not None:
-        current_tokens, over, threshold_scale = measured
-        if not over:
-            return current_tokens
-    elif not force and tokens_before <= budget.auto_compact_threshold(num_tools):
-        return tokens_before
+    if not should_compact:
+        return current_tokens
     if getattr(loop, "compaction_stalled", False):
         if current_tokens < budget.error_threshold(num_tools) or getattr(
             loop, "compaction_last_ditch_used", False
@@ -274,6 +299,9 @@ def compact_tool_loop_context(
             return current_tokens
         loop.compaction_last_ditch_used = True
 
+    # Display only: whole-prompt counts for the divider and logs; freed and stall stay estimates.
+    fixed = _fixed_prompt_tokens(loop, tracker) if measured else 0
+    shown = CompactionDisplay(measured, fixed, tokens_before)
     log_event(
         logger,
         logging.INFO,
@@ -281,14 +309,14 @@ def compact_tool_loop_context(
         event="ai.router.compaction_triggered",
         message="Context compaction triggered after tool results expanded the request.",
         status="start",
-        data={"tokens_used": tokens_before, "num_tools": num_tools, "phase": "tool_loop"},
+        data={"tokens_used": shown.before, "num_tools": num_tools, "phase": "tool_loop"},
         request_id=loop.request_id,
         session_id=loop.session_id,
     )
     loop.runtime.emit_safe(
         ContextCompactionStartedEvent(
             phase="tool_loop",
-            tokens_before=int(tokens_before),
+            tokens_before=int(shown.before),
             message_count=len(loop.working_messages),
         )
     )
@@ -308,7 +336,7 @@ def compact_tool_loop_context(
         circuit_breaker=loop.kernel._compaction_breakers.for_key(loop.session_id),
         policy=compaction_policy(getattr(loop.kernel._config, "feature_flags", None)),
         # The provider's count is over the line even if the padded estimate is not.
-        force=force or measured is not None,
+        force=force_pass,
         threshold_scale=threshold_scale,
         mode="mid_turn",
         task_content=str(getattr(loop, "latest_user_content", "") or "") or None,
@@ -357,8 +385,8 @@ def compact_tool_loop_context(
         loop.runtime.emit_safe(
             ContextCompactedEvent(
                 strategy="none",
-                tokens_before=int(tokens_before),
-                tokens_after=int(tokens_before),
+                tokens_before=int(shown.before),
+                tokens_after=int(shown.before),
                 phase="tool_loop",
                 summary_status=result.summary_status,
                 reason_code="compaction_stalled",
@@ -386,6 +414,9 @@ def compact_tool_loop_context(
     if callable(after_compaction):
         after_compaction()  # re-pins per-turn instructions the window dropped
     loop.runtime._preview_context_tokens(loop.working_messages)
+    shown_before, shown_after = shown.pair(
+        int(result.tokens_before or 0), int(result.tokens_after or 0), held_tokens
+    )
     log_event(
         logger,
         logging.INFO if result.error is None else logging.WARNING,
@@ -395,24 +426,22 @@ def compact_tool_loop_context(
         status="success" if result.error is None else "degraded",
         data={
             "strategy": result.strategy,
-            "tokens_before": result.tokens_before,
-            "tokens_after": result.tokens_after,
+            "tokens_before": shown_before,
+            "tokens_after": shown_after,
             "phase": "tool_loop",
         },
         request_id=loop.request_id,
         session_id=loop.session_id,
     )
-    if loop.cache_break_detector is not None:
-        loop.cache_break_detector.reset_baseline(
-            loop.cache_source_key,
-            reason="compaction" if result.error is None else "compaction_terminal",
-        )
+    _reset_compaction_cache_baseline(
+        loop, reason="compaction" if result.error is None else "compaction_terminal"
+    )
     record_compaction_cost(loop.kernel._engine, loop.request_id, "tool_loop", result)
     loop.runtime.emit_safe(
         ContextCompactedEvent(
             strategy=result.strategy or "micro",
-            tokens_before=result.tokens_before or 0,
-            tokens_after=result.tokens_after or 0,
+            tokens_before=shown_before,
+            tokens_after=shown_after,
             phase="tool_loop",
             summary_status=result.summary_status,
             reason_code=result.summary_failure_code,

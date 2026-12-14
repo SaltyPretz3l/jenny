@@ -14,7 +14,7 @@ const atomicBurst = require('../renderer/shell/renderer-atomic-burst-utils.js');
 const circuitTrace = require('../renderer/shell/renderer-circuit-trace-utils.js');
 const contextWeave = require('../renderer/shell/renderer-context-weave-utils.js');
 const auroraRidge = require('../renderer/shell/renderer-aurora-ridge-utils.js');
-const { getSurfaceEffectPresets } = require('../renderer/shared/appearance-utils.js');
+const { getSurfaceEffectPresets } = require('../shared/appearance-utils.js');
 
 const NATIVE_EFFECT_MODULES = Object.freeze([
   Object.freeze({

@@ -8,10 +8,15 @@
 
 const crypto = require('node:crypto');
 const path = require('node:path');
-const { computeGrants } = require('../work-leases/grant');
-const { createDefaultProbe, createDeferredStartProbe, readStartTimeAsync } = require('../work-leases/liveness');
-const { resourceKey, resolveLeaseScope } = require('../work-leases/paths');
-const { WorkLeaseStore } = require('../work-leases/store');
+const {
+  computeGrants,
+  createDefaultProbe,
+  createDeferredStartProbe,
+  readStartTimeAsync,
+  resourceKey,
+  resolveLeaseScope,
+  WorkLeaseStore,
+} = require('../work-leases');
 
 const NOTIFY_DEBOUNCE_MS = 50;
 const BLOCKED_POLL_WINDOW_MS = 10 * 60 * 1000;

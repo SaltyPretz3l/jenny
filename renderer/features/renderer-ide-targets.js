@@ -27,7 +27,7 @@
   const globalRef = typeof globalThis !== 'undefined' ? globalThis : {};
   function noop() {}
 
-  const defaultEscape = (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+  const defaultEscape = (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
   const KIND_ORDER = Object.freeze(['configure', 'build', 'run', 'test']);
   const MAX_REASONS = 3;
   const MAX_PICKER_ROWS = 50; // as the script picker; typing narrows the list

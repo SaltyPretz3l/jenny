@@ -53,7 +53,7 @@
   // Ranked search results kept for Enter-cycling.
   const SEARCH_RESULT_CAP = 500;
 
-  const defaultEscapeHtml = (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+  const defaultEscapeHtml = (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
   function bridgeUnavailable() {
     return { ok: false, available: false, reason: 'bridge_unavailable' };

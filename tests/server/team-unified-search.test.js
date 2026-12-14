@@ -194,6 +194,33 @@ test('only the newest `limit` are kept; `next_before` pages older ones with no r
   }
 });
 
+test('many hits from several sources keep one newest-first order, ties included, whatever the page size', async () => {
+  const cast = createCollabCast();
+  // Three sources, each oldest first by seq, whose minutes interleave and tie: a hit lands mid-list as well as at either end.
+  const source = (offset) => Array.from({ length: 12 }, (_, n) => message(n + 1, `falcon ${offset} ${n + 1}`, 10 + Math.floor((n + offset) / 2)));
+  const channels = { chan_team: source(0), chan_project_alpha: source(1), [DM(cast)]: source(2) };
+  const everything = await world(cast, { channels }).ask('writer', { kinds: ['messages'], limit: 50 });
+  assert.equal(everything.results.length, 36);
+  const ats = everything.results.map((hit) => hit.at);
+  assert.deepEqual(ats, [...ats].sort().reverse(), 'newest first');
+  assert.equal(new Set(ats).size < ats.length, true, 'the sources tie');
+  const ids = (hits) => hits.map((hit) => `${hit.channel_id} ${hit.message_id}`);
+  for (const limit of [1, 5, 7, 36, 50]) {
+    const w = world(cast, { channels });
+    const paged = [];
+    let before;
+    for (let guard = 0; guard < 40; guard += 1) {
+      const page = await w.ask('writer', { kinds: ['messages'], limit, ...(before ? { before } : {}) });
+      assert.equal(page.ok, true);
+      assert.equal(page.results.length <= limit, true);
+      paged.push(...page.results);
+      before = page.next_before;
+      if (!before) break;
+    }
+    assert.deepEqual(ids(paged), ids(everything.results), `limit ${limit}`);
+  }
+});
+
 test('the row count and the time budget stop the scan with what was found and partial: true', async () => {
   const cast = createCollabCast();
   const channels = { chan_team: Array.from({ length: 9 }, (_, n) => message(n + 1, `falcon ${n + 1}`, 20 + n)) };

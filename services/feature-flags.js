@@ -25,7 +25,6 @@ const envKeyOf = (row) => `JENNY_ENABLE_${row.env}`;
 const keysWhere = (predicate) => Object.freeze(FEATURE_FLAG_TABLE.filter(predicate).map((row) => row.key));
 
 const FEATURE_OVERRIDE_KEYS = keysWhere((row) => row.override === true);
-const INTERNAL_FEATURE_FLAG_KEYS = keysWhere((row) => row.internal === true);
 const FORCE_DENY_ENV_KEYS = Object.freeze(Object.fromEntries(
   FEATURE_FLAG_TABLE.filter((row) => row.forceDeny === true).map((row) => [row.key, envKeyOf(row)])
 ));
@@ -37,8 +36,6 @@ const DYNAMIC_DEFAULTS = Object.freeze({
   agent_dev: ({ env }) => isFeatureEnabledByDefault(env.JENNY_AGENT_DEV, false),
   // Off for quiet agent launches (services/agent-quiet-launch.js).
   agent_quiet_off: ({ env }) => !isAgentQuietLaunch(env),
-  // Follows the already-resolved canonical_m3_rollout row (earlier in the table).
-  canonical_m3_rollout: ({ flags, row }) => (flags.canonical_m3_rollout === true ? true : row.default),
 });
 
 function normalizeBooleanOverride(value) {
@@ -90,8 +87,6 @@ function buildFeatureFlags(env = process.env, overrides = {}) {
 
 module.exports = {
   FEATURE_OVERRIDE_KEYS,
-  FORCE_DENY_ENV_KEYS,
-  INTERNAL_FEATURE_FLAG_KEYS,
   RETIRED_FEATURE_FLAG_ENV_KEYS,
   TOOL_SETTING_KEYS,
   buildFeatureFlags,

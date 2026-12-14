@@ -5,7 +5,7 @@ const {
   buildTranscriptThreadTree,
   collectThreadBranchIds,
   shouldShowThreadToggle,
-} = require('../renderer/chat/renderer-thread-tree-utils');
+} = require('../shared/renderer-thread-tree-utils');
 
 function message(id, role, overrides = {}) {
   return {

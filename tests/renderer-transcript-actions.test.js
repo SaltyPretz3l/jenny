@@ -103,8 +103,10 @@ test('disabled hover-action labels are extended with the disabled reason (E2)', 
     }),
   });
   const html = renderer.renderMessageHoverRow({ id: 'assistant_3' }, {}, '');
-  assert.match(html, /aria-label="Regenerate this response \(still streaming\)"/);
-  assert.match(html, /disabled aria-disabled="true"/);
+  const regen = html.match(/<button[^>]+data-message-action="regenerate"[^>]*>/)[0];
+  assert.match(regen, /aria-label="Regenerate this response \(still streaming\)"/);
+  assert.match(regen, /\bdisabled\b/);
+  assert.match(regen, /aria-disabled="true"/);
 });
 
 test('renders one button per visible action (E2)', () => {
@@ -349,7 +351,8 @@ test('Post to Team hover action is greyed with its reason, and absent while the 
   const renderer = createTranscriptActionRenderer({ escapeHtml, buildMessageActionModel: () => buildHoverActionModel({}) });
   const message = { id: 'a2', role: 'assistant', content: 'Hello' };
   const grey = renderer.renderMessageHoverRow(message, {}, '').match(/<button[^>]+data-message-action="post-to-team"[^>]*>/)[0];
-  assert.match(grey, /disabled aria-disabled="true"/);
+  assert.match(grey, /\bdisabled\b/);
+  assert.match(grey, /aria-disabled="true"/);
   assert.match(grey, /title="Join a team to post there\."/);
   assert.match(grey, /aria-label="Post to Team… \(Join a team to post there\.\)"/);
   answer = null;

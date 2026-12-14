@@ -279,16 +279,32 @@ test('deterministic terminal fallback cannot overwrite a nonblank streamed model
   );
 });
 
+function sendPhase(options, phaseId, phaseKind, body) {
+  const params = { phase_id: phaseId, phase_kind: phaseKind, iteration: 1 };
+  if (phaseKind === 'reasoning') params.thinking_id = 'reasoning-middle';
+  options.onNotification({ method: 'chat.phase_started', params });
+  body();
+  options.onNotification({ method: 'chat.phase_completed', params });
+}
+
 test('matching streamed and terminal response text remains a single completion', async () => {
   const service = createManagedChatServiceStub();
   service.sidecarClient = {
     chatSend: async (_params, options = {}) => {
-      options.onNotification({ method: 'chat.token', params: { delta: 'First ' } });
-      options.onNotification({
-        method: 'chat.thinking',
-        params: { kind: 'reasoning', delta: 'Checking.', thinking_id: 'reasoning-middle' },
+      // Phase events bracket each block, as the sidecar sends them: reasoning mid-answer is
+      // only a new segment after the text phase closes (phase boundaries are always required).
+      sendPhase(options, 'text_1', 'text', () => {
+        options.onNotification({ method: 'chat.token', params: { delta: 'First ' } });
       });
-      options.onNotification({ method: 'chat.token', params: { delta: 'second' } });
+      sendPhase(options, 'reasoning_middle', 'reasoning', () => {
+        options.onNotification({
+          method: 'chat.thinking',
+          params: { kind: 'reasoning', delta: 'Checking.', thinking_id: 'reasoning-middle' },
+        });
+      });
+      sendPhase(options, 'text_2', 'text', () => {
+        options.onNotification({ method: 'chat.token', params: { delta: 'second' } });
+      });
       options.onNotification({
         method: 'chat.done',
         params: {
@@ -342,12 +358,20 @@ test('authoritative text replacement keeps visible segments and text phases alig
   const service = createManagedChatServiceStub();
   service.sidecarClient = {
     chatSend: async (_params, options = {}) => {
-      options.onNotification({ method: 'chat.token', params: { delta: 'First ' } });
-      options.onNotification({
-        method: 'chat.thinking',
-        params: { kind: 'reasoning', delta: 'Checking.', thinking_id: 'reasoning-middle' },
+      // Phase events bracket each block, as the sidecar sends them: reasoning mid-answer is
+      // only a new segment after the text phase closes (phase boundaries are always required).
+      sendPhase(options, 'text_1', 'text', () => {
+        options.onNotification({ method: 'chat.token', params: { delta: 'First ' } });
       });
-      options.onNotification({ method: 'chat.token', params: { delta: 'stale tail' } });
+      sendPhase(options, 'reasoning_middle', 'reasoning', () => {
+        options.onNotification({
+          method: 'chat.thinking',
+          params: { kind: 'reasoning', delta: 'Checking.', thinking_id: 'reasoning-middle' },
+        });
+      });
+      sendPhase(options, 'text_2', 'text', () => {
+        options.onNotification({ method: 'chat.token', params: { delta: 'stale tail' } });
+      });
       options.onNotification({
         method: 'chat.done',
         params: {

@@ -13,7 +13,7 @@ const { SessionExecutionAuthority } = require('../services/backend/session-execu
 const { createDefaultRegistry, ToolExecutor } = require('../services/tools');
 const { executeElectronToolRequest } = require('../services/backend/electron-tool-bridge');
 const { NEVER_PERSIST_ALWAYS_ALLOW } = require('../services/tools/tool-permission-migrations');
-const { scheduleChangeApprovalFields, SCHEDULE_CHANGE_SCOPE } = require('../services/backend/schedule-change-approval');
+const { scheduleChangeApprovalFields, SCHEDULE_CHANGE_SCOPE } = require('../services/backend/chat-stream-tool-approval-adapters');
 
 const PERMISSIONS = { getSnapshot: () => ({ version: 1, legacy_policies: {}, rules: [] }) };
 const CADENCE = { type: 'daily_at', daily_at: '08:00', weekdays: [1, 2, 3, 4, 5] };

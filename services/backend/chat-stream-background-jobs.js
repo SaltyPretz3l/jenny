@@ -29,6 +29,24 @@ function noteBackgroundJobRead(service, params) {
   return true;
 }
 
+// The turn's session execution root as a reader (row 237): a mid-turn worktree_select rebinds the
+// session authority, so a root captured once at turn start would register (and poll status.json for) a
+// background job under the primary checkout. Verified once at creation (throws, like the capture it
+// replaces, when the authority is not current); later reads take the binding's current root without the
+// filesystem re-verification, since stream handlers read it on every streamed event. Once the authority
+// is gone it keeps the last root it read.
+function createLiveWorkspaceRoot(service, executionAuthority) {
+  const authority = service.sessionExecutionAuthority;
+  const verified = () => String(authority.requireCurrent(executionAuthority).root_path || '');
+  let lastRoot = verified();
+  const read = typeof authority.currentRootPath === 'function'
+    ? () => authority.currentRootPath(executionAuthority) : verified;
+  return () => {
+    try { lastRoot = read() || lastRoot; } catch (_error) { /* closed authority: keep the last known root */ }
+    return lastRoot;
+  };
+}
+
 function noteBackgroundJobFromToolResult(service, ctx, params, workspaceRoot = '') {
   if (!service || typeof service.emit !== 'function') {
     return false;
@@ -80,6 +98,7 @@ function noteBackgroundJobFromToolResult(service, ctx, params, workspaceRoot = '
 
 module.exports = {
   BACKGROUND_JOB_ID_PATTERN,
+  createLiveWorkspaceRoot,
   noteBackgroundJobRead,
   noteBackgroundJobFromToolResult,
 };

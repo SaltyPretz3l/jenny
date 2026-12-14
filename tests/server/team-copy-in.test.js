@@ -16,6 +16,7 @@ const test = require('node:test');
 const { PROJECT_AUDIT_FILE } = require('../../server/team/project-audit');
 const { copyFolderIn } = require('../../server/team/team-copy-in');
 const { createMaintenanceFixture, snapshot } = require('./helpers/team-maintenance-fixture');
+require('./helpers/no-disk-flush').stubForFile();
 
 const WINDOWS = process.platform === 'win32';
 

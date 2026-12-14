@@ -2,6 +2,9 @@
 // renderer-app-shell-bindings.js onModelStateChanged: a running pull's byte
 // ticks (4 Hz for the whole download) repaint the shell at most once a second;
 // a pull transition (start, cancel, done, error) repaints at once.
+// Since row 191 the hero has no Download button (the first-run sheet sets a model up), so the pull
+// starts the way Settings > Models starts one: the setup service plus the model library's pull
+// controller, which send the same jenny:model-state-changed events this throttle handles.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { loadRendererApp, waitForUi } = require('./helpers/renderer-shell-harness');
@@ -21,10 +24,12 @@ test('pull progress ticks repaint at most once a second; the trailing paint land
     async startOllamaPull(payload) { starts.push(payload); return { status: 'running' }; },
     async cancelOllamaPull() { return { cancelled: true }; },
   };
-  window.__rendererState.modelRecommendation = { tag: 'fit:3b', downloadSizeMb: 2000 };
-  window.dispatchEvent(new window.CustomEvent('jenny:model-state-changed'));
-  await waitForUi(window);
-  doc.querySelector('[data-hero-action="download"]').click();
+  const setupService = window.rendererSetupService.createSetupService({ windowRef: window });
+  const pulls = window.modelLibrarySources.createPullController({
+    state: window.__rendererState, windowRef: window, setupService,
+  });
+  t.after(() => pulls.dispose?.());
+  await pulls.start('fit:3b');
   await waitForUi(window);
   const subtitle = () => doc.getElementById('heroSubtitle').textContent;
   const tick = (kb) => progress({ requestId: starts[0].requestId, percent: kb * 10, bytes: kb * 1024, totalBytes: 10240 });
@@ -44,7 +49,7 @@ test('pull progress ticks repaint at most once a second; the trailing paint land
   await waitForUiState(window, () => /6 KB of 10 KB/.test(subtitle()), { timeoutMs: 1500, message: 'the held ticks end in one trailing paint' });
   assert.equal(renders, 2);
 
-  doc.querySelector('[data-hero-action="cancel-download"]').click();
+  await pulls.cancel('fit:3b');
   await waitForUi(window);
   assert.equal(doc.getElementById('heroTitle').textContent, 'Pick a model to start', 'a transition repaints at once');
 });

@@ -93,7 +93,7 @@ test('past the byte cap the oldest changes go first, with their copies', (t) => 
   assert.equal(read.total_bytes, big.length + 1);
 });
 
-test('a broken manifest is set aside once and the project starts empty; stray copies are tidied', (t) => {
+test('a broken manifest is set aside once and the project starts empty; stray copies are tidied', async (t) => {
   const profile = tempDir(t, 'snaps');
   const dir = path.join(profile, 'team-project-snapshots', PROJECT);
   fs.mkdirSync(path.join(dir, SESSION), { recursive: true });
@@ -108,7 +108,42 @@ test('a broken manifest is set aside once and the project starts empty; stray co
   // The empty manifest was not written, so tidy waits for a manifest; the first add writes one and the next start tidies.
   assert.equal(store.add(PROJECT, entryFor(null)).ok, true);
   createProjectSnapshotsStore({ userDataPath: profile }).read(PROJECT);
+  assert.equal(fs.existsSync(stray), true, 'the read itself does not tidy');
+  await new Promise((resolve) => { setImmediate(resolve); });
   assert.equal(fs.existsSync(stray), false);
+});
+
+test('tidy runs on the next turn against the manifest as it is then, and never after remove or prune', async (t) => {
+  const profile = tempDir(t, 'snaps');
+  const wait = () => new Promise((resolve) => { setImmediate(resolve); });
+  const dir = (project) => path.join(profile, 'team-project-snapshots', project);
+  const first = createProjectSnapshotsStore({ userDataPath: profile });
+  const kept = entryFor(Buffer.from('one'));
+  const gone = entryFor(null);
+  for (const project of [PROJECT, OTHER_PROJECT]) {
+    assert.equal(first.add(project, project === PROJECT ? kept : gone, project === PROJECT ? Buffer.from('one') : null).ok, true);
+  }
+  const copy = path.join(dir(PROJECT), SESSION, `${kept.snapshot_id}.bin`);
+  const strayIn = (project) => { const file = path.join(dir(project), SESSION, `${snapId()}.bin`); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, 'left'); return file; };
+  // A fresh store reads the manifest, then an add lands before the tidy turn: its new copy is named, so it stays.
+  const second = createProjectSnapshotsStore({ userDataPath: profile });
+  const stray = strayIn(PROJECT);
+  assert.equal(second.read(PROJECT).ok, true);
+  const late = entryFor(Buffer.from('late'));
+  assert.equal(second.add(PROJECT, late, Buffer.from('late')).ok, true);
+  await wait();
+  assert.equal(fs.existsSync(stray), false);
+  assert.equal(fs.existsSync(copy), true);
+  assert.equal(fs.existsSync(path.join(dir(PROJECT), SESSION, `${late.snapshot_id}.bin`)), true);
+  // A project removed, or pruned, before its tidy turn is not touched again.
+  const third = createProjectSnapshotsStore({ userDataPath: profile });
+  assert.equal(third.read(PROJECT).ok, true);
+  assert.equal(third.read(OTHER_PROJECT).ok, true);
+  third.remove(PROJECT);
+  assert.equal(third.prune((id) => id === PROJECT), 1);
+  await wait();
+  assert.equal(fs.existsSync(dir(OTHER_PROJECT)), false);
+  assert.equal(fs.existsSync(dir(PROJECT)), false);
 });
 
 test('a newer schema is never touched and reads as unavailable', (t) => {

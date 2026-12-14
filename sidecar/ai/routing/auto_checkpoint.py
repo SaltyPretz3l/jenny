@@ -154,16 +154,34 @@ def restore_point_from_result(result: Any | None) -> dict[str, str]:
     return _none("failed")
 
 
+def _outcome_switched_worktree(outcome: Any) -> bool:
+    if getattr(outcome, "success", False) is not True:
+        return False
+    metadata = getattr(outcome, "metadata", None)
+    if not isinstance(metadata, Mapping):
+        return False
+    tool_name = str(getattr(outcome, "tool_name", "") or "")
+    return (
+        (tool_name == "worktree_select" and metadata.get("active_root_changed") is True)
+        or (tool_name == "worktree_delete" and metadata.get("active_root_cleared") is True)
+    )
+
+
 def _earlier_anchored_point(loop_run: Any) -> dict[str, str] | None:
-    """A ``git_checkpoint``/``head`` this turn already recorded and can still see.
+    """A ``git_checkpoint``/``head`` this turn already recorded on the active worktree.
 
     An approval-resume rebuilds the run but seeds it with the turn's earlier
     outcomes, whose scripted reviews carry the restore point they ran under.
+    Outcomes predating a mid-turn worktree root switch belong to the previous
+    checkout and are ignored.
     """
     current = _restore_points.bounded_restore_point(getattr(loop_run, "restore_point", None))
     if current is not None and current["kind"] in _ANCHORED_KINDS:
         return current
-    for outcome in getattr(loop_run, "outcomes", None) or ():
+    outcomes = getattr(loop_run, "outcomes", None) or ()
+    for outcome in reversed(outcomes):
+        if _outcome_switched_worktree(outcome):
+            break
         review = (getattr(outcome, "metadata", None) or {}).get("scripted_change_review")
         if isinstance(review, Mapping):
             point = _restore_points.bounded_restore_point(review.get("restore_point"))

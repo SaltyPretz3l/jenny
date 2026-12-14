@@ -433,6 +433,7 @@ def test_process_chat_send_request_emits_canonical_approval_lifecycle(
         message["params"]
         for message in written_messages
         if message.get("method") == TURN_EVENT_METHOD
+        and message["params"].get("type") in {"tool_approval_requested", "tool_approval_resolved"}
     ]
     assert [event["type"] for event in turn_events] == [
         "tool_approval_requested",

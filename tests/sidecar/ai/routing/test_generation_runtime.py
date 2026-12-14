@@ -307,7 +307,6 @@ def test_stream_generate_with_tools_emits_streamed_text_before_terminal_tool_cal
     assert result.tool_calls[0].tool_id == "read_file"
     assert "chat.token" in emitted_event_types
     assert "tool.executing" not in emitted_event_types
-    assert runtime.pre_dispatch_emitted_call_ids == set()
     assert diagnostics.buffered == []
     assert any(isinstance(e, TokenDeltaEvent) and e.delta == "Buffered visible text." for e in events)
 

@@ -1,7 +1,8 @@
 /* renderer/chat/tool-call-status.js owns the tool-call status vocabulary:
  * the status words and their labels, how a tool_result payload maps to a row
  * status and outcome, the shell exit-code and time-out readers, the collapsed
- * header's one-line failure text, and the severity / status-dot palette.
+ * header's one-line failure text, the severity / status-dot palette, and the
+ * fixed-word row labels (createToolRowLabels: browser, scheduled checks, data files).
  * Loaded before tool-call-utils.js, which binds it at factory time (its i18n
  * reader and label clip) and re-exports it so consumers keep calling
  * toolCallUtils.normalizeToolStatus and related APIs. */
@@ -179,7 +180,12 @@
       if (!text.startsWith('{')) return '';
       let parsed;
       try { parsed = JSON.parse(text); } catch (_error) { return ''; }
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || !('command' in parsed)) return '';
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return '';
+      // Row 145 C8: a Team command's result has no `command` key; its words are the exit (or the time limit), never its raw first line.
+      if (!('command' in parsed)) {
+        if (parsed.timed_out === true) return jt('chat.toolCall.commandTimedOut', 'timed out');
+        return Number.isInteger(parsed.exit_code) ? jt('chat.toolCall.commandFailedExit', 'failed, exit {code}', { code: parsed.exit_code }) : '';
+      }
       for (const key of ['message', 'stderr', 'stdout']) {
         const lines = String(typeof parsed[key] === 'string' ? parsed[key] : '').split(/\r?\n/u)
           .map((line) => line.trim()).filter((line) => line && !TRUNCATION_MARKER_RE.test(line));
@@ -274,5 +280,70 @@
     };
   }
 
-  return { createToolCallStatus };
+  // Fixed-word transcript labels: the words come from an action enum or a count; the only model text shown is a file name.
+  function createToolRowLabels(deps) {
+    const { jt, jtn, normalizeString, clipLabel, showInvisible, getToolDisplayName, getToolRowDisplayName } = deps || {};
+    if ([jt, jtn, normalizeString, clipLabel, showInvisible, getToolDisplayName, getToolRowDisplayName].some((fn) => typeof fn !== 'function')) {
+      throw new TypeError('tool-row-labels dependencies must be functions');
+    }
+
+    // The action enum alone picks the words: every other input field can hold untrusted page text.
+    function browserRowLabel(action) {
+      switch (action) {
+        case 'navigate': return jt('browserUse.row.navigate', 'Opened a page');
+        case 'read': return jt('browserUse.row.read', 'Read the page');
+        case 'find': return jt('browserUse.row.find', 'Searched the page');
+        case 'click': return jt('browserUse.row.click', 'Clicked');
+        case 'type': return jt('browserUse.row.type', 'Typed');
+        case 'select': return jt('browserUse.row.select', 'Chose an option');
+        case 'scroll': return jt('browserUse.row.scroll', 'Scrolled');
+        case 'press': return jt('browserUse.row.press', 'Pressed a key');
+        case 'screenshot': return jt('browserUse.row.screenshot', 'Looked at the page');
+        case 'wait': return jt('browserUse.row.wait', 'Watched the page');
+        default: return getToolDisplayName('browser');
+      }
+    }
+
+    function scheduleChangeLabel(action) { // Row 215: fixed words chosen by the action enum alone, never model text.
+      switch (action) {
+        case 'create': return jt('chat.toolCall.scheduleAdded', 'Added a check');
+        case 'update': return jt('chat.toolCall.scheduleChanged', 'Changed a check');
+        case 'enable': return jt('chat.toolCall.scheduleTurnedOn', 'Turned a check on');
+        case 'disable': return jt('chat.toolCall.scheduleTurnedOff', 'Turned a check off');
+        case 'cancel': return jt('chat.toolCall.scheduleDeleted', 'Deleted a check');
+        default: return getToolRowDisplayName('schedule_change');
+      }
+    }
+
+    // Row 238: one file reads as its name (a glob keeps its pattern), several as a count.
+    // A model-written name shows hidden and direction characters as markers, as a command preview does.
+    function dataFilesSubject(paths) {
+      const list = (Array.isArray(paths) ? paths : []).filter((entry) => typeof entry === 'string').map(normalizeString).filter(Boolean);
+      if (list.length === 1) return clipLabel(showInvisible(list[0].split(/[\\/]/).pop() || list[0]), 120);
+      return list.length ? jtn('chat.toolCall.dataFiles', list.length, null, '1 data file', '{count} data files') : '';
+    }
+
+    // "Inspect sales.parquet", "Query 3 data files"; the row count is the header's result meta (datasetResultMeta).
+    function datasetRowLabel(toolName, input) {
+      if (toolName === 'dataset_inspect') {
+        const subject = dataFilesSubject(input.paths);
+        return subject ? jt('chat.toolCall.inspectData', 'Inspect {subject}', { subject }) : jt('chat.toolCall.inspectDataFiles', 'Inspect data files');
+      }
+      const subject = dataFilesSubject((Array.isArray(input.sources) ? input.sources : []).map((source) => source?.path));
+      return subject ? jt('chat.toolCall.queryData', 'Query {subject}', { subject }) : jt('chat.toolCall.queryDataFiles', 'Query data files');
+    }
+
+    // "42 rows" or "first 50 rows" from a dataset_query result's count-only metadata; '' for anything else.
+    function datasetResultMeta(meta) {
+      const rows = meta?.row_count;
+      if (meta?.result_kind !== 'dataset' || !Number.isSafeInteger(rows) || rows < 0) return '';
+      return meta.truncated === true
+        ? jtn('chat.toolCall.dataFirstRows', rows, null, 'first row', 'first {count} rows')
+        : jtn('chat.toolCall.dataRows', rows, null, '1 row', '{count} rows');
+    }
+
+    return { browserRowLabel, scheduleChangeLabel, datasetRowLabel, datasetResultMeta };
+  }
+
+  return { createToolCallStatus, createToolRowLabels };
 });

@@ -6,7 +6,7 @@
       require('../shared/diagnostics-issue-utils'),
       require('../inventory/action-button'),
       require('../inventory/codeblock'),
-      require('../shared/log-contract-utils'),
+      require('../../shared/log-contract-utils'),
       require('../inventory/state-icon'),
       require('../inventory/empty-note'),
       require('../shared/diagnostics-issue-explanations')
@@ -39,7 +39,7 @@
   var jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   var jtn = (globalThis.jennyI18n && globalThis.jennyI18n.tn) || function (k, count, params, one, other) { return jt.call(null, k, count === 1 ? one : other, params); };
   var escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
-    || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+    || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
   var formatNumber = format.formatNumber;
   var formatCompactTime = format.formatCompactTime;
   var statusLabel = format.statusLabel;

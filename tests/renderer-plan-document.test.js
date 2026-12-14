@@ -4,11 +4,12 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { JSDOM } = require('jsdom');
 const documentUi = require('../renderer/features/renderer-plan-document');
-const { projectTurnRows } = require('../renderer/chat/renderer-turn-row-projector');
+const { projectTurnRows } = require('../renderer/chat/renderer-stream-rehydrate');
 const { handlePlanModeShortcut } = require('../renderer/chat/renderer-plan-mode-shortcut');
 const { createPlanDocumentController } = require('../renderer/chat/renderer-plan-document-controller');
 const actionButton = require('../renderer/inventory/action-button');
 const textField = require('../renderer/inventory/text-field');
+const { loadCascade } = require('./helpers/css-cascade');
 
 const PLAN_UI_PATH = require.resolve('../renderer/features/renderer-plan-document');
 const PLAN_CONTROLLER_PATH = require.resolve('../renderer/chat/renderer-plan-document-controller');
@@ -192,7 +193,7 @@ test('plan document controller mounts decisions, focuses Build it, and submits b
 });
 
 test('localized plan meta keeps exactly one structured step count after mount', () => {
-  const i18n = require('../renderer/shared/i18n-utils').createI18n();
+  const i18n = require('../shared/i18n-utils').createI18n();
   i18n.load({ tag: 'qps-ploc', strings: {
     'artifacts.plan.stepCount': '{count} étapes',
     'artifacts.plan.filesRead': '{count} fichiers lus',
@@ -379,7 +380,7 @@ test('an accepted transition coalesces and replays as a collapsed accepted recei
 
 // --- Readable plan presentation: display-only split of a step into lead and detail. ---
 
-const plainEscape = require('../renderer/shared/string-utils').escapeHtml;
+const plainEscape = require('../shared/string-utils').escapeHtml;
 const LONG_FLOW = 'Wrap the download stream call in the retry helper so that a cancel aborts the backoff wait cleanly';
 
 test('splitPlanStep applies the five rules in order', () => {
@@ -411,12 +412,12 @@ test('splitPlanStep applies the five rules in order', () => {
 });
 
 test('plan grids can shrink and long tokens wrap, so a step never widens the chat column', () => {
-  const css = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'styles', 'chat-plan-document.css'), 'utf8');
-  const rule = css.match(/:is\(([^)]*)\)\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);[^}]*overflow-wrap:\s*anywhere;[^}]*\}/);
-  assert.ok(rule, 'the shrink and wrap rule exists');
-  for (const selector of ['.plan-document', '.plan-document__steps', '.plan-document__step-text', '.plan-document-receipt__body']) {
-    assert.ok(rule[1].split(',').map((part) => part.trim()).includes(selector), selector);
-  }
+  const css = loadCascade();
+  const wanted = ['.plan-document', '.plan-document__steps', '.plan-document__step-text', '.plan-document-receipt__body'];
+  const rules = css.rulesMatching((candidate) => candidate.selectors.some((selector) => /^:is\(.*\)$/.test(selector)
+    && wanted.every((name) => selector.slice(4, -1).split(', ').includes(name))));
+  assert.ok(rules.some((rule) => rule.declarations.some(([prop, value]) => prop === 'grid-template-columns' && value === 'minmax(0, 1fr)')
+    && rule.declarations.some(([prop, value]) => prop === 'overflow-wrap' && value === 'anywhere')), 'the shrink and wrap rule exists');
 });
 
 test('splitPlanStep only treats a whole-word abbreviation as no sentence end', () => {

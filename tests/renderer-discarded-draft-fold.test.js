@@ -4,9 +4,8 @@
 // message.discarded_drafts receipt. Nothing here reaches into production source.
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 
+const { loadCascade } = require('./helpers/css-cascade');
 const { createTurnRowRenderUtils } = require('../renderer/chat/renderer-turn-row-render-utils');
 const { createHarness, flushMicrotasks } = require('./helpers/renderer-stream-handler-buffering-harness');
 const { STREAM_ID, makeRig, payload } = require('./helpers/renderer-stream-reset-rig');
@@ -235,11 +234,11 @@ test('settle: reconcile drops the live fold and the receipt renders from the per
   assert.ok(html.indexOf('FINAL_ANSWER') < html.indexOf('1 draft discarded'));
 });
 
-test('chat-system-notices-v2.css styles the fold and the receipt', () => {
-  const css = fs.readFileSync(path.join(__dirname, '..', 'styles', 'chat-system-notices-v2.css'), 'utf8');
-  for (const selector of ['.chat-discarded-draft ', '.chat-discarded-receipt ']) {
-    assert.ok(css.includes(selector), `${selector.trim()} selector present`);
+test('the stylesheets style the fold and the receipt', () => {
+  const css = loadCascade();
+  for (const selector of ['.chat-discarded-draft', '.chat-discarded-receipt', '.chat-discarded-draft summary']) {
+    assert.ok(css.rulesFor(selector).length > 0, `${selector} selector present`);
   }
-  assert.ok(css.includes('.chat-discarded-draft summary:focus-visible'), 'focus ring present');
-  assert.ok(!css.includes('.chat-truncation-marker'), 'old marker styles removed');
+  assert.ok(css.rulesFor('.chat-discarded-draft summary:focus-visible').length > 0, 'focus ring present');
+  assert.deepEqual(css.rulesMatching(/\.chat-truncation-marker/).map((rule) => rule.selector), [], 'old marker styles removed');
 });

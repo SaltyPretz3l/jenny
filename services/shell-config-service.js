@@ -526,22 +526,22 @@ class ShellConfigService extends EventEmitter {
 
 }
 
-function installPrototypeMethods(target, methods) {
-  for (const [name, method] of Object.entries(methods)) {
-    Object.defineProperty(target, name, {
-      value: method,
-      writable: true,
-      configurable: true,
-      enumerable: false,
-    });
-  }
-}
+const { installPrototypeMethods } = require('./shared/install-prototype-methods');
 
-for (const methods of [followUpActionMethods, proactiveActionMethods, workspaceRootMethods,
-  workspaceIdeMethods, modelTuningMethods, engineTuningMethods, agentQuietLaunchMethods,
-  setupActionMethods, settingsBlockMethods, localEngineActionMethods, compactionTuningMethods]) {
-  installPrototypeMethods(ShellConfigService.prototype, methods);
-}
+installPrototypeMethods(
+  ShellConfigService.prototype,
+  followUpActionMethods,
+  proactiveActionMethods,
+  workspaceRootMethods,
+  workspaceIdeMethods,
+  modelTuningMethods,
+  engineTuningMethods,
+  agentQuietLaunchMethods,
+  setupActionMethods,
+  settingsBlockMethods,
+  localEngineActionMethods,
+  compactionTuningMethods,
+);
 
 module.exports = {
   CONFIG_VERSION,

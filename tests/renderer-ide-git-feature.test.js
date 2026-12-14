@@ -76,11 +76,7 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 // Row actions are injected on a row's first hover or focus (cleanup G6): reveal every row's.
 const revealRows = (root) => root.querySelectorAll('.ide-scm-row').forEach((row) => row.dispatchEvent(new row.ownerDocument.defaultView.Event('focusin', { bubbles: true })));
 
-function deferred() {
-  let resolve;
-  const promise = new Promise((done) => { resolve = done; });
-  return { promise, resolve };
-}
+const { deferred } = require('./helpers/deferred');
 
 // Mounts the REAL Source Control panel (built inside the feature) into a jsdom
 // rail host so a stage/unstage/stage-all CLICK exercises the actual wiring:

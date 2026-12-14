@@ -9,6 +9,8 @@
 // counts once against the cap of five. Only the SHA-256 of a session token is
 // stored; the CSRF token is derived from the session token and stored nowhere.
 const crypto = require('node:crypto');
+const { requireReadySecureStore } = require('../backend/secure-store-gate');
+const { hmacCsrf, timingSafeHexEqual, timingSafeStringEqual } = require('../host/http-primitives');
 const { REMOTE_LIMITS } = require('./remote-limits');
 const { remoteError } = require('./remote-errors');
 const { cleanLabel } = require('./remote-contracts');
@@ -16,7 +18,6 @@ const { TRANSPORTS } = require('./remote-policy');
 
 const RECORD_KEY = 'remote_control:v2:record';
 const RECORD_SCHEMA = 1;
-const BASIC_TEXT = 'basic_text';
 const CSRF_CONTEXT = 'jenny-remote-csrf-v1';
 const TOKEN_RE = /^[A-Za-z0-9_-]{43}$/;
 const HASH_RE = /^[a-f0-9]{64}$/;
@@ -28,20 +29,15 @@ function sha256Hex(value) {
   return crypto.createHash('sha256').update(String(value), 'utf8').digest('hex');
 }
 
-function hashesEqual(left, right) {
-  if (!HASH_RE.test(left) || !HASH_RE.test(right)) return false;
-  return crypto.timingSafeEqual(Buffer.from(left, 'hex'), Buffer.from(right, 'hex'));
-}
+const hashesEqual = timingSafeHexEqual;
 
 function csrfTokenFor(sessionToken) {
-  return crypto.createHmac('sha256', String(sessionToken)).update(CSRF_CONTEXT).digest('base64url');
+  return hmacCsrf(sessionToken, CSRF_CONTEXT);
 }
 
 function csrfMatches(sessionToken, presented) {
   if (typeof presented !== 'string' || !TOKEN_RE.test(presented)) return false;
-  const expected = Buffer.from(csrfTokenFor(sessionToken), 'utf8');
-  const actual = Buffer.from(presented, 'utf8');
-  return expected.length === actual.length && crypto.timingSafeEqual(expected, actual);
+  return timingSafeStringEqual(csrfTokenFor(sessionToken), presented);
 }
 
 function isTime(value) {
@@ -131,20 +127,9 @@ function publicDevice(device, now) {
 // The secure store when it is ready and protected, or a refusal. The one gate
 // for every Remote Control secret (devices, push keys, the webhook token): a
 // missing store, one that is not ready, and the unprotected `basic_text`
-// backend are all refused.
+// backend are all refused via the shared safeStorage readiness gate.
 function readyRemoteStore(getSecureStore) {
-  let store;
-  try { store = getSecureStore(); } catch { store = null; }
-  if (!store || typeof store.get !== 'function' || typeof store.set !== 'function'
-    || typeof store.delete !== 'function' || typeof store.getStatus !== 'function') {
-    throw remoteError('not_reachable', 'secure_store');
-  }
-  let status;
-  try { status = store.getStatus(); } catch { status = null; }
-  if (!status || status.ready !== true || status.storageBackend === BASIC_TEXT) {
-    throw remoteError('not_reachable', 'secure_store');
-  }
-  return store;
+  return requireReadySecureStore(getSecureStore, () => remoteError('not_reachable', 'secure_store'));
 }
 
 function createRemoteDeviceStore({ getSecureStore, now = Date.now, randomBytes = crypto.randomBytes } = {}) {
@@ -155,15 +140,36 @@ function createRemoteDeviceStore({ getSecureStore, now = Date.now, randomBytes =
   const epochs = new Map();
   let generation = 1;
   const listeners = new Set();
+  // JB-011: a revoke or Forget All whose write failed still holds here, until a
+  // write succeeds. Every read filters by them, so the old cookie stays refused.
+  const revokedPending = new Set();
+  let forgottenBefore = 0;
 
   const readyStore = () => readyRemoteStore(getSecureStore);
+
+  function pending() {
+    return revokedPending.size > 0 || forgottenBefore > 0;
+  }
+
+  // A device paired after a failed Forget All (a newer created_at) is kept.
+  function withoutPending(record) {
+    const devices = record.devices.filter((device) => !revokedPending.has(device.device_id)
+      && !(forgottenBefore > 0 && device.created_at <= forgottenBefore));
+    return devices.length === record.devices.length ? record : { schema: RECORD_SCHEMA, devices };
+  }
 
   function load() {
     if (cached) return cached;
     const store = readyStore();
     let text;
     try { text = store.get(RECORD_KEY); } catch { throw remoteError('not_reachable', 'secure_store'); }
-    cached = parseRecord(text);
+    const record = withoutPending(parseRecord(text));
+    if (!pending()) {
+      cached = record;
+      return cached;
+    }
+    // Try to make a failed removal stick now; a failure keeps it in memory.
+    try { save(record); } catch { cached = record; }
     return cached;
   }
 
@@ -176,6 +182,9 @@ function createRemoteDeviceStore({ getSecureStore, now = Date.now, randomBytes =
       cached = null;
       throw remoteError('not_reachable', 'secure_store');
     }
+    // Every record saved came through load(), which filtered the pending removals: they are on disk now.
+    revokedPending.clear();
+    forgottenBefore = 0;
     cached = record;
   }
 
@@ -229,9 +238,13 @@ function createRemoteDeviceStore({ getSecureStore, now = Date.now, randomBytes =
     if (others.length >= REMOTE_LIMITS.MAX_ORIGIN_SESSIONS_PER_DEVICE) {
       throw remoteError('device_limit', 'origin_limit');
     }
+    // JB-010: pairing this origin again ends the old session there; requests in flight on it are refused.
+    const replaced = device.sessions.some((entry) => entry.origin === origin);
+    if (replaced) bumpEpoch(device.device_id);
     device.sessions = [...others, session];
     device.last_seen_at = at;
     save({ schema: RECORD_SCHEMA, devices });
+    if (replaced) emit({ type: 'replaced', device_id: device.device_id, origin });
     emit({ type: 'paired', device_id: device.device_id });
     return { device: publicDevice(device, at), token, csrfToken: csrfTokenFor(token), epoch: epochOf(device.device_id) };
   }
@@ -294,8 +307,11 @@ function createRemoteDeviceStore({ getSecureStore, now = Date.now, randomBytes =
     try {
       removed = mutateDevice(deviceId, () => null);
     } catch (err) {
-      // The write failed, so the device is still paired; its open streams and
-      // requests in flight are cut all the same, and the owner sees the error.
+      // The write failed, so the device is still on disk; it stays revoked in
+      // memory, its open streams and requests in flight are cut all the same,
+      // and the owner sees the error.
+      revokedPending.add(deviceId);
+      cached = null;
       emit({ type: 'revoked', device_id: deviceId });
       throw err;
     }
@@ -314,14 +330,16 @@ function createRemoteDeviceStore({ getSecureStore, now = Date.now, randomBytes =
   }
 
   // Ends one origin's session; the device stays paired on its other origins
-  // and is removed when none is left.
+  // (only that origin's connections are cut) and is removed when none is left.
   function signOut(deviceId, origin) {
     bumpEpoch(deviceId);
+    let kept = false;
     const changed = mutateDevice(deviceId, (device) => {
       const sessions = device.sessions.filter((session) => session.origin !== origin);
-      return sessions.length ? { ...device, sessions } : null;
+      kept = sessions.length > 0;
+      return kept ? { ...device, sessions } : null;
     });
-    if (changed) emit({ type: 'revoked', device_id: deviceId });
+    if (changed) emit(kept ? { type: 'signed_out', device_id: deviceId, origin } : { type: 'revoked', device_id: deviceId });
     return changed;
   }
 
@@ -329,14 +347,17 @@ function createRemoteDeviceStore({ getSecureStore, now = Date.now, randomBytes =
     generation += 1;
     epochs.clear();
     cached = null;
-    const store = readyStore();
     try {
-      store.delete(RECORD_KEY);
+      readyStore().delete(RECORD_KEY);
     } catch {
-      // Not forgotten, but every open stream and request in flight is cut.
+      // Not forgotten on disk: every device paired until now stays forgotten in
+      // memory, and every open stream and request in flight is cut.
+      forgottenBefore = Math.max(now(), 1);
       emit({ type: 'forgot_all' });
       throw remoteError('not_reachable', 'secure_store');
     }
+    revokedPending.clear();
+    forgottenBefore = 0;
     cached = { schema: RECORD_SCHEMA, devices: [] };
     emit({ type: 'forgot_all' });
   }

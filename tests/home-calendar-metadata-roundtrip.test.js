@@ -10,7 +10,7 @@ const {
 } = require('../services/backend/tool-result-diff-metadata');
 const {
   cloneSubagentReportMetadata,
-} = require('../renderer/chat/renderer-turn-tree-projector-message-utils');
+} = require('../shared/renderer-turn-tree-projector-message-utils');
 
 function calendarInstance(index) {
   const hour = 8 + (index % 10);

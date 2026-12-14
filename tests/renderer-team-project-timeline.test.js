@@ -27,7 +27,7 @@ test('the script loads in the app, where require throws for a module the editor 
   const vm = require('node:vm');
   const source = require('node:fs').readFileSync(require.resolve('../renderer/team/renderer-team-project-timeline'), 'utf8');
   const made = [];
-  const app = { rendererUserQuestionsBlock: questions, stringUtils: require('../renderer/shared/string-utils'),
+  const app = { rendererUserQuestionsBlock: questions, stringUtils: require('../shared/string-utils'),
     inventory: { actionButton: (options) => { made.push(options); return '<button></button>'; } },
     require: (name) => { throw new Error('Check dependency list! ' + name); } };
   app.globalThis = app;
@@ -39,7 +39,7 @@ test('the script loads in the app, where require throws for a module the editor 
 
 test('the module exports exactly the contract surface', () => {
   assert.deepEqual(Object.keys(timeline).sort(), ['ENDS', 'LIMITS', 'applyReasoning', 'applyStream', 'chipState', 'clean', 'collectAnswers', 'compactionCount', 'compactionLinesHtml', 'earlierHtml', 'elapsedText', 'failureReason', 'groupTurns',
-    'heroHtml', 'liveWords', 'lockQuestion', 'mergeMessages', 'projectStream', 'questionHtml', 'reasonHtml', 'reasonText', 'reasoningText', 'savedCursors', 'savedReasoningIds', 'savedTextEnd', 'sendAgainHtml', 'spokenOf', 'startStream', 'streamAfter', 'syncQuestion',
+    'heroHtml', 'liveWords', 'lockQuestion', 'mergeMessages', 'projectStream', 'questionHtml', 'reasonHtml', 'reasonText', 'reasoningText', 'savedCursors', 'savedReasoningIds', 'savedTextEnd', 'sendAgainHtml', 'spokenOf', 'spokenSegments', 'startStream', 'streamAfter', 'syncQuestion',
     'toolWhat', 'turnLineHtml'].sort());
   assert.deepEqual({ ...LIMITS }, { held: 400, reasoning: 65536, entries: 128, preview: 120, status: 80, live: 262144, tools: 32 });
   assert.ok(Object.isFrozen(LIMITS));
@@ -204,8 +204,8 @@ test('questionHtml who line: mine, nobody named, read-only; the note; hostile na
 function card() {
   return parse(questionHtml({ ...PENDING, questions: [
     { id: 'single', prompt: 'Pick one', options: ['A', 'B'], allow_other: true },
-    { id: 'multi', prompt: 'Pick some', options: ['X', 'Y', 'Z'], multi_select: true, allow_other: true },
-    { id: 'free', prompt: 'Say it' },
+    { id: 'multi', prompt: 'Pick some', options: ['X', 'Y', 'Z'], multi_select: true, allow_other: true, optional: true },
+    { id: 'free', prompt: 'Say it', optional: true },
   ] }, {})).querySelector('.user-questions-block');
 }
 const node = (block, id) => block.querySelector('[data-user-question-id="' + id + '"]');
@@ -265,7 +265,7 @@ test('lockQuestion locks every control, and unlocking keeps Submit disabled whil
   lockQuestion(blank, true);
   lockQuestion(blank, false);
   assert.equal(blank.querySelector('.user-questions-submit-btn').disabled, true);
-  assert.equal(blank.querySelector('.user-questions-progress').textContent, '0 of 3 answered');
+  assert.equal(blank.querySelector('.user-questions-progress').textContent, '0 of 1 answered');
   for (const missing of [null, undefined, {}, 'str']) assert.doesNotThrow(() => lockQuestion(missing, true));
 });
 
@@ -565,4 +565,19 @@ test('groupTurns: a row the store marked team_message_rejected is not drawn and 
   const items = timeline.groupTurns([msg('u1'), rejected('x1', 'user'), msg('a1', { role: 'assistant' }), rejected('x2', 'assistant')]);
   assert.deepEqual(items.map((i) => (i.kind === 'member' ? i.message.id : i.id)), ['u1', 'after:u1']);
   assert.deepEqual(items[1].messages.map((m) => m.id), ['a1']);
+});
+
+test('C5 spokenSegments: splits pre-tool lead-in and post-tool answer only when both exist, preserving full text', () => {
+  const pre = msg('a1', { role: 'assistant', turn_id: 't1', content: 'Let me dig in a bit.' });
+  const tool = msg('w1', { role: 'assistant', kind: 'tool_use', turn_id: 't1', content: 'read_file' });
+  const res = msg('r1', { role: 'tool', kind: 'tool_result', turn_id: 't1', content: '' });
+  const post = msg('a2', { role: 'assistant', turn_id: 't1', content: 'Here is the full plan.' });
+  assert.deepEqual(timeline.spokenSegments([pre, tool, res, post]), { leadIn: 'Let me dig in a bit.', finalText: 'Here is the full plan.' });
+  assert.deepEqual(timeline.spokenSegments([pre, tool, res]), { leadIn: '', finalText: 'Let me dig in a bit.' }, 'lone pre-tool stays normal brightness');
+  assert.deepEqual(timeline.spokenSegments([tool, res, post]), { leadIn: '', finalText: 'Here is the full plan.' });
+  assert.deepEqual(timeline.spokenSegments([pre, post]), { leadIn: '', finalText: 'Let me dig in a bit.\n\nHere is the full plan.' });
+  const items = timeline.groupTurns([msg('u1', { turn_id: 't1' }), pre, tool, res, post]);
+  assert.equal(items[1].leadIn, 'Let me dig in a bit.');
+  assert.equal(items[1].finalText, 'Here is the full plan.');
+  assert.equal(items[1].text, 'Let me dig in a bit.\n\nHere is the full plan.', 'full combined text preserved for Copy');
 });

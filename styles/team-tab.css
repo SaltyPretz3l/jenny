@@ -32,7 +32,7 @@
   grid-template-columns: minmax(0, 1fr);
 }
 
-/* An open thread is a third column, 300-380px (slice 2a-6a; team-chat.css floats it under 980px). */
+/* An open thread is a third column, 300-380px (slice 2a-6a; team-chat-threads-dm.css floats it under 980px). */
 .team-shell[data-thread="side"] {
   grid-template-columns: var(--team-list-w) minmax(0, 1fr) clamp(300px, 30%, 380px);
 }
@@ -67,18 +67,24 @@
   gap: var(--space-1);
   min-height: 0;
   overflow-y: auto;
-  padding: var(--space-5) var(--space-4) var(--space-6);
+  padding: 0 var(--space-4) var(--space-6);
   border-inline-end: 1px solid var(--line);
 }
 
-/* The team's name keeps its room (gate run 2026-11-13, D1): the status wraps under the name before the name gives way. */
+/* The team's name keeps its room (gate run 2026-11-13, D1): the status wraps under the name before the name gives way.
+ * Row 240 F9: match .team-head height (46px) with a bottom hairline meeting the conversation header cleanly. */
 .team-panel__head {
+  box-sizing: border-box;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-1) var(--space-4);
-  padding: var(--space-1) var(--space-4) var(--space-4);
+  min-block-size: 46px;
+  margin-inline: calc(-1 * var(--space-4));
+  margin-block-end: var(--space-4);
+  padding: var(--space-2) var(--space-4) var(--space-2) var(--space-6);
+  border-block-end: 1px solid var(--line);
 }
 
 .team-switch {
@@ -418,7 +424,7 @@
 
 /* ------------------------------------------------------------ narrow view */
 
-/* Under 720px the column leaves; team-chat.css shows it again as the list screen (slice 2a-5a). */
+/* Under 720px the column leaves; the team-chat-*.css sheets show it again as the list screen (slice 2a-5a). */
 @container teamview (max-width: 720px) {
   .team-shell {
     display: flex;
@@ -449,6 +455,34 @@
 
 /* Slice 4e: the column's GPUs (renderer-team-gpus.js). A GPU row is a person row with the PC's name and
  * a state word; its popover is the inventory popover, fixed beside the row (the column scrolls). */
+.team-gpus .team-panel__label {
+  margin-block-start: var(--space-4);
+}
+
+/* Row 240 F7 (D4 A): compact project header "+" button (adds sub-channel). */
+.team-proj__head {
+  position: relative;
+}
+
+.team-icon-btn.team-proj__add {
+  flex: none;
+  block-size: 24px;
+  padding-block: 0;
+  padding-inline: 5px;
+  opacity: 0;
+}
+
+.team-proj__head:is(:hover, :focus-within) .team-icon-btn.team-proj__add,
+.team-icon-btn.team-proj__add[aria-expanded="true"] {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .team-icon-btn.team-proj__add {
+    opacity: 1;
+  }
+}
+
 .team-gpu-row .team-row__meta {
   white-space: nowrap;
 }

@@ -325,24 +325,19 @@ async function newSession(f) {
   return created.session.session_id;
 }
 
-test('router: takeover by a read-only member is denied; a plain acquire by a member is allowed', async (t) => {
+test('router: control.* operations are refused on a team host (driver seat retired)', async (t) => {
   const f = routerFixture(t);
   const session_id = await newSession(f);
-  const ownerLease = await f.send('owner', 'control.acquire', { takeover: false }, { session_id });
-  assert.equal(ownerLease.ok, true);
-  const takeover = await f.send('read_only', 'control.acquire', { takeover: true }, { session_id });
-  assert.equal(takeover.ok, false);
-  assert.equal(takeover.error.code, 'CMP-HOST-0003');
-  assert.equal(takeover.error.reason, 'role_forbidden');
-  assert.equal(f.leases.get(session_id).device_id, 'device_owner', 'the lease did not move');
-  const plain = await f.send('read_only', 'control.acquire', { takeover: false }, { session_id });
-  assert.equal(plain.error.reason, 'role_forbidden');
-  // A member may take over, and a plain acquire on a free session is allowed.
-  const taken = await f.send('member', 'control.acquire', { takeover: true }, { session_id });
-  assert.equal(taken.ok, true);
-  assert.equal(f.leases.get(session_id).device_id, 'device_a1');
-  const second = await newSession(f);
-  assert.equal((await f.send('otherMember', 'control.acquire', { takeover: false }, { session_id: second })).ok, true);
+  for (const [operation, params] of [
+    ['control.acquire', { takeover: false }],
+    ['control.acquire', { takeover: true }],
+    ['control.heartbeat', {}],
+    ['control.release', {}],
+  ]) {
+    const refused = await f.send('owner', operation, params, { session_id });
+    assert.equal(refused.ok, false, operation);
+    assert.equal(refused.error.reason, 'unsupported_operation', operation);
+  }
 });
 
 test('router: reads and commands follow the live role on every call', async (t) => {
@@ -383,13 +378,10 @@ test('router: the authenticated device must be the actor, and client auth still 
 test('router: a revocation during an awaited mutation is indeterminate, not success', async (t) => {
   const f = routerFixture(t);
   const session_id = await newSession(f);
-  const lease = (await f.send('member', 'control.acquire', { takeover: false }, { session_id })).lease;
-  const revision = f.router.snapshot(session_id).session.revision;
   let release;
   f.backend.renameGate = new Promise((resolve) => { release = resolve; });
   const entered = new Promise((resolve) => { f.backend.renameEntered = resolve; });
-  const pending = f.send('member', 'sessions.rename', { title: 'Renamed' },
-    { session_id, control_generation: lease.generation, expected_revision: revision });
+  const pending = f.send('member', 'sessions.rename', { title: 'Renamed' }, { session_id });
   await entered;
   f.team.setState('device_a1', 'revoked');
   release();

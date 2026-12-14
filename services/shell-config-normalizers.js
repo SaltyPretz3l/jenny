@@ -9,9 +9,9 @@ const {
   DEFAULT_TOOL_SETTINGS,
   normalizeToolSettings,
 } = require('./tool-config-schema');
-const { isEngineTuningValueInRange } = require('../renderer/shared/engine-tuning-schema');
+const { isEngineTuningValueInRange } = require('../shared/engine-tuning-schema');
 // Row 86 digest quiet hours: one normalizer shared with the renderer.
-const { normalizeDigestQuietStart, normalizeDigestQuietEnd } = require('../renderer/shared/string-utils');
+const { normalizeDigestQuietStart, normalizeDigestQuietEnd } = require('../shared/string-utils');
 // The split-view pane rules live in ONE place (UMD, loads under Node); the
 // workspace normalizer derives the persisted layout through it.
 const {
@@ -20,7 +20,7 @@ const {
   normalizePaneLayout,
   normalizeTabPanes,
   resolvePaneForSession,
-} = require('../renderer/shell/renderer-pane-model');
+} = require('../shared/renderer-pane-model');
 
 const DEFAULT_COMPANION = Object.freeze({
   mode: DEFAULT_COMPANION_MODE,

@@ -8,7 +8,7 @@
 const { manifestSchema } = require('./tool-result');
 const { checkLiveCall } = require('./propose-tool-support');
 const { jsonToolResult, plainInput } = require('./session-directory-tool-support');
-const { refusalExtras } = require('../../backend/project-create-approval');
+const { refusalExtras } = require('../../backend/chat-stream-tool-approval-adapters');
 
 const NAME = 'project_create';
 const LABEL = 'Project: create';

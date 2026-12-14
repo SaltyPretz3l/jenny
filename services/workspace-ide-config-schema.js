@@ -11,7 +11,7 @@
  * left and homes Changes + Source Control in the secondary sidebar on the
  * right, which stays collapsed until the user reveals it.) */
 
-const { normalizeLayout } = require('../renderer/shared/workbench-layout-model');
+const { normalizeLayout } = require('../shared/workbench-layout-model');
 const { cleanTerminalStartFolder } = require('./terminal-start-folder');
 
 const WORKSPACE_IDE_RAIL_WIDTH_DEFAULT = 300;

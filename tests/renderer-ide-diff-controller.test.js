@@ -65,11 +65,7 @@ function hunksFor(oldText, newText) {
   assert.fail('missing sidecar structured-diff wire fixture');
 }
 
-function deferred() {
-  let resolve;
-  const promise = new Promise((done) => { resolve = done; });
-  return { promise, resolve };
-}
+const { deferred } = require('./helpers/deferred');
 
 async function activateIde(harness) {
   await harness.controller.activateIde();

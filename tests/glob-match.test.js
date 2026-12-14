@@ -6,7 +6,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
-const { compile, matchAny, parseList, compileAll } = require('../renderer/shared/glob-match');
+const { compile, matchAny, parseList, compileAll } = require('../shared/glob-match');
 
 test('a pattern without a slash matches a basename at any depth', () => {
   const m = compile('*.ts');

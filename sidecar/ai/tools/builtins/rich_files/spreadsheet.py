@@ -14,15 +14,12 @@ from sidecar.ai.tools.builtins.rich_files.base import (
     RichFileSource,
     RichInspectResult,
     build_dependency_missing_result,
-    build_unsupported_result,
-    rich_inspect_result_to_tool_result,
-    source_bytes,
-    string_argument,
+    parse_integer_caps,
+    run_rich_inspect,
     validate_rich_file_source,
 )
 from sidecar.ai.tools.builtins.rich_files.ooxml import (
     MAX_OOXML_XML_PART_BYTES,
-    integer_cap,
     local_attribute,
     local_name_of,
     macro_enabled,
@@ -48,32 +45,24 @@ MAX_SAMPLE_RANGES = 64
 _CELL_COLUMN_RE = re.compile(r"([A-Z]{1,3})[0-9]")
 
 
+_SPREADSHEET_CAP_SPECS = {
+    "max_sheets": (DEFAULT_MAX_SHEETS, MAX_SHEETS),
+    "max_rows_per_sheet": (DEFAULT_MAX_ROWS_PER_SHEET, MAX_ROWS_PER_SHEET),
+    "max_columns_per_sheet": (DEFAULT_MAX_COLUMNS_PER_SHEET, MAX_COLUMNS_PER_SHEET),
+}
+
+
 def spreadsheet_inspect_tool(
     arguments: dict[str, object],
     workspace: WorkspaceGuard,
 ) -> ToolHandlerResult:
-    requested_path = string_argument(arguments, "path", required=True)
-    source = validate_rich_file_source(
-        requested_path=requested_path,
-        workspace=workspace,
-        adapter="spreadsheet",
-        max_bytes=filesystem_content.MAX_MEDIA_FILE_BYTES,
-        supported_suffixes=SUPPORTED_SPREADSHEET_EXTENSIONS,
-    )
-    if source.absolute_path.suffix.lower() not in SUPPORTED_SPREADSHEET_EXTENSIONS:
-        return rich_inspect_result_to_tool_result(
-            build_unsupported_result(
-                adapter="spreadsheet",
-                source=source,
-                reason="spreadsheet_format_unsupported",
-            )
-        )
+    state: dict[str, Any] = {}
 
-    try:
-        openpyxl = importlib.import_module("openpyxl")
-    except ModuleNotFoundError:
-        return rich_inspect_result_to_tool_result(
-            build_dependency_missing_result(
+    def prepare(source: RichFileSource) -> RichInspectResult | None:
+        try:
+            openpyxl = importlib.import_module("openpyxl")
+        except ModuleNotFoundError:
+            return build_dependency_missing_result(
                 adapter="spreadsheet",
                 source=source,
                 dependency="openpyxl",
@@ -81,10 +70,8 @@ def spreadsheet_inspect_tool(
                     "Install the optional spreadsheet extra to enable spreadsheet inspection."
                 ),
             )
-        )
-    if not getattr(openpyxl, "DEFUSEDXML", False):
-        return rich_inspect_result_to_tool_result(
-            build_dependency_missing_result(
+        if not getattr(openpyxl, "DEFUSEDXML", False):
+            return build_dependency_missing_result(
                 adapter="spreadsheet",
                 source=source,
                 dependency="defusedxml",
@@ -93,49 +80,39 @@ def spreadsheet_inspect_tool(
                     "spreadsheet inspection."
                 ),
             )
+        # read_file's dispatcher forwards only path/pages/cursor: caps stay at their defaults.
+        caps = parse_integer_caps(
+            arguments, _SPREADSHEET_CAP_SPECS, tool_name="spreadsheet inspect"
         )
+        state.update(openpyxl=openpyxl, caps=caps)
+        return None
 
-    # read_file's dispatcher forwards only path/pages/cursor: caps stay at their defaults.
-    caps = _inspect_caps(arguments)
-    raw_workbook = source_bytes(
-        source,
-        workspace=workspace,
-        max_bytes=filesystem_content.MAX_MEDIA_FILE_BYTES,
-        message="spreadsheet source changed beyond rich-file size limit",
-    )
-    try:
+    def inspect_raw(source: RichFileSource, raw_workbook: bytes) -> RichInspectResult:
         with zipfile.ZipFile(io.BytesIO(raw_workbook)) as archive:
             preflight_ooxml_archive(archive)
-        workbook = openpyxl.load_workbook(
+        workbook = state["openpyxl"].load_workbook(
             filename=io.BytesIO(raw_workbook),
             read_only=True,
             data_only=False,
             keep_links=False,
         )
-    except Exception:  # noqa: BLE001
-        return rich_inspect_result_to_tool_result(
-            build_unsupported_result(
-                adapter="spreadsheet",
-                source=source,
-                reason="spreadsheet_parse_failed",
-            )
-        )
+        try:
+            return _inspect_workbook(source=source, workbook=workbook, caps=state["caps"])
+        finally:
+            close = getattr(workbook, "close", None)
+            if callable(close):
+                close()
 
-    try:
-        result = _inspect_workbook(source=source, workbook=workbook, caps=caps)
-    except Exception:  # noqa: BLE001
-        return rich_inspect_result_to_tool_result(
-            build_unsupported_result(
-                adapter="spreadsheet",
-                source=source,
-                reason="spreadsheet_parse_failed",
-            )
-        )
-    finally:
-        close = getattr(workbook, "close", None)
-        if callable(close):
-            close()
-    return rich_inspect_result_to_tool_result(result)
+    return run_rich_inspect(
+        arguments=arguments,
+        workspace=workspace,
+        adapter="spreadsheet",
+        max_bytes=filesystem_content.MAX_MEDIA_FILE_BYTES,
+        supported_suffixes=SUPPORTED_SPREADSHEET_EXTENSIONS,
+        prepare=prepare,
+        validate_fn=validate_rich_file_source,
+        inspect_fn=inspect_raw,
+    )
 
 
 def _inspect_workbook(
@@ -458,32 +435,6 @@ def _serialize_cell_value(value: object) -> object:
         max_chars=MAX_CELL_STRING_CHARS,
         tool_name="spreadsheet_inspect",
     )
-
-
-def _inspect_caps(arguments: dict[str, object]) -> dict[str, int]:
-    return {
-        "max_sheets": integer_cap(
-            arguments,
-            "max_sheets",
-            default=DEFAULT_MAX_SHEETS,
-            maximum=MAX_SHEETS,
-            tool_name="spreadsheet inspect",
-        ),
-        "max_rows_per_sheet": integer_cap(
-            arguments,
-            "max_rows_per_sheet",
-            default=DEFAULT_MAX_ROWS_PER_SHEET,
-            maximum=MAX_ROWS_PER_SHEET,
-            tool_name="spreadsheet inspect",
-        ),
-        "max_columns_per_sheet": integer_cap(
-            arguments,
-            "max_columns_per_sheet",
-            default=DEFAULT_MAX_COLUMNS_PER_SHEET,
-            maximum=MAX_COLUMNS_PER_SHEET,
-            tool_name="spreadsheet inspect",
-        ),
-    }
 
 
 def _sheet_state(worksheet: Any) -> str:

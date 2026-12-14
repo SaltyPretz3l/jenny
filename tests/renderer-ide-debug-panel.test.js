@@ -35,7 +35,7 @@ function fakeSession(initial) {
   };
   for (const name of ACTIONS) fake[name] = (...args) => { fake.calls.push([name, ...args]); };
   fake.set = (over) => { fake.state = baseState(Object.assign({}, fake.state, over)); };
-  fake.emit = () => { for (const listener of [...fake.listeners]) listener('test'); };
+  fake.emit = (why = 'test') => { for (const listener of [...fake.listeners]) listener(why); };
   return fake;
 }
 
@@ -335,4 +335,50 @@ test('idle with a last error shows the described error with the error class', ()
   const status = q(mount, '.ide-terminal-status');
   assert.equal(status.textContent, 'Open a project folder first.');
   assert.ok(status.classList.contains('ide-debug-status--error'));
+});
+
+test('row 236 W3.2: output events across one frame paint the console once, to the same result', async () => {
+  const frames = [];
+  const { mount, session } = setup({ state: 'running', console: [] }, { requestFrame: (fn) => { frames.push(fn); return frames.length; }, cancelFrame: () => {} });
+  const log = q(mount, '.ide-debug-console');
+  let owner = log;
+  while (owner && !Object.getOwnPropertyDescriptor(owner, 'innerHTML')) owner = Object.getPrototypeOf(owner);
+  const proto = Object.getOwnPropertyDescriptor(owner, 'innerHTML');
+  let paints = 0;
+  Object.defineProperty(log, 'innerHTML', {
+    configurable: true,
+    get() { return proto.get.call(this); },
+    set(value) { paints += 1; proto.set.call(this, value); },
+  });
+  const texts = [];
+  for (let n = 0; n < 5; n += 1) {
+    texts.push({ category: 'stdout', text: `line ${n}` });
+    session.set({ state: 'running', console: [...texts] });
+    session.emit('console');
+    await flush(); // each real output event is its own task
+  }
+  assert.equal(paints, 0, 'nothing is painted before the frame');
+  assert.equal(frames.length, 1, 'one frame is asked for');
+  for (const run of frames.splice(0)) run();
+  assert.equal(paints, 1);
+  assert.deepEqual(qa(mount, '.ide-debug-console-line').map((el) => el.textContent), texts.map((line) => line.text));
+  session.set({ state: 'running', console: [...texts, { category: 'stderr', text: 'after' }] });
+  session.emit('console');
+  await flush();
+  assert.equal(frames.length, 1, 'the next frame is asked for once the last one ran');
+});
+
+test('row 236 W3.2: a state change is not held for the frame, and a disposed panel paints nothing', async () => {
+  const frames = [];
+  const { mount, session, panel } = setup({ state: 'running', console: [] }, { requestFrame: (fn) => { frames.push(fn); return frames.length; }, cancelFrame: () => {} });
+  session.set({ state: 'paused', frames: FRAMES, selectedFrameId: 1, paused: PAUSED.paused });
+  session.emit('paused');
+  await flush();
+  assert.equal(mount.textContent.includes('compute'), true, 'the paused place is painted without waiting for a frame');
+  session.set({ console: [{ category: 'stdout', text: 'late' }] });
+  session.emit('console');
+  await flush();
+  panel.dispose();
+  for (const run of frames.splice(0)) run();
+  assert.equal(qa(mount, '.ide-debug-console-line').length, 0);
 });

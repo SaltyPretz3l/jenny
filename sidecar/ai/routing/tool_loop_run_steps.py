@@ -18,6 +18,9 @@ from typing import TYPE_CHECKING, Any, NoReturn, cast
 
 if TYPE_CHECKING:
     from sidecar.ai.routing.tool_loop_run import _ToolLoopRun
+    from sidecar.ai.routing.tool_loop_run_lifecycle import _ToolLoopHost
+else:
+    _ToolLoopHost = object
 
 logger = logging.getLogger("sidecar.ai.routing.tool_loop")
 
@@ -29,41 +32,8 @@ class _Step(enum.Enum):
     CONTINUE = "continue"  # skip to the next iteration
 
 
-class _RunStepsMixin:
+class _RunStepsMixin(_ToolLoopHost):
     """The ``_run_`` phases ``execute`` strings together each iteration."""
-
-    # -- Host-state declarations (zero runtime effect) --------------------
-    # Instance state ``_ToolLoopRun.__init__`` sets; declared so the steps type-check.
-    runtime: Any
-    kernel: Any
-    request_context: Any
-    request_id: str
-    session_id: str | None
-    budget_tracker: Any
-    working_messages: list[dict[str, object]]
-    outcomes: list[Any]
-    usage_totals: Any
-    streamed_event_types: set[str]
-    stop_controller: Any
-    tool_statuses: Any
-    latest_user_content: str
-    reasoning_effort: str | None
-    prompt_cache_enabled: bool
-    cache_source_key: str
-    system_prompt: Any
-    cache_break_detector: Any
-    max_iterations: Any
-    iteration_base: int
-    iteration_total: int
-    loop_cap: Any
-    wind_down_injected: bool
-    cycle_hint_attempted: bool
-    current_info_context_injected: bool
-    degraded_transport_notified: bool
-    completed_generations: int
-    pending_retry_response_format: Any
-    sub_agent_report_finalization_requested: bool
-    sub_agent_budget_finalization_requested: bool
 
     if TYPE_CHECKING:
         # Sibling-mixin and ``_ToolLoopRun`` methods the steps call.
@@ -121,9 +91,7 @@ class _RunStepsMixin:
         runtime = self.runtime
         kernel = self.kernel
         runtime.current_iteration = iteration
-        runtime.phase_events_enabled = _tl_hub.is_feature_flag_enabled(
-            kernel._config.feature_flags or {}, _tl_hub.FEATURE_PHASE_EVENTS
-        )
+        runtime.phase_events_enabled = True
         runtime.raise_if_cancelled()
         if wind_down_enabled(kernel._config) and should_emit_wind_down(
             iteration=iteration,
@@ -392,7 +360,7 @@ class _RunStepsMixin:
             and not self.degraded_transport_notified
         ):
             self.degraded_transport_notified = True
-            _tl_hub.tool_loop_recovery.emit_degradation_status(
+            _tl_hub.emit_degradation_status(
                 self,
                 text=(
                     "The model server rejected native tool calling for this "
@@ -465,7 +433,7 @@ class _RunStepsMixin:
             return self._finish_accepted_plan_reply(result, iteration), result
 
         if not sub_agent_final_iteration:
-            result = _tl_hub.tool_loop_text_tool_calls.recover_text_tool_calls(self, result)
+            result = _tl_hub.tool_loop_wind_down.recover_text_tool_calls(self, result)
         if not result.tool_calls:
             report_disposition = self._sub_agent_report_disposition(
                 result,

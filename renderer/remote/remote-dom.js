@@ -60,6 +60,7 @@ function field(doc, options = {}) {
 // A sheet rising from the bottom over a dimmed page; tapping the dimmed part dismisses it.
 function sheet(doc, { title, children, onDismiss }) {
   const panel = el(doc, 'div', { className: 'rp-sheet', data: { role: 'sheet' }, attrs: { role: 'dialog' }, aria: { modal: 'true' } }, [
+    el(doc, 'div', { className: 'rp-sheet__grab', aria: { hidden: 'true' } }),
     el(doc, 'h2', { text: title }),
     ...children,
   ]);

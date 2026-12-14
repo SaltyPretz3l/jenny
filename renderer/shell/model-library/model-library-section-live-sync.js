@@ -67,8 +67,13 @@
     function catchUpPendingLoad() {
       var list = state.modelList;
       var sourceData = d.getSourceData();
+      var runtimeHelper = globalThis.jennyModelLoadFailure
+        || (typeof require === 'function' ? require('../../shared/model-load-failure') : null);
+      var runtimeReady = runtimeHelper && typeof runtimeHelper.isBackendRuntimeReady === 'function'
+        ? runtimeHelper.isBackendRuntimeReady(state.backend)
+        : state.backend?.phase === 'ready';
       if (d.isDisposed() || !sourceData || sourceData.backendPending !== true || catchUpAttempts >= MAX_CATCH_UP_ATTEMPTS
-        || state.backend?.phase !== 'ready' || !list || typeof list !== 'object' || list.available === false) return false;
+        || !runtimeReady || !list || typeof list !== 'object' || list.available === false) return false;
       catchUpAttempts += 1;
       void d.refresh();
       return true;

@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { JSDOM } = require('jsdom');
-const { resolvePaletteScheme } = require('../renderer/shared/appearance-utils');
+const { resolvePaletteScheme } = require('../shared/appearance-utils');
 
 /* Sibling of renderer-mermaid-utils.test.js (split out to stay under the
  * repo's 1015-line file-size cap): the renderMermaidDirect integration case

@@ -1,5 +1,4 @@
 {
-  "tests/plugins/lifecycle/real-store-e2e.test.js": 300000,
   "tests/managed-sidecar/managed-sidecar-startup.test.js": 180000,
   "tests/packaging-launch-probe.test.js": 120000,
   "tests/main-packaged-smoke.test.js": 120000,

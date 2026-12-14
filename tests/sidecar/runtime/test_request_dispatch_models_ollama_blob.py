@@ -40,7 +40,6 @@ def _patch_sub_dispatchers(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(rd, "process_background_method", lambda *args, **kwargs: None)
     monkeypatch.setattr(rd, "process_memory_method", lambda *args, **kwargs: None)
     monkeypatch.setattr(rd, "process_harness_method", lambda *args, **kwargs: None)
-    monkeypatch.setattr(rd, "process_suggestions_method", lambda *args, **kwargs: None)
 
 
 def test_models_ollama_blob_returns_resolver_payload_and_passes_model_id(monkeypatch) -> None:

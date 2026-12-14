@@ -1,9 +1,10 @@
 'use strict';
 
 // Team chat store reads (row 123; split out of team-chat-store.js in slice
-// 2a-3b). Methods installed on TeamChatStore.prototype. Every read is
-// synchronous; a read of a channel not yet loaded loads it in one block, so
-// the command layer awaits `ensureLoaded` (team-chat-loader.js) first.
+// 2a-3b). Composed collaborator taking TeamChatStore's narrow storeContext.
+// Every read is synchronous; a read of a channel not yet loaded loads it in
+// one block, so the command layer awaits `ensureLoaded` (team-chat-loader.js)
+// first.
 
 const schema = require('./team-chat-schema');
 const channels = require('./team-chat-channel');
@@ -11,19 +12,9 @@ const { refuse } = require('./team-chat-files');
 const { PROFILE_KINDS } = require('./team-chat-kinds');
 const { jennyLogOf, jennyOf } = require('./team-chat-jenny-prefs');
 
-const readMethods = {
-  // Segments and attachment blobs (slice 2c host), as retention counts the tree.
-  totalBytes() {
-    let total = this._blobs.total();
-    for (const state of this._channels.values()) total += state.doc.bytes;
-    return total;
-  },
-
-  // The latched store reason, or null (a latched store answers it until restart).
-  brokenReason() { return this._broken; },
-
+function createTeamChatReads(ctx) {
   // The committed document's view; `rev` can rise on first load after a torn write.
-  _docInfo(state) {
+  function docInfo(state) {
     const doc = state.doc;
     return { channel_id: doc.channel_id, kind: doc.kind, rev: doc.rev, last_seq: doc.next_seq - 1,
       floor_seq: doc.floor_seq, archived: doc.archived !== null, broken: state.broken !== null, pin_count: doc.pins.length,
@@ -39,102 +30,114 @@ const readMethods = {
       ...(doc.kind === 'project_sub' ? { project_id: doc.project_id } : {}),
       // The channel's own Jenny settings and their log, each a copy (row 226); a direct conversation has neither.
       ...(doc.kind === 'dm' ? {} : { jenny: jennyOf(doc), jenny_log: jennyLogOf(doc) }) };
-  },
+  }
 
-  // The channel document's view without loading a segment (typing's existence check).
-  channelHeader(channelId) {
-    return this._readOp(() => ({ ok: true, ...this._docInfo(this._channelDoc(channelId)) }));
-  },
+  return {
+    // Segments and attachment blobs (slice 2c host), as retention counts the tree.
+    totalBytes() {
+      let total = ctx.blobs.total();
+      for (const state of ctx.channels.values()) total += state.doc.bytes;
+      return total;
+    },
 
-  channelInfo(channelId) {
-    return this._readOp(() => {
-      const state = this._channel(channelId);
-      return { ok: true, ...this._docInfo(state), message_count: state.entries.length, pins: [...state.doc.pins] };
-    });
-  },
+    // The latched store reason, or null (a latched store answers it until restart).
+    brokenReason() { return ctx.broken; },
 
-  listChannels() {
-    return this._readOp(() => ({
-      ok: true, channels: this._index.channels.map((entry) => this._docInfo(this._channels.get(entry.channel_id))),
-    }));
-  },
+    // The channel document's view without loading a segment (typing's existence check).
+    channelHeader(channelId) {
+      return ctx.readOp(() => ({ ok: true, ...docInfo(ctx.channelDoc(channelId)) }));
+    },
 
-  getMessage(channelId, messageId) {
-    return this._readOp(() => {
-      const state = this._channel(channelId);
-      const found = this._find(state, messageId);
-      return { ok: true, message: found ? channels.presentMessage(state, found.message) : null };
-    });
-  },
+    channelInfo(channelId) {
+      return ctx.readOp(() => {
+        const state = ctx.channel(channelId);
+        return { ok: true, ...docInfo(state), message_count: state.entries.length, pins: [...state.doc.pins] };
+      });
+    },
 
-  // Timeline messages (replies excluded) before `beforeSeq`: the newest page,
-  // returned oldest first.
-  history(channelId, { beforeSeq, limit } = {}) {
-    return this._readOp(() => {
-      const state = this._channel(channelId);
-      const page = channels.historyPage(state, { beforeSeq, limit });
-      if (!page) refuse('invalid', 'team_chat_request_invalid');
-      return { ok: true, messages: this._materialize(state, page.entries), has_more: page.hasMore,
-        floor_seq: state.doc.floor_seq, channel_rev: state.doc.rev };
-    });
-  },
+    listChannels() {
+      return ctx.readOp(() => ({
+        ok: true, channels: ctx.index.channels.map((entry) => docInfo(ctx.channels.get(entry.channel_id))),
+      }));
+    },
 
-  // Every message changed after `afterRev`, ordered by rev then seq.
-  changedAfter(channelId, { afterRev, limit } = {}) {
-    return this._readOp(() => {
-      const state = this._channel(channelId);
-      const page = channels.changedPage(state, { afterRev, limit });
-      if (!page) refuse('invalid', 'team_chat_request_invalid');
-      return { ok: true, messages: this._materialize(state, page.entries), channel_rev: state.doc.rev,
-        floor_seq: state.doc.floor_seq, more: page.more };
-    });
-  },
+    getMessage(channelId, messageId) {
+      return ctx.readOp(() => {
+        const state = ctx.channel(channelId);
+        const found = ctx.find(state, messageId);
+        return { ok: true, message: found ? channels.presentMessage(state, found.message) : null };
+      });
+    },
 
-  thread(channelId, { rootId, afterSeq, limit } = {}) {
-    return this._readOp(() => {
-      const state = this._channel(channelId);
-      const root = this._rootEntry(state, rootId);
-      const page = channels.threadPage(state, root, { afterSeq, limit });
-      if (!page) refuse('invalid', 'team_chat_request_invalid');
-      const [rootMessage, ...replies] = this._materialize(state, [root, ...page.entries]);
-      return { ok: true, root: rootMessage, replies, has_more: page.hasMore };
-    });
-  },
+    // Timeline messages (replies excluded) before `beforeSeq`: the newest page,
+    // returned oldest first.
+    history(channelId, { beforeSeq, limit } = {}) {
+      return ctx.readOp(() => {
+        const state = ctx.channel(channelId);
+        const page = channels.historyPage(state, { beforeSeq, limit });
+        if (!page) refuse('invalid', 'team_chat_request_invalid');
+        return { ok: true, messages: ctx.materialize(state, page.entries), has_more: page.hasMore,
+          floor_seq: state.doc.floor_seq, channel_rev: state.doc.rev };
+      });
+    },
 
-  // Search's walk: one segment's visible messages before `beforeSeq` (0: from
-  // the newest), newest first, as light records; `next` continues, null at the floor.
-  segmentBefore(channelId, beforeSeq) {
-    return this._readOp(() => {
-      const state = this._channel(channelId);
-      const page = channels.segmentBefore(state, beforeSeq, this._io);
-      if (!page) refuse('invalid', 'team_chat_request_invalid');
-      return { ok: true, messages: page.messages, next: page.next };
-    });
-  },
+    // Every message changed after `afterRev`, ordered by rev then seq.
+    changedAfter(channelId, { afterRev, limit } = {}) {
+      return ctx.readOp(() => {
+        const state = ctx.channel(channelId);
+        const page = channels.changedPage(state, { afterRev, limit });
+        if (!page) refuse('invalid', 'team_chat_request_invalid');
+        return { ok: true, messages: ctx.materialize(state, page.entries), channel_rev: state.doc.rev,
+          floor_seq: state.doc.floor_seq, more: page.more };
+      });
+    },
 
-  // The unread walk: messages after `afterSeq`, newest first, every timeline
-  // message and the replies whose thread `follows(rootId, members)` admits;
-  // at most `limit` (1 to RECENT_LIMIT_MAX), `more` when further ones exist. Timeline messages count only after
-  // `timelineAfter` (default `afterSeq`; E59 walks back to the oldest thread mark).
-  // Light records only: { seq, root_id, author, mentions, deleted } (deleted a boolean).
-  recentMessages(channelId, { afterSeq, limit, follows, timelineAfter = afterSeq } = {}) {
-    return this._readOp(() => {
-      const state = this._channel(channelId);
-      if (!schema.isCount(afterSeq) || !schema.isPositive(limit) || limit > schema.LIMITS.RECENT_LIMIT_MAX
-        || typeof follows !== 'function' || !schema.isCount(timelineAfter)) {
-        refuse('invalid', 'team_chat_request_invalid');
-      }
-      const page = channels.recentEntries(state, { afterSeq, limit, follows, timelineAfter });
-      return { ok: true, messages: channels.unreadRecords(state, page.entries, this._io), more: page.more };
-    });
-  },
+    thread(channelId, { rootId, afterSeq, limit } = {}) {
+      return ctx.readOp(() => {
+        const state = ctx.channel(channelId);
+        const root = ctx.rootEntry(state, rootId);
+        const page = channels.threadPage(state, root, { afterSeq, limit });
+        if (!page) refuse('invalid', 'team_chat_request_invalid');
+        const [rootMessage, ...replies] = ctx.materialize(state, [root, ...page.entries]);
+        return { ok: true, root: rootMessage, replies, has_more: page.hasMore };
+      });
+    },
 
-  // The thread root a message id names (itself, or a reply's root) from the
-  // loaded index: no segment read and no copy. Typing uses it; post and follow
-  // apply the same rule (`_rootEntry`) inside their write.
-  rootIdOf(channelId, messageId) {
-    return this._readOp(() => ({ ok: true, root_id: this._rootEntry(this._channel(channelId), messageId).id }));
-  },
-};
+    // Search's walk: one segment's visible messages before `beforeSeq` (0: from
+    // the newest), newest first, as light records; `next` continues, null at the floor.
+    segmentBefore(channelId, beforeSeq) {
+      return ctx.readOp(() => {
+        const state = ctx.channel(channelId);
+        const page = channels.segmentBefore(state, beforeSeq, ctx.io);
+        if (!page) refuse('invalid', 'team_chat_request_invalid');
+        return { ok: true, messages: page.messages, next: page.next };
+      });
+    },
 
-module.exports = { readMethods };
+    // The unread walk: messages after `afterSeq`, newest first, every timeline
+    // message and the replies whose thread `follows(rootId, members)` admits;
+    // at most `limit` (1 to RECENT_LIMIT_MAX), `more` when further ones exist. Timeline messages count only after
+    // `timelineAfter` (default `afterSeq`; E59 walks back to the oldest thread mark).
+    // Light records only: { seq, root_id, author, mentions, deleted } (deleted a boolean).
+    recentMessages(channelId, { afterSeq, limit, follows, timelineAfter = afterSeq } = {}) {
+      return ctx.readOp(() => {
+        const state = ctx.channel(channelId);
+        if (!schema.isCount(afterSeq) || !schema.isPositive(limit) || limit > schema.LIMITS.RECENT_LIMIT_MAX
+          || typeof follows !== 'function' || !schema.isCount(timelineAfter)) {
+          refuse('invalid', 'team_chat_request_invalid');
+        }
+        const page = channels.recentEntries(state, { afterSeq, limit, follows, timelineAfter });
+        return { ok: true, messages: channels.unreadRecords(state, page.entries, ctx.io), more: page.more };
+      });
+    },
+
+    // The thread root a message id names (itself, or a reply's root) from the
+    // loaded index: no segment read and no copy. Typing uses it; post and follow
+    // apply the same rule (`_rootEntry`) inside their write.
+    rootIdOf(channelId, messageId) {
+      return ctx.readOp(() => ({ ok: true, root_id: ctx.rootEntry(ctx.channel(channelId), messageId).id }));
+    },
+  };
+}
+
+module.exports = { createTeamChatReads };

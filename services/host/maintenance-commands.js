@@ -178,7 +178,7 @@ function inspectManifest(manifest) {
 function canonicalSessionIds(backend) {
   const store = backend?.sessionStore;
   if (!store || typeof store.getSessionIds !== 'function') fail('unavailable', 'backend_unavailable');
-  if (store.hasNewerSchema?.() || backend.shadowStore?.hasNewerSchema?.()) fail('invalid', 'canonical_schema_future');
+  if (store.hasNewerSchema?.()) fail('invalid', 'canonical_schema_future');
   let ids;
   try {
     ids = store.getSessionIds();
@@ -186,16 +186,6 @@ function canonicalSessionIds(backend) {
     fail('persistence', 'canonical_store_unavailable');
   }
   if (!Array.isArray(ids)) fail('persistence', 'canonical_store_unavailable');
-  if (backend.shadowStore) {
-    let shadow;
-    try {
-      shadow = backend.shadowStore.summarize?.();
-    } catch (_error) {
-      fail('persistence', 'canonical_store_unavailable');
-    }
-    if (!isRecord(shadow)) fail('persistence', 'canonical_store_unavailable');
-    if (Object.keys(shadow).length > 0) fail('conflict', 'profile_not_empty');
-  }
   return ids;
 }
 
@@ -281,19 +271,16 @@ function hasExportedAttachment(payload) {
 }
 
 async function flushAndVerify(backend, sessionIds) {
-  const stores = [backend?.sessionStore, backend?.shadowStore].filter(Boolean);
-  if (!stores.length) fail('unavailable', 'backend_unavailable');
-  for (const store of stores) {
-    if (typeof store.flushAsync === 'function') await store.flushAsync();
-    else if (typeof store.flush === 'function') store.flush();
-    else fail('persistence', 'canonical_store_unavailable');
-    if (typeof store.hasPendingWrites === 'function' && store.hasPendingWrites()) {
-      fail('persistence', 'import_durability_failed');
-    }
+  const store = backend?.sessionStore;
+  if (!store) fail('unavailable', 'backend_unavailable');
+  if (typeof store.flushAsync === 'function') await store.flushAsync();
+  else if (typeof store.flush === 'function') store.flush();
+  else fail('persistence', 'canonical_store_unavailable');
+  if (typeof store.hasPendingWrites === 'function' && store.hasPendingWrites()) {
+    fail('persistence', 'import_durability_failed');
   }
   for (const sessionId of sessionIds) {
-    if (!backend.sessionStore.getSession?.(sessionId)) fail('persistence', 'import_durability_failed');
-    if (backend.shadowStore && !backend.shadowStore.getSession?.(sessionId)) fail('persistence', 'import_durability_failed');
+    if (!store.getSession?.(sessionId)) fail('persistence', 'import_durability_failed');
   }
 }
 
@@ -422,7 +409,6 @@ async function importConversations({ backend, userDataPath, archivePath, passphr
         payload: payloads[index].payload,
       }))) {
         importSession(backend.sessionStore, payload, backend.attachmentAssetStore, {
-          shadowStore: backend.shadowStore,
           trustedArchive: true,
           restoredSessionId: sessionId,
         });

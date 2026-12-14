@@ -1,0 +1,82 @@
+/* ── Jenny's checklist (spec 2026-12-14: D1 A, D2 A, D3 A + the F1 paused state) ──
+   Split from chat-session-rail.css (which stays at its line cap) and imported right after it, mirroring
+   chat-session-rail-worktrees.css. The step rows wrap across lines, lead with a 14px state glyph, and carry no
+   ellipsis, meta column or glowing dot. The active step's icon breathes (opacity only) while the chat streams;
+   reduced motion turns every motion off. Logical properties and existing tokens only. */
+
+/* The list: the column's inset, one step per row. */
+.session-checklist-list {
+  margin: 0;
+  padding-block: var(--space-2);
+  padding-inline: 0;
+  list-style: none;
+}
+
+/* One step: the glyph column, then the text. align-items: start keeps the glyph on line 1 when the text wraps. */
+.session-checklist-step {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  align-items: start;
+  column-gap: var(--space-3);
+  margin-inline: var(--space-3);
+  padding-inline: var(--space-3);
+  padding-block: 5px;
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+  font-size: var(--font-size-footnote);
+  line-height: 1.4;
+}
+
+/* The glyph stays optically centred on the first line however many lines the text takes. */
+.session-checklist-icon {
+  block-size: 18px;
+  align-content: center;
+}
+
+/* The text wraps naturally; nothing truncates it and no tooltip duplicates it. */
+.session-checklist-text {
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+/* The four state glyphs (the row's data-step-state picks the colour; the now glyph breathes while streaming). */
+.checklist-glyph--todo { color: var(--text-muted); opacity: 0.5; }
+.checklist-glyph--now { color: var(--accent); }
+.checklist-glyph--now .checklist-glyph-core { fill: currentColor; stroke: none; }
+.checklist-glyph--paused { color: var(--text-muted); }
+.checklist-glyph--done { color: var(--widget-tool-success-color); opacity: 0.85; }
+
+/* The active step: a soft rounded row background (no border, no left accent bar), primary text. */
+.session-checklist-step[data-step-state="now"] {
+  background: var(--rail-hover-bg);
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+/* Paused (an in-progress step of an idle chat): primary text, no highlight, no motion. */
+.session-checklist-step[data-step-state="paused"] {
+  color: var(--text-primary);
+}
+
+/* Done: a slightly tighter rhythm, muted text, no strikethrough. */
+.session-checklist-step[data-step-state="done"] {
+  padding-block: 3px;
+  color: var(--text-muted);
+}
+
+/* The head: the fraction, then the mini bar (accent while in progress, success green when all done);
+   the quiet check appears with the all-done state. */
+.session-checklist-count { font-variant-numeric: tabular-nums; }
+.session-checklist-count--done { color: var(--widget-tool-success-color); }
+.checklist-head-check { inline-size: 12px; block-size: 12px; fill: none; stroke: var(--widget-tool-success-color); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.session-checklist-mini > span { background: var(--accent); }
+.session-checklist-mini[data-tone="done"] > span { background: var(--widget-tool-success-color); }
+
+/* The calm breathe: opacity only, no glow, only while the chat is actually streaming. */
+.session-checklist-list[data-checklist-streaming="true"] .checklist-glyph--now {
+  animation: tool-call-running-breathe var(--motion-duration-pulse) var(--motion-ease-standard) infinite alternate;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .session-checklist-list[data-checklist-streaming="true"] .checklist-glyph--now { animation: none; }
+}

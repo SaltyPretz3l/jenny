@@ -190,9 +190,8 @@ test('the real page builds with its own icons, no catalogues, no fonts and a sma
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   fs.cpSync(REAL_INPUT, path.join(root, 'renderer', 'remote'), { recursive: true });
   fs.cpSync(path.join(ROOT, 'renderer', 'inventory'), path.join(root, 'renderer', 'inventory'), { recursive: true });
-  // The chat's Markdown renderer bundles the shared sanitiser policy and the two packages it is built on.
-  fs.mkdirSync(path.join(root, 'renderer', 'shared'), { recursive: true });
-  fs.copyFileSync(path.join(ROOT, 'renderer', 'shared', 'markdown-sanitize-policy.js'), path.join(root, 'renderer', 'shared', 'markdown-sanitize-policy.js'));
+  // The chat's Markdown, WAV, diff, and i18n helpers bundle the shared/ layer and marked/dompurify.
+  fs.cpSync(path.join(ROOT, 'shared'), path.join(root, 'shared'), { recursive: true });
   for (const name of ['marked', 'dompurify']) fs.cpSync(path.join(ROOT, 'node_modules', name), path.join(root, 'node_modules', name), { recursive: true });
   for (const relative of CSS_INPUTS.filter((name) => name.startsWith('styles/'))) {
     fs.mkdirSync(path.dirname(path.join(root, relative)), { recursive: true });
@@ -242,12 +241,21 @@ test('the real index.html has no inline code, no raw form controls, no visible t
 });
 
 test('the real page sheet pulls in nothing from outside and hard-codes no colour', () => {
-  const css = readReal('styles.css');
-  assert.doesNotMatch(css, /@import/i);
-  assert.doesNotMatch(css, /url\(/i);
-  assert.doesNotMatch(css, /#[0-9a-f]{3,8}\b/i);
-  assert.doesNotMatch(css, /\brgba?\(/i);
-  assert.doesNotMatch(css, /\b(?:margin|padding)-(?:left|right)\b|\b(?:left|right)\s*:/i, 'logical properties only');
+  for (const name of ['styles.css', 'styles-chat.css']) {
+    const css = readReal(name);
+    assert.doesNotMatch(css, /@import/i, name);
+    assert.doesNotMatch(css, /url\(/i, name);
+    assert.doesNotMatch(css, /#[0-9a-f]{3,8}\b/i, name);
+    assert.doesNotMatch(css, /\brgba?\(/i, name);
+    assert.doesNotMatch(css, /\b(?:margin|padding)-(?:left|right)\b|\b(?:left|right)\s*:/i, `${name}: logical properties only`);
+  }
+  const baseCss = readReal('styles.css');
+  const chatCss = readReal('styles-chat.css');
+  // iOS WebKit auto-zooms inputs below 16px; pin a 16px floor and block display to avoid baseline shift.
+  assert.match(baseCss, /--rp-input-size:\s*max\(16px,\s*var\(--rp-prose-size\)\)/);
+  assert.match(baseCss, /inset-block-start:\s*var\(--rp-vtop,\s*0px\)/);
+  assert.match(chatCss, /\.rp-round\[hidden\]\s*\{\s*display:\s*none;\s*\}/);
+  assert.match(chatCss, /\.rp-field\[hidden\]\s*\{\s*display:\s*none;\s*\}/);
 });
 
 test('the real manifest names the app and lists both icons as any and maskable', () => {

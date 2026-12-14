@@ -10,9 +10,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { projectTurnRows } = require('../renderer/chat/renderer-turn-row-projector');
+const { projectTurnRows } = require('../renderer/chat/renderer-stream-rehydrate');
 const { buildTurnViewModel } = require('../renderer/chat/renderer-turn-view-model');
-const { projectTurnTree } = require('../renderer/chat/renderer-turn-tree-projector');
+const { projectTurnTree } = require('../shared/renderer-turn-tree-projector');
 const { normalizeChatMessages } = require('../renderer/chat/chat-message-utils');
 
 function buildViewModelFromMessages(messages) {
@@ -471,7 +471,7 @@ test('buildTurnViewModel/carry: empty-entries reasoning alongside a user prompt 
 // --- Phase 2C: composite projectTurn adoption -----------------------------
 
 test('projectTurn/composite: returns both rows (with raw_terminal enrichment on tool rows) and view-model', () => {
-  const { projectTurn } = require('../renderer/chat/renderer-turn-row-projector');
+  const { projectTurn } = require('../renderer/chat/renderer-stream-rehydrate');
   const messages = [
     { id: 'user_comp', role: 'user', content: 'Go' },
     {
@@ -507,7 +507,7 @@ test('projectTurn/composite: returns both rows (with raw_terminal enrichment on 
 });
 
 test('projectTurn/composite: projectTurnRows direct call is NOT mutated (no raw_terminal leakage into fixture path)', () => {
-  const { projectTurn, projectTurnRows } = require('../renderer/chat/renderer-turn-row-projector');
+  const { projectTurn, projectTurnRows } = require('../renderer/chat/renderer-stream-rehydrate');
   const messages = [
     { id: 'user_noleak', role: 'user', content: 'Go' },
     {

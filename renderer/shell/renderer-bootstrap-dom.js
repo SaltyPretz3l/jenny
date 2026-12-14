@@ -298,7 +298,6 @@
       localProfileSettingsMount: $('localProfileSettingsMount'),
       setupSettingsSummary: $('setupSettingsSummary'),
       setupSettingsActions: $('setupSettingsActions'),
-      setupProgressContainer: $('setupProgressContainer'),
       settingsControlTowerHost: $('settingsControlTowerHost'),
       usageSettingsNavItem: $('usageSettingsNavItem'),
       titlebar: documentRef.querySelector('.titlebar'),
@@ -377,7 +376,6 @@
         localProfileSettingsMount: dom.localProfileSettingsMount,
         setupSettingsSummary: dom.setupSettingsSummary,
         setupSettingsActions: dom.setupSettingsActions,
-        setupProgressContainer: dom.setupProgressContainer,
         settingsControlTowerHost: dom.settingsControlTowerHost,
         usageSettingsNavItem: dom.usageSettingsNavItem,
         getSectionDom: typeof lazyResolvers?.getSettingsSectionDom === 'function'

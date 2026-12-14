@@ -1,0 +1,4 @@
+/* Boot core, part 3: its place in the cascade is renderer/shared/stylesheet-manifest.js. */
+@import url("./ide-workbench.css");
+@import url("./chat-workbench.css");
+@import url("./chat-right-rail.css");

@@ -36,7 +36,7 @@
   const ROW_SELECTOR = '[data-project-menu-item]';
 
   const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
-    || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+    || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
   function resolveActionButton() {
     return (root && root.inventoryActionButton)

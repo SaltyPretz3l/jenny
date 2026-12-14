@@ -25,6 +25,7 @@
 const { REVOKE_EVENT_KINDS } = require('../membership-events');
 const { isId } = require('../ids');
 const { safeLogger } = require('../safe-logger');
+const { startSweeps } = require('../sweep-timer');
 const { createBoardAssetRoutes } = require('./board-asset-routes');
 const { batchRules, createTeamBoardCommands } = require('./board-commands');
 const { createBoardEvents } = require('./board-events');
@@ -116,16 +117,13 @@ function createTeamBoardHost({
       if (!REVOKE_EVENT_KINDS.has(event.kind) && !PRESENCE_DROP_KINDS.has(event.kind)) return;
       for (const deviceId of event.device_ids) dropped(() => presence.dropDevice(deviceId));
     });
-    const timer = timers.setInterval(() => dropped(() => presence.expire()), PRESENCE_SWEEP_MS);
-    timer?.unref?.();
-    let sweeping = false; // one picture sweep at a time; the store answers and never throws
-    const pictureTimer = timers.setInterval(() => {
-      if (sweeping) return;
-      sweeping = true;
-      Promise.resolve().then(() => assets.sweep()).then((out) => { if (out?.ok !== true) throw new Error('unavailable'); })
-        .catch(() => say('WARN', 'team.board_asset_sweep_failed')).finally(() => { sweeping = false; });
-    }, PICTURE_SWEEP_MS);
-    pictureTimer?.unref?.();
+    const warn = (event) => say('WARN', event);
+    const timer = startSweeps({ tasks: [['team_board.presence_sweep_failed', () => dropped(() => presence.expire())]],
+      intervalMs: PRESENCE_SWEEP_MS, timers, immediate: false, warn });
+    // One picture sweep at a time (the timer never starts a running one again); the store answers and never throws.
+    const pictureTimer = startSweeps({ tasks: [['team.board_asset_sweep_failed', async () => {
+      if ((await assets.sweep())?.ok !== true) throw new Error('unavailable');
+    }]], intervalMs: PICTURE_SWEEP_MS, timers, immediate: false, warn });
     return [detachTurns, unsubscribe, () => timers.clearInterval(timer), () => timers.clearInterval(pictureTimer)];
   }
 

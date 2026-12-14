@@ -1,6 +1,6 @@
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('../shared/log-contract-utils'));
+    module.exports = factory(require('../../shared/log-contract-utils'));
     return;
   }
   root.rendererObservabilityUtils = factory(root.logContractUtils);

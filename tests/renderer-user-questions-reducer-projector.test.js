@@ -7,7 +7,7 @@ const {
   applyTurnStreamEvent,
   reconcileTurnRows,
 } = require('../renderer/chat/renderer-turn-reducer');
-const { projectTurnRows } = require('../renderer/chat/renderer-turn-row-projector');
+const { projectTurnRows } = require('../renderer/chat/renderer-stream-rehydrate');
 const { projectPersistedEventsWithReducer } = require('../renderer/chat/renderer-stream-rehydrate');
 const { createTurnRowRenderUtils } = require('../renderer/chat/renderer-turn-row-render-utils');
 const { JSDOM } = require('jsdom');
@@ -119,6 +119,45 @@ for (const resultKind of ['user_questions_answered', 'user_questions_declined'])
   });
 }
 
+test('a composer note beside the picks survives live and persisted projection and reaches the receipt renderer', () => {
+  const state = createTurnReducerState();
+  applyPayload(state, { type: 'started', streamId: 'stream-questions' });
+  applyPayload(state, { type: 'tool_use', callId: 'call-question', toolName: 'ask_user', status: 'running', input: {} });
+  applyPayload(state, {
+    type: 'user_questions_requested', callId: 'call-question', toolName: 'ask_user', questionRef: 'question-ref',
+    questions: [{ id: 'dest', prompt: 'Where should it go?', options: ['E:', 'D:'], multi_select: false }],
+  });
+  const note = `Keep a copy on the NAS.${'x'.repeat(2100)}`;
+  const turn = applyPayload(state, {
+    type: 'tool_result', callId: 'call-question', toolName: 'ask_user', content: 'answered',
+    metadata: { result_kind: 'user_questions_answered', answers: [{ id: 'dest', value: 'E:' }], note: `  ${note}  ` },
+  });
+  const live = turn.rows.find((candidate) => candidate.kind === 'tool_call');
+  const persisted = projectPersistedEventsWithReducer(turn.events, { turnId: turn.turn_id })
+    .rows.find((candidate) => candidate.kind === 'tool_call');
+  for (const candidate of [live, persisted]) {
+    assert.equal(candidate.payload.user_questions_result_kind, 'user_questions_answered');
+    assert.equal(candidate.payload.user_questions_note.length, 2000);
+    assert.ok(candidate.payload.user_questions_note.startsWith('Keep a copy on the NAS.'));
+    assert.deepEqual(candidate.payload.user_questions_answers, [{ id: 'dest', value: 'E:' }]);
+  }
+
+  const received = [];
+  const renderer = createTurnRowRenderUtils({
+    renderToolCallBlock() { return 'generic tool'; },
+    renderMarkdown(value) { return String(value || ''); },
+    getFeatureFlags() { return {}; },
+    MESSAGE_STATUS: { STREAMING: 'streaming' },
+    renderUserQuestionsReceipt(args) { received.push(args); return '<div class="receipt-stub"></div>'; },
+  });
+  const html = renderer.buildToolCallRowMarkup(persisted, []);
+  assert.match(html, /receipt-stub/);
+  assert.equal(received.length, 1);
+  assert.equal(received[0].note, persisted.payload.user_questions_note);
+  assert.deepEqual(received[0].answers, [{ id: 'dest', value: 'E:' }]);
+  assert.equal('reply' in received[0], false);
+});
+
 test('a reply typed in the composer survives live, persisted and rendered projection', (t) => {
   const state = createTurnReducerState();
   applyPayload(state, { type: 'started', streamId: 'stream-questions' });
@@ -149,7 +188,7 @@ test('a reply typed in the composer survives live, persisted and rendered projec
   t.after(() => dom.window.close());
   const receipt = dom.window.document.querySelector('.user-questions-receipt');
   assert.ok(receipt, 'a reply renders the question receipt, not the generic tool row');
-  assert.match(receipt.textContent, /You replied in your own words/);
+  assert.match(receipt.textContent, /✓ Replied/);
   assert.match(receipt.textContent, /Use the NAS share\./);
   assert.match(receipt.textContent, /Where should it go\?/);
 });

@@ -286,7 +286,8 @@ function createLspAgent({
     const clean = cleanRelativePath(relative);
     if (typeof root !== 'string' || !impl.isAbsolute(root) || !clean) return { status: 'unavailable', reason: 'bad_path' };
     const answer = await oneAtATime(root, clean, () => answerFor(root, clean, { budgetMs, signal }));
-    log('INFO', 'workspace_lsp_agent.file_errors', { status: answer.status, errors: answer.errorCount || 0 });
+    // An unavailable server is routine (no server for the language, off): DEBUG keeps INFO for answers.
+    log(answer.status === 'unavailable' ? 'DEBUG' : 'INFO', 'workspace_lsp_agent.file_errors', { status: answer.status, errors: answer.errorCount || 0 });
     return answer;
   }
 

@@ -95,11 +95,38 @@
    * the article. Empty string = no safe anchor; caller falls back to the
    * per-bucket dispatch.
    */
+  // One render asks for the anchor once per message of the turn, and each
+  // answer scans the whole turn: at 1,000 rows that was most of a render (live
+  // gate 2026-12-12, row 239). The answer is a pure function of the projection
+  // context, which is not changed after it is built, so it is kept per context
+  // and turn; the rows array, its length and the three Maps must still match.
+  const anchorCache = new WeakMap();
+
   function deriveTurnArticleAnchorMessageId(turnId, rows, projectionContext) {
-    const { messageById } = readContext(projectionContext);
-    if (!messageById) {
+    const context = readContext(projectionContext);
+    if (!context.messageById) {
       return '';
     }
+    const cacheable = projectionContext && typeof projectionContext === 'object';
+    const byTurn = cacheable ? anchorCache.get(projectionContext) : null;
+    const key = normalizeId(turnId);
+    const hit = byTurn ? byTurn.get(key) : null;
+    if (hit && hit.rows === rows && hit.length === (Array.isArray(rows) ? rows.length : -1)
+      && hit.turnIdByMessageId === context.turnIdByMessageId && hit.rowsByRenderMessageId === context.rowsByRenderMessageId
+      && hit.messageById === context.messageById) {
+      return hit.anchor;
+    }
+    const anchor = findTurnArticleAnchor(turnId, rows, projectionContext, context.messageById);
+    if (cacheable) {
+      const map = byTurn || new Map();
+      map.set(key, { anchor, rows, length: Array.isArray(rows) ? rows.length : -1, turnIdByMessageId: context.turnIdByMessageId,
+        rowsByRenderMessageId: context.rowsByRenderMessageId, messageById: context.messageById });
+      if (!byTurn) anchorCache.set(projectionContext, map);
+    }
+    return anchor;
+  }
+
+  function findTurnArticleAnchor(turnId, rows, projectionContext, messageById) {
     const seenRenderIds = new Set();
     for (const row of collectTurnRenderRows(turnId, rows, projectionContext)) {
       const renderId = rowRenderMessageId(row);

@@ -26,6 +26,17 @@
   line-height: 1.45;
 }
 
+/* Background-job receipt: one quiet inline line, no surface or rail. */
+.chat-row[data-row-kind="system_notice"] .chat-system-notice.chat-job-receipt {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--text-muted);
+  font-size: var(--tl-font-meta);
+  line-height: 1.4;
+}
+
 /* Error variant (assistant_error subkind path) — preserve the danger
  * surface from chat-thread.css; re-align radius and rail to V2. */
 .chat-row[data-row-kind="system_notice"] .chat-error-row {

@@ -55,7 +55,7 @@
   var GENERAL_PROJECT_ID = 'project_general';
 
   const sharedStringUtils = (typeof globalThis !== 'undefined' && globalThis.stringUtils)
-    || (typeof require === 'function' ? require('../shared/string-utils') : null);
+    || (typeof require === 'function' ? require('../../shared/string-utils') : null);
   const escapeHtml = sharedStringUtils.escapeHtml;
   const isPrimarySession = sharedStringUtils.isPrimarySession || (() => false);
 

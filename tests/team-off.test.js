@@ -8,6 +8,8 @@
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const fs = require('node:fs');
+const Module = require('node:module');
+const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 
@@ -76,7 +78,7 @@ function options(dir, backend, extra = {}) {
 
 test('the team flag row: key team, env TEAM, default on (owner, 2026-11-15), env-only, =1 on and =0 off', () => {
   const row = FEATURE_FLAG_TABLE.find((entry) => entry.key === 'team');
-  assert.deepEqual({ ...row }, { key: 'team', env: 'TEAM', default: true, internal: true });
+  assert.deepEqual({ ...row }, { key: 'team', env: 'TEAM', default: true });
   assert.equal(buildFeatureFlags({}).team, true);
   assert.equal(buildFeatureFlags({ JENNY_ENABLE_TEAM: '1' }).team, true);
   assert.equal(buildFeatureFlags({ JENNY_ENABLE_TEAM: '0' }).team, false);
@@ -274,11 +276,50 @@ test('Start with Jenny: a saved-team start that fails, or a registration dispose
 });
 
 test('the IPC registration path calls the team registration only when the flag is on', () => {
-  const source = fs.readFileSync(path.join(__dirname, '..', 'services', 'main', 'ipc-handler-registration.js'), 'utf8');
-  // Row 229 R4.1: the registration is kept (`teamRegistration = `) so Remote Control can reach the service and its pushes.
-  const call = source.match(/if \(backendService\?\.featureFlags\?\.team === true\) \{?\s*(?:teamRegistration = )?require\('\.\/team-registration'\)/);
-  assert.ok(call, 'the call is guarded by the flag and requires the module lazily');
-  assert.equal(/^const .*team-registration/m.test(source), false, 'no top-level require of the team registration');
+  const registrationPath = require.resolve('../services/main/ipc-handler-registration');
+  const cached = require.cache[registrationPath];
+  const requested = [];
+  const teamCalls = [];
+  const realLoad = Module._load;
+  Module._load = function recordingLoad(request, parent, ...rest) {
+    if (/team-registration$/u.test(request) && parent?.filename === registrationPath) {
+      requested.push(request);
+      return { registerTeam: (...args) => { teamCalls.push(args); return { registered: true }; } };
+    }
+    return realLoad.call(this, request, parent, ...rest);
+  };
+  const deep = () => new Proxy(function stub() {}, {
+    get: (_target, key) => (key === 'then' ? undefined : key === Symbol.toPrimitive ? () => '' : deep()),
+    apply: () => deep(),
+  });
+  const register = (registerMainIpcHandlers, team) => registerMainIpcHandlers({
+    app: { getPath: () => os.tmpdir() }, ipcMain: { handle() {}, on() {}, removeHandler() {} },
+    backendService: { featureFlags: { team } },
+    shellConfigService: new Proxy({ getState: () => ({}) }, { get: (target, key) => (key in target ? target[key] : deep()) }),
+    offlineIntelligenceService: deep(), logStore: deep(), updateService: deep(), personalityWorkspace: deep(), skillsService: deep(),
+    knowledgeService: deep(), dialog: deep(), toolExecutor: deep(), toolPermissionStore: deep(), usageHistory: deep(),
+    setupService: deep(), ollamaInstallService: deep(), mcpDiscoveryService: deep(), schedulerService: deep(),
+    linkStatusService: deep(), calendarService: deep(), companionService: deep(), artifactService: deep(), suggestionCache: deep(),
+    getMainLifecycle: () => null, log: () => {}, getStartupAuditConfig: () => ({ enabled: false }),
+    createStartupAuditMarkHandler: () => () => ({}), createStartupAuditMarksBatchHandler: () => () => ({}),
+    applyFeatureSettingsPatch: () => ({}), buildFeatureStatePayload: () => ({}), getProactiveStatePayload: () => ({}),
+    refreshGpuMemorySample: async () => null, getCurrentSystemStatsPayload: () => ({}), authorizeWorkspaceSender: () => true,
+  });
+  delete require.cache[registrationPath];
+  try {
+    const { registerMainIpcHandlers } = require(registrationPath);
+    assert.deepEqual(requested, [], 'loading the module requires no team registration');
+    for (const team of [false, undefined, 'true', 1]) register(registerMainIpcHandlers, team);
+    assert.deepEqual(teamCalls, [], 'no registration unless the flag is exactly true');
+    assert.deepEqual(requested, [], 'the module is not even loaded while the flag is off');
+    register(registerMainIpcHandlers, true);
+    assert.equal(teamCalls.length, 1, 'the flag on registers the team once');
+    assert.deepEqual(requested, ['./team-registration'], 'and loads the module lazily, then');
+  } finally {
+    Module._load = realLoad;
+    delete require.cache[registrationPath];
+    if (cached) require.cache[registrationPath] = cached;
+  }
 });
 
 // ------------------------------------------------------------------ E50: Team on with no team loads nothing
@@ -412,7 +453,7 @@ test('E50 flag on, empty profile: registration, backend ready, the feature state
   assert.equal(s.state.ui.activeView, 'team', 'a saved Team view opens the start page');
   assert.deepEqual(loadedTeamModules(), [], 'no services/team module in main');
   // Review of 5-6 (item 18): by name, nothing of the lifecycle slice (the sweep runs only once the host controller exists).
-  const slice = ['host-lifecycle', 'host-sweep', 'host-delete', 'host-export', 'host-restore', 'host-backup', 'host-inventory', 'team-deleted'];
+  const slice = ['host-lifecycle', 'host-sweep', 'host-delete', 'host-export', 'host-restore', 'host-backup', 'host-inventory'];
   assert.deepEqual(Object.keys(require.cache).filter((file) => slice.some((name) => path.basename(file) === `${name}.js`)), []);
   assert.deepEqual(Object.keys(require.cache).filter((file) => file.startsWith(SERVER_TEAM_DIR)), [], 'no server/team module in main');
   await opts.shutdown[0]();
@@ -493,4 +534,31 @@ test('team pushes: a listener hears state, chat and project pushes after the bri
   assert.equal(heard.length, 3, 'nothing is pushed after dispose');
   const off2 = registerTeam({ handle: () => {} }, options(profile(t), fakeBackend({ team: false })).value).subscribe(() => {});
   assert.equal(typeof off2, 'function', 'a team that is off still answers subscribe');
+});
+
+test('row 233: saved teams start immediately when runtime_phase is ready while model_loading', async (t) => {
+  const dir = profile(t);
+  fs.mkdirSync(path.join(dir, 'team', 'team_abcdefghijklmnopqrstuv'), { recursive: true });
+  clearTeamModules();
+  const { registerTeam } = require('../services/main/team-registration');
+  const backend = fakeBackend({ team: true });
+  let startedExisting = 0;
+  const opts = options(dir, backend, {
+    loadService: () => ({
+      createTeamService: () => ({
+        startExisting: async () => { startedExisting += 1; },
+        stopAll: async () => {},
+        handle: async () => ({ ok: true }),
+      }),
+    }),
+  });
+  registerTeam({ handle: () => {} }, opts.value);
+  backend.emit('backend-status', {
+    phase: 'model_loading',
+    runtime_phase: 'ready',
+    model_state: 'loading',
+  });
+  await new Promise((resolve) => { setTimeout(resolve, 20); });
+  assert.equal(startedExisting, 1);
+  await opts.shutdown[0]();
 });

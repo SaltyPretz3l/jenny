@@ -152,7 +152,7 @@ function sanitizeSvgWith(t, body, { policyHook = false } = {}) {
   dom.window.DOMPurify = createDOMPurify(dom.window);
   if (policyHook) {
     dom.window.DOMPurify.addHook('afterSanitizeAttributes',
-      require('../renderer/shared/markdown-sanitize-policy').hardenAttributes);
+      require('../shared/safe-markdown').hardenAttributes);
   }
   const sanitized = sanitizeMermaidSvgMarkup(
     '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">' + body + '</svg>',

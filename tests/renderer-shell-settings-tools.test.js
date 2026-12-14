@@ -3,15 +3,8 @@
 // The Tools page as the booted renderer fills it (split from renderer-shell-settings.test.js).
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { loadRendererApp, waitForUi } = require('./helpers/renderer-shell-harness');
+const { loadRendererTestApp, waitForUi } = require('./helpers/renderer-shell-harness');
 
-async function loadRendererTestApp(t, options) {
-  const app = await loadRendererApp(options);
-  t.after(async () => {
-    await app.dispose();
-  });
-  return app;
-}
 
 test('W2-2 contract 1 fills the frozen Tools hosts with standard rows in order', async (t) => {
   const { window } = await loadRendererTestApp(t);
@@ -24,7 +17,7 @@ test('W2-2 contract 1 fills the frozen Tools hosts with standard rows in order',
   assert.equal(doc.querySelector('[data-settings-section="tools"] [data-setting-mount]'), null);
   assert.equal(doc.getElementById('toolsPermissionsList'), null);
   const expected = {
-    toolsFilesList: ['fileTools', 'richFiles', 'imageRead'],
+    toolsFilesList: ['fileTools', 'richFiles', 'dataset', 'imageRead'],
     toolsWebList: ['web'],
     toolsTerminalList: ['bash'],
     toolsCodeList: ['pythonRuntime', 'lsp', 'worktree', 'subagents'],

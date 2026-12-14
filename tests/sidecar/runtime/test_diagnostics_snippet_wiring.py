@@ -5,7 +5,8 @@ import logging
 import sidecar.runtime.diagnostics as _diag_module
 from sidecar.ai.mcp import builtin_server
 from sidecar.ai.tools.workspace import WorkspaceGuard
-from sidecar.runtime.diagnostics import StructuredLogFormatter, log_tool_execution
+from sidecar.runtime.diagnostics import log_tool_execution
+from sidecar.runtime.diagnostics_handlers import StructuredLogFormatter
 
 
 def test_log_tool_execution_adds_hashes_without_snippet_in_redacted_mode(caplog) -> None:

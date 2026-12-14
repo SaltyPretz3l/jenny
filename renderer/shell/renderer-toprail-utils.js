@@ -107,20 +107,17 @@
     function buildRailTabMarkup(tabs) {
       return tabs
         .map(
-          (tab, index) => `
-          <button
-            class="toprail-tab"
-            id="${escapeHtml(`${tab.id}TopRailTab`)}"
-            type="button"
-            data-tab-id="${escapeHtml(tab.id)}"
-            role="tab"
-            aria-selected="${tab.id === state.ui.activeView ? 'true' : 'false'}"
-            aria-controls="${escapeHtml(`${tab.id}View`)}"
-            tabindex="${isTabbableIndex(tabs, index) ? '0' : '-1'}"
-          >
-            <span class="toprail-tab__label">${escapeHtml(tab.label)}</span>${typeof tab.getBadge === 'function' ? '<span class="toprail-tab__count" aria-hidden="true" hidden></span>' : ''}
-          </button>
-        `
+          (tab, index) => ((typeof globalThis !== 'undefined' && globalThis.inventoryActionButton) || require('../inventory/action-button'))({
+            plain: true,
+            className: 'toprail-tab',
+            domId: `${tab.id}TopRailTab`,
+            dataset: { 'tab-id': tab.id },
+            role: 'tab',
+            ariaSelected: tab.id === state.ui.activeView,
+            ariaControls: `${tab.id}View`,
+            tabIndex: isTabbableIndex(tabs, index) ? 0 : -1,
+            trustedHtml: `<span class="toprail-tab__label">${escapeHtml(tab.label)}</span>${typeof tab.getBadge === 'function' ? '<span class="toprail-tab__count" aria-hidden="true" hidden></span>' : ''}`,
+          })
         )
         .join('');
     }

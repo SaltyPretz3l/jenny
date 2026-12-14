@@ -43,6 +43,8 @@ _READ_ONLY_TOOL_ALLOWLIST = frozenset(
         "glob_files",
         "grep_search",
         "list_dir",
+        "dataset_inspect",
+        "dataset_query",
         "git_status",
         "git_log",
         "git_diff",

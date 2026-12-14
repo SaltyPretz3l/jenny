@@ -10,7 +10,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { OTHER, DOT, MAYA, CHAN, CHAT_MEMBERS, flush, memberTeam, chatMember, message, msgId, overview, openChat, heldAnswers, liveTimers, menu, menuLabels, type, key,
   ROOT, rootMsg, reply, threadAnswer: answerFor, byRoot, openThreadChat, threadOf: aside, threadIds: thIds, channelRow: chRow, openThreadFrom: openFrom,
-  chatPush: push, pushMessages } = require('./helpers/team-settings-harness');
+  chatPush: push, pushMessages, elapse, DRAFT_PAUSE_MS } = require('./helpers/team-settings-harness');
 
 // In `memberTeam()` this Jenny is Dot; `message()` is by Dot.
 const shell = (h) => h.view.q('.team-shell');
@@ -539,8 +539,7 @@ test('(b) write access going and coming back in one frame restores the stored dr
   const { h } = await openChat({ answers: { chatDraftGet: () => ({ ok: true, text: stored }), chatDraftSet: (p) => { sets.push(p.text); stored = p.text; return { ok: true }; } } });
   t.after(h.restore);
   assert.equal(chInput(h).value, 'stored draft');
-  type(h, 'typed words', chInput(h));
-  await new Promise((resolve) => setTimeout(resolve, 650));
+  await elapse(DRAFT_PAUSE_MS, () => type(h, 'typed words', chInput(h)));
   assert.deepEqual(sets, ['typed words']);
   h.listeners.state({ teams: [memberTeam({ role: 'read_only' })] });
   await flush();

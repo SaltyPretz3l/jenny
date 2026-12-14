@@ -94,5 +94,32 @@
     return items;
   }
 
-  return { listSessionImages };
+  const FIRST_STILL = /_s01\.jpg$/i;
+  /* A sent video's stills (row 143 S4), in order, for the viewer. Only the first still's path is stored;
+   * the others share its stem (`_s01.jpg` ... `_sNN.jpg`) and are named from it, never read from the folder.
+   * No `ref`: Copy, Save as and Show in folder would act on still 1 for every still. */
+  function listVideoStills(attachment, { sessionId, messageId, toFileUrl } = {}) {
+    const id = text(attachment?.id);
+    const assetPath = text(attachment?.assetPath);
+    if (text(attachment?.kind) !== 'video' || !id || !assetPath || typeof toFileUrl !== 'function') return [];
+    const stillCount = Number(attachment.stillCount);
+    const count = !FIRST_STILL.test(assetPath) ? 1 : Number.isInteger(stillCount) && stillCount >= 1 && stillCount <= 16 ? stillCount : 8;
+    const durationMs = Number(attachment.durationMs);
+    const title = text(attachment.displayName) || jt('imageViewer.videoTitleFallback', 'Video');
+    const items = [];
+    for (let n = 1; n <= count; n += 1) {
+      const src = toFileUrl(count === 1 ? assetPath : assetPath.replace(FIRST_STILL, `_s${String(n).padStart(2, '0')}.jpg`));
+      if (!src) return [];
+      let caption = jt('imageViewer.videoStillCaptionNoTime', 'What Jenny sent to the model');
+      if (Number.isFinite(durationMs) && durationMs > 0) {
+        const seconds = Math.floor(((n - 0.5) * durationMs / count) / 1000);
+        const time = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+        caption = jt('imageViewer.videoStillCaption', 'At {time} · what Jenny sent to the model', { time });
+      }
+      items.push({ kind: 'source', key: `video:${id}:${n}`, sessionId, src, title, caption, ...(messageId ? { messageId } : {}) });
+    }
+    return items;
+  }
+
+  return { listSessionImages, listVideoStills };
 });

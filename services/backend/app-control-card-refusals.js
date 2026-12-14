@@ -1,6 +1,6 @@
 'use strict';
 
-// The `session_export` and `terminal_run` approval steps (row 94 P4), like project-create-approval.js. Before the
+// The `session_export` and `terminal_run` approval steps (row 94 P4), like projectCreateRefusal in chat-stream-tool-approval-adapters.js. Before the
 // card, the tool's port checks the request and remembers it under this call (the export port proves the model's
 // `chat_title` names the chat that is exported; the terminal port checks the command line and that the IDE has a
 // project open); each port later acts only under that call's card. A request the port refuses never reaches a card:

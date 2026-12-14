@@ -30,8 +30,7 @@ from sidecar.ai.engines.provider_descriptor_v6 import (
     validate_model_limits,
     validate_provider_descriptor,
 )
-from sidecar.ai.engines.provider_http import ProviderHttpService
-from sidecar.ai.engines.vllm_engine import _REQUEST_TIMEOUT_SECONDS, VLLMEngine
+from sidecar.ai.engines.vllm_engine import VLLMEngine
 from sidecar.runtime.local_engine.request_context import conversation_cache_key
 from sidecar.runtime.vllm_engine_support import _build_messages
 
@@ -71,16 +70,13 @@ class ApiProviderChatEngine(VLLMEngine):
         admitted_limits = validate_model_limits(limits)
         headers = resolved_auth_headers(admitted, api_key)
         endpoint = str(admitted["endpoint"])
-        # VLLMEngine appends ``/v1``; a provider endpoint is used verbatim (Gemini's
-        # ends in ``/v1beta/openai``), so the base URL and pooled client are replaced.
-        super().__init__(host=endpoint, headers=headers)
-        self._service.close()
-        self._base_url = endpoint
-        self._service = ProviderHttpService(
-            provider=self._PROVIDER_LABEL,
-            base_url=endpoint,
+        # Provider endpoints are used verbatim (Gemini's ends in ``/v1beta/openai``)
+        # so VLLMEngine builds one pooled client directly without appending ``/v1``.
+        super().__init__(
+            host=endpoint,
             headers=headers,
-            timeout_seconds=_REQUEST_TIMEOUT_SECONDS,
+            base_url_verbatim=True,
+            provider_label=self._PROVIDER_LABEL,
         )
         self._DISPLAY_NAME = str(admitted["label"])
         self._provider_id = str(admitted["provider_id"])

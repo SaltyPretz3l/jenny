@@ -6,7 +6,6 @@ import json
 import logging
 import sys  # noqa: F401 - tests patch builtin_server.sys.argv.
 import time
-import uuid
 from contextlib import nullcontext
 from dataclasses import dataclass
 from typing import Any, Callable, Sequence
@@ -24,6 +23,7 @@ from sidecar.ai.host_policy import (
     host_policy_from_cli,
     host_tool_decision,
 )
+from sidecar.ai.mcp import builtin_server_arguments as _call_arguments
 from sidecar.ai.mcp.builtin_request_scope import (
     TRUSTED_EXECUTION_CONTEXT_KEY,
     builtin_request_scope,
@@ -31,6 +31,7 @@ from sidecar.ai.mcp.builtin_request_scope import (
 )
 from sidecar.ai.mcp.builtin_server_cli import (
     build_argument_parser,
+    builtin_feature_flags,
     builtin_tool_config,
     default_builtin_tool_config,
 )
@@ -53,12 +54,7 @@ from sidecar.ai.mcp.builtin_server_ledger import (
     operation_status_tool,
     start_background_compaction,
 )
-from sidecar.ai.mcp.builtin_server_outcome import (
-    _add_success_trace_metadata,
-    _traced_failure_data,
-    _unpack_tool_output,
-    _workspace_changed_evidence,
-)
+from sidecar.ai.mcp.builtin_server_outcome import _workspace_changed_evidence
 from sidecar.ai.mcp.builtin_server_protocol import (
     OUTPUT_CHUNK_NOTIFICATION_METHOD,  # noqa: F401 - stable public re-export.
     SERVER_GENERATION_ID,
@@ -71,16 +67,20 @@ from sidecar.ai.mcp.builtin_server_protocol import (
     _write_response,
     _write_tool_started,
 )
+from sidecar.ai.mcp.builtin_server_responses import (
+    ToolCallState,
+    failure_response,
+    success_response,
+    unexpected_failure_response,
+)
 from sidecar.ai.mcp.builtin_server_startup import _build_workspace_guard, _configure_logging
-from sidecar.ai.mcp.builtin_snapshot_leases import SnapshotLeaseStore, session_scope
-from sidecar.ai.mcp.circuit_breaker import raise_if_breaker_open, record_failure
+from sidecar.ai.mcp.circuit_breaker import raise_if_breaker_open
 from sidecar.ai.mcp.exceptions import (
     CMP_MCP_PROTOCOL_FAILED,
-    CMP_MCP_SERVER_FAILED,
     CMP_MCP_TOOL_NOT_FOUND,
-    OBSERVED_CHANGES_KEY,
 )
 from sidecar.ai.semantic.reader import configure_catalog_reader_from_cli
+from sidecar.ai.semantic.vectors import configure_vector_matrix_cache
 from sidecar.ai.tools.assembly import ToolAssemblyContext, assemble_tool_contract
 from sidecar.ai.tools.builtins import cancellation, output_chunk_slot
 from sidecar.ai.tools.builtins.owned_process_observation import observe_owned_process_invocation
@@ -91,18 +91,13 @@ from sidecar.ai.tools.catalog import (
     build_tool_catalog,
 )
 from sidecar.ai.tools.command_overlay import scoped_command_overlay, split_command_overlay
-from sidecar.ai.tools.contracts import (
-    ToolExecutionFailure,
-    ToolHandlerResult,
-    validate_tool_arguments,
-)
+from sidecar.ai.tools.contracts import ToolExecutionFailure
 from sidecar.ai.tools.phase_trace import PhaseTrace
 from sidecar.ai.tools.plan_artifact_policy import strip_plan_artifact_write_arg
 from sidecar.ai.tools.registry import build_tool_bindings
-from sidecar.ai.tools.sanitization import error_path_keeper, redact_error_paths
 from sidecar.ai.tools.tool_actions import effective_side_effecting
 from sidecar.ai.tools.workspace import WorkspaceGuard
-from sidecar.runtime.diagnostics import log_tool_execution, shutdown_sidecar_logging
+from sidecar.runtime.diagnostics import shutdown_sidecar_logging
 from sidecar.runtime.media_site import activate_optional_sites
 
 ToolHandler = Callable[[dict[str, object], WorkspaceGuard], object]
@@ -118,26 +113,6 @@ class BuiltinTool:
     handler: ToolHandler
     actions: dict[str, Any] | None = None
 
-
-# Every ``_jenny_*`` key routing may inject into tool arguments
-# (tool_execution.inject_dispatch_trace_id + tool_execution_snapshots). They are
-# stripped before schema validation and restored after, so tools declaring
-# ``additionalProperties: false`` keep accepting dispatches (74ddbc9c regression).
-TRANSPORT_ARGUMENT_KEYS: tuple[str, ...] = (
-    "_jenny_trace_id",
-    "_jenny_idempotency_key",
-    "_jenny_operation_id",
-    "_jenny_session_id",
-    "_jenny_turn_id",
-    "_jenny_tool_call_id",
-    "_jenny_change_set_id",
-    "_jenny_restore_point",
-    "_jenny_session_offline_lockdown",
-    "_jenny_read_only",
-    "_jenny_approved_plan",
-    "_jenny_live_suggestions",
-    TRUSTED_EXECUTION_CONTEXT_KEY,
-)
 
 def _default_tools(
     config: dict[str, Any] | None = None,
@@ -213,9 +188,6 @@ def _default_tools(
     }
 
 
-_SNAPSHOT_LEASES = SnapshotLeaseStore()
-
-
 def _handle_tools_list(
     message_id: Any,
     tools: dict[str, BuiltinTool],
@@ -243,76 +215,13 @@ def _handle_tools_list(
     return _result_response(message_id, {"tools": payload})
 
 
-def _prepare_call_arguments(
-    tool: BuiltinTool,
-    arguments: object,
-    workspace: WorkspaceGuard,
-) -> tuple[dict[str, object], str, str]:
-    stripped_arguments = strip_plan_artifact_write_arg(arguments)
-    schema_arguments = stripped_arguments
-    transport_arguments: dict[str, object] = {}
-    if isinstance(stripped_arguments, dict):
-        schema_arguments = dict(stripped_arguments)
-        for key in TRANSPORT_ARGUMENT_KEYS:
-            if key in schema_arguments:
-                transport_arguments[key] = schema_arguments.pop(key)
-    validated = validate_tool_arguments(
-        tool_name=tool.name,
-        arguments=schema_arguments,
-        input_schema=tool.input_schema,
-        prune_empty_optional_arrays=True,
-    )
-    validated.update(transport_arguments)
-    raw_operation_id = validated.get("_jenny_operation_id")
-    operation_id = (
-        raw_operation_id.strip()
-        if isinstance(raw_operation_id, str) and raw_operation_id.strip()
-        else f"op_{uuid.uuid4().hex}"
-    )
-    validated["_jenny_operation_id"] = operation_id
-    validated["_jenny_server_generation_id"] = SERVER_GENERATION_ID
-    session_id = session_scope(validated)
-    workspace_key = (
-        str(workspace.require_root().resolve()).casefold()
-        if workspace.root is not None or workspace.root_error else ""
-    )
-    scope = f"{session_id}\0{workspace_key}"
-    return (
-        _SNAPSHOT_LEASES.inject(
-            tool_name=tool.name,
-            session_id=scope,
-            arguments=validated,
-        ),
-        operation_id,
-        scope,
-    )
-
-
-def _postprocess_call_output(
-    *, tool_name: str, scope: str, arguments: dict[str, object], output: object
-) -> object:
-    if not isinstance(output, ToolHandlerResult):
-        return output
-    processed = (
-        _SNAPSHOT_LEASES.decorate_read_result(session_id=scope, result=output)
-        if tool_name == "read_file"
-        else output
-    )
-    _SNAPSHOT_LEASES.invalidate_after(
-        tool_name=tool_name,
-        session_id=scope,
-        result=processed,
-    )
-    return processed
-
-
-def _handle_tools_call(  # noqa: C901, PLR0911, PLR0912
+def _resolve_call_tool(
     message_id: Any,
     tools: dict[str, BuiltinTool],
-    workspace: WorkspaceGuard,
     params: dict[str, Any],
-    host_config: Any | None = None,
-) -> dict[str, Any]:
+    host_config: Any | None,
+) -> BuiltinTool | dict[str, Any]:
+    """The named tool, or the refusal: no name, unknown, or outside the execution policy."""
     name = params.get("name")
     if not isinstance(name, str) or not name.strip():
         return _error_response(
@@ -348,7 +257,11 @@ def _handle_tools_call(  # noqa: C901, PLR0911, PLR0912
             CMP_TOOL_DISABLED,
             "hosted run_command requires the Electron execution worker bridge",
         )
-    raw_arguments = params.get("arguments")
+    return tool
+
+
+def _split_trusted_context(raw_arguments: object) -> tuple[object, dict[str, object]]:
+    """Strip the plan-artifact write argument and hold the trusted execution context apart."""
     arguments = strip_plan_artifact_write_arg(raw_arguments)
     scope_carrier: dict[str, object] = {}
     if isinstance(arguments, dict) and TRUSTED_EXECUTION_CONTEXT_KEY in arguments:
@@ -357,197 +270,159 @@ def _handle_tools_call(  # noqa: C901, PLR0911, PLR0912
         )
         arguments = dict(arguments)
         arguments.pop(TRUSTED_EXECUTION_CONTEXT_KEY, None)
+    return arguments, scope_carrier
+
+
+def _run_tool_call(  # noqa: PLR0913 - keyword-only call context.
+    message_id: Any,
+    tool: BuiltinTool,
+    state: ToolCallState,
+    *,
+    scope_carrier: dict[str, object],
+    call_arguments: object,
+    ledger_key: str,
+    host_config: Any | None,
+) -> tuple[dict[str, Any] | None, object]:
+    """Validate, open the ledger bracket and run the handler inside the request scope.
+
+    Returns the bracket's early response (a replay or refusal) or the handler output.
+    """
+    trace = state.trace
+    # Row 224: the project environment for this one command leaves the envelope here.
+    overlay = split_call_overlay(scope_carrier, host_config, split_command_overlay)
+    request_scope = builtin_request_scope(
+        scope_carrier,
+        legacy_workspace=state.workspace,
+        host_config=host_config,
+    )
+    if request_scope is not None:
+        state.workspace = request_scope.workspace
+    workspace = state.workspace
+    scope_binding = request_scope if request_scope is not None else nullcontext()
+    with scope_binding, scoped_command_overlay(overlay), trace:
+        raise_if_breaker_open(tool.name)
+        with trace.phase("validate"):
+            validated_arguments, operation_id, scope = _call_arguments._prepare_call_arguments(
+                tool,
+                call_arguments,
+                workspace,
+            )
+        state.validated_arguments = validated_arguments
+        state.operation_id = operation_id
+        call_side_effecting = effective_side_effecting(tool, validated_arguments)
+        if call_side_effecting is None:
+            call_side_effecting = tool.side_effecting
+        # Ledger recovery can refer to an earlier invocation. From this
+        # boundary onward, retain uncertainty unless the owner proves cleanup.
+        state.execution_may_have_started = True
+        bracket = state.bracket = LedgerBracket.start(
+            tool_name=tool.name,
+            side_effecting=call_side_effecting,
+            key=ledger_key,
+            arguments=validated_arguments,
+            operation_id=operation_id,
+            workspace=workspace,
+            message_id=message_id,
+            generation_id=SERVER_GENERATION_ID,
+            error_response=_error_response,
+            result_response=_result_response,
+        )
+        state.operation_id = bracket.operation_id
+        if bracket.response is not None:
+            return bracket.response, None
+        output = _execute_handler(
+            message_id, tool, state, scope=scope, operation_id=bracket.operation_id
+        )
+    return None, output
+
+
+def _execute_handler(
+    message_id: Any,
+    tool: BuiltinTool,
+    state: ToolCallState,
+    *,
+    scope: str,
+    operation_id: str,
+) -> object:
+    """Run the handler with its abort event and output-chunk writer bound to this call."""
+    trace = state.trace
+    workspace = state.workspace
+    validated_arguments = state.validated_arguments
+    # The reader thread flips this call's abort event when it sees a
+    # notifications/cancelled for message_id; long-running handlers
+    # (run_command) poll it via cancellation.current_abort_event().
+    cancellation.begin_tool_call(message_id)
+    # W2-1: streaming-capable handlers (run_command) fetch this writer to
+    # emit live tool/output_chunk notifications tagged with message_id.
+    output_chunk_slot.begin_tool_call(_make_output_chunk_writer(message_id))
+    try:
+        _write_tool_started(message_id, operation_id)
+        with trace.phase("execute"), observe_owned_process_invocation(
+            tool.name
+        ) as process_observation:
+            state.process_observation = process_observation
+            output = run_with_change_observation(
+                side_effecting=tool.side_effecting,
+                tool_name=tool.name,
+                arguments=validated_arguments,
+                workspace=workspace,
+                handler=lambda: tool.handler(validated_arguments, workspace),
+                logger=logger,
+            )
+            workspace.observe_mutation_tool_result(
+                tool.name, validated_arguments, _workspace_changed_evidence(output)
+            )
+            output = _call_arguments._postprocess_call_output(
+                tool_name=tool.name,
+                scope=scope,
+                arguments=validated_arguments,
+                output=output,
+            )
+    finally:
+        output_chunk_slot.end_tool_call()
+        cancellation.end_tool_call()
+    return output
+
+
+def _handle_tools_call(
+    message_id: Any,
+    tools: dict[str, BuiltinTool],
+    workspace: WorkspaceGuard,
+    params: dict[str, Any],
+    host_config: Any | None = None,
+) -> dict[str, Any]:
+    tool = _resolve_call_tool(message_id, tools, params, host_config)
+    if isinstance(tool, dict):
+        return tool
+    arguments, scope_carrier = _split_trusted_context(params.get("arguments"))
     call_arguments, ledger_key, trace_id = ledger_call_arguments(arguments)
     trace = PhaseTrace(tool=tool.name, call_id=str(message_id), trace_id=trace_id)
     started_at = time.perf_counter()
-    bracket = LedgerBracket(None, ledger_key, {}, "")
-    process_observation = None
-    execution_may_have_started = False
-    operation_id: str | None = None
-    try:
-        # Row 224: the project environment for this one command leaves the envelope here.
-        overlay = split_call_overlay(scope_carrier, host_config, split_command_overlay)
-        request_scope = builtin_request_scope(
-            scope_carrier,
-            legacy_workspace=workspace,
-            host_config=host_config,
-        )
-        if request_scope is not None:
-            workspace = request_scope.workspace
-        scope_binding = request_scope if request_scope is not None else nullcontext()
-        with scope_binding, scoped_command_overlay(overlay), trace:
-            raise_if_breaker_open(tool.name)
-            with trace.phase("validate"):
-                validated_arguments, operation_id, scope = _prepare_call_arguments(
-                    tool,
-                    call_arguments,
-                    workspace,
-                )
-            call_side_effecting = effective_side_effecting(tool, validated_arguments)
-            if call_side_effecting is None:
-                call_side_effecting = tool.side_effecting
-            # Ledger recovery can refer to an earlier invocation. From this
-            # boundary onward, retain uncertainty unless the owner proves cleanup.
-            execution_may_have_started = True
-            bracket = LedgerBracket.start(
-                tool_name=tool.name,
-                side_effecting=call_side_effecting,
-                key=ledger_key,
-                arguments=validated_arguments,
-                operation_id=operation_id,
-                workspace=workspace,
-                message_id=message_id,
-                generation_id=SERVER_GENERATION_ID,
-                error_response=_error_response,
-                result_response=_result_response,
-            )
-            operation_id = bracket.operation_id
-            if bracket.response is not None:
-                return bracket.response
-            # The reader thread flips this call's abort event when it sees a
-            # notifications/cancelled for message_id; long-running handlers
-            # (run_command) poll it via cancellation.current_abort_event().
-            cancellation.begin_tool_call(message_id)
-            # W2-1: streaming-capable handlers (run_command) fetch this writer to
-            # emit live tool/output_chunk notifications tagged with message_id.
-            output_chunk_slot.begin_tool_call(_make_output_chunk_writer(message_id))
-            try:
-                _write_tool_started(message_id, operation_id)
-                with trace.phase("execute"), observe_owned_process_invocation(
-                    tool.name
-                ) as process_observation:
-                    output = run_with_change_observation(
-                        side_effecting=tool.side_effecting,
-                        tool_name=tool.name,
-                        arguments=validated_arguments,
-                        workspace=workspace,
-                        handler=lambda: tool.handler(validated_arguments, workspace),
-                        logger=logger,
-                    )
-                    workspace.observe_mutation_tool_result(
-                        tool.name, validated_arguments, _workspace_changed_evidence(output)
-                    )
-                    output = _postprocess_call_output(
-                        tool_name=tool.name,
-                        scope=scope,
-                        arguments=validated_arguments,
-                        output=output,
-                    )
-            finally:
-                output_chunk_slot.end_tool_call()
-                cancellation.end_tool_call()
-    except ToolExecutionFailure as error:
-        if execution_may_have_started:
-            workspace.observe_mutation_tool_result(tool.name, validated_arguments, None)
-        error_data = _traced_failure_data(
-            tool_name=tool.name,
-            error=error,
-            trace=trace,
-            trace_id=trace_id,
-        )
-        bracket.settle_failure(tool.name, error_data, error)
-        log_tool_execution(
-            logger,
-            tool_name=tool.name,
-            arguments=arguments,
-            duration_ms=(time.perf_counter() - started_at) * 1000,
-            result_size=len(error.message),
-            tool_output=redact_error_paths(error.message),
-            success=False,
-            error_code=error.code,
-        )
-        cleanup = process_observation.resource_cleanup() if process_observation else None
-        # Row 34: a scripted call that raised still reports what it changed;
-        # kept out of ``error_data`` (ledger) and the log above.
-        observed = getattr(error, "result_metadata", None)
-        return _error_response(
-            message_id,
-            error.code,
-            error.message,
-            retryable=error.retryable,
-            keep_path=error_path_keeper(arguments=arguments, workspace_root=workspace.root),
-            metadata={
-                **error_data,
-                **({"resource_cleanup": cleanup} if cleanup else {}),
-                **({OBSERVED_CHANGES_KEY: dict(observed)} if observed else {}),
-                "completion_status": (
-                    "unknown" if execution_may_have_started else "not_started"
-                ),
-                "operation_id": operation_id,
-                "generation_id": SERVER_GENERATION_ID,
-            },
-        )
-    except Exception as error:  # noqa: BLE001
-        if execution_may_have_started:
-            workspace.observe_mutation_tool_result(tool.name, validated_arguments, None)
-        bracket.settle_unexpected()
-        record_failure(tool.name, "execute")
-        error_message = f"tool execution failed: {error}"
-        log_tool_execution(
-            logger,
-            tool_name=tool.name,
-            arguments=arguments,
-            duration_ms=(time.perf_counter() - started_at) * 1000,
-            result_size=len(error_message),
-            tool_output=redact_error_paths(error_message),
-            success=False,
-            error_code=CMP_MCP_SERVER_FAILED,
-        )
-        return _error_response(
-            message_id,
-            CMP_MCP_SERVER_FAILED,
-            error_message,
-            keep_path=error_path_keeper(arguments=arguments, workspace_root=workspace.root),
-        )
-    (
-        output_text,
-        success,
-        generated_artifacts,
-        error_code,
-        metadata,
-        trusted_attachments,
-    ) = _unpack_tool_output(output)
-    if process_observation is not None:
-        process_observation.add_metadata(metadata)
-    bracket.settle_result(
-        tool_name=tool.name,
-        success=bool(success),
-        output_text=output_text,
-        metadata=metadata,
-        generated_artifacts=generated_artifacts,
-    )
-    _add_success_trace_metadata(
-        tool_name=tool.name,
-        metadata=metadata,
+    state = ToolCallState(
+        workspace=workspace,
+        bracket=LedgerBracket(None, ledger_key, {}, ""),
         trace=trace,
         trace_id=trace_id,
-    )
-    metadata.setdefault("mcp_operation_id", operation_id)
-    metadata.setdefault("mcp_generation_id", SERVER_GENERATION_ID)
-    log_tool_execution(
-        logger,
-        tool_name=tool.name,
         arguments=arguments,
-        duration_ms=(time.perf_counter() - started_at) * 1000,
-        result_size=len(output_text),
-        tool_output=output_text,
-        success=bool(success),
-        error_code=error_code,
+        started_at=started_at,
     )
-    result_payload: dict[str, Any] = {
-        "content": [{"type": "text", "text": output_text}],
-        "isError": not bool(success),
-        "content_type": "text",
-        "success": bool(success),
-        "generated_artifacts": [dict(item) for item in generated_artifacts],
-    }
-    if error_code is not None:
-        result_payload["error_code"] = error_code
-    if metadata:
-        result_payload["metadata"] = metadata
-    if trusted_attachments:
-        result_payload["trusted_attachments"] = [dict(item) for item in trusted_attachments]
-    return _result_response(message_id, result_payload)
+    try:
+        early_response, output = _run_tool_call(
+            message_id,
+            tool,
+            state,
+            scope_carrier=scope_carrier,
+            call_arguments=call_arguments,
+            ledger_key=ledger_key,
+            host_config=host_config,
+        )
+    except ToolExecutionFailure as error:
+        return failure_response(message_id, tool, error, state)
+    except Exception as error:  # noqa: BLE001
+        return unexpected_failure_response(message_id, tool, error, state)
+    if early_response is not None:
+        return early_response
+    return success_response(message_id, tool, output, state)
 
 
 def _hosted_files_capability(host_config: Any) -> dict[str, Any]:
@@ -643,6 +518,7 @@ def main(argv: Sequence[str] | None = None) -> None:
         dims=str(args.semantic_catalog_dims or "0"),
         allowed=host_policy.mode != "server",
     )
+    configure_vector_matrix_cache(builtin_feature_flags(args))
     tools = _default_tools(
         config=builtin_tool_config(
             args,

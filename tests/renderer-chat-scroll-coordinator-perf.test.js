@@ -174,3 +174,29 @@ test('stats publishing mutates one stable object instead of reallocating per fra
   );
   assert.equal(published.frames, 2, 'the stable object still carries fresh values');
 });
+
+test('detaching the coordinator disconnects its mutation observer and a re-attach reconnects it', (t) => {
+  const harness = createPerfHarness();
+  t.after(() => harness.coordinator.dispose());
+  const detach = harness.coordinator.attach();
+  assert.equal(harness.observerInstances.length, 1);
+  assert.equal(harness.observerInstances[0].disconnected, false);
+
+  detach();
+  assert.ok(
+    harness.observerInstances.every((instance) => instance.disconnected),
+    'an unbound coordinator must not keep observing the timeline'
+  );
+
+  // Frames without a mutation signal scan every time: nothing is safe to cache while unobserved.
+  harness.runFrame();
+  harness.runFrame();
+  assert.equal(harness.entryCounts.entries, 2);
+
+  harness.coordinator.attach();
+  assert.equal(harness.observerInstances.length, 2, 'a re-attach observes the timeline again');
+  assert.equal(harness.observerInstances[1].disconnected, false);
+  assert.equal(harness.observerInstances[1].observed[0].target, harness.timeline);
+  harness.coordinator.dispose();
+  assert.ok(harness.observerInstances.every((instance) => instance.disconnected));
+});

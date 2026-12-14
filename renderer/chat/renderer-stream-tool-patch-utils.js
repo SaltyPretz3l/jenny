@@ -10,7 +10,7 @@
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   const FALLBACK_LOG_WINDOW_MS = 2000;
 
-  const normalizeId = (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).normalizeId;
+  const normalizeId = (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).normalizeId;
   const { formatToolDurationMs: formatDurationMs } = toolCallUtils;
   const { escapeSelectorValue } = streamDomPatchUtils;
   // An approved/denied/timed-out/cancelled call retracts its approval_gap row
@@ -445,8 +445,9 @@
     });
     const priorState = heading.getAttribute('data-ledger-state');
     const live = priorState === 'live' || priorState === 'waiting';
+    const thoughtCount = members.some((member) => member.text) ? 0 : members.filter((member) => member.reasoning && !member.streaming).length;
     const model = toolCallUtils.summarizeWorkLedger(members.filter((member) => member.kind === 'step'), {
-      live, failed: priorState === 'failed', startedAtMs: Number(heading.getAttribute('data-ledger-started-at')) || 0,
+      live, failed: priorState === 'failed', startedAtMs: Number(heading.getAttribute('data-ledger-started-at')) || 0, thoughtCount,
     });
     streamDomPatchUtils?.invalidateRowStamp?.(heading);
     heading.setAttribute('data-ledger-state', model.state);

@@ -14,7 +14,8 @@ const { promisify } = require('node:util');
 
 const { WorkspaceGitService, assertWriteVerb } = require('../services/workspace-git-service');
 const { parseUnmergedPaths } = require('../services/workspace-git-parsers');
-const { cleanupTrackedResources, createTrackedTempDir } = require('./helpers/resource-cleanup');
+const { cleanupTrackedResources } = require('./helpers/resource-cleanup');
+const { buildCommittedRepo, createGitTemplates } = require('./helpers/git-template-repo');
 
 const execFileAsync = promisify(execFile);
 
@@ -30,19 +31,12 @@ async function gitMaybe(cwd, args) {
   }
 }
 
+// Each starting repository is built once per file and copied per case (see helpers/git-template-repo.js).
+const templates = createGitTemplates();
+test.after(() => templates.dispose());
+
 async function createRepo() {
-  const root = createTrackedTempDir('jenny-git-resolve-delete-');
-  await git(root, ['init']);
-  await git(root, ['symbolic-ref', 'HEAD', 'refs/heads/main']);
-  await git(root, ['config', 'user.email', 'jenny@example.invalid']);
-  await git(root, ['config', 'user.name', 'Jenny Tests']);
-  await git(root, ['config', 'commit.gpgsign', 'false']);
-  await git(root, ['config', 'core.autocrlf', 'false']);
-  await fs.writeFile(path.join(root, 'README.md'), 'readme\n', 'utf8');
-  await fs.writeFile(path.join(root, 'notes.md'), 'one\n', 'utf8');
-  await git(root, ['add', 'README.md', 'notes.md']);
-  await git(root, ['commit', '-m', 'initial']);
-  return root;
+  return templates.copy('standard', (dir) => buildCommittedRepo(dir, { 'README.md': 'readme\n', 'notes.md': 'one\n' }), 'jenny-git-resolve-delete-');
 }
 
 // main edits notes.md while `other` deletes it, then main merges other:

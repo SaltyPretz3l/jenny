@@ -69,3 +69,44 @@ test('seeded demo profile keeps its intentional 100 percent zoom at the current 
   // The seed went through the whole migration chain, not just a version stamp.
   assert.strictEqual(config.home.showContextualTips, false, 'v45 turned tips off for versioned configs');
 });
+
+test('demo loopback servers serve fixture HTML cleanly and stream OpenAI-compatible chunks', async (t) => {
+  const { startFixtureWebServer, startMockLocalLlmServer, resolveContainedFile } = require('../scripts/demo/demo-local-servers');
+  const { resolveTokens } = require('../scripts/demo/demo-scene-drivers');
+  const { parseRecorderArgs } = require('../scripts/demo/record-demo-clips');
+
+  assert.strictEqual(resolveTokens('Open {{fixtureUrl}} now', { fixtureUrl: 'http://127.0.0.1:4321/' }), 'Open http://127.0.0.1:4321/ now');
+  assert.deepStrictEqual(parseRecorderArgs(['--clean', 'ide-toolchains', 'board-map']), {
+    clean: true,
+    requestedIds: ['ide-toolchains', 'board-map'],
+  });
+
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-demo-web-'));
+  t.after(() => fs.rmSync(tempDir, { recursive: true, force: true }));
+  materialize(tempDir);
+
+  assert.strictEqual(resolveContainedFile(path.join(tempDir, 'web'), '/../package.json'), null, 'blocks path escape');
+
+  const web = await startFixtureWebServer(tempDir);
+  t.after(() => web.close());
+  const htmlResponse = await fetch(web.url);
+  assert.strictEqual(htmlResponse.status, 200);
+  const htmlText = await htmlResponse.text();
+  assert.match(htmlText, /Ledger Live/);
+
+  const llm = await startMockLocalLlmServer({ modelId: 'qwen4-35b-a3b', chunkDelayMs: 0 });
+  t.after(() => llm.close());
+  const modelsRes = await fetch(`${llm.baseUrl}/models`);
+  assert.strictEqual(modelsRes.status, 200);
+  const modelsJson = await modelsRes.json();
+  assert.strictEqual(modelsJson.data[0].id, 'qwen4-35b-a3b');
+
+  const chatRes = await fetch(`${llm.baseUrl}/chat/completions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model: 'qwen4-35b-a3b', stream: true, messages: [{ role: 'user', content: 'hi' }] }),
+  });
+  assert.strictEqual(chatRes.status, 200);
+  const sseText = await chatRes.text();
+  assert.match(sseText, /data: \[DONE\]/);
+});

@@ -85,9 +85,16 @@
     if (status === 'withdrawing') return jt('chat.runtimeQueue.withdrawing', 'Withdrawing…');
     // The runtime never acknowledged this send; the poller is re-asking it.
     if (status === 'unconfirmed') return jt('chat.runtimeQueue.confirming', 'Confirming…');
-    // The snapshot row cannot say why work is paused (restart, user pause,
-    // runtime off), only whether the runtime can continue it, so the label
-    // states the status the runtime reports and, when it cannot, says so.
+    // F2: a paused reply that already ran was interrupted; the snapshot row
+    // says when a restart did it. Otherwise it cannot say why work is paused
+    // (user pause, runtime off), only whether the runtime can continue it, so
+    // the label states the status the runtime reports and, when it cannot, says so.
+    // A reply the owner paused (no recovery kind) keeps the plain paused wording below.
+    if (status === 'paused' && row.interrupted === true && row.recoveryKind) {
+      return row.recoveryKind === 'restart_paused'
+        ? jt('chat.runtimeQueue.interruptedRestart', 'Interrupted by a restart')
+        : jt('chat.runtimeQueue.interrupted', 'Interrupted');
+    }
     if (status === 'paused') {
       return row.resumable === false
         ? jt('chat.runtimeQueue.pausedUnresumable', 'Paused, cannot continue')
@@ -116,7 +123,8 @@
     const sessionId = String(state.currentSessionId || '').trim();
     const session = (Array.isArray(state.sessions) ? state.sessions : []).find((entry) => entry?.id === sessionId);
     const signature = JSON.stringify([sessionId, session?.title, view.collapsed, closing,
-      rows.map((row) => [row.key, row.workId, row.prompt, row.position, row.status, row.resumable, row.wait?.blockingSessionId, waitStatus(state, row)])]);
+      rows.map((row) => [row.key, row.workId, row.prompt, row.position, row.status, row.resumable, row.interrupted, row.recoveryKind,
+        row.wait?.blockingSessionId, waitStatus(state, row)])]);
     const sameActions = ['withdraw', 'resume', 'restartEngine', 'openChat'].every((name) => view.actions?.[name] === actions[name]);
     // Streaming chrome refreshes must not rebuild an unchanged strip (focus, hover).
     if (view.signature === signature && sameActions) return rows.length;
@@ -136,9 +144,11 @@
     };
     const heading = element(doc, 'div', 'runtime-queue__heading');
     // The direct send alone is not "queued" behind anything the person sent.
+    // An interrupted reply is not queued: a strip holding only those says so.
     const summary = element(doc, 'span', 'runtime-queue__summary', rows.length === 1 && rows[0].wait
       ? jt('chat.runtimeQueue.notStarted', 'Not started')
-      : jtn('chat.runtimeQueue.summary', rows.length, { count: String(rows.length) }, '{count} queued', '{count} queued'));
+      : rows.every((row) => row.interrupted === true && row.recoveryKind) ? jt('chat.runtimeQueue.interrupted', 'Interrupted')
+        : jtn('chat.runtimeQueue.summary', rows.length, { count: String(rows.length) }, '{count} queued', '{count} queued'));
     summary.setAttribute('role', 'status');
     heading.appendChild(summary);
     const toggle = button(doc, heading, 'runtime-queue-toggle',
@@ -168,9 +178,11 @@
     node.id = `runtime-queue-row-${key}`;
     node.dataset.runtimeWorkKey = String(row.key || '');
     // The place in line is real information, so assistive tech hears it too.
-    const marker = element(doc, 'span', 'runtime-queue__position',
-      stuck ? jt('chat.runtimeQueue.waiting', 'Waiting') : positionLabel(row));
-    node.appendChild(marker);
+    // An interrupted reply has no place in line: its status line says what it is.
+    if (row.interrupted !== true) {
+      node.appendChild(element(doc, 'span', 'runtime-queue__position',
+        stuck ? jt('chat.runtimeQueue.waiting', 'Waiting') : positionLabel(row)));
+    }
     const content = element(doc, 'div', 'runtime-queue__content');
     node.appendChild(content);
     const prompt = String(row.prompt || '').trim();
@@ -243,7 +255,9 @@
   const markedCount = new WeakMap();
 
   function bubbleRow(row) {
-    return Boolean(row) && row.queued !== false && row.detached !== true && row.status !== 'running' && Boolean(row.userId);
+    // F2: a reply that already ran (interrupted) is never greyed as a queued send.
+    return Boolean(row) && row.queued !== false && row.detached !== true && row.interrupted !== true
+      && row.status !== 'running' && Boolean(row.userId);
   }
 
   function canWithdraw(row) {

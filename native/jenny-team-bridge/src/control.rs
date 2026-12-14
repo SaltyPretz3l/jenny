@@ -6,8 +6,9 @@ use std::sync::Arc;
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
+use jenny_ndjson::async_zeroize::ZeroizingLineReader;
 use serde_json::{Map, Value};
-use tokio::io::{AsyncBufRead, AsyncBufReadExt};
+use tokio::io::AsyncBufRead;
 use tokio::sync::mpsc;
 use zeroize::{Zeroize, Zeroizing};
 
@@ -43,51 +44,19 @@ impl Reason {
 }
 
 /// One step of reading the control input.
-pub enum LineRead {
-    Line(Zeroizing<Vec<u8>>),
-    Eof,
-    TooLong,
-}
+pub use jenny_ndjson::async_zeroize::ZeroizingLineRead as LineRead;
 
 /// Reads `\n`-terminated lines of at most [`MAX_LINE_BYTES`] bytes. A trailing `\r` is
 /// dropped. End of input in the middle of a line counts as end of input.
-pub struct LineReader<R> {
-    input: R,
-}
+pub struct LineReader<R>(ZeroizingLineReader<R>);
 
 impl<R: AsyncBufRead + Unpin> LineReader<R> {
     pub fn new(input: R) -> Self {
-        Self { input }
+        Self(ZeroizingLineReader::new(input, MAX_LINE_BYTES))
     }
 
     pub async fn next_line(&mut self) -> LineRead {
-        // Reserved up front so the buffer never reallocates and leaves secret copies behind.
-        let mut line = Zeroizing::new(Vec::with_capacity(MAX_LINE_BYTES + 1));
-        loop {
-            let chunk = match self.input.fill_buf().await {
-                Ok(chunk) => chunk,
-                Err(_) => return LineRead::Eof,
-            };
-            if chunk.is_empty() {
-                return LineRead::Eof;
-            }
-            let (take, complete) = match chunk.iter().position(|byte| *byte == b'\n') {
-                Some(index) => (index, true),
-                None => (chunk.len(), false),
-            };
-            if line.len() + take > MAX_LINE_BYTES {
-                return LineRead::TooLong;
-            }
-            line.extend_from_slice(&chunk[..take]);
-            let consumed = if complete { take + 1 } else { take };
-            self.input.consume(consumed);
-            if complete {
-                if line.last() == Some(&b'\r') {
-                    line.pop();
-                }
-                return LineRead::Line(line);
-            }
-        }
+        self.0.next_line().await
     }
 }
 

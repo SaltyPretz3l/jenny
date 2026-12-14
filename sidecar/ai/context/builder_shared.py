@@ -62,15 +62,22 @@ READ_ONLY_INSPECTION_GUIDANCE = (
 )
 
 
-# Row 108: search discipline for a small local model (ideas from sweet-search).
+# Row 108 / 234: targeted search discipline paired with parallel read batching.
 CODE_SEARCH_GUIDANCE = (
-    "- Searching files: start with one grep_search for an exact name or string, "
-    "narrowed with path or include_glob when you know the area. To find where a name "
-    "is defined, pass the name as pattern with definitions=true. Read the results you "
-    "already have before searching again, and do not repeat a search or re-check a hit "
-    "with another tool. In a long file, read the part around a hit with read_file "
-    "offset and limit. When two different searches find nothing, treat it as absent "
-    "and say so."
+    "- Searching files: start with targeted grep_search calls (exact symbol or string, "
+    "narrowed with path or include_glob, definitions=true for definitions); do not repeat "
+    "a search or re-check an already-returned hit file by file; use read_file offset and "
+    "limit on long files; stop after two distinct empty searches and report absence."
+)
+
+_BATCHABLE_READ_TOOLS = frozenset(
+    {"read_file", "grep_search", "glob_files", "list_dir", "git_log", "git_show", "git_status"}
+)
+READ_BATCHING_GUIDANCE = (
+    "- Batch independent read-only tool calls: when inspecting multiple files "
+    "or running independent searches or reads, issue 3-6 read_file, grep_search, "
+    "glob_files, list_dir, or git_log calls in the same reply instead of "
+    "reading one file per turn."
 )
 
 
@@ -78,6 +85,17 @@ def code_search_guidance(available: Iterable[RuntimeToolStatus]) -> str:
     """The Tool Use Discipline line for grep_search, when it is available."""
     if any(status.name == "grep_search" for status in available):
         return "\n" + CODE_SEARCH_GUIDANCE
+    return ""
+
+
+_MIN_BATCHABLE_READ_TOOLS = 2
+
+
+def read_batching_guidance(available: Iterable[RuntimeToolStatus]) -> str:
+    """Encourage batching independent read-only tool calls when multiple read tools exist."""
+    read_tools = {status.name for status in available if status.name in _BATCHABLE_READ_TOOLS}
+    if len(read_tools) >= _MIN_BATCHABLE_READ_TOOLS:
+        return "\n" + READ_BATCHING_GUIDANCE
     return ""
 
 
@@ -95,6 +113,19 @@ def shell_work_guidance(available: Iterable[RuntimeToolStatus]) -> str:
 BOOTSTRAP_DIRNAME = "BOOTSTRAP"
 BOOTSTRAP_FILES = ("IDENTITY.md", "SOUL.md", "USER.md")
 WORKSPACE_INSTRUCTION_FILENAME = "agentj.md"
+# Read only when a project has no agentj.md: the file other coding agents use,
+# so a repository written for them works in Jenny as it is (2026-12-14 triage, D1).
+WORKSPACE_INSTRUCTION_FALLBACK_FILENAME = "AGENTS.md"
+
+
+def workspace_instruction_source(block: str) -> str:
+    """The file a loaded ``## Workspace Instructions (<file>)`` block came from."""
+    fallback = f"## Workspace Instructions ({WORKSPACE_INSTRUCTION_FALLBACK_FILENAME})"
+    return (
+        WORKSPACE_INSTRUCTION_FALLBACK_FILENAME
+        if str(block).lstrip().startswith(fallback)
+        else WORKSPACE_INSTRUCTION_FILENAME
+    )
 MAX_WORKSPACE_INSTRUCTION_BYTES = 8192
 MAX_WORKSPACE_CONTEXT_PROMPT_BYTES = 96 * 1024
 MAX_BOOTSTRAP_FILE_BYTES = 24 * 1024

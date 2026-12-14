@@ -13,7 +13,7 @@ const { createQuickSettingsModal } = require('../renderer/shell/renderer-quick-s
 const toggleSwitchModule = require('../renderer/inventory/toggle-switch.js');
 const segmentedControlRaw = require('../renderer/inventory/segmented-control.js');
 const actionButtonRaw = require('../renderer/inventory/action-button.js');
-const appearanceUtils = require('../renderer/shared/appearance-utils.js');
+const appearanceUtils = require('../shared/appearance-utils.js');
 const statusChipUtils = require('../renderer/shell/renderer-status-chip-utils.js');
 
 const toggleSwitchFn = toggleSwitchModule.toggleSwitch;
@@ -315,7 +315,7 @@ test('renderOfflineManager asks the open Quick settings modal to repaint', () =>
     document: dom.window.document,
     console,
     require: () => { throw new Error('no require'); },
-    stringUtils: require('../renderer/shared/string-utils'),
+    stringUtils: require('../shared/string-utils'),
     rendererAsyncFence: require('../renderer/shared/async-fence'),
   };
   sandbox.globalThis = sandbox;

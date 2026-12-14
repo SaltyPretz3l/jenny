@@ -111,6 +111,8 @@ test('a phone steers and stops a running turn through the real server and change
   await waitUntil(() => ctx.fixture.calls.steerSent.length === 1, 'the steer to reach the sidecar link');
   assert.equal(ctx.fixture.calls.steerSent[0].requestId, ctx.fixture.streamOf(sessionId));
   assert.match(ctx.fixture.calls.steerSent[0].items[0].item_id, /^outbox_remote_[0-9a-f]{24}$/);
+  // The server has the steer one step before the phone has its answer; the field clears on the answer.
+  await waitUntil(() => phone.q('[data-role="field"] .inv-text-field-control').value === '', 'the accepted steer to clear the field');
   assert.equal(phone.q('[data-role="field"] .inv-text-field-control').value, '', 'an accepted steer clears the field');
 
   phone.q('[data-action="stop"]').click();
@@ -123,4 +125,64 @@ test('a phone steers and stops a running turn through the real server and change
   assert.equal(phone.q('[data-mode="auto"]'), null);
   phone.q('[data-mode="plan"]').click();
   await waitUntil(() => ctx.fixture.calls.preferences.some((args) => args[1] && args[1].run_mode === 'plan'), 'the mode change');
+});
+
+test('v1.1 E2E: live thinking streams into the reasoning drawer and suggest_next_step renders an actionable Next-Step card', async (t) => {
+  const ctx = await setup(t);
+  const sessionId = await ctx.fixture.createSession('Next step chat');
+  const phone = await phoneRoom(t, ctx, sessionId);
+
+  phone.type('Audit the demo');
+  phone.q('[data-action="send"]').click();
+  await waitUntil(() => ctx.fixture.calls.start.length === 1, 'turn 1 to start');
+
+  // Stream a real reasoning delta through the real forwarder + SSE bus.
+  ctx.fixture.emit(sessionId, { type: 'delta', channel: 'reasoning', reasoning: { entriesDelta: [{ text: 'Inspecting CSS layout...' }] } });
+  await waitUntil(() => phone.q('[data-action="work-toggle"]') && /Thinking/.test(phone.q('[data-action="work-toggle"]').textContent), 'Thinking phase');
+  phone.q('[data-action="work-toggle"]').click();
+  await waitUntil(() => phone.q('[data-role="thinking"]') && phone.q('[data-role="thinking"]').textContent.includes('Inspecting CSS layout...'), 'reasoning drawer text');
+
+  // Persist assistant reply + suggest_next_step tool_use/tool_result and settle turn 1.
+  const ts = new Date().toISOString();
+  ctx.fixture.backend.sessionStore.appendMessage(sessionId, {
+    id: 'asst_audit', role: 'assistant', content: 'Audit complete.', timestamp: ts,
+  });
+  ctx.fixture.backend.sessionStore.appendMessage(sessionId, {
+    id: 'tu_ns1',
+    role: 'assistant',
+    kind: 'tool_use',
+    content: '',
+    timestamp: ts,
+    tool_call: { call_id: 'call_ns_e2e', tool_name: 'suggest_next_step', status: 'completed', summary: 'Next step' },
+  });
+  ctx.fixture.backend.sessionStore.appendMessage(sessionId, {
+    id: 'tr_ns1',
+    role: 'tool',
+    kind: 'tool_result',
+    content: '',
+    timestamp: ts,
+    tool_result: {
+      call_id: 'call_ns_e2e',
+      tool_name: 'suggest_next_step',
+      is_error: false,
+      metadata: {
+        result_kind: 'next_step',
+        schema_version: 1,
+        recap: 'Found 2 CSS spacing issues.',
+        question: 'Fix them now?',
+        actions: [
+          { label: 'Apply CSS fix', message: 'Apply the CSS spacing fixes.' },
+          { label: 'Skip for now', message: 'Leave CSS as-is for now.' },
+        ],
+      },
+    },
+  });
+  ctx.fixture.settle(sessionId, ctx.fixture.streamOf(sessionId), 'complete');
+
+  // Inline Next-Step card appears below Jenny's reply; tapping primary pill triggers turn 2 with action.message.
+  await waitUntil(() => phone.q('[data-role="next-step"] [data-action="next-step-action"]'), 'Next-Step card');
+  assert.match(phone.q('[data-role="next-step"]').textContent, /Found 2 CSS spacing issues\./);
+  phone.q('[data-action="next-step-action"]').click();
+  await waitUntil(() => ctx.fixture.calls.start.length === 2, 'turn 2 triggered by Next-Step pill');
+  assert.equal(ctx.fixture.calls.start[1].prompt, 'Apply the CSS spacing fixes.');
 });

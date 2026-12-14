@@ -24,7 +24,6 @@
 //   32 GB machine) is retried exactly once with host pinning disabled.
 
 const crypto = require('crypto');
-const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
@@ -32,17 +31,26 @@ const { spawnSync } = require('child_process');
 const { pipeChildLogs } = require('./backend/child-process-logging');
 const { spawnOffMainThread } = require('./ninfer-spawn-worker');
 const { sanitizeSpawnEnv } = require('./backend/sanitize-spawn-env');
-const { forceKillProcessTreeSync, verifyProcessExitedSync } = require('./backend/sidecar-shutdown');
-const { isPortOpen, isProcessAlive, wait, waitForPortToClose } = require('./backend/process-utils');
+const { isProcessAlive, wait } = require('./backend/process-utils');
 const {
   adaptivePollIntervalMs, awaitForcedExit, createExitSignal, stopChildConfirmed,
 } = require('./managed-server-process');
+const {
+  STDERR_SETTLE_TIMEOUT_MS,
+  argsWithoutApiKey,
+  attachChildExitHandlers,
+  createLineRedactor,
+  forceKillAndClearConfirmedPid,
+  lifecycleError,
+  reapOrphanPidFile,
+  refuseBusyLoopbackPort,
+  stderrSettled,
+} = require('./managed-server-lifecycle-utils');
 const { requestWithTimeout } = require('./http-fetch-util');
 const {
   buildPidRecordCommand,
   clearOwnedPidFile,
   getPidFilePath,
-  reapStalePidFile,
   writePidFile,
 } = require('./llama-server-pidfile');
 const { normalizeLogger } = require('./llama-server-readiness');
@@ -71,16 +79,11 @@ const HOST_RESERVE_MIB = 12288;
 const HOST_STATE_GIB_ESTIMATE = 1.15;
 const PINNED_MEMORY_FAILURE = /cudaMallocHost failed/;
 const MAX_INSPECTED_STDERR_LINES = 2_000;
-const STDERR_SETTLE_TIMEOUT_MS = 250;
 const API_KEY_PATTERN = /^[0-9a-f]{32}$/;
 const MODEL_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const FORBIDDEN_ARGS = Object.freeze(['--cors', '--webui', '--webui-dir', '0.0.0.0']);
 // '' keeps the runtime's bf16 KV cache; 'fp8' halves it (the 262k window).
 const KV_DTYPES = Object.freeze(['', 'fp8']);
-
-function lifecycleError(reason, extra = {}) {
-  return Object.assign(new Error(reason), { reason, ...extra });
-}
 
 function computeHostKvMib(freeMemoryMib) {
   const free = Number.isFinite(freeMemoryMib) ? Math.floor(freeMemoryMib) : 0;
@@ -141,45 +144,8 @@ function buildNinferLaunchArgs({
   return args;
 }
 
-function argsWithoutApiKey(args) {
-  const index = args.indexOf('--api-key');
-  return index === -1 ? args.slice() : args.slice(0, index);
-}
-
-// Logged lines carry folder tokens instead of the runtime and model folders
-// (both often sit under the user's name). Case-insensitive on win32, either
-// separator; a drive root is left alone.
-function folderRedactor(folders, platform) {
-  const patterns = [];
-  for (const [folder, token] of folders) {
-    const parts = String(folder || '').replace(/[\\/]+$/, '').split(/[\\/]+/).filter(Boolean);
-    if (!parts.some((part) => !/^[A-Za-z]:$/.test(part))) continue;
-    const source = parts.map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[\\\\/]+');
-    patterns.push([new RegExp(source, platform === 'win32' ? 'gi' : 'g'), token]);
-  }
-  return (line) => patterns.reduce((text, [pattern, token]) => text.replace(pattern, token), line);
-}
-
 function resolveOutputLevel({ line }) {
   return /\b(error|critical|failed|exception)\b/i.test(line) ? 'WARN' : 'INFO';
-}
-
-function stderrSettled(child, timeoutMs) {
-  const stream = child && child.stderr;
-  if (!stream || stream.readableEnded || stream.destroyed || typeof stream.once !== 'function') {
-    return Promise.resolve();
-  }
-  return new Promise((resolve) => {
-    const done = () => {
-      clearTimeout(timer);
-      stream.removeListener('end', done);
-      stream.removeListener('close', done);
-      resolve();
-    };
-    const timer = setTimeout(done, timeoutMs);
-    stream.once('end', done);
-    stream.once('close', done);
-  });
 }
 
 // GET /health until {"status":"ok"}; the key is sent so a keyed build that
@@ -218,16 +184,8 @@ async function waitForNinferHealth({
   return false;
 }
 
-function forceKillAndClear({ pid, pidPath, reason, log, platform, spawnSyncImpl, isProcessAliveImpl, childExitedRef }) {
-  if (childExitedRef && childExitedRef.exited) return true;
-  forceKillProcessTreeSync(pid, { platform, spawnSyncImpl });
-  const exited = verifyProcessExitedSync(pid, { isProcessAliveImpl });
-  if (exited) {
-    clearOwnedPidFile(pidPath, pid);
-    return true;
-  }
-  log('WARN', 'ninfer.server.force_kill_unconfirmed', { pid: Number(pid) || 0, reason, retained: true });
-  return false;
+function forceKillAndClear(options) {
+  return forceKillAndClearConfirmedPid({ ...options, eventPrefix: 'ninfer.server' });
 }
 
 async function launchOnce(spec, deps) {
@@ -259,10 +217,13 @@ async function launchOnce(spec, deps) {
   }
   let pinnedMemoryFailure = false;
   let inspectedLines = 0;
-  const redact = folderRedactor([
-    [path.dirname(binaryPath), '[ninfer folder]'],
-    [path.dirname(artifactPath), '[model folder]'],
-  ], platform);
+  const redact = createLineRedactor({
+    folders: [
+      [path.dirname(binaryPath), '[ninfer folder]'],
+      [path.dirname(artifactPath), '[model folder]'],
+    ],
+    platform,
+  });
   pipeChildLogs(child, {
     logger: (level, event, details) => log(level, event, typeof details?.line === 'string'
       ? { ...details, line: redact(details.line) }
@@ -280,19 +241,14 @@ async function launchOnce(spec, deps) {
   // `stopped` records the request (for exit logging); `settled` only once the
   // exit is confirmed, so an unconfirmed force-kill stays retryable.
   const stopState = { stopped: false, settled: false };
-  child.on('exit', (code, signal) => {
-    exitSignal.mark();
-    clearOwnedPidFile(pidPath, child.pid);
-    log(code === 0 || stopState.stopped ? 'INFO' : 'WARN', 'ninfer.server.exited', {
-      pid: child.pid || 0, code, signal: String(signal || ''), requested: stopState.stopped,
-    });
-    if (typeof onExit === 'function') {
-      try { onExit({ pid: child.pid || 0, code, signal: String(signal || '') }); } catch (_error) { /* observer */ }
-    }
-  });
-  child.on('error', (error) => {
-    exitSignal.mark();
-    log('ERROR', 'ninfer.server.spawn_error', { code: String(error && error.code || 'spawn_failed') });
+  attachChildExitHandlers({
+    child,
+    pidPath,
+    exitSignal,
+    stopState,
+    eventPrefix: 'ninfer.server',
+    log,
+    onExit,
   });
 
   const healthUrl = `http://${NINFER_HOST}:${port}/health`;
@@ -412,19 +368,24 @@ async function startNinferServer({
   // Our own recorded orphan (a main process that died while its server lived
   // on) is reaped first, identity-checked, so it cannot hold the port against
   // every later launch; anything still listening after that is refused.
-  const reap = reapStalePidFile({
-    userDataPath, pidFileName: NINFER_PID_FILENAME, platform, spawnSyncImpl, isProcessAliveImpl,
-    logger: (level, event, details) => log(level, String(event).replace(/^llama\.server\./, 'ninfer.server.'), details),
+  reapOrphanPidFile({
+    userDataPath,
+    pidFileName: NINFER_PID_FILENAME,
+    eventPrefix: 'ninfer.server',
+    errorCode: 'ninfer_orphan_cleanup_unconfirmed',
+    log,
+    platform,
+    spawnSyncImpl,
+    isProcessAliveImpl,
   });
-  if (reap && reap.retained === true) {
-    log('WARN', 'ninfer.server.orphan_cleanup_unconfirmed', { pid: reap.pid });
-    throw lifecycleError('ninfer_orphan_cleanup_unconfirmed', { cleanupUnconfirmed: true });
-  }
-  const releaseMs = Math.max(0, Number(portReleaseTimeoutMs) || 0);
-  if (await isPortOpen(port, NINFER_HOST) && !(releaseMs > 0 && await waitForPortToClose(port, NINFER_HOST, releaseMs))) {
-    log('WARN', 'ninfer.server.port_busy', { port });
-    throw lifecycleError('ninfer_port_busy');
-  }
+  await refuseBusyLoopbackPort({
+    host: NINFER_HOST,
+    port,
+    portReleaseTimeoutMs,
+    eventPrefix: 'ninfer.server',
+    errorCode: 'ninfer_port_busy',
+    log,
+  });
 
   const apiKey = retainedApiKey || crypto.randomBytes(16).toString('hex');
   const deps = {

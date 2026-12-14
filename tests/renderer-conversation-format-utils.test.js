@@ -10,7 +10,7 @@ const {
   roleLabel,
   escapeMarkdownToken,
   EXPORT_FORMAT_VERSION,
-} = require('../renderer/shared/conversation-format-utils');
+} = require('../shared/conversation-format-utils');
 
 function makeUserMessage(overrides = {}) {
   return {

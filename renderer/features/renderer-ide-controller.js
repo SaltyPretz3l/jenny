@@ -30,7 +30,7 @@
     const workspaceRootService = deps?.workspaceRootService || null;
     const callbacks = deps?.callbacks || {};
     const {
-      escapeHtml = (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml,
+      escapeHtml = (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml,
       appendClientLog = noop,
       showToastMessage = noop,
       showShellErrorToast = noop,
@@ -775,8 +775,25 @@
         const sessionId = task.getSessionId(); // read first: a shell that exits right after the line clears it
         return await task.sendCommand(command) === true ? { ok: true, session_id: task.getSessionId() || sessionId } : { ok: false, reason: 'send_failed' };
       },
-      // Transcript diff rows resolve a ledger changeId to its record and open the diff://change/ review tab.
-      openLedgerChangeById: (changeId) => { const id = String(changeId || '').trim(); const ledger = getChangeLedger(); const change = id ? (ledger?.changes || []).find((entry) => String(entry?.changeId || '') === id) : null; return change ? openChangeDiff(change, { pane: 0 }) : false; },
+      // Transcript and This chat diff rows resolve a ledger or accepted-suggestion changeId to its diff tab (falling back to openFile on path).
+      openLedgerChangeById: (changeId, options = {}) => {
+        const id = String(changeId || '').trim();
+        const targetSession = String(options?.sessionId || '').trim();
+        const vms = targetSession ? (getTurnViewModelsForActiveSession(targetSession) || []) : null;
+        const ledger = vms && typeof ledgerUtils.buildJennyChangeLedgerFromTurnViewModels === 'function'
+          ? ledgerUtils.buildJennyChangeLedgerFromTurnViewModels(vms, { sessionId: targetSession, workspaceId: String(state.workspace?.activeWorkspaceId || '') })
+          : getChangeLedger();
+        let change = id ? (ledger?.changes || []).find((entry) => String(entry?.changeId || '') === id) : null;
+        if (!change && id.startsWith('suggested:')) {
+          const sid = targetSession || String(state.currentSessionId || '');
+          const list = windowRef?.rendererSuggestedChangesClient?.getSharedClient?.()?.get?.(sid);
+          const applied = list && windowRef?.rendererSuggestedChangesModel?.buildAppliedHistory?.(list, { workspaceId: String(state.workspace?.activeWorkspaceId || '') });
+          change = (applied?.changes || []).find((entry) => String(entry?.changeId || '') === id) || null;
+        }
+        if (change) return openChangeDiff(change, { pane: 0 });
+        const fallbackPath = String(options?.path || '').trim();
+        return fallbackPath ? openFile(fallbackPath, { preview: true }) : false;
+      },
     };
   }
 

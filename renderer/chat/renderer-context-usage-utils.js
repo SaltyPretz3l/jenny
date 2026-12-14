@@ -29,7 +29,7 @@
   var RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
   const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
-    || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+    || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
   function formatTokenCount(value) {
     var count = Math.max(Number(value || 0), 0);

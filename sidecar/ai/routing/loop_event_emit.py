@@ -2,12 +2,7 @@
 
 Owns the ``ToolExecutingEvent`` / ``ToolResultEvent`` / ``StreamResetEvent``
 / ``PhaseStarted/PhaseCompleted`` payload assembly that the routing layer
-uses from the ``tool_loop`` orchestrator. Also defines
-:func:`pre_dispatch_emit_executing`, the single emission point for the
-routing-layer ``tool.executing`` notification that fires after approval
-gating but before the parallel dispatcher runs. The ``LoopRuntime.pre_dispatch_emitted_call_ids``
-set ensures the in-loop and parallel call sites do not re-emit for the
-same call_id.
+uses from the ``tool_loop`` orchestrator.
 
 Every emit is wrapped where a diagnostic-side failure could otherwise
 abort a turn: a single bad ``runtime.emit`` must not skip sibling calls
@@ -17,7 +12,7 @@ or fail the request.
 from __future__ import annotations
 
 import logging
-from typing import Any, Callable, Sequence
+from typing import Any, Callable
 
 from sidecar.ai.error_codes import CMP_LOOP_TOOL_INTERRUPTED
 from sidecar.ai.routing.loop_events import (
@@ -74,14 +69,9 @@ def emit_tool_executing(
     """Emit a ``ToolExecutingEvent`` (and optional ``PhaseStartedEvent``).
 
     Returns the normalized ``call_id`` so callers can pair it with a
-    later ``emit_tool_result``. Skips emission when *call.call_id* is
-    already in ``runtime.pre_dispatch_emitted_call_ids`` — the routing
-    layer emitted it before dispatch — but still returns the same
-    ``call_id`` string the caller would have seen.
+    later ``emit_tool_result``.
     """
     call_id = str(call.call_id or "").strip()
-    if call_id and call_id in runtime.pre_dispatch_emitted_call_ids:
-        return call_id
     if getattr(runtime, "phase_events_enabled", False):
         runtime.emit(
             PhaseStartedEvent(
@@ -173,36 +163,6 @@ def emit_tool_result(
         )
 
 
-def pre_dispatch_emit_executing(
-    runtime: LoopRuntime,
-    tool_calls: Sequence[ToolCallRequest],
-    request_id: str,
-    *,
-    start_index: int = 0,
-) -> None:
-    """Emit one ``ToolExecutingEvent`` per *tool_calls* before dispatch.
-
-    Records each emitted ``call_id`` on
-    ``runtime.pre_dispatch_emitted_call_ids`` so the in-loop emission
-    sites (``emit_tool_executing`` and
-    canonical sequential dispatcher) skip the duplicate.
-    """
-    if not tool_calls:
-        return
-    emitted = runtime.pre_dispatch_emitted_call_ids
-    for offset, call in enumerate(tool_calls):
-        if getattr(runtime, "cancelled", False):
-            break
-        try:
-            call_id = emit_tool_executing(
-                runtime, call, request_id, start_index + offset
-            )
-        except Exception:  # noqa: BLE001 — single-call failure must not skip siblings
-            continue
-        if call_id:
-            emitted.add(call_id)
-
-
 def build_interrupted_tool_outcome(record: dict[str, Any], output: str) -> Any:
     """Build the canonical orphan-settled outcome for one pending tool call.
 
@@ -245,7 +205,7 @@ def emit_interrupted_results_for_pending_calls(
     """Pair any emitted ``tool.executing`` rows that have no ``tool.result``.
 
     This is the loop-level last resort for cancellation, timeout, stop-policy,
-    and protocol-edge exits after pre-dispatch has already surfaced a tool row.
+    and protocol-edge exits after dispatch has already surfaced a tool row.
     """
     pending = runtime.pending_tool_executions()
     if not pending:
@@ -284,6 +244,5 @@ __all__ = [
     "emit_stream_reset_for_retry",
     "emit_tool_executing",
     "emit_tool_result",
-    "pre_dispatch_emit_executing",
     "reset_streamed_text_bookkeeping",
 ]

@@ -4,6 +4,9 @@
 // chat-stream-tool-approval.js unchanged (slice 3-12 kept that file under its line budget).
 const crypto = require('node:crypto');
 const { deriveCommandScope } = require('../tools/command-prefix');
+const {
+  CONTENT_FIELDS, hiddenSummary, isSensitiveWriteInput,
+} = require('../tools/sensitive-write-input');
 
 // The arguments that decide what a command runs or a write writes, in display order. The
 // persisted snapshot redacts secret-shaped text and clips every string at 512 chars, so the
@@ -37,7 +40,8 @@ function exactFieldText(value) {
   }
 }
 
-function buildExactApprovalPresentation(toolName, args) {
+// Row 214 Q7: a write or edit of a credential file is shown without its contents. `options` is `{ rootPath, env }`.
+function buildExactApprovalPresentation(toolName, args, options = {}) {
   const decisive = Object.hasOwn(EXACT_APPROVAL_FIELDS, toolName) ? EXACT_APPROVAL_FIELDS[toolName] : null;
   if (!decisive) return null;
   const source = args && typeof args === 'object' && !Array.isArray(args) ? args : {};
@@ -54,6 +58,13 @@ function buildExactApprovalPresentation(toolName, args) {
   }
   const sha256 = crypto.createHash('sha256')
     .update(JSON.stringify(fields.map((field) => [field.name, field.text])), 'utf8').digest('hex');
+  // The hash covers the real contents either way, so Allow still binds to exactly what will run.
+  if ((toolName === 'write_file' || toolName === 'edit_file') && isSensitiveWriteInput(source, options)) {
+    return {
+      schema_version: 1, fields: fields.filter((field) => !CONTENT_FIELDS.includes(field.name)), bytes, sha256,
+      sensitive: true, hidden: hiddenSummary(toolName, source),
+    };
+  }
   return { schema_version: 1, fields, bytes, sha256 };
 }
 
@@ -67,10 +78,10 @@ function commandAlwaysAllowScope(toolName, input) {
 }
 
 // The arguments Electron signs (the bridge's noteApproved input) must still hash to what was shown.
-function exactInputStillShown(toolName, params, displayedSha256) {
+function exactInputStillShown(toolName, params, displayedSha256, options = {}) {
   try {
     return Boolean(displayedSha256) && buildExactApprovalPresentation(
-      toolName, params.tool_input || params.arguments || {}
+      toolName, params.tool_input || params.arguments || {}, options
     )?.sha256 === displayedSha256;
   } catch (_error) {
     return false;

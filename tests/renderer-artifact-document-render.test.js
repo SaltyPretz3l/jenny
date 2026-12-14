@@ -1,8 +1,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const { JSDOM } = require('jsdom');
+
+const { rankOf } = require('../renderer/shared/stylesheet-manifest');
+const { assertDeclares, loadCascade } = require('./helpers/css-cascade');
 
 const {
   buildMarkdownArtifactDocumentHtml,
@@ -266,27 +267,26 @@ test('buildMarkdownArtifactDocumentSignature uses metadata instead of full conte
 });
 
 test('artifact document CSS keeps the full-surface reader grid stable', () => {
-  const css = fs.readFileSync(path.join(__dirname, '..', 'styles', 'artifact-document.css'), 'utf8');
+  const css = loadCascade();
 
-  assert.match(
+  assertDeclares(
     css,
-    /\.artifact-document\[data-artifact-document-surface="full"\]\s+\.artifact-document-reader-layout\s*\{[^}]*grid-template-columns:\s*minmax\(160px,\s*220px\)\s+minmax\(0,\s*1fr\)/s
+    '.artifact-document[data-artifact-document-surface="full"] .artifact-document-reader-layout',
+    { 'grid-template-columns': /^minmax\(160px, 220px\) minmax\(0, 1fr\)/ }
   );
-  assert.doesNotMatch(
-    css,
-    /data-artifact-document-has-outline="true"[^{]+\.artifact-document-reader-layout\s*\{[^}]*grid-template-columns/s
-  );
+  const outlineGrids = css.rulesMatching(/data-artifact-document-has-outline="true"[^{]+\.artifact-document-reader-layout$/)
+    .filter((rule) => rule.declarations.some(([prop]) => prop === 'grid-template-columns'));
+  assert.deepEqual(outlineGrids.map((rule) => rule.selector), []);
 });
 
 test('artifact document CSS is registered between studio and HTML preview styles', () => {
-  const imports = fs.readFileSync(path.join(__dirname, '..', 'styles.css'), 'utf8');
-  const studioIndex = imports.indexOf('@import url("./styles/artifacts-studio.css");');
-  const documentIndex = imports.indexOf('@import url("./styles/artifact-document.css");');
-  const htmlPreviewIndex = imports.indexOf('@import url("./styles/artifact-html-preview.css");');
+  const studioRank = rankOf('styles/artifacts-studio.css');
+  const documentRank = rankOf('styles/artifact-document.css');
+  const htmlPreviewRank = rankOf('styles/artifact-html-preview.css');
 
-  assert.ok(studioIndex >= 0, 'artifacts-studio.css import is missing');
-  assert.ok(documentIndex > studioIndex, 'artifact-document.css must follow artifacts-studio.css');
-  assert.ok(htmlPreviewIndex > documentIndex, 'artifact-document.css must precede artifact-html-preview.css');
+  assert.ok(studioRank >= 0, 'artifacts-studio.css import is missing');
+  assert.ok(documentRank > studioRank, 'artifact-document.css must follow artifacts-studio.css');
+  assert.ok(htmlPreviewRank > documentRank, 'artifact-document.css must precede artifact-html-preview.css');
 });
 
 test('decorateMarkdownArtifactDocument upgrades portable callouts and code copy buttons', () => {

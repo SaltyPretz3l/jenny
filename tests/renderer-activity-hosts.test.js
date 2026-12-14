@@ -24,7 +24,7 @@ test('Workspace exact output selection rejects mismatched run identity and disab
  const dom=new JSDOM('<div id="test-output"></div><div id="test-runner"></div><div id="activity"></div>');
  const shown=[];const workbench={viewDeps:id=>({getMountEl:()=>dom.window.document.getElementById(id),isActivePanel:()=>true}),isVisible:()=>true,showPanel:id=>shown.push(id),render:()=>{}};
  const state={ui:{activeView:'ide'},workspaceRoot:{rootId:'current'}};
- const wiring=createIdeActivityWiring({state,workbench,windowRef:dom.window,requestRender:()=>{},actionButton:require('../renderer/inventory/action-button'),escapeHtml:require('../renderer/shared/string-utils').escapeHtml});
+ const wiring=createIdeActivityWiring({state,workbench,windowRef:dom.window,requestRender:()=>{},actionButton:require('../renderer/inventory/action-button'),escapeHtml:require('../shared/string-utils').escapeHtml});
  assert.equal(wiring.activityView.showOutput({available:true,runId:'one',record:{runId:'two'}}),false);
  assert.equal(wiring.activityView.showOutput({available:true,runId:'one',configId:'unit',label:'Original',rootId:'foreign',record:{runId:'one',status:'passed',stdoutTail:'EXACT OLD OUTPUT'}}),true);
  assert.match(dom.window.document.body.textContent,/EXACT OLD OUTPUT/);assert.equal(dom.window.document.querySelector('[data-ide-task-footer-action="rerun"]').disabled,true);
@@ -35,7 +35,7 @@ test('a new run of the Activity-selected config repaints the output panel',async
  dom.window.jennyShell={workspaceTestRunner:{run:async({configId})=>({configId,runId:'new-run',status:'failed',exitCode:1,stdoutTail:'NEW OUTPUT',stderrTail:''})}};
  const workbench={viewDeps:id=>({getMountEl:()=>dom.window.document.getElementById(id),isActivePanel:()=>true}),isVisible:()=>true,showPanel:()=>{},render:()=>{}};
  const state={ui:{activeView:'ide'},workspaceRoot:{rootId:'current'}};
- const wiring=createIdeActivityWiring({state,workbench,windowRef:dom.window,requestRender:()=>wiring?.testOutputPanel.render(),actionButton:require('../renderer/inventory/action-button'),escapeHtml:require('../renderer/shared/string-utils').escapeHtml});
+ const wiring=createIdeActivityWiring({state,workbench,windowRef:dom.window,requestRender:()=>wiring?.testOutputPanel.render(),actionButton:require('../renderer/inventory/action-button'),escapeHtml:require('../shared/string-utils').escapeHtml});
  assert.equal(wiring.activityView.showOutput({available:true,runId:'old-run',configId:'unit',label:'Unit',rootId:'current',record:{runId:'old-run',status:'passed',exitCode:0,stdoutTail:'OLD OUTPUT'}}),true);
  await wiring.testRunnerWiring.runConfig('unit');await flush();wiring.testOutputPanel.render();
  const text=dom.window.document.getElementById('test-output').textContent;
@@ -47,7 +47,7 @@ test('an unrelated root finishing the same config keeps the selected exact-run o
  let finish;dom.window.jennyShell={workspaceTestRunner:{run:({configId})=>new Promise(resolve=>{finish=()=>resolve({configId,runId:'b-run',status:'passed',exitCode:0,stdoutTail:'ROOT B OUTPUT',stderrTail:''});})}};
  const workbench={viewDeps:id=>({getMountEl:()=>dom.window.document.getElementById(id),isActivePanel:()=>true}),isVisible:()=>true,showPanel:()=>{},render:()=>{}};
  const state={ui:{activeView:'ide'},workspaceRoot:{rootId:'root-b'}};
- const wiring=createIdeActivityWiring({state,workbench,windowRef:dom.window,requestRender:()=>wiring?.testOutputPanel.render(),actionButton:require('../renderer/inventory/action-button'),escapeHtml:require('../renderer/shared/string-utils').escapeHtml});
+ const wiring=createIdeActivityWiring({state,workbench,windowRef:dom.window,requestRender:()=>wiring?.testOutputPanel.render(),actionButton:require('../renderer/inventory/action-button'),escapeHtml:require('../shared/string-utils').escapeHtml});
  t.after(()=>{wiring.activityView.dispose();wiring.testRunnerWiring.dispose();wiring.testOutputPanel.dispose();dom.window.close();});
  const running=wiring.testRunnerWiring.runConfig('unit');await flush();
  assert.equal(wiring.activityView.showOutput({available:true,runId:'a-run',configId:'unit',label:'Unit A',rootId:'root-a',record:{runId:'a-run',status:'failed',exitCode:1,stdoutTail:'ROOT A OUTPUT'}}),true);
@@ -61,7 +61,7 @@ function rootSwitchWiring(t,run){
  dom.window.jennyShell={workspaceTestRunner:{run}};
  const workbench={viewDeps:id=>({getMountEl:()=>dom.window.document.getElementById(id),isActivePanel:()=>true}),isVisible:()=>true,showPanel:()=>{},render:()=>{}};
  const state={ui:{activeView:'ide'},workspaceRoot:{rootId:'root-b'}};
- const wiring=createIdeActivityWiring({state,workbench,windowRef:dom.window,requestRender:()=>wiring?.testOutputPanel.render(),actionButton:require('../renderer/inventory/action-button'),escapeHtml:require('../renderer/shared/string-utils').escapeHtml});
+ const wiring=createIdeActivityWiring({state,workbench,windowRef:dom.window,requestRender:()=>wiring?.testOutputPanel.render(),actionButton:require('../renderer/inventory/action-button'),escapeHtml:require('../shared/string-utils').escapeHtml});
  t.after(()=>{wiring.activityView.dispose();wiring.testRunnerWiring.dispose();wiring.testOutputPanel.dispose();});
  const showA=()=>wiring.activityView.showOutput({available:true,runId:'a-run',configId:'unit',label:'Unit A',rootId:'root-a',record:{runId:'a-run',status:'failed',exitCode:1,stdoutTail:'ROOT A OUTPUT'}});
  const read=()=>{wiring.testOutputPanel.render();return{text:dom.window.document.getElementById('test-output').textContent,rerunDisabled:dom.window.document.querySelector('[data-ide-task-footer-action="rerun"]').disabled};};

@@ -7,6 +7,7 @@ const {
   el, clear, button, field, sheet, formatClock,
 } = require('../remote-dom');
 const { renderDiff } = require('./diff-view');
+const { renderMarkdown } = require('../remote-markdown');
 const {
   describeItem, exactOf, itemKey, answerRequest, sendAnswer, noticeText, refusalText,
 } = require('./inbox-view');
@@ -157,7 +158,7 @@ function createApprovalView(ctx) {
       const body = [el(doc, 'p', { className: 'rp-what', text: info.what })];
       if (item.reason) body.push(el(doc, 'p', { className: 'rp-why', text: item.reason }));
       if (diff) {
-        body.push(renderDiff(doc, diff, jt));
+        body.push(renderDiff(doc, diff, jt, { allowWrap: true }));
         body.push(el(doc, 'p', {
           className: 'rp-note',
           text: `${diff.path_label} · ${jt('remote.pwa.inbox.counts', '+{added} −{removed}', { added: diff.added, removed: diff.removed })}`,
@@ -177,7 +178,7 @@ function createApprovalView(ctx) {
       const whole = (!exact || exact.complete) && !(diff && diff.truncated === true);
       if (exact && !exact.complete) body.push(el(doc, 'p', { className: 'rp-note', text: jt('remote.pwa.approval.tooLong', 'This command is too long to show whole here, so it can only be allowed on your PC.') }));
       const canAllow = item.can_allow !== false && whole;
-      if (item.can_allow === false) body.push(el(doc, 'p', { className: 'rp-note', text: jt('remote.pwa.inbox.allowOnPc', 'This one can only be allowed on your PC.') }));
+      if (item.can_allow === false || (diff && diff.sensitive === true)) body.push(el(doc, 'p', { className: 'rp-note', text: jt('remote.pwa.inbox.allowOnPc', 'This one can only be allowed on your PC.') }));
       const deny = track(button(doc, { id: 'deny', label: jt('remote.pwa.inbox.deny', 'Deny') }));
       const allow = track(button(doc, {
         id: 'allow-once', label: jt('remote.pwa.inbox.allowOnce', 'Allow once'), variant: 'primary', disabled: !canAllow,
@@ -211,8 +212,14 @@ function createPlanView(ctx) {
       };
       const body = [
         el(doc, 'p', { className: 'rp-what', text: jt('remote.pwa.plan.heading', 'Review a plan') }),
-        el(doc, 'p', { className: 'rp-why', text: item.summary || jt('remote.pwa.plan.noSummary', 'Open the chat on your PC to read the whole plan.') }),
       ];
+      if (item.summary) {
+        const planBody = el(doc, 'div', { className: 'rp-msg rp-md', data: { role: 'plan-body' } });
+        planBody.appendChild(renderMarkdown(doc, item.summary, { jt }));
+        body.push(planBody);
+      } else {
+        body.push(el(doc, 'p', { className: 'rp-why', text: jt('remote.pwa.plan.noSummary', 'Open the chat on your PC to read the whole plan.') }));
+      }
       const build = track(button(doc, { id: 'plan-approve', label: jt('remote.pwa.plan.build', 'Build it'), variant: 'primary' }));
       const hold = track(button(doc, { id: 'plan-hold', label: jt('remote.pwa.plan.hold', 'Keep for later') }));
       const revise = track(button(doc, { id: 'plan-revise', label: jt('remote.pwa.plan.revise', 'Keep planning'), variant: 'ghost' }));

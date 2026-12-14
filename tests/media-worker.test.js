@@ -5,6 +5,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { Readable } = require('node:stream');
 
+const { jpegStill } = require('./helpers/jpeg-still');
+
 const {
   MEDIA_WORKER_CSP,
   buildMediaWorkerPageHtml,
@@ -269,4 +271,134 @@ test('a crashed worker page rejects the job as unavailable', async () => {
   await flush();
   electron.state.windows[0].listeners['render-process-gone']();
   await assert.rejects(pending, (error) => error.code === 'unavailable');
+});
+
+// Row 143 S3: the video half. A job posts eight JPEG stills, an optional WAV soundtrack and a
+// small JSON summary; main checks each part and the totals before anything is stored.
+const {
+  MAX_STILL_BYTES,
+  MAX_VIDEO_SOURCE_BYTES,
+  MEDIA_WORKER_ERROR_CODES,
+  VIDEO_JOB_BUDGET_MS,
+  VIDEO_STILL_COUNT,
+  pickFrameTimes,
+} = require('../services/main/media-worker-page');
+const { JOB_TIMEOUT_MS } = require('../services/main/media-worker');
+
+const JPEG = jpegStill({ tag: 3 });
+
+test('pickFrameTimes takes the midpoints of equal segments', () => {
+  assert.deepEqual(pickFrameTimes(8, 8), [0.5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5]);
+  const short = pickFrameTimes(0.5, 8);
+  assert.equal(short.length, 8);
+  assert.ok(short.every((time) => time > 0 && time < 0.5));
+  const hour = pickFrameTimes(3600, 8);
+  assert.equal(hour[0], 225);
+  assert.equal(hour[7], 3375);
+  assert.deepEqual(pickFrameTimes(NaN, 8), []);
+  assert.deepEqual(pickFrameTimes(10, 0), []);
+});
+
+test('the video page embeds the frame picker and its own job', () => {
+  const html = buildMediaWorkerPageHtml(TOKEN, 'video');
+  assert.match(html, /function pickFrameTimes/);
+  assert.match(html, /function runVideoJob/);
+  assert.match(html, /runVideoJob\(/);
+  assert.doesNotMatch(buildMediaWorkerPageHtml(TOKEN), /runVideoJob\(\{/, 'an audio job runs the audio half');
+  // Every wait draws on one budget that ends before main's job timer, and a slow file says so.
+  assert.match(html, new RegExp(`"budgetMs":${VIDEO_JOB_BUDGET_MS}`));
+  assert.ok(VIDEO_JOB_BUDGET_MS < JOB_TIMEOUT_MS);
+  assert.ok(MEDIA_WORKER_ERROR_CODES.includes('too_slow'));
+});
+
+async function startVideo(options = {}) {
+  const electron = fakeElectron();
+  const files = fakeFs(Buffer.from('source-video'));
+  const worker = createMediaWorker({ ...electron, fsImpl: files, randomToken: () => TOKEN, ...timers() });
+  const pending = worker.decodeVideo('C:/clips/a.mp4');
+  pending.catch(() => {});
+  await flush();
+  const post = (route, body) => electron.state.handler(request(`jenny-media://worker/${route}/${TOKEN}`, 'POST', body));
+  if (options.serve !== false) await electron.state.handler(request(`jenny-media://worker/job/${TOKEN}`));
+  return { electron, files, pending, post };
+}
+
+test('a video job resolves with eight stills, the soundtrack and the summary', async () => {
+  const { electron, files, pending, post } = await startVideo();
+  assert.deepEqual(files.reads, [['C:/clips/a.mp4', { start: 0, end: MAX_VIDEO_SOURCE_BYTES - 1 }]]);
+  for (let i = 0; i < VIDEO_STILL_COUNT; i += 1) assert.equal((await post('still', JPEG)).status, 204);
+  const wav = Buffer.from(encodeWavPcm16(new Float32Array(16000), 16000));
+  assert.equal((await post('sound', wav)).status, 204);
+  await post('done', JSON.stringify({ durationMs: 8000.7, width: 640, height: 360, hasSound: true }));
+  const result = await pending;
+  assert.equal(result.stills.length, 8);
+  assert.ok(result.stills.every((still) => still.equals(JPEG)));
+  assert.equal(result.wav.length, wav.length);
+  assert.deepEqual([result.durationMs, result.width, result.height], [8000, 640, 360]);
+  assert.equal(electron.state.windows[0].destroyed, true);
+});
+
+test('a video with no soundtrack resolves with no WAV', async () => {
+  const { pending, post } = await startVideo();
+  for (let i = 0; i < VIDEO_STILL_COUNT; i += 1) await post('still', JPEG);
+  await post('done', JSON.stringify({ durationMs: 3000, width: 320, height: 240, hasSound: false }));
+  const result = await pending;
+  assert.equal(result.wav, null);
+  assert.equal(result.stills.length, 8);
+});
+
+test('a malformed soundtrack is dropped, never stored as sound', async () => {
+  const { pending, post } = await startVideo();
+  for (let i = 0; i < VIDEO_STILL_COUNT; i += 1) await post('still', JPEG);
+  await post('sound', 'RIFF-not-really');
+  await post('done', JSON.stringify({ durationMs: 3000, width: 320, height: 240, hasSound: true }));
+  assert.equal((await pending).wav, null);
+});
+
+test('stills that are not JPEG, too large, too many or too few fail the job', async () => {
+  const cases = [
+    async (post) => { await post('still', Buffer.from('GIF89a')); },
+    // Main reads the frame size from the header and never decodes: a huge or missing frame ends the job.
+    async (post) => { await post('still', jpegStill({ width: 65000, height: 65000 })); },
+    async (post) => { await post('still', Buffer.from([0xff, 0xd8, 0xff, 0xd9])); },
+    async (post) => { await post('still', Buffer.concat([JPEG, Buffer.alloc(MAX_STILL_BYTES)])); },
+    async (post) => { for (let i = 0; i <= VIDEO_STILL_COUNT; i += 1) await post('still', JPEG); },
+    async (post) => {
+      for (let i = 0; i < VIDEO_STILL_COUNT - 1; i += 1) await post('still', JPEG);
+      await post('done', JSON.stringify({ durationMs: 3000, width: 320, height: 240, hasSound: false }));
+    },
+    async (post) => {
+      for (let i = 0; i < VIDEO_STILL_COUNT; i += 1) await post('still', JPEG);
+      await post('done', '{not json');
+    },
+  ];
+  for (const run of cases) {
+    const { pending, post } = await startVideo();
+    await run(post);
+    await assert.rejects(pending, (error) => error.code === 'decode_failed');
+  }
+});
+
+test('a summary past the length cap reads as too long; the page may say no_video', async () => {
+  const long = await startVideo();
+  for (let i = 0; i < VIDEO_STILL_COUNT; i += 1) await long.post('still', JPEG);
+  await long.post('done', JSON.stringify({ durationMs: 3 * 3600 * 1000, width: 320, height: 240 }));
+  await assert.rejects(long.pending, (error) => error.code === 'too_long');
+  const none = await startVideo();
+  await none.post('error', 'no_video');
+  await assert.rejects(none.pending, (error) => error.code === 'no_video');
+});
+
+test('video routes are refused on an audio job and audio results on a video job', async () => {
+  const electron = fakeElectron();
+  const worker = createMediaWorker({ ...electron, fsImpl: fakeFs(), randomToken: () => TOKEN, ...timers() });
+  const pending = worker.decodeAudio('C:/clips/a.mp3');
+  await flush();
+  const still = await electron.state.handler(request(`jenny-media://worker/still/${TOKEN}`, 'POST', JPEG));
+  assert.equal(still.status, 404);
+  worker.dispose();
+  await assert.rejects(pending, (error) => error.code === 'unavailable');
+  const video = await startVideo();
+  const wav = Buffer.from(encodeWavPcm16(new Float32Array(16000), 16000));
+  assert.equal((await video.post('result', wav)).status, 404);
 });

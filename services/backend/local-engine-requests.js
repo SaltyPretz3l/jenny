@@ -8,13 +8,13 @@ const {
 } = require('./interactive-session-utils');
 const {
   normalizeInteractiveRoundCount,
-} = require('./session-shadow-store');
+} = require('./message-normalization');
 const {
   isImageAttachment,
 } = require('../attachment-service');
 const {
   normalizeReasoningEffort,
-} = require('../../reasoning-effort-profiles');
+} = require('../../shared/reasoning-effort-profiles');
 const {
   ensureSessionTurnActorRegistry,
 } = require('./session-turn-actor');

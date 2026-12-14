@@ -33,7 +33,7 @@ const {
   resolvePaneSessionId,
 } = require('../renderer/chat/renderer-pane-visibility-utils');
 const { isChatSurfaceLive } = require('../renderer/chat/renderer-chat-surface-live-utils');
-const { normalizePaneLayout } = require('../renderer/shell/renderer-pane-model');
+const { normalizePaneLayout } = require('../shared/renderer-pane-model');
 
 // The pre-W0-3 expression, character for character (normalizeId is
 // `String(value || '').trim()` in renderer/shared/string-utils.js).

@@ -19,7 +19,11 @@ const {
   assertApiProviderUsable, persistApiProviderLoad,
 } = require('./api-provider-runtime');
 const { assertTeamModelUsable, isReservedTeamModelId, liveTeamSelection } = require('./team-engine-models');
-const { pickInstalledDefaultModel } = require('./backend-chat-model-resolution');
+const {
+  autoLoadDefaultModel,
+  canonicalModelTransitionKey,
+  refreshSetupReadinessAfterModelLoad,
+} = require('./boot-model-loader');
 const {
   checkManagedLoad, checkOllamaLoad, estimateLlamaServerMb, estimateNinferMb, ownServersCreditMb, refusalMessageForStatus, vramRefusalError,
 } = require('./vram-load-preflight');
@@ -29,25 +33,14 @@ const { ensureOllamaStarted } = require('./ollama-lazy-start');
 const { localSubagentEngineLoadPlan, startLocalSubagentEngine } = require('./local-subagent-engine');
 const { beginModelTransition } = require('./managed-engine-load');
 const { isStrataModel, persistStrataBootTarget } = require('./strata-load-path');
+const { resolveScannedLlamaServerModel } = require('./llama-server-model-entries');
 const { CLOUD_ENGINE_TYPES } = require('../model-size-class');
-const { startupIdleLabel } = require('./backend-config');
 
 // A managed launch the VRAM check refused carries its user copy in the preflight.
 function managedLaunchError(service, kind, model, status) {
   const refusal = refusalMessageForStatus(service, status) ? service.vramLoadPreflight.getLastRefusal() : null;
   if (refusal) return vramRefusalError(refusal, { error_code: AI_ERROR_CODES.ENGINE_CONNECTION });
   return new Error(`Could not start ${kind} for "${model}": ${status?.lastError || status?.state}`);
-}
-
-
-function refreshSetupReadinessAfterModelLoad(service) {
-  if (service.setupService && typeof service.setupService.refreshReadiness === 'function') {
-    Promise.resolve().then(() => service.setupService.refreshReadiness()).catch((error) => {
-      service._emitServiceLog?.('WARN', 'setup.readiness_refresh_after_model_load_failed', {
-        message: String(error?.message || error),
-      });
-    });
-  }
 }
 
 function normalizeModelLoadRequest(service, request) {
@@ -82,10 +75,20 @@ function countActiveStreamsExcluding(activeStreams, excludedStreamId) {
 async function loadModel(service, model, options = {}) {
   const request = normalizeModelLoadRequest(service, model);
   service._teamEngineSelection = service._teamEngineSelection || null;
+  const plannedEngine = request.engineType || resolveRequestedEngineType(
+    service.configService?.getState?.()?.preferredEngineType,
+    request.model
+  );
+  const managedKind = request.engineSource
+    ? '' : managedServerKindForModel(service, request.model, { routing: true });
+  const keyEngine = isReservedTeamModelId(service, request.model) || managedKind
+    ? 'openai-compatible'
+    : plannedEngine;
+  const resolvedKey = canonicalModelTransitionKey(keyEngine, request.model);
   // Latest intent wins (model-lifecycle-coordinator.js): a newer load or unload aborts this one
   // through `signal`. A refusal is decided first, so it never disturbs the load in flight.
   return modelLifecycleCoordinatorFor(service).loadModel({
-    key: `${request.engineType}|${request.model}`,
+    key: resolvedKey,
     label: `Loading "${request.model}"`,
     auto: options.auto === true,
     intentToken: options.intentToken,
@@ -213,11 +216,15 @@ function planModelSwitch(service, model, options = {}) {
       ? service.configService?.getLocalEngines?.()?.openaiCompatible?.managed || null
       : null;
     const token = managedModelKey(requestedModelName);
-    const perModel = managed?.perModel?.[token] || null;
+    const savedPerModel = managed?.perModel?.[token] || null;
+    const scannedModel = !savedPerModel && requestedEngineType === 'openai-compatible' && Boolean(manager)
+      ? resolveScannedLlamaServerModel(service, requestedModelName) : null;
+    const perModel = savedPerModel || (scannedModel
+      ? { engine: 'llama-server', tag: requestedModelName, modelPath: scannedModel.modelPath, mtp: { mode: 'off', draftNMax: 4 } }
+      : null);
     const managedLoad = requestedEngineType === 'openai-compatible'
       && Boolean(manager)
-      && managed?.enabled === true
-      && perModel?.engine === 'llama-server';
+      && ((managed?.enabled === true && savedPerModel?.engine === 'llama-server') || Boolean(scannedModel));
     // Row 179: a cloud load keeps the picked local subagent engine's manager (null otherwise).
     const helper = teamSelection ? null : localSubagentEngineLoadPlan(service, requestedEngineType);
     const llamaServerStatus = (!managedLoad && manager) ? (manager.getStatus?.() || {}) : null;
@@ -285,7 +292,7 @@ function planModelSwitch(service, model, options = {}) {
       );
     }
     return {
-      requestedModelName, requestedEngineType, teamSelection, manager, managed, token, perModel, managedLoad,
+      requestedModelName, requestedEngineType, teamSelection, manager, managed, token, perModel, scannedModel, managedLoad,
       helper, llamaServerStatus, stopsManagedServer, ninferManager, ninferArtifact, ninferLoad, stopsNinfer,
       strataManager, strataLoad, stopsStrata,
     };
@@ -312,7 +319,7 @@ async function managedLoadRequiredMb(service, { managedLoad, perModel, ninferArt
 
 async function switchModel(service, model, options = {}) {
     const {
-      requestedModelName, requestedEngineType, teamSelection, manager, managed, token, perModel, managedLoad,
+      requestedModelName, requestedEngineType, teamSelection, manager, managed, token, perModel, scannedModel, managedLoad,
       helper, llamaServerStatus, stopsManagedServer, ninferManager, ninferArtifact, ninferLoad, stopsNinfer,
       strataManager, strataLoad, stopsStrata,
     } = planModelSwitch(service, model, options);
@@ -467,6 +474,11 @@ async function switchModel(service, model, options = {}) {
           lastUsedTag: token,
           perModel: { [token]: { ...latest, tag: requestedModelName } },
         });
+      } else if (!latest && scannedModel) {
+        service.configService?.updatePreferredEngineType?.('openai-compatible');
+        service.configService?.updateManagedLlamaServer?.({
+          enabled: true, lastUsedTag: token, perModel: { [token]: { ...perModel, tag: requestedModelName } },
+        });
       } else if (service.configService?.getLocalEngines?.()?.openaiCompatible?.managed?.lastUsedTag
         === managed.lastUsedTag) {
         // No boot target at all: an earlier model must not start in its place.
@@ -503,88 +515,9 @@ async function switchModel(service, model, options = {}) {
     return { status: 'ok', model: service.currentModel };
 }
 
-function autoLoadDefaultModel(service) {
-  if (service._startupIdleByChoice === true) {
-    // The boot started no server on purpose ("Load model at startup" off, or
-    // no managed boot target): its fallback is not a failed load. The first
-    // send loads the default.
-    service._emitServiceLog('INFO', 'backend.default_model_deferred', {
-      model: String(service.defaultModel || ''),
-      engine: String(service.currentEngineType || ''),
-      reason: startupIdleLabel(service.configService?.getLocalEngines?.()),
-    });
-    return;
-  }
-  const fallback = service._lastEngineFallback;
-  if (fallback) {
-    service._emitServiceLog('WARN', 'backend.default_model_load_failed', {
-      model: service.defaultModel,
-      message: String(fallback.reason || 'Engine initialization failed'),
-    });
-    return;
-  }
-  const activeModel = String(service.currentStatus?.model || '').trim();
-  const activeEngine = String(service.currentStatus?.engine || '').trim();
-  if (activeModel && activeEngine && activeEngine !== 'mock') {
-    service.currentModel = activeModel;
-    service.currentEngineType = activeEngine;
-    service._emitServiceLog('INFO', 'backend.default_model_loaded', {
-      model: activeModel,
-      engine: activeEngine,
-    });
-    refreshSetupReadinessAfterModelLoad(service);
-    return;
-  }
-  const configuredDefaultModel = String(service.defaultModel || '').trim();
-  if (!configuredDefaultModel) {
-    return;
-  }
-  const requestedEngine = String(
-    service.currentEngineType
-    || inferEngineTypeFromModel(service.currentModel || configuredDefaultModel)
-    || 'mock'
-  ).trim().toLowerCase() || 'mock';
-  const startupModelLoad = service.configService?.getLocalEngines?.()?.startupModelLoad !== false;
-  if (startupModelLoad && requestedEngine === 'ollama') {
-    // Only an installed default loads at startup: Ollama pulls a missing tag, and a fresh profile
-    // started a multi-GB download of the built-in default nobody asked for (2026-11-13).
-    let startedModel = configuredDefaultModel;
-    // Read now: a load or unload the user asks for while the catalog is read replaces this one.
-    const intentToken = modelLifecycleCoordinatorFor(service).currentIntent();
-    pickInstalledDefaultModel(service).then(({ model, missing, unconfirmed }) => {
-      if (!model) {
-        service._emitServiceLog('INFO', 'backend.default_model_startup_skipped', {
-          model: missing || configuredDefaultModel,
-          engine: requestedEngine,
-          reason: unconfirmed ? 'unconfirmed' : 'not_installed',
-        });
-        return null;
-      }
-      startedModel = model;
-      service._emitServiceLog('INFO', 'backend.default_model_startup_load', { model, engine: requestedEngine });
-      return service.loadModel(model, { auto: true, intentToken });
-    }).catch((error) => {
-      if (error?.superseded === true) {
-        service._emitServiceLog('INFO', 'backend.default_model_startup_load_superseded', { model: startedModel });
-        return;
-      }
-      service._emitServiceLog('WARN', 'backend.default_model_startup_load_failed', {
-        model: startedModel,
-        engine: requestedEngine,
-        message: String(error?.message || error),
-      });
-    });
-    return;
-  }
-  service._emitServiceLog('INFO', 'backend.default_model_deferred', {
-    model: configuredDefaultModel,
-    engine: requestedEngine,
-    reason: 'startup_lazy_load',
-  });
-}
-
 module.exports = {
   loadModel,
+  switchModel,
   autoLoadDefaultModel,
   evictPreviousOllamaModel,
 };

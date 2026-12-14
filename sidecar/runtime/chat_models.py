@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Callable
 
 from sidecar.ai.memory.contracts import MemoryPolicy
@@ -14,6 +14,7 @@ from sidecar.runtime.continuation_context import (
 
 if TYPE_CHECKING:
     from sidecar.ai.context.context_count import ContextCalibration
+    from sidecar.ai.engines.base import VideoNote
     from sidecar.ai.engines.media_input import AudioClip
     from sidecar.ai.engines.vision_input import VisionImage
     from sidecar.runtime.chat_continuation_resume import HydratedBeforeToolDispatchResume
@@ -106,6 +107,8 @@ class ChatRequestContext:
     idle_seconds: int | None = None
     vision_images: tuple[VisionImage, ...] = ()
     audio_clips: tuple[AudioClip, ...] = ()
+    # Row 143 S3: the last ``still_count`` of ``vision_images`` are one video's stills.
+    video_note: VideoNote | None = None
     vision_anchor_text: str = ""
     vision_token_surcharge: int = 0
     session_tool_call_count: int = 0
@@ -130,6 +133,15 @@ class ChatRequestContext:
     # False suppresses both provider options and all performance notifications.
     # Fail closed: only the desktop chat path turns it on (hosted strips the capability).
     inference_performance_enabled: bool = False
+    # The turn's tool-precondition probe results, keyed by workspace root then
+    # probe id. Filled by the turn's first contract assembly and read by every
+    # later one, the approval resume's prompt rebuild included, so a turn that
+    # satisfies a probe itself (``git init``, a first Python runtime build)
+    # does not preempt its own next approval (session review 2026-12-14, F1).
+    # Shared by reference across ``replace()`` copies; never compared or hashed.
+    precondition_probes: dict[str, dict[str, bool]] = field(
+        default_factory=dict, compare=False, repr=False
+    )
 
     def performance_request_fields(self) -> dict[str, Any]:
         return {

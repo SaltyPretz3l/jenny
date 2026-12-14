@@ -89,23 +89,17 @@ def _compact(messages: list[dict[str, Any]], policy: CompactionPolicy | None, **
 # -- S6 micro-first retired (row 230) ------------------------------------------
 
 
-def test_all_flags_off_builds_no_policy() -> None:
-    off = {"compaction_recall_tool": False, "compaction_touched_files": False}
-    assert compaction_policy(off) is None
+def test_compaction_policy_defaults_on() -> None:
     assert compaction_policy({}) == _ALL_ON
     assert compaction_policy(None) == _ALL_ON
 
 
-def test_policy_off_keeps_the_summary_ladder() -> None:
+def test_explicit_null_policy_keeps_the_summary_ladder() -> None:
     messages = [*_turn(), {"role": "user", "content": "Continue."}]
     off, off_generate = _compact(messages, None)
-    pinned, _ = _compact(messages, compaction_policy({
-        "compaction_recall_tool": False, "compaction_touched_files": False,
-    }))
 
     assert off_generate.calls == 1
     assert off.strategy == "full"
-    assert pinned == off
     assert TOUCHED_FILES_HEADING not in str(off.summary_message)
 
 
@@ -500,18 +494,6 @@ def test_request_trim_hints_recall_by_default_and_passes_non_lists_through() -> 
 
     assert _tool_contents(on)["a0"] == tool_placeholder("a0", recall_hint=True)
     assert apply_request_tool_trim(None, request=request, engine=engine, feature_flags={}) == (None, None)  # type: ignore[arg-type]
-
-
-def test_request_trim_drops_the_recall_hint_when_the_recall_flag_is_off() -> None:
-    from sidecar.ai.context.compaction_micro import apply_request_tool_trim
-
-    request = SimpleNamespace(tool_trim_mark="a0", idle_seconds=None)
-    engine = SimpleNamespace(prompt_cache_lifetime_seconds=3_600)
-    off, _ = apply_request_tool_trim(
-        _three_exchanges(), request=request, engine=engine, feature_flags={"compaction_recall_tool": False}
-    )
-
-    assert _tool_contents(off)["a0"] == _TOOL_PLACEHOLDER
 
 
 def test_a_reused_call_id_resolves_to_its_first_row_and_never_stubs_a_newer_exchange() -> None:

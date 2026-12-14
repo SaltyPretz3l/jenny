@@ -112,7 +112,10 @@ test('the snapshot is read with limit 30 and renders the person in a bubble and 
   assert.equal(jenny.getAttribute('data-from'), 'jenny');
   assert.equal(jenny.querySelector('strong').textContent, 'All 14 tests pass.');
   assert.equal(jenny.querySelector('pre code').textContent.trim(), 'round(a + b)');
-  assert.deepEqual(r.headers.at(-1), { title: 'Tax notes', sub: 'Mock one · Ask' });
+  const head = r.headers.at(-1);
+  assert.equal(head.title, 'Tax notes');
+  assert.equal(head.sub, 'Mock one · Ask');
+  assert.equal(typeof head.onSub, 'function');
 });
 
 test('Earlier messages pages back with before_message_id and keeps what is shown', async () => {
@@ -213,7 +216,7 @@ test('Send sends the text, clears the field and shows the running state', async 
   await settle();
   assert.deepEqual(r.ops(), [['chat.send', { session_id: SESSION, text: 'Run the tests' }]]);
   assert.equal(r.q('[data-role="field"] .inv-text-field-control').value, '');
-  assert.equal(r.q('[data-role="field"] .inv-text-field-control').placeholder, 'Tell Jenny to change course…');
+  assert.equal(r.q('[data-role="field"] .inv-text-field-control').placeholder, 'Steer Jenny…');
 });
 
 test('a send the PC refused after taking the attachments clears their chips; a busy refusal (before it took them) and a network failure keep them', async () => {
@@ -322,15 +325,19 @@ test('without a work id in the snapshot Pause is disabled and says why', async (
   assert.ok(pause.getAttribute('aria-description'));
 });
 
-test('a lost connection disables the field with Not connected.', async () => {
+test('a lost connection disables Send and + while keeping the field editable for drafting', async () => {
   const r = await rig().mount();
   r.state.set({ connection: 'reconnecting' });
   const control = r.q('[data-role="field"] .inv-text-field-control');
-  assert.equal(control.disabled, true);
-  assert.equal(control.placeholder, 'Not connected.');
+  assert.equal(control.disabled, false);
+  assert.match(control.placeholder, /Reconnecting/);
+  assert.equal(r.q('[data-action="send"]').disabled, true);
+  assert.equal(r.q('[data-action="plus"]').disabled, true);
+  r.type('draft while offline');
   assert.equal(r.q('[data-action="send"]').disabled, true);
   r.state.set({ connection: 'open' });
-  assert.equal(control.disabled, false);
+  assert.equal(r.q('[data-action="plus"]').disabled, false);
+  assert.equal(r.q('[data-action="send"]').disabled, false);
 });
 
 test('the + button opens the sheet', async () => {

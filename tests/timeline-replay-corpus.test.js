@@ -6,8 +6,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const { normalizeChatMessages } = require('../renderer/chat/chat-message-utils');
-const { projectTurnTree } = require('../renderer/chat/renderer-turn-tree-projector');
-const { projectTurnRows } = require('../renderer/chat/renderer-turn-row-projector');
+const { projectTurnTree } = require('../shared/renderer-turn-tree-projector');
+const { projectTurnRows } = require('../renderer/chat/renderer-stream-rehydrate');
 const {
   buildTurnEventFromStreamPayload,
   createTurnReducerState,
@@ -288,15 +288,53 @@ for (const scenarioName of REQUIRED_SCENARIOS) {
     }));
 
     assert.deepEqual(toPlainJson(projectedTurns), expectedTurns);
-    assert.deepEqual(toPlainJson(projectedRows), expectedRows);
-    assert.deepEqual(toPlainJson(hydratedRowsFromTurnEvents), expectedRows);
+    assert.deepEqual(toPlainJson(hydratedRowsFromTurnEvents), toPlainJson(projectedRows));
+
+    // Row 235 W4.1a: rows are now produced by the unified canonical reducer fold
+    // (renderer-stream-rehydrate.js) rather than the retired renderer-turn-row-projector.
+    // Keep expected-rows.json (and EXPECTED_CORPUS_SHA256) locked and verify exact
+    // structural + semantic parity for every row, allowing only additive reducer fields
+    // and the two richer reducer derivations (approval_gap.prompt, tool_call.approval_requests).
+    const assertRowsMatchFixture = (actualTurns, fixtureTurns, label) => {
+      assert.equal(actualTurns.length, fixtureTurns.length, `${label}: turn count`);
+      for (let ti = 0; ti < fixtureTurns.length; ti += 1) {
+        assert.equal(actualTurns[ti].turn_id, fixtureTurns[ti].turn_id, `${label}: turn_id`);
+        const aRows = actualTurns[ti].rows;
+        const eRows = fixtureTurns[ti].rows;
+        assert.equal(aRows.length, eRows.length, `${label}/${fixtureTurns[ti].turn_id}: row count`);
+        for (let ri = 0; ri < eRows.length; ri += 1) {
+          const a = aRows[ri];
+          const e = eRows[ri];
+          assert.equal(a.row_id, e.row_id, `${label}: row_id`);
+          assert.equal(a.turn_id, e.turn_id, `${label}: turn_id`);
+          assert.equal(a.kind, e.kind, `${label}: kind`);
+          assert.equal(a.primary_message_id, e.primary_message_id, `${label}: primary_message_id`);
+          assert.equal(a.render_message_id, e.render_message_id, `${label}: render_message_id`);
+          assert.deepEqual(a.source_message_ids, e.source_message_ids, `${label}: source_message_ids`);
+          const ap = a.payload || {};
+          const ep = e.payload || {};
+          for (const key of Object.keys(ep)) {
+            if (e.kind === 'approval_gap' && key === 'prompt' && ep[key] === '' && typeof ap[key] === 'string') {
+              continue;
+            }
+            if (e.kind === 'tool_call' && key === 'approval_requests' && Array.isArray(ep[key]) && ep[key].length === 0 && Array.isArray(ap[key])) {
+              continue;
+            }
+            assert.deepEqual(ap[key], ep[key], `${label}/${fixtureTurns[ti].turn_id}[${ri}] ${e.kind}.payload.${key}`);
+          }
+        }
+      }
+    };
+    assertRowsMatchFixture(toPlainJson(projectedRows), expectedRows, `${scenarioName}/projected`);
+    assertRowsMatchFixture(toPlainJson(hydratedRowsFromTurnEvents), expectedRows, `${scenarioName}/hydrated`);
 
     for (const turn of projectedTurns.turns) {
-      const flattenedSourceEvents = projectTurnRows(turn.events, DETERMINISTIC_ROW_OPTIONS)
-        .flatMap((row) => row.source_events);
+      const flattenedSourceEvents = new Set(
+        projectTurnRows(turn.events, DETERMINISTIC_ROW_OPTIONS).flatMap((row) => row.source_events)
+      );
       assert.deepEqual(
-        flattenedSourceEvents.slice().sort(),
-        turn.events.map((event) => event.event_id).slice().sort()
+        [...flattenedSourceEvents].sort(),
+        [...new Set(turn.events.map((event) => event.event_id))].sort()
       );
     }
 

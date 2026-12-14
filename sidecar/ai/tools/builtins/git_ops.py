@@ -14,12 +14,6 @@ from sidecar.ai.error_codes import (
     CMP_TOOL_IO_FAILED,
     CMP_TOOL_PRECONDITION_UNMET,
 )
-from sidecar.ai.tools.builtins.git_ops_settings import (  # noqa: F401 - re-exported settings.
-    GIT_TIMEOUT_SECONDS,
-    MAX_GIT_TIMEOUT_SECONDS,
-    configure_git_tools,
-    git_timeout_seconds,
-)
 from sidecar.ai.tools.builtins.git_process import (
     OwnedProcessResult,
     resolve_git_blob_path,
@@ -34,15 +28,26 @@ from sidecar.ai.tools.builtins.git_process import (
 )
 from sidecar.ai.tools.builtins.git_tool_args import (
     build_git_log_arguments,
+    parse_line_window,
     parse_max_count,
 )
 from sidecar.ai.tools.builtins.git_tool_args import (
     extract_boolean as _extract_boolean,
 )
+from sidecar.ai.tools.builtins.settings import (  # noqa: F401 - re-exported settings.
+    GIT_TIMEOUT_SECONDS,
+    MAX_GIT_TIMEOUT_SECONDS,
+    configure_git_tools,
+    git_timeout_seconds,
+)
 from sidecar.ai.tools.contracts import ToolExecutionFailure
 from sidecar.ai.tools.workspace import WorkspaceGuard
 
 MAX_OUTPUT_CHARS = 32_000
+# A file shown by git_show path=... is cut at a line boundary below the router's
+# 16,000-character result cap, with the offset to continue from. Before this the
+# router cut the middle out and the model had no way to page (2026-12-10 session).
+BLOB_WINDOW_CHARS = 14_000
 _OUTPUT_INCOMPLETE_NOTE = "\n...[output incomplete: git output exceeded the capture limit]"
 MAX_DIFF_DETAIL_FILES = 200
 MAX_DIFF_DETAIL_LINES = 20_000
@@ -466,14 +471,41 @@ def _run_git_raw(arguments: list[str], *, cwd: Path,
 
 
 def _run_git_blob(ref: str, path: str, *, cwd: Path,
-                  workspace: WorkspaceGuard | None = None) -> str:
+                  workspace: WorkspaceGuard | None = None,
+                  window: tuple[int | None, int | None] = (None, None)) -> str:
     output = _run_git_output(
         ["show", "--no-show-signature", f"{ref}:{path}"],
         cwd=cwd,
         workspace=workspace,
     )
     validate_git_blob_text(output.stdout)
-    return _with_incomplete_note(_truncate(output.stdout), output)
+    return _with_incomplete_note(_blob_window(output.stdout, ref, path, *window), output)
+
+
+def _blob_window(text: str, ref: str, path: str, offset: int | None, limit: int | None) -> str:
+    """The file unchanged when it fits and no window was asked for; else whole lines,
+    numbered like read_file (0-based offset), with the offset to continue from."""
+    if offset is None and limit is None and len(text) <= BLOB_WINDOW_CHARS:
+        return text
+    lines = text.splitlines(keepends=True)
+    start = min(offset or 0, len(lines))
+    stop = len(lines) if limit is None else min(len(lines), start + limit)
+    end, used = start, 0
+    while end < stop and (end == start or used + len(lines[end]) <= BLOB_WINDOW_CHARS):
+        used += len(lines[end])
+        end += 1
+    body = "".join(lines[start:end])[:BLOB_WINDOW_CHARS]
+    if end == start:
+        return f"path: {path} at {ref}\noffset {offset or 0} is past the end ({len(lines)} lines)\n"
+    header = (
+        f"path: {path} at {ref}\n"
+        f"returned: lines {start + 1}-{end} of {len(lines)} (offset is 0-based)\n\n"
+    )
+    footer = (
+        f"\n...[more lines follow; call git_show again with this ref and path and offset={end}]"
+        if end < len(lines) else ""
+    )
+    return header + body + footer
 
 
 def _parse_shortstat(output: str) -> _ShortStat | None:
@@ -639,6 +671,13 @@ def git_show_tool(arguments: dict[str, object], workspace: WorkspaceGuard) -> st
     ref = _extract_git_ref(arguments, "ref") or "HEAD"
     cwd = _resolve_cwd(arguments, workspace)
     raw_path = _extract_optional_string(arguments, "path")
+    window = parse_line_window(arguments)
+    if raw_path is None and window != (None, None):
+        raise ToolExecutionFailure(
+            code=CMP_TOOL_INVALID_PATH,
+            message="git_show offset and limit page a file: pass path with them",
+            retryable=False,
+        )
     if raw_path is not None:
         validate_git_blob_ref(ref)
         repo_root = _find_git_root(cwd, workspace.require_root().resolve())
@@ -651,7 +690,7 @@ def git_show_tool(arguments: dict[str, object], workspace: WorkspaceGuard) -> st
         blob_path = resolve_git_blob_path(
             raw_path, cwd=cwd, repo_root=repo_root, workspace=workspace
         )
-        return _run_git_blob(ref, blob_path, cwd=cwd, workspace=workspace)
+        return _run_git_blob(ref, blob_path, cwd=cwd, workspace=workspace, window=window)
 
     show = ["show", "--no-show-signature", "--no-ext-diff", "--no-textconv"]
     patch = _run_git_output(

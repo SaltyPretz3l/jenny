@@ -275,3 +275,19 @@ test('the inbox row opens the conversation or restarts the engine for it', async
   controller.dispose();
   dom.window.close();
 });
+
+test('row 233: restartEngine succeeds when retryStart returns runtime_phase ready during model_loading', async () => {
+  const cleared = [];
+  const ok = await restartEngine({
+    state: { currentSessionId: 's1', sessions: [{ id: 's1', title: 'Chat' }] },
+    shell: {
+      backend: {
+        retryStart: async () => ({ phase: 'model_loading', runtime_phase: 'ready', model_state: 'loading' }),
+      },
+    },
+    sessionId: 's1',
+    notices: { set() {}, clear: (opts) => cleared.push(opts) },
+  });
+  assert.equal(ok, true);
+  assert.equal(cleared.length, 1);
+});

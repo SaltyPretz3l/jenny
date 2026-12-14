@@ -76,7 +76,7 @@ test('a file already inside a GGUF folder or Jenny\'s models folder is inside', 
   }
 });
 
-test('a picked Downloads model plans its companions, size and its own folder in the first GGUF folder', (t) => {
+test('a picked Downloads model plans its companions, size and its own folder in the models folder, not the first GGUF folder', (t) => {
   const root = tempRoot(t);
   const downloads = path.join(root, 'Downloads');
   const library = path.join(root, 'gguf');
@@ -92,8 +92,9 @@ test('a picked Downloads model plans its companions, size and its own folder in 
   assert.equal(planned.sourceDirName, 'Downloads');
   assert.deepEqual(planned.companions, ['mmproj-LFM3-Omni-2B-F16.gguf', 'mtp-LFM3-Omni-2B-Q8_0.gguf']);
   assert.equal(planned.sizeBytes, 115);
-  assert.equal(planned.destRoot, library);
-  assert.equal(planned.destDir, path.join(library, 'LFM3-Omni-2B'));
+  const models = path.join(root, 'userData', 'models');
+  assert.equal(planned.destRoot, models);
+  assert.equal(planned.destDir, path.join(models, 'LFM3-Omni-2B'));
 });
 
 test('a same-volume move links every file into place and removes the originals', async (t) => {
@@ -107,7 +108,7 @@ test('a same-volume move links every file into place and removes the originals',
   const imports = service(root, { roots: [library] });
   imports.recordModelPick(file);
   const result = await imports.start({ path: file });
-  const destDir = path.join(fs.realpathSync(library), 'LFM3-Omni-2B');
+  const destDir = path.join(fs.realpathSync(path.join(root, 'userData', 'models')), 'LFM3-Omni-2B');
   assert.deepEqual(result, {
     ok: true,
     modelPath: path.join(destDir, 'LFM3-Omni-2B-F16.gguf'),
@@ -116,6 +117,7 @@ test('a same-volume move links every file into place and removes the originals',
   });
   assert.deepEqual(fs.readdirSync(destDir).sort(), ['LFM3-Omni-2B-F16.gguf', 'mmproj-LFM3-Omni-2B-F16.gguf']);
   assert.deepEqual(fs.readdirSync(downloads), ['Unrelated-7B-Q4_K_M.gguf']);
+  assert.deepEqual(fs.readdirSync(library), [], 'a library root is scan-only: nothing is imported into it');
   assert.deepEqual(imports.status(), { ok: true, active: false });
 });
 
@@ -233,16 +235,16 @@ test('not enough space on another volume moves nothing', async (t) => {
   const root = tempRoot(t);
   const downloads = path.join(root, 'Downloads');
   const file = write(downloads, 'Model-Q4_K_M.gguf', 1024);
-  const library = path.join(root, 'gguf');
-  fs.mkdirSync(library);
+  const models = path.join(root, 'userData', 'models');
+  fs.mkdirSync(models, { recursive: true });
   const fsImpl = fsWith({
     statSync(target, ...rest) {
       const stat = fs.statSync(target, ...rest);
-      return path.resolve(String(target)).startsWith(path.resolve(library)) ? Object.assign(Object.create(stat), { dev: -1 }) : stat;
+      return path.resolve(String(target)).startsWith(path.resolve(models)) ? Object.assign(Object.create(stat), { dev: -1 }) : stat;
     },
     statfsSync: () => ({ bavail: 1, bsize: 1024 }),
   });
-  const imports = service(root, { roots: [library], fsImpl });
+  const imports = service(root, { fsImpl });
   imports.recordModelPick(file);
   const planned = imports.plan(file);
   assert.equal(planned.crossVolume, true);
@@ -251,18 +253,61 @@ test('not enough space on another volume moves nothing', async (t) => {
   assert.equal(fs.existsSync(file), true);
 });
 
-test('only GGUF folders, Jenny\'s folder or a folder main picked can receive a model', async (t) => {
+test('only Jenny\'s models folder or a folder main picked can receive a model; a GGUF folder is scan-only', async (t) => {
   const root = tempRoot(t);
   const file = write(path.join(root, 'Downloads'), 'Model-Q4_K_M.gguf');
+  const library = path.join(root, 'gguf');
   const elsewhere = path.join(root, 'elsewhere');
+  fs.mkdirSync(library);
   fs.mkdirSync(elsewhere);
-  const imports = service(root);
+  const imports = service(root, { roots: [library] });
   imports.recordModelPick(file);
   assert.deepEqual(await imports.start({ path: file, destRoot: elsewhere }), { ok: false, reason: 'destination_not_allowed' });
+  assert.deepEqual(await imports.start({ path: file, destRoot: library }), { ok: false, reason: 'destination_not_allowed' });
+  assert.deepEqual(fs.readdirSync(library), []);
   imports.recordFolderPick(elsewhere);
   const result = await imports.start({ path: file, destRoot: elsewhere });
   assert.equal(result.ok, true);
   assert.equal(fs.existsSync(path.join(elsewhere, 'Model', 'Model-Q4_K_M.gguf')), true);
+});
+
+test('an unavailable models folder refuses the import with its name and never falls back to a GGUF folder', async (t) => {
+  const root = tempRoot(t);
+  const file = write(path.join(root, 'Downloads'), 'Model-Q4_K_M.gguf');
+  const library = path.join(root, 'gguf');
+  fs.mkdirSync(library);
+  // A plain file where the models folder should be: it cannot be made or used.
+  fs.mkdirSync(path.join(root, 'userData'));
+  const blocked = path.join(root, 'userData', 'models');
+  fs.writeFileSync(blocked, 'not a folder');
+  const imports = service(root, { roots: [library] });
+  imports.recordModelPick(file);
+  const result = await imports.start({ path: file });
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, 'destination_missing');
+  assert.equal(result.folder, blocked, 'the refusal names the models folder');
+  assert.equal(fs.existsSync(file), true);
+  assert.deepEqual(fs.readdirSync(library), []);
+});
+
+test('a models folder that is not a local absolute path refuses with its name, and so does none at all', async (t) => {
+  const root = tempRoot(t);
+  const file = write(path.join(root, 'Downloads'), 'Model-Q4_K_M.gguf');
+  const library = path.join(root, 'gguf');
+  fs.mkdirSync(library);
+  for (const userDataPath of ['relative-profile', '']) {
+    const imports = createGgufImportService({
+      userDataPath, repoRoot: path.join(root, 'repo'), getLibraryRoots: () => [library], readArchitecture: () => '', fsImpl: fs, platform: process.platform,
+    });
+    imports.recordModelPick(file);
+    const result = await imports.start({ path: file });
+    assert.equal(result.ok, false, userDataPath);
+    assert.equal(result.reason, 'destination_missing', userDataPath);
+    assert.equal(result.folder, userDataPath ? path.join(userDataPath, 'models') : '', userDataPath);
+    assert.equal(fs.existsSync(file), true);
+    assert.deepEqual(fs.readdirSync(library), []);
+    assert.equal(imports.plan(file).destRoot, userDataPath ? path.join(userDataPath, 'models') : '', 'a plan never points into a GGUF folder');
+  }
 });
 
 test('a link to a model is never moved', (t) => {

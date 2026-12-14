@@ -306,30 +306,15 @@ test('best-effort step failures land in limits while the reset still succeeds', 
     service: {
       usageHistory: { resetSession: () => ({ ok: false }) },
       artifactService: { deleteSessionArtifacts: async () => { throw new Error('boom: C:\\secret\\path'); } },
-      shadowStore: { upsertSession: () => null },
     },
   });
   const result = await resetPrimaryChat(service, { keep_copy: false, now: () => NOW });
   assert.equal(result.ok, true, JSON.stringify(result));
-  assert.deepEqual([...result.limits].sort(), ['artifacts', 'journal', 'shadow_mirror', 'usage']);
+  assert.deepEqual([...result.limits].sort(), ['artifacts', 'journal', 'usage']);
   assert.equal(store.getSession(sessionId).messages.length, 0);
-  assert.ok(calls.logs.some((entry) => entry.event === 'primary_chat.reset_replication_lag'));
   const failed = calls.logs.filter((entry) => entry.event === 'primary_chat.reset_step_failed');
   assert.ok(failed.length >= 3);
   assert.equal(JSON.stringify(calls.logs).includes('secret'), false, 'error text is never logged');
-});
-
-test('the shadow mirror is cleared when it holds the chat', async (t) => {
-  const upserts = [];
-  const { service, sessionId } = setup(t, {
-    service: { shadowStore: { upsertSession: (id, patch, opts) => { upserts.push({ id, patch, opts }); return {}; } } },
-  });
-  const result = await resetPrimaryChat(service, { keep_copy: false, now: () => NOW });
-  assert.deepEqual(result.limits, []);
-  assert.equal(upserts.length, 1);
-  assert.equal(upserts[0].id, sessionId);
-  assert.deepEqual(upserts[0].patch.messages, []);
-  assert.equal(upserts[0].opts.allowCreate, false);
 });
 
 // Live 2026-10-27: a turn the app's restart paused (no checkpoint) blocked every reset. Its

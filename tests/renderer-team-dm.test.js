@@ -106,7 +106,7 @@ test('member side: the host refusal reaches the renderer as its sentence, never 
 
 const { dmChannelId } = require('../services/host/team-chat-schema');
 const {
-  OTHER, ME, DOT, MAYA, CHAN, flush, memberTeam, harness, layout, shell, chatChannel, chatMember, message, overview, key, msgId, searchField, menu,
+  OTHER, ME, DOT, MAYA, CHAN, flush, elapse, SEARCH_WAIT_MS, memberTeam, harness, layout, shell, chatChannel, chatMember, message, overview, key, msgId, searchField, menu,
 } = require('./helpers/team-settings-harness');
 
 const LENA = 'member_lena';
@@ -118,7 +118,6 @@ const dmRow = (id, participants, over = {}) => chatChannel({ channel_id: id, kin
 const TWO = dmRow(DM_TWO, [DOT, ME], { unread: 2, last_seq: 2 });
 const THREE = dmRow(DM_THREE, [DOT, MAYA, LENA]);
 const STANDING = 'The team’s host can read direct messages.';
-const wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 
 async function openDm({ channels = [chatChannel(), TWO, THREE], teams = [memberTeam()], answers = {} } = {}) {
   const h = harness({ show: false, teams, answers: {
@@ -140,10 +139,10 @@ const standing = (h) => h.view.q('[data-team-region="head"] [data-standing="true
 async function show(h, id) { rowFor(h, id).click(); await flush(); }
 async function search(h, text) {
   const field = searchField(h);
-  field.value = text;
-  field.dispatchEvent(new h.window.Event('input', { bubbles: true }));
-  await wait(350);
-  await flush();
+  await elapse(SEARCH_WAIT_MS, () => {
+    field.value = text;
+    field.dispatchEvent(new h.window.Event('input', { bubbles: true }));
+  });
   return field;
 }
 
@@ -386,6 +385,7 @@ test('Alt+Up and Alt+Down move through channel rows and conversation rows as one
 const fs = require('node:fs');
 const path = require('node:path');
 const { heldAnswers, chatPush } = require('./helpers/team-settings-harness');
+const { readTeamCss } = require('./helpers/team-stylesheets');
 
 const ALPHA = 'team_AlphaAAAAAAAAAAAAAA';
 const toField = (h) => h.view.q('.team-to__field .inv-text-field-control');
@@ -403,7 +403,7 @@ function typeTo(h, text) {
 }
 
 test('fix 1: the standing line never shrinks (the names give way) and takes its own row under 720 px', () => {
-  const css = fs.readFileSync(path.join(__dirname, '..', 'styles', 'team-chat.css'), 'utf8');
+  const css = readTeamCss('team-chat', { flat: true });
   const narrowAt = css.indexOf('@container teamview (max-width: 720px)');
   assert.ok(narrowAt > 0);
   const wide = css.slice(0, narrowAt);

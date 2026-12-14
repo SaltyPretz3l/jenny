@@ -11,9 +11,11 @@
 //     (Resume now: the host retries an Allow that waited for a team GPU; the conversation is on the envelope)
 //   projectSettingsSet { project_id, expected_rev, pulse?, review_mode?, protected_paths?, approval_ttl_ms?, default_model? }
 //     -> team.project.settings.set, at least one of the five
+// Row 145 E1: projectExecutionSet { project_id, expected_rev, mode } -> team.project.execution.set ('off', 'copy' or 'synced'; the
+// answer is the settings, as projectSettingsSet's) and projectEnvPrepare { project_id } -> team.project.env.prepare (answers `deps`).
 // A string is well-formed and never trimmed: one that fails is refused. The host decides who may do what.
 
-const { LIMITS, REVIEW_MODES } = require('../../server/team/collab-contract');
+const { EXECUTION_MODES, LIMITS, REVIEW_MODES } = require('../../server/team/collab-contract');
 const { validateProtectedPaths } = require('../../server/team/protected-paths');
 const { isCarriedNames } = require('../../server/team/path-segments');
 const { askNoteValid, guidanceValid } = require('../../server/team/review-text');
@@ -50,12 +52,16 @@ function approvalTables({ PROJECT, ROOM, CONVERSATION, COUNT, hostId, approvalId
       projectSettingsSet: { fields: { ...PROJECT, expected_rev: COUNT, pulse: pulseSetting, review_mode: (value) => REVIEW_MODES.includes(value),
         protected_paths: (value) => validateProtectedPaths(value).ok, approval_ttl_ms: approvalWait, default_model: defaultModel, carried_names: isCarriedNames },
       optional: SETTING_KEYS, refine: (value) => SETTING_KEYS.some((key) => Object.hasOwn(value, key)) },
+      projectExecutionSet: { fields: { ...PROJECT, expected_rev: COUNT, mode: (value) => EXECUTION_MODES.includes(value) } },
+      projectEnvPrepare: { fields: { ...PROJECT } },
     },
     operations: Object.freeze({
       conversationDecide: 'approval.resolve',
       projectAskTeammate: 'team.project.ask',
       conversationResume: 'team.project.approval.resume',
       projectSettingsSet: 'team.project.settings.set',
+      projectExecutionSet: 'team.project.execution.set',
+      projectEnvPrepare: 'team.project.env.prepare',
     }),
   };
 }

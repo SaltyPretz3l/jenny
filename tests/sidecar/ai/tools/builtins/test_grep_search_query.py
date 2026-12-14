@@ -160,19 +160,6 @@ def test_definitions_search_with_no_definition_says_to_search_for_uses(tmp_path:
     assert grep_module.NO_DEFINITION_NOTE in result.output
 
 
-def test_definitions_search_works_with_grouped_output_off(tmp_path: Path) -> None:
-    _write_definitions_corpus(tmp_path)
-    grep_module.configure_grep_search({"feature_flags": {"grep_grouped_output": False}})
-
-    result = grep_module.grep_search_tool(
-        {"pattern": "run_turn", "definitions": True}, WorkspaceGuard(str(tmp_path))
-    )
-
-    assert result.output.endswith(
-        "a.py:6:    async def run_turn(self):\na.py:10:def run_turn():"
-    )
-
-
 def test_a_plain_search_is_unchanged_when_definitions_is_not_true(tmp_path: Path) -> None:
     _write_definitions_corpus(tmp_path)
     guard = WorkspaceGuard(str(tmp_path))
@@ -260,25 +247,3 @@ def test_definitions_search_takes_a_keyword_and_name_as_the_name(tmp_path: Path)
 @pytest.mark.parametrize("name", ["run_turn", r"run_\w+", r"[A-Z]\w+Error", "alpha|beta", "run_?turn2?"])
 def test_definitions_search_takes_a_name_with_simple_wildcards(name: str) -> None:
     assert is_definition_name(name)
-
-
-def test_a_definitions_search_sends_the_name_prefilter_with_grouped_output_off(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _write_definitions_corpus(tmp_path)
-    grep_module.configure_grep_search({"feature_flags": {"grep_grouped_output": False}})
-    sent: list[object] = []
-    real = grep_module._scan_text_batches
-
-    def spy(*args: object, **kwargs: object) -> object:
-        sent.append(kwargs.get("grouped"))
-        return real(*args, **kwargs)
-
-    monkeypatch.setattr(grep_module, "_scan_text_batches", spy)
-    grep_module.grep_search_tool(
-        {"pattern": "run_turn", "definitions": True}, WorkspaceGuard(str(tmp_path))
-    )
-    grep_module.grep_search_tool({"pattern": "run_turn"}, WorkspaceGuard(str(tmp_path)))
-
-    assert sent[0].request_fields() == {"prefilter_pattern": "run_turn"}
-    assert sent[-1] is None

@@ -28,6 +28,7 @@ const path = require('node:path');
 const ids = require('../../../services/boards/board-ids');
 const { removeFileSync, removeTree } = require('../../../services/fs-remove-no-follow');
 const durable = require('../../../services/host/durable-json');
+const { isTransientFsError } = require('../../../services/shared/durable-fs');
 const { INDEX_FILE_BYTES } = require('./board-host-index');
 
 const { logCode } = durable;
@@ -46,8 +47,7 @@ const FILE_CAPS = Object.freeze({
 });
 const LIST_MAX = 4096;
 const ASSET_LIST_MAX = 50000;
-const TRANSIENT_CODES = new Set(['EBUSY', 'EPERM', 'EACCES', 'EMFILE', 'ENFILE', 'EIO', 'EAGAIN']);
-const isTransient = (error) => TRANSIENT_CODES.has(error?.code) || error?.message === 'metadata_changed_during_read';
+const isTransient = (error) => isTransientFsError(error) || error?.message === 'metadata_changed_during_read';
 
 const isTeamProjectId = (value) => ids.isProjectId(value) && value !== ids.GENERAL_PROJECT_ID;
 

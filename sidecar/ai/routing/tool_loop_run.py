@@ -17,7 +17,11 @@ dependencies; ``router``, ``iteration_limits`` and ``tool_quotas`` stay function
 from __future__ import annotations
 
 import time
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from sidecar.ai.routing.loop_runtime import LoopRuntime
+    from sidecar.ai.routing.tool_loop_compaction import RequestMeasurement
 
 from sidecar.ai.routing.tool_loop_calls import _ToolCallPhasesMixin
 from sidecar.ai.routing.tool_loop_finalize import _FinalResponseMixin
@@ -38,7 +42,7 @@ class _ToolLoopRun(
     def __init__(  # noqa: PLR0913, PLR0915
         self,
         *,
-        runtime: Any,
+        runtime: LoopRuntime,
         kernel: Any,
         request_context: Any | None,
         working_messages: list[dict[str, object]],
@@ -136,11 +140,14 @@ class _ToolLoopRun(
             str(kernel._config.engine_type or "").strip().lower()
             in _CLOUD_PROVIDER_ENGINE_TYPES
         )
+        # BudgetTracker only stops on context exhaustion or consecutive failed
+        # low-output turns; it treats duplicate successful reads as progress.
+        # Keep syntactic cycle detection enabled even when token_budget is on.
         self.stop_controller = _tl_hub.StopController(
             runtime=runtime,
             wall_clock_deadline=runtime.wall_clock_deadline,
             max_budget_usd=kernel._config.max_budget_usd,
-            enable_cycle_detection=budget_tracker is None,
+            enable_cycle_detection=True,
             observation_store=runtime.observation_store,
         )
 
@@ -157,7 +164,8 @@ class _ToolLoopRun(
         self.thinking_budget_checkpoints = 0
         self.reflexive_retries_used: dict[str, int] = {}
         self.pending_retry_response_format: Any | None = None
-        self.post_tool_continuation_attempted = False
+        self.post_tool_continuations = 0
+        self.post_tool_continuation_mark = 0
         self.sub_agent_report_finalization_requested = False
         self.sub_agent_budget_finalization_requested = False
         self.cycle_hint_attempted = False
@@ -165,16 +173,25 @@ class _ToolLoopRun(
         self.cycle_recovery_baseline_undeferred: frozenset[str] = frozenset()
         self.degraded_transport_notified = False
         self.tool_budget_exhausted_notified = False
+        self.tool_cap_tools_stripped = False
         self.compaction_stalled = False
         self.overflow_recoveries = 0  # overflow compactions this loop (row 183 W1)
         # The provider's prompt count for the last request (tool_loop_compaction).
-        self.request_measurement = None
+        self.request_measurement: RequestMeasurement | None = None
         self.compaction_last_ditch_used = False
         self.current_info_context_injected = False
         self.failure_context_outcome_count = 0
         self.failure_context_nudged = False
         self.last_checkpoint_carry: str | None = None
         self.current_tool_signatures: tuple[str, ...] | None = None
+        self.seen_tool_signatures: dict[str, None] = {}
+        self.repeated_seen_streak = 0
+        self.repeated_seen_window: tuple[bool, ...] = ()
+        self.exploration_checkpoint_enabled = (
+            not self.is_sub_agent_request
+            and _tl_hub.exploration_checkpoint.enabled(kernel._config)
+        )
+        self.exploration_streak = 0
         # The plain message estimate the composer meter shows (tool_loop_compaction).
         self.meter_estimate_tokens = 0
         self.missing_status_counter = _tl_hub.tool_loop_cycle_recovery.MissingStatusCounter()
@@ -210,6 +227,20 @@ class _ToolLoopRun(
         self.quota_registry = initialize_runtime_quota(runtime, kernel._config,
             enabled=_tl_hub.is_resource_discipline_enabled(self.feature_flags),
             request_context=request_context)
+
+        # Collaborator-owned per-run slots declared up front so the complete
+        # instance shape is visible in one place (auto_checkpoint, nudges,
+        # write_progress, mutation_change_set_lifecycle).
+        self.restore_point: dict[str, str] | None = None
+        self._plan_prose_nudged = False
+        self._plan_deadline_nudged = False
+        self._plan_gate_next_step = False
+        self._promise_nudged = False
+        self._propose_nudged = False
+        self._write_progress: Any | None = None
+        self._jenny_mutation_kernel: Any | None = None
+        self._jenny_mutation_attribution: Any | None = None
+        self._jenny_mutation_context_token: Any | None = None
 
         # Publish attribution only after construction can no longer fail.
         _tl_hub.mutation_change_set_lifecycle.bind_run_context(self)

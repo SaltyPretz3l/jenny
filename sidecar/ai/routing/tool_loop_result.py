@@ -8,14 +8,17 @@ re-exports these names for its siblings and for chat_router/chat_resume.
 
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING, Any
 
 from sidecar.ai.routing import loop_event_emit
-from sidecar.ai.routing.loop_events import TokenDeltaEvent
+from sidecar.ai.routing.loop_events import ThinkingEvent, TokenDeltaEvent
 from sidecar.ai.routing.visible_reply import finalize_visible_reply
 from sidecar.protocol import CHAT_THINKING_KIND_STATUS
 from sidecar.runtime.chat_helpers import tokenize_with_whitespace
 from sidecar.runtime.local_engine.request_context import current_diagnostics_store
+
+logger = logging.getLogger("sidecar.ai.routing.tool_loop")
 
 if TYPE_CHECKING:
     # Through the hub, which already imports them: keeps this leaf in its fan-out budget.
@@ -254,3 +257,48 @@ def _build_stopped_tool_loop_result(  # noqa: PLR0913 - keyword-only
         streamed_event_types=streamed_event_types,
         completion_source=completion_source,
     )
+
+
+def emit_degradation_status(
+    loop: Any,
+    *,
+    text: str,
+    event: str,
+    data: dict[str, Any] | None = None,
+    log_level: int = logging.WARNING,
+) -> None:
+    """Surface a tool-availability degradation to the user, never silently.
+
+    Emits a one-line ``chat.thinking`` status (the same channel the loop uses
+    for progress lines) plus a structured WARNING event. Every drop that used
+    to be log-only — cycle-hint tool disable, unknown-tool cap skips, per-turn
+    cap truncation, per-request native-tool fallback — goes through here so
+    the user can see why Jenny stopped (or never started) using a tool.
+    Defensive: a diagnostic-side failure never fails the turn.
+    """
+    import sidecar.ai.routing.tool_loop as _tl_hub
+
+    try:
+        loop.runtime.emit(
+            ThinkingEvent(
+                thinking_id=f"status_degraded_{loop.request_id}",
+                delta=text,
+                kind=CHAT_THINKING_KIND_STATUS,
+                persist=False,
+            )
+        )
+        if loop.runtime.streaming:
+            loop.streamed_event_types.add("chat.thinking")
+        _tl_hub.log_event(
+            logger,
+            log_level,
+            component="ai.router",
+            event=event,
+            message=text,
+            status="degraded",
+            data=dict(data or {}),
+            request_id=loop.request_id,
+            session_id=loop.session_id,
+        )
+    except Exception:  # noqa: BLE001 — diagnostic-only; never fail a turn.
+        pass

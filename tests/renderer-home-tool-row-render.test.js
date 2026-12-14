@@ -8,7 +8,7 @@ const { JSDOM } = require('jsdom');
 const actionButton = require('../renderer/inventory/action-button');
 const calendarBlock = require('../renderer/chat/renderer-calendar-chat-block');
 const toolCallUtils = require('../renderer/chat/tool-call-utils');
-const { escapeHtml } = require('../renderer/shared/string-utils');
+const { escapeHtml } = require('../shared/string-utils');
 
 const TURN_RENDERER_PATH = require.resolve('../renderer/chat/renderer-turn-row-tool-render-utils');
 const TRANSCRIPT_RENDERER_PATH = require.resolve('../renderer/chat/renderer-transcript-tool-calls');

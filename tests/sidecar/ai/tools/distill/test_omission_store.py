@@ -146,3 +146,11 @@ def test_schema_version_journal_mode_and_index(tmp_path: Path) -> None:
         conn.close()
     assert version == migrations.SCHEMA_VERSION == 1
     assert "idx_omissions_created" in indexes
+    # Verify WAL journal size cap is applied on open.
+    store_conn = sqlite3.connect(str(db))
+    try:
+        migrations.configure_connection(store_conn)
+        limit = int(store_conn.execute("PRAGMA journal_size_limit").fetchone()[0])
+    finally:
+        store_conn.close()
+    assert limit == 16777216

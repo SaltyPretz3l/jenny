@@ -54,7 +54,7 @@
     const confirmDialog = options.confirmDialog || null;
     const escapeHtml = typeof options.escapeHtml === 'function'
       ? options.escapeHtml
-      : (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+      : (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
     // Inventory primitives are resolved here so the controller doesn't have to
     // thread them through (it has no headroom). Injectable for tests.
     const actionButtonResolved = resolveModule('inventoryActionButton', '../inventory/action-button');

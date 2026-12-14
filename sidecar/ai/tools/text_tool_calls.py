@@ -7,7 +7,7 @@ offers tools; on a tools-less leg (the turn's tool budget is spent) the markup
 comes back verbatim as content (HB-031), and so does a call to a tool the
 request did not offer (a deferred one). This module only finds
 and strips it; nothing here dispatches a call. On a leg that still has tools,
-``tool_loop_text_tool_calls.recover_text_tool_calls`` hands complete calls to the
+``tool_loop_wind_down.recover_text_tool_calls`` hands complete calls to the
 normal dispatch path, where the per-turn cap and approvals still apply.
 
 Only names in ``known_names`` count, markdown code (fenced blocks and inline

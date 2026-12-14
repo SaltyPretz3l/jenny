@@ -11,6 +11,7 @@ const { JSDOM } = require('jsdom');
 
 const monacoUtils = require('../renderer/features/renderer-monaco-editor-utils');
 const actionButton = require('../renderer/inventory/action-button');
+const { loadCascade, assertDeclares } = require('./helpers/css-cascade');
 
 test('classifyLargeFile: small/normal files are not large', () => {
   assert.equal(monacoUtils.classifyLargeFile(''), false);
@@ -124,6 +125,29 @@ test('applyLargeFileEditorMode: normal files get full options and the notice hid
   assert.equal(updates[0].minimap.enabled, true);
   // No notice is created for a normal file (none existed to hide).
   assert.equal(host.querySelector('.ide-large-file-notice'), null);
+});
+
+// Row 236 gate 2026-12-12: at a narrow window the notice wrapped to two lines and covered editor lines 1-3. It is now a
+// one-line band of fixed height above the editor: the host drops its top edge by that height while the notice shows.
+test('the large-file notice takes its own band above the editor text at every width', () => {
+  const css = loadCascade();
+  const decls = (selector) => new Map(css.rulesFor(selector).flatMap((rule) => rule.declarations));
+  const notice = decls('.ide-large-file-notice');
+  assert.equal(notice.get('position'), 'absolute');
+  assert.equal(notice.get('inset-block-start'), 'calc(-1 * var(--ide-large-file-notice-height))');
+  assert.equal(notice.get('inset-inline'), '0');
+  assert.equal(notice.get('block-size'), 'var(--ide-large-file-notice-height)');
+  assert.equal(notice.get('box-sizing'), 'border-box');
+  assert.equal(notice.get('white-space'), 'nowrap', 'one line, so the band height is fixed');
+  assert.equal(notice.get('max-width'), undefined, 'the band spans the editor width');
+  assert.equal(decls('.ide-large-file-notice-label').get('text-overflow'), 'ellipsis');
+  assert.equal(decls('.ide-large-file-notice-label').get('min-width'), '0');
+  assertDeclares(css, '.ide-editor-host', { '--ide-large-file-notice-height': /^\d+px$/ });
+  assertDeclares(css, '.ide-editor-host:has(> .ide-large-file-notice:not(.hidden))', { 'inset-block-start': 'var(--ide-large-file-notice-height)' });
+  // The Restore button is also a .btn (40 px floor): it must fit inside the band, not overhang line 1.
+  const bandPx = Number(String(decls('.ide-editor-host').get('--ide-large-file-notice-height')).replace('px', ''));
+  const buttonFloor = Number(String(decls('.ide-large-file-notice-restore').get('--btn-min-height') || '40px').replace('px', ''));
+  assert.ok(buttonFloor <= bandPx - 8, `Restore floor ${buttonFloor}px fits the ${bandPx}px band`);
 });
 
 // Gates sweep 2026-12-08: a .rs file opened as plain text (no Rust server, no breakpoints in the gutter).

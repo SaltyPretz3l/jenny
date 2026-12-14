@@ -118,14 +118,26 @@ function createUnifiedSearch({
       if (!ISO.test(hit.at) || !afterCursor(hit)) return;
       if (tooOld(hit.at)) { more = true; return; }
       if (!can(action, resource)) return; // again, as of now
-      hits.push(hit);
-      hits.sort(newerFirst);
-      if (hits.length > limit + 1) { hits.length = limit + 1; more = true; }
+      // Binary insertion into the newest-first top `limit` + 1: a hit older than all of a full list is the one dropped.
+      let low = 0;
+      let high = hits.length;
+      while (low < high) {
+        const middle = (low + high) >>> 1;
+        if (newerFirst(hit, hits[middle]) < 0) high = middle; else low = middle + 1;
+      }
+      if (low > limit) { more = true; return; }
+      hits.splice(low, 0, hit);
+      if (hits.length > limit + 1) { hits.pop(); more = true; }
     }
 
     const scope = params.project_id;
-    const shownProjects = () => attempt(() => projects(), []).map((row) => row?.project_id)
-      .filter((id) => typeof id === 'string' && (scope === undefined || id === scope) && projectIdVisible(directory, live(), id));
+    // The projects this caller may see, read once per scan on first use.
+    let shown = null;
+    const shownProjects = () => {
+      shown ??= attempt(() => projects(), []).map((row) => row?.project_id)
+        .filter((id) => typeof id === 'string' && (scope === undefined || id === scope) && projectIdVisible(directory, live(), id));
+      return shown;
+    };
 
     if (kinds.has('decisions')) {
       for (const projectId of shownProjects()) {
@@ -151,11 +163,11 @@ function createUnifiedSearch({
 
     if (kinds.has('chats') && !partial) {
       const store = attempt(() => sessions());
-      const shown = new Set(shownProjects());
+      const shownIds = new Set(shownProjects());
       const listed = attempt(() => store?.listSessions?.(), []) || [];
       for (const summary of listed) {
         const sessionId = summary?.id;
-        if (typeof sessionId !== 'string' || !shown.has(summary.project_id)) continue;
+        if (typeof sessionId !== 'string' || !shownIds.has(summary.project_id)) continue;
         if (spent()) break;
         const resource = { kind: 'session', id: sessionId };
         if (!can('session.read', resource)) continue;

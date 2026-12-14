@@ -6,7 +6,7 @@ const { JSDOM } = require('jsdom');
 
 const actionButton = require('../renderer/inventory/action-button');
 const entryModule = require('../renderer/features/renderer-project-notes-entry');
-const { escapeHtml } = require('../renderer/shared/string-utils');
+const { escapeHtml } = require('../shared/string-utils');
 
 const { buildProjectNotesResultBlockMarkup, createProjectNotesEntry } = entryModule;
 
@@ -472,7 +472,7 @@ test('dispose stops the listeners and the push subscription', async () => {
 });
 
 test('the notes row rebuilds identically from the metadata a cold reopen keeps', () => {
-  const { cloneSubagentReportMetadata } = require('../renderer/chat/renderer-turn-tree-projector-message-utils');
+  const { cloneSubagentReportMetadata } = require('../shared/renderer-turn-tree-projector-message-utils');
   const live = appendMetadata({ headings: ['Launch', 'Risks'], note_text: 'never persisted into the row' });
   const reopened = cloneSubagentReportMetadata(live, {});
   assert.equal('note_text' in reopened, false, 'only the bounded allow-list survives');

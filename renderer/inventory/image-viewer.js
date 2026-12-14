@@ -1,7 +1,7 @@
 /* Image viewer DOM primitive. Behavior belongs to renderer-image-viewer. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('../shared/string-utils'));
+    module.exports = factory(require('../../shared/string-utils'));
     return;
   }
   root.inventoryImageViewer = factory(root.stringUtils);

@@ -11,7 +11,7 @@ const {
   normalizeEngineTuning,
   stripLegacyEngineTuningKeys,
 } = require('../services/shell-config-engine-tuning');
-const { getFieldDefinition } = require('../renderer/shared/engine-tuning-schema');
+const { getFieldDefinition } = require('../shared/engine-tuning-schema');
 const { CONFIG_VERSION, normalizeState } = require('../services/shell-config-state');
 
 /* Minimal stand-in for ShellConfigService: the methods are installed onto a

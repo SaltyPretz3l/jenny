@@ -8,6 +8,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { JSDOM } = require('jsdom');
 
 const { createErrorIntakeController } = require('../renderer/shell/renderer-error-intake-controller');
 
@@ -247,11 +248,13 @@ test('lifecycle composition installs live flag-gated error wrappers', async () =
 });
 
 test('index.html loads the intake core after the classifier and the controller after toast-utils', () => {
-  const html = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
-  const classifierAt = html.indexOf('renderer/chat/renderer-error-recovery-utils.js');
-  const intakeAt = html.indexOf('renderer/shared/error-intake.js');
-  const toastAt = html.indexOf('renderer/shell/renderer-toast-utils.js');
-  const controllerAt = html.indexOf('renderer/shell/renderer-error-intake-controller.js');
+  const dom = new JSDOM(fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8'));
+  const scripts = [...dom.window.document.querySelectorAll('script[src]')].map((script) => script.getAttribute('src'));
+  dom.window.close();
+  const classifierAt = scripts.indexOf('renderer/chat/renderer-error-recovery-utils.js');
+  const intakeAt = scripts.indexOf('renderer/shared/error-intake.js');
+  const toastAt = scripts.indexOf('renderer/shell/renderer-toast-utils.js');
+  const controllerAt = scripts.indexOf('renderer/shell/renderer-error-intake-controller.js');
   assert.ok(classifierAt !== -1 && intakeAt !== -1 && toastAt !== -1 && controllerAt !== -1);
   assert.ok(classifierAt < intakeAt, 'intake core loads after the classifier module');
   assert.ok(toastAt < controllerAt, 'intake controller loads after toast-utils');

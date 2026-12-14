@@ -237,8 +237,11 @@
       // ⤢ affordance: only when a generated-artifact id resolves from the
       // paired result payload (no id -> no control). Unconditional since the
       // panel became the sole artifact surface (W1-5 flag retirement).
+      const untrustedCompact = options?.untrustedCompact === true || options?.mode === 'untrusted-compact';
       const affordanceArtifacts = Array.isArray(resultPayload.generated_artifacts) ? resultPayload.generated_artifacts : [];
-      const panelAffordanceMarkup = buildArtifactPanelAffordanceMarkup(String(affordanceArtifacts[0]?.artifact_id || '').trim());
+      const panelAffordanceMarkup = untrustedCompact
+        ? ''
+        : buildArtifactPanelAffordanceMarkup(String(affordanceArtifacts[0]?.artifact_id || '').trim());
       const rawCallId = String(resultPayload.tool_call_id || resultPayload.call_id || '');
       return `<div class="tool-result-body tool-result-diagram" data-tool-call-id="${escapeHtml(rawCallId)}">${blockMarkup}${panelAffordanceMarkup}</div>`;
     }

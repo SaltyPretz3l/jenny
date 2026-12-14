@@ -2,8 +2,6 @@ const {
   normalizeInteractiveRoundCount,
   normalizeInteractiveRoundRecap,
   normalizePendingQuestionBatch,
-} = require('./session-shadow-store');
-const {
   normalizeQuestionBatchContinuationToken,
 } = require('./message-normalization');
 

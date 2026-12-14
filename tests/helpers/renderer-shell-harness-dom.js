@@ -8,6 +8,7 @@ const {
   createCanvasContext,
   createPretextLayoutMock,
 } = require('./renderer-shell-harness-support');
+const { installFastComputedStyle } = require('./jsdom-fast-computed-style');
 
 const UI_TICK_MS = 25;
 const RENDERER_READY_TIMEOUT_MS = 1000;
@@ -51,6 +52,12 @@ async function waitForRendererReady(
       return;
     }
     await waitForUi(window);
+  }
+  // A boot that blocked the event loop past the deadline can still have signalled while it ran: the
+  // signal is what the wait is for, so it wins over the clock.
+  if (readySignalCount(shellState) > afterSignals) {
+    await waitForUi(window);
+    return;
   }
   throw new Error(
     `renderer never signalled ready within ${timeoutMs}ms: lifecycleReadySignals `
@@ -99,6 +106,7 @@ async function loadRendererApp({
     url: 'http://localhost/',
   });
   const { window } = dom;
+  installFastComputedStyle(window);
   const settings = options || {};
   // Optional viewport-width override applied BEFORE the renderer scripts run, so
   // the very first bootstrap renderAll() sees a real stage width. jsdom defaults
@@ -477,7 +485,7 @@ async function loadRendererApp({
       if (closed) {
         return;
       }
-      await new Promise((resolve) => nativeSetTimeout(resolve, UI_TICK_MS));
+      await new Promise((resolve) => setImmediate(resolve));
       await closeWindow();
     })();
     return disposePromise;
@@ -495,7 +503,6 @@ async function loadRendererApp({
     // resets, so the wait has to be for a signal newer than the one already there.
     const signalsBeforeRun = readySignalCount(window.jennyShell?.__state);
     runScriptFile(appScriptPath, context);
-    await waitForUi(window);
     await waitForRendererReady(window, window.jennyShell?.__state, {
       afterSignals: signalsBeforeRun,
     });
@@ -523,6 +530,20 @@ async function loadRendererApp({
       return isReady ? Boolean(isReady()) : true;
     },
     _resetForTests() {},
+  };
+  // Lazy stylesheets: jsdom fires no load event, so every sheet is ready at once (real loader:
+  // tests/renderer-stylesheet-loader.test.js).
+  const sheetsReady = () => Promise.resolve(true);
+  window.stylesheetLoaderUtils = {
+    ensureStylesheet: sheetsReady,
+    ensureStylesheets: sheetsReady,
+    ensureGroup: sheetsReady,
+    ensurePaletteStylesheet: sheetsReady,
+    isStylesheetReady: () => true,
+    isGroupReady: () => true,
+    isPaletteStylesheetReady: () => true,
+    holdViewUntilStyled: () => null,
+    whenBootStyled: () => null,
   };
   // Optional window globals seeded BEFORE the renderer scripts run, for state a
   // test needs the renderer to observe at boot rather than after it. The one

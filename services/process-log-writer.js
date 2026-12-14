@@ -342,6 +342,22 @@ class ProcessLogWriter {
     }
   }
 
+  // For exit paths that cannot await (a signal, process 'exit'): the queued lines
+  // are appended synchronously, so the last records before `process.exit` reach
+  // the file (2026-12-14 review, F1). An append already handed to the async
+  // writer may still land after these lines, or not at all if the process ends.
+  flushSync() {
+    if (this.drainTimer) {
+      clearTimeout(this.drainTimer);
+      this.drainTimer = null;
+    }
+    this._emitDropReport();
+    if (this.pending.length === 0 || this.fileDisabled) return !this.fileDisabled;
+    const items = this.pending.splice(0);
+    this.pendingBytes = 0;
+    return this._writeFileSyncItems(items);
+  }
+
   async flush({ timeoutMs = 2000 } = {}) {
     if (this.drainTimer) {
       clearTimeout(this.drainTimer);

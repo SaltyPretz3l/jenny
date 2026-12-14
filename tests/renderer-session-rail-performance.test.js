@@ -11,6 +11,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { flush, docked } = require('./helpers/session-rail-fixture.js');
 const fx = require('./helpers/performance-snapshot-fixture.js');
+const { assertDeclares, loadCascade } = require('./helpers/css-cascade');
 const perf = require('../renderer/chat/renderer-session-rail-performance.js');
 const rails = require('../renderer/chat/renderer-session-rail.js');
 
@@ -177,12 +178,23 @@ test('dispose releases the bridge subscription and the section; later events do 
 });
 
 test('the stylesheet lays the numbers out two across, is imported, and uses tokens only', () => {
-  const css = fs.readFileSync(path.join(__dirname, '..', 'styles', 'chat-session-rail-performance.css'), 'utf8');
-  assert.match(css, /\.session-rail-perf-grid \{[^}]*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\)/s);
-  assert.doesNotMatch(css, /(?:margin|padding|border)-(?:left|right)|(?<![-\w])(?:left|right|width|height):/, 'logical properties only');
-  const entry = fs.readFileSync(path.join(__dirname, '..', 'styles.css'), 'utf8');
-  assert.match(entry, /styles\/chat-session-rail-performance\.css/);
-  assert.doesNotMatch(css, /#[0-9a-f]{3,8}\b|rgba?\(|--[a-z-]+:\s*[^;]*;/i, 'tokens only: no literal colours and no new custom properties');
+  assertDeclares(loadCascade(), '.session-rail-perf-grid', { 'grid-template-columns': 'repeat(2, minmax(0, 1fr))' });
+  // "Uses tokens only" is about this one sheet, so these checks keep its file scope.
+  const sheet = loadCascade({ sheets: ['styles/chat-session-rail-performance.css'] });
+  const declared = sheet.rules.flatMap((rule) => rule.declarations);
+  assert.ok(declared.length > 0, 'the stylesheet parsed');
+  assert.deepEqual(
+    declared.filter(([prop]) => /^(?:margin|padding|border)-(?:left|right)$/.test(prop) || ['left', 'right', 'width', 'height'].includes(prop)),
+    [],
+    'logical properties only'
+  );
+  assert.ok(require('../renderer/shared/stylesheet-manifest').SHEET_ORDER.includes('styles/chat-session-rail-performance.css'), 'the sheet is in the cascade');
+  assert.deepEqual(
+    declared.filter(([prop, value]) => prop.startsWith('--') || /#[0-9a-f]{3,8}\b|rgba?\(/i.test(value)),
+    [],
+    'tokens only: no literal colours and no new custom properties'
+  );
+  assert.deepEqual(sheet.rules.filter((rule) => /#[0-9a-f]{3,8}\b/i.test(rule.selector)), [], 'no hex-like selector either');
 });
 
 test('the performance stylesheet is plain text', () => {

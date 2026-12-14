@@ -15,7 +15,6 @@ const { ShellConfigService } = require('../services/shell-config-service');
 const { registerAuxiliaryIpcHandlers } = require('../services/auxiliary-ipc-handlers');
 const {
   FEATURE_OVERRIDE_KEYS,
-  INTERNAL_FEATURE_FLAG_KEYS,
   buildFeatureFlags,
 } = require('../services/feature-flags');
 const {
@@ -61,7 +60,7 @@ test('llama-server acceleration flag is internal and DEFAULT-ON with a =0 kill s
   assert.equal(buildFeatureFlags({
     JENNY_ENABLE_LLAMA_SERVER_ACCELERATION: '1',
   }).llama_server_acceleration, true);
-  assert.ok(INTERNAL_FEATURE_FLAG_KEYS.includes('llama_server_acceleration'));
+  assert.equal(FEATURE_OVERRIDE_KEYS.includes('llama_server_acceleration'), false);
   assert.ok(!FEATURE_OVERRIDE_KEYS.includes('llama_server_acceleration'));
 });
 

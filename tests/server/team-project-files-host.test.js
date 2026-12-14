@@ -18,6 +18,7 @@ const { createRouteGuard } = require('../../server/team/route-guard');
 const { waitFor } = require('./helpers/fake-team-transport');
 const { createTeamProjectFixture } = require('./helpers/team-project-fixture');
 const { filesHost, putThroughHost, sendAs } = require('./helpers/team-files-host');
+require('./helpers/no-disk-flush').stubForFile();
 
 const BOUNDED = { timeout: 30_000 };
 const MIB = 1024 * 1024;

@@ -145,12 +145,8 @@ async function dismissProposals(service, sessionId) {
 
 function assetPathsOf(service, sessionId) {
   const paths = [];
-  const readers = [
-    () => service.sessionStore?.getSessionMessages?.(sessionId),
-    () => service.shadowStore?.getMessages?.(sessionId),
-  ];
-  for (const read of readers) {
-    for (const message of read() || []) paths.push(...collectAssetPaths(message?.attachments));
+  for (const message of service.sessionStore?.getSessionMessages?.(sessionId) || []) {
+    paths.push(...collectAssetPaths(message?.attachments));
   }
   return [...new Set(paths)];
 }
@@ -186,24 +182,6 @@ async function clearTranscript(service, sessionId, ctx) {
     });
     if (!patched) throw Object.assign(new Error('refused'), { code: 'update_refused' });
   });
-
-  const shadow = service.shadowStore;
-  if (shadow?.upsertSession && !(typeof shadow.getSession === 'function' && !shadow.getSession(sessionId))) {
-    let reason = null;
-    try {
-      const mirrored = shadow.upsertSession(sessionId, {
-        messages: [], message_count: 0, last_message_preview: '', turn_events: [], active_turn: null,
-        pending_question_batch: null, pending_plan_proposal: null,
-      }, { allowCreate: false });
-      if (!mirrored) reason = 'mirror_refused';
-    } catch (error) {
-      reason = reasonToken(error, 'mirror_failed');
-    }
-    if (reason) {
-      emit(service, 'WARN', 'primary_chat.reset_replication_lag', { sessionId, reason });
-      ctx.limit('shadow_mirror');
-    }
-  }
 
   await ctx.step('store_flush', 'store_flush', () => {
     if (typeof store.flushSession === 'function' && store.flushSession(sessionId) !== true) {

@@ -178,6 +178,47 @@ def test_a_completed_compaction_clears_the_provider_count(monkeypatch: pytest.Mo
     assert loop.request_measurement is None
 
 
+def test_the_divider_and_logs_show_the_providers_whole_prompt_counts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Wave 2 item 5: the pass counts messages with the char estimator (about 2x low), so the
+    # divider read "11k -> 100" beside a 30k Context meter. With a provider count it shows that.
+    from sidecar.ai.routing.loop_events import ContextCompactedEvent, ContextCompactionStartedEvent
+
+    compacted = [{"role": "user", "content": "summary"}]
+    monkeypatch.setattr(
+        tool_loop_compaction,
+        "compact_context",
+        lambda *_args, **_kwargs: SimpleNamespace(
+            messages=compacted, tokens_before=11_000, tokens_after=100, error=None,
+            strategy="full", summary_status="ok", summary_failure_code=None,
+            summary_message="summary", covered_through_tool_call_id=None,
+            summary_input_dropped_messages=0,
+        ),
+    )
+    monkeypatch.setattr(tool_loop_compaction, "resolve_compaction_prompt", lambda _config: None)
+    logged: dict[str, dict[str, Any]] = {}
+    monkeypatch.setattr(
+        tool_loop_compaction,
+        "log_event",
+        lambda *_args, **kwargs: logged.__setitem__(kwargs["event"], kwargs["data"]),
+    )
+    loop = _loop(_history(1_000))
+    loop.cache_break_detector = None
+    note_request_measurement(loop, SimpleNamespace(last_request_input_tokens=30_000))
+    compact_tool_loop_context(loop, num_tools=NUM_TOOLS)
+
+    events = [call.args[0] for call in loop.runtime.emit_safe.call_args_list]
+    started = next(e for e in events if isinstance(e, ContextCompactionStartedEvent))
+    done = next(e for e in events if isinstance(e, ContextCompactedEvent))
+    assert started.tokens_before == 30_000
+    assert done.tokens_before == 30_000
+    assert 100 < done.tokens_after < 30_000
+    assert logged["ai.router.compaction_triggered"]["tokens_used"] == 30_000
+    assert logged["ai.router.compaction_completed"]["tokens_before"] == 30_000
+    assert logged["ai.router.compaction_completed"]["tokens_after"] == done.tokens_after
+
+
 def test_a_pass_the_provider_forces_aims_at_the_provider_trigger(compactions: list[Any]) -> None:
     # The estimate sits under its own threshold while the provider's count is over the
     # unpadded trigger: the pass gets a scale that moves its target to match.
@@ -401,3 +442,64 @@ def test_a_compaction_that_frees_nothing_closes_with_a_stalled_divider(
     assert len(closed) == 1
     assert closed[0].reason_code == "compaction_stalled" and closed[0].strategy == "none"
     assert closed[0].summary_message is None and closed[0].covered_through_tool_call_id is None
+
+
+def _measured_screenshot_loop(provider_tokens: int) -> Any:
+    import base64
+
+    from sidecar.ai.engines.vision_input import VisionImage
+    from sidecar.ai.routing.loop_runtime import LoopRuntime
+    from sidecar.ai.routing.preview_vision import PreviewObservation
+
+    png = base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAADklEQVR4nGP4z8AAQv8BD/kD/YURmXYAAAAASUVORK5CYII="
+    )
+    keys = ["s1", "s2", "s3"]
+    messages = _history(8_000)
+    for key in keys:
+        messages.extend([
+            {"role": "assistant", "content": "", "tool_calls": [
+                {"id": key, "name": "browser", "arguments": {"action": "screenshot"}}]},
+            {"role": "tool", "name": "browser", "tool_call_id": key, "content": f"shot {key}"},
+        ])
+    runtime = LoopRuntime(request_id="req-mshot", session_id="sess-mshot")
+    for key in keys:
+        runtime.preview_images[key] = PreviewObservation(
+            image=VisionImage("image/png", 1280, 720, 1, png),
+            supplied=True,
+            tool_id="browser",
+        )
+    loop = _loop(messages)
+    loop.runtime = runtime
+    note_request_measurement(loop, SimpleNamespace(last_request_input_tokens=provider_tokens))
+    return loop
+
+
+def test_measured_compaction_skips_when_releasing_supplied_screenshots_recovers_headroom(
+    compactions: list[Any],
+) -> None:
+    # Provider trigger is 24,575; 3 supplied 1280x720 screenshots = 3,315 tokens (under 4,096 floor).
+    # At 26,000 provider tokens, freeing 3,315 drops the next prompt to ~22,685 <= 24,575.
+    loop = _measured_screenshot_loop(provider_tokens=26_000)
+
+    current = compact_tool_loop_context(loop, num_tools=NUM_TOOLS)
+
+    assert compactions == []
+    assert loop.runtime.preview_images == {}
+    assert loop.request_measurement is None
+    assert current <= _budget().auto_compact_threshold(NUM_TOOLS)
+
+
+def test_measured_compaction_still_runs_when_releasing_screenshots_leaves_provider_over_trigger(
+    compactions: list[Any],
+) -> None:
+    # At 30,000 provider tokens, freeing 3,315 still leaves ~26,685 > 24,575 -> must compact.
+    loop = _measured_screenshot_loop(provider_tokens=30_000)
+
+    with pytest.raises(_Compacted):
+        compact_tool_loop_context(loop, num_tools=NUM_TOOLS)
+
+    assert loop.runtime.preview_images == {}
+    assert loop.request_measurement is None
+    assert compactions[-1]["force"] is True
+    assert 0 < compactions[-1]["threshold_scale"] < 1

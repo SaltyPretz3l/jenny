@@ -67,7 +67,7 @@ function tokenOf(seed) {
 // The managed chat.send path with a stub sidecar client (as in turn-route-send.test.js).
 function chatFixture(t, { turnRoute, preferredModel = 'alpha' } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-pool-profile-'));
-  const service = createManagedChatServiceStub({ featureFlags: { canonical_bridge: false, canonical_turn_events: false } });
+  const service = createManagedChatServiceStub();
   service.userDataPath = root;
   service.pendingUserQuestions = new Map();
   service.sessionStore = new ElectronSessionStore(path.join(root, 'sessions.json'), { writeDebounceMs: 0 });

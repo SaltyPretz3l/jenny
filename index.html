@@ -9,12 +9,14 @@
   >
   <title>Jenny</title>
   <script src="renderer/shared/startup-audit-renderer-probe.js" data-startup-audit-phase="start"></script>
-  <script src="renderer/shared/i18n-utils.js"></script>
+  <script src="shared/i18n-utils.js"></script>
   <script defer src="renderer/shared/i18n-backend-strings.js"></script>
   <script src="renderer/shared/i18n-bootstrap.js"></script>
-  <script src="renderer/shared/appearance-utils.js"></script>
+  <script src="shared/appearance-utils.js"></script>
   <script defer src="renderer/shared/session-open-pref-utils.js"></script>
   <script defer src="renderer/chat/chat-zoom-utils.js"></script>
+  <script src="renderer/shared/stylesheet-manifest.js"></script>
+  <script src="renderer/shared/stylesheet-loader-utils.js"></script>
   <script src="renderer/shared/theme-bootstrap.js"></script>
   <!-- Only what the boot curtain needs blocks first paint; the app's sheets load after it. -->
   <link rel="stylesheet" href="styles/foundation.css">
@@ -33,24 +35,21 @@
     </div>
     <script src="renderer/shell/renderer-startup-starfield.js"></script>
   </div>
-  <link rel="stylesheet" href="styles.css">
-  <link rel="stylesheet" href="styles/chat-user-questions.css">
-  <link rel="stylesheet" href="styles/activity.css">
-  <link rel="stylesheet" href="styles/settings-model-library.css">
-  <link rel="stylesheet" href="styles/settings-knowledge-folders.css">
-  <link rel="stylesheet" href="styles/settings-model-library-folders.css">
-  <link rel="stylesheet" href="styles/settings-model-library-image-engine.css">
-  <link rel="stylesheet" href="styles/settings-models-page.css">
-  <link rel="stylesheet" href="styles/settings-mcp-servers.css">
-  <link rel="stylesheet" href="styles/settings-api-providers.css">
-  <link rel="stylesheet" href="styles/settings-runs.css">
-  <link rel="stylesheet" href="styles/markdown.css">
-  <link rel="stylesheet" href="styles/composer-workspace-nudge.css">
-  <link rel="stylesheet" href="styles/chat-send-outbox.css">
-  <link rel="stylesheet" href="styles/data-lifecycle.css">
-  <link rel="stylesheet" href="styles/settings-data-storage.css">
-  <!-- xterm.css (PTY terminal): vendored from node_modules under CSP 'self'. -->
-  <link rel="stylesheet" href="node_modules/@xterm/xterm/css/xterm.css">
+  <meta data-jenny-css-slot="before-core">
+  <link rel="stylesheet" href="styles/foundation-widget-tokens.css">
+  <link rel="stylesheet" href="styles/motion.css" data-jenny-css-slot="after-motion">
+  <link rel="stylesheet" href="styles.css" data-jenny-css-slot="home-a">
+  <link rel="stylesheet" href="styles/calendar-tokens.css" data-jenny-css-slot="home-b">
+  <link rel="stylesheet" href="styles/boot-core-2.css" data-jenny-css-slot="ide-a">
+  <link rel="stylesheet" href="styles/boot-core-3.css" data-jenny-css-slot="ide-b">
+  <link rel="stylesheet" href="styles/ide-presentation.css" data-jenny-css-slot="ide-c">
+  <link rel="stylesheet" href="styles/ide-active-file-context.css" data-jenny-css-slot="ide-d">
+  <link rel="stylesheet" href="styles/boot-core-4.css" data-jenny-css-slot="diagnostics">
+  <link rel="stylesheet" href="styles/boot-core-5.css" data-jenny-css-slot="after-model-library">
+  <link rel="stylesheet" href="styles/model-memory-meter.css" data-jenny-css-slot="after-models-page">
+  <link rel="stylesheet" href="styles/composer-model-picker-hint.css" data-jenny-css-slot="after-picker-hint">
+  <link rel="stylesheet" href="styles/boot-core-6.css" data-jenny-css-slot="after-send-outbox">
+  <meta data-jenny-css-slot="tail">
   <div class="app-shell" id="appShell">
     <header class="titlebar">
       <div class="titlebar-brand">
@@ -645,10 +644,9 @@
                     <div class="settings-note" id="setupSettingsSummary" aria-live="polite" data-i18n="settings.account.setup.loadingStatus">Loading setup status…</div>
                     <div class="settings-setup-actions" id="setupSettingsActions" data-renders="setup-run-again"></div>
                   </div>
-                  <div id="setupProgressContainer" data-renders="setup-progress" aria-live="polite"></div>
                 </div>
               </section>
-
+              <section class="settings-card" data-settings-section="changes" id="changesSettingsSection" aria-labelledby="settingsNav-changes"></section>
               <section class="settings-card settings-card--wide settings-section-active" data-settings-section="models">
                 <div class="settings-card-header">
                   <h3 data-i18n="settings.models.heading">Models</h3>
@@ -1076,6 +1074,7 @@
   <script src="renderer/features/renderer-ide-xterm-loader.js"></script>
   <!-- mermaid.min.js (~3.2 MB) is lazy-loaded on first diagram render via renderer-mermaid-runtime-loader.js (ensureMermaidRuntime). -->
   <script src="renderer/features/renderer-mermaid-runtime-loader.js"></script>
+  <script defer src="renderer/shared/module-resolve.js"></script>
   <script defer src="renderer/shared/async-fence.js"></script>
   <script defer src="renderer/features/renderer-mermaid-sanitize-utils.js"></script>
   <script defer src="renderer/features/renderer-mermaid-theme-utils.js"></script>
@@ -1090,16 +1089,15 @@
   <script defer src="renderer/shared/workspace-path-resolve.js"></script>
   <!-- Inline prose path chips; precedes markdown-utils (math precedent). -->
   <script defer src="renderer/shared/markdown-inline-paths.js"></script>
-  <script defer src="renderer/shared/markdown-sanitize-policy.js"></script>
+  <script defer src="shared/safe-markdown.js"></script>
   <script defer src="renderer/shared/markdown-mermaid-text.js"></script>
   <script defer src="renderer/shared/markdown-render-cache.js"></script>
   <script defer src="renderer/shared/markdown-stream-units.js"></script>
   <script defer src="renderer/shared/markdown-stream-renderer.js"></script>
   <script defer src="renderer/chat/renderer-code-highlight.js"></script>
-  <script defer src="renderer/shared/markdown-raw-html-policy.js"></script>
   <script defer src="renderer/shared/markdown-utils.js"></script>
   <!-- F4/F5/F6: conversation export/copy format helpers -->
-  <script defer src="renderer/shared/conversation-format-utils.js"></script>
+  <script defer src="shared/conversation-format-utils.js"></script>
   <script defer src="renderer/shared/math-utils.js"></script>
   <!-- SP-12/SP-25 (Chat Lifecycle v2 L1): shared terminal-status vocabulary
        and reasoning-entry merge primitives must precede chat-message-utils.js,
@@ -1107,7 +1105,7 @@
   <script defer src="renderer/chat/chat-terminal-status-vocabulary.js"></script>
   <script defer src="renderer/chat/renderer-reasoning-entry-merge-utils.js"></script>
   <script defer src="renderer/chat/chat-message-utils.js"></script>
-  <script defer src="renderer/shared/string-utils.js"></script>
+  <script defer src="shared/string-utils.js"></script>
   <script defer src="renderer/shared/model-load-failure.js"></script>
   <script defer src="renderer/shared/task-brief-utils.js"></script>
   <script defer src="renderer/shared/motion-height-utils.js"></script>
@@ -1129,8 +1127,8 @@
   <script defer src="renderer/chat/renderer-chat-codebase-cite-utils.js"></script>
   <script defer src="renderer/chat/renderer-chat-path-open.js"></script>
   <script defer src="renderer/chat/chatbar-utils.js"></script>
-  <script defer src="reasoning-effort-profiles.js"></script>
-  <script defer src="reasoning-effort-controls.js"></script>
+  <script defer src="shared/reasoning-effort-profiles.js"></script>
+  <script defer src="renderer/chat/reasoning-effort-controls.js"></script>
   <script defer src="renderer/features/interactive-mode-utils.js"></script>
   <script defer src="renderer/features/personality-ui-utils.js"></script>
   <script defer src="renderer/chat/tool-approval-facts.js"></script>
@@ -1150,7 +1148,6 @@
   <script defer src="renderer/inventory/tooltip.js"></script>
   <script defer src="renderer/inventory/context-menu.js"></script>
   <script defer src="renderer/inventory/anchored-listbox.js"></script>
-  <script defer src="renderer/inventory/orbit-card.js"></script>
   <script defer src="renderer/inventory/step-modal.js"></script>
   <script defer src="renderer/inventory/help-overlay.js"></script>
   <script defer src="renderer/inventory/search-bar.js"></script>
@@ -1160,6 +1157,7 @@
   <script defer src="renderer/inventory/selection-handle.js"></script>
   <script defer src="renderer/inventory/selection-action-bar.js"></script>
   <script defer src="renderer/inventory/action-button.js"></script>
+  <script defer src="renderer/inventory/radio-group.js"></script>
   <!-- SP-19: persistent durability warning/actions consume badge + action-button. -->
   <script defer src="renderer/chat/renderer-unsaved-reply-actions.js"></script>
   <script defer src="renderer/inventory/text-field.js"></script>
@@ -1184,7 +1182,7 @@
   <script defer src="renderer/shared/activity-dom-utils.js"></script>
   <script defer src="renderer/shared/renderer-live-announcer.js"></script>
   <script defer src="renderer/shared/toast-utils.js"></script>
-  <script defer src="renderer/shared/log-contract-utils.js"></script>
+  <script defer src="shared/log-contract-utils.js"></script>
   <script defer src="renderer/shared/log-view-utils.js"></script>
   <script defer src="renderer/shared/diagnostics-issue-utils.js"></script>
   <script defer src="renderer/shared/diagnostics-report-utils.js"></script>
@@ -1215,7 +1213,8 @@
   <script defer src="renderer/chat/renderer-user-questions-block.js"></script>
   <script defer src="renderer/chat/renderer-tool-marker-utils.js"></script>
   <script defer src="renderer/chat/renderer-approval-batch-utils.js"></script>
-  <script defer src="renderer/chat/renderer-turn-normalization-utils.js"></script>
+  <script defer src="shared/renderer-turn-normalization-utils.js"></script>
+  <script defer src="shared/unified-diff-lines.js"></script>
   <script defer src="renderer/chat/renderer-diff-hunks-render.js"></script>
   <script defer src="renderer/chat/renderer-file-diff-view.js"></script>
   <script defer src="renderer/chat/renderer-file-diff-bindings.js"></script>
@@ -1271,6 +1270,8 @@
 <script defer src="renderer/chat/renderer-context-meter-details.js"></script>
 <script defer src="renderer/chat/renderer-plan-usage-meter.js"></script>
   <script defer src="renderer/chat/renderer-composer-holo-utils.js"></script>
+  <script defer src="renderer/shell/renderer-session-interactive-utils.js"></script>
+  <script defer src="renderer/shell/renderer-session-state-move.js"></script>
   <script defer src="renderer/shell/renderer-session-utils.js"></script>
   <script defer src="renderer/chat/renderer-thinking-indicator.js"></script>
   <script defer src="renderer/chat/renderer-turn-phase.js"></script>
@@ -1350,29 +1351,17 @@
   <script defer src="renderer/features/renderer-open-loop-form.js"></script>
   <script defer src="renderer/features/renderer-companion-action-utils.js"></script>
   <script defer src="renderer/features/renderer-companion-utils.js"></script>
-  <script defer src="renderer/features/renderer-dashboard-registry.js"></script>
   <script defer src="renderer/features/renderer-dashboard-widgets-core.js"></script>
   <script defer src="renderer/features/renderer-dashboard-calendar-grid.js"></script>
-  <script defer src="renderer/features/renderer-dashboard-calendar-form.js"></script>
   <script defer src="renderer/features/renderer-dashboard-calendar-reminders.js"></script>
   <script defer src="renderer/features/renderer-dashboard-calendar-agenda.js"></script>
-  <script defer src="renderer/features/renderer-dashboard-calendar-month.js"></script>
-  <script defer src="renderer/features/renderer-dashboard-calendar-toolbar.js"></script>
   <script defer src="renderer/features/renderer-dashboard-calendar-runtime.js"></script>
-  <script defer src="renderer/features/renderer-dashboard-calendar-rail.js"></script>
-  <script defer src="renderer/features/renderer-dashboard-calendar.js"></script>
+  <script defer src="renderer/features/renderer-scratchpad-limits.js"></script>
   <script defer src="renderer/features/renderer-dashboard-scratchpad-actions.js"></script>
-  <script defer src="renderer/features/renderer-dashboard-scratchpad-menu.js"></script>
   <script defer src="renderer/features/renderer-dashboard-scratchpad-markdown.js"></script>
   <script defer src="renderer/features/renderer-scratchpad-capture.js"></script>
   <script defer src="renderer/features/renderer-scratchpad-pin.js"></script>
-  <script defer src="renderer/features/renderer-dashboard-widgets-scratchpad.js"></script>
-  <script defer src="renderer/features/renderer-dashboard-loops.js"></script>
   <script defer src="renderer/features/renderer-dashboard-widget-away-digest.js"></script>
-  <script defer src="renderer/features/renderer-dashboard-widget-usage-stats.js"></script>
-  <script defer src="renderer/features/renderer-dashboard-daybook.js"></script>
-  <script defer src="renderer/features/renderer-dashboard-page-menu.js"></script>
-  <script defer src="renderer/features/renderer-dashboard-manager.js"></script>
   <script defer src="renderer/services/renderer-setup-service.js"></script>
   <script defer src="renderer/shell/renderer-model-library-format-utils.js"></script>
   <script defer src="renderer/shell/model-library/model-library-fit.js"></script>
@@ -1380,20 +1369,7 @@
   <script defer src="renderer/shell/model-library/model-library-view.js"></script>
   <script defer src="renderer/shell/model-library/model-library-sources.js"></script>
   <script defer src="renderer/features/setup-scenes/scene-utils.js"></script>
-  <script defer src="renderer/features/setup-scenes/scene-workspace-root.js"></script>
-  <script defer src="renderer/features/setup-scenes/scene-endpoint.js"></script>
-  <script defer src="renderer/features/setup-scenes/scene-personality.js"></script>
-  <script defer src="renderer/features/setup-scenes/scene-skills.js"></script>
-  <script defer src="renderer/features/setup-scenes/scene-help.js"></script>
-  <script defer src="renderer/features/setup-scenes/scene-factory-reset.js"></script>
-  <script defer src="renderer/features/setup-scenes/hardware-recommend-operations.js"></script>
-  <script defer src="renderer/features/setup-scenes/scene-model-library.js"></script>
-  <script defer src="renderer/features/setup-scenes/scene-capabilities.js"></script>
-  <script defer src="renderer/features/setup-scenes/scene-acknowledgement.js"></script>
   <script defer src="renderer/features/setup-scenes/ollama-daemon-view.js"></script>
-  <script defer src="renderer/features/setup-scenes/ollama-engine-gate.js"></script>
-  <script defer src="renderer/features/setup-scenes/scene-setup-hub.js"></script>
-  <script defer src="renderer/features/renderer-setup-hub.js"></script>
   <script defer src="renderer/features/renderer-setup-controller.js"></script>
   <script defer src="renderer/shell/renderer-toast-utils.js"></script>
   <script defer src="renderer/shell/renderer-error-center-store.js"></script>
@@ -1402,8 +1378,6 @@
 <script defer src="renderer/features/renderer-pretext-utils.js"></script>
 <script defer src="renderer/shell/renderer-settings-field-descriptors.js"></script>
 <script defer src="renderer/shell/renderer-settings-field-copy.js"></script>
-<script defer src="renderer/shell/renderer-settings-web-search.js"></script>
-<script defer src="renderer/shell/renderer-settings-tool-config.js"></script>
 <script defer src="renderer/shell/renderer-settings-external-sync.js"></script>
 <script defer src="renderer/shell/renderer-settings-support.js"></script>
 <script defer src="renderer/shell/renderer-settings-foundation.js"></script>
@@ -1421,7 +1395,6 @@
 <script defer src="renderer/shell/renderer-settings-section-registry.js"></script>
 <script defer src="renderer/shell/renderer-settings-refresh-utils.js"></script>
 <script defer src="renderer/shell/renderer-settings-composer-measure.js"></script>
-<script defer src="renderer/shell/renderer-settings-overlays.js"></script>
 <script defer src="renderer/shell/renderer-diagnostics-performance-utils.js"></script>
 <script defer src="renderer/shared/diagnostics-issue-explanations.js"></script>
 <script defer src="renderer/shell/renderer-diagnostics-issue-card.js"></script>
@@ -1449,8 +1422,6 @@
 <script defer src="renderer/inventory/drawer.js"></script>
 <script defer src="renderer/shell/renderer-model-tuning-rows.js"></script>
 <script defer src="renderer/shell/renderer-model-tuning-engine-utils.js"></script>
-<script defer src="renderer/shell/renderer-model-tuning-ninfer.js"></script>
-<script defer src="renderer/shell/renderer-model-tuning-drawer.js"></script>
 <script defer src="renderer/shell/renderer-mcp-servers-rea.js"></script>
 <script defer src="renderer/shell/renderer-mcp-servers.js"></script>
 <script defer src="renderer/shell/renderer-knowledge-scope.js"></script>
@@ -1464,7 +1435,7 @@
 <script defer src="renderer/shell/renderer-settings-search.js"></script>
 <script defer src="renderer/shell/renderer-settings-nav-utils.js"></script>
 <script defer src="renderer/shell/renderer-bootstrap-dom.js"></script>
-<script defer src="renderer/shell/renderer-pane-model.js"></script>
+<script defer src="shared/renderer-pane-model.js"></script>
 <script defer src="renderer/shell/renderer-pane-layout-controller.js"></script>
 <script defer src="renderer/shell/renderer-bootstrap-utils.js"></script>
   <script defer src="renderer/shell/renderer-diagnostics-event-bindings.js"></script>
@@ -1478,6 +1449,8 @@
   <script defer src="renderer/shell/renderer-chats-panel-model.js"></script>
   <script defer src="renderer/shell/renderer-chats-panel-projects.js"></script>
   <script defer src="renderer/shell/renderer-app-sound.js"></script>
+  <script defer src="renderer/shell/renderer-chats-panel-rows.js"></script>
+  <script defer src="renderer/shell/renderer-chats-panel-chrome.js"></script>
   <script defer src="renderer/shell/renderer-chats-panel.js"></script>
   <script defer src="renderer/shell/renderer-sidebar-utils.js"></script>
   <script defer src="renderer/shell/renderer-toprail-utils.js"></script>
@@ -1485,7 +1458,7 @@
   <script defer src="renderer/shell/renderer-desktop-notifications.js"></script>
   <script defer src="renderer/shell/renderer-attention-inbox-flyout.js"></script>
   <script defer src="renderer/shell/renderer-attention-inbox.js"></script>
-  <script defer src="renderer/shell/renderer-away-digest-model.js"></script>
+  <script defer src="shared/renderer-away-digest-model.js"></script>
   <script defer src="renderer/shell/renderer-top-nav-shell.js"></script>
   <script defer src="renderer/shell/renderer-global-shortcuts.js"></script>
   <script defer src="renderer/features/renderer-dictation-controller.js"></script>
@@ -1525,17 +1498,14 @@
   <script defer src="renderer/shell/renderer-lifecycle-progress-utils.js"></script>
   <script defer src="renderer/shell/renderer-header-utils.js"></script>
   <script defer src="renderer/chat/renderer-message-index-utils.js"></script>
-  <script defer src="renderer/chat/renderer-thread-tree-utils.js"></script>
-  <script defer src="renderer/chat/renderer-turn-tree-projector-persistence.js"></script>
-  <script defer src="renderer/chat/renderer-turn-tree-projector-message-utils.js"></script>
-  <script defer src="renderer/chat/renderer-turn-tree-projector.js"></script>
+  <script defer src="shared/renderer-thread-tree-utils.js"></script>
+  <script defer src="shared/renderer-turn-tree-projector-persistence.js"></script>
+  <script defer src="shared/renderer-turn-tree-projector-message-utils.js"></script>
+  <script defer src="shared/renderer-turn-tree-projector.js"></script>
   <script defer src="renderer/chat/renderer-row-identity-utils.js"></script>
-  <script defer src="renderer/chat/renderer-turn-row-projector-utils.js"></script>
   <script defer src="renderer/chat/renderer-row-order-invariant.js"></script>
-  <script defer src="renderer/chat/renderer-turn-row-projector-tools.js"></script>
   <script defer src="renderer/chat/renderer-turn-view-model-sections.js"></script>
   <script defer src="renderer/chat/renderer-turn-view-model.js"></script>
-  <script defer src="renderer/chat/renderer-turn-row-projector.js"></script>
   <script defer src="renderer/chat/renderer-turn-reducer-stream-event-utils.js"></script>
   <script defer src="renderer/chat/renderer-turn-reducer-approval-gap.js"></script>
   <script defer src="renderer/chat/renderer-turn-reducer-tool-rows.js"></script>
@@ -1605,8 +1575,11 @@
   <script defer src="renderer/chat/renderer-chat-timeline-orientation-utils.js"></script>
   <script defer src="renderer/chat/renderer-render-pipeline-thread-dom.js"></script>
   <script defer src="renderer/chat/renderer-chat-timeline-virtualizer-entry-store.js"></script>
+  <script defer src="renderer/chat/renderer-chat-timeline-virtualizer-pins.js"></script>
+  <script defer src="renderer/chat/renderer-chat-timeline-virtualizer-windowing.js"></script>
   <script defer src="renderer/chat/renderer-chat-timeline-virtualizer.js"></script>
   <script defer src="renderer/chat/renderer-timeline-decorator-channel.js"></script>
+  <script defer src="renderer/chat/renderer-render-pipeline-tail-first-reopen.js"></script>
   <script defer src="renderer/chat/renderer-render-pipeline-render-effects.js"></script>
   <script defer src="renderer/chat/renderer-render-pipeline-timeline-adapter.js"></script>
   <script defer src="renderer/chat/renderer-render-pipeline-render-ladder.js"></script>
@@ -1629,6 +1602,9 @@
   <script defer src="renderer/features/renderer-memory-actions-utils.js"></script>
   <script defer src="renderer/features/renderer-memory-utils.js"></script>
 <!-- monaco-editor/min/vs/loader.js (+ editor.main) is lazy-loaded on first artifact-editor or Workspace-editor use via renderer-monaco-editor-utils.js (ensureMonacoLoader). -->
+<script defer src="renderer/features/renderer-monaco-editor-utils-loader.js"></script>
+<script defer src="renderer/features/renderer-monaco-editor-utils-fonts.js"></script>
+<script defer src="renderer/features/renderer-monaco-editor-utils-large-file.js"></script>
 <script defer src="renderer/features/renderer-monaco-editor-utils.js"></script>
   <script defer src="renderer/features/renderer-ide-state-normalizers.js"></script>
   <script defer src="renderer/features/renderer-ide-state-layout.js"></script>
@@ -1636,6 +1612,7 @@
   <!-- The Workspace IDE group (including the ANSI stripper and terminal-stream
        painter) loads on first use, in the order of this manifest. -->
   <script defer src="renderer/shell/renderer-ide-script-manifest.js"></script>
+  <script defer src="renderer/shell/renderer-feature-script-manifest.js"></script>
   <script defer src="renderer/features/renderer-ide-active-file-context.js"></script>
   <script defer src="renderer/features/renderer-ide-mention-autocomplete.js"></script>
   <script defer src="renderer/chat/renderer-slash-autocomplete.js"></script>
@@ -1654,6 +1631,7 @@
 <script defer src="renderer/features/renderer-artifacts-render-image.js"></script>
 <script defer src="renderer/features/renderer-artifacts-render-text.js"></script>
 <!-- HTML Artifact Preview: frame-init is loaded here only so the factory can inline its source into the staged sandbox document (it never runs in-page); all three must precede renderer-artifacts-render-web.js, which delegates to the preview renderer. -->
+<script defer src="shared/html-artifact-csp.js"></script>
 <script defer src="renderer/frames/html-artifact-frame-init.js"></script>
 <script defer src="renderer/features/renderer-html-artifact-frame-utils.js"></script>
 <script defer src="renderer/features/renderer-artifact-version-history-utils.js"></script>
@@ -1664,6 +1642,9 @@
 <script defer src="renderer/features/renderer-artifact-operation-target.js"></script>
 <script defer src="renderer/features/renderer-artifact-draft-store.js"></script>
 <script defer src="renderer/features/renderer-artifact-async-ops.js"></script>
+<script defer src="renderer/features/renderer-artifacts-surface-controller-document-nav.js"></script>
+<script defer src="renderer/features/renderer-artifacts-surface-controller-images.js"></script>
+<script defer src="renderer/features/renderer-artifacts-surface-controller-detail.js"></script>
 <script defer src="renderer/features/renderer-artifacts-surface-controller.js"></script>
 <!-- WS3 auto-open controller (workspace_artifact_panel); must precede renderer-artifacts-utils.js, which wires it. -->
 <script defer src="renderer/features/renderer-artifact-review-autoopen.js"></script>
@@ -1691,6 +1672,7 @@
 <script defer src="renderer/features/renderer-panel-code-find.js"></script>
 <script defer src="renderer/features/renderer-artifact-file-preview-render.js"></script>
 <script defer src="renderer/features/renderer-artifact-file-preview-actions.js"></script>
+<script defer src="renderer/features/renderer-artifact-file-preview-body.js"></script>
 <script defer src="renderer/features/renderer-artifact-file-preview.js"></script>
 <!-- Tasks rail stub: render module precedes the controller consumed by renderer-shell-artifact-bridge.js. -->
 <script defer src="renderer/features/renderer-task-rail-render.js"></script>
@@ -1742,7 +1724,6 @@
   <!-- Tier C per-field reset + two-step section reset (JENNY_UIUX_OVERHAUL_PLAN.md item 10); consumes renderer-settings-persistence-adapters.js, mounted from renderer-settings-shell-controller.js. -->
   <script defer src="renderer/shell/renderer-settings-field-reset.js"></script>
   <script defer src="renderer/shell/renderer-settings-field-binding.js"></script>
-  <script defer src="renderer/shell/renderer-performance-settings.js"></script>
   <script defer src="renderer/shell/renderer-settings-event-utils.js"></script>
   <!-- UIUX-009: coalesced snapshot-poll scheduler + section patch guard (signature-diffed, focus/dirty-draft aware) consumed by renderer-settings-shell-controller.js and renderer-app-shell-bindings.js. Must precede both. -->
   <script defer src="renderer/shell/renderer-settings-snapshot-poll.js"></script>
@@ -1773,22 +1754,6 @@
   <script defer src="renderer/chat/renderer-resume-turn-interaction.js"></script>
   <script defer src="renderer/chat/renderer-chat-shell-controller.js"></script>
   <script defer src="renderer/chat/renderer-multi-stream-utils.js"></script>
-  <script defer src="renderer/shell/renderer-surface-effect-runtime.js"></script>
-  <script defer src="renderer/shell/renderer-reactive-grid-core.js"></script>
-  <script defer src="renderer/shell/renderer-reactive-grid-utils.js"></script>
-  <script defer src="renderer/shell/renderer-playlist-scroll-core.js"></script>
-  <script defer src="renderer/shell/renderer-playlist-scroll-utils.js"></script>
-  <script defer src="renderer/shell/renderer-atomic-burst-core.js"></script>
-  <script defer src="renderer/shell/renderer-atomic-burst-utils.js"></script>
-  <script defer src="renderer/shell/renderer-circuit-trace-core.js"></script>
-  <script defer src="renderer/shell/renderer-circuit-trace-board.js"></script>
-  <script defer src="renderer/shell/renderer-circuit-trace-gestures.js"></script>
-  <script defer src="renderer/shell/renderer-circuit-trace-utils.js"></script>
-  <script defer src="renderer/shell/renderer-context-weave-core.js"></script>
-  <script defer src="renderer/shell/renderer-context-weave-utils.js"></script>
-  <script defer src="renderer/shell/renderer-aurora-ridge-core.js"></script>
-  <script defer src="renderer/shell/renderer-aurora-ridge-utils.js"></script>
-  <script defer src="renderer/shell/renderer-surface-effect-preview.js"></script>
   <script defer src="renderer/shell/renderer-overlay-manager.js"></script>
   <script defer src="renderer/shell/renderer-quick-settings-modal.js"></script>
   <script defer src="renderer/shell/renderer-command-palette-providers.js"></script>

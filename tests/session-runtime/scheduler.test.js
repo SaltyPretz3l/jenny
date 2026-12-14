@@ -9,12 +9,7 @@ const { RuntimeStore, createRuntimeStoreIO } = require('../../services/session-r
 const { RuntimeLaneAdmission, captureRuntimeRoute } = require('../../services/session-runtime/lanes');
 const { SessionRuntimeScheduler } = require('../../services/session-runtime/scheduler');
 
-function deferred() {
-  let resolve;
-  let reject;
-  const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
-  return { promise, resolve, reject };
-}
+const { deferred } = require('../helpers/deferred');
 
 function harness(t, overrides = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-runtime-scheduler-'));

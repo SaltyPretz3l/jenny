@@ -29,9 +29,7 @@ const OPERATION_KEYS = [
   'attempts', 'created_at', 'last_attempt_at', 'last_reason', 'project_id', 'target_project_id',
 ];
 
-function isPlainRecord(value) {
-  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
-}
+const { isRecord: isPlainRecord } = require('../value-utils');
 
 function hasExactKeys(value, keys) {
   const actual = Object.keys(value).sort();

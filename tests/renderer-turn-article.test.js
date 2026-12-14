@@ -960,3 +960,33 @@ test('context compaction body id survives a message id that is not selector-safe
   assert.equal(toggle?.getAttribute('aria-controls'), body?.id);
   assert.match(body?.id || '', /^[A-Za-z][A-Za-z0-9_.:-]*$/);
 });
+
+test('the turn article anchor is derived once per projection context, not once per message (row 239 live gate)', () => {
+  const { deriveTurnArticleAnchorMessageId } = require('../renderer/chat/renderer-turn-article-coalesce-utils');
+  const rows = [];
+  const messageById = new Map();
+  const turnIdByMessageId = new Map();
+  const buckets = new Map();
+  for (let i = 0; i < 50; i += 1) {
+    const id = `m${i}`;
+    const row = { kind: 'tool', primary_message_id: id };
+    rows.push(row);
+    messageById.set(id, { id, role: 'assistant', kind: i === 0 ? 'tool_result' : 'text' });
+    turnIdByMessageId.set(id, 't1');
+    buckets.set(id, [row]);
+  }
+  let reads = 0;
+  const rowsByRenderMessageId = new Map(buckets);
+  const realGet = rowsByRenderMessageId.get.bind(rowsByRenderMessageId);
+  rowsByRenderMessageId.get = (key) => { reads += 1; return realGet(key); };
+  const context = { messageById, turnIdByMessageId, rowsByRenderMessageId };
+  assert.equal(deriveTurnArticleAnchorMessageId('t1', rows, context), 'm1');
+  const firstReads = reads;
+  for (let i = 0; i < 49; i += 1) assert.equal(deriveTurnArticleAnchorMessageId('t1', rows, context), 'm1');
+  assert.equal(reads, firstReads, 'later messages of the same render reuse the answer');
+  // A row added in place, or a new context, is derived afresh.
+  messageById.set('m1', { id: 'm1', role: 'assistant', kind: 'tool_result' });
+  rows.push({ kind: 'tool', primary_message_id: 'm2' });
+  assert.equal(deriveTurnArticleAnchorMessageId('t1', rows, context), 'm2');
+  assert.equal(deriveTurnArticleAnchorMessageId('t1', rows, { ...context }), 'm2');
+});

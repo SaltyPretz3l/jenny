@@ -6,6 +6,10 @@ const { createHash } = require('node:crypto');
 const { stableJson } = require('./contracts');
 const { createRuntimeStoreIO } = require('./store-io');
 const { isRecord } = require('../value-utils');
+const { installPrototypeMethods } = require('../shared/install-prototype-methods');
+const {
+  BudgetRecordCache, createRecordPersistenceMethods, freezeRecord, freezeReservation,
+} = require('./budgets-record-persistence');
 
 const SCHEMA_VERSION = 1;
 const MAX_ROOT_RECORDS = 4096;
@@ -259,6 +263,7 @@ class RootRunBudgetStore {
     this.readOnly = false;
     this.reason = null;
     this.pendingWrite = null;
+    this.cache = new BudgetRecordCache();
     try {
       fs.mkdirSync(this.root, { recursive: true, mode: 0o700 });
       this.resolvedRoot = fs.realpathSync.native(this.root);
@@ -275,7 +280,7 @@ class RootRunBudgetStore {
           const ownerDirectory = path.join(this.root, entry.name);
           this._assertDirectory(ownerDirectory, { allowEmpty: true });
           if (fs.readdirSync(ownerDirectory).length === 0) { leftovers.push(ownerDirectory); continue; }
-          const record = this._readDirectory(ownerDirectory);
+          const { record } = this._readEntry(ownerDirectory);
           if (this._directory(record.root_run_id) !== ownerDirectory
             || this.rootIds.has(record.root_run_id)) throw fail('budget_root_id_conflict');
           this.rootIds.add(record.root_run_id);
@@ -307,8 +312,7 @@ class RootRunBudgetStore {
   }
 
   get(rootRunId) {
-    this._assertAvailable();
-    return frozen(this._read(rootRunId));
+    return this._read(rootRunId);
   }
 
   inspect(rootRunId, { offset = 0, limit = 100 } = {}) {
@@ -341,23 +345,23 @@ class RootRunBudgetStore {
         && stableJson(existing.allowed_provider_ids) === stableJson(providers)
         && stableJson(existing.limits) === stableJson(normalizedLimits);
       if (!matches) throw fail('budget_root_id_conflict');
-      return frozen({ created: false, record: existing });
+      return Object.freeze({ created: false, record: existing });
     }
     if (this.rootIds.size >= MAX_ROOT_RECORDS) throw fail('budget_root_capacity');
     const at = isoNow(this.now);
-    const record = {
+    const record = freezeRecord(validateRecord({
       schema_version: SCHEMA_VERSION, root_run_id: rootRunId, revision: 1,
       authority_fingerprint: authorityFingerprint, allowed_provider_ids: providers,
       limits: normalizedLimits,
       charged: { inference_requests: 0, input_tokens: 0, output_tokens: 0 },
       over_limit: false, reservations: [], created_at: at, updated_at: at,
-    };
+    }));
     this._assertRoot();
     try {
       fs.mkdirSync(this._directory(rootRunId), { mode: 0o700 });
       this._write(rootRunId, record, null);
       this.rootIds.add(rootRunId);
-      return frozen({ created: true, record });
+      return Object.freeze({ created: true, record });
     } catch (error) {
       if (!this.readOnly) this._block(error);
       throw error instanceof RuntimeBudgetError ? error : fail('budget_create_failed', error);
@@ -370,15 +374,16 @@ class RootRunBudgetStore {
     if (!ID.test(rootRunId || '') || !ID.test(workId || '') || !ID.test(attemptId || '')
       || !OPERATION_ID.test(operationId || '') || !PROVIDER_ID.test(providerId || '')
       || !normalizedMaxima) throw fail('budget_reservation_invalid');
-    const current = this._read(rootRunId);
-    const proposed = { work_id: workId, attempt_id: attemptId, operation_id: operationId,
-      provider_id: providerId, maxima: normalizedMaxima, settlement: null };
-    const existing = current.reservations.find(item => item.operation_id === operationId);
+    const entry = this._entryFor(rootRunId);
+    const current = entry.record;
+    const proposed = freezeReservation({ work_id: workId, attempt_id: attemptId,
+      operation_id: operationId, provider_id: providerId, maxima: normalizedMaxima, settlement: null });
+    const existing = current.reservations[entry.opIndex.get(operationId)];
     if (existing) {
       if (stableJson({ ...existing, settlement: null }) !== stableJson(proposed)) {
         throw fail('budget_reservation_conflict');
       }
-      return frozen({ created: false, reservation: existing, record: current });
+      return Object.freeze({ created: false, reservation: existing, record: current });
     }
     if (current.reservations.length >= MAX_OPERATIONS_PER_ROOT) {
       throw fail('budget_operation_capacity');
@@ -390,10 +395,10 @@ class RootRunBudgetStore {
       charged[key] = safeAdd(current.charged[key], normalizedMaxima[key]);
       if (charged[key] > current.limits[key]) throw fail('budget_exhausted');
     }
-    const next = { ...current, revision: current.revision + 1, charged,
-      reservations: [...current.reservations, proposed], updated_at: isoNow(this.now) };
-    this._write(rootRunId, next, current);
-    return frozen({ created: true, reservation: proposed, record: next });
+    const next = this._next(current, { charged: Object.freeze(charged),
+      reservations: Object.freeze([...current.reservations, proposed]) });
+    this._write(rootRunId, next, current, { entry, added: operationId });
+    return Object.freeze({ created: true, reservation: proposed, record: next });
   }
 
   settle({ rootRunId, workId, attemptId, operationId, consumption, usage } = {}) {
@@ -402,9 +407,10 @@ class RootRunBudgetStore {
       || !OPERATION_ID.test(operationId || '')) throw fail('budget_settlement_invalid');
     const settlement = normalizeSettlement(consumption, usage);
     if (!settlement) throw fail('budget_settlement_invalid');
-    const current = this._read(rootRunId);
-    const index = current.reservations.findIndex(item => item.operation_id === operationId);
-    if (index < 0) throw fail('budget_reservation_not_found');
+    const entry = this._entryFor(rootRunId);
+    const current = entry.record;
+    const index = entry.opIndex.get(operationId);
+    if (index === undefined) throw fail('budget_reservation_not_found');
     const reservation = current.reservations[index];
     if (reservation.work_id !== workId || reservation.attempt_id !== attemptId) {
       throw fail('budget_reservation_conflict');
@@ -413,109 +419,63 @@ class RootRunBudgetStore {
       if (stableJson(reservation.settlement) !== stableJson(settlement)) {
         throw fail('budget_settlement_conflict');
       }
-      return frozen({ changed: false, reservation, record: current });
+      return Object.freeze({ changed: false, reservation, record: current });
     }
-    const settled = { ...reservation, settlement };
+    const settled = freezeReservation({ ...reservation, settlement });
     const reservations = [...current.reservations];
     reservations[index] = settled;
-    const charged = chargedFor(reservations);
-    const next = { ...current, revision: current.revision + 1, reservations, charged,
-      over_limit: isOverLimit(charged, current.limits), updated_at: isoNow(this.now) };
-    this._write(rootRunId, next, current, { mustCommit: true });
-    return frozen({ changed: true, reservation: settled, record: next });
+    // Known usage replaces this reservation's maxima in the total; unknown keeps the maxima.
+    const charged = { ...current.charged };
+    if (settlement.consumption === 'known') {
+      for (const key of COUNTER_KEYS) {
+        charged[key] = safeAdd(charged[key] - reservation.maxima[key], settlement.usage[key]);
+      }
+    }
+    const next = this._next(current, { reservations: Object.freeze(reservations),
+      charged: Object.freeze(charged), over_limit: isOverLimit(charged, current.limits) });
+    this._write(rootRunId, next, current, { entry, mustCommit: true });
+    return Object.freeze({ changed: true, reservation: settled, record: next });
   }
 
-  recover() {
-    if (!this.pendingWrite) return this.snapshot();
-    const pending = this.pendingWrite;
+  retire(rootRunId) {
+    this._assertAvailable();
+    if (!ID.test(rootRunId || '')) throw fail('budget_root_run_id_invalid');
+    if (!this.rootIds.has(rootRunId)) return false;
+    const current = this._read(rootRunId);
+    if (current.reservations.some(row => row.settlement === null)) throw fail('budget_unsettled');
     try {
-      const read = this._readMaybe(pending.rootRunId, { allowEmpty: pending.previous === null });
-      if (read && stableJson(read) === stableJson(pending.next)) {
-        this.rootIds.add(pending.rootRunId);
-      } else if (pending.previous && read
-        && stableJson(read) === stableJson(pending.previous)) {
-        // A reservation that never authorized dispatch can be retried. A
-        // settlement contains observed consumption and must not be forgotten.
-        if (pending.mustCommit) {
-          this.io.writeJsonAtomic(this._file(pending.rootRunId), pending.next);
-          if (stableJson(this._readMaybe(pending.rootRunId)) !== stableJson(pending.next)) {
-            throw fail('budget_publication_mismatch');
-          }
-        }
-      } else if (pending.previous === null && read === null) {
-        this.io.writeJsonAtomic(this._file(pending.rootRunId), pending.next);
-        const persisted = this._readMaybe(pending.rootRunId);
-        if (stableJson(persisted) !== stableJson(pending.next)) {
-          throw fail('budget_publication_mismatch');
-        }
-        this.rootIds.add(pending.rootRunId);
-      } else {
-        throw fail('budget_recovery_conflict');
-      }
-      this.pendingWrite = null;
-      this.readOnly = false;
-      this.reason = null;
-      return this.snapshot();
+      const directory = this._directory(rootRunId);
+      this.cache.drop(rootRunId);
+      this.io.remove(path.join(directory, 'record.json'));
+      this._assertRoot();
+      fs.rmdirSync(directory);
+      this.rootIds.delete(rootRunId);
+      return true;
     } catch (error) {
-      this._block(error, pending);
-      throw error instanceof RuntimeBudgetError ? error : fail('budget_recovery_failed', error);
+      this._block(error);
+      throw error instanceof RuntimeBudgetError ? error : fail('budget_retire_failed', error);
     }
   }
 
-  _read(rootRunId, { ignoreBlocked = false } = {}) {
-    if (!ignoreBlocked) this._assertAvailable();
+  _read(rootRunId) {
+    return this._entryFor(rootRunId).record;
+  }
+
+  _entryFor(rootRunId) {
+    this._assertAvailable();
     if (!ID.test(rootRunId || '') || !this.rootIds.has(rootRunId)) {
       throw fail('budget_not_found');
     }
-    return this._readDirectory(this._directory(rootRunId));
+    return this._readEntry(this._directory(rootRunId), rootRunId);
   }
 
-  _readMaybe(rootRunId, { allowEmpty = false } = {}) {
-    const directory = this._directory(rootRunId);
-    this._assertRoot();
-    this._assertDirectory(directory, { allowEmpty });
-    const result = this.io.readJson(path.join(directory, 'record.json'), {
-      maxBytes: MAX_DOCUMENT_BYTES,
-    });
-    this._assertDirectory(directory, { allowEmpty: result.status === 'missing' && allowEmpty });
-    if (result.status === 'missing' && allowEmpty) return null;
-    if (result.status !== 'ok') throw fail('budget_record_unreadable', result.error);
-    const record = validateRecord(result.value);
-    if (record.root_run_id !== rootRunId || this._directory(record.root_run_id) !== directory) {
-      throw fail('budget_root_id_conflict');
-    }
-    return record;
-  }
-
-  _readDirectory(directory) {
-    this._assertRoot();
-    this._assertDirectory(directory);
-    const result = this.io.readJson(path.join(directory, 'record.json'), {
-      maxBytes: MAX_DOCUMENT_BYTES,
-    });
-    this._assertDirectory(directory);
-    if (result.status !== 'ok') throw fail('budget_record_unreadable', result.error);
-    const record = validateRecord(result.value);
-    if (this._directory(record.root_run_id) !== directory) throw fail('budget_root_id_conflict');
-    return record;
-  }
-
-  _write(rootRunId, next, previous, { mustCommit = false } = {}) {
-    const checked = validateRecord(next);
-    if (Buffer.byteLength(JSON.stringify(checked), 'utf8') > MAX_DOCUMENT_BYTES) {
-      throw fail('budget_document_capacity');
-    }
-    const pending = { rootRunId, previous: previous ? clone(previous) : null, next: clone(checked), mustCommit };
-    this._assertRoot();
-    this._assertDirectory(this._directory(rootRunId), { allowEmpty: previous === null });
-    try {
-      this.io.writeJsonAtomic(this._file(rootRunId), checked);
-      const persisted = this._readMaybe(rootRunId);
-      if (stableJson(persisted) !== stableJson(checked)) throw fail('budget_publication_mismatch');
-    } catch (error) {
-      this._block(fail('budget_write_uncertain', error), pending);
-      throw fail('budget_write_uncertain', error);
-    }
+  // The next revision of a validated record. Only the changed entry and the counters
+  // are new, and the caller has checked them, so the array is not validated again.
+  _next(current, changes) {
+    const next = Object.freeze({ ...current, ...changes, revision: current.revision + 1,
+      updated_at: isoNow(this.now) });
+    if (!Number.isSafeInteger(next.revision)) throw fail('budget_record_invalid');
+    return next;
   }
 
   _file(rootRunId) {
@@ -562,12 +522,11 @@ class RootRunBudgetStore {
     this._assertRoot();
   }
 
-  _block(error, pending = this.pendingWrite) {
-    this.readOnly = true;
-    this.reason = String(error?.code || error?.message || 'budget_store_read_only').slice(0, 256);
-    this.pendingWrite = pending;
-  }
 }
+
+installPrototypeMethods(RootRunBudgetStore.prototype, createRecordPersistenceMethods({
+  fail, RuntimeBudgetError, validateRecord, maxDocumentBytes: MAX_DOCUMENT_BYTES,
+}));
 
 module.exports = {
   MAX_BUDGET_VALUE,

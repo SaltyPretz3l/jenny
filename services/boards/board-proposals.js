@@ -44,7 +44,7 @@ const ACTIONS = new Set(['accept_additions', 'accept', 'reject']);
 const OPEN_STATES = new Set(['pending', 'partly_accepted']);
 
 function fail(reason) { return { ok: false, reason }; }
-function isObj(v) { return v !== null && typeof v === 'object' && !Array.isArray(v); }
+const { isRecord: isObj } = require('../value-utils');
 
 function countsOf(proposal) {
   const counts = { total: proposal.changes.length, pending: 0, additions: 0, edits: 0, removals: 0, applied: 0, refused: 0, skipped: 0, rejected: 0 };

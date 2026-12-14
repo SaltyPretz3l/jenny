@@ -153,8 +153,10 @@ test('managed BackendService persists a single tool round trip with exact ids an
     persisted.turn_events
       .filter((event) => event.kind === 'tool_use' || event.kind === 'tool_result')
       .map((event) => [event.kind, event.tool_call_id, event.status]),
+    // The canonical collector folds the settled status into the stored tool_use event, so a
+    // reopened turn never shows a finished call as running.
     [
-      ['tool_use', 'call_single', 'running'],
+      ['tool_use', 'call_single', 'completed'],
       ['tool_result', 'call_single', 'completed'],
     ]
   );

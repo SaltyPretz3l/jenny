@@ -138,8 +138,9 @@ def test_render_block_bounds_and_neutralizes_repository_names(
     block = manifest_module.render_workspace_manifest_block(tmp_path)
     lines = block.splitlines()
 
-    # heading, generated, project type, top dirs, entry points, git, pointer line
-    assert len(lines) == 7
+    # heading, project type, top dirs, entry points, git, pointer line (Generated: dropped in Row 234)
+    assert len(lines) == 6
+    assert manifest_module.MANIFEST_GENERATED_LINE_PREFIX not in block
     top_dirs_line = next(
         line for line in lines if line.startswith(manifest_module.MANIFEST_TOP_DIRS_LINE_PREFIX)
     )

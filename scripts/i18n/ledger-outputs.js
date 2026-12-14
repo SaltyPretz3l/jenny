@@ -13,6 +13,7 @@ const DOMAIN_ORDER = [
   'renderer/features/setup-scenes',
   'renderer/features',
   'renderer/shared',
+  'shared',
   'renderer/inventory',
   'renderer/app',
   'services',
@@ -32,6 +33,7 @@ function compareOrdinal(left, right) {
 }
 
 function domainFor(file) {
+  if (file.startsWith('shared/')) return 'shared';
   if (!file.startsWith('renderer/') && !file.startsWith('services/') && file !== 'main.js') {
     return 'index.html';
   }

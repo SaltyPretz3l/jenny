@@ -27,7 +27,7 @@
 
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
-    || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+    || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
   const SVG = (paths) => '<svg viewBox="0 0 16 16" aria-hidden="true">' + paths + '</svg>';
   const PEN = SVG('<path d="M10.6 3.2l2.2 2.2L6 12.2l-2.7.5.5-2.7z"/>');
   const DOWN = SVG('<path d="M8 3.5v9M4 8.5l4 4 4-4"/>');
@@ -36,6 +36,7 @@
   const REMEMBERED = 64;
   const RENAME_ID = 'teamConversationTitle';
   const BACK = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 3.5L5 8l4.5 4.5"/></svg>';
+  const PROJECT_CHEVRON = SVG('<path d="M6.5 4.5L10 8l-3.5 3.5"/>');
 
   const inv = () => globalThis.inventory || {};
   const remember = (map, key, value, cap = REMEMBERED) => { map.delete(key); map.set(key, value); while (map.size > cap) map.delete(map.keys().next().value); };
@@ -356,11 +357,21 @@
   // `files` (item 1): the Files button's markup from renderer-team-project-paths.js ('' on the Board), before the magnifier;
   // `acts` (F13): Ask a teammate from renderer-team-project-actions.js ('' on the Board), before it.
   // `list`: "Show the list" while the Team tab's list is hidden (row 221), after Back.
-  function headHtml({ board, projectName, titleHtml, standing, find = { open: false, html: '' }, files = '', acts = '', list = '' }) {
+  function headHtml({ board, projectId, projectName, titleHtml, standing, find = { open: false, html: '' }, files = '', acts = '', list = '' }) {
     const back = jt('team.chat.back', 'Back to the list');
     const sub = board ? (typeof board.viewers === 'function' ? String(board.viewers() || '') : '') : projectName;
     const lead = board ? '' : inv().actionButton({ plain: true, className: 'team-icon-btn team-back', ariaLabel: back, title: back, dataset: { 'team-tab-action': 'back' }, trustedHtml: BACK }) + list + titleHtml();
-    return '<header class="team-head"' + (find.open ? ' data-find-open' : '') + '>' + lead + (sub ? '<span class="team-head__sub" dir="auto">' + escapeHtml(sub) + '</span>' : '')
+    const subHtml = !board && projectName && projectId
+      ? inv().actionButton({
+          plain: true,
+          className: 'team-head__project-link',
+          ariaLabel: jt('team.conv.openProject', 'Open {project} home', { project: projectName }),
+          title: jt('team.conv.openProject', 'Open {project} home', { project: projectName }),
+          dataset: { 'team-tab-action': 'project-open', 'project-id': projectId },
+          trustedHtml: '<span dir="auto">' + escapeHtml(projectName) + '</span>' + PROJECT_CHEVRON,
+        })
+      : (sub ? '<span class="team-head__sub" dir="auto">' + escapeHtml(sub) + '</span>' : '');
+    return '<header class="team-head"' + (find.open ? ' data-find-open' : '') + '>' + lead + subHtml
       + acts + files + (board ? '<span class="team-head__sub" data-standing="true" dir="auto">' + escapeHtml(standing) + '</span>' : find.html) + '</header>';
   }
 

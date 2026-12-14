@@ -2,12 +2,8 @@
 
 from __future__ import annotations
 
-import itertools
-import json
-import time
-from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Any, Callable, Iterator
+from typing import Any, Callable
 
 from sidecar.ai.error_codes import CMP_TOOL_EXECUTION_FAILED, CMP_TOOL_POLICY_DENIED
 from sidecar.ai.mcp.exceptions import MCPError
@@ -18,18 +14,20 @@ from sidecar.ai.tools.command_overlay import (
 )
 from sidecar.protocol import (
     API_VERSION,
-    JSONRPC_VERSION,
-    RUNTIME_OPERATION_METHOD,
     RUNTIME_OPERATION_READ_ONLY_COMMAND_GRANT,
 )
 from sidecar.runtime.execution_context import ExecutionContext
-from sidecar.runtime.multiplexer import ApprovalResponseCancelledError
+from sidecar.runtime.reverse_rpc import (
+    ReverseRpcError,
+    is_exact_schema_version,
+    response_error_payload,
+    runtime_operation_exchange,
+)
 from sidecar.runtime.tool_resource_admission import (
     RuntimeToolResourceRequest,
     acquire_tool_resource,
 )
 
-_RPC_IDS = itertools.count(30_000_000)
 _MAX_REQUEST_BYTES = 1024 * 1024
 _MAX_REQUEST_TOKEN_CHARS = 128
 _MAX_OPERATION_TOKEN_CHARS = 256
@@ -84,14 +82,14 @@ def _grant_params(grant: str | None) -> dict[str, str]:
     return {"grant": grant}
 
 
-@contextmanager
-def _closing(reader: Callable[[float], dict[str, Any]]) -> Iterator[None]:
-    try:
-        yield
-    finally:
-        close = getattr(reader, "close", None)
-        if callable(close):
-            close()
+_EXCHANGE_ERRORS = {
+    "bridge_unavailable": ("runtime operation authority bridge is unavailable", False),
+    "not_serializable": ("runtime operation request is not JSON serializable", False),
+    "too_large": ("runtime operation request exceeds the size limit", False),
+    "cancelled": ("runtime operation authority check was cancelled", True),
+    "timeout": ("runtime operation authority check timed out", True),
+    "incomplete": ("runtime operation authority check did not complete", True),
+}
 
 
 def _rejection_error(error: Any) -> MCPError:
@@ -104,7 +102,7 @@ def _rejection_error(error: Any) -> MCPError:
     return MCPError(code=code, message=message[:500], retryable=False)
 
 
-def admit_runtime_operation(  # noqa: C901
+def admit_runtime_operation(
     request: RuntimeOperationRequest,
 ) -> CommandOverlay | None:
     """Require a closed granted response correlated to this request and tool call.
@@ -137,88 +135,60 @@ def admit_runtime_operation(  # noqa: C901
         "phase": "check",
         "tool_name": tool_name,
         "arguments": dict(request.arguments),
+        "api_version": API_VERSION,
         **_grant_params(request.grant),
     }
-    rpc_id = next(_RPC_IDS)
-    message = {
-        "jsonrpc": JSONRPC_VERSION,
-        "api_version": API_VERSION,
-        "id": rpc_id,
-        "method": RUNTIME_OPERATION_METHOD,
-        "params": {**params, "api_version": API_VERSION},
-    }
     try:
-        encoded_size = len(json.dumps(message, ensure_ascii=False, separators=(",", ":")).encode())
-    except (TypeError, ValueError, OverflowError) as error:
+        response = runtime_operation_exchange(
+            params=params,
+            write_message=request.write_message,
+            response_reader_factory=request.response_reader_factory,
+            cancel_handle=request.cancel_handle,
+            timeout_seconds=min(max(float(request.timeout_seconds), 0.1), 30.0),
+            max_request_bytes=_MAX_REQUEST_BYTES,
+        )
+    except ReverseRpcError as error:
+        if error.stage in ("reader_unavailable", "write_failed", "read_failed") and error.__cause__:
+            raise error.__cause__ from None
+        message, retryable = _EXCHANGE_ERRORS.get(
+            error.stage, ("runtime operation authority check did not complete", True)
+        )
         raise MCPError(
             code=CMP_TOOL_EXECUTION_FAILED,
-            message="runtime operation request is not JSON serializable",
-            retryable=False,
+            message=message,
+            retryable=retryable,
         ) from error
-    if encoded_size > _MAX_REQUEST_BYTES:
+    error_payload = response_error_payload(response)
+    if error_payload is not None:
+        raise _rejection_error(error_payload)
+    result = response.get("result")
+    if (
+        not isinstance(result, dict)
+        or not _REQUIRED_RESULT_FIELDS.issubset(result)
+        or set(result) - _RESULT_FIELDS
+        or not is_exact_schema_version(result.get("schema_version"))
+        or result.get("operation_id") != operation_id
+        or result.get("status") not in {"granted", "rejected"}
+        or (
+            "error" in result
+            and (
+                not isinstance(result["error"], dict)
+                or set(result["error"]) - _ERROR_FIELDS
+                or any(
+                    not isinstance(item, str)
+                    for item in result["error"].values()
+                )
+            )
+        )
+    ):
         raise MCPError(
             code=CMP_TOOL_EXECUTION_FAILED,
-            message="runtime operation request exceeds the size limit",
+            message="runtime operation authority response is malformed",
             retryable=False,
         )
-    reader = request.response_reader_factory(rpc_id, cancel_handle=request.cancel_handle)
-    with _closing(reader):
-        request.write_message(message)
-        deadline = time.monotonic() + min(max(float(request.timeout_seconds), 0.1), 30.0)
-        while True:
-            if request.cancel_handle is not None and request.cancel_handle.cancelled:
-                raise MCPError(
-                    code=CMP_TOOL_EXECUTION_FAILED,
-                    message="runtime operation authority check was cancelled",
-                    retryable=True,
-                )
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise MCPError(
-                    code=CMP_TOOL_EXECUTION_FAILED,
-                    message="runtime operation authority check timed out",
-                    retryable=True,
-                )
-            try:
-                response = reader(remaining)
-            except (TimeoutError, ApprovalResponseCancelledError) as error:
-                raise MCPError(
-                    code=CMP_TOOL_EXECUTION_FAILED,
-                    message="runtime operation authority check did not complete",
-                    retryable=True,
-                ) from error
-            if not isinstance(response, dict) or response.get("id") != rpc_id:
-                continue
-            if isinstance(response.get("error"), dict):
-                raise _rejection_error(response["error"].get("data"))
-            result = response.get("result")
-            if (
-                not isinstance(result, dict)
-                or not _REQUIRED_RESULT_FIELDS.issubset(result)
-                or set(result) - _RESULT_FIELDS
-                or result.get("schema_version") != 1
-                or result.get("operation_id") != operation_id
-                or result.get("status") not in {"granted", "rejected"}
-                or (
-                    "error" in result
-                    and (
-                        not isinstance(result["error"], dict)
-                        or set(result["error"]) - _ERROR_FIELDS
-                        or any(
-                            not isinstance(item, str)
-                            for item in result["error"].values()
-                        )
-                    )
-                )
-            ):
-                raise MCPError(
-                    code=CMP_TOOL_EXECUTION_FAILED,
-                    message="runtime operation authority response is malformed",
-                    retryable=False,
-                )
-            if result["status"] == "rejected":
-                raise _rejection_error(result.get("error"))
-            return _granted_overlay(result)
+    if result["status"] == "rejected":
+        raise _rejection_error(result.get("error"))
+    return _granted_overlay(result)
 
 
 def _granted_overlay(result: dict[str, Any]) -> CommandOverlay | None:
@@ -251,15 +221,29 @@ def build_operation_admission_callback(  # noqa: PLR0913
         raise TypeError("continuation_enabled must be a bool")
     if execution_context is None:
         return None
+    # Mutable cell so mid-turn per-chat worktree switches (row 237) update
+    # admission, resource leases, and helper-worktree requests without rebuilding.
+    current_context = [execution_context]
+    continuation_state = [continuation_enabled]
+
+    def _set_execution_context(next_context: ExecutionContext) -> None:
+        if not isinstance(next_context, ExecutionContext):
+            raise TypeError("next_context must be an ExecutionContext")
+        current_context[0] = next_context
+        # Disable before-tool-dispatch continuation suspension for the remainder
+        # of this turn so a resource wait cannot freeze against the pre-switch
+        # submission authority.
+        continuation_state[0] = False
 
     def _admit(
         *, operation_id: str, tool_name: str, arguments: dict[str, Any],
         timeout_seconds: float | None = None, grant: str | None = None,
     ) -> dict[str, Any]:
+        active = current_context[0]
         overlay = admit_runtime_operation(RuntimeOperationRequest(
             request_id=request_id,
             session_id=str(session_id or ""),
-            execution_context=execution_context,
+            execution_context=active,
             operation_id=operation_id,
             tool_name=tool_name,
             arguments=arguments,
@@ -269,7 +253,7 @@ def build_operation_admission_callback(  # noqa: PLR0913
             timeout_seconds=timeout_seconds or 30.0,
             grant=grant,
         ))
-        wire = execution_context.to_wire()
+        wire = active.to_wire()
         if overlay:
             # Held for this call only: never part of the stored execution context.
             wire[COMMAND_OVERLAY_KEY] = overlay.to_wire()
@@ -282,13 +266,13 @@ def build_operation_admission_callback(  # noqa: PLR0913
         return acquire_tool_resource(RuntimeToolResourceRequest(
             request_id=request_id,
             session_id=str(session_id or ""),
-            authority_revision=execution_context.authority_revision,
+            authority_revision=current_context[0].authority_revision,
             operation_id=operation_id,
             tool_name=tool_name,
             arguments=arguments,
             write_message=write_message,
             response_reader_factory=response_reader_factory,
-            continuation_enabled=continuation_enabled,
+            continuation_enabled=continuation_state[0],
             cancel_handle=cancel_handle,
             timeout_seconds=timeout_seconds or 30.0,
         ))
@@ -299,7 +283,7 @@ def build_operation_admission_callback(  # noqa: PLR0913
         return request_helper_worktree(
             request_id=request_id,
             session_id=str(session_id or ""),
-            authority_revision=execution_context.authority_revision,
+            authority_revision=current_context[0].authority_revision,
             operation_id=operation_id,
             action=action,
             write_message=write_message,
@@ -311,6 +295,7 @@ def build_operation_admission_callback(  # noqa: PLR0913
     _admit.acquire_resource = _acquire_resource  # type: ignore[attr-defined]
     # Row 184 W3: a writing helper's worktree is issued on this same request.
     _admit.helper_worktree = _helper_worktree  # type: ignore[attr-defined]
+    _admit.set_execution_context = _set_execution_context  # type: ignore[attr-defined]
     return _admit
 
 

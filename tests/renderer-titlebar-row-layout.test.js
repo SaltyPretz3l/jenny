@@ -31,7 +31,7 @@ const { withSharedBrowser, closeSharedBrowser } = require('./helpers/layout-shar
 test.after(closeSharedBrowser);
 
 const MODULES = [
-  'renderer/shared/string-utils.js',
+  'shared/string-utils.js',
   'renderer/inventory/action-button.js',
   'renderer/inventory/badge.js',
   'renderer/inventory/toggle-switch.js',

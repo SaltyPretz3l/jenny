@@ -4,7 +4,7 @@
  */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('../shared/string-utils'), require('../inventory/action-button'));
+    module.exports = factory(require('../../shared/string-utils'), require('../inventory/action-button'));
     return;
   }
   root.rendererCodeReviewAffordance = factory(root.stringUtils || {}, root.inventoryActionButton);

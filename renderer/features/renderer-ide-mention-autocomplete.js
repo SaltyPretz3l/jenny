@@ -54,7 +54,7 @@
     return parts[parts.length - 1] || relPath;
   }
 
-  var defaultEscapeHtml = (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+  var defaultEscapeHtml = (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
   function createMentionAutocomplete(deps) {
     var options = deps || {};

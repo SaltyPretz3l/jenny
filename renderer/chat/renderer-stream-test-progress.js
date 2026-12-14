@@ -33,12 +33,33 @@
     };
   }
 
-  function findLiveRow(timeline, callId) {
-    const rows = SAFE_ID.test(callId)
+  function rowsFor(timeline, callId) {
+    return [...(SAFE_ID.test(callId)
       ? timeline.querySelectorAll(`.tool-call-row--minimal[data-tool-call-id="${callId}"]`)
-      : [...timeline.querySelectorAll('.tool-call-row--minimal[data-tool-call-id]')].filter((row) => row.getAttribute('data-tool-call-id') === callId);
-    const live = [...rows].filter((row) => LIVE_STATUSES.has(row.getAttribute('data-tool-status')));
+      : [...timeline.querySelectorAll('.tool-call-row--minimal[data-tool-call-id]')].filter((row) => row.getAttribute('data-tool-call-id') === callId))];
+  }
+
+  function findLiveRow(timeline, callId) {
+    const live = rowsFor(timeline, callId).filter((row) => LIVE_STATUSES.has(row.getAttribute('data-tool-status')));
     return live[live.length - 1] || null;
+  }
+
+  // A background job's row is the run_command row that started it: it completed at once.
+  function findCallRow(timeline, callId) {
+    const rows = rowsFor(timeline, callId);
+    return rows[rows.length - 1] || null;
+  }
+
+  const isRecord = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+
+  /* The view main already re-bounded (background-job-progress.js), checked again
+     for the shapes paint() reads: a malformed one paints nothing. */
+  function backgroundData(view) {
+    if (!isRecord(view) || typeof view.runner !== 'string' || !view.runner) return null;
+    const grid = isRecord(view.grid) && Number.isSafeInteger(view.grid.count) && view.grid.count > 0
+      && typeof view.grid.states === 'string' ? view.grid : null;
+    return { ...view, percent: Number.isFinite(view.percent) ? view.percent : null, grid,
+      failures: Array.isArray(view.failures) ? view.failures.filter(isRecord) : [] };
   }
 
   function ensureBlock(row) {
@@ -179,6 +200,11 @@
     let frame = 0;
     let disposed = false;
     let paintVersion = 0;
+    // 2026-12-14 F3: jobId -> a live background test job of the visible chat
+    // (backgroundJobs.onChanged), painted on the row anchored by its call id.
+    const jobs = new Map();
+    let stopWatching = null;
+    let jobVisible = () => true;
 
     function disconnectObserver() {
       if (!observer) return;
@@ -190,13 +216,20 @@
     function reconcile() {
       frame = 0;
       const timeline = getChatTimeline();
-      if (!runs.size || !timeline || typeof timeline.querySelectorAll !== 'function') return;
+      if ((!runs.size && !jobs.size) || !timeline || typeof timeline.querySelectorAll !== 'function') return;
       const byCall = new Map();
       for (const run of runs.values()) byCall.set(run.callId, run);
       for (const run of byCall.values()) {
         // The row is remembered: an event costs a timeline-wide query only after a re-render or status flip.
         if (!run.row?.isConnected || !LIVE_STATUSES.has(run.row.getAttribute('data-tool-status'))) run.row = findLiveRow(timeline, run.callId);
         if (run.row) paint(run.row, run);
+      }
+      for (const job of jobs.values()) {
+        // A foreground run keeps priority on its own row; another chat's job waits until its chat is shown
+        // (the timeline observer runs this again when that chat's rows arrive).
+        if (byCall.has(job.callId) || jobVisible(job.sessionId) !== true) continue;
+        if (!job.row?.isConnected) job.row = findCallRow(timeline, job.callId);
+        try { if (job.row) paint(job.row, job); } catch (_error) { /* ephemeral UI only */ }
       }
     }
 
@@ -261,7 +294,60 @@
           : [];
         row.forEach(removeLive);
       }
-      if (!runs.size) disconnectObserver();
+      if (!runs.size && !jobs.size) disconnectObserver();
+    }
+
+    function removeJobBlock(job) {
+      const timeline = getChatTimeline();
+      if (!timeline || typeof timeline.querySelectorAll !== 'function'
+        || [...runs.values()].some((run) => run.callId === job.callId)) return;
+      rowsFor(timeline, job.callId).forEach(removeLive);
+    }
+
+    /* One backgroundJobs.onChanged payload ({ jobs }): every live job with a
+       `progress.view` and a call id is kept, and painted while its chat is the
+       visible one; a job that left the payload or the live set takes its block with it. */
+    function applyBackgroundJobs(snapshot) {
+      if (disposed) return false;
+      const next = new Map();
+      for (const job of (Array.isArray(snapshot?.jobs) ? snapshot.jobs : [])) {
+        const jobId = normalizeId(job?.jobId);
+        const callId = normalizeId(job?.toolCallId);
+        const data = backgroundData(job?.progress?.view);
+        if (!jobId || !callId || !data) continue;
+        const sessionId = normalizeId(job.sessionId);
+        const previous = jobs.get(jobId);
+        const key = JSON.stringify(data);
+        const same = previous && previous.callId === callId && previous.sessionId === sessionId && previous.key === key;
+        next.set(jobId, same ? previous : { callId, sessionId, data, key, labels: [], version: paintVersion += 1,
+          row: previous?.callId === callId ? previous.row : null });
+      }
+      for (const [jobId, job] of jobs) if (next.get(jobId)?.callId !== job.callId) removeJobBlock(job);
+      jobs.clear();
+      next.forEach((job, jobId) => jobs.set(jobId, job));
+      if (!jobs.size) {
+        if (!runs.size) disconnectObserver();
+        return false;
+      }
+      ensureObserver();
+      schedule();
+      return true;
+    }
+
+    // Subscribes to the background-jobs bridge push (window.jennyShell.backgroundJobs); dispose() unsubscribes.
+    function watchBackgroundJobs(bridge, isVisibleSession) {
+      if (disposed || stopWatching || typeof bridge?.onChanged !== 'function') return false;
+      if (typeof isVisibleSession === 'function') jobVisible = isVisibleSession;
+      const onSnapshot = (snapshot) => {
+        try { applyBackgroundJobs(snapshot); } catch (_error) { /* ephemeral UI only */ }
+      };
+      const stop = bridge.onChanged(onSnapshot);
+      stopWatching = typeof stop === 'function' ? stop : () => {};
+      // A run already going when the chat loads sends no event until its progress moves.
+      Promise.resolve().then(() => bridge.getState?.()).then((snapshot) => {
+        if (snapshot && !disposed) onSnapshot(snapshot);
+      }, () => {});
+      return true;
     }
 
     function settle(identity) {
@@ -277,10 +363,13 @@
     function dispose() {
       disposed = true;
       runs.clear();
+      jobs.clear();
       disconnectObserver();
+      try { stopWatching?.(); } catch (_error) { /* the bridge is going away too */ }
+      stopWatching = null;
     }
 
-    return { apply, settle, settleStream, dispose };
+    return { apply, applyBackgroundJobs, watchBackgroundJobs, settle, settleStream, dispose };
   }
 
   return { createToolTestProgress };

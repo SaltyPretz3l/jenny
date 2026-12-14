@@ -34,19 +34,16 @@ _MODEL = "command"
 
 
 class TerminalBuilders:
-    """Mixin: needs ``request``, ``message_id``, ``stack``, ``seq``, ``terminal`` and
-    ``canonical_enabled`` from the run that mixes it in."""
+    """Mixin: needs ``request``, ``message_id``, ``stack``, ``seq``, and ``terminal``
+    from the run that mixes it in."""
 
     request: Any
     message_id: Any
     stack: Any
     seq: dict[str, int]
     terminal: list[dict[str, Any]]
-    canonical_enabled: bool
 
     def _canonical(self, event_type: str, payload: dict[str, Any]) -> None:
-        if not self.canonical_enabled:
-            return
         request = self.request
         self.seq["seq"] = int(self.seq["seq"]) + 1
         event = build_canonical_turn_event(

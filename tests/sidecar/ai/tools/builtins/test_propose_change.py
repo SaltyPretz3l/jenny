@@ -399,3 +399,19 @@ def test_group_and_depends_on_are_recorded_and_validated(tmp_path: Path) -> None
     for bad in ({"group": "two words"}, {"group": ""}, {"depends_on": "sc_1"}, {"depends_on": ["ok"] * 11}):
         refused = propose_module.propose_change_tool(_replace_args(**bad), guard)
         assert refused.success is False, bad
+
+
+def test_a_suggestion_for_a_credential_file_is_refused_without_reading_it(tmp_path: Path) -> None:
+    # Bug hunt 2026-12-14: matching never writes, so a suggestion tested guesses about the
+    # text for free, and its diff carried the old line.
+    from sidecar.ai.error_codes import CMP_TOOL_POLICY_DENIED
+
+    root, guard, _snapshots = _workspace(tmp_path)
+    (root / ".env").write_text("API_KEY=sk-secret-123\n", encoding="utf-8")
+    result = propose_module.propose_change_tool(
+        _replace_args(path=".env", old_string="sk-secret", new_string="sk-X"), guard
+    )
+    assert result.success is False
+    assert result.error_code == CMP_TOOL_POLICY_DENIED
+    assert "suggested_change" not in result.metadata
+    assert "sk-" not in result.output

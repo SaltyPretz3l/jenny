@@ -14,6 +14,7 @@ const reviewModule = require('../renderer/team/renderer-team-project-review');
 const pulseModule = require('../renderer/team/renderer-team-project-pulse');
 const dataModule = require('../renderer/team/renderer-team-project-data');
 const { openProjects, projectRow, pageSection, P1, P2, OTHER } = require('./helpers/team-project-renderer-host');
+const { settle } = require('./helpers/team-settings-harness');
 const words = require('../renderer/shell/renderer-settings-team-strings');
 
 const TEAM = 'team_BBBBBBBBBBBBBBBBBBBBBB';
@@ -22,7 +23,7 @@ const WEEK = 604800000;
 const settings = (rev, over = {}) => ({ ok: true, settings: { project_id: PROJECT, rev, pulse: { enabled: false, events: [] }, review_mode: 'any_writer', protected_paths: [],
   approval_ttl_ms: WEEK, default_model: null, updated_by: null, updated_at: null, ...over } });
 const refusal = (reason) => ({ ok: false, error: { code: 'CMP-HOST-0001', reason } });
-const flush = async () => { for (let i = 0; i < 12; i += 1) await new Promise((resolve) => setTimeout(resolve, 0)); };
+const flush = async () => { for (let i = 0; i < 12; i += 1) await settle(); };
 const POOL = { nodes: [{ online: true, paused: false, models: [{ name: 'Qwen3 30B A3B' }, { name: 'Gemma 3 27B' }] }, { online: true, paused: true, models: [{ name: 'Gemma 3 27B' }, { name: 'Devstral Small 24B' }] },
   { online: false, paused: false, models: [{ name: 'Offline Model' }] }], team_model: 'Qwen3 30B A3B', automatic_model: 'Gemma 3 27B' };
 
@@ -32,7 +33,8 @@ function open(t, { admin = true, answers = {}, name = 'jenny-site', pool = POOL 
   globalThis.window = dom.window;
   globalThis.document = dom.window.document;
   globalThis.inventory = { actionButton: require('../renderer/inventory/action-button'), selectField: require('../renderer/inventory/select-field'),
-    segmentedControl: require('../renderer/inventory/segmented-control') };
+    segmentedControl: require('../renderer/inventory/segmented-control'), settingsField: require('../renderer/inventory/settings-field'),
+    toggleSwitch: require('../renderer/inventory/toggle-switch').toggleSwitch };
   globalThis.inventoryTextField = require('../renderer/inventory/text-field');
   t.after(() => { for (const [key, value] of Object.entries(saved)) { if (value === undefined) delete globalThis[key]; else globalThis[key] = value; } });
   const calls = [];
@@ -72,10 +74,10 @@ test('read lazily with the project ids; Standard, no protected paths, 7 days, th
   const h = open(t);
   assert.deepEqual(h.calls, [{ method: 'projectSettingsGet', payload: { team_id: TEAM, project_id: PROJECT } }], 'one read when the section is made');
   await flush();
-  assert.equal(h.q('[data-team-project-section="review"] > h3').textContent.replace(/\s+/g, ' ').trim(), 'Review Standard · 0 protected');
+  assert.equal(h.q('[data-team-project-section="review"] > h4').textContent.replace(/\s+/g, ' ').trim(), 'Review Standard · 0 protected');
   const text = h.q('[data-team-project-section="review"]').textContent.replace(/\s+/g, ' ');
   for (const sentence of ['Who must agree before Jenny changes this project’s files.', 'Standard: any writer viewing the chat can allow a change, the person who asked Jenny too.',
-    'Folders or files Jenny may never change without a person deciding, whatever the rules say.', 'After this, the turn ends and nothing runs. No GPU is held while it waits.', 'Protected paths 0 of 32']) {
+    'Folders or files, with everything inside them, that Jenny may never change without a person deciding, whatever the rules say.', 'After this, the turn ends and nothing runs. No GPU is held while it waits.', 'Protected paths 0 of 32']) {
     assert.ok(text.includes(sentence), sentence);
   }
   assert.equal(mode(h, 'any_writer').getAttribute('aria-checked'), 'true');
@@ -84,8 +86,9 @@ test('read lazily with the project ids; Standard, no protected paths, 7 days, th
   assert.equal(mode(h, 'second_eyes').title, 'Someone other than the asker must allow each change.');
   assert.deepEqual([...ttl(h).options].map((o) => [o.value, o.textContent]), [['600000', '10 minutes'], ['3600000', '1 hour'], ['86400000', '1 day'], ['259200000', '3 days'], ['604800000', '7 days']]);
   assert.equal(ttl(h).value, String(WEEK));
-  assert.equal(h.q('[data-team-project-section="model"] > h3').textContent, 'Jenny’s model');
-  assert.equal(h.q('[data-team-project-section="model"] .inv-select-field-label').textContent, 'Model for new chats in jenny-site');
+  assert.equal(h.q('[data-team-project-section="model"] > h4').textContent, 'Jenny’s model');
+  assert.ok(h.q('[data-team-project-section="model"] > h4').classList.contains('team-sec-quiet'), 'the row names it: the heading is for screen readers');
+  assert.equal(h.q('[data-settings-field="teamModelRow"] .settings-field-title').textContent, 'Model for new chats in jenny-site');
   assert.deepEqual([...model(h).options].map((o) => [o.value, o.textContent]), [['', 'Team default (Qwen3 30B A3B)'], ['Qwen3 30B A3B', 'Qwen3 30B A3B'], ['Gemma 3 27B', 'Gemma 3 27B'], ['Devstral Small 24B', 'Devstral Small 24B']],
     'the default, then each model an online PC offers, once');
   assert.equal(model(h).value, '');
@@ -111,8 +114,8 @@ test('Second Eyes saves at once with the revision last read and only that field;
   await flush();
   assert.deepEqual(h.sentOf('projectSettingsSet'), [{ team_id: TEAM, project_id: PROJECT, expected_rev: 4, review_mode: 'second_eyes' }]);
   assert.equal(mode(h, 'second_eyes').getAttribute('aria-checked'), 'true');
-  assert.equal(h.q('[data-team-project-section="review"] > h3').textContent.replace(/\s+/g, ' ').trim(), 'Review Second Eyes · 0 protected');
-  assert.ok(h.q('[data-team-project-section="review"]').textContent.includes('Second Eyes: whoever asked Jenny can deny their own turn’s changes, but someone else must allow them. Always-allowed rules are paused.'));
+  assert.equal(h.q('[data-team-project-section="review"] > h4').textContent.replace(/\s+/g, ' ').trim(), 'Review Second Eyes · 0 protected');
+  assert.equal(h.q('[data-team-project-section="review"]').textContent.includes('Always-allowed rules are paused.'), false, 'the policy row’s help explains both modes: no sentence for the chosen one');
   assert.equal(h.doc.activeElement, mode(h, 'second_eyes'), 'the focus is on the control that was used');
   mode(h, 'any_writer').click();
   await flush();
@@ -120,6 +123,34 @@ test('Second Eyes saves at once with the revision last read and only that field;
   mode(h, 'any_writer').click();
   await flush();
   assert.equal(h.sentOf('projectSettingsSet').length, 2, 'the mode already chosen sends nothing');
+});
+
+test('mode() answers the saved review mode, null before the read; every row saves the same payload as before', async (t) => {
+  const h = open(t, { answers: { projectSettingsGet: settings(4, { carried_names: [] }), projectSettingsSet: (p) => settings(p.expected_rev + 1, { carried_names: [], ...p, expected_rev: undefined, team_id: undefined, project_id: undefined }) } });
+  assert.equal(h.review.mode(), null, 'before the read');
+  await flush();
+  assert.equal(h.review.mode(), 'any_writer');
+  mode(h, 'second_eyes').click();
+  await flush();
+  assert.equal(h.review.mode(), 'second_eyes');
+  h.pick(ttl(h), '600000');
+  await flush();
+  h.pick(model(h), 'Gemma 3 27B');
+  await flush();
+  addButton(h).click();
+  h.type(h.q('#teamReviewPath'), 'docs');
+  h.key(h.q('#teamReviewPath'), 'Enter');
+  await flush();
+  h.root.innerHTML = h.review.filesHtml();
+  h.q('[data-settings-field="teamCarryGithubRow"] [data-inv-toggle="teamCarryGithub"]').click();
+  await flush();
+  assert.deepEqual(h.sentOf('projectSettingsSet'), [
+    { team_id: TEAM, project_id: PROJECT, expected_rev: 4, review_mode: 'second_eyes' },
+    { team_id: TEAM, project_id: PROJECT, expected_rev: 5, approval_ttl_ms: 600000 },
+    { team_id: TEAM, project_id: PROJECT, expected_rev: 6, default_model: 'Gemma 3 27B' },
+    { team_id: TEAM, project_id: PROJECT, expected_rev: 7, protected_paths: ['docs'] },
+    { team_id: TEAM, project_id: PROJECT, expected_rev: 8, carried_names: ['.github'] },
+  ]);
 });
 
 test('the arrow keys change the mode too, and save it', async (t) => {
@@ -176,8 +207,8 @@ test('Add a path opens one field; Enter adds the trimmed path with only that fie
   assert.deepEqual(paths(h), ['config', 'docs/plan.md']);
   assert.equal(h.q('#teamReviewPath'), null, 'the field closes');
   assert.ok(h.q('.team-review__sub').textContent.includes('2 of 32'));
-  assert.equal(h.q('[data-team-project-section="review"] > h3').textContent.replace(/\s+/g, ' ').trim(), 'Review Standard · 2 protected');
-  assert.ok(h.q('.team-set-person__fact').textContent.includes('and everything inside it'));
+  assert.equal(h.q('[data-team-project-section="review"] > h4').textContent.replace(/\s+/g, ' ').trim(), 'Review Standard · 2 protected');
+  assert.equal(h.q('.team-set-person__fact'), null, 'a path row no longer repeats that everything inside it is protected');
 });
 
 test('Escape and Cancel close the field with nothing sent; a blank or a long path is refused in place without a call', async (t) => {
@@ -297,13 +328,13 @@ test('a conflict reads again and says so; the control shows what the host now ho
   assert.equal(ttl(h).value, String(WEEK), 'the saved value, not the one tried');
 });
 
-test('a writer or reader sees both sections with every control disabled, the sentence as a note and as each title; a click sends nothing', async (t) => {
+test('a writer or reader sees both sections with every control disabled, the sentence as each title and a screen-reader description; a click sends nothing', async (t) => {
   const h = open(t, { admin: false, answers: { projectSettingsGet: settings(3, { protected_paths: ['config'], review_mode: 'second_eyes' }) } });
   await flush();
   for (const control of [mode(h, 'any_writer'), mode(h, 'second_eyes'), ttl(h), model(h), addButton(h), h.q('[data-project-action="review-remove"]')]) {
     assert.equal(control.disabled, true, control.outerHTML.slice(0, 80));
   }
-  assert.deepEqual(notes(h), [ADMIN_ONLY_REVIEW, ADMIN_ONLY_MODEL]);
+  assert.deepEqual(notes(h), [], 'the role reason is the page’s group line, not a note here');
   assert.equal(mode(h, 'any_writer').title, ADMIN_ONLY_REVIEW);
   assert.equal(mode(h, 'second_eyes').title, ADMIN_ONLY_REVIEW);
   assert.equal(addButton(h).title, ADMIN_ONLY_REVIEW);
@@ -311,7 +342,9 @@ test('a writer or reader sees both sections with every control disabled, the sen
   assert.equal(h.q('[data-project-action="review-remove"]').title, ADMIN_ONLY_REVIEW);
   assert.equal(ttl(h).closest('label').title, ADMIN_ONLY_REVIEW);
   assert.equal(model(h).closest('label').title, ADMIN_ONLY_MODEL);
-  assert.equal(h.q('[aria-describedby]') !== null, true, 'the controls point at the visible sentence');
+  assert.equal(mode(h, 'any_writer').closest('[data-review-mode]').getAttribute('aria-describedby'), 'teamReviewWhy', 'the controls point at the description');
+  assert.equal(ttl(h).getAttribute('aria-describedby'), 'teamReviewWhy');
+  assert.equal(model(h).getAttribute('aria-describedby'), 'teamModelWhy');
   mode(h, 'any_writer').click();
   addButton(h).click();
   h.key(mode(h, 'second_eyes'), 'ArrowLeft');
@@ -322,6 +355,39 @@ test('a writer or reader sees both sections with every control disabled, the sen
   assert.equal(ttl(h).value, String(WEEK), 'the select is put back');
   assert.equal(h.q('#teamReviewPath'), null);
   assert.equal(mode(h, 'second_eyes').getAttribute('aria-checked'), 'true', 'the mode as the host holds it');
+});
+
+// D4 A: the role reason is said once by the page's group; here it is only each control's title and an sr-only description.
+test('a non-admin reads no visible "Only ..." note: the controls keep the reason as their title and an sr-only description, in Settings rows', async (t) => {
+  const h = open(t, { admin: false, answers: { projectSettingsGet: settings(3, { protected_paths: ['config', 'docs/plan.md'], carried_names: ['.vscode'] }) } });
+  await flush();
+  h.root.innerHTML = h.review.html() + h.review.modelHtml() + h.review.filesHtml();
+  assert.deepEqual(notes(h).filter((text) => /Only/.test(text)), [], 'no visible admin-only line');
+  assert.equal(mode(h, 'any_writer').title, ADMIN_ONLY_REVIEW);
+  assert.equal(ttl(h).closest('label').title, ADMIN_ONLY_REVIEW);
+  assert.equal(model(h).closest('label').title, ADMIN_ONLY_MODEL);
+  for (const [id, sentence] of [['teamReviewWhy', ADMIN_ONLY_REVIEW], ['teamModelWhy', ADMIN_ONLY_MODEL], ['teamCarryWhy', 'Only jenny-site’s admins can change which folders are carried.']]) {
+    const why = h.q('#' + id);
+    assert.ok(why && why.classList.contains('sr-only') && !why.classList.contains('team-set-note'), id + ' is a screen-reader description');
+    assert.equal(why.textContent, sentence);
+  }
+  const rowOf = (control) => control.closest('.settings-field--row');
+  for (const [control, title] of [[mode(h, 'any_writer'), 'Review policy'], [ttl(h), 'How long a waiting approval is kept'], [model(h), 'Model for new chats in jenny-site']]) {
+    const row = rowOf(control);
+    assert.ok(row, title + ' sits in a Settings row');
+    assert.equal(row.querySelector('.settings-field-title').textContent, title);
+  }
+  assert.match(rowOf(mode(h, 'any_writer')).querySelector('.settings-field-help').textContent, /^Standard: any writer viewing the chat can allow a change, the person who asked Jenny too\. Second Eyes: someone else must allow it/);
+  const github = h.q('[data-settings-field="teamCarryGithubRow"]');
+  assert.equal(github.querySelector('.settings-field-title').textContent, 'Carry .github');
+  assert.equal(github.querySelector('.settings-field-help').textContent, 'Workflows and issue templates travel with uploads and downloads.', 'the help stays for a non-admin');
+  assert.equal(h.q('[data-settings-field="teamCarryVscodeRow"] .settings-field-help').textContent, 'Shared editor settings and tasks travel with uploads and downloads.');
+  assert.equal(h.q('#teamCarryGithub').getAttribute('aria-describedby'), 'teamCarryWhy');
+  assert.equal(h.q('#teamCarryGithub').closest('label').title, 'Only jenny-site’s admins can change which folders are carried.');
+  assert.deepEqual([...h.root.querySelectorAll('.team-set-person__name--path')].map((el) => el.textContent), ['config', 'docs/plan.md']);
+  assert.equal(h.q('[data-team-project-section="review"]').textContent.includes('and everything inside it'), false);
+  assert.equal(h.q('[data-team-project-section="review"] > h3'), null, 'the section heading is an h4');
+  assert.equal(h.q('[data-team-project-section="review"] > h4').textContent.replace(/\s+/g, ' ').trim(), 'Review Standard · 2 protected');
 });
 
 test('a failed read shows its sentence and no controls; refresh() reads again; nothing is read or kept after dispose', async (t) => {
@@ -374,10 +440,10 @@ test('on the open project page: read when the page opens (never at startup), aft
   const order = [...h.view.qa('[data-team-region="project"] [data-team-project-section]')].map((el) => el.dataset.teamProjectSection);
   assert.ok(order.indexOf('review') === order.indexOf('rules') + 1 && order.indexOf('model') === order.indexOf('review') + 1, order.join(','));
   const review = pageSection(h, 'review');
-  assert.match(review.textContent, /Only jenny-site’s admins can change how changes are reviewed\./);
+  assert.match(review.querySelector('#teamReviewWhy').textContent, /^Only jenny-site’s admins can change how changes are reviewed\.$/);
   assert.equal(review.querySelector('[role="radio"]').disabled, true, 'a writer cannot change it');
   assert.equal(h.view.q('[data-team-fold="review"]'), null, 'a writer’s section is not folded');
-  assert.match(pageSection(h, 'model').textContent, /Only jenny-site’s admins can change the project’s model\./);
+  assert.match(pageSection(h, 'model').querySelector('#teamModelWhy').textContent, /^Only jenny-site’s admins can change the project’s model\.$/);
   push({ kind: 'settings_changed', project_id: P2, rev: 5 });
   await flush();
   assert.equal(h.sent('projectSettingsGet').length, 1, 'another project’s change reads nothing');
@@ -387,23 +453,21 @@ test('on the open project page: read when the page opens (never at startup), aft
   assert.equal(pageSection(h, 'review').querySelectorAll('.team-set-person').length, 1);
 });
 
-test('on an admin’s page the Review sits in a fold whose summary says the mode and the count, and a change saves', async (t) => {
+test('on an admin’s page the Review is not folded, its policy row is enabled, and a change saves and the heading’s count follows', async (t) => {
   const { h } = await openProjects({ answers: { projectSettingsGet: settings(4, { protected_paths: ['config', 'docs'] }), projectSettingsSet: (p) => settings(p.expected_rev + 1, { review_mode: p.review_mode, protected_paths: ['config', 'docs'] }) } });
   t.after(h.restore);
   projectRow(h, P2).click();
   await flush();
   h.view.q('.team-page-switch [data-value="settings"]').click(); // the page opens on Home
-  const fold = h.view.q('[data-team-fold="review"]');
-  assert.ok(fold, 'the fold');
-  assert.match(fold.querySelector('summary').textContent, /^Review\s*Standard · 2 protected$/);
-  fold.open = true;
-  fold.dispatchEvent(new h.window.Event('toggle'));
-  const radio = fold.querySelector('[data-value="second_eyes"]');
+  assert.equal(h.view.q('[data-team-fold="review"]'), null, 'no admin fold (D3 A)');
+  const review = () => pageSection(h, 'review');
+  assert.match(review().querySelector(':scope > h4').textContent.replace(/\s+/g, ' ').trim(), /^Review Standard · 2 protected$/);
+  const radio = review().querySelector('[data-value="second_eyes"]');
   assert.equal(radio.disabled, false);
   radio.click();
   await flush();
   assert.deepEqual(h.sent('projectSettingsSet').map((c) => c.payload), [{ team_id: OTHER, project_id: P2, expected_rev: 4, review_mode: 'second_eyes' }]);
-  assert.match(h.view.q('[data-team-fold="review"] summary').textContent, /^Review\s*Second Eyes · 2 protected$/);
+  assert.match(review().querySelector(':scope > h4').textContent.replace(/\s+/g, ' ').trim(), /^Review Second Eyes · 2 protected$/);
 });
 
 // Row 225 wave 4 (owner decision D4): the "Files" section, two switches for the two carriable dot folders.
@@ -433,7 +497,7 @@ test('Files: an admin switches .github on and it saves only carried_names; a non
   await flush();
   reader.root.innerHTML = reader.review.filesHtml();
   assert.equal(reader.q('[data-inv-toggle="teamCarryGithub"]').disabled, true);
-  assert.match(reader.root.textContent, /Only jenny-site’s admins can change which folders are carried\./);
+  assert.match(reader.q('#teamCarryWhy').textContent, /^Only jenny-site’s admins can change which folders are carried\.$/);
   reader.q('[data-inv-toggle="teamCarryGithub"]').click();
   assert.equal(reader.sentOf('projectSettingsSet').length, 0);
 });

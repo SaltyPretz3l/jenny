@@ -405,7 +405,7 @@ test('chat-system-notices-v2.css styles the unified card and legacy fallback', (
 });
 
 test('styles.css imports the system-notices sheet that carries the card styles', () => {
-  const css = fs.readFileSync(path.join(__dirname, '..', 'styles.css'), 'utf8');
+  const css = require('../renderer/shared/stylesheet-manifest').SHEET_ORDER.map((href) => `@import url("./${href}");`).join('\n'); // the cascade (row 236 W1.1)
   assert.ok(
     css.includes('./styles/chat-system-notices-v2.css'),
     'chat-system-notices-v2.css must stay in the import list'

@@ -51,6 +51,7 @@
   }
 
   const LAZY_MODULES = [
+    { src: 'shared/audio-wav-pcm16.js', global: 'sharedAudioWavPcm16' },
     { src: 'renderer/features/renderer-dictation-capture.js', global: 'rendererDictationCapture' },
     { src: 'renderer/features/renderer-dictation-view.js', global: 'rendererDictationView' },
   ];

@@ -179,7 +179,7 @@ test('createRows: a day divider, a run of one member, a Jenny row with its body,
   const jenny = msgs[3];
   assert.equal(jenny.dataset.turnId, 't1');
   assert.equal(jenny.querySelector('.team-avatar').dataset.jenny, 'true');
-  assert.equal(jenny.querySelector('.team-msg__role').textContent, 'model');
+  assert.equal(jenny.querySelector('.team-msg__role'), null, 'C5: Jenny header omits raw model tag');
   // Row 221 C3: what she said comes first, then her line.
   assert.deepEqual([...jenny.querySelector('.team-msg__body').children].map((el) => el.className.split(' ')[0]), ['team-msg__meta', 'team-msg__text', 'team-turn-line']);
   const line = jenny.querySelector('.team-msg__text').nextElementSibling;
@@ -224,7 +224,7 @@ test('createRows: a live body from bodyOf, a foot, a running turn without text h
 test('the rows script loads in the app, where require throws', () => {
   const vm = require('node:vm');
   const source = require('node:fs').readFileSync(require.resolve('../renderer/team/renderer-team-project-rows'), 'utf8');
-  const app = { rendererTeamMessageRow: messageRow, rendererTeamProjectTimeline: tl, stringUtils: require('../renderer/shared/string-utils'), inventory: globalThis.inventory,
+  const app = { rendererTeamMessageRow: messageRow, rendererTeamProjectTimeline: tl, stringUtils: require('../shared/string-utils'), inventory: globalThis.inventory,
     require: (name) => { throw new Error('Check dependency list! ' + name); } };
   app.globalThis = app;
   vm.runInNewContext(source, app);
@@ -304,9 +304,9 @@ test('composerParts: code, @ and attach, the hint, then Ask Jenny (secondary) an
   assert.equal(p.composer, true);
   const left = parse(p.left);
   const icons = [...left.querySelectorAll('.team-icon-btn')];
-  assert.deepEqual(icons.map((b) => b.getAttribute('aria-label')), ['Code block', 'Mention or insert a file', 'Link a chat, a board or a decision (or type #)', 'Attach files', 'Dictate']);
-  assert.deepEqual(icons.slice(0, 4).map((b) => [b.dataset.projectAction, b.disabled]), [['code', false], ['at-file', false], ['ref-open', false], ['attach', false]]);
-  assert.equal(icons[1].title, 'Mention a teammate, Jenny or a project file (or type @)');
+  assert.deepEqual(icons.map((b) => b.getAttribute('aria-label')), ['Mention or insert a file', 'Link a chat, a board or a decision (or type #)', 'Code block', 'Attach files', 'Dictate']);
+  assert.deepEqual(icons.slice(0, 4).map((b) => [b.dataset.projectAction, b.disabled]), [['at-file', false], ['ref-open', false], ['code', false], ['attach', false]]);
+  assert.equal(icons[0].title, 'Mention a teammate, Jenny or a project file (or type @)');
   assert.equal(icons[3].title, 'Attach files or images');
   assert.deepEqual([icons[4].disabled, icons[4].title], [true, 'Turn on dictation in Settings to use it here.']);
   const hint = left.querySelector('.team-composer__hint');

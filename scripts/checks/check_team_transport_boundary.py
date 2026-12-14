@@ -100,7 +100,11 @@ TEST_UTILS = "test-utils"
 MAIN_SOURCE = (*BRIDGE_CRATE_DIR, "src", "main.rs")
 MAIN_TRUST = re.compile(r"\b(?:RunOptions|relay_tls|CaTlsConfig|run_host_with|run_member_with)\b|insecure")
 SKIP_VERIFY = "insecure_skip_verify"
-PACKAGING_SCRIPT = ("scripts", "packaging", "build_team_bridge.py")
+PACKAGING_SCRIPTS = (
+    ("scripts", "packaging", "build_team_bridge.py"),
+    ("scripts", "packaging", "build_rust_artifact.py"),
+)
+PACKAGING_SCRIPT = PACKAGING_SCRIPTS[0]
 # Rule 11.
 IROH_RELAY = "iroh-relay"
 IROH_RELAY_IN_RUST = "iroh_relay"
@@ -305,20 +309,24 @@ def _rust_line_hit(rel: Path, line: str) -> str | None:
 
 
 def scan_packaging(root: Path) -> list[str]:
-    """Rule 10: the packaging script builds the binary with no cargo feature."""
-    script = root.joinpath(*PACKAGING_SCRIPT)
-    if not script.is_file():
-        return []
-    try:
-        lines = script.read_text(encoding="utf-8").splitlines()
-    except (OSError, UnicodeError) as error:
-        return [f"{script.relative_to(root)}: cannot scan source: {type(error).__name__}"]
-    rel = script.relative_to(root)
-    return [
-        f"{rel}:{number}: {line.strip()[:160]}  [test-only relay trust reachable]"
-        for number, line in enumerate(lines, start=1)
-        if PACKAGING_FEATURES.search(line)
-    ]
+    """Rule 10: the packaging scripts build the binary with no cargo feature."""
+    violations: list[str] = []
+    for parts in PACKAGING_SCRIPTS:
+        script = root.joinpath(*parts)
+        if not script.is_file():
+            continue
+        try:
+            lines = script.read_text(encoding="utf-8").splitlines()
+        except (OSError, UnicodeError) as error:
+            violations.append(f"{script.relative_to(root)}: cannot scan source: {type(error).__name__}")
+            continue
+        rel = script.relative_to(root)
+        violations.extend(
+            f"{rel}:{number}: {line.strip()[:160]}  [test-only relay trust reachable]"
+            for number, line in enumerate(lines, start=1)
+            if PACKAGING_FEATURES.search(line)
+        )
+    return violations
 
 
 def scan_rust(root: Path) -> list[str]:

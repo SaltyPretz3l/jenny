@@ -133,6 +133,18 @@
     var ariaBusy = ariaBoolean(o.ariaBusy);
     var role = sanitizeToken(o.role, '');
     var tabIndex = Number.isInteger(o.tabIndex) ? o.tabIndex : null;
+    var extraAttrs = '';
+    if (o.attrs && typeof o.attrs === 'object') {
+      var attrKeys = Object.keys(o.attrs);
+      for (var j = 0; j < attrKeys.length; j += 1) {
+        var attrName = String(attrKeys[j] || '').trim();
+        if (!/^(?:data-|aria-)[a-z][a-z0-9-]*$/.test(attrName)) continue;
+        var attrVal = o.attrs[attrName];
+        if (attrVal === false || attrVal == null) continue;
+        if (attrVal === true) extraAttrs += attrName.indexOf('aria-') === 0 ? ' ' + attrName + '="true"' : ' ' + attrName;
+        else extraAttrs += ' ' + attrName + '="' + escapeHtml(attrVal) + '"';
+      }
+    }
     var content = typeof o.trustedHtml === 'string' ? o.trustedHtml : escapeHtml(label);
     return '<button'
       + ' type="button"'
@@ -141,6 +153,7 @@
       + (id ? ' data-action="' + id + '"' : '')
       + (role ? ' role="' + escapeHtml(role) + '"' : '')
       + (o.disabled === true ? ' disabled' : '')
+      + (o.hidden === true ? ' hidden' : '')
       + (o.ariaLabel ? ' aria-label="' + escapeHtml(o.ariaLabel) + '"' : '')
       + (ariaExpanded ? ' aria-expanded="' + ariaExpanded + '"' : '')
       + (ariaHaspopup ? ' aria-haspopup="' + ariaHaspopup + '"' : '')
@@ -153,11 +166,90 @@
       + (typeof o.style === 'string' && o.style ? ' style="' + escapeHtml(o.style) + '"' : '')
       + (tabIndex !== null ? ' tabindex="' + tabIndex + '"' : '')
       + dataset
+      + extraAttrs
       + '>'
       + content
       + '</button>';
   }
 
+  /**
+   * Build a DOM button element using the same class/attribute contract as actionButton().
+   * Keeps createElement('button') inside renderer/inventory/.
+   * @param {Document} doc
+   * @param {Object} [opts]
+   * @returns {HTMLButtonElement}
+   */
+  function createElement(doc, opts) {
+    var o = opts || {};
+    var documentRef = doc || (typeof document !== 'undefined' ? document : null);
+    var el = documentRef.createElement('button');
+    el.type = typeof o.type === 'string' && o.type ? o.type : 'button';
+    var variant = sanitizeToken(o.variant, 'secondary');
+    if (!ALLOWED_VARIANTS[variant]) variant = 'secondary';
+    var size = sanitizeToken(o.size, 'md');
+    if (!ALLOWED_SIZES[size]) size = 'md';
+    var extraClassName = sanitizeClassName(o.className);
+    var btnClasses = 'btn';
+    if (variant !== 'secondary') btnClasses += ' btn--' + variant;
+    if (size !== 'md') btnClasses += ' btn--' + size;
+    var cls = o.plain === true
+      ? extraClassName
+      : btnClasses + (extraClassName ? ' ' + extraClassName : '');
+    if (cls) el.className = cls;
+    var domId = sanitizeDomId(o.domId);
+    if (domId) el.id = domId;
+    var id = sanitizeToken(o.id, '');
+    if (id) el.setAttribute('data-action', id);
+    var role = sanitizeToken(o.role, '');
+    if (role) el.setAttribute('role', role);
+    if (o.disabled === true) el.disabled = true;
+    if (o.hidden === true) el.hidden = true;
+    if (o.ariaLabel) el.setAttribute('aria-label', String(o.ariaLabel));
+    var ariaExpanded = ariaBoolean(o.ariaExpanded);
+    if (ariaExpanded) el.setAttribute('aria-expanded', ariaExpanded);
+    var ALLOWED_HASPOPUP = { true: 1, menu: 1, listbox: 1, tree: 1, grid: 1, dialog: 1 };
+    if (ALLOWED_HASPOPUP[String(o.ariaHaspopup || '')]) {
+      el.setAttribute('aria-haspopup', String(o.ariaHaspopup));
+    }
+    if (o.ariaControls) el.setAttribute('aria-controls', String(o.ariaControls));
+    var ariaPressed = ariaBoolean(o.ariaPressed);
+    if (ariaPressed) el.setAttribute('aria-pressed', ariaPressed);
+    var ariaSelected = ariaBoolean(o.ariaSelected);
+    if (ariaSelected) el.setAttribute('aria-selected', ariaSelected);
+    if (ariaBoolean(o.ariaBusy) === 'true') el.setAttribute('aria-busy', 'true');
+    if (o.title) el.title = String(o.title);
+    if (o.ariaDescription) el.setAttribute('aria-description', String(o.ariaDescription));
+    if (Number.isInteger(o.tabIndex)) el.tabIndex = o.tabIndex;
+    if (o.dataset && typeof o.dataset === 'object') {
+      var keys = Object.keys(o.dataset);
+      for (var i = 0; i < keys.length; i += 1) {
+        var rawKey = keys[i];
+        var datasetKey = sanitizeDatasetKey(rawKey);
+        if (!datasetKey) continue;
+        el.setAttribute('data-' + datasetKey, String(o.dataset[rawKey]));
+      }
+    }
+    if (o.attrs && typeof o.attrs === 'object') {
+      var attrKeys = Object.keys(o.attrs);
+      for (var j = 0; j < attrKeys.length; j += 1) {
+        var attrName = String(attrKeys[j] || '').trim();
+        if (!/^(?:data-|aria-)[a-z][a-z0-9-]*$/.test(attrName)) continue;
+        var attrVal = o.attrs[attrName];
+        if (attrVal === false || attrVal == null) continue;
+        el.setAttribute(attrName, attrVal === true ? (attrName.indexOf('aria-') === 0 ? 'true' : '') : String(attrVal));
+      }
+    }
+    if (typeof o.trustedHtml === 'string') {
+      el.innerHTML = o.trustedHtml;
+    } else if (o.textContent != null) {
+      el.textContent = String(o.textContent);
+    } else if (o.label != null) {
+      el.textContent = String(o.label);
+    }
+    return el;
+  }
+
+  actionButton.createElement = createElement;
   actionButton.escapeHtml = escapeHtml;
   actionButton.sanitizeToken = sanitizeToken;
   actionButton.sanitizeClassName = sanitizeClassName;

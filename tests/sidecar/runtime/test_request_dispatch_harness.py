@@ -600,3 +600,38 @@ def test_turn_diagnostic_initialized_flag_propagated() -> None:
     )
     assert outcome is not None
     assert outcome.initialized is False
+
+
+def test_f22_harness_rpc_before_first_initialize_answers_not_ready_without_configuring(
+    monkeypatch,
+) -> None:
+    from sidecar.ai.container import BrainContainer
+
+    container = BrainContainer()
+    configure_calls = []
+    monkeypatch.setattr(
+        container,
+        "configure",
+        lambda *args, **kwargs: configure_calls.append((args, kwargs)),
+    )
+
+    inspect_outcome = process_harness_method(
+        HARNESS_INSPECT_METHOD, 301, {"accept_version": API_VERSION}, False, container,
+    )
+    assert inspect_outcome is not None
+    assert inspect_outcome.response["error"]["code"] == INTERNAL_ERROR_CODE
+    assert "runtime not ready" in inspect_outcome.response["error"]["message"]
+    assert inspect_outcome.response["error"]["data"]["reason"] == "runtime_not_ready"
+
+    diag_outcome = process_harness_method(
+        HARNESS_TURN_DIAGNOSTIC_METHOD,
+        302,
+        {"accept_version": API_VERSION, "request_id": "req-1"},
+        False,
+        container,
+    )
+    assert diag_outcome is not None
+    assert diag_outcome.response["error"]["code"] == INTERNAL_ERROR_CODE
+    assert "runtime not ready" in diag_outcome.response["error"]["message"]
+    assert diag_outcome.response["error"]["data"]["reason"] == "runtime_not_ready"
+    assert configure_calls == []

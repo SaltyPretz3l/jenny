@@ -15,9 +15,7 @@ const { PRIMARY_PROTECTED, isPrimaryRole } = require('../backend/primary-session
 
 const REVIEW_DECISIONS = new Set(['auto', 'ask', 'deny', 'dismiss']);
 
-function isPlainRecord(value) {
-  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
-}
+const { isRecord: isPlainRecord } = require('../value-utils');
 
 function hasExactKeys(value, keys) {
   if (!isPlainRecord(value)) return false;
@@ -179,7 +177,6 @@ class ProjectApplicationService {
     projectStore,
     projectAuthority,
     sessionStore,
-    shadowStore = null,
     permissionStore,
     isSessionBusy,
     onPermissionChanged = () => {},
@@ -216,7 +213,6 @@ class ProjectApplicationService {
     this._projectStore = projectStore;
     this._authority = projectAuthority;
     this._sessions = sessionStore;
-    this._shadow = shadowStore;
     this._permissions = permissionStore;
     this._isSessionBusy = isSessionBusy;
     this._resolveWorkspaceProject = typeof resolveWorkspaceProject === 'function'
@@ -236,7 +232,6 @@ class ProjectApplicationService {
       projects: projectService,
       projectStore,
       sessions: sessionStore,
-      shadow: shadowStore,
       permissions: permissionStore,
       isSessionBusy,
       sessionIsBusy,
@@ -363,8 +358,34 @@ class ProjectApplicationService {
     });
     if (blocked) return blocked;
     const result = this._projectResult(bound);
-    if (result.ok && !result.unchanged) this._folderStatus.invalidate();
+    if (result.ok && !result.unchanged) {
+      this._clearProjectSessionWorktrees(projectId);
+      this._folderStatus.invalidate();
+    }
     return result;
+  }
+
+  _clearProjectSessionWorktrees(projectId) {
+    if (typeof this._sessions.setSessionWorktreePath !== 'function') return;
+    let records;
+    try {
+      records = typeof this._sessions.listSessionRecords === 'function'
+        ? this._sessions.listSessionRecords()
+        : this._sessions.listSessions?.();
+    } catch (_error) {
+      return;
+    }
+    if (!Array.isArray(records)) return;
+    for (const record of records) {
+      if (record?.project_id !== projectId || !record?.id) continue;
+      if (this._sessions.getSessionWorktreePath?.(record.id)) {
+        try {
+          this._sessions.setSessionWorktreePath(record.id, null, { durable: true });
+        } catch (_error) {
+          // Best-effort cleanup; failing to clear one chat never aborts the committed root bind.
+        }
+      }
+    }
   }
 
   _projectRootBusyFailure(projectId) {
@@ -526,12 +547,13 @@ class ProjectApplicationService {
       // An unavailable lifecycle registry cannot prove that assignment is safe.
     }
     if (busy || sessionIsBusy(summary)) return projectFailure('session_busy');
-    if (summary.project_id === projectId) return { ok: true, session: summary, unchanged: true };
+    if (summary.project_id === projectId && !this._sessions.getSessionWorktreePath?.(sessionId)) {
+      return { ok: true, session: summary, unchanged: true };
+    }
     const session = this._sessions.getSession(sessionId);
     if (!session || sessionIsBusy(session)) return projectFailure('session_busy');
     const updated = assignSessionProjectDurably({
       sessionStore: this._sessions,
-      shadowStore: this._shadow,
       sessionId,
       projectId,
     });

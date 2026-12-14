@@ -33,6 +33,7 @@ MAX_PARALLEL_CHECKS = 6
 
 CHECKS = [
     "check_boundary.py",
+    "check_js_layer_boundary.py",
     "check_team_transport_boundary.py",
     "check_no_port_bundle_runtime_imports.py",
     "check_backend_seam_boundary.py",
@@ -104,10 +105,15 @@ def _forward_passing_output(check: str, stdout: str, stderr: str) -> None:
         print(f"  ... {hidden} more line(s); run scripts/checks/{check} to see them")
 
 
+CHECK_ARGS: dict[str, tuple[str, ...]] = {
+    "check_dead_code_candidates.py": ("--strict",),
+}
+
+
 def _run_check(check: str) -> tuple[subprocess.CompletedProcess[str] | None, str, float]:
     check_started = time.perf_counter()
     script = ROOT / "scripts" / "checks" / check
-    command = [sys.executable, str(script)]
+    command = [sys.executable, str(script), *CHECK_ARGS.get(check, ())]
     try:
         result = run_bounded(
             command,

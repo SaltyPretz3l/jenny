@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import os
 import subprocess
 import sys
 import threading
@@ -13,12 +14,14 @@ from types import SimpleNamespace
 import pytest
 
 from sidecar.ai.tools.builtins import owned_process as owned_process_module
+from sidecar.ai.tools.builtins import owned_process_termination
 from sidecar.ai.tools.builtins.owned_process import (
     OwnedProcess,
     OwnedProcessService,
     OwnedProcessShutdownError,
 )
 from sidecar.runtime import external_child_env, owned_process_tracking
+from tests.sidecar._platform_skips import windows_only
 
 
 @pytest.mark.parametrize("failing_stream", ["stdout", "stderr"])
@@ -153,7 +156,7 @@ def test_posix_spawn_shutdown_race_terminates_but_quarantines_without_tree_proof
         if not group_members:
             raise ProcessLookupError
         group_signals.append((process_group_id, sent_signal))
-        if sent_signal == getattr(owned_process_module.signal, "SIGKILL", None):
+        if sent_signal == getattr(owned_process_termination.signal, "SIGKILL", None):
             group_members.clear()
             process.returncode = -9
 
@@ -162,8 +165,14 @@ def test_posix_spawn_shutdown_race_terminates_but_quarantines_without_tree_proof
         "os",
         SimpleNamespace(name="posix", killpg=_killpg),
     )
+    # The shutdown-race cancel terminates through the termination mixin.
     monkeypatch.setattr(
-        owned_process_module,
+        owned_process_termination,
+        "os",
+        SimpleNamespace(name="posix", killpg=_killpg),
+    )
+    monkeypatch.setattr(
+        owned_process_termination,
         "signal",
         SimpleNamespace(SIGTERM=sigterm, SIGKILL=sigkill),
     )
@@ -254,6 +263,7 @@ def test_post_launch_failure_quarantines_when_kill_cannot_be_proven(
     observed = []
     service = OwnedProcessService(max_active=1, max_queued=0)
     monkeypatch.setattr(owned_process_module, "os", SimpleNamespace(name="nt"))
+    monkeypatch.setattr(owned_process_termination, "os", SimpleNamespace(name="nt"))
     monkeypatch.setattr(owned_process_module, "WindowsJobObject", _Job)
     monkeypatch.setattr(owned_process_module.subprocess, "Popen", lambda *_a, **_kw: process)
     monkeypatch.setattr(service, "_kill_windows_process_tree", lambda _pid: None)
@@ -394,9 +404,11 @@ def test_exited_group_sweep_signals_only_a_populated_group(
             return
         sent.append(str(sent_signal))
 
-    monkeypatch.setattr(owned_process_module, "os", SimpleNamespace(name="posix", killpg=_killpg))
     monkeypatch.setattr(
-        owned_process_module, "signal", SimpleNamespace(SIGTERM="TERM", SIGKILL="KILL")
+        owned_process_termination, "os", SimpleNamespace(name="posix", killpg=_killpg)
+    )
+    monkeypatch.setattr(
+        owned_process_termination, "signal", SimpleNamespace(SIGTERM="TERM", SIGKILL="KILL")
     )
 
     OwnedProcessService._terminate_exited_process_group(4242)
@@ -427,7 +439,7 @@ def test_terminate_never_signals_the_group_of_a_reaped_posix_root(
 ) -> None:
     group_calls: list[tuple[int, object]] = []
     monkeypatch.setattr(
-        owned_process_module,
+        owned_process_termination,
         "os",
         SimpleNamespace(name="posix", killpg=lambda *args: group_calls.append(args)),
     )
@@ -467,3 +479,24 @@ def test_cancel_skips_the_second_terminate_once_the_root_exited(
     assert terminations == [id(owned)], "one tree kill is enough once the root is gone"
     assert verdict.cleanup == "confirmed"
     assert service.snapshot().active == 0
+
+
+@windows_only("console sharing is a Windows property")
+def test_a_command_tree_never_shares_the_sidecars_console(tmp_path: Path) -> None:
+    # 2026-12-14 review F1: Jenny died mid test suite with no log line. A console
+    # control event raised in a command's tree reached every process on the
+    # sidecar's console; each command now gets its own hidden console.
+    probe = (
+        "import ctypes; a = (ctypes.c_uint32 * 64)(); "
+        "n = ctypes.windll.kernel32.GetConsoleProcessList(a, 64); "
+        "print(' '.join(str(pid) for pid in a[:n]))"
+    )
+
+    result = OwnedProcessService(max_active=1, max_queued=0).run(
+        [sys.executable, "-c", probe], cwd=tmp_path, timeout_seconds=30,
+    )
+
+    assert result.returncode == 0, result.stderr
+    console_pids = {int(pid) for pid in result.stdout.split()}
+    assert console_pids, "the command has a console of its own"
+    assert os.getpid() not in console_pids

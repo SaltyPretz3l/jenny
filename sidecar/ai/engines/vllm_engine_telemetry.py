@@ -9,14 +9,14 @@ provider identity; this mixin only talks to the turn diagnostics store.
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
+from sidecar.ai.engines.local_engine_common import _LocalEngineCommonMixin
 from sidecar.ai.engines.vllm_sse_stream import provider_prompt_cache_counts, provider_timings
 from sidecar.runtime.diagnostics import log_event
 from sidecar.runtime.local_engine.request_context import (
     consume_provider_call_purpose,
     current_diagnostics_store,
-    current_time_to_first_visible_token_ms,
 )
 
 logger = logging.getLogger(__name__)
@@ -26,18 +26,32 @@ def _ms_to_ns(value_ms: float) -> int | None:
     return int(value_ms * 1_000_000) if value_ms > 0 else None
 
 
-class _VLLMTelemetryMixin:
+def _payload_reasoning_effort(
+    payload: dict[str, Any] | None, *, think_enabled: bool
+) -> str | None:
+    if isinstance(payload, dict):
+        direct = payload.get("reasoning_effort")
+        if isinstance(direct, str) and direct.strip():
+            return direct.strip().lower()
+        template_kwargs = payload.get("chat_template_kwargs")
+        if isinstance(template_kwargs, dict):
+            nested = template_kwargs.get("reasoning_effort")
+            if isinstance(nested, str) and nested.strip():
+                return nested.strip().lower()
+            enable_thinking = template_kwargs.get("enable_thinking")
+            if enable_thinking is False:
+                return "none"
+            if enable_thinking is True:
+                return "automatic"
+    return "automatic" if think_enabled else None
+
+
+class _VLLMTelemetryMixin(_LocalEngineCommonMixin):
     """Provider-request telemetry; every other attribute belongs to the host."""
 
     model_name: str | None
     _DISPLAY_NAME: str
     _PROVIDER_LABEL: str
-
-    if TYPE_CHECKING:
-
-        def _request_id(self) -> str: ...
-
-        def _current_request_context(self) -> dict[str, Any] | None: ...
 
     def _record_provider_request(  # noqa: PLR0913  # telemetry
         self,
@@ -50,12 +64,18 @@ class _VLLMTelemetryMixin:
         tool_capable: bool,
         tool_payload_bytes: int = 0,
         provider_sampler: dict[str, Any] | None = None,
+        provider_reasoning_effort: str | None = None,
         final_output_tokens: int | None = None,
         thinking_headroom_tokens: int = 0,
     ) -> None:
         # Consumed before the guard: the tag is for THIS call whether or
         # not it is recorded, never for the next one.
         purpose = consume_provider_call_purpose(self) or "turn"
+        effective_reasoning_effort = (
+            str(provider_reasoning_effort).strip().lower()
+            if isinstance(provider_reasoning_effort, str) and provider_reasoning_effort.strip()
+            else _payload_reasoning_effort(provider_sampler, think_enabled=think_enabled)
+        )
         request_id = self._request_id()
         if not request_id:
             return
@@ -77,6 +97,7 @@ class _VLLMTelemetryMixin:
             data={
                 "model": self.model_name,
                 "think_enabled": think_enabled,
+                "provider_reasoning_effort": effective_reasoning_effort,
                 "num_predict": num_predict,
                 "temperature": temperature,
                 "message_count": message_count,
@@ -92,6 +113,7 @@ class _VLLMTelemetryMixin:
         store.record_provider_request(
             request_id=request_id,
             think_enabled=think_enabled,
+            provider_reasoning_effort=effective_reasoning_effort,
             num_predict=num_predict,
             temperature=temperature,
             message_count=message_count,
@@ -172,9 +194,6 @@ class _VLLMTelemetryMixin:
             eval_duration_ns=_ms_to_ns(predicted_ms),
             provider_label=self._PROVIDER_LABEL,
         )
-
-    def _current_time_to_first_token_ms(self) -> float:
-        return current_time_to_first_visible_token_ms(self)
 
     def _complete_provider_request(
         self, *, outcome: str = "completed", finish_reason: str | None = None

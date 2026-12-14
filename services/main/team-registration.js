@@ -45,6 +45,7 @@ const { resolveManagedServerOwner } = require('../backend/managed-server-owner')
 const { resolveOpenAICompatibleApiUrl } = require('../backend/managed-sidecar-config-model');
 const { isTeamModelId, liveTeamSelection } = require('../backend/team-engine-models');
 const { clearModelListCaches } = require('../backend/backend-model-list');
+const { isBackendRuntimeReady } = require('../backend/backend-observed-status');
 const { TEAM_DIR, TEAM_DIR_NAME } = require('./team-data-probe');
 
 function noop() {}
@@ -78,12 +79,12 @@ function whenBackendReady(backendService, fn) {
   if (!backendService || typeof backendService.on !== 'function') return noop;
   let status;
   try { status = backendService.getBackendStatus?.() || null; } catch { status = null; }
-  if (status && STARTED_PHASES.has(status.phase)) {
+  if (status && (isBackendRuntimeReady(status) || STARTED_PHASES.has(status.phase))) {
     const handle = setImmediate(fn);
     return () => clearImmediate(handle);
   }
   const onStatus = (next) => {
-    if (!STARTED_PHASES.has(next?.phase)) return;
+    if (!isBackendRuntimeReady(next) && !STARTED_PHASES.has(next?.phase)) return;
     backendService.off?.('backend-status', onStatus);
     fn();
   };
@@ -131,12 +132,15 @@ function clearTeamSelection(backend, teamId = null) {
   if (isTeamModelId(backend.currentModel)) backend.currentModel = '';
 }
 
-// The member's own work for GPU sharing: the backend's own active-stream rule.
+// The member's own work for GPU sharing: active chats or a model load in flight.
 function sharingIsBusy(backendService) {
   let streams = null;
+  let statusMod = null;
   return () => {
     streams = streams || require('../backend/backend-chat-stream');
-    return streams.hasActiveChatStreams(backendService);
+    if (streams.hasActiveChatStreams(backendService)) return true;
+    statusMod = statusMod || require('../backend/local-engine-status');
+    return statusMod.isModelLoadingOrPending(backendService);
   };
 }
 

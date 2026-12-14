@@ -107,10 +107,19 @@
     const textField = resolvePrimitive(options.textField, 'inventoryTextField', '../inventory/text-field');
     const onOpenFrame = typeof options.onOpenFrame === 'function' ? options.onOpenFrame : () => {};
     const getStartHint = typeof options.getStartHint === 'function' ? options.getStartHint : () => '';
+    const frameSource = (() => {
+      const view = (typeof options.getMountEl === 'function' && options.getMountEl()?.ownerDocument?.defaultView) || globalRef;
+      if (typeof options.requestFrame === 'function') return [options.requestFrame, options.cancelFrame];
+      if (typeof view.requestAnimationFrame === 'function') return [(fn) => view.requestAnimationFrame(fn), (id) => view.cancelAnimationFrame?.(id)];
+      return [(fn) => setTimeout(fn, 16), (id) => clearTimeout(id)];
+    })();
+    const requestFrame = frameSource[0];
+    const cancelFrame = typeof frameSource[1] === 'function' ? frameSource[1] : () => {};
 
     let built = null; // { mount, root, status, buttons, regions }
     let painted = new Map(); // region element -> the markup last written
     let scheduled = false;
+    let frameHandle = null; // a console-only repaint waiting for the next frame
     let disposed = false;
     let off = null;
     // What was typed into the console here, oldest first; `cursor` walks it, `draft` holds the line being typed.
@@ -403,8 +412,18 @@
       paintConsole(s);
     }
 
-    function scheduleRender() {
-      if (scheduled || disposed) return;
+    function scheduleRender(why) {
+      if (disposed) return;
+      if (why === 'console') {
+        // Output arrives as one event per chunk: paint it once a frame, not once an event.
+        if (frameHandle !== null || scheduled) return;
+        frameHandle = requestFrame(() => {
+          frameHandle = null;
+          render();
+        });
+        return;
+      }
+      if (scheduled) return;
       scheduled = true;
       Promise.resolve().then(() => {
         scheduled = false;
@@ -510,6 +529,8 @@
 
     function dispose() {
       disposed = true;
+      if (frameHandle !== null) cancelFrame(frameHandle);
+      frameHandle = null;
       if (typeof off === 'function') off();
       off = null;
       unbind();

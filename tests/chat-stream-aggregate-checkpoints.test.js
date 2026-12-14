@@ -14,7 +14,6 @@ const {
 const {
   buildFeatureFlags,
   FEATURE_OVERRIDE_KEYS,
-  INTERNAL_FEATURE_FLAG_KEYS,
 } = require('../services/feature-flags');
 const {
   canonicalEvent,
@@ -25,7 +24,6 @@ const {
 
 function checkpointCtx(overrides = {}) {
   const ctx = makeCtx({
-    canonicalBridgeEnabled: false,
     textSegmentIndex: 0,
     ...overrides,
   });
@@ -97,12 +95,12 @@ test('aggregate_checkpoints is internal, DEFAULT-ON, with the documented env rol
     buildFeatureFlags({ JENNY_ENABLE_AGGREGATE_CHECKPOINTS: '1' }).aggregate_checkpoints,
     true
   );
-  assert.ok(INTERNAL_FEATURE_FLAG_KEYS.includes('aggregate_checkpoints'));
+  assert.equal(FEATURE_OVERRIDE_KEYS.includes('aggregate_checkpoints'), false);
   assert.ok(!FEATURE_OVERRIDE_KEYS.includes('aggregate_checkpoints'));
 });
 
 test('flag OFF emits the byte-identical legacy aggregate shape across 50 deltas', () => {
-  const ctx = makeCtx({ canonicalBridgeEnabled: false, textSegmentIndex: 0 });
+  const ctx = makeCtx({ textSegmentIndex: 0 });
   ctx.service.featureFlags.aggregate_checkpoints = false;
   let aggregate = '';
 
@@ -115,6 +113,7 @@ test('flag OFF emits the byte-identical legacy aggregate shape across 50 deltas'
       type: 'delta',
       content,
       aggregate,
+      tokenSequence: index + 1,
       requestId: 'stream-1',
     };
     assert.equal(JSON.stringify(payload), JSON.stringify(preChangeReference));
@@ -128,7 +127,7 @@ test('flag OFF emits the byte-identical legacy aggregate shape across 50 deltas'
 // key on every flag-off coalesced frame that the pre-change bridge never emitted.
 // The rollback promise is about what reaches the renderer, so assert it there.
 test('flag OFF coalesced frames are byte-identical to the pre-change bridge shape', () => {
-  const ctx = makeCtx({ canonicalBridgeEnabled: false, textSegmentIndex: 0 });
+  const ctx = makeCtx({ textSegmentIndex: 0 });
   ctx.service.featureFlags.aggregate_checkpoints = false;
   for (const chunk of ['a', 'b', 'c', 'd', 'e', 'f']) emitToken(ctx, chunk);
 
@@ -138,11 +137,11 @@ test('flag OFF coalesced frames are byte-identical to the pre-change bridge shap
   const [first, second] = coalesceFrames(deltaPayloads(ctx), 3);
   assert.equal(
     JSON.stringify(first),
-    JSON.stringify({ type: 'delta', content: 'abc', aggregate: 'abc', requestId: 'stream-1' })
+    JSON.stringify({ type: 'delta', content: 'abc', aggregate: 'abc', tokenSequence: 3, requestId: 'stream-1' })
   );
   assert.equal(
     JSON.stringify(second),
-    JSON.stringify({ type: 'delta', content: 'def', aggregate: 'abcdef', requestId: 'stream-1' })
+    JSON.stringify({ type: 'delta', content: 'def', aggregate: 'abcdef', tokenSequence: 6, requestId: 'stream-1' })
   );
 });
 
@@ -229,7 +228,7 @@ test('reasoning phase transition carries a checkpoint using the existing phase k
 
 test('terminal text_part_completed delta carries a checkpoint', (t) => {
   t.mock.method(Date, 'now', () => 60_000);
-  const ctx = checkpointCtx({ canonicalBridgeEnabled: true });
+  const ctx = checkpointCtx();
 
   emitToken(ctx, 'a');
   emitToken(ctx, 'b');
@@ -289,7 +288,7 @@ test('50 KB reply checkpoint wire bytes stay far below rollback bytes', (t) => {
   t.mock.method(Date, 'now', () => nowMs);
   const payloadsFor = (enabled) => {
     nowMs = 90_000;
-    const ctx = makeCtx({ canonicalBridgeEnabled: false, textSegmentIndex: 0 });
+    const ctx = makeCtx({ textSegmentIndex: 0 });
     ctx.service.featureFlags.aggregate_checkpoints = enabled;
     for (let index = 0; index < 1_000; index += 1) {
       emitToken(ctx, 'x'.repeat(50));
@@ -368,7 +367,7 @@ test('producer to renderer round trip reconstructs the exact text under coalesci
       // 2 s net regularly; 50 ms is the production frame cadence.
       for (const msPerDelta of [0, 50, 900]) {
         nowMs = 100_000;
-        const ctx = makeCtx({ canonicalBridgeEnabled: false, textSegmentIndex: 0 });
+        const ctx = makeCtx({ textSegmentIndex: 0 });
         ctx.service.featureFlags = { ...ctx.service.featureFlags, aggregate_checkpoints: flagOn };
         let expected = '';
         for (let index = 0; index < 400; index += 1) {

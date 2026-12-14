@@ -16,7 +16,7 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   const windowRef = typeof globalThis !== 'undefined' ? globalThis : {};
-  const stringUtils = windowRef.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null);
+  const stringUtils = windowRef.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null);
   const actionButton = windowRef.inventoryActionButton || (typeof require === 'function' ? require('../inventory/action-button') : null);
   if (!stringUtils || typeof actionButton !== 'function') {
     throw new Error('rendererOpenLoopRow: string-utils and inventory/action-button must load first');

@@ -4,25 +4,22 @@ use std::ffi::c_void;
 use std::mem::{size_of, zeroed};
 use std::ptr::{null, null_mut};
 
+use jenny_win_proc::{
+    cmdline::wide, inheritable_security_attributes, open_nul, HandleListAttribute,
+};
 use windows_sys::Win32::Foundation::{
     SetHandleInformation, GENERIC_READ, HANDLE, HANDLE_FLAG_INHERIT,
 };
-use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
-use windows_sys::Win32::Storage::FileSystem::{
-    CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING,
-};
 use windows_sys::Win32::System::Pipes::CreatePipe;
 use windows_sys::Win32::System::Threading::{
-    CreateProcessW, DeleteProcThreadAttributeList, InitializeProcThreadAttributeList, ResumeThread,
-    TerminateProcess, UpdateProcThreadAttribute, CREATE_NO_WINDOW, CREATE_SUSPENDED,
-    CREATE_UNICODE_ENVIRONMENT, EXTENDED_STARTUPINFO_PRESENT, LPPROC_THREAD_ATTRIBUTE_LIST,
-    PROCESS_INFORMATION, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, STARTF_USESHOWWINDOW,
-    STARTF_USESTDHANDLES, STARTUPINFOEXW, STARTUPINFOW,
+    CreateProcessW, ResumeThread, TerminateProcess, CREATE_NO_WINDOW, CREATE_SUSPENDED,
+    CREATE_UNICODE_ENVIRONMENT, EXTENDED_STARTUPINFO_PRESENT, PROCESS_INFORMATION,
+    STARTF_USESHOWWINDOW, STARTF_USESTDHANDLES, STARTUPINFOEXW, STARTUPINFOW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNOACTIVATE;
 
-use super::handle::Handle;
 use super::jobobject::Job;
+use jenny_win_proc::OwnedHandle as Handle;
 
 /// What a started run hands back.
 pub struct Spawned {
@@ -32,41 +29,9 @@ pub struct Spawned {
     pub stderr: Handle,
 }
 
-fn wide(text: &str) -> Vec<u16> {
-    text.encode_utf16().chain(std::iter::once(0)).collect()
-}
-
-/// The `NUL` device opened for reading, inheritable.
-fn open_nul() -> Option<Handle> {
-    let attributes = inheritable();
-    let name = wide("NUL");
-    // SAFETY: `name` is a NUL-terminated UTF-16 string and `attributes` a fully initialised struct, both
-    // alive for the call; the template handle is null as the API allows.
-    let raw = unsafe {
-        CreateFileW(
-            name.as_ptr(),
-            GENERIC_READ,
-            FILE_SHARE_READ | FILE_SHARE_WRITE,
-            &attributes,
-            OPEN_EXISTING,
-            FILE_ATTRIBUTE_NORMAL,
-            null_mut(),
-        )
-    };
-    Handle::from_raw(raw)
-}
-
-fn inheritable() -> SECURITY_ATTRIBUTES {
-    SECURITY_ATTRIBUTES {
-        nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
-        lpSecurityDescriptor: null_mut(),
-        bInheritHandle: 1,
-    }
-}
-
 /// A pipe: `(read end for us, write end for the child)`. Only the write end can be inherited.
 fn output_pipe() -> Option<(Handle, Handle)> {
-    let attributes = inheritable();
+    let attributes = inheritable_security_attributes();
     let mut read: HANDLE = null_mut();
     let mut write: HANDLE = null_mut();
     // SAFETY: both out pointers and the attributes are valid for the call.
@@ -82,65 +47,6 @@ fn output_pipe() -> Option<(Handle, Handle)> {
     Some((read, write))
 }
 
-/// A process-thread attribute list that restricts inheritance to the listed handles.
-struct HandleList {
-    list: Vec<usize>,
-    _handles: Vec<HANDLE>,
-}
-
-impl HandleList {
-    fn new(mut handles: Vec<HANDLE>) -> Option<Self> {
-        let mut size: usize = 0;
-        // SAFETY: a null list with a valid size out pointer is the documented size query; it is expected
-        // to report failure while filling `size`.
-        unsafe {
-            InitializeProcThreadAttributeList(null_mut(), 1, 0, &mut size);
-        }
-        if size == 0 {
-            return None;
-        }
-        // usize storage keeps the buffer pointer-aligned.
-        let mut list = vec![0usize; size.div_ceil(size_of::<usize>())];
-        let pointer = list.as_mut_ptr() as LPPROC_THREAD_ATTRIBUTE_LIST;
-        // SAFETY: `pointer` addresses a zeroed, aligned buffer of at least `size` bytes; `size` is valid.
-        if unsafe { InitializeProcThreadAttributeList(pointer, 1, 0, &mut size) } == 0 {
-            return None;
-        }
-        let bytes = handles.len() * size_of::<HANDLE>();
-        let array = handles.as_mut_ptr() as *const c_void;
-        let mut attribute = Self {
-            list,
-            _handles: handles,
-        };
-        // SAFETY: the list was initialised above; `array` points into the Vec that `attribute` now owns
-        // and keeps alive (moving a Vec keeps its heap buffer); the byte size matches the array.
-        let updated = unsafe {
-            UpdateProcThreadAttribute(
-                attribute.as_ptr(),
-                0,
-                PROC_THREAD_ATTRIBUTE_HANDLE_LIST as usize,
-                array,
-                bytes,
-                null_mut(),
-                null(),
-            )
-        };
-        (updated != 0).then_some(attribute)
-    }
-
-    fn as_ptr(&mut self) -> LPPROC_THREAD_ATTRIBUTE_LIST {
-        self.list.as_mut_ptr() as LPPROC_THREAD_ATTRIBUTE_LIST
-    }
-}
-
-impl Drop for HandleList {
-    fn drop(&mut self) {
-        // SAFETY: the list was initialised by `InitializeProcThreadAttributeList` in `new`, and a value
-        // that failed before that is never constructed; it is deleted once, here.
-        unsafe { DeleteProcThreadAttributeList(self.as_ptr()) };
-    }
-}
-
 /// Start `program` suspended in `job`, then resume it. `Err` names the step that failed (never the path);
 /// whatever was created is ended and closed first.
 pub fn spawn(
@@ -150,11 +56,12 @@ pub fn spawn(
     cwd: &str,
     env: &[u16],
 ) -> Result<Spawned, &'static str> {
-    let stdin = open_nul().ok_or("stdin")?;
+    let stdin = open_nul(GENERIC_READ).ok_or("stdin")?;
     let (stdout_read, stdout_write) = output_pipe().ok_or("stdout pipe")?;
     let (stderr_read, stderr_write) = output_pipe().ok_or("stderr pipe")?;
-    let mut list = HandleList::new(vec![stdin.raw(), stdout_write.raw(), stderr_write.raw()])
-        .ok_or("handle list")?;
+    let mut list =
+        HandleListAttribute::new(vec![stdin.raw(), stdout_write.raw(), stderr_write.raw()])
+            .ok_or("handle list")?;
 
     // SAFETY: STARTUPINFOEXW is a plain C struct of integers and raw pointers; all-zero is valid.
     let mut startup: STARTUPINFOEXW = unsafe { zeroed() };
@@ -208,7 +115,7 @@ pub fn spawn(
         unsafe { TerminateProcess(process.raw(), 1) };
         step
     };
-    if !job.assign(process.raw()) {
+    if !job.assign(&process) {
         return Err(end_and_fail("assign"));
     }
     // SAFETY: `thread` is the valid handle of the suspended initial thread, owned here.

@@ -1,4 +1,5 @@
 'use strict';
+const { jpegStill } = require('../helpers/jpeg-still');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -146,6 +147,14 @@ test('an audio draft is admitted with the new conversation and a text draft is s
   assert.equal(authority.authorizeManagedSend([clip], { requestedSessionId: created.data.id, resolvedSessionId: created.data.id }).count, 1);
   const count = service.sessionStore.listSessions().length;
   await assert.rejects(service.createSession({ draftImageAttachments: [{ kind: 'text' }] }), /session_draft_images_invalid/);
-  await assert.rejects(service.createSession({ draftImageAttachments: [clip, { kind: 'video' }] }), /session_draft_images_invalid/);
+  await assert.rejects(service.createSession({ draftImageAttachments: [clip, { kind: 'document' }] }), /session_draft_images_invalid/);
   assert.equal(service.sessionStore.listSessions().length, count);
+  // Row 143 S3: a video draft (its stored group, named by its first still) is admitted the same way.
+  const jpeg = jpegStill({ width: 64, height: 36 });
+  const video = service.attachmentAssetStore.saveVideoDerivatives({
+    stills: Array.from({ length: 8 }, () => jpeg), wav: null, displayName: 'draft.mp4', durationMs: 8000, width: 64, height: 36,
+  });
+  authority.registerImportedAssets(authority.captureImportScope(), [video]);
+  const withVideo = await service.createSession({ title: 'With video', draftImageAttachments: [video] });
+  assert.equal(authority.authorizeManagedSend([video], { requestedSessionId: withVideo.data.id, resolvedSessionId: withVideo.data.id }).count, 1);
 });

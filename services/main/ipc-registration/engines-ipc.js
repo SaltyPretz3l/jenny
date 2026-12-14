@@ -432,6 +432,7 @@ function registerEngineSettingsIpcHandlers(ipcMainLike, {
               extraArgsConfirmed,
               log: (level, event, details) => log?.(level, event, details),
             });
+            require('../../backend/backend-model-list').clearModelListCaches(backendService);
             log?.('INFO', 'engines.managed_updated', { keys, roots });
           }
         } else if (hasManaged) {

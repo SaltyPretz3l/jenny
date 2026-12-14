@@ -7,9 +7,6 @@ const {
   TURN_EVENT_LOG_VERSION: SESSION_TURN_EVENT_LOG_VERSION,
 } = require('./electron-session-store');
 const {
-  STORE_SCHEMA_VERSION: SESSION_SHADOW_SCHEMA_VERSION,
-} = require('./session-shadow-store');
-const {
   EXPORT_FORMAT_VERSION,
 } = require('./session-export-import');
 const {
@@ -141,15 +138,6 @@ function getElectronSchemaVersions() {
       version: SESSION_TURN_EVENT_LOG_VERSION,
       forward_policy: 'migrate_forward_block_future_write',
       source: 'services/backend/electron-session-store.js',
-    }),
-    makeEntry({
-      id: 'electron.session_shadow_store',
-      surface: 'Electron session shadow store',
-      owner: 'electron',
-      kind: 'json_schema',
-      version: SESSION_SHADOW_SCHEMA_VERSION,
-      forward_policy: 'normalize_forward_block_future_write',
-      source: 'services/backend/session-shadow-store.js',
     }),
     makeEntry({
       id: 'electron.shell_config',

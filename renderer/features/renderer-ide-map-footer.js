@@ -60,7 +60,7 @@
 
   const actionButton = resolveModule('inventoryActionButton', '../inventory/action-button');
   const popover = resolveModule('inventoryPopover', '../inventory/popover');
-  const defaultEscapeHtml = (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+  const defaultEscapeHtml = (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
   // The key shows at most this many language classes (most files first).
   const MAX_KEY_LANGS = 6;

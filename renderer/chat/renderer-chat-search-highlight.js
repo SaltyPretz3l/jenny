@@ -18,7 +18,7 @@
  */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('../shared/string-utils'));
+    module.exports = factory(require('../../shared/string-utils'));
     return;
   }
   root.rendererChatSearchHighlight = factory(root.stringUtils);
@@ -185,12 +185,11 @@
     var scope = typeof globalThis !== 'undefined' ? globalThis : null;
 
     function citationStripper() {
-      var flags = typeof settings.getFeatureFlags === 'function' ? settings.getFeatureFlags() : null;
       var chips = scope && scope.rendererCitationChipsUtils;
       if (!chips && typeof require === 'function') {
         try { chips = require('./renderer-citation-chips-utils'); } catch (_error) { chips = null; }
       }
-      return flags && flags.source_citations === true && chips && typeof chips.stripCitationMarkers === 'function'
+      return chips && typeof chips.stripCitationMarkers === 'function'
         ? chips.stripCitationMarkers : null;
     }
 

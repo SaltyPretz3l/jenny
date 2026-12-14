@@ -340,3 +340,66 @@ test('a refused upload shows the server reason and adds no chip', async () => {
   assert.equal(r.all('[data-role="chip"]').length, 0);
   assert.match(r.problems[0], /type/i);
 });
+
+test('v1.1: openModelModeSheet combines safe modes (no Auto) and configured models in one sheet', async () => {
+  const r = rig();
+  r.mediaCtl.openModelModeSheet();
+  assert.deepEqual(r.all('[data-mode]').map((n) => n.getAttribute('data-mode')), ['ask', 'plan', 'plan_plus']);
+  assert.equal(r.q('[data-model="mock-off"]').disabled, true);
+  r.q('[data-model="mock-v1"]').click();
+  await settle();
+  assert.deepEqual(r.calls[0], { operation: 'sessions.preferences', params: { session_id: SESSION, preferred_model: 'mock-v1' } });
+});
+
+test('v1.1: Record & Send uploads WAV and invokes onVoiceSend callback immediately', async () => {
+  const { media } = fakeMedia();
+  let voiceSent = 0;
+  const dom = new JSDOM('<!doctype html><body><div id="host"></div></body>');
+  const doc = dom.window.document;
+  const state = createRemoteState({ storage: { getItem: () => null, setItem() {}, removeItem() {} } });
+  state.set({ session: { transport: 'loopback_https', capabilities: { live_mic: true } }, bootstrap: { models: MODELS }, connection: 'open' });
+  const uploads = [];
+  const transport = {
+    async command() { return { preferences: {} }; },
+    async upload(args) { uploads.push(args); return { asset_id: `rasset_${'b'.repeat(20)}`, kind: args.kind, name: args.name, size: args.bytes.length }; },
+  };
+  const host = doc.getElementById('host');
+  const mediaCtl = createComposerMedia({
+    doc,
+    host,
+    state,
+    transport,
+    jt,
+    sessionId: SESSION,
+    env: { media },
+    getPreferences: () => ({ model: '', run_mode: 'ask' }),
+    onPreferences() {},
+    onProblem() {},
+    onChange() {},
+    onVoiceSend: () => { voiceSent += 1; },
+  });
+  host.appendChild(mediaCtl.node);
+  rigs.push(mediaCtl);
+  mediaCtl.openSheet();
+  host.querySelector('[data-row="voice"]').click();
+  await settle();
+  assert.ok(host.querySelector('[data-action="rec-send"]'));
+  host.querySelector('[data-action="rec-send"]').click();
+  await settle();
+  assert.equal(uploads.length, 1);
+  assert.equal(voiceSent, 1);
+});
+
+test('v1.1: photo chip renders an object-URL thumbnail and revokes it on remove', async () => {
+  const r = rig();
+  const revoked = [];
+  r.dom.window.URL.createObjectURL = () => 'blob:mock-thumb-1';
+  r.dom.window.URL.revokeObjectURL = (url) => revoked.push(url);
+  choose(r, 'photo', /image/, new r.dom.window.File([new Uint8Array([0x89, 0x50, 0x4e, 0x47])], 'shot.png', { type: 'image/png' }));
+  await settle();
+  const thumb = r.q('.rp-chip__img');
+  assert.ok(thumb);
+  assert.equal(thumb.getAttribute('src'), 'blob:mock-thumb-1');
+  r.q('[data-action="chip-remove"]').click();
+  assert.deepEqual(revoked, ['blob:mock-thumb-1']);
+});

@@ -68,6 +68,11 @@ DEFERRED_TOOL_COMPANIONS: dict[str, tuple[str, ...]] = {
     "monitor": ("check_monitor",),
     "terminal_run": ("terminal_read",),
     "workspace_change_baseline": ("workspace_change_delta",),
+    # Row 242: deferred together on a small window, loaded together.
+    "dataset_inspect": ("dataset_query",),
+    "dataset_query": ("dataset_inspect",),
+    "conversations_search": ("conversation_open",),
+    "conversations_recent": ("conversation_open",),
 }
 
 # Scoring weights
@@ -132,6 +137,8 @@ class ToolResolutionContext:
     search_index: ToolSearchIndex | None = None
     budget_filtered_names: frozenset[str] = frozenset()
     retired_names: frozenset[str] = frozenset()
+    # Built-ins a small served window defers (row 242); also in ``deferred_names``.
+    small_window_names: frozenset[str] = frozenset()
 
     def remaining_unexposed_names(self) -> frozenset[str]:
         """Return deferred or budget-filtered tools not yet expanded by search.
@@ -301,6 +308,10 @@ class ToolSearchIndex:
         self._entries = tuple(entries)
         self._by_name: dict[str, _IndexEntry] = {e.name: e for e in self._entries}
 
+    def __contains__(self, name: object) -> bool:
+        """Whether *name* is one of the searchable tools this index was built from."""
+        return name in self._by_name
+
     def search(self, query: str, max_results: int = DEFAULT_MAX_RESULTS) -> list[ScoredTool]:
         """Fuzzy keyword search.  Returns up to *max_results* matches sorted by score."""
         parsed = parse_tool_search_query(query)
@@ -380,6 +391,32 @@ def preset_starter_tool_names(descriptors: Iterable[Any]) -> frozenset[str]:
 
     server_names = {str(getattr(d, "server_name", "") or "") for d in descriptors}
     return frozenset(name for server in server_names for name in starter_tool_names(server))
+
+
+# Owner decision 2026-12-12 (row 166 P2f, option A): the tool list is the first cached block
+# of a Claude API request, so a deferral load or a budget cap rewrites the whole prompt cache.
+# On that route every allowed tool goes out in full from the first turn and nothing is
+# deferred. ``JENNY_ENABLE_API_FIXED_TOOL_LIST=0`` restores deferral there.
+API_FIXED_TOOL_LIST_FLAG = "JENNY_ENABLE_API_FIXED_TOOL_LIST"
+
+
+def fixed_tool_list_enabled(config: Any) -> bool:
+    """Whether this request's route sends a fixed, full tool list (no deferral, no tool_search).
+
+    True only for ``api-provider`` on the ``anthropic_messages_v1`` transport, unless the kill
+    switch is ``0``. Every other engine and transport defers as ``compute_deferral_set`` says.
+    """
+    from sidecar.ai.config import read_environment_value
+    from sidecar.ai.engines.provider_descriptor_v6 import TRANSPORT_ANTHROPIC_MESSAGES
+
+    if str(getattr(config, "engine_type", "") or "").strip().lower() != "api-provider":
+        return False
+    descriptor = getattr(config, "api_provider_descriptor", None)
+    if not isinstance(descriptor, Mapping) or descriptor.get("transport") != (
+        TRANSPORT_ANTHROPIC_MESSAGES
+    ):
+        return False
+    return read_environment_value(API_FIXED_TOOL_LIST_FLAG, "1") != "0"
 
 
 def always_deferred_tools_enabled() -> bool:

@@ -3,11 +3,11 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { EventEmitter } = require('node:events');
 const { randomUUID } = require('node:crypto');
-const { DockerLauncher } = require('./docker-launcher');
+const { DockerLauncher, dockerInstalled: dockerInstalledOnDisk } = require('./docker-launcher');
 const { DockerWorkerTransport } = require('./docker-worker-transport');
 const { ExecutionBroker, validateCommand } = require('./execution-broker');
 const { ExecutionReceipts } = require('./execution-receipts');
-const { createWorkspaceSnapshot, verifyWorkspaceSnapshot, removeSnapshot, LIMITS } = require('./desktop-workspace-snapshot');
+const { createWorkspaceSnapshot, verifyWorkspaceSnapshot, removeSnapshot, sandboxOmitSensitive, LIMITS } = require('./desktop-workspace-snapshot');
 const { SYNCED_LIMITS } = require('./sandbox-mirror-sync');
 const { SyncedWorkspace } = require('./desktop-sandbox-synced');
 const { createSandboxRestorePoints } = require('./sandbox-restore-point');
@@ -22,14 +22,16 @@ const NON_LATCHING_REASONS = new Set(['sandbox_approval_denied', 'sandbox_stale_
   'runtime_electron_start_cancelled', 'snapshot_limit', 'snapshot_link_rejected', 'snapshot_special_file_rejected',
   'snapshot_reparse_point', 'snapshot_directory_invalid', 'snapshot_profile_overlap', 'snapshot_changed',
   'sandbox_restore_point_failed']);
-const { COMMAND_SANDBOX_MODES: MODES } = require('../shell-config-command-sandbox');
+const { COMMAND_SANDBOX_MODES: MODES, syncedModeAllowed, effectiveSandboxMode } = require('../shell-config-command-sandbox');
+// Row 214 Q3: the first-start question to Docker owns nothing, so it needs no receipt folder.
+const PROBE_OWNER = '0'.repeat(32);
 // Row 106: the synced mirror's pre-step (a first full sync) and post-step run inside the settle window.
 const SYNCED_SETTLE_MS = 600_000;
 class DesktopSandboxService extends EventEmitter {
   constructor({ userDataPath, sourceRoot, configService, getBackend = () => null,
     launcherFactory = (options) => new DockerLauncher(options), buildContext = null,
     snapshot = createWorkspaceSnapshot, platform = process.platform, logger = () => {}, env = process.env,
-    restorePoints = null }) {
+    restorePoints = null, dockerInstalled = () => dockerInstalledOnDisk({ env, platform }) }) {
     super();
     Object.assign(this, { userDataPath, sourceRoot, configService, getBackend, launcherFactory, buildContext, snapshot, platform, logger });
     this.directory = path.join(userDataPath, 'command-sandbox');
@@ -37,8 +39,16 @@ class DesktopSandboxService extends EventEmitter {
     const config = configService?.getState?.()?.commandSandbox;
     this.enabled = config?.enabled === true;
     // Kill switch JENNY_ENABLE_SANDBOX_SYNCED_MODE=0 forces the isolated copy and hides the choice.
-    this.syncedAllowed = isFeatureEnabledByDefault(env?.JENNY_ENABLE_SANDBOX_SYNCED_MODE, true);
+    this.syncedAllowed = syncedModeAllowed(env);
+    // Kill switch JENNY_ENABLE_SANDBOX_OMIT_SENSITIVE=0 copies credential files into the sandbox again.
+    this.omitSensitive = sandboxOmitSensitive(env);
     this.configuredMode = config?.mode === 'synced' ? 'synced' : 'copy';
+    // Row 214 Q3 (kill switch JENNY_ENABLE_SANDBOX_DEFAULT_ON=0): a new profile starts in the sandbox when
+    // Docker answers; an existing profile with the sandbox off is offered the choice once.
+    this.defaultOnAllowed = isFeatureEnabledByDefault(env?.JENNY_ENABLE_SANDBOX_DEFAULT_ON, true);
+    this.intro = !this.enabled && ['new', 'offer'].includes(config?.intro) ? config.intro : 'done';
+    this.dockerInstalled = dockerInstalled;
+    this.dockerFound = null;
     this.synced = new SyncedWorkspace({ directory: this.directory });
     this.restorePoints = restorePoints || createSandboxRestorePoints({ logger });
     this.state = this.enabled ? 'preparing' : 'disabled';
@@ -59,18 +69,54 @@ class DesktopSandboxService extends EventEmitter {
     this.emit('changed', this.getState());
   }
   get mode() {
-    return this.syncedAllowed && this.configuredMode === 'synced' ? 'synced' : 'copy';
+    return effectiveSandboxMode(this.configuredMode, this.syncedAllowed);
   }
   getState() {
     const mode = this.mode;
     const limits = mode === 'synced' ? SYNCED_LIMITS : LIMITS;
-    return { enabled: this.enabled, state: this.state, reason: this.reason,
+    return { enabled: this.enabled, offer: this._offer(), state: this.state, reason: this.reason,
       message: '', platform: this.platform, qualified: this.platform === 'win32' && process.arch === 'x64',
       mode, modes: this.syncedAllowed ? [...MODES] : ['copy'],
       workspace: mode === 'synced' ? 'synced' : 'disposable_copy', network: 'none',
       limits: { bytes: limits.bytes, entries: limits.entries, depth: limits.depth } };
   }
+  // The one-time choice: only while the sandbox is off, the owner has not chosen, and a docker CLI is installed.
+  _offer() {
+    if (!this.defaultOnAllowed || this.enabled || this.intro !== 'offer') return false;
+    if (this.dockerFound === null) {
+      try { this.dockerFound = this.dockerInstalled() === true; } catch { this.dockerFound = false; }
+    }
+    return this.dockerFound;
+  }
+  _setIntro(intro) {
+    try {
+      this.configService.updateCommandSandbox({ intro });
+      this.intro = intro;
+      this.emit('changed', this.getState());
+    } catch { /* not stored: the same question is asked at the next start */ }
+  }
+  // Row 214 Q3, decided once at a new profile's first start. Docker that answers and a sandbox that gets ready
+  // turn it on. Anything else (no Docker, a stopped daemon, a chat already running, an image that cannot be
+  // built) leaves commands on this computer, and the owner is offered the choice once instead.
+  async _decideNewProfile() {
+    let answers = false;
+    try {
+      await this.launcherFactory({ ownerId: PROBE_OWNER, platform: this.platform }).detect();
+      answers = true;
+    } catch { /* stays on the host */ }
+    if (this.intro !== 'new' || this.enabled) return; // the owner chose while Docker was asked
+    if (answers) {
+      await this._changeSettings({ enabled: true }, false).catch(() => {});
+      if (this.enabled && this.state === 'ready') return;
+      if (this.enabled) await this._changeSettings({ enabled: false }, false).catch(() => {});
+    }
+    if (!this.enabled) this._setIntro('offer');
+  }
   async start() {
+    if (this.defaultOnAllowed && this.intro === 'new' && !this.enabled) {
+      await this._decideNewProfile();
+      if (this.enabled && this.state === 'ready') return this.getState(); // prepared just now
+    }
     // A disabled fresh profile needs no Docker resources or daemon access.
     const exists = await fs.stat(this.directory).then(() => true, () => false);
     if (!this.enabled && !exists) return this.getState();
@@ -91,7 +137,9 @@ class DesktopSandboxService extends EventEmitter {
   }
   async setEnabled(patch) {
     if (!patch || Object.keys(patch).length !== 1 || typeof patch.enabled !== 'boolean') throw sandboxError('sandbox_settings_invalid');
-    return this._changeSettings(patch, this.enabled === patch.enabled);
+    const unchanged = this.enabled === patch.enabled;
+    if (unchanged && this.intro !== 'done') this._setIntro('done'); // keeping it as it is answers the offer too
+    return this._changeSettings(patch, unchanged);
   }
   // Row 106: the same quiescence, transition and generation path as setEnabled.
   async setMode(patch) {
@@ -114,7 +162,7 @@ class DesktopSandboxService extends EventEmitter {
       // Docker never answered and nothing is on record: there is nothing to reconcile (F22).
       if (patch.enabled === false) await this._reconcile().catch((error) => { if (!this._launchedNothing()) throw error; });
       this.configService.updateCommandSandbox(patch);
-      if (patch.enabled !== undefined) this.enabled = patch.enabled;
+      if (patch.enabled !== undefined) { this.enabled = patch.enabled; this.intro = 'done'; }
       if (patch.mode !== undefined) this.configuredMode = patch.mode;
       this._publish(this.enabled ? 'preparing' : 'disabled');
       await this.getBackend()?.refreshManagedConfig?.('command_sandbox_updated');
@@ -340,6 +388,7 @@ class DesktopSandboxService extends EventEmitter {
     let outbox = null;
     let restorePoint = null;
     let writeBack = null;
+    let omittedFields = {};
     const live = () => {
       if (context.signal.aborted || this.closing || !this.enabled || generation !== this.generation
         || context.isLive?.() === false) throw sandboxError('sandbox_stale_authority');
@@ -351,13 +400,15 @@ class DesktopSandboxService extends EventEmitter {
       if (synced) mirror = await this.synced.prepareMirror(this.launcher, root);
       const stage = synced
         ? async (onSettled) => {
-          try { return await this.synced.stage({ root, stagingRoot: this.stagingRoot, forbiddenRoots: [this.userDataPath], signal: context.signal }); }
+          try { return await this.synced.stage({ root, stagingRoot: this.stagingRoot, forbiddenRoots: [this.userDataPath], signal: context.signal,
+            omitSensitive: this.omitSensitive }); }
           finally { onSettled?.({ cleanupConfirmed: true }); }
         }
         : onSettled => this.snapshot({ root, stagingRoot: this.stagingRoot,
-          forbiddenRoots: [this.userDataPath], signal: context.signal, onSettled });
+          forbiddenRoots: [this.userDataPath], signal: context.signal, onSettled, omitSensitive: this.omitSensitive });
       snapshot = await (preparation ? preparation.withSnapshot(stage) : stage());
       Object.assign(binding, { snapshot_id: snapshot.id, snapshot_digest: snapshot.digest });
+      if (snapshot.omittedCount > 0) omittedFields = { omitted: snapshot.omitted, omitted_count: snapshot.omittedCount };
       if (snapshot.rootIdentity) binding.workspace_id = snapshot.rootIdentity;
       if (synced) {
         if (snapshot.mirrorId !== mirror.mirrorId) throw sandboxError('snapshot_changed');
@@ -401,7 +452,7 @@ class DesktopSandboxService extends EventEmitter {
           if (synced) await this.synced.markInFlight(snapshot);
           commandMayStart = true;
         } });
-      this.receipts.append('terminal', { ...binding }, { ...result, stdout: String(result.stdout || '').slice(0, 8192), stderr: String(result.stderr || '').slice(0, 8192) });
+      this.receipts.append('terminal', { ...binding }, { ...result, ...omittedFields, stdout: String(result.stdout || '').slice(0, 8192), stderr: String(result.stderr || '').slice(0, 8192) });
     } catch (error) {
       if (this.receipts.pending().length || error.reason === 'sandbox_cleanup_unconfirmed') this._publish('recovery-required', error.reason || 'sandbox_execution_uncertain');
       // A raw filesystem error while copying the workspace (a locked or vanished file) is per call too.
@@ -473,6 +524,8 @@ class DesktopSandboxService extends EventEmitter {
       if (failure) failure.synced = detail;
       else result = { ...result, synced: detail };
     }
+    if (failure) Object.assign(failure, omittedFields);
+    else result = { ...result, ...omittedFields };
     if (failure) throw failure;
     return result;
   }

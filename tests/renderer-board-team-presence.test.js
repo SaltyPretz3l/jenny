@@ -6,11 +6,9 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const { JSDOM } = require('jsdom');
 
 const K = require('./helpers/board-team-page-kit');
+const { loadCascade } = require('./helpers/css-cascade');
 
 const { DOT, MAYA, teamBoard, note, opened, tick } = K;
 const ZED = 'member_zed0000000000000000';
@@ -48,10 +46,11 @@ test('presence: every teammate has a colour of their own, the same one on every 
   assert.deepEqual(now, Object.fromEntries(hues.filter(([name]) => name in now)), 'a member keeps their hue through a redraw');
   const other = await crowd(t);
   assert.deepEqual(cursors(other).map((el) => [el.textContent, el.getAttribute('data-hue')]), hues, 'the same members get the same hues on another page');
-  const css = fs.readFileSync(path.join(__dirname, '..', 'styles', 'board-team.css'), 'utf8');
-  const { window } = new JSDOM(`<!doctype html><style>${css}</style>`);
   const seen = new Map();
-  [...window.document.styleSheets[0].cssRules].forEach((rule) => { const hit = /\.board-team-cursor\[data-hue="(\d)"\]/.exec(rule.selectorText || ''); if (hit) seen.set(hit[1], rule.style.getPropertyValue('--board-team-hue')); });
+  loadCascade().rulesMatching(/\.board-team-cursor\[data-hue="\d"\]/).forEach((rule) => {
+    const hit = /\.board-team-cursor\[data-hue="(\d)"\]/.exec(rule.selector);
+    seen.set(hit[1], rule.declarations.filter(([prop]) => prop === '--board-team-hue').map(([, value]) => value).pop() || '');
+  });
   assert.deepEqual([...seen.keys()].sort(), ['0', '1', '2', '3', '4', '5', '6', '7'], 'one rule for each of the eight members a team has');
   assert.equal([...seen.values()].every((value) => /var\(--[a-z-]+\)|color-mix\(in srgb, var\(--[a-z-]+\) \d+%, var\(--[a-z-]+\)\)/.test(value)), true, 'only theme tokens');
 });

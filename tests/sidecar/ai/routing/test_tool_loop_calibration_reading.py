@@ -25,7 +25,7 @@ from sidecar.ai.context.token_budget import (
 )
 from sidecar.ai.routing import tool_loop_compaction
 from sidecar.ai.routing.loop_runtime import LoopRuntime
-from sidecar.ai.routing.router import ChatRouter
+from sidecar.ai.routing.router import AgentKernel
 from sidecar.ai.routing.tool_loop_compaction import note_request_measurement
 from sidecar.ai.tools.models import GenerationResult, GenerationUsage
 from sidecar.runtime.chat_decision_render import _chat_response_from_decision
@@ -235,7 +235,7 @@ def _render_turn(
         ),
         mode="assist",
     )
-    router = ChatRouter(
+    router = AgentKernel(
         config=config, engine=engine, mcp_client=_MCPClient(), context_builder=ContextBuilder(None)
     )
     router.set_harness_snapshot_provider(lambda **_kwargs: {"tools": {"items": []}})

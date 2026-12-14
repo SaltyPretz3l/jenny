@@ -10,8 +10,11 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const { createIdeViewLifecycle } = require('../renderer/features/renderer-ide-view-lifecycle.js');
+const viewLifecycleModule = require('../renderer/features/renderer-ide-view-lifecycle.js');
 const { createGitLinks } = require('../renderer/features/renderer-ide-controller-wiring.js');
+const { createHarness } = require('./helpers/renderer-ide-harness');
+
+const { createIdeViewLifecycle } = viewLifecycleModule;
 
 const read = (name) => fs.readFileSync(path.join(__dirname, '..', 'renderer', 'features', name), 'utf8');
 
@@ -35,12 +38,31 @@ test('a panel opened during the first load waits for the hydrate that restores t
   assert.equal(log.length, 2, 'a later wait does not activate again');
 });
 
+// The `parts` object the real controller hands the lifecycle module (and the wiring factories), captured from a
+// controller built by the harness. Its getters are listed by descriptor, never invoked: a getter reads a closure
+// binding that may not exist yet.
+function capturePartsFromController() {
+  const original = viewLifecycleModule.createIdeViewLifecycle;
+  let captured = null;
+  viewLifecycleModule.createIdeViewLifecycle = (options) => { captured = options.parts; return original(options); };
+  let harness;
+  try {
+    harness = createHarness();
+  } finally {
+    viewLifecycleModule.createIdeViewLifecycle = original;
+  }
+  harness.dispose();
+  return captured;
+}
+
 test('every parts name the wiring and lifecycle modules read is exposed by the controller', () => {
-  const controller = read('renderer-ide-controller.js');
-  const block = controller.slice(controller.indexOf('const parts = {'), controller.indexOf('const lifecycle ='));
-  const exposed = new Set([...block.matchAll(/get (\w+)\(\)/g)].map((match) => match[1]));
-  assert.ok(exposed.size > 60, 'the parts block was found');
+  const parts = capturePartsFromController();
+  assert.ok(parts, 'the controller handed its parts to the lifecycle module');
+  const exposed = new Set(Object.entries(Object.getOwnPropertyDescriptors(parts))
+    .filter(([, descriptor]) => typeof descriptor.get === 'function').map(([name]) => name));
+  assert.ok(exposed.size > 60, 'the parts object was captured with its getters');
   for (const file of ['renderer-ide-controller-wiring.js', 'renderer-ide-view-lifecycle.js']) {
+    // source-text: the names a module reads from `parts` sit inside thunks that only run on a user gesture, so the source is the one complete list of them.
     const source = read(file);
     const used = new Set([...source.matchAll(/\bp\.(\w+)/g)].map((match) => match[1]));
     for (const match of source.matchAll(/const \{([^}]*)\} = p;/g)) {

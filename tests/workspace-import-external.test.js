@@ -43,11 +43,7 @@ function makeRoots() {
   };
 }
 
-function deferred() {
-  let resolve;
-  const promise = new Promise((done) => { resolve = done; });
-  return { promise, resolve };
-}
+const { deferred } = require('./helpers/deferred');
 
 async function tempResidue(rootPath) {
   const residue = [];
@@ -431,4 +427,28 @@ test('external import rejects a drive-root-style source with the house PATH_INVA
     (error) => error.code === WORKSPACE_FS_ERROR_CODES.PATH_INVALID
       && error.details.reason === 'source_name_empty'
   );
+});
+
+// Row 214 S3: the 8.3 short spelling of a credential folder (DOCKER~1) is judged by its real name.
+test('a short-name spelling of a credential folder needs allowSensitive and is warned about', async (t) => {
+  const { workspace, outside } = makeRoots();
+  const real = path.join(outside, '.docker');
+  fs.mkdirSync(real);
+  fs.writeFileSync(path.join(real, 'config.json'), '{}');
+  const alias = path.join(outside, 'DOCKER~1');
+  let aliased = false;
+  try { aliased = fs.lstatSync(alias, { bigint: true }).ino === fs.lstatSync(real, { bigint: true }).ino; } catch { /* no alias */ }
+  if (!aliased) {
+    if (process.env.JENNY_REQUIRE_SHORT_NAMES === '1') assert.fail('8.3 names are off on the test volume');
+    t.skip('this volume has no 8.3 short names');
+    return;
+  }
+  const service = createService(workspace);
+  const preview = await service.previewImport({ sources: [alias] });
+  assert.ok(preview.warnings.some((warning) => warning.code === 'sensitive_source'));
+  await assert.rejects(
+    service.importExternal(importPayload('short-name-refused', alias)),
+    (error) => error.code === IMPORT_ERROR_CODES.SENSITIVE_SOURCE
+  );
+  assert.deepEqual(fs.readdirSync(workspace), []);
 });

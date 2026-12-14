@@ -80,7 +80,14 @@ function makeService({
 test('the Strata row is listed only when a launch could start, with its parameter count and vision', () => {
   assert.deepEqual(strataModelEntries(makeService()), [{
     id: 'inkling-2-mini-sq-20', engine_type: 'openai-compatible', available: true, managed: 'strata',
-    parameter_size: '26.4B', capabilities: { vision: true },
+    parameter_size: '26.4B',
+    capabilities: {
+      vision: true,
+      thinking: true,
+      reasoning_effort: true,
+      reasoning_efforts: ['none', 'low', 'medium', 'high', 'xhigh'],
+      default_reasoning_effort: 'medium',
+    },
   }]);
   assert.equal(strataModelEntries(makeService({ state: runtimeState({ packs: { native: 'verified', vision: 'failed' } }) }))[0].capabilities.vision, false);
   for (const state of [

@@ -186,3 +186,23 @@ test('the control names the model in each state, and the dot keeps its tone', as
   assert.deepEqual(await read(model({ model_loaded: false }, { model_state: 'model_unavailable' })), { tone: 'danger', words: 'Model failed', named: true });
   assert.equal(h.slot.querySelector('button').title, 'Model failed. Click for the engine and graphics memory.');
 });
+
+test('a long model name gives way and the load clock stays whole (gate 2026-12-12)', async (t) => {
+  const { loadCascade, assertDeclares } = require('./helpers/css-cascade');
+  let current = loadingSnapshot({ requested_model: 'qwen4-35b-a3b-ud-q4_k_xl', started_at: new Date(T0 - 5_000).toISOString() });
+  const h = setup(t, async () => current);
+  await h.controller.refresh({ silent: true });
+  const name = () => h.slot.querySelector('.workbench-health-pill-label .workbench-health-pill-name');
+  const clock = () => h.slot.querySelector('.workbench-health-pill-label .workbench-health-pill-clock');
+  assert.ok(name() && clock(), 'the name and the clock are separate boxes');
+  assert.match(name().textContent, /^Loading qwen4-35b-a3b-ud-q4_k_xl$/);
+  assert.match(clock().textContent, /0:05$/);
+  h.advance(1000);
+  h.fireElapsedTick();
+  assert.match(clock().textContent, /0:06$/, 'the tick rewrites the clock in place');
+  assert.match(name().textContent, /^Loading qwen4/);
+  const css = loadCascade();
+  assertDeclares(css, '.workbench-health-pill-name', { 'text-overflow': 'ellipsis', overflow: 'hidden', 'min-width': '0' });
+  assertDeclares(css, '.workbench-health-pill-clock', { flex: 'none' });
+  assertDeclares(css, '.workbench-health-pill-label--clocked', { display: 'inline-flex', 'min-width': '0' });
+});

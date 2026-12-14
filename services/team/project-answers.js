@@ -22,7 +22,9 @@
 
 const { isId, isSessionId } = require('../../server/team/ids');
 const { GENERAL_PROJECT_ID, LIMITS, isCount, isPlainObject, isProjectId } = require('../../server/team/member-schema');
-const { BAD, count, fields, flag, is, jsonCopy, list, nullable, oneOf, optional, record } = require('./answer-rules');
+const {
+  BAD, CONTROL, boundedText, count, fields, flag, is, jsonCopy, list, memberId, nullable, oneOf, optional, record, wordId,
+} = require('./answer-rules');
 const { failureAnswer, invalidRequest } = require('./team-errors');
 const { isBoardId } = require('../boards/board-ids');
 const { RULE_TOOL_NAMES } = require('../../server/team/project-rules-match');
@@ -34,31 +36,26 @@ const brain = require('./ipc-methods-brain');
 const changes = require('./project-answers-changes'); // row 223 Phase 6: the Changes tab's list, revert and inline write
 const hub = require('./project-answers-hub'); // row 223 Phase 7: conversation status, the unified search, the status words
 const approvals = require('./approval-answers'); // row 223 Phase 5: parked approvals, review, the settings' review fields
+const { MAX_PART_BYTES, MAX_THREADS, PENDING_APPROVAL, PENDING_QUESTIONS, THREAD, THREAD_CHANGE, THREAD_CONTENT_KEYS, THREAD_ROOT, THREAD_ROOT_KIND, THREAD_SUMMARY } = require('./project-answers-conversation'); // row 236 W4.2: pending approvals and questions, side-threads
+const { closed } = approvals;
 
 const INVALID_REASON = 'team_answer_invalid';
 const PROJECT_ROLES = Object.freeze(['admin', 'writer', 'reader']);
 const LIST_ROLES = Object.freeze(['owner', ...PROJECT_ROLES]);
-// The host's id rule (server/api-contract.js `id`): stream ids, decision revisions, question refs and the like.
-const WORD_ID = /^[A-Za-z0-9_-]{1,128}$/u;
 const KIND_WORD = /^[a-z][a-z0-9_]{0,63}$/u;
-const CONTROL = /\p{Cc}/u;
 // What a list may hold at most: projects (64 team rows, General and records the reconcile has not bound), the
 // conversations of every project, a page of the project audit.
 const MAX_PROJECT_ROWS = 128;
 const MAX_CONVERSATION_ROWS = 2_000;
 const MAX_AUDIT_PAGE = 100;
 const MAX_VIEWERS = 32;
-// Byte bounds for copied structured content: one message, one stream event, the snapshot's other parts.
+// Byte bounds for copied structured content: one message, one stream event.
 const MAX_MESSAGE_BYTES = 2 * 1024 * 1024;
 const MAX_EVENT_BYTES = 512 * 1024;
-const MAX_PART_BYTES = 1024 * 1024;
 
-const memberId = is((value) => isId('member', value));
 const positiveSeq = is((value) => Number.isSafeInteger(value) && value >= 1);
 const projectId = is(isProjectId);
 const sessionId = is(isSessionId);
-const wordId = is((value) => typeof value === 'string' && WORD_ID.test(value));
-const boundedText = (max) => is((value) => typeof value === 'string' && value.length <= max && !CONTROL.test(value));
 // A project name as the host stores it (1 to 80 characters), a conversation title (at most 240).
 const projectName = is((value) => typeof value === 'string' && value.length >= 1 && value.length <= 80 && !CONTROL.test(value));
 // A title is shown as text by the renderer: bounded, any characters (the host slices it to 240).
@@ -174,55 +171,6 @@ const LEASE = (value) => {
   return checked === BAD ? BAD : { member_id: checked.member_id ?? null, expires_at: checked.expires_at };
 };
 
-// Row 175 F5: the exact change a pending write_file / edit_file approval shows (the host's presentation, schema 1), kept
-// only when it validates; anything else is dropped and the entry carries no `exact_approval` key. Text is data here.
-const EXACT_FIELD_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/u;
-const SHA256_HEX = /^[0-9a-f]{64}$/u;
-const EXACT_MAX_FIELDS = 16;
-const EXACT_MAX_TEXT_BYTES = 32 * 1024;
-const EXACT_APPROVAL = (value) => {
-  if (!isPlainObject(value) || value.schema_version !== 1) return BAD;
-  if (value.too_large === true) {
-    return isCount(value.bytes) && isCount(value.limit_bytes)
-      ? { schema_version: 1, too_large: true, bytes: value.bytes, limit_bytes: value.limit_bytes } : BAD;
-  }
-  if (!Array.isArray(value.fields) || value.fields.length > EXACT_MAX_FIELDS || !isCount(value.bytes)
-    || typeof value.sha256 !== 'string' || !SHA256_HEX.test(value.sha256)) return BAD;
-  const out = [];
-  let total = 0;
-  for (const field of value.fields) {
-    if (!isPlainObject(field) || typeof field.name !== 'string' || !EXACT_FIELD_NAME.test(field.name)
-      || typeof field.text !== 'string') return BAD;
-    total += Buffer.byteLength(field.text, 'utf8');
-    if (total > EXACT_MAX_TEXT_BYTES) return BAD;
-    out.push({ name: field.name, text: field.text });
-  }
-  return { schema_version: 1, fields: out, bytes: value.bytes, sha256: value.sha256 };
-};
-
-const PENDING_APPROVAL = (value) => {
-  const checked = fields(value, { approval_id: boundedText(512), decision_revision: wordId, stream_id: wordId,
-    tool_name: boundedText(128), prompter_member_id: optional(nullable(memberId)), ...approvals.PENDING_SPEC });
-  if (checked === BAD) return BAD;
-  const rest = jsonCopy(MAX_PART_BYTES)({ call_id: value.call_id, summary: value.summary, policy_scope: value.policy_scope,
-    policy_consequence: value.policy_consequence, reason: value.reason });
-  if (rest === BAD) return BAD;
-  // Row 175 F5, fail closed: a presentation the host sent as null or that fails the check stays as null, so the card
-  // shows no Allow; only a host that sends no key at all keeps the summary card.
-  const exact = Object.hasOwn(value, 'exact_approval') ? EXACT_APPROVAL(value.exact_approval) : undefined;
-  return { ...rest, ...checked, prompter_member_id: checked.prompter_member_id ?? null,
-    ...(exact === undefined ? {} : { exact_approval: exact === BAD ? null : exact }) };
-};
-
-const PENDING_QUESTIONS = (value) => {
-  const checked = fields(value, { question_ref: boundedText(512), stream_id: wordId,
-    prompter_member_id: optional(nullable(memberId)) });
-  if (checked === BAD) return BAD;
-  const questions = jsonCopy(MAX_PART_BYTES)(value.questions ?? []);
-  return questions === BAD ? BAD : { ...checked, call_id: typeof value.call_id === 'string' ? value.call_id.slice(0, 128) : '',
-    questions, prompter_member_id: checked.prompter_member_id ?? null };
-};
-
 const MESSAGE = (value) => {
   if (!isPlainObject(value) || typeof value.id !== 'string' || !value.id || value.id.length > 256) return BAD;
   const copy = jsonCopy(MAX_MESSAGE_BYTES)(value);
@@ -257,58 +205,6 @@ const queuePrompt = is((value) => typeof value === 'string' && value.length >= 1
 const QUEUE_ENTRY = record({ queue_id: QUEUE_ID, member_id: memberId, prompt: queuePrompt, board_id: nullable(wordId),
   attachment_ids: list(wordId, 8), created_at: boundedText(40), position: positive });
 const GPU_WAIT = record({ position: positive, member_id: nullable(memberId) });
-// Row 223 Phase 2: a side-thread on one row of the conversation (server/team/conversation-threads.js). A summary is
-// ids and counts; a thread's replies are a member's text (lines kept, at most 32,000 UTF-16 units), at most 200 of
-// them, each a closed record. A deleted reply keeps its place and stamp and nothing else.
-const MAX_THREADS = 500;
-const MAX_REPLIES = 200;
-const MAX_REPLY_EDITS = 10;
-const MAX_REACTION_KEYS = 20;
-const THREAD_ROOT = is((value) => typeof value === 'string' && /^[!-~]{1,512}$/u.test(value));
-const THREAD_ROOT_KIND = oneOf(['message', 'turn', 'plan', 'approval']);
-const THREAD_REPLY_ID = is((value) => typeof value === 'string' && /^thr_[0-9A-HJKMNP-TV-Z]{26}$/u.test(value));
-const replyText = is((value) => typeof value === 'string' && value.length <= 32000);
-// `rev` is the thread document's revision (a host older than that sends none): of two readings the higher is newer.
-const THREAD_SUMMARY = record({ root_id: THREAD_ROOT, root_kind: THREAD_ROOT_KIND, reply_count: count,
-  last_reply_at: nullable(boundedText(40)), rev: optional(count) });
-// A reaction: a key (1 to 32 characters, no control character) and the members who gave it (at most 64, each once).
-const REACTIONS = (value) => {
-  if (!isPlainObject(value) || Object.getPrototypeOf(value) !== Object.prototype) return BAD;
-  const keys = Object.keys(value);
-  if (keys.length > MAX_REACTION_KEYS) return BAD;
-  const out = [];
-  for (const key of keys) {
-    const members = list(memberId, LIMITS.MAX_MEMBER_RECORDS)(value[key]);
-    if (key.length < 1 || key.length > 32 || CONTROL.test(key) || members === BAD || new Set(members).size !== members.length) return BAD;
-    out.push([key, members]);
-  }
-  return Object.fromEntries(out); // own keys only, so a key named `__proto__` stays data
-};
-// A reply is stored closed by the host: a key it does not name refuses the reply (and the read), not dropped.
-const closed = (spec) => (value) => (isPlainObject(value) && Object.keys(value).every((key) => Object.hasOwn(spec, key)) ? fields(value, spec) : BAD);
-// Row 223 L73: a reply's file, the public record a sent prompt's attachment shows (one clean line of name, a host-made id).
-const REPLY_FILE_TYPES = Object.freeze({ 'image/png': 'image', 'image/jpeg': 'image', 'image/webp': 'image', 'text/plain': 'text' });
-const REPLY_FILE = (value) => {
-  const checked = closed({ id: is((v) => typeof v === 'string' && /^tfile_[0-9a-f]{32}$/u.test(v)), kind: oneOf(['image', 'text']), mime_type: oneOf(Object.keys(REPLY_FILE_TYPES)),
-    display_name: is((v) => typeof v === 'string' && v.length >= 1 && v.length <= 480 && !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(v)), size_bytes: is((v) => Number.isSafeInteger(v) && v >= 1 && v <= 4 * 1024 * 1024) })(value);
-  return checked !== BAD && REPLY_FILE_TYPES[checked.mime_type] === checked.kind ? checked : BAD;
-};
-const REPLY = (value) => {
-  const checked = closed({ id: THREAD_REPLY_ID, author: closed({ kind: oneOf(['member']), member_id: memberId }),
-    text: replyText, created_at: boundedText(40), edited_at: nullable(boundedText(40)),
-    edits: list(closed({ text: replyText, edited_at: boundedText(40) }), MAX_REPLY_EDITS),
-    reactions: REACTIONS, deleted: nullable(closed({ by: memberId, at: boundedText(40) })),
-    mentions: optional(list(memberId, 16)), attachments: optional(list(REPLY_FILE, 4)) })(value); // a reply without a mention or file carries none
-  if (checked === BAD) return BAD;
-  // A deleted reply has no text, edits, reactions or mentions; a live one has text.
-  if (checked.deleted !== null) return checked.text === '' && checked.edits.length === 0 && Object.keys(checked.reactions).length === 0 && !checked.mentions && !checked.attachments ? checked : BAD;
-  return checked.text.length >= 1 ? checked : BAD;
-};
-const THREAD = record({ root_id: THREAD_ROOT, root_kind: THREAD_ROOT_KIND, created_at: boundedText(40), reply_count: count,
-  last_reply_at: nullable(boundedText(40)), replies: list(REPLY, MAX_REPLIES) });
-// The change event is ids and counts: a payload that carries any of the thread's content is refused, not trimmed.
-const THREAD_CONTENT_KEYS = Object.freeze(['text', 'replies', 'reply', 'thread', 'edits', 'reactions', 'author']);
-const THREAD_CHANGE = { root_id: THREAD_ROOT, reply_id: THREAD_REPLY_ID, reply_count: count, rev: count };
 const SNAPSHOT_SESSION = hub.withTeamFlags(record({ session_id: sessionId, title, revision, plan_mode: flag,
   preferred_model: optional(nullable(modelName)), reasoning_effort: optional(oneOf(EFFORTS)), team_tools: optional(TOOL_SWITCHES),
   preference_log: optional(list(PREFERENCE_LOG_ENTRY, 50)), file_tools: optional(oneOf(['available', 'unavailable'])),
@@ -367,14 +263,15 @@ function readAnswer(checked) {
 }
 
 // Row 223 Phase 3: a project's settings document (project-settings.js) as the renderer sees it. Phase 5 adds the review
-// mode, protected paths, approval wait and default model (approval-answers.js); the host's `execution_mode` is not this
-// client's and is dropped, as any key a record does not name is. The pulse is exactly { enabled, events }, the events a
-// repeat-free subset of the host's four.
+// mode, protected paths, approval wait and default model (approval-answers.js). Row 145 E1 adds the host's `execution_mode`
+// ('off' when an older host sends none) and its dependency report `deps` (none when absent); any other key a record does not
+// name is dropped. The pulse is exactly { enabled, events }, the events a repeat-free subset of the host's four.
 const PULSE = (value) => {
   const checked = fields(value, { enabled: flag, events: list(oneOf(PULSE_KINDS), PULSE_KINDS.length) });
   return checked === BAD || new Set(checked.events).size !== checked.events.length ? BAD : checked;
 };
-const SETTINGS = record({ project_id: projectId, rev: count, ...approvals.SETTINGS_SPEC, pulse: PULSE, updated_by: nullable(memberId), updated_at: nullable(is(isIso)) });
+const SETTINGS_RECORD = record({ project_id: projectId, rev: count, ...approvals.SETTINGS_SPEC, pulse: PULSE, updated_by: nullable(memberId), updated_at: nullable(is(isIso)) });
+const SETTINGS = (value) => { const checked = SETTINGS_RECORD(value); return checked === BAD ? BAD : approvals.withExecutionDefaults(checked); };
 
 // Row 223 Phase 4: the project brain (ipc-methods-brain.js holds the text rules the sends share). Every record is closed:
 // an extra key, a wrong type or an over-bound text refuses the whole answer, never trimmed. A brief's stamp is both or
@@ -470,6 +367,9 @@ const ANSWERS = Object.freeze({
   'team.project.thread.react': THREAD_CHANGE,
   'team.project.settings.get': { settings: SETTINGS },
   'team.project.settings.set': { settings: SETTINGS },
+  // Row 145 E1: a project's command mode (answers its settings) and the dependency prepare (answers the report, no settings).
+  'team.project.execution.set': { settings: SETTINGS },
+  'team.project.env.prepare': { deps: approvals.DEPS },
   // Row 223 Phase 4: the brain's two reads, its six writes (each answers the whole brain) and Catch me up (an id).
   'team.project.brief.get': { rev: count, brief: BRIEF, jenny_md_available: flag },
   'team.project.decisions.list': { rev: count, decisions: DECISIONS },
@@ -507,6 +407,13 @@ function projectAnswer(operation, answer, asked = null) {
   return { ok: true, ...checked };
 }
 
+// Row 145 E1: a command's live output, one chunk of a running `run_command` for an open conversation (project-conversations.js
+// forwards every type named here). `seq` orders the chunks of one call; the text is output, never interpreted.
+const EXEC_EVENTS = Object.freeze({
+  team_exec_output: { session_id: sessionId, call_id: is((value) => typeof value === 'string' && value.length >= 1 && value.length <= 128 && !CONTROL.test(value)),
+    seq: count, stream: oneOf(['stdout', 'stderr']), text: is((value) => typeof value === 'string' && value.length <= 65_536) },
+});
+
 // A conversation event as the renderer may see it, by host event type; every one names its conversation.
 // A field the client may do without: one that fails its rule is left out (null), not a reason to refuse the event.
 const soft = (rule) => optional((value) => { const checked = rule(value); return checked === BAD ? null : checked; });
@@ -535,6 +442,7 @@ const EVENTS = Object.freeze({
   // Row 223 Phase 2: a side-thread changed; ids and counts only, never text (the renderer updates its counts from this).
   team_conv_thread_changed: { session_id: sessionId, root_id: THREAD_ROOT, root_kind: THREAD_ROOT_KIND, reply_count: count,
     last_reply_at: nullable(boundedText(40)), rev: count },
+  ...EXEC_EVENTS,
 });
 
 /** A host conversation event, rebuilt; null for a type with no row or a payload that fails it. */
@@ -595,5 +503,5 @@ function countedEvent(type, payload) {
   return null;
 }
 
-module.exports = { FILE_TOOLS_REASONS, checkedEvent, checkedProjectChange, checkedRuleEvent, countedEvent,
+module.exports = { EXEC_EVENTS, FILE_TOOLS_REASONS, checkedEvent, checkedProjectChange, checkedRuleEvent, countedEvent,
   projectAnswer };

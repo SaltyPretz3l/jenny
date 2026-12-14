@@ -15,8 +15,8 @@ function renderCard(overrides = {}) {
     questionRef: 'question-ref',
     questions: [
       { id: 'single', prompt: 'Pick one', options: ['Alpha', 'Beta'], multi_select: false, allow_other: true },
-      { id: 'multi', prompt: 'Pick many', options: ['One', 'Two'], multi_select: true, allow_other: false },
-      { id: 'free', prompt: 'Add notes', options: [], multi_select: false, allow_other: false },
+      { id: 'multi', prompt: 'Pick many', options: ['One', 'Two'], multi_select: true, allow_other: false, optional: true },
+      { id: 'free', prompt: 'Add notes', options: [], multi_select: false, allow_other: false, optional: true },
     ],
     ...overrides,
   });
@@ -120,13 +120,14 @@ test('renders escaped bounded editorial questions with native controls and funct
   assert.equal(doc.querySelector('[data-user-question-id="single"] [data-user-question-option]').type, 'radio');
   assert.equal(doc.querySelector('[data-user-question-id="multi"] [data-user-question-option]').type, 'checkbox');
   assert.equal(doc.querySelector('[data-user-question-id="single"] [data-user-question-other-input]').disabled, false);
-  assert.equal(doc.querySelector('[data-user-question-other-input]').getAttribute('placeholder'), 'Something else…');
-  assert.equal(doc.querySelector('.user-questions-other-option').tagName, 'LABEL');
-  assert.equal(doc.querySelector('.user-questions-other-option [data-user-question-other-toggle]').type, 'radio');
+  assert.equal(doc.querySelector('[data-user-question-other-input]').getAttribute('placeholder'), 'Your own answer…');
+  assert.equal(doc.querySelector('.user-questions-other-trigger').tagName, 'LABEL');
+  assert.equal(doc.querySelector('.user-questions-other-trigger').textContent.replace(/\s+/g, ''), '9Other…');
+  assert.equal(doc.querySelector('.user-questions-other-option[data-open="false"] [data-user-question-other-toggle]').type, 'radio');
   const freeText = doc.querySelector('[data-user-question-id="free"] [data-user-question-free-text]');
   assert.equal(freeText.tagName, 'TEXTAREA');
   assert.equal(freeText.getAttribute('placeholder'), 'Type your answer');
-  assert.equal(freeText.getAttribute('rows'), '1');
+  assert.equal(freeText.getAttribute('rows'), '2');
   const keys = Array.from(doc.querySelectorAll('[data-user-question-id="single"] .user-questions-key')).map((key) => key.textContent);
   assert.deepEqual(keys, ['1', '2', '3', '4', '5', '6', '7', '8', '9'], 'eight options plus Other are numbered 1 to 9');
   assert.equal(doc.querySelector('[data-user-question-id="single"] [data-user-question-option]').value, '<b>Alpha</b>');
@@ -142,7 +143,8 @@ test('renders escaped bounded editorial questions with native controls and funct
   assert.equal(doc.querySelector('.user-questions-decline-btn').textContent, 'Skip');
   assert.equal(doc.querySelector('.user-questions-decline-btn').getAttribute('aria-label'), 'Skip these questions');
   assert.equal(doc.querySelector('.user-questions-decline-btn').title, 'Skip these questions');
-  assert.equal(doc.querySelector('.user-questions-enter-hint').textContent, 'Enter to submit · Shift+Enter for a new line');
+  assert.equal(doc.querySelector('.user-questions-enter-hint').textContent, 'Keys pick for the highlighted question');
+  assert.equal(doc.querySelector('.user-questions-wait').textContent, 'Answer 4 more to submit');
   assert.doesNotMatch(html, />Questions<|Other:|Enter ↵|user-questions-header|user-questions-eyebrow|user-questions-rule/);
   assert.doesNotMatch(html, /ask-card|interactive-option-button|interactive-question-prompt|interactive-card-actions/);
   dom.window.close();
@@ -209,19 +211,19 @@ test('Submit uses the selected option value and Skip calls the decline bridge on
   assert.deepEqual(secondCalls.decline, [['question-ref']]);
 });
 
-test('plain Enter submits once from question inputs and prevents the key event', async (t) => {
+test('Enter submits a complete card from an option or the Other field, and Ctrl+Enter from free text', async (t) => {
   const targets = [
-    '[data-user-question-id="single"] [data-user-question-option]',
-    '[data-user-question-id="single"] [data-user-question-other-input]',
-    '[data-user-question-id="free"] [data-user-question-free-text]',
+    ['[data-user-question-id="single"] [data-user-question-option]', {}],
+    ['[data-user-question-id="single"] [data-user-question-other-input]', {}],
+    ['[data-user-question-id="free"] [data-user-question-free-text]', { ctrlKey: true }],
   ];
-  for (const selector of targets) {
+  for (const [selector, init] of targets) {
     const dom = new JSDOM(`<!doctype html><body><input id="chatInput"><div id="chatTimeline">${renderCard()}</div></body>`);
     const calls = { answer: [], decline: [] };
     const harness = bindCard(dom, calls);
     t.after(harness.cleanup);
-    harness.chatTimeline.querySelector('[data-user-question-id="multi"] [data-user-question-option]').click();
-    const event = new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+    harness.chatTimeline.querySelector('[data-user-question-id="single"] [data-user-question-option]').click();
+    const event = new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...init });
     harness.chatTimeline.querySelector(selector).dispatchEvent(event);
     assert.equal(event.defaultPrevented, true);
     await new Promise((resolve) => setImmediate(resolve));
@@ -229,19 +231,20 @@ test('plain Enter submits once from question inputs and prevents the key event',
   }
 });
 
-test('Enter submit ignores modifiers, composition, and busy question blocks', async (t) => {
+test('Enter ignores Shift, Alt, Meta, composition and busy cards; plain Enter in free text is a new line', async (t) => {
   const dom = new JSDOM(`<!doctype html><body><input id="chatInput"><div id="chatTimeline">${renderCard()}</div></body>`);
   const calls = { answer: [], decline: [] };
   const harness = bindCard(dom, calls);
   t.after(harness.cleanup);
+  harness.chatTimeline.querySelector('[data-user-question-id="single"] [data-user-question-option]').click();
   const target = harness.chatTimeline.querySelector('[data-user-question-free-text]');
-  for (const init of [{ shiftKey: true }, { ctrlKey: true }, { altKey: true }, { metaKey: true }, { isComposing: true }]) {
+  for (const init of [{}, { shiftKey: true }, { altKey: true }, { metaKey: true }, { ctrlKey: true, isComposing: true }]) {
     const event = new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...init });
     target.dispatchEvent(event);
-    assert.equal(event.defaultPrevented, false);
+    assert.equal(event.defaultPrevented, false, JSON.stringify(init));
   }
   harness.chatTimeline.querySelector('.user-questions-block').setAttribute('aria-busy', 'true');
-  const busyEvent = new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+  const busyEvent = new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ctrlKey: true });
   target.dispatchEvent(busyEvent);
   await Promise.resolve();
   assert.equal(busyEvent.defaultPrevented, false);
@@ -400,82 +403,29 @@ test('a rejected liveness probe re-arms so the next hover retries instead of bur
   assert.match(harness.chatTimeline.querySelector('.user-questions-receipt').textContent, /These questions are no longer active/);
 });
 
-test('answered receipts render single, multi, Other, missing, and escaped content in full', () => {
-  const long = 'long answer '.repeat(40).trim();
-  const html = renderUserQuestionsReceipt({
-    toolCallId: 'call-<receipt>',
-    resultKind: 'user_questions_answered',
-    questions: [
-      { id: 'single', prompt: '<script>Pick one</script>', options: ['Alpha'], multi_select: false, allow_other: false },
-      { id: 'other', prompt: 'Other choice', options: ['Known'], multi_select: false, allow_other: true },
-      { id: 'missing', prompt: 'Optional note', options: [], multi_select: false, allow_other: false },
-      { id: 'long', prompt: 'Why', options: [], multi_select: false, allow_other: false },
-    ],
-    answers: [
-      { id: 'single', value: 'Alpha' },
-      { id: 'other', value: ['Known', 'Second'], other: '<img src=x onerror=alert(1)>' },
-      { id: 'long', value: long },
-    ],
+test('a card with no free-text question never mentions Shift+Enter', () => {
+  const html = renderUserQuestionsBlock({
+    toolCallId: 'c', questionRef: 'r',
+    questions: [{ id: 'a', prompt: 'Pick', options: ['A', 'B'], multi_select: false, allow_other: true }],
   });
-  const dom = new JSDOM(`<div>${html}</div>`);
-  const receipt = dom.window.document.querySelector('.user-questions-receipt');
-  const lines = Array.from(receipt.querySelectorAll('.user-questions-receipt-line')).map((line) => [
-    line.querySelector('.user-questions-receipt-prompt').textContent,
-    line.querySelector('.user-questions-receipt-answer').textContent,
-  ]);
-
-  assert.equal(receipt.dataset.toolCallId, 'call-<receipt>');
-  assert.equal(receipt.querySelector('.user-questions-receipt-status').textContent, '✓You answered 3 questions', 'a skipped question is not counted');
-  assert.equal(receipt.querySelector('.user-questions-receipt-mark').textContent, '✓');
-  assert.deepEqual(lines, [
-    ['<script>Pick one</script>', 'Alpha'],
-    ['Other choice', 'Known, Second, Other: <img src=x onerror=alert(1)>'],
-    ['Optional note', 'Skipped'],
-    ['Why', long],
-  ]);
-  const skipped = receipt.querySelectorAll('.user-questions-receipt-answer.is-skipped');
-  assert.equal(skipped.length, 1);
-  assert.equal(skipped[0].textContent, 'Skipped');
-  assert.equal(receipt.querySelector('.user-questions-receipt-rule'), null);
-  assert.equal(receipt.querySelectorAll('script, img').length, 0);
-  assert.doesNotMatch(html, /…|text-overflow|ellipsis/);
-  dom.window.close();
+  assert.doesNotMatch(html, /Shift\+Enter/);
+  assert.doesNotMatch(renderCard(), /Shift\+Enter/);
 });
 
-test('a reply receipt shows the typed reply in full, then the prompts it answered', () => {
-  const reply = '<b>Use Postgres</b> because of the audit trail. ' + 'x'.repeat(2500);
-  const html = renderUserQuestionsReceipt({
-    toolCallId: 'call-1',
-    resultKind: 'user_questions_answered',
-    reply,
-    questions: [{ id: 'db', prompt: 'Which database?', options: ['A'], multi_select: false, allow_other: false }],
-    answers: [],
-  });
-  const dom = new JSDOM(`<div>${html}</div>`);
-  const doc = dom.window.document;
-  assert.equal(doc.querySelector('.user-questions-receipt-status').textContent, '✓You replied in your own words');
-  const shown = doc.querySelector('.user-questions-receipt-reply').textContent;
-  assert.ok(shown.startsWith('<b>Use Postgres</b> because'));
-  assert.equal(shown.length, 2000, 'the reply is bounded');
-  assert.equal(doc.querySelectorAll('b').length, 0);
-  assert.deepEqual(Array.from(doc.querySelectorAll('.user-questions-receipt-prompt')).map((node) => node.textContent), ['Which database?']);
-  assert.equal(doc.querySelector('.user-questions-receipt-answer'), null);
-  const blank = renderUserQuestionsReceipt({ toolCallId: 'c', resultKind: 'user_questions_answered', reply: '   ', questions: [{ id: 'a', prompt: 'Q' }], answers: [] });
-  assert.match(blank, /You skipped Jenny&#39;s questions/, 'a blank reply with no answers reads as skipped');
-  dom.window.close();
-});
-
-test('receipt renders skipped and stale states and rejects unknown result kinds', () => {
-  const skipped = renderUserQuestionsReceipt({ toolCallId: 'call-1', resultKind: 'user_questions_declined' });
-  const stale = renderUserQuestionsReceipt({ toolCallId: 'call-1', resultKind: 'unknown', stale: true });
-  assert.match(skipped, /–<\/span>You skipped Jenny&#39;s questions/);
-  assert.match(stale, /–<\/span>These questions are no longer active/);
-  assert.doesNotMatch(stale, /user-questions-receipt-line/, 'no prompts were given');
-  assert.equal(renderUserQuestionsReceipt({ toolCallId: 'call-1', resultKind: 'unknown' }), '');
-  const withPrompts = new JSDOM(`<div>${renderUserQuestionsReceipt({
-    toolCallId: 'call-1', stale: true, questions: [{ id: 'a', prompt: 'First?' }, { id: 'b', prompt: 'Second?' }],
-  })}</div>`).window.document;
-  assert.deepEqual(Array.from(withPrompts.querySelectorAll('.user-questions-receipt-prompt')).map((node) => node.textContent), ['First?', 'Second?']);
+test('the actions module exports collectUserQuestionAnswers and countUserQuestionPicks', () => {
+  const actions = require('../renderer/chat/renderer-user-questions-actions');
+  const dom = new JSDOM(`<div>${renderCard()}</div>`);
+  const block = dom.window.document.querySelector('.user-questions-block');
+  assert.equal(typeof actions.collectUserQuestionAnswers, 'function');
+  assert.equal(actions.countUserQuestionPicks(block), 0);
+  block.querySelector('[data-user-question-option][value="Beta"]').checked = true;
+  block.querySelector('[data-user-question-free-text]').value = 'note';
+  assert.equal(actions.countUserQuestionPicks(block), 2);
+  assert.deepEqual(actions.collectUserQuestionAnswers(block), [
+    { id: 'single', value: 'Beta' }, { id: 'multi', value: [] }, { id: 'free', value: 'note' },
+  ]);
+  assert.deepEqual(actions.collectUserQuestionAnswers(null), []);
+  assert.equal(actions.countUserQuestionPicks(null), 0);
 });
 
 test('settled ask_user rows with stamped results render receipts, never pending or generic tool markup', () => {
@@ -563,4 +513,23 @@ test('settled ask_user rows without stamped result metadata retain generic tool 
   const html = renderUtils.buildToolCallRowMarkup(row, [message], { messageById: new Map([[message.id, message]]) });
   assert.match(html, /tool-call-row/);
   assert.doesNotMatch(html, /user-questions-receipt|user-questions-block/);
+});
+
+test('a "(Recommended)" label shows clean but answers with the option exactly as offered', () => {
+  const html = renderUserQuestionsBlock({ toolCallId: 'call-1', questionRef: 'question-ref',
+    questions: [{ id: 'db', prompt: 'Which database?', options: ['Postgres (Recommended)', 'SQLite'] }] });
+  const doc = new JSDOM(`<body>${html}</body>`).window.document;
+  const input = doc.querySelector('[data-user-question-option]');
+  assert.equal(input.value, 'Postgres (Recommended)');
+  assert.equal(doc.querySelector('.user-questions-option-label').textContent, 'Postgres');
+  assert.ok(doc.querySelector('.user-questions-pill--rec'));
+});
+
+test('a host without key bindings (keyboard: false) draws no number keys and no key hint', () => {
+  const html = renderUserQuestionsBlock({ toolCallId: 'call-1', questionRef: 'question-ref', keyboard: false,
+    questions: [{ id: 'a', prompt: 'One?', options: ['Yes', 'No'] }, { id: 'b', prompt: 'Many?', options: ['X', 'Y'], multi_select: true }] });
+  const doc = new JSDOM(`<body>${html}</body>`).window.document;
+  assert.deepEqual(Array.from(doc.querySelectorAll('.user-questions-key')).map((key) => key.textContent).filter(Boolean), []);
+  assert.equal(doc.querySelector('.user-questions-enter-hint').textContent, '');
+  assert.equal(doc.querySelector('.user-questions-block').getAttribute('data-keys'), 'false');
 });

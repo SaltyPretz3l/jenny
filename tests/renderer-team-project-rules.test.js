@@ -21,6 +21,13 @@ async function openPage(id, options = {}) {
   return opened;
 }
 
+test('the section heading is an h4', async (t) => {
+  const { h } = await openPage(P2);
+  t.after(h.restore);
+  assert.match(text(pageSection(h, 'rules').querySelector(':scope > h4')), /^Always allowed( |$)/);
+  assert.equal(pageSection(h, 'rules').querySelector(':scope > h3'), null);
+});
+
 test('a rule that waits says so and offers Confirm to an admin; Confirm sets the same tool and folder again, once', async (t) => {
   let rules = [rule({ rule_seq: 1, tool_name: 'write_file', folder: 'docs', confirmed_at: null }), rule({ rule_seq: 2, tool_name: 'edit_file', folder: null, confirmed_at: 5 })];
   const { h } = await openPage(P2, { answers: { projectRules: () => rulesAnswer({ project_id: P2, rules }),
@@ -83,6 +90,20 @@ test('the file tools’ reason keeps its own sentence and title, and an unknown 
   t.after(none.h.restore);
   assert.equal(text(pageSection(none.h, 'rules')).includes('Paused while'), false);
   assert.equal(act(none.h, 'rule-remove').disabled, false);
+});
+
+test('waiting() counts the open requests an admin must answer: 1 for an admin with one open request, 0 for a writer and before the read', async (t) => {
+  const { createRules } = require('../renderer/team/renderer-team-project-rules');
+  const answer = rulesAnswer({ project_id: P2, requests: [request({ request_seq: 4 }), request({ request_seq: 5, state: 'allowed' })] });
+  const make = (admin) => createRules({ teamId: OTHER, projectId: P2, call: async () => answer, isAdmin: () => admin, nameOf: (id) => id, conversationTitle: () => '', timeText: () => 'now',
+    errorText: () => '', onChange() {} });
+  const admin = make(true);
+  const writer = make(false);
+  assert.deepEqual([admin.waiting(), writer.waiting()], [0, 0], 'nothing read yet');
+  await flush();
+  assert.deepEqual([admin.waiting(), writer.waiting()], [1, 0]);
+  admin.dispose();
+  writer.dispose();
 });
 
 test('the paused watch reads Second Eyes as paused, like the file tools, and not paused once a read says so', async () => {

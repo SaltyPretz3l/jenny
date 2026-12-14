@@ -24,9 +24,12 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const {
-  SKIP, withBrowser, frames, FONT_SCALE_IDS, CHAT_WIDTH_IDS, mountReadingLayout, setReadingAppearance,
+  SKIP, frames, FONT_SCALE_IDS, CHAT_WIDTH_IDS, mountReadingLayout, setReadingAppearance,
   measureReadingLayout, measureComposerToolbar, createCollector, checkToolbarOneLine, checkPaneReadingLayout, fmt,
 } = require('./helpers/chat-reading-layout-harness');
+const { withSharedBrowser, closeSharedBrowser } = require('./helpers/layout-shared-browser');
+
+test.after(closeSharedBrowser);
 
 const VIEWPORTS = [
   { name: '1455x900 single', viewport: { width: 1455, height: 900 }, split: false },
@@ -42,7 +45,7 @@ const VIEWPORTS = [
 for (const { name, viewport, split, sidebarCollapsed = false, narrowFloor = true } of VIEWPORTS) {
   test(`reading layout ${name}: measure within cap, composer = measure, no horizontal scroll, one-line tools`, { skip: SKIP, timeout: 120000 }, async () => {
     const collector = createCollector();
-    await withBrowser(async (browser) => {
+    await withSharedBrowser(async (browser) => {
       const page = await mountReadingLayout(browser, { viewport, split, sidebarCollapsed });
       if (split) {
         const state = await page.evaluate(() => ({
@@ -72,7 +75,7 @@ for (const { name, viewport, split, sidebarCollapsed = false, narrowFloor = true
 }
 
 test('reading layout: Large text widens the character budget (the cap follows the prose font, not a px width)', { skip: SKIP, timeout: 120000 }, async () => {
-  await withBrowser(async (browser) => {
+  await withSharedBrowser(async (browser) => {
     const page = await mountReadingLayout(browser, { viewport: { width: 2327, height: 1300 }, split: false });
     const measures = {};
     for (const fontScale of FONT_SCALE_IDS) {
@@ -95,7 +98,7 @@ const injectModules = (page, files) => files.reduce((chain, file) => chain.then(
 
 test('reading layout: the session bar never covers the measure; the composer keeps its edges', { skip: SKIP, timeout: 180000 }, async () => {
   const collector = createCollector();
-  await withBrowser(async (browser) => {
+  await withSharedBrowser(async (browser) => {
     for (const { name, viewport, sidebarCollapsed = false } of VIEWPORTS.filter((cell) => !cell.split)) {
       const page = await mountReadingLayout(browser, { viewport, split: false, sidebarCollapsed });
       await page.evaluate(() => {
@@ -127,7 +130,7 @@ test('reading layout: the session bar never covers the measure; the composer kee
 // toggle must shrink to the measure and ellipsize in every width, including after Wide -> Standard.
 test('reading layout: a long command row stays inside the measure after Wide -> Standard -> Narrow', { skip: SKIP, timeout: 120000 }, async () => {
   const collector = createCollector();
-  await withBrowser(async (browser) => {
+  await withSharedBrowser(async (browser) => {
     const page = await mountReadingLayout(browser, { viewport: { width: 1455, height: 900 }, split: false });
     await page.evaluate((command) => {
       const anchor = document.querySelector('#chatView .chat-row[data-row-kind="tool_run"]');
@@ -167,7 +170,7 @@ test('reading layout: a long command row stays inside the measure after Wide -> 
 // both panes carry the same five controls, and the button cluster must stay inside its pane.
 test('reading layout 2327x1300 split: the button cluster stays inside each pane; the first pane hides Artifacts, Tasks and Notes', { skip: SKIP, timeout: 120000 }, async () => {
   const collector = createCollector();
-  await withBrowser(async (browser) => {
+  await withSharedBrowser(async (browser) => {
     const page = await mountReadingLayout(browser, { viewport: { width: 2327, height: 1300 }, split: true });
     await page.evaluate(() => {
       const svg = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3h10v10H3z"></path></svg>';

@@ -30,6 +30,8 @@ from sidecar.ai.error_codes import CMP_APPROVAL_REJECTED
 from sidecar.ai.routing.generation_runtime import stream_generate_with_tools
 from sidecar.ai.routing.loop_events import (
     LoopEvent,
+    PhaseCompletedEvent,
+    PhaseStartedEvent,
     StopEvent,
 )
 from sidecar.runtime.chat_helpers import emit_approval_rejection
@@ -209,13 +211,29 @@ def test_replay_engine_yields_expected_events(fixture_path: Path) -> None:
     )
 
 
+def _assert_balanced_phases(events: list[Any]) -> None:
+    open_ids: list[str] = []
+    for event in events:
+        if isinstance(event, PhaseStartedEvent):
+            open_ids.append(event.phase_id)
+        elif isinstance(event, PhaseCompletedEvent):
+            assert open_ids and open_ids.pop() == event.phase_id
+    assert open_ids == []
+
+
 @pytest.mark.parametrize("fixture_path", _PHASE_DEPENDENT_PARAMS)
 def test_replay_routing_emits_expected_loop_events(fixture_path: Path) -> None:
     fixture = _load_cached(fixture_path)
     driver = _select_routing_driver(fixture)
     runtime, _direct_notifications = driver(fixture)
+    _assert_balanced_phases(runtime.emitted)
+    non_phase = [
+        event
+        for event in runtime.emitted
+        if not isinstance(event, (PhaseStartedEvent, PhaseCompletedEvent))
+    ]
     assert_loop_events_match(
-        runtime.emitted,
+        non_phase,
         list(fixture.expected_loop_events),
         fixture_label=fixture.path.name,
     )
@@ -232,6 +250,7 @@ def test_replay_protocol_notifications_match(fixture_path: Path) -> None:
             _translate_loop_event_to_notification(event) for event in runtime.emitted
         )
         if notification is not None
+        and notification.get("method") not in {"chat.phase_started", "chat.phase_completed"}
     ]
     translated.extend(direct_notifications)
     assert_notifications_match(

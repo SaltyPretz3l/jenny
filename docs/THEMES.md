@@ -66,7 +66,7 @@ Chalk is the light twin of Slate. Signal was retired on 2026-11-09; a stored
 2. **Register the palette ID.**
 
    Add an entry to `PALETTE_PRESETS` in
-   [`renderer/shared/appearance-utils.js`](../renderer/shared/appearance-utils.js).
+   [`renderer/shared/appearance-utils.js`](../shared/appearance-utils.js).
    `normalizePaletteId` accepts only keys present in that collection (plus the
    retired ids in `PALETTE_ALIASES`), so an unregistered ID normalizes to the
    fallback palette. Give the entry `scheme: 'light'` or `scheme: 'dark'`; it

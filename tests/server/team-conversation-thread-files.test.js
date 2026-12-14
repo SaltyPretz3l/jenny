@@ -21,6 +21,7 @@ const { createConversationThreads } = require('../../server/team/conversation-th
 const { createConversationThreadStore } = require('../../server/team/conversation-threads-store');
 const { BackendHarness } = require('../helpers/command-router-fixture');
 const { BOUNDED, reasonOf, setup } = require('./helpers/team-approvals-fixture');
+require('./helpers/no-disk-flush').stubForFile();
 
 const [READ, POST, EDIT, DELETE] = ['read', 'post', 'edit', 'delete'].map((name) => `team.project.thread.${name}`);
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), crypto.randomBytes(48)]);

@@ -4,8 +4,14 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const { normalizeChatMessage } = require('../../renderer/chat/chat-message-utils');
-const { projectTurnTree } = require('../../renderer/chat/renderer-turn-tree-projector');
-const { projectTurn, projectTurnRows } = require('../../renderer/chat/renderer-turn-row-projector');
+const { projectTurnTree } = require('../../shared/renderer-turn-tree-projector');
+const {
+  projectTurn,
+  projectTurnRows,
+  projectPersistedEventsWithReducer,
+  rehydrateSessionLiveState,
+  resolveInFlightTurnId,
+} = require('../../renderer/chat/renderer-stream-rehydrate');
 const {
   buildTurnEventFromStreamPayload,
   createTurnReducerState,
@@ -14,10 +20,6 @@ const {
 } = require('../../renderer/chat/renderer-turn-reducer');
 const { createReducerWiring } = require('../../renderer/chat/renderer-stream-handler-reducer-wiring');
 const { createPendingMessageUtils } = require('../../renderer/chat/renderer-stream-handler-pending-message');
-const {
-  rehydrateSessionLiveState,
-  resolveInFlightTurnId,
-} = require('../../renderer/chat/renderer-stream-rehydrate');
 const { createHydrationPipeline } = require('../../renderer/chat/renderer-render-pipeline-hydration');
 const { indexRowsByRenderMessageId } = require('../../renderer/chat/renderer-render-message-index-utils');
 const { createStreamContinuationOwner } = require('../../renderer/chat/renderer-stream-continuation-guard');
@@ -59,8 +61,7 @@ function createReducerHarness() {
     applyTurnStreamEvent,
     reconcileTurnRows,
     turnTreeProjectorUtils: { projectTurnTree },
-    turnRowProjectorUtils: { projectTurn, projectTurnRows },
-    streamRehydrateUtils: {},
+    streamRehydrateUtils: { projectPersistedEventsWithReducer },
   });
   return { wiring, sessionMessages, sessionLiveStates };
 }

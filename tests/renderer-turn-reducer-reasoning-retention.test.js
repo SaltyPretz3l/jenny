@@ -6,7 +6,7 @@ const {
   createTurnReducerState,
   applyTurnStreamEvent,
 } = require('../renderer/chat/renderer-turn-reducer');
-const { projectTurnRows } = require('../renderer/chat/renderer-turn-row-projector');
+const { projectTurnRows } = require('../renderer/chat/renderer-stream-rehydrate');
 
 const STREAM_ID = 'stream-reasoning-retention';
 const ASSISTANT_ID = `assistant_${STREAM_ID}`;

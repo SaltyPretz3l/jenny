@@ -15,7 +15,6 @@ const {
   settleAssistantCompletion,
 } = require('../services/backend/chat-stream-session-lifecycle');
 const { ElectronSessionStore } = require('../services/backend/electron-session-store');
-const { SessionShadowStore } = require('../services/backend/session-shadow-store');
 const { startManagedSidecarChatStream } = require('../services/backend/managed-sidecar-chat');
 const {
   buildManagedChatRequest,
@@ -645,73 +644,5 @@ test('segment refusal wiped by a discarding stream_reset: the clean restarted re
     service.sessionStore.getActiveTurn(sessionId),
     null,
     'the clean restarted reply settles and clears the recovery bracket'
-  );
-});
-
-test('completed managed turn prunes durable plain mirror rows but retains local tool transcript rows', async (t) => {
-  const service = createManagedChatServiceStub();
-  const sessionId = 'session_managed_durable_refresh_prune';
-  service.sessionStore.createSessionWithId(sessionId, {
-    title: 'Managed durable refresh',
-    preferences: { preferred_model: 'mock-v1' },
-  });
-  service.sidecarClient = {
-    connected: true,
-    async chatSend(_params, { onNotification }) {
-      onNotification({
-        method: 'tool.executing',
-        params: { tool_call_id: 'call_mirror_prune', tool_name: 'read_file' },
-      });
-      onNotification({
-        method: 'tool.result',
-        params: {
-          tool_call_id: 'call_mirror_prune',
-          tool_name: 'read_file',
-          output: 'durable tool output',
-          success: true,
-        },
-      });
-      onNotification({ method: 'chat.token', params: { delta: 'Durable managed answer.' } });
-      onNotification({ method: 'chat.done', params: {} });
-      return { status: 'completed' };
-    },
-  };
-
-  const stream = await startManagedSidecarChatStream(
-    service,
-    buildManagedChatRequest({ sessionId, prompt: 'Run the managed tool' })
-  );
-  await service.activeStreams.get(stream.streamId)._pendingPromise;
-  const durableMessages = service.sessionStore.getSessionMessages(sessionId);
-  const mirrorPath = path.join(
-    fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-managed-mirror-prune-')),
-    'session-shadow.json'
-  );
-  trackDirectory(path.dirname(mirrorPath));
-  const mirror = new SessionShadowStore(mirrorPath, { writeDebounceMs: 0 });
-  t.after(() => mirror.dispose());
-  mirror.upsertSession(sessionId, { title: 'Managed durable refresh' });
-  for (const message of durableMessages) mirror.appendLocalMessage(sessionId, message);
-
-  const durablePlainIds = durableMessages
-    .filter((message) => message.kind !== 'tool_use' && message.kind !== 'tool_result')
-    .map((message) => message.client_message_id || message.id);
-  assert.deepEqual(durablePlainIds.sort(), [
-    `assistant_${stream.streamId}`,
-    `user_${stream.streamId}`,
-  ].sort());
-  const prunedSummary = mirror.prunePersistedPlainMessages(sessionId, durablePlainIds);
-  assert.equal(prunedSummary.id, sessionId);
-  assert.equal(prunedSummary.message_count, 2);
-
-  const surviving = mirror.getMessages(sessionId);
-  assert.equal(surviving.some((message) => message.id === `user_${stream.streamId}`), false);
-  assert.equal(surviving.some((message) => message.id === `assistant_${stream.streamId}`), false);
-  assert.deepEqual(
-    surviving.map((message) => [message.kind, message.tool_call?.call_id || message.tool_result?.call_id]),
-    [
-      ['tool_use', 'call_mirror_prune'],
-      ['tool_result', 'call_mirror_prune'],
-    ]
   );
 });

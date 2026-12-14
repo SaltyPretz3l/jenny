@@ -65,7 +65,7 @@
   // an <img src>; anything else falls back to a placeholder tile.
   const THUMBNAIL_DATA_URL = /^data:image\/(?:png|jpeg);base64,[A-Za-z0-9+/=]+$/;
 
-  const defaultEscape = (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+  const defaultEscape = (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
   function createDisplayMediaPicker(deps) {
     const options = deps || {};

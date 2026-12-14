@@ -78,6 +78,7 @@ test('real Windows helper compiles and reports readiness without displaying a ch
 });
 
 test('helper has parented one-off execution and constrained-language refusal',()=>{
+  // source-text: the .ps1 helper needs the Windows shell chooser (SHOpenWithDialog, a window) to exercise these facts; the real-helper case above only checks it compiles and reports ready
   const helper=fs.readFileSync(path.join(__dirname,'../services/artifact-open-with-win32.ps1'),'utf8');
   assert.match(helper,/SHOpenWithDialog\(\$parent/);assert.match(helper,/\$info\.Flags = 4/);
   assert.match(helper,/FullLanguage/);assert.match(helper,/ReadLine/);assert.doesNotMatch(helper,/Invoke-Expression|Start-Process|OAIF_REGISTER_EXT/);

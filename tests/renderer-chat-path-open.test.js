@@ -864,23 +864,6 @@ test('a directory chip with no tree-reveal wiring toasts instead of opening a fi
   assert.equal(h.calls.toasts.length, 1);
 });
 
-test('absolute_path_links off restores the old behavior: absolute inert, dir hint ignored', async () => {
-  const off = { workspaceRoot: { path: 'G:\\workspace' }, features: { featureFlags: { absolute_path_links: false } } };
-  const abs = absHarness('<p><code>G:\\workspace\\src\\a.js</code></p>', { state: off });
-  const click = clickCode(abs.dom, 'G:\\workspace\\src\\a.js');
-  await flush();
-  assert.equal(click.defaultPrevented, false);
-  assert.deepEqual(abs.calls.openIdeFileAtLine, []);
-  assert.equal(openContextMenu(abs.dom, 'code').defaultPrevented, false);
-
-  const dir = absHarness(DIR_CHIP_HTML, { state: off });
-  dir.dom.window.document.querySelector('.tool-path-chip')
-    .dispatchEvent(new dir.dom.window.MouseEvent('click', { bubbles: true, cancelable: true }));
-  await flush();
-  assert.deepEqual(dir.revealed, []);
-  assert.deepEqual(dir.calls.openIdeFileAtLine, [{ path: 'src/lib', line: null, column: null }]);
-});
-
 // ---------------------------------------------------------------------------
 // Row 95 P1: the hover "more" button after a path chip opens the chip's own menu
 // ---------------------------------------------------------------------------
@@ -1003,11 +986,4 @@ test('right-click on a chip keeps working beside the button', () => {
   hoverChip(h.dom, '.tool-path-chip');
   assert.equal(openContextMenu(h.dom, '.tool-path-chip').defaultPrevented, true);
   assert.equal(h.calls.menus.length, 1);
-});
-
-test('absolute_path_links off: a chip that is only classifiable absolutely gets no button', () => {
-  const off = { workspaceRoot: { path: 'G:\\workspace' }, features: { featureFlags: { absolute_path_links: false } } };
-  const h = absHarness(OUTSIDE_CHIP_HTML, { state: off });
-  hoverChip(h.dom, 'code');
-  assert.equal(h.dom.window.document.querySelector(MORE), null);
 });

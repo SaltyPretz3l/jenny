@@ -75,6 +75,16 @@
   gap: var(--space-2);
 }
 
+/* Tools and, once a chat turns it on, Browser share this host: a bare inline span butted the two chips together.
+   They take the row's own spacing, which tightens with it when the toolbar collapses. */
+#composerChatChipHost {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.composer[data-toolbar-compact] #composerChatChipHost { gap: var(--space-2); }
+
 /* The Chat chip never leaves the row; collapsed, it is its icon (the count
    stays in its aria-label) so the summary pill keeps room at the split floor. */
 .composer[data-toolbar-compact] .composer-toolbar-left .composer-tools-chip {
@@ -145,8 +155,41 @@
   transform: rotate(180deg);
 }
 
+/* Folded and closed, the group is not a box: its slots sit on the rail and
+   every one but the context ring's stays out of it, so the ring remains one
+   click from the glance beside the summary pill (row 230, owner 2026-12-12).
+   :is() lends the group's id specificity to beat the slots' own id rules. */
 .composer[data-toolbar-compact] .composer-settings-group {
+  display: contents;
+}
+
+.composer[data-toolbar-compact]:not([data-settings-open]) :is(#composerSettingsGroup, .composer-settings-group) > :not(.composer-context-usage-slot) {
   display: none;
+}
+
+/* The glance the ring opens is placed in JS against the window, so beside the
+   pill (well inside a 320-380px dock, whose body clips) it ran off the dock's
+   start edge. Folded and closed, the rail is its containing block and the
+   glance's end edge is the rail's: it opens inside the dock at any width.
+   !important is the only way past the inline left the placement writes. */
+.composer[data-toolbar-compact]:not([data-settings-open]) .composer-context-usage-slot {
+  flex: none;
+  position: static;
+}
+
+.composer[data-toolbar-compact]:not([data-settings-open]) .inv-context-glance {
+  inset-inline-start: auto !important;
+  inset-inline-end: 0 !important;
+}
+
+/* The one width with no room for it: a 320px dock mid-reply shows Pause, Stop,
+   Send and the mic beside the pill, and the pill's own floor (icon and caret)
+   then needs the ring's space. The ring yields there only; the pill keeps its
+   floor. The threshold is the composer's content width (the 354px dock's). */
+@container composer (max-width: 283px) {
+  .composer[data-toolbar-compact]:not([data-settings-open]):has(:is(.composer-pause-button, .composer-stop-button):not(.hidden)) .composer-context-usage-slot {
+    display: none;
+  }
 }
 
 /* The group becomes the popover: a settings list of the same controls, each

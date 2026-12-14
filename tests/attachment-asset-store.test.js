@@ -1,5 +1,7 @@
 'use strict';
 
+const { jpegStill } = require('./helpers/jpeg-still');
+const { isVideoStill, jpegDimensions } = require('../services/attachment-video-group');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -366,4 +368,109 @@ test('a relative saved path is never mapped to the current root', () => {
   const { store } = movedProfile('jenny-attachment-moved-relative-');
   const relative = path.join('attachments', 'images', '1700000000000_ffffffffffff.png');
   assert.equal(store.normalizeAssetPath(relative), path.resolve(relative));
+});
+
+// Row 143 S3: a video is stored as a group of files sharing one name stem in `video/`: its stills
+// and its soundtrack. The first still is the group's one asset path; the store expands it.
+const JPEG_STILL = jpegStill();
+function stillImage(size = { width: 768, height: 432 }, empty = false) {
+  return { createFromBuffer: () => ({ isEmpty: () => empty, getSize: () => size }) };
+}
+function videoInput(overrides = {}) {
+  return {
+    stills: Array.from({ length: 8 }, () => JPEG_STILL), wav: wavBytes(), displayName: 'Trip.mp4',
+    durationMs: 8000, width: 1920, height: 1080, ...overrides,
+  };
+}
+
+test('a video is saved as eight stills and a soundtrack under video/, named by its first still', () => {
+  const rootDir = createTrackedTempDir('jenny-attachment-video-');
+  const store = new AttachmentAssetStore({ rootDir, nativeImage: stillImage() });
+  const saved = store.saveVideoDerivatives(videoInput());
+  assert.equal(saved.kind, 'video');
+  assert.match(saved.id, /^video_/);
+  assert.equal(saved.mimeType, 'video/mp4');
+  assert.deepEqual([saved.stillCount, saved.hasSound, saved.durationMs, saved.width, saved.height], [8, true, 8000, 1920, 1080]);
+  assert.equal(path.dirname(saved.assetPath), path.join(rootDir, 'video'));
+  const group = store.resolveVideoGroup(saved.assetPath);
+  assert.equal(group.stills.length, 8);
+  assert.equal(group.stills[0], fs.realpathSync.native(saved.assetPath));
+  assert.ok(group.soundPath.endsWith('_sound.wav'));
+  assert.equal(fs.readdirSync(path.join(rootDir, 'video')).length, 9);
+  assert.equal(saved.sizeBytes, 8 * JPEG_STILL.length + wavBytes().length);
+  assert.ok(store.resolveManagedAssetRealPath(saved.assetPath, { kind: 'video' }));
+  assert.equal(store.resolveManagedAssetRealPath(saved.assetPath, { kind: 'image' }), '', 'a still never passes as an image');
+  assert.equal(store.resolveVideoGroup(group.soundPath), null, 'only the first still names a group');
+});
+
+test('a video with no soundtrack keeps its stills and says so', () => {
+  const rootDir = createTrackedTempDir('jenny-attachment-video-mute-');
+  const store = new AttachmentAssetStore({ rootDir, nativeImage: stillImage() });
+  const saved = store.saveVideoDerivatives(videoInput({ wav: null }));
+  assert.equal(saved.hasSound, false);
+  assert.equal(store.resolveVideoGroup(saved.assetPath).soundPath, '');
+  assert.equal(fs.readdirSync(path.join(rootDir, 'video')).length, 8);
+});
+
+test('a bad still or soundtrack stores nothing', () => {
+  for (const [nativeImage, input] of [
+    [stillImage(), videoInput({ stills: [...videoInput().stills.slice(1), Buffer.from('GIF89a')] })],
+    [stillImage(), videoInput({ stills: [...videoInput().stills.slice(1), jpegStill({ width: 4000, height: 3000 })] })],
+    [stillImage(), videoInput({ stills: [...videoInput().stills.slice(1), Buffer.from([0xff, 0xd8, 0xff, 0xd9])] })],
+    [stillImage(), videoInput({ wav: Buffer.from('OggS') })],
+    [stillImage(), videoInput({ stills: [] })],
+    [stillImage(), videoInput({ stills: Array.from({ length: 17 }, () => JPEG_STILL) })],
+  ]) {
+    const rootDir = createTrackedTempDir('jenny-attachment-video-bad-');
+    const store = new AttachmentAssetStore({ rootDir, nativeImage });
+    assert.throws(() => store.saveVideoDerivatives(input));
+    assert.deepEqual(fs.readdirSync(path.join(rootDir, 'video')), []);
+  }
+});
+
+test('deleting or pruning a video acts on its whole group', () => {
+  const rootDir = createTrackedTempDir('jenny-attachment-video-prune-');
+  const store = new AttachmentAssetStore({ rootDir, nativeImage: stillImage() });
+  const kept = store.saveVideoDerivatives(videoInput());
+  const orphan = store.saveVideoDerivatives(videoInput());
+  const pruned = store.pruneUnreferencedAssets([kept.assetPath], { minAgeMs: 0 });
+  assert.equal(pruned.deletedCount, 9);
+  assert.equal(store.resolveVideoGroup(kept.assetPath).stills.length, 8);
+  assert.equal(fs.existsSync(orphan.assetPath), false);
+  const deleted = store.deleteAssets([kept.assetPath]);
+  assert.equal(deleted.deletedCount, 9);
+  assert.deepEqual(fs.readdirSync(path.join(rootDir, 'video')), []);
+});
+
+test('a missing middle still breaks the group instead of shrinking it', () => {
+  const rootDir = createTrackedTempDir('jenny-attachment-video-gap-');
+  const store = new AttachmentAssetStore({ rootDir, nativeImage: null });
+  const saved = store.saveVideoDerivatives(videoInput());
+  fs.unlinkSync(saved.assetPath.replace(/_s01\.jpg$/, '_s03.jpg'));
+  assert.equal(store.resolveVideoGroup(saved.assetPath), null);
+});
+
+test('a still is sized from its JPEG header, never decoded, and fails closed without one', () => {
+  assert.deepEqual(jpegDimensions(jpegStill({ width: 768, height: 432 })), { width: 768, height: 432 });
+  assert.equal(jpegDimensions(Buffer.from([0xff, 0xd8, 0xff, 0xd9])), null);
+  assert.equal(jpegDimensions(Buffer.from([0xff, 0xd8, 0xff, 0xc0, 0x00])), null, 'a cut header');
+  assert.equal(isVideoStill(jpegStill({ width: 769, height: 10 })), false);
+  assert.equal(isVideoStill(jpegStill({ width: 0, height: 10 })), false);
+  // No image decoder at all (nativeImage missing) still checks the header: it never fails open.
+  const store = new AttachmentAssetStore({ rootDir: createTrackedTempDir('jenny-attachment-video-nodec-'), nativeImage: null });
+  assert.throws(() => store.saveVideoDerivatives(videoInput({ stills: [jpegStill({ width: 4000, height: 3000 })] })),
+    /not a supported video still/);
+});
+
+test('a group member that links outside the video folder breaks the group', { skip: fileSymlinkSkip() }, () => {
+  const rootDir = createTrackedTempDir('jenny-attachment-video-link-');
+  const outside = createTrackedTempDir('jenny-attachment-video-outside-');
+  const store = new AttachmentAssetStore({ rootDir, nativeImage: stillImage() });
+  const saved = store.saveVideoDerivatives(videoInput());
+  const third = saved.assetPath.replace(/_s01\.jpg$/, '_s03.jpg');
+  const target = path.join(outside, 'secret.jpg');
+  fs.writeFileSync(target, JPEG_STILL);
+  fs.unlinkSync(third);
+  fs.symlinkSync(target, third);
+  assert.equal(store.resolveVideoGroup(saved.assetPath), null);
 });

@@ -1,0 +1,11 @@
+/* styles/composer-model-picker-hint.css - the Chat composer model picker's hint line
+ * (renderer/chat/renderer-composer-model-picker.js). Moved verbatim from styles/settings-api-providers.css
+ * (row 236 W1.6b), at that sheet's place in the cascade (renderer/shared/stylesheet-manifest.js). */
+
+/* Composer picker: one line under a provider row that cannot run as listed. */
+.composer-model-picker-hint {
+  display: block;
+  white-space: normal;
+  font-size: var(--font-size-caption);
+  color: var(--text-muted);
+}

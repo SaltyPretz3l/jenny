@@ -874,7 +874,8 @@ test('attachments:prepare rejects every drop with guidance when no workspace roo
   assert.match(result.rejected[0].reason, /set a tools workspace root/i);
 });
 
-test('attachments:prepare accepts an image outside the workspace root while rejecting adjacent text', async () => {
+// JB-005: a page-supplied path gets the root rule whatever its extension; real drops use prepareDroppedPaths.
+test('attachments:prepare rejects an image outside the workspace root like adjacent text', async () => {
   const preparedCalls = [];
   const handlers = registerWithAttachmentDeps({
     workspaceRoot: 'C:/workspace',
@@ -886,15 +887,14 @@ test('attachments:prepare accepts an image outside the workspace root while reje
     'D:/outside/notes.txt',
   ]);
 
-  assert.deepEqual(preparedCalls, [['D:/outside/capture.png']]);
-  assert.equal(result.accepted.length, 1);
-  assert.equal(result.accepted[0].path, 'D:/outside/capture.png');
-  assert.equal(result.rejected.length, 1);
-  assert.match(result.rejected[0].path, /notes\.txt$/);
-  assert.match(result.rejected[0].reason, /outside the tools workspace root/i);
+  assert.deepEqual(preparedCalls.flat(), []);
+  assert.equal(result.accepted.length, 0);
+  assert.deepEqual(result.rejected.map((entry) => entry.path.split(/[\\/]/).pop()), ['capture.png', 'notes.txt']);
+  for (const entry of result.rejected) assert.match(entry.reason, /outside the tools workspace root/i);
 });
 
-test('attachments:prepare accepts an image without a workspace root while rejecting text with guidance', async () => {
+// JB-005: a page-supplied path gets the root rule whatever its extension; real drops use prepareDroppedPaths.
+test('attachments:prepare without a workspace root rejects an image and text with guidance', async () => {
   const preparedCalls = [];
   const handlers = registerWithAttachmentDeps({
     workspaceRoot: '',
@@ -906,12 +906,10 @@ test('attachments:prepare accepts an image without a workspace root while reject
     'D:/outside/notes.txt',
   ]);
 
-  assert.deepEqual(preparedCalls, [['D:/outside/capture.png']]);
-  assert.equal(result.accepted.length, 1);
-  assert.equal(result.accepted[0].path, 'D:/outside/capture.png');
-  assert.equal(result.rejected.length, 1);
-  assert.match(result.rejected[0].path, /notes\.txt$/);
-  assert.match(result.rejected[0].reason, /set a tools workspace root/i);
+  assert.deepEqual(preparedCalls.flat(), []);
+  assert.equal(result.accepted.length, 0);
+  assert.deepEqual(result.rejected.map((entry) => entry.path.split(/[\\/]/).pop()), ['capture.png', 'notes.txt']);
+  for (const entry of result.rejected) assert.match(entry.reason, /set a tools workspace root/i);
 });
 
 test('attachments:pick offers image extensions without audio extensions', async () => {

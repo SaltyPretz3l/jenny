@@ -9,7 +9,7 @@ const assert = require('node:assert/strict');
 const { JSDOM } = require('jsdom');
 
 const model = require('../services/boards/board-model');
-const { createMemoryBoardSource } = require('../renderer/features/board/board-source-memory');
+const { createMemoryBoardSource } = require('./helpers/board-source-memory');
 const { createBoardPage } = require('../renderer/features/board/board-page');
 const { createIdeChatDock, getSharedChatDock } = require('../renderer/features/renderer-ide-chat-dock');
 const { createIdeChatSessionPicker } = require('../renderer/features/renderer-ide-chat-session-picker');

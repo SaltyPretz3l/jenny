@@ -103,10 +103,9 @@ function createBoardImportRoute({ boards, sessionProject, clock = Date.now, logg
     const first = check(ctx, projectId);
     if (first !== null) return { failure: first };
     if (!isTeamProjectId(projectId) || !isToken(actor)) return { failure: hostFailure('forbidden', 'team_not_found') };
-    const text = ctx.request?.headers?.['content-length'];
-    if (typeof text !== 'string' || !rawBody.LENGTH.test(text) || Number(text) === 0) return { failure: invalid() };
-    const declared = Number(text);
-    if (declared > caps.bodyBytes) return { failure: sizeLimit() };
+    const parsedLength = rawBody.parseDeclaredLength(ctx.request?.headers, caps.bodyBytes);
+    if (!parsedLength.ok) return { failure: parsedLength.reason === 'too_large' ? sizeLimit() : invalid() };
+    const declared = parsedLength.declared;
     if (imports.take(actor) !== true) return { failure: hostFailure('limit', 'team_board_rate_limit') };
     if (admit() !== true) return { failure: hostFailure('unavailable', 'disk_pressure', '', true) };
     return { declared };

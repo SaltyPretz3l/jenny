@@ -34,7 +34,7 @@
   // ATX heading (# .. ###); deeper levels collapse to level 3.
   const HEADING_RE = /^(#{1,6})\s+(.*)$/;
 
-  const fallbackEscape = (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+  const fallbackEscape = (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
   // Split a note into a structured, render-ready line model. Every entry keeps
   // its source lineIndex so a checklist toggle can rewrite exactly that line.
@@ -89,7 +89,8 @@
     }
     const nextMark = match[3].toLowerCase() === 'x' ? ' ' : 'x';
     const rest = match[4];
-    lines[index] = `${match[1]}${match[2]} [${nextMark}]${rest ? ` ${rest}` : ''}`;
+    const lineEnd = lines[index].endsWith('\r') ? '\r' : '';
+    lines[index] = `${match[1]}${match[2]} [${nextMark}]${rest ? ` ${rest}` : ''}${lineEnd}`;
     return lines.join('\n');
   }
 

@@ -20,7 +20,7 @@ const path = require('node:path');
 const { findOnPath } = require('./backend/executable-on-path');
 const { resolveDebugAdapter } = require('./workspace-dap-adapters');
 const { findDevcontainerTools } = require('./workspace-devcontainer-cli');
-const { resolveLanguageServer } = require('./workspace-lsp-servers');
+const { createProbeMemo, resolveLanguageServer } = require('./workspace-lsp-servers');
 
 const MAX_WHERE_CHARS = 260;
 const MAX_VERSION_CHARS = 40;
@@ -39,6 +39,9 @@ const TOOLS = Object.freeze([
 ]);
 const TOOL_IDS = Object.freeze(TOOLS.map(([id]) => id));
 const MAX_PYTHON_LIB_FOLDERS = 8;
+// Row 236 W3.1: a finder's answer is kept for 60 s per platform, PATH and project folder (the
+// terminal's shell list does the same); `refresh` (Settings "Check again") searches again.
+const probes = createProbeMemo();
 
 /** A short, single-line, printable text of at most `max` characters (cut with an ellipsis). */
 function clean(value, max) {
@@ -173,34 +176,43 @@ function projectName(root) {
  * @param {object} [options.overrides] `{ language: { program } }` the owner set
  * @param {object} [options.adapterOverrides] `{ kind: { program } }` the owner set
  * @param {() => boolean | Promise<boolean>} [options.helperAvailable]
+ * @param {boolean} [options.refresh] true to search again instead of reusing an answer from the last 60 s
  * @param {object} [options.deps] finders for tests: resolveServer, resolveDebugAdapter, findDevcontainerTools, findOnPath, fsImpl
  * @returns {Promise<{ project: { open: boolean, name: string }, tools: object[] }>}
  */
 async function checkSetup({
-  root = '', env = process.env, platform = process.platform, overrides = {}, adapterOverrides = {}, helperAvailable = () => false, deps = {},
+  root = '', env = process.env, platform = process.platform, overrides = {}, adapterOverrides = {}, helperAvailable = () => false, refresh = false, deps = {},
 } = {}) {
   const find = {
     resolveServer: resolveLanguageServer, resolveDebugAdapter, findDevcontainerTools, findOnPath, fsImpl: fs, ...deps,
   };
   const projectRoot = typeof root === 'string' ? root : '';
   const context = { env, platform };
+  const scope = [platform, String(envValue(env, 'PATH')), projectRoot];
+  const remembered = (finder, parts, run) => probes.run(finder, [...scope, ...parts], run, { refresh });
+  const resolveAdapter = (kind) => remembered(find.resolveDebugAdapter, ['adapter', kind, adapterOverrides?.[kind] ?? null],
+    () => find.resolveDebugAdapter({ kind, env, platform, overrides: adapterOverrides }));
 
   const server = (language) => attempt(() => {
-    const found = find.resolveServer({ root: projectRoot, language, env, platform, overrides });
+    const lookup = () => find.resolveServer({ root: projectRoot, language, env, platform, overrides, refresh });
+    // The real resolver keeps its own 60 s answers (keyed the same way): a second memo would copy each one again.
+    const found = find.resolveServer === resolveLanguageServer
+      ? lookup()
+      : remembered(find.resolveServer, ['server', language, overrides?.[language] ?? null], lookup);
     return found?.ok && found.server ? hit(placeOf(found.server.program, found.server.args), found.server.version, found.server.source) : null;
   });
   const adapter = (kind) => attempt(() => {
-    const found = find.resolveDebugAdapter({ kind, env, platform, overrides: adapterOverrides });
+    const found = resolveAdapter(kind);
     return found?.ok && found.adapter ? hit(found.adapter.program, '', found.adapter.source) : null;
   });
   const onPath = (name) => attempt(() => {
-    const program = find.findOnPath(name, context);
+    const program = remembered(find.findOnPath, ['path', name], () => find.findOnPath(name, context));
     return program ? hit(program) : null;
   });
   // "debugpy found" means its module is beside the Python that would run it, not just a Python.
   const debugpy = async () => {
     const python = await attempt(() => {
-      const found = find.resolveDebugAdapter({ kind: 'python', env, platform, overrides: adapterOverrides });
+      const found = resolveAdapter('python');
       return found?.ok && found.adapter ? found.adapter : null;
     });
     const module = python ? await attempt(() => findDebugpy(python.program, find.fsImpl, platform, env)) : '';
@@ -211,13 +223,15 @@ async function checkSetup({
       const found = await onPath(name);
       if (found) return found;
     }
-    const edition = platform === 'win32' ? await attempt(() => findMsvc(env, find.fsImpl)) : '';
+    const edition = platform === 'win32'
+      ? await attempt(() => probes.run(find.fsImpl, [...scope, 'msvc', envValue(env, 'ProgramFiles'), envValue(env, 'ProgramFiles(x86)')], () => findMsvc(env, find.fsImpl), { refresh }))
+      : '';
     return edition ? hit(edition) : null;
   };
 
   // One at a time, in list order (see attempt).
   const facts = projectRoot ? await attempt(() => readFacts(projectRoot, find.fsImpl, platform)) : null;
-  const containers = await attempt(() => find.findDevcontainerTools(context));
+  const containers = await attempt(() => remembered(find.findDevcontainerTools, ['containers'], () => find.findDevcontainerTools(context)));
   const steps = [
     () => server('python'), debugpy,
     () => (containers?.docker?.program ? hit(containers.docker.program) : null),

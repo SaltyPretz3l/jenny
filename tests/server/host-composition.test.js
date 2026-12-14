@@ -301,8 +301,6 @@ test('hosted composition uses external endpoint policy across lifecycle and chat
     const sidecarConfig = hosted.backend._buildManagedSidecarConfig();
     assert.equal(sidecarConfig.host_mode, 'server');
     assert.equal(sidecarConfig.host_execution_policy_version, 1);
-    assert.equal(sidecarConfig.feature_flags.multiplexer, true);
-    assert.equal(sidecarConfig.feature_flags.chat_cancel, true);
     assert.equal(sidecarConfig.tools_shell_enabled, false);
     assert.equal(sidecarConfig.tools_workspace_root, workspaceRoot);
     assert.equal(sidecarConfig.api_url, 'http://127.0.0.1:8000/v1');
@@ -433,12 +431,6 @@ test('a replacement sidecar cannot pass chat readiness using the prior process p
   try {
     await initializeManagedSidecar(hosted.backend, { applyResult: false });
     assert.equal(await ensureManagedSidecarReadyForChat(hosted.backend, {}), false);
-    for (const flags of [undefined, {}, { multiplexer: true }, { multiplexer: false, chat_cancel: true }]) {
-      payload.feature_flags = flags;
-      await assert.rejects(() => initializeManagedSidecar(hosted.backend, { applyResult: false }),
-        (error) => error.error_code === 'CMP-HOST-0005' && error.category === 'transport');
-      assert.equal(hosted.backend._hostedPolicyProcess, null);
-    }
     sidecarManager.process = {};
     client.process = sidecarManager.process;
     payload = {};

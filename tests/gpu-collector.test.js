@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const { PassThrough } = require('node:stream');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { createGpuCollector } = require('../services/performance/gpu-collector');
@@ -177,6 +178,32 @@ test('impossible bytes and framebuffer totals are rejected rather than clamped; 
   const f = fixture(t, { execFile: (_e, _a, _o, cb) => cb(null, 'GPU-a, 0000:01:00.0, 32768, N/A, N/A') });
   assert.equal((await f.collector.sample(identity)).adapter.dedicated_free_bytes, null);
 });
+test('engine use reaches the managed and external rows; the result is schema version 2', async t => {
+  const r = raw(); r.processes[0].engine_percent = 12.5; r.processes[0].engine_type = '3D';
+  r.processes[1].engine_percent = 0; r.processes[1].engine_type = 'Video Decode_0'; r.engine_scanned_instances = 40;
+  const s = await fixture(t, {}, r).collector.sample(identity);
+  assert.equal(s.state, 'fresh'); assert.equal(s.schema_version, 2);
+  assert.equal(s.managed_process.engine_percent, 12.5); assert.equal(s.managed_process.engine_type, '3D');
+  assert.equal(s.external_processes[0].engine_percent, 0, 'a real zero stays zero'); assert.equal(s.external_processes[0].engine_type, null, 'a zero names no type');
+  const unavailable = await fixture(t, { spawn: () => { throw new Error('x'); } }).collector.sample(identity);
+  assert.equal(unavailable.schema_version, 2);
+});
+test('invalid engine values read as null and the sample stays fresh', async t => {
+  for (const [percent, type] of [['12', 'ok'], [NaN, '3D/x'], [-1, ''], [101, 'x'.repeat(33)], [Infinity, 7], [{}, ['3D']], [true, 'a\\b']]) {
+    const r = raw(); Object.assign(r.processes[0], { engine_percent: percent, engine_type: type });
+    Object.assign(r.processes[1], { engine_percent: percent, engine_type: type });
+    const s = await fixture(t, {}, r).collector.sample(identity); assert.equal(s.state, 'fresh');
+    for (const row of [s.managed_process, s.external_processes[0]]) {
+      assert.equal(row.engine_percent, null, String(percent));
+      assert.equal(row.engine_type, null, String(type));
+    }
+  }
+});
+test('a reply from an older helper with no engine keys is fresh with null engine fields', async t => {
+  const s = await fixture(t).collector.sample(identity);
+  assert.equal(s.state, 'fresh');
+  for (const row of [s.managed_process, s.external_processes[0]]) { assert.equal(row.engine_percent, null); assert.equal(row.engine_type, null); }
+});
 test('nvidia-smi exceptions and errors are unavailable and never expose diagnostics', async t => {
   for (const execFile of [() => { throw new Error('secret'); }, (_e, _a, _o, cb) => cb(new Error('secret'))]) {
     const f = fixture(t, { execFile }); assert.equal((await f.collector.sample(identity)).reason, 'framebuffer_unavailable');
@@ -199,13 +226,22 @@ test('non-Windows never spawns helper and retains only unambiguous framebuffer c
 test('packaging unpacks the fixed helper and static native boundary uses English counters and FullLanguage', () => {
   const config = require('js-yaml').load(fs.readFileSync(path.join(__dirname, '../electron-builder.yml'), 'utf8'));
   assert.ok(config.asarUnpack.includes('services/performance/gpu-memory-win32.ps1'));
+  // source-text: the .ps1 helper's Win32/PDH calls, English counters and size caps run only under Windows PDH and D3DKMT; the real-helper case below only checks it compiles and reports ready
   const text = fs.readFileSync(helper, 'utf8');
   for (const name of ['PdhOpenQuery', 'PdhAddEnglishCounterW', 'PdhCollectQueryData', 'PdhGetFormattedCounterArrayW',
     'OpenProcess', 'GetProcessTimes', 'QueryFullProcessImageName', 'D3DKMTOpenAdapterFromLuid', 'D3DKMTQueryAdapterInfo', 'FullLanguage', 'ReadLine']) assert.ok(text.includes(name));
   for (const group of ['Adapter', 'Process']) for (const kind of ['Dedicated', 'Shared']) assert.ok(text.includes(`\\GPU ${group} Memory(*)\\${kind} Usage`));
+  assert.ok(text.includes('\\GPU Engine(*)\\Utilization Percentage'));
   assert.doesNotMatch(text, /Invoke-Expression|Start-Process|Invoke-WebRequest|Set-Content|WriteAll/);
   assert.match(text, /4096/); assert.match(text, /processes.Count>=256/); assert.match(text, /adapters.Count>=16/);
-  assert.match(fs.readFileSync(path.join(__dirname, '../services/performance/gpu-collector.js'), 'utf8'), /app\.asar\.unpacked/);
+});
+test('a helper path inside app.asar is spawned from app.asar.unpacked, since PowerShell cannot read the archive', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-gpu-asar-')); t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const unpacked = path.join(root, 'app.asar.unpacked', 'gpu-memory-win32.ps1');
+  fs.mkdirSync(path.dirname(unpacked)); fs.writeFileSync(unpacked, '# stand-in helper\n');
+  const f = fixture(t, { helperPath: path.join(root, 'app.asar', 'gpu-memory-win32.ps1') });
+  assert.equal((await f.collector.sample(identity)).state, 'fresh');
+  assert.equal(f.calls[0][1].at(-1), unpacked);
 });
 test('win32-only real hidden helper compiles and reports readiness without requests or windows', { skip: windowsOnly('PowerShell GPU helper') }, async t => {
   const c = spawn(systemPowerShellPath(), ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', helper],

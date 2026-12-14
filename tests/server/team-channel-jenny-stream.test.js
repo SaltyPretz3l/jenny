@@ -17,13 +17,14 @@ const { LIMITS } = require('../../server/team/collab-contract');
 const { brainBlockText } = require('../../server/team/project-brain-block');
 const { channelAudience } = require('../../server/team/project-visibility');
 const { createCollabCast } = require('./helpers/team-collab-cast');
+const { pollUntil } = require('./helpers/poll-wait');
 const { createChatFixture } = require('./helpers/team-chat-fixture');
 
 const ALPHA = 'chan_project_alpha';
 const sse = (frames) => frames.map((frame) => `data: ${typeof frame === 'string' ? frame : JSON.stringify(frame)}\n\n`).join('');
 const chunks = (...parts) => sse([...parts.map((content) => ({ choices: [{ delta: { content } }] })), '[DONE]']);
 async function settle(jenny) {
-  for (let i = 0; i < 200 && jenny.inFlight() > 0; i += 1) await new Promise((resolve) => { setTimeout(resolve, 2); });
+  await pollUntil(() => jenny.inFlight() === 0, { timeoutMs: 3000, stepMs: 2 });
 }
 
 // Each request body is kept; an answer of 'hang' never finishes.

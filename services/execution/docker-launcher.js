@@ -10,6 +10,10 @@ const VERSION = 'com.jenny.command.version';
 const VERSION_VALUE = '1';
 const MIRROR = 'com.jenny.command.mirror';
 const MIRROR_ID = /^[a-f0-9]{16}$/u;
+// Row 145 E1: one read-only dependencies volume per team project, mounted at /deps (team-execution-host.js names it).
+const DEPS = 'com.jenny.command.deps';
+const DEPS_ID = /^[a-f0-9]{16}$/u;
+const DEPS_TARGET = '/deps';
 const OUTBOX_TARGET = '/run/jenny-sync/outbox';
 const ID = /^[a-f0-9]{64}$/u;
 const IMAGE = /^sha256:[a-f0-9]{64}$/u;
@@ -52,6 +56,15 @@ function validBindSource(source, directory, platform) {
   const candidates = platform === 'darwin' ? [normalized, '/host_mnt' + normalized, '/run/desktop/mnt/host' + normalized] : [normalized];
   return candidates.includes(source);
 }
+// Whether a docker CLI is installed, read from disk only: nothing is started (row 214 Q3).
+function dockerInstalled({ env = process.env, platform = process.platform } = {}) {
+  return Boolean(platform === 'win32' ? windowsDockerPath(env) : findOnPath('docker', { env, platform }));
+}
+// Docker Desktop's own copy, else a docker.exe on PATH (never the cwd); null when there is none.
+function windowsDockerPath(env) {
+  const desktop = path.join(env.ProgramFiles || 'C:\\Program Files', 'Docker', 'Docker', 'resources', 'bin', 'docker.exe');
+  return fs.existsSync(desktop) ? desktop : findOnPath('docker', { env, platform: 'win32' });
+}
 class DockerLauncher {
   constructor({ ownerId, spawnImpl = spawn, env = process.env, platform = process.platform } = {}) {
     if (!/^[a-f0-9]{32}$/u.test(ownerId)) throw sandboxError('owner_identity_invalid');
@@ -59,10 +72,8 @@ class DockerLauncher {
     this.spawn = spawnImpl;
     this.env = environment(env);
     this.platform = platform;
-    const windowsDocker = path.join(env.ProgramFiles || 'C:\\Program Files', 'Docker', 'Docker', 'resources', 'bin', 'docker.exe');
     // Windows spawn searches the cwd before PATH, so a bare name is resolved here; a miss is docker_missing.
-    this.command = platform !== 'win32' ? 'docker'
-      : fs.existsSync(windowsDocker) ? windowsDocker : findOnPath('docker', { env, platform });
+    this.command = platform !== 'win32' ? 'docker' : windowsDockerPath(env);
     this.endpoint = null;
     this.target = null; // the worker platform of the daemon, set by detect()
     this.volumeName = 'jenny-command-' + ownerId;
@@ -126,7 +137,8 @@ class DockerLauncher {
     if (!/^[a-f0-9]{64}$/u.test(contextDigest)) throw sandboxError('image_context_invalid');
     const target = this.target;
     if (!target) throw sandboxError('platform_unsupported');
-    const tag = 'jenny-command-worker:' + contextDigest;
+    // Keyed by platform too: a daemon that changed architecture builds its own tag instead of failing the identity check.
+    const tag = 'jenny-command-worker:' + contextDigest + '-' + target.architecture;
     const output = await this._run(['image', 'ls', '--no-trunc', '--format', '{{.ID}}', tag]);
     let imageId = output.toString('utf8').trim();
     if (!IMAGE.test(imageId)) {
@@ -186,6 +198,42 @@ class DockerLauncher {
     if (volume?.Labels?.[OWNER] !== this.ownerId || volume?.Labels?.[MIRROR] !== mirrorId) throw sandboxError('docker_volume_identity_invalid');
     await this._run(['volume', 'rm', name]);
   }
+  depsVolumeName(depsId) {
+    if (!DEPS_ID.test(depsId)) throw sandboxError('docker_deps_identity_invalid');
+    return 'jenny-deps-' + this.ownerId + '-' + depsId;
+  }
+  async ensureDepsVolume(depsId) {
+    const name = this.depsVolumeName(depsId);
+    const found = (await this._run(['volume', 'ls', '--filter', 'name=^' + name + '$', '--format', '{{.Name}}'])).toString().trim();
+    const created = !found;
+    if (created) {
+      await this._run(['volume', 'create', '--label', OWNER + '=' + this.ownerId, '--label', VERSION + '=' + VERSION_VALUE,
+        '--label', DEPS + '=' + depsId, name]);
+    }
+    const volume = JSON.parse((await this._run(['volume', 'inspect', name])).toString())[0];
+    if (volume?.Name !== name || volume?.Labels?.[OWNER] !== this.ownerId || volume?.Labels?.[VERSION] !== VERSION_VALUE
+      || volume?.Labels?.[DEPS] !== depsId || volume?.Driver !== 'local'
+      || (volume.Options && Object.keys(volume.Options).length)) throw sandboxError('docker_volume_identity_invalid');
+    return { name, created };
+  }
+  async listDepsVolumes() {
+    const out = await this._run(['volume', 'ls', '--filter', 'label=' + OWNER + '=' + this.ownerId,
+      '--filter', 'label=' + DEPS, '--format', '{{.Name}}']);
+    const prefix = 'jenny-deps-' + this.ownerId + '-';
+    const names = out.toString().trim().split(/\r?\n/u).filter(Boolean);
+    if (names.length > 64 || names.some((name) => !name.startsWith(prefix) || !DEPS_ID.test(name.slice(prefix.length)))) {
+      throw sandboxError('docker_owned_resource_limit');
+    }
+    return names.map((name) => name.slice(prefix.length));
+  }
+  async removeDepsVolume(depsId) {
+    const name = this.depsVolumeName(depsId);
+    const found = (await this._run(['volume', 'ls', '--filter', 'name=^' + name + '$', '--format', '{{.Name}}'])).toString().trim();
+    if (!found) return;
+    const volume = JSON.parse((await this._run(['volume', 'inspect', name])).toString())[0];
+    if (volume?.Labels?.[OWNER] !== this.ownerId || volume?.Labels?.[DEPS] !== depsId) throw sandboxError('docker_deps_identity_invalid');
+    await this._run(['volume', 'rm', name]);
+  }
   async listOwned() {
     const out = await this._run(['container', 'ls', '-a', '--no-trunc', '--filter', 'label=' + OWNER + '=' + this.ownerId,
       '--format', '{{.ID}}']);
@@ -202,8 +250,9 @@ class DockerLauncher {
     return value;
   }
   // `mirror` ({volume, outboxDirectory}) selects the synced layout; its absence is the copy layout.
-  // Both are exact: destinations, types, read-only flags, volume names and bind sources.
-  async verify(id, { imageId, snapshotDirectory, mirror = null } = {}) {
+  // Both are exact: destinations, types, read-only flags, volume names and bind sources. `deps` ({volume}) is the one
+  // read-only dependencies volume at /deps; without it no /deps mount may exist.
+  async verify(id, { imageId, snapshotDirectory, mirror = null, deps = null } = {}) {
     const value = await this.inspect(id);
     const host = value.HostConfig || {};
     const mounts = value.Mounts || [];
@@ -217,7 +266,7 @@ class DockerLauncher {
       || !(host.SecurityOpt || []).includes('no-new-privileges:true')
       || (host.SecurityOpt || []).some((value) => value.includes('unconfined'))
       || (host.Devices || []).length || Object.keys(host.PortBindings || {}).length
-      || mounts.filter((mount) => mount.Type !== 'tmpfs').length !== (mirror ? 4 : 2)) throw sandboxError('docker_security_contract_invalid');
+      || mounts.filter((mount) => mount.Type !== 'tmpfs').length !== (mirror ? 4 : 2) + (deps ? 1 : 0)) throw sandboxError('docker_security_contract_invalid');
     const inputs = mounts.find((mount) => mount.Destination === '/inputs');
     const control = mounts.find((mount) => mount.Destination === '/run/jenny-worker');
     if (!inputs || inputs.Type !== 'bind' || inputs.RW || !control || control.Type !== 'volume'
@@ -230,12 +279,17 @@ class DockerLauncher {
         || !outbox || outbox.Type !== 'bind' || !outbox.RW
         || !validBindSource(outbox.Source, mirror.outboxDirectory, this.platform)) throw sandboxError('docker_mount_contract_invalid');
     } else if ((workspace && workspace.Type !== 'tmpfs') || outbox) throw sandboxError('docker_mount_contract_invalid');
+    const depsMount = mounts.find((mount) => mount.Destination === DEPS_TARGET);
+    if (deps ? !depsMount || depsMount.Type !== 'volume' || depsMount.Name !== deps.volume || depsMount.RW : depsMount) {
+      throw sandboxError('docker_mount_contract_invalid');
+    }
     return value;
   }
-  async create({ imageId, snapshotDirectory, mirror = null }) {
+  async create({ imageId, snapshotDirectory, mirror = null, deps = null }) {
     const unsafe = (value) => typeof value !== 'string' || !path.isAbsolute(value) || /[\0\r\n,]/u.test(value);
     if (!IMAGE.test(imageId) || unsafe(snapshotDirectory)
-      || (mirror && (unsafe(mirror.outboxDirectory) || mirror.volume !== this.mirrorVolumeName(mirror.mirrorId)))) {
+      || (mirror && (unsafe(mirror.outboxDirectory) || mirror.volume !== this.mirrorVolumeName(mirror.mirrorId)))
+      || (deps && deps.volume !== this.depsVolumeName(deps.depsId))) {
       throw sandboxError('docker_create_arguments_invalid');
     }
     if (!this.target) throw sandboxError('platform_unsupported');
@@ -253,13 +307,14 @@ class DockerLauncher {
       '--mount', 'type=volume,source=' + this.volumeName + ',target=/run/jenny-worker',
       '--mount', 'type=bind,source=' + snapshotDirectory + ',target=/inputs,readonly',
       ...workspace,
+      ...(deps ? ['--mount', 'type=volume,source=' + deps.volume + ',target=' + DEPS_TARGET + ',readonly'] : []),
       '--tmpfs', '/tmp:size=67108864,nr_inodes=4096,mode=1777,nosuid,nodev',
       '--log-driver', 'local', '--log-opt', 'max-size=1m', '--log-opt', 'max-file=2',
       '--entrypoint', 'python3', imageId, '-I', '-c', SUPERVISOR];
     const id = (await this._run(args)).toString().trim();
     if (!ID.test(id)) throw sandboxError('docker_container_identity_invalid');
     try {
-      await this.verify(id, { imageId, snapshotDirectory, mirror });
+      await this.verify(id, { imageId, snapshotDirectory, mirror, deps });
       await this._run(['container', 'start', id]);
       return id;
     } catch (error) {
@@ -292,4 +347,4 @@ class DockerLauncher {
     return { cleanupConfirmed: true };
   }
 }
-module.exports = { DockerLauncher, workerPlatform, localEndpoint, validBindSource, OWNER, VERSION, MIRROR, OUTBOX_TARGET, ID, IMAGE };
+module.exports = { DockerLauncher, dockerInstalled, workerPlatform, localEndpoint, validBindSource, OWNER, VERSION, MIRROR, DEPS, OUTBOX_TARGET, ID, IMAGE };

@@ -38,6 +38,8 @@
         { src: 'renderer/features/renderer-ide-pdf-reading-context.js', global: 'rendererIdePdfReadingContext' },
         { src: 'renderer/features/renderer-ide-pdf-password.js', global: 'rendererIdePdfPassword' },
         { src: 'renderer/features/renderer-ide-pdf-save-state.js', global: 'rendererIdePdfSaveState' },
+        { src: 'renderer/features/renderer-ide-document-pane-host.js', global: 'rendererIdeDocumentPaneHost' },
+        { src: 'renderer/features/renderer-ide-pdf-controls.js', global: 'rendererIdePdfControls' },
         { src: 'renderer/features/renderer-ide-pdf-host.js', global: 'rendererIdePdfHost' },
       ],
       // The shared pane basics first; ide-pdf-pane.css @imports pdf.js's own pdf_viewer.css.
@@ -58,6 +60,8 @@
         { src: 'renderer/features/renderer-ide-docx-package.js', global: 'rendererIdeDocxPackage' },
         { src: 'renderer/features/renderer-ide-docx-read-safety.js', global: 'rendererIdeDocxReadSafety' },
         { src: 'renderer/features/renderer-ide-docx-views.js', global: 'rendererIdeDocxViews' },
+        { src: 'renderer/features/renderer-ide-document-pane-host.js', global: 'rendererIdeDocumentPaneHost' },
+        { src: 'renderer/features/renderer-ide-docx-editing.js', global: 'rendererIdeDocxEditing' },
         { src: 'renderer/features/renderer-ide-docx-host.js', global: 'rendererIdeDocxHost' },
       ],
       stylesheets: ['styles/ide-document-pane.css', 'styles/ide-docx-pane.css'],

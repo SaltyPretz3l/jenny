@@ -218,11 +218,3 @@
   font-size: var(--font-size-footnote);
   color: var(--text-muted);
 }
-
-/* Composer picker: one line under a provider row that cannot run as listed. */
-.composer-model-picker-hint {
-  display: block;
-  white-space: normal;
-  font-size: var(--font-size-caption);
-  color: var(--text-muted);
-}

@@ -12,7 +12,7 @@ const {
 } = require('../shell-config-state');
 const {
   redactLogText,
-} = require('../../renderer/shared/log-contract-utils');
+} = require('../../shared/log-contract-utils');
 
 const CODEX_CLI_PROVIDER = 'codex-cli';
 const CODEX_CLI_DEFAULT_MODEL = 'codex-cli/default';

@@ -40,14 +40,18 @@
   'use strict';
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
 
-  // Verbatim strict profile — must match html-artifact-frame.html byte for
-  // byte (pinned by tests/renderer-html-artifact-frame-utils.test.js). Allow
-  // the artifact's own inline scripts/styles + self-contained data:/blob:
-  // assets; block ALL network load/exfiltration and document retargeting.
-  // Never widen this to make a particular artifact "work".
-  const HTML_ARTIFACT_FRAME_CSP =
-    "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
-    + "img-src data: blob:; connect-src 'none'; font-src data:; base-uri 'none'; form-action 'none'";
+  // Verbatim strict profile — canonical source in shared/html-artifact-csp.js
+  // (must match html-artifact-frame.html byte for byte, pinned by tests).
+  let HTML_ARTIFACT_FRAME_CSP =
+    (typeof globalThis !== 'undefined' && globalThis.jennyHtmlArtifactCsp && globalThis.jennyHtmlArtifactCsp.HTML_ARTIFACT_FRAME_CSP) || '';
+  if (!HTML_ARTIFACT_FRAME_CSP && typeof require === 'function') {
+    try { HTML_ARTIFACT_FRAME_CSP = require('../../shared/html-artifact-csp').HTML_ARTIFACT_FRAME_CSP; } catch (_error) { /* fallback below */ }
+  }
+  if (!HTML_ARTIFACT_FRAME_CSP) {
+    HTML_ARTIFACT_FRAME_CSP =
+      "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+      + "img-src data: blob:; connect-src 'none'; font-src data:; base-uri 'none'; form-action 'none'";
+  }
   const HTML_ARTIFACT_FRAME_FILL_CLASS = 'html-artifact-frame-fill';
 
   const HOST_DISPOSE_KEY = '__jennyHtmlArtifactFrameDispose';

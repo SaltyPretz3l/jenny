@@ -1,64 +1,10 @@
-/* renderer/features/renderer-ide-map-transform.js — the observable pan/zoom
- * transform controller for the Workspace File Map. It is the SINGLE source of
- * truth for the map's {scale, tx, ty}: it applies one CSS transform to the
- * content layer per rAF-coalesced commit, converts between client (screen) and
- * content (graph) coordinate spaces, owns empty-canvas pan + wheel zoom, and
- * fans every committed state out to subscribers. The minimap, node-drag, and
- * LOD layers all READ this controller and never recompute coordinates
- * themselves — that keeps every coordinate-space bug in exactly one place.
- *
- * Reuses only the zoom-toward-cursor FORMULA from renderer-mermaid-utils'
- * attachMermaidControls (fresh implementation: pointer capture + observability
- * are new). Timers (setTimeout/clearTimeout + requestAnimationFrame) and the
- * persistence storage are injectable so the whole controller is testable
- * without a real DOM clock or a real localStorage.
- *
- * ── Public interface — createMapTransform(opts) → controller ────────────────
- * opts:
- *   viewportEl   (Element)  the clipping frame; pan + wheel listeners bind here.
- *   contentEl    (Element)  the transformed layer (cards + edge svg live inside).
- *   workspaceId  (string)   persistence-key suffix (jenny.fileMap.view.<wsId>).
- *                           Empty/absent DISABLES persistence (WIDE-030).
- *   storage      (object?)  { getItem, setItem } — defaults to window.localStorage.
- *   timers       (object?)  { setTimeout, clearTimeout, requestAnimationFrame,
- *                             cancelAnimationFrame } — defaults to window/global.
- *   getViewportRect (fn?)   () => {left,top,width,height}; defaults to
- *                           viewportEl.getBoundingClientRect(). Injectable for
- *                           tests where jsdom returns a zero rect.
- *   capFit       (bool?)    true caps fitToContent at FIT_SCALE_MAX (the File
- *                           Map Atlas); other surfaces fit uncapped.
- *
- * controller methods:
- *   getState()                       → {scale, tx, ty}          (a fresh copy)
- *   clientToContent({x,y})           → {x,y} in content space
- *   contentToClient({x,y})           → {x,y} in client space
- *   zoomToward(clientPoint, scale)   anchor stays under the cursor; clamped to
- *                                    [SCALE_MIN, SCALE_MAX].
- *   panBy(dx, dy[, reason])          shift by client-space pixels.
- *   panTo(tx, ty[, reason])          set translation directly.
- *   fitToContent(bounds[, reason])   frame {minX,minY,maxX,maxY} in the viewport;
- *                                    with capFit the scale is capped at FIT_SCALE_MAX
- *                                    unless reason === 'district' (flyToFit is uncapped).
- *   reclampToBounds([reason])        re-run clamp against the current bounds.
- *   setBounds(bounds)                content extent used by clamp/fit (no commit).
- *   subscribe(fn)                    fn({scale,tx,ty,reason}) on every commit;
- *                                    returns an unsubscribe function.
- *   dispose()                        remove listeners, cancel rAF/debounce, clear
- *                                    subscribers; every method becomes a no-op.
- *   _internals                       { bounds }  (tests only)
- *
- * Gestures: only the primary button pans; pointer capture is deferred until
- * the pointer travels past CLICK_SLOP_PX (an immediate capture retargets the
- * click to the viewport, so tile/card click listeners never saw it); a lost
- * capture or a window blur ends the pan; a horizontal-only wheel never zooms.
- * --atlas-zoom (a whole-subtree restyle) is stamped only when the scale moved
- * more than ZOOM_STAMP_RATIO from the last stamp, and exactly on settle.
- *
- * clamp({scale,tx,ty}, bounds, viewport) (module export) is a PURE, DOM-free
- * function that keeps at least MIN_CONTENT_VISIBLE px of
- * actual content visible in the viewport per axis, so the map can never be
- * scrolled — or restored from a stale persisted camera — fully off-screen.
- */
+/* renderer/features/renderer-ide-map-transform.js — observable pan/zoom
+ * transform controller for the Workspace File Map. Single source of truth for
+ * {scale, tx, ty}: rAF-coalesced CSS transform commits, client<->content math
+ * (via renderer/shared/viewport-camera-math.js), empty-canvas pan + wheel
+ * zoom, animated flyTo/flyToFit, debounced settle/persistence, and pure
+ * clamp({scale,tx,ty}, bounds, viewport) keeping >= MIN_CONTENT_VISIBLE px on
+ * screen. Injectable storage/timers/getViewportRect for deterministic tests. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
     module.exports = factory();
@@ -75,6 +21,7 @@
   const {
     ownsCanvasPointerEvent, ownsMapWheelZoom, normalizePointerId, createPointerIdGate,
   } = globalThis.rendererIdeMapEventOwnership || require('./renderer-ide-map-event-ownership');
+  const cameraMath = globalThis.jennyViewportCameraMath || require('../shared/viewport-camera-math');
 
   const SCALE_MIN = 0.2;
   const SCALE_MAX = 3.0;
@@ -94,10 +41,7 @@
   const ZOOM_STAMP_RATIO = 0.04;
 
   function clampScale(scale) {
-    if (!Number.isFinite(scale)) {
-      return 1;
-    }
-    return Math.max(SCALE_MIN, Math.min(SCALE_MAX, scale));
+    return cameraMath.clampScale(scale, SCALE_MIN, SCALE_MAX, 1);
   }
 
   // Pure, DOM-free clamp. `bounds` is the content extent {minX,minY,maxX,maxY};
@@ -218,24 +162,10 @@
 
     // ── coordinate helpers ─────────────────────────────────────────────────
     function clientToContent(p) {
-      const rect = getViewportRect() || {};
-      const rl = Number.isFinite(rect.left) ? rect.left : 0;
-      const rt = Number.isFinite(rect.top) ? rect.top : 0;
-      const s = state.scale || 1;
-      return {
-        x: ((p.x - rl - state.tx) / s),
-        y: ((p.y - rt - state.ty) / s),
-      };
+      return cameraMath.clientToContent(p, { x: state.tx, y: state.ty, scale: state.scale }, getViewportRect());
     }
     function contentToClient(p) {
-      const rect = getViewportRect() || {};
-      const rl = Number.isFinite(rect.left) ? rect.left : 0;
-      const rt = Number.isFinite(rect.top) ? rect.top : 0;
-      const s = state.scale || 1;
-      return {
-        x: (p.x * s) + state.tx + rl,
-        y: (p.y * s) + state.ty + rt,
-      };
+      return cameraMath.contentToClient(p, { x: state.tx, y: state.ty, scale: state.scale }, getViewportRect());
     }
 
     // ── commit machinery (rAF-coalesced) ───────────────────────────────────
@@ -377,16 +307,14 @@
         return;
       }
       cancelFly();
-      const s1 = clampScale(newScale);
-      // Anchor in content space at the OLD scale, then re-derive tx/ty so the
-      // same content point stays under the cursor at the new scale.
-      const anchor = clientToContent(clientPoint);
-      const rect = getViewportRect() || {};
-      const rl = Number.isFinite(rect.left) ? rect.left : 0;
-      const rt = Number.isFinite(rect.top) ? rect.top : 0;
-      const tx = clientPoint.x - rl - (anchor.x * s1);
-      const ty = clientPoint.y - rt - (anchor.y * s1);
-      assign({ scale: s1, tx, ty }, 'zoom');
+      const next = cameraMath.zoomTowardPoint(
+        { x: state.tx, y: state.ty, scale: state.scale },
+        clientPoint,
+        newScale,
+        getViewportRect(),
+        { minScale: SCALE_MIN, maxScale: SCALE_MAX },
+      );
+      assign({ scale: next.scale, tx: next.x, ty: next.y }, 'zoom');
     }
 
     function panBy(dx, dy, reason) {
@@ -404,29 +332,17 @@
       assign({ scale: state.scale, tx, ty }, reason || 'pan');
     }
 
-    // Shared fit math: the {scale, tx, ty} that centers `b` in the viewport
-    // at 90% zoom-to-fit, optionally capped at `maxScale`. Null when the
-    // viewport has no size yet.
     function computeFitTarget(b, maxScale) {
-      const vp = viewportSize();
-      if (!b || vp.width <= 0 || vp.height <= 0) {
-        return null;
-      }
-      const contentW = Math.max(1, b.maxX - b.minX);
-      const contentH = Math.max(1, b.maxY - b.minY);
-      const rawInset = Number(getTopInset()) || 0;
-      // Never let the controls take more than half the height from the fit.
-      const inset = Math.min(Math.max(0, rawInset), vp.height / 2);
-      const usableH = vp.height - inset;
-      const fit = Math.min(vp.width / contentW, usableH / contentH) * 0.9;
-      const scale = clampScale(maxScale > 0 ? Math.min(maxScale, fit) : fit);
-      const cx = (b.minX + b.maxX) / 2;
-      const cy = (b.minY + b.maxY) / 2;
-      return {
-        scale,
-        tx: (vp.width / 2) - (cx * scale),
-        ty: inset + (usableH / 2) - (cy * scale),
-      };
+      const fit = cameraMath.computeFitTransform({
+        bounds: b,
+        viewport: viewportSize(),
+        minScale: SCALE_MIN,
+        maxScale: SCALE_MAX,
+        maxFitScale: maxScale > 0 ? maxScale : 0,
+        topInset: Number(getTopInset()) || 0,
+        fillRatio: 0.9,
+      });
+      return fit ? { scale: fit.scale, tx: fit.x, ty: fit.y } : null;
     }
 
     // Returns true when a fit target was actually applied; false when it

@@ -1,13 +1,13 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const fs = require('node:fs');
-const path = require('node:path');
+const { JSDOM } = require('jsdom');
 const settingsSupport = require('../renderer/shell/renderer-settings-support');
 const composerV2State = require('../renderer/chat/renderer-composer-v2-state');
 const {
   createComposerV2ToggleController,
 } = require('../renderer/chat/renderer-composer-v2-toggle');
+const { createComposerToolsSlot } = require('../renderer/chat/renderer-composer-tools-slot');
 
 // Run-mode helpers (docs/plans/COMPOSER_RUN_MODE_SPEC.md §2): the closed
 // Ask/Auto/Plan enum, its wire projection onto approval_mode/plan_mode, and
@@ -93,14 +93,29 @@ test('composer state no longer seeds the retired autoRunNextSend flag', () => {
   assert.ok(!('autoRunNextSend' in composer), 'autoRunNextSend is retired');
 });
 
-test('the composer tool surfaces carry no auto-run chip slot', () => {
+test('the composer tool surfaces carry no auto-run chip slot', (t) => {
   // The toggle controller no longer renders (composer Chat panel, 2026-09-30);
-  // the tools slot module owns the markup, so the pin reads both sources.
+  // the tools slot owns the markup, so the pin renders it and reads what is on the page.
   const controller = createComposerV2ToggleController({ state: {} });
   assert.equal(controller.renderToolToggles, undefined);
-  for (const file of ['renderer-composer-v2-toggle.js', 'renderer-composer-tools-slot.js']) {
-    const source = fs.readFileSync(path.join(__dirname, '..', 'renderer', 'chat', file), 'utf8');
-    assert.doesNotMatch(source, /composer-auto-approve/, file);
-    assert.doesNotMatch(source, /Auto-run next send/, file);
-  }
+  const dom = new JSDOM('<div id="slot"><span id="composerChatChipHost"></span><div class="inv-popover" id="composerChatPanel" data-inv-popover="composer-chat" hidden>'
+    + '<span data-chat-panel-tally></span><div class="composer-chat-panel-row" id="composerChatPosture" hidden><span id="composerChatPostureDot"></span><span id="composerChatPostureText"></span></div>'
+    + '<input type="search" data-chat-panel-filter hidden><div id="composerChatPanelList"><p data-chat-panel-empty hidden></p></div>'
+    + '<button type="button" data-chat-panel-action="reset" hidden></button><button type="button" data-chat-panel-action="settings"></button></div></div>');
+  t.after(() => dom.window.close());
+  dom.window.inventory = {
+    chip: require('../renderer/inventory/chip'),
+    popover: require('../renderer/inventory/popover'),
+    actionButton: require('../renderer/inventory/action-button'),
+    toggleSwitch: (({ toggleSwitch, setChecked, setDisabled }) => Object.assign(toggleSwitch, { setChecked, setDisabled }))(require('../renderer/inventory/toggle-switch')),
+  };
+  const state = { currentSessionId: 'a', features: { tools: {} }, sessions: [{ id: 'a', tool_category_overrides: {}, tool_connection_overrides: {} }] };
+  const toolsController = createComposerV2ToggleController({ state });
+  toolsController.setAvailableTools([{ name: 'read_file', surfaceFamily: 'files', available: true, lockdownAvailable: true }]);
+  const slot = dom.window.document.getElementById('slot');
+  createComposerToolsSlot({ state, windowRef: dom.window, slot, controller: toolsController }).render();
+  assert.ok(slot.querySelector('#composerToolsChip'), 'the slot rendered its Tools chip');
+  assert.ok(slot.querySelector('#composerChatPanelList').children.length > 0, 'and its tool rows');
+  assert.equal(slot.querySelector('.composer-auto-approve, [data-inv-toggle*="auto-approve"]'), null);
+  assert.doesNotMatch(slot.innerHTML, /composer-auto-approve|Auto-run next send/);
 });

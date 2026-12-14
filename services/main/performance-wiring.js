@@ -12,6 +12,16 @@
  * state-change hook calls) because the creation-time query is far too slow to run
  * per sample. "Active generation": a chat stream is live while the managed NInfer
  * serves the openai-compatible engine.
+ *
+ * Row 187 W2: while the performance counter is on, the managed llama-server is a
+ * runtime identity too when NInfer is not ready (the two never serve at once), so its
+ * process is the sampled "managed process" and the rail can show its GPU use and its
+ * model's memory split (model_memory_split, model-memory-split-source.js). Only while
+ * the counter is on: nothing else reads it, and the warnings (on by default) would
+ * otherwise keep the sampler running for every llama-server user. The calibrated GPU
+ * warnings stay NInfer's: for a llama-server identity the tracker is told there is no
+ * runtime, so it reports unknown and raises nothing. The llama-server manager's
+ * state-change hook, and a change of the counter, call `refreshRuntime`.
  */
 
 const { createInferenceIntake } = require('../performance/inference-intake');
@@ -19,35 +29,50 @@ const { createGpuCollector } = require('../performance/gpu-collector');
 const { createGpuWarningTracker } = require('../performance/gpu-warning-state');
 const { createGpuSampler } = require('../performance/gpu-sampler');
 const { createPerformanceService } = require('../performance/performance-service');
+const { createModelMemorySplitSource, readyPid } = require('../performance/model-memory-split-source');
 const { getProcessStartTime: defaultGetProcessStartTime } = require('../backend/process-utils');
 const { isTerminalChatStreamType } = require('../chat-stream-bridge-support');
 
 const RECHECK_AFTER_TERMINAL_MS = 250;
 
 function createPerformanceWiring({
-  backendService, shellConfigService, getNinferManager = () => null, sendBridgeEvent = () => {}, log = () => {},
+  backendService, shellConfigService, getNinferManager = () => null, getLlamaServerManager = () => null,
+  sendBridgeEvent = () => {}, log = () => {},
   now = Date.now, platform = process.platform, getProcessStartTime = defaultGetProcessStartTime,
   createCollector = () => createGpuCollector({ platform, now }),
+  createTracker = () => createGpuWarningTracker({ now }),
 } = {}) {
   const loadPersistedSummaries = (sessionId) => backendService?.usageHistory?.getLatestSessionInferencePerformance?.(sessionId) || null;
   const intake = createInferenceIntake({ now, loadPersistedSummaries });
-  const tracker = createGpuWarningTracker({ now });
+  const tracker = createTracker();
   let service = null;
+  let llamaRuntime = false; // the identity is the managed llama-server's (hidden from the warning tracker)
   // The sampler runs the tracker on every sample; the service hears about changes through this wrapper.
+  // A llama-server identity reaches the tracker as no runtime: the calibrated warnings are NInfer's.
   const observedTracker = {
-    accept: (...args) => { const result = tracker.accept(...args); service?.noteGpuSample(); return result; },
+    accept: (sample, context) => {
+      const result = tracker.accept(sample, llamaRuntime ? { ...context, runtimeIdentity: null } : context);
+      service?.noteGpuSample();
+      return result;
+    },
     snapshot: () => tracker.snapshot(),
     dismiss: (id) => tracker.dismiss(id),
   };
   const sampler = createGpuSampler({ collector: createCollector(), tracker: observedTracker, now });
-  service = createPerformanceService({
-    shellConfig: shellConfigService, intake, sampler, tracker,
-    emitChanged: (event) => sendBridgeEvent('performance.onChanged', event), now,
-  });
 
   const ninferStatus = () => {
     try { return getNinferManager?.()?.getStatus?.() || null; } catch (_error) { return null; }
   };
+  const llamaStatus = () => {
+    try { return getLlamaServerManager?.()?.getStatus?.() || null; } catch (_error) { return null; }
+  };
+  const splitSource = createModelMemorySplitSource({ getLlamaServerStatus: llamaStatus, getNinferStatus: ninferStatus });
+
+  service = createPerformanceService({
+    shellConfig: shellConfigService, intake, sampler, tracker,
+    emitChanged: (event) => sendBridgeEvent('performance.onChanged', event), now,
+    modelSplits: (gpu) => splitSource.entries(gpu),
+  });
 
   let cachedPid = 0;
   let ticket = 0;
@@ -60,11 +85,12 @@ function createPerformanceWiring({
     cachedPid = 0; failedPid = pid; retryAfter = now() + 30000;
   }
   function refreshRuntime() {
-    const status = ninferStatus();
-    const pid = status?.state === 'ready' && Number.isSafeInteger(status.pid) && status.pid > 0 ? status.pid : 0;
+    const ninferPid = readyPid(ninferStatus());
+    const pid = ninferPid || (service.isCounterOn() ? readyPid(llamaStatus()) : 0);
     if (pid === cachedPid) return;
     if (pid && pid === failedPid && now() < retryAfter) return;
     cachedPid = pid;
+    llamaRuntime = Boolean(pid) && !ninferPid;
     const mine = ++ticket;
     service.setRuntimeIdentity(null);
     if (!pid) return;
@@ -79,7 +105,8 @@ function createPerformanceWiring({
 
   function refreshActive() {
     const engine = String(backendService?.currentEngineType || '').trim().toLowerCase();
-    const live = Number(backendService?.activeStreams?.size) > 0 && ninferStatus()?.state === 'ready'
+    const managedReady = ninferStatus()?.state === 'ready' || llamaStatus()?.state === 'ready';
+    const live = Number(backendService?.activeStreams?.size) > 0 && managedReady
       && (!engine || engine === 'openai-compatible');
     service.setActiveGeneration(live);
   }
@@ -96,9 +123,10 @@ function createPerformanceWiring({
     }
   });
   shellConfigService?.on?.('changed', (_state, details) => {
-    if (details?.reason === 'performance_telemetry_updated') service.refreshDemand();
+    // The counter decides whether a managed llama-server is sampled (row 187 W2): re-read the runtime first.
+    if (details?.reason === 'performance_telemetry_updated') { refreshRuntime(); service.refreshDemand(); }
     // An import or reset replaces the block without updateSettings: open views refetch.
-    else if (details?.reason === 'state_replaced') { service.refreshDemand(); service.notifySettingsChanged(); }
+    else if (details?.reason === 'state_replaced') { refreshRuntime(); service.refreshDemand(); service.notifySettingsChanged(); }
   });
 
   const onUsageUpdated = (detail) => {

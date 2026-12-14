@@ -8,17 +8,20 @@ extraction-not-hub shape as ``vllm_sse_stream.py``.
 from __future__ import annotations
 
 import logging
-from collections.abc import Generator
+from collections.abc import Generator, Iterable
 from typing import Any
 
 from sidecar.ai.engines.engine_events import ENGINE_EVENT_TOOL_CALL_DELTA, EngineEvent
+from sidecar.ai.engines.tool_markup_holdback import ToolMarkupHoldback, tool_names
 from sidecar.ai.engines.vllm_sse_stream import (
     LlamaPrefillStream,
     _decode_sse_chunk,
     _iter_cancel_aware_sse_lines,
     _parse_usage,
+    _raise_if_cancelled,  # noqa: F401 -- re-exported for vllm siblings.
     has_generated_delta,
 )
+from sidecar.ai.reasoning_parser import MarkdownCodeSanitizer
 from sidecar.ai.routing.provider_stream_normalizer import (
     FINISH_REASON_PROVIDER_ERROR,
     NORMALIZED_KIND_MALFORMED_TOOL_ARGUMENTS,
@@ -35,13 +38,13 @@ from sidecar.ai.thinking_guard import (
     take_hidden_reasoning_notice,
     thinking_budget_abort_enabled,
 )
-from sidecar.ai.tools.models import ToolCallRequest
 from sidecar.runtime.vllm_engine_support import (
     GenerationError,
     GenerationUsage,
     StreamChunk,
     StreamingEvent,
     ThinkingRepetitionGuard,
+    ToolCallRequest,
     _normalize_content,
     extract_reasoning_delta,
 )
@@ -56,14 +59,6 @@ TOOL_CALL_REJECTED_EVENT = "ai.engines.vllm.tool_call_rejected"
 
 _SSE_DATA_PREFIX = "data: "
 _SSE_DONE_SENTINEL = "[DONE]"
-
-
-def _raise_if_cancelled(cancel_handle: Any) -> None:
-    if cancel_handle is None:
-        return
-    raise_method = getattr(cancel_handle, "raise_if_cancelled", None)
-    if callable(raise_method):
-        raise_method()
 
 
 def _collect_normalized_tool_calls(
@@ -249,7 +244,45 @@ def _log_native_reasoning_suppressed(engine: Any, text: str) -> None:
     )
 
 
-def _stream_tool_response(  # noqa: C901, PLR0912, PLR0913, PLR0915 - bounded SSE/parser state machine.
+def _emit_visible_content(
+    engine: Any, content_parts: list[str], holdback: ToolMarkupHoldback, text: str
+) -> Generator[StreamChunk, None, None]:
+    """Record visible text and show what the hold-back filter lets through."""
+    engine._record_visible_output(text)
+    content_parts.append(text)
+    shown = holdback.feed(text)
+    if shown:
+        yield StreamingEvent(kind="content", text=shown)
+
+
+def _flush_held_content(
+    holdback: ToolMarkupHoldback, names: frozenset[str]
+) -> Generator[StreamChunk, None, None]:
+    shown = holdback.flush(names)
+    if shown:
+        yield StreamingEvent(kind="content", text=shown)
+
+
+def _stream_tool_response(
+    engine: Any, response: Any, *, tools: Iterable[Any] | None = None, **kwargs: Any
+) -> Generator[
+    StreamChunk | EngineEvent, None, tuple[GenerationUsage | None, bool, bool, str]
+]:
+    """Stream a tool response; held tool-call markup is released if the stream fails."""
+    holdback = ToolMarkupHoldback()
+    try:
+        return (
+            yield from _stream_tool_response_body(
+                engine, response, holdback=holdback, tools=tools, **kwargs
+            )
+        )
+    except Exception:
+        # A failed or cancelled stream never runs a held call: show what the model wrote.
+        yield from _flush_held_content(holdback, frozenset())
+        raise
+
+
+def _stream_tool_response_body(  # noqa: C901, PLR0912, PLR0913, PLR0915 - bounded SSE/parser state machine.
     engine: Any,
     response: Any,
     *,
@@ -261,6 +294,8 @@ def _stream_tool_response(  # noqa: C901, PLR0912, PLR0913, PLR0915 - bounded SS
     truncated: list[NormalizedStreamEvent] | None = None,
     prefill: LlamaPrefillStream | None = None,
     metrics: Any = None,
+    holdback: ToolMarkupHoldback,
+    tools: Iterable[Any] | None = None,
 ) -> Generator[
     StreamChunk | EngineEvent, None, tuple[GenerationUsage | None, bool, bool, str]
 ]:
@@ -268,6 +303,8 @@ def _stream_tool_response(  # noqa: C901, PLR0912, PLR0913, PLR0915 - bounded SS
     saw_sentinel = False
     inband_error = ""
     native_thinking_seen = False
+    content_sanitizer = MarkdownCodeSanitizer()
+    held_names = tool_names(tools)
     budget_tripped = budget_trip_check(guard)
     prefill = prefill or LlamaPrefillStream(engine)
     yield from prefill.start_events()
@@ -320,16 +357,21 @@ def _stream_tool_response(  # noqa: C901, PLR0912, PLR0913, PLR0915 - bounded SS
         content = _normalize_content(delta.get("content"))
         if content:
             parsed_reasoning = ""
-            visible_content = engine._sanitize_content(content)
-            if parser is not None and not native_thinking_seen:
-                parsed_reasoning, parsed_visible = parser.feed(content)
-                parsed_reasoning = engine._sanitize_thinking(parsed_reasoning)
-                visible_content = engine._sanitize_content(parsed_visible)
+            if native_thinking_seen and parser is None:
+                # Server already separated reasoning into reasoning_content;
+                # keep visible deltas verbatim so literal <think> tags in code survive.
+                visible_content = content
+            else:
+                visible_content = content_sanitizer.sanitize(content, engine._sanitize_content)
+                if parser is not None and not native_thinking_seen:
+                    parsed_reasoning, parsed_visible = parser.feed(content)
+                    parsed_reasoning = engine._sanitize_thinking(parsed_reasoning)
+                    visible_content = content_sanitizer.sanitize(
+                        parsed_visible, engine._sanitize_content
+                    )
             yield from _emit_tool_thinking(engine, guard, parsed_reasoning, thinking_parts)
             if visible_content:
-                engine._record_visible_output(visible_content)
-                content_parts.append(visible_content)
-                yield StreamingEvent(kind="content", text=visible_content)
+                yield from _emit_visible_content(engine, content_parts, holdback, visible_content)
         # Abort AFTER this chunk's visible content is out: the budget abort
         # ends the generation but must never eat text the provider already
         # delivered on the tripping chunk.
@@ -338,6 +380,7 @@ def _stream_tool_response(  # noqa: C901, PLR0912, PLR0913, PLR0915 - bounded SS
             and budget_tripped()
             and thinking_budget_abort_enabled()
         ):
+            yield from _flush_held_content(holdback, held_names)
             return usage, saw_sentinel, True, inband_error
         if normalizer.tool_input_rejected:
             # Dogfood MQ-033 (one delete_file call streamed 41.6 KB of arguments
@@ -362,10 +405,10 @@ def _stream_tool_response(  # noqa: C901, PLR0912, PLR0913, PLR0915 - bounded SS
             and budget_tripped()
             and thinking_budget_abort_enabled()
         ):
+            yield from _flush_held_content(holdback, held_names)
             return usage, saw_sentinel, True, inband_error
-        visible_tail = engine._sanitize_content(tail_visible)
+        visible_tail = content_sanitizer.sanitize(tail_visible, engine._sanitize_content)
         if visible_tail:
-            engine._record_visible_output(visible_tail)
-            content_parts.append(visible_tail)
-            yield StreamingEvent(kind="content", text=visible_tail)
+            yield from _emit_visible_content(engine, content_parts, holdback, visible_tail)
+    yield from _flush_held_content(holdback, held_names)
     return usage, saw_sentinel, False, inband_error

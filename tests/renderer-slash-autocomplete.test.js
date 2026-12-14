@@ -1,7 +1,10 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 const { JSDOM } = require('jsdom');
+const { assertDeclares, loadCascade } = require('./helpers/css-cascade');
 const autocompleteUtils = require('../renderer/chat/renderer-slash-autocomplete');
 const { createSlashCommandRegistry } = require('../renderer/shell/renderer-slash-command-registry');
 const { createSendSlashDispatch } = require('../renderer/chat/renderer-skill-slash-commands');
@@ -258,16 +261,19 @@ test('split view: a second pane gets its own menu on its textarea, keyed to its 
 // rendered see-through over the transcript in either pane. Every var() without a fallback in
 // the composer v2 sheet must name a custom property some stylesheet defines.
 test('slash popover: an opaque popover surface, and no undefined tokens in the composer v2 sheet', () => {
-  const fs = require('node:fs');
-  const path = require('node:path');
+  // Every top-level styles/*.css counts as a definition site, including sheets the boot cascade does not list
+  // (foundation.css holds the base tokens).
   const stylesDir = path.join(__dirname, '..', 'styles');
-  const all = fs.readdirSync(stylesDir).filter((f) => f.endsWith('.css')).map((f) => fs.readFileSync(path.join(stylesDir, f), 'utf8')).join('\n');
-  const defined = new Set([...all.matchAll(/(--[\w-]+)\s*:/g)].map((m) => m[1]));
-  const sheet = fs.readFileSync(path.join(stylesDir, 'chat-composer-v2.css'), 'utf8');
-  const undefinedTokens = [...new Set([...sheet.matchAll(/var\((--[\w-]+)\s*\)/g)].map((m) => m[1]))].filter((name) => !defined.has(name));
+  const css = loadCascade({ sheets: fs.readdirSync(stylesDir).filter((file) => file.endsWith('.css')).map((file) => `styles/${file}`) });
+  const defined = new Set([
+    ...css.rules.flatMap((rule) => rule.declarations.map(([prop]) => prop)).filter((prop) => prop.startsWith('--')),
+    ...css.atBlocks('@property').map((block) => block.prelude.split(/\s+/)[1]),
+  ]);
+  const sheetValues = css.rules.filter((rule) => rule.sheet === 'styles/chat-composer-v2.css').flatMap((rule) => rule.declarations.map(([, value]) => value));
+  assert.ok(sheetValues.length > 0, 'the composer v2 sheet is in the cascade');
+  const undefinedTokens = [...new Set(sheetValues.flatMap((value) => [...value.matchAll(/var\((--[\w-]+)\s*\)/g)].map((m) => m[1])))].filter((name) => !defined.has(name));
   assert.deepEqual(undefinedTokens, []);
-  const popoverRule = sheet.match(/\.slash-autocomplete-popover\s*\{([^}]*)\}/)[1];
-  assert.match(popoverRule, /background:\s*var\(--surface-popover-background\)/);
+  assertDeclares(css, '.slash-autocomplete-popover', { background: 'var(--surface-popover-background)' });
 });
 
 test('a skills request narrows the search menu to skills and Escape returns to the + button', (t) => {

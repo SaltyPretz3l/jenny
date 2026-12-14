@@ -91,7 +91,7 @@
   }
 
   function noGate(vision = unknownVision(), imageCount = 0, audio = unknownVision(), video = unknownVision()) {
-    return { blocked: false, notice: '', tone: '', sendReason: '', imageCount, vision, audio, video };
+    return { blocked: false, notice: '', tone: '', sendReason: '', imageCount, vision, audio, video, blockedKinds: [], blockedReasons: {} };
   }
 
   function countKind(queued, kind) {
@@ -113,27 +113,71 @@
         base,
       );
     }
-    if (imageCount === 0 || vision.supported !== false || HEURISTIC_VISION_SOURCES.has(vision.source)) return null;
+    if (imageCount === 0 || !visionKnownNo(vision)) return null;
     return blockedGate(
-      jt('composer.visionGate.cannotSeeImages', "{model} can't see images. Switch to a vision model or remove the image.", { model: vision.modelLabel }),
+      cannotSeeImagesText(vision),
       jt('composer.visionGate.removeOrChooseVisionModel', 'Remove the image or choose a vision model to send.'),
       base,
     );
   }
 
+  const visionKnownNo = (vision) => vision.supported === false && !HEURISTIC_VISION_SOURCES.has(vision.source);
+
+  function cannotSeeImagesText(vision) {
+    return jt('composer.visionGate.cannotSeeImages', "{model} can't see images. Switch to a vision model or remove the image.", { model: vision.modelLabel });
+  }
+
+  function cannotHearText(audio) {
+    return jt('composer.mediaGate.cannotHear', "{model} can't listen to audio. Switch to a model that can or remove the clip.", { model: audio.modelLabel });
+  }
+
+  function cannotSeeVideoText(vision) {
+    return jt('composer.mediaGate.cannotSeeVideo', "{model} can't see video stills. Switch to a vision model or remove the video.", { model: vision.modelLabel });
+  }
+
+  // Row 143 S4: every queued kind the model is known not to take, whichever notice wins.
+  // An image over the cap is not here (it keeps its over-limit mark).
+  function blockedMedia(base, counts) {
+    const { vision, audio } = base;
+    const blockedKinds = [];
+    const blockedReasons = {};
+    if (counts.image > 0 && visionKnownNo(vision)) {
+      blockedKinds.push('image');
+      blockedReasons.image = cannotSeeImagesText(vision);
+    }
+    if (counts.audio > 0 && audio.supported === false) {
+      blockedKinds.push('audio');
+      blockedReasons.audio = cannotHearText(audio);
+    }
+    if (counts.video > 0 && visionKnownNo(vision)) {
+      blockedKinds.push('video');
+      blockedReasons.video = cannotSeeVideoText(vision);
+    }
+    return { blockedKinds, blockedReasons };
+  }
+
   // Audio and video block only on positive evidence; unknown and heuristic never block.
-  function evaluateMediaGate(base, audioCount, videoCount) {
+  function evaluateMediaGate(base) {
     const { audio, vision } = base;
-    if (audioCount > 0 && audio.supported === false) {
+    const noHear = base.blockedKinds.includes('audio');
+    const noSee = base.blockedKinds.includes('video');
+    if (noHear && noSee) {
       return blockedGate(
-        jt('composer.mediaGate.cannotHear', "{model} can't listen to audio. Switch to a model that can or remove the clip.", { model: audio.modelLabel }),
+        jt('composer.mediaGate.cannotHearOrSee', "{model} can't listen to audio or see video. Switch to a model that can, or remove them.", { model: audio.modelLabel }),
+        jt('composer.mediaGate.removeAudioAndVideoToSend', 'Remove the audio and the video, or choose a model that can take them, to send.'),
+        base,
+      );
+    }
+    if (noHear) {
+      return blockedGate(
+        cannotHearText(audio),
         jt('composer.mediaGate.removeAudioToSend', 'Remove the audio clip or choose a model that can listen to send.'),
         base,
       );
     }
-    if (videoCount > 0 && vision.supported === false && !HEURISTIC_VISION_SOURCES.has(vision.source)) {
+    if (noSee) {
       return blockedGate(
-        jt('composer.mediaGate.cannotSeeVideo', "{model} can't see video stills. Switch to a vision model or remove the video.", { model: vision.modelLabel }),
+        cannotSeeVideoText(vision),
         jt('composer.mediaGate.removeVideoToSend', 'Remove the video or choose a vision model to send.'),
         base,
       );
@@ -154,11 +198,13 @@
       const audio = resolveActiveModelAbility(state, runtimePreferences, 'audio');
       const video = resolveActiveModelAbility(state, runtimePreferences, 'video');
       const imageCount = countKind(queued, 'image');
-      const base = { ...noGate(vision, imageCount, audio, video) };
+      const audioCount = countKind(queued, 'audio');
+      const videoCount = countKind(queued, 'video');
+      const base = { ...noGate(vision, imageCount, audio, video), ...blockedMedia({ vision, audio }, { image: imageCount, audio: audioCount, video: videoCount }) };
       const blockedImages = evaluateImageGate(base, maxImages);
       if (blockedImages) return blockedImages;
-      const blockedMedia = evaluateMediaGate(base, countKind(queued, 'audio'), countKind(queued, 'video'));
-      if (blockedMedia) return blockedMedia;
+      const blockedByMedia = evaluateMediaGate(base);
+      if (blockedByMedia) return blockedByMedia;
       if (imageCount > 0 && vision.supported === false) {
         return {
           ...base,
@@ -172,6 +218,19 @@
     }
   }
 
+  function sameMediaBlock(a, b) {
+    if (!a || !b) return !a && !b;
+    return a.kinds.length === b.kinds.length
+      && a.kinds.every((kind, index) => kind === b.kinds[index] && a.reasons[kind] === b.reasons[kind]);
+  }
+
+  // Row 143 S4: the tray greys the blocked kinds; a write only when the block changed.
+  function storeMediaBlock(state, gate) {
+    if (!state?.ui || typeof state.ui !== 'object') return;
+    const next = gate.blockedKinds.length ? { kinds: [...gate.blockedKinds], reasons: { ...gate.blockedReasons } } : null;
+    if (!sameMediaBlock(state.ui.composerMediaBlock, next)) state.ui.composerMediaBlock = next;
+  }
+
   function syncComposerVisionGate({
     state,
     runtimePreferences,
@@ -182,6 +241,7 @@
     clearComposerStatusNotice,
   } = {}) {
     const gate = evaluateComposerVisionGate({ state, runtimePreferences });
+    storeMediaBlock(state, gate);
     if (gate.blocked && sendButton) sendButton.disabled = true;
     if (gate.blocked && sendButton) sendButton.title = gate.sendReason;
     if (!gate.blocked && sendButton) sendButton.removeAttribute?.('title');

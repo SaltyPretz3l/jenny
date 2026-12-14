@@ -25,6 +25,7 @@ from sidecar.ai.engines.model_name import (
     is_bonsai2_model,
     is_inkling_model,
     is_ornith15_model,
+    is_qwen4_model,
     is_qwen38_model,
     model_token_matches,
     supports_ollama_reasoning_levels,
@@ -868,6 +869,7 @@ def _parse_vllm_models_payload(
                 openai_compatible_controls
                 and (
                     uses_qwen38_chat_contract(model_id)
+                    or is_qwen4_model(model_id)
                     or is_ornith15_model(model_id)
                     or is_inkling_model(model_id)
                 )
@@ -889,6 +891,13 @@ def _openai_compatible_thinking_capabilities(model_name: str) -> dict[str, Any]:
             "reasoning_effort": True,
             "reasoning_efforts": ["none", "medium", "xhigh"],
             "default_reasoning_effort": "medium",
+        }
+    if is_qwen4_model(model_name):
+        # Name fallback when /props does not answer; live /props overrides it.
+        return {
+            "reasoning_effort": True,
+            "reasoning_efforts": ["none", "low", "high", "xhigh"],
+            "default_reasoning_effort": "default",
         }
     if is_qwen38_model(model_name):
         return {

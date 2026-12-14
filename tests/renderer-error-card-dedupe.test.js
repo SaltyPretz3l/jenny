@@ -337,3 +337,84 @@ test('the Open Console action opens the Console billing page through window.open
 
   assert.deepEqual(opened, [['https://console.anthropic.com/settings/billing', '_blank', 'noopener,noreferrer']]);
 });
+
+// F2 (harness session review): a plan_drift preempted turn offers Continue, never Retry.
+const PREEMPTED_CARD = {
+  id: 'msg_preempted_1',
+  session_id: 'sess_1',
+  stream_error: 'The approved step did not run.',
+  recovery_class: 'approval_preempted',
+  recovery_title: 'Approved step did not run',
+  recovery_hint: 'The approved step did not run: the session changed while it waited for you. Work done before it is kept.',
+  next_action: 'continue_turn',
+  recovery_actions: [
+    { id: 'continue_turn', kind: 'continue', label: 'Continue', priority: 10 },
+    { id: 'open_diagnostics', kind: 'diagnostics', label: 'Open diagnostics', priority: 30 },
+  ],
+};
+
+test('an approval_preempted card shows Continue and Open diagnostics, and no Retry', () => {
+  const html = errorRecoveryUtils.renderTimelineErrorCard(PREEMPTED_CARD);
+  assert.deepEqual(actionIdsOf(html), ['continue_turn', 'open_diagnostics']);
+  assert.match(html, /chat-error-card-title">Approved step did not run</);
+  assert.ok(!html.includes('retry_turn') && !html.includes('data-inv-error-action="retry"'));
+  // Nothing failed: a calm card, with Continue as its leading button.
+  assert.match(html, /data-error-severity="calm"/);
+  assert.match(html, /inv-error-action--primary" data-inv-error-action="continue_turn"/);
+});
+
+test('an approval_preempted card never falls back to Regenerate, even when marked retryable', () => {
+  const html = errorRecoveryUtils.renderTimelineErrorCard({ ...PREEMPTED_CARD, retryable: true });
+  assert.deepEqual(actionIdsOf(html), ['continue_turn', 'open_diagnostics']);
+  assert.ok(!html.includes('data-inv-error-action="retry"'));
+});
+
+test('an older approval_preempted card hides Continue once a newer reply exists', () => {
+  const html = errorRecoveryUtils.renderTimelineErrorCard({ ...PREEMPTED_CARD, superseded: true });
+  assert.ok(!html.includes('continue_turn'), 'a settled card offers no Continue');
+  assert.ok(html.includes('open_logs') || html.includes('open_diagnostics'), 'navigation stays');
+});
+
+function createRecoveryActionsHarness({ windowRef = {}, state = {} } = {}) {
+  const { createShellRecoveryActions } = require('../renderer/shell/renderer-shell-recovery-actions');
+  const errors = [];
+  const actions = createShellRecoveryActions({
+    state,
+    windowRef,
+    showComposerActionError: (error, title) => { errors.push({ message: error.message, title }); },
+  });
+  return { actions, errors };
+}
+
+test('continue_turn sends the continue text to the card session through rendererSendChatPrompt', async () => {
+  const sent = [];
+  const { actions, errors } = createRecoveryActionsHarness({
+    windowRef: { rendererSendChatPrompt: (...args) => { sent.push(args); } },
+    state: { currentSessionId: 'sess_current' },
+  });
+
+  await actions.handleErrorRecoveryAction({ action: 'continue_turn', sessionId: 'sess_card' });
+  await actions.handleErrorRecoveryAction({ action: 'continue_turn' });
+
+  assert.deepEqual(sent, [
+    ['Please continue from where you stopped.', 'sess_card'],
+    ['Please continue from where you stopped.', 'sess_current'],
+  ]);
+  assert.deepEqual(errors, []);
+});
+
+test('continue_turn reports Continue Unavailable when the send function or the session is missing', async () => {
+  const sent = [];
+  const noSend = createRecoveryActionsHarness({ state: { currentSessionId: 'sess_current' } });
+  await noSend.actions.handleErrorRecoveryAction({ action: 'continue_turn' });
+  assert.equal(noSend.errors.length, 1);
+  assert.equal(noSend.errors[0].title, 'Continue Unavailable');
+
+  const noSession = createRecoveryActionsHarness({
+    windowRef: { rendererSendChatPrompt: (...args) => { sent.push(args); } },
+  });
+  await noSession.actions.handleErrorRecoveryAction({ action: 'continue_turn' });
+  assert.equal(noSession.errors.length, 1);
+  assert.equal(noSession.errors[0].title, 'Continue Unavailable');
+  assert.deepEqual(sent, []);
+});

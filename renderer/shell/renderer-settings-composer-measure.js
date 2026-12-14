@@ -15,6 +15,18 @@
     } = deps || {};
 
     let frameQueued = false;
+    // The render pipeline asks after every render. Measuring sets the box to 0 px and reads scrollHeight,
+    // which lays out the whole document: about 140 ms a render on a 2,000-row turn (live gate 2026-12-12,
+    // row 239). Its answer depends only on the draft and the box's width, so a render that changed neither
+    // keeps the last height. The width comes from a ResizeObserver, never from a layout read.
+    let observedWidth = null;
+    let measuredKey = null;
+    if (chatInput && typeof ResizeObserver === 'function') {
+      new ResizeObserver((entries) => {
+        const entry = entries && entries[entries.length - 1];
+        if (entry && entry.contentRect) observedWidth = entry.contentRect.width;
+      }).observe(chatInput);
+    }
 
     // The predicted height when text prediction is on and can answer, else null.
     function predictedInputHeight() {
@@ -31,8 +43,12 @@
       return predicted ? Math.ceil(predicted.height) : null;
     }
 
-    function syncComposerInputHeight() {
+    function syncComposerInputHeight(options) {
       if (!chatInput) {
+        return;
+      }
+      const key = observedWidth === null ? null : `${observedWidth}|${chatInput.value}`;
+      if (options && options.ifChanged === true && key !== null && key === measuredKey) {
         return;
       }
       // Off screen there is no height to fit; showing a chat surface calls this again.
@@ -60,6 +76,7 @@
         height = chatInput.scrollHeight;
       }
       chatInput.style.height = `${Math.min(Math.max(height, minHeight), maxHeight)}px`;
+      measuredKey = key;
       if (typeof updateComposerSafeOffset === 'function') {
         updateComposerSafeOffset({ force: true, syncViewport: true });
       }

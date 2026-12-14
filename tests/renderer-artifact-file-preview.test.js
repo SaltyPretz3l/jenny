@@ -409,6 +409,71 @@ describe('sandboxed HTML routing', () => {
   });
 });
 
+// Row 236 W2.1: renderRailContent re-runs on every renderAll() (a streaming reply ticks it), so an unchanged
+// slot must cost no markup, Markdown or syntax work, and Preview / Code toggles reuse the tokenized list.
+describe('repaint cost', () => {
+  const filePreviewRender = require('../renderer/features/renderer-artifact-file-preview-render');
+
+  function countBodyBuilds(t) {
+    const original = filePreviewRender.buildFilePreviewBarHtml;
+    const counter = { builds: 0 };
+    filePreviewRender.buildFilePreviewBarHtml = function countedBar(...args) {
+      counter.builds += 1;
+      return original.apply(this, args);
+    };
+    t.after(() => { filePreviewRender.buildFilePreviewBarHtml = original; });
+    return counter;
+  }
+
+  test('100 repaints of an unchanged slot build the body once and parse no Markdown', async (t) => {
+    const counter = countBodyBuilds(t);
+    let markdownRuns = 0;
+    let release = null;
+    const h = makeHarness(t, {
+      workspaceFs: { readText: () => new Promise((resolve) => { release = () => resolve(textPayload('# Title\nbody')); }) },
+      deps: { markdownUtils: { renderMarkdown: (source) => { markdownRuns += 1; return '<p>' + source + '</p>'; } } },
+    });
+    const opened = h.controller.openFilePreviewTarget({ path: 'docs/readme.md' });
+    counter.builds = 0;
+    release();
+    await opened;
+    for (let tick = 0; tick < 100; tick += 1) h.controller.renderRailContent(h.surface);
+
+    assert.equal(counter.builds, 1, 'only the ready render builds the body');
+    assert.equal(markdownRuns, 1, 'the document is parsed once');
+    assert.ok(h.host.querySelector('.artifact-file-preview-doc'));
+  });
+
+  test('Preview, Code, Preview, Code tokenizes the unchanged source once', async (t) => {
+    let tokenizeRuns = 0;
+    const codeHighlight = {
+      getLanguageId: () => 'markdown',
+      decorateCodeBlocks(host) {
+        const lines = Array.from(host.querySelectorAll('[data-code-highlight-line]:not([data-code-highlighted])'));
+        for (const line of lines) {
+          line.innerHTML = '<span class="tok tok-text">' + line.innerHTML + '</span>';
+          line.setAttribute('data-code-highlighted', 'tokenized');
+        }
+        if (lines.length) tokenizeRuns += 1;
+        return lines.length;
+      },
+    };
+    const h = makeHarness(t, {
+      workspaceFs: { readText: () => Promise.resolve(textPayload('# Title\nbody\ntail')) },
+      deps: { codeHighlight },
+    });
+    await h.controller.openFilePreviewTarget({ path: 'docs/readme.md' });
+    chooseSegmented(h.doc, 'file-preview-view', 'code');
+    const firstRows = h.host.querySelector('.artifact-file-preview-code').innerHTML;
+    chooseSegmented(h.doc, 'file-preview-view', 'read');
+    chooseSegmented(h.doc, 'file-preview-view', 'code');
+
+    assert.equal(tokenizeRuns, 1, 'the second Code view reuses the tokenized rows');
+    assert.equal(h.host.querySelector('.artifact-file-preview-code').innerHTML, firstRows);
+    assert.equal(h.host.querySelectorAll('.tok').length, 3);
+  });
+});
+
 describe('bounded failure cards', () => {
   test('a binary file (0013) lands in a card with a WARN log and an Open-in-IDE affordance', async (t) => {
     const h = makeHarness(t, {

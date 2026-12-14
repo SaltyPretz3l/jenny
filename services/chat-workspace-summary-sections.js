@@ -53,24 +53,47 @@ function findWorktreeId(entries, rootPath) {
   return match && typeof match.id === 'string' && match.id ? match.id : null;
 }
 
+function resolveEnvironmentWorktreeId(entries, rootPath, projectRootPath) {
+  const registered = findWorktreeId(entries, rootPath);
+  if (registered) return registered;
+  if (!rootPath || !projectRootPath) return null;
+  return normalizeComparablePath(rootPath) !== normalizeComparablePath(projectRootPath) ? 'linked' : null;
+}
+
 function buildEnvironmentSection({
   sampledAt, session, authority, project, branch, worktreeEntries, executionEnvironment,
+  ref = null, head = null, detached = false, worktreeStatus = null, worktreeFolderName = null,
+  gitChecking = false,
 }) {
   const rootPath = authority && typeof authority.root_path === 'string' && authority.root_path
     ? authority.root_path : null;
-  return section('available', {
-    sampledAt,
-    data: {
-      project_id: stringOrNull(authority?.project_id) || stringOrNull(session?.project_id),
-      project_name: project && typeof project.name === 'string' ? clipLabel(project.name) || null : null,
-      workspace_id: rootPath ? stringOrNull(authority.root_id) : null,
-      display_path: rootPath,
-      branch: stringOrNull(branch),
-      worktree_id: findWorktreeId(worktreeEntries, rootPath),
-      execution_environment: EXECUTION_ENVIRONMENTS.has(executionEnvironment) ? executionEnvironment : 'local',
-      run_mode: stringOrNull(session?.run_mode),
-    },
-  });
+  const projectRootPath = project && typeof project.root_path === 'string' && project.root_path
+    ? project.root_path : null;
+  const missing = worktreeStatus === 'missing';
+  const worktreeId = missing ? null : resolveEnvironmentWorktreeId(worktreeEntries, rootPath, projectRootPath);
+  const data = {
+    project_id: stringOrNull(authority?.project_id) || stringOrNull(session?.project_id),
+    project_name: project && typeof project.name === 'string' ? clipLabel(project.name) || null : null,
+    workspace_id: rootPath ? stringOrNull(authority.root_id) : null,
+    display_path: rootPath,
+    branch: stringOrNull(branch),
+    worktree_id: worktreeId,
+    execution_environment: EXECUTION_ENVIRONMENTS.has(executionEnvironment) ? executionEnvironment : 'local',
+    run_mode: stringOrNull(session?.run_mode),
+  };
+  if (detached === true) {
+    data.detached = true;
+    data.head = stringOrNull(head);
+    data.ref = stringOrNull(ref);
+  }
+  if (gitChecking === true && worktreeId && !data.branch) {
+    data.git_checking = true;
+  }
+  if (missing) {
+    data.worktree_status = 'missing';
+    data.worktree_folder_name = clipLabel(worktreeFolderName) || null;
+  }
+  return section('available', { sampledAt, data });
 }
 
 function buildContextSection({ sampledAt, session, preview = null }) {

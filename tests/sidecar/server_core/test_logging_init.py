@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from types import SimpleNamespace
 
 from sidecar import server
 from sidecar.protocol import API_VERSION
@@ -72,30 +71,6 @@ def test_process_message_initialize_sets_initialized_flag() -> None:
     assert outcome.response is not None
     assert outcome.response["result"]["active_model"] == "mock-v1"
     assert outcome.response["result"]["api_version"] == API_VERSION
-
-
-def test_batch4_transport_enabled_requires_both_flags(monkeypatch) -> None:
-    monkeypatch.setattr(
-        server,
-        "_BRAIN_CONTAINER",
-        SimpleNamespace(
-            stack=SimpleNamespace(
-                config=SimpleNamespace(feature_flags={"multiplexer": True, "chat_cancel": True})
-            )
-        ),
-    )
-    assert server._batch4_transport_enabled() is True
-
-    monkeypatch.setattr(
-        server,
-        "_BRAIN_CONTAINER",
-        SimpleNamespace(
-            stack=SimpleNamespace(
-                config=SimpleNamespace(feature_flags={"multiplexer": True, "chat_cancel": False})
-            )
-        ),
-    )
-    assert server._batch4_transport_enabled() is False
 
 
 def test_message_transport_ids_use_runtime_request_id_fallback() -> None:

@@ -312,6 +312,9 @@ test('the orphaned-temp cleanup and the backup and restore name filters leave an
   }
   const temp = `${broken.id}.json.1760000000000.0123456789ab.tmp`;
   fs.writeFileSync(env.file(temp), '{}');
+  // On the test's clock, not the wall clock: the cleanup takes the younger of the name's stamp and the
+  // mtime, so a real mtime after T0 + 30 days (true from 2026-12-14) made the temp too young to take.
+  fs.utimesSync(env.file(temp), new Date(T0), new Date(T0));
   const pruned = await pruneOrphanedProfileTemps({ profileRoot: env.userDataPath, now: T0 + 30 * 24 * 60 * 60 * 1000, minAgeMs: 0 });
   assert.deepEqual(pruned.deleted.map((item) => item.file), [temp], 'the cleanup ran and took only the temp');
   for (const name of aside) assert.equal(fs.existsSync(env.file(name)), true, `${name} is left alone`);

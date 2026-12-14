@@ -4,7 +4,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from sidecar.ai.tools.builtins import shell_harness, shell_settings
+from sidecar.ai.tools.builtins import settings as shell_settings
+from sidecar.ai.tools.builtins import shell_harness
 from tests.sidecar._platform_skips import windows_only
 
 
@@ -22,6 +23,16 @@ def test_noninteractive_env_overrides_interactive_settings(monkeypatch, platform
     assert result["GIT_EXTERNAL_DIFF"] == ""
     assert result["GCM_INTERACTIVE"] == "never"
     assert ("git_editor" in result) is (platform != "nt")
+
+
+@pytest.mark.parametrize("platform", ["posix", "nt"])
+def test_unguarded_env_leaves_external_diff_as_inherited(monkeypatch, platform):
+    monkeypatch.setattr(shell_harness, "os", SimpleNamespace(name=platform))
+    result = shell_harness.noninteractive_env({"PATH": "keep"}, guard_external_diff=False)
+    assert "GIT_EXTERNAL_DIFF" not in result
+    assert result["GIT_EDITOR"] == "false" and result["GIT_TERMINAL_PROMPT"] == "0"
+    kept = shell_harness.noninteractive_env({"GIT_EXTERNAL_DIFF": "mine"}, guard_external_diff=False)
+    assert kept["GIT_EXTERNAL_DIFF"] == "mine"
 
 
 @pytest.mark.parametrize("head,tail", [(14, 6), (6, 14), (20, 0), (0, 20)])
@@ -82,19 +93,9 @@ def test_cmd_exe_skips_cwd_for_bare_names_with_hardened_env(tmp_path):
     assert "PLANTED" in control.stdout, "control run should prove cwd lookup exists"
 
 
-@pytest.mark.parametrize("flags", [{}, {"shell_noninteractive_env": True},
-                                  {"shell_noninteractive_env": False}])
-def test_posix_shell_environment_preserves_legacy_none_only_when_disabled(monkeypatch, flags):
-    saved = dict(shell_settings._FEATURE_FLAGS)
+def test_posix_shell_environment_applies_noninteractive_env(monkeypatch):
     base = {"PATH": "/usr/bin", "GIT_EDITOR": "code --wait"}
     monkeypatch.setattr(shell_harness, "os", SimpleNamespace(name="posix", environ=base))
-    try:
-        shell_settings.configure_shell_security(flags)
-        env = shell_harness.shell_environment(None)
-        if flags.get("shell_noninteractive_env") is False:
-            assert env is None
-        else:
-            assert env["PATH"] == "/usr/bin"
-            assert env["GIT_EDITOR"] == "false"
-    finally:
-        shell_settings.configure_shell_security(saved)
+    env = shell_harness.shell_environment(None)
+    assert env["PATH"] == "/usr/bin"
+    assert env["GIT_EDITOR"] == "false"

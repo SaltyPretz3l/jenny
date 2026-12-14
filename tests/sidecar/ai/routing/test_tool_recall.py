@@ -178,18 +178,9 @@ def test_history_does_not_survive_the_request() -> None:
     assert _recall({"call_id": "private"}).success is False
 
 
-@pytest.mark.parametrize("use_contract", [True, False])
-def test_flag_off_refuses_direct_call(use_contract: bool) -> None:
-    result = _recall(
-        {"call_id": "old"}, rows=[_row("old", "original")], enabled=False, use_contract=use_contract
-    )
-    assert result.success is False
-    assert result.output != "original"
-
-
 def test_chat_decision_recalls_stubbed_history_then_current_iteration() -> None:
     from sidecar.ai.context.builder import ContextBuilder
-    from sidecar.ai.routing.router import ChatRouter
+    from sidecar.ai.routing.router import AgentKernel
     from sidecar.ai.tools.models import GenerationResult
 
     class Engine:
@@ -243,7 +234,7 @@ def test_chat_decision_recalls_stubbed_history_then_current_iteration() -> None:
         def get_model_context_length(self) -> None:
             return None
 
-    router = ChatRouter(
+    router = AgentKernel(
         config=RuntimeConfig(engine_type="ollama", model="qwen", mode="assist"),
         engine=Engine(),
         context_builder=ContextBuilder(None),
@@ -372,7 +363,7 @@ def test_desktop_wire_shape_recalls_from_request_tool_rows() -> None:
 
 def test_chat_decision_recalls_a_prior_turn_through_the_desktop_wire_shape() -> None:
     from sidecar.ai.context.builder import ContextBuilder
-    from sidecar.ai.routing.router import ChatRouter
+    from sidecar.ai.routing.router import AgentKernel
     from sidecar.ai.tools.models import GenerationResult
 
     class Engine:
@@ -397,7 +388,7 @@ def test_chat_decision_recalls_a_prior_turn_through_the_desktop_wire_shape() -> 
         def get_model_context_length(self) -> None:
             return None
 
-    router = ChatRouter(
+    router = AgentKernel(
         config=RuntimeConfig(engine_type="ollama", model="qwen", mode="assist"),
         engine=Engine(),
         context_builder=ContextBuilder(None),

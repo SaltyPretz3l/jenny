@@ -316,3 +316,16 @@ test('the Desktop-active signal needs a focused, visible, un-minimized window, a
   assert.equal(active(), true, 'an unreadable lock state is not a reason to go quiet');
   assert.ok(power.thresholds.length > 0 && power.thresholds.every((seconds) => seconds === 120));
 });
+
+test('row 233: Remote Control starts immediately when runtime_phase is ready during model_loading', async () => {
+  const ctx = setup({ enabled: true, phase: 'starting' });
+  await tick();
+  assert.equal(ctx.calls.reconciles.length, 0);
+  ctx.backendService.emit('backend-status', {
+    phase: 'model_loading',
+    runtime_phase: 'ready',
+    model_state: 'loading',
+  });
+  await tick();
+  assert.deepEqual(ctx.calls.reconciles, ['backend_started']);
+});

@@ -54,7 +54,7 @@
       : () => Promise.resolve(false);
     const escapeHtml = typeof options.escapeHtml === 'function'
       ? options.escapeHtml
-      : (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+      : (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
     const appendClientLog = typeof options.appendClientLog === 'function'
       ? options.appendClientLog
       : function noop() {};

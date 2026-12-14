@@ -61,6 +61,8 @@ const TOOL_NETWORK_CLASSIFICATION = Object.freeze({
   session_wait: NETWORK_NONE,
   session_result: NETWORK_NONE,
   python_execute: NETWORK_POSSIBLE,
+  dataset_inspect: NETWORK_NONE,
+  dataset_query: NETWORK_NONE,
   run_command: NETWORK_POSSIBLE,
   run_temp_script: NETWORK_POSSIBLE,
   monitor: NETWORK_POSSIBLE,

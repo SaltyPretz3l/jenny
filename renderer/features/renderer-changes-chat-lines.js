@@ -49,6 +49,7 @@
   function createChatLines(deps = {}) {
     const { getBridge, getSessionId, escapeHtml, actionButton, fileDiffView, codeHighlight, log, onChange } = deps;
     const entries = new Map(); // key -> { state, sessionId, change, hash, hashKind, oldTotal, newTotal, ranges, states }
+    const keysByDiffId = new Map(); // diffId ("tc:<turnId>::<fileKey>") -> entry key
     let lastReadyKey = '';
     const currentSession = () => String((typeof getSessionId === 'function' && getSessionId()) || '');
     const notify = () => { if (typeof onChange === 'function') onChange(); };
@@ -85,7 +86,7 @@
       }
       if (!isLive(key, entry)) return;
       const totals = answer && answer.ok === true ? totalsFor(entry.change.hunks, answer.total_lines) : null;
-      if (totals) Object.assign(entry, totals, { state: 'ready', html: '' });
+      if (totals) Object.assign(entry, totals, { state: 'ready', html: '', innerHtml: '' });
       else entry.state = answer && answer.ok === false && answer.reason === 'file_changed' ? 'changed' : 'none';
       notify();
     }
@@ -103,10 +104,21 @@
       probe(key, entry);
     }
 
+    function staticBody(change, gapReason) {
+      const path = String((change && change.path) || '');
+      return fileDiffView.buildFileDiffBodyMarkup({
+        hunks: change.hunks, status: change.status, escapeHtml,
+        languageId: (codeHighlight && codeHighlight.getLanguageId && codeHighlight.getLanguageId(path)) || '',
+        highlight: codeHighlight ? codeHighlight.highlightLine : undefined,
+        lineNumbers: 'both', gapReason,
+      });
+    }
+
     function readyBody(entry) {
       const path = entry.change.path;
       return fileDiffView.buildFileDiffBodyMarkup({
-        hunks: entry.change.hunks, escapeHtml, languageId: (codeHighlight && codeHighlight.getLanguageId && codeHighlight.getLanguageId(path)) || '',
+        hunks: entry.change.hunks, status: entry.change.status, escapeHtml,
+        languageId: (codeHighlight && codeHighlight.getLanguageId && codeHighlight.getLanguageId(path)) || '',
         highlight: codeHighlight ? codeHighlight.highlightLine : undefined, lineNumbers: 'both',
         gaps: { oldLineCount: entry.oldTotal, newLineCount: entry.newTotal, opened: entry.ranges, states: Object.fromEntries(entry.states), actionButton },
       });
@@ -129,10 +141,25 @@
       if (entry.state === 'changed') return { gapReason: jt('chat.changesDetail.gapAfterChatReason', 'This file changed after the chat.') };
       if (entry.state !== 'ready') return null;
       lastReadyKey = key;
+      if (change.fileKey) keysByDiffId.set(`tc:${change.turnId}::${change.fileKey}`, key);
       // The rows are list items, as on the Working tree page: give them their list.
       // Drawn once per change of its opened lines or gap states, not on every chat render.
-      if (!entry.html) entry.html = `<div role="list">${readyBody(entry)}</div>`;
-      return { html: entry.html };
+      if (!entry.innerHtml) entry.innerHtml = readyBody(entry);
+      if (!entry.html) entry.html = `<div role="list">${entry.innerHtml}</div>`;
+      return { html: entry.html, innerHtml: entry.innerHtml };
+    }
+
+    // Unified This chat diff body: always uses fileDiffView (syntax colors, word highlights,
+    // real minus markers, no raw @@ headers). Interactive gaps when ready, honest label tooltips otherwise.
+    function renderDiff(change, history, options = {}) {
+      if (!change || !Array.isArray(change.hunks) || !change.hunks.length || !canDraw()) return '';
+      if (options.isEarlierEdit === true) {
+        return staticBody(change, jt('changes.history.earlierEditGapReason', 'Switch to the latest edit or open Working tree to read around this change.'));
+      }
+      const result = renderBody(change, history);
+      if (result && result.innerHtml) return result.innerHtml;
+      const reason = (result && result.gapReason) || jt('chat.changesDetail.gapThisChatReason', 'Open Working tree to read around this change.');
+      return staticBody(change, reason);
     }
 
     // One request per click; a gap already in flight is ignored.
@@ -144,6 +171,7 @@
       const { start: from, count } = scopeData.rangeFor(gap);
       entry.states.set(gapKey, 'busy');
       entry.html = '';
+      entry.innerHtml = '';
       notify();
       let answer = null;
       try {
@@ -154,6 +182,7 @@
       if (!isLive(key, entry)) return;
       entry.states.delete(gapKey);
       entry.html = '';
+      entry.innerHtml = '';
       const lines = answer && answer.ok === true && answer.start_line === from && Array.isArray(answer.lines)
         && answer.lines.every((line) => typeof line === 'string') ? answer.lines.slice(0, count) : [];
       if (lines.length) entry.ranges = scopeData.addRange(entry.ranges, from, lines);
@@ -165,25 +194,30 @@
       const refresh = target && typeof target.closest === 'function' ? target.closest('[data-changes-gap-refresh]') : null;
       const button = refresh ? null : target && typeof target.closest === 'function' ? target.closest('[data-changes-gap]') : null;
       const control = refresh || button;
-      if (!control || !control.closest('.changes-detail-diff')) return false;
-      const entry = entries.get(lastReadyKey);
+      const diffEl = control ? control.closest('.file-diff[data-diff-id^="tc:"], .changes-detail-diff') : null;
+      if (!control || !diffEl) return false;
+      const diffId = diffEl.getAttribute('data-diff-id') || '';
+      const key = (diffId && keysByDiffId.get(diffId)) || lastReadyKey;
+      const entry = entries.get(key);
       if (!entry || entry.state !== 'ready' || entry.sessionId !== currentSession()) return false;
       if (refresh) {
-        entries.delete(lastReadyKey);
-        lastReadyKey = '';
+        entries.delete(key);
+        if (diffId) keysByDiffId.delete(diffId);
+        if (lastReadyKey === key) lastReadyKey = '';
         notify();
       } else {
-        openGap(lastReadyKey, entry, button).catch((error) => warn('changes_chat_lines.range_failed', error));
+        openGap(key, entry, button).catch((error) => warn('changes_chat_lines.range_failed', error));
       }
       return true;
     }
 
     function reset() {
       entries.clear();
+      keysByDiffId.clear();
       lastReadyKey = '';
     }
 
-    return { renderBody, handleClick, reset };
+    return { renderBody, renderDiff, handleClick, reset };
   }
 
   return { createChatLines };

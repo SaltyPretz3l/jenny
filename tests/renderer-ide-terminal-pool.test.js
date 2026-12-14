@@ -13,7 +13,7 @@ const { JSDOM } = require('jsdom');
 const { createIdeTerminalSet } = require('../renderer/features/renderer-ide-terminal-set');
 const { createIdePtyTerminalPanel } = require('../renderer/features/renderer-ide-pty-terminal-panel');
 const { createIdeTerminalPool } = require('../renderer/features/renderer-ide-terminal-pool');
-const model = require('../renderer/shared/workbench-layout-model');
+const model = require('../shared/workbench-layout-model');
 const ops = require('../renderer/shared/workbench-layout-ops');
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));

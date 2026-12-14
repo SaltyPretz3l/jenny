@@ -13,6 +13,11 @@ const { EventEmitter } = require('node:events');
 const { pinnedDownloadError } = require('./pinned-download');
 const { loadNinferArtifactManifest, isHuggingFaceDownloadHost } = require('./ninfer-manifests');
 const { isLocalAbsolutePath } = require('./shell-config-engines');
+const {
+  PUBLISH_RENAME_DELAYS_MS,
+  SHARING_LOCK_ERROR_CODES,
+  renameWithRetryAsync,
+} = require('./shared/durable-fs');
 
 const DISK_HEADROOM_BYTES = 64 * 1024 * 1024;
 const PROGRESS_INTERVAL_MS = 250;
@@ -334,13 +339,11 @@ class NinferArtifactDownloadService extends EventEmitter {
   }
 
   async _renameWithRetry(from, to) {
-    for (let attempt = 1; ; attempt += 1) {
-      try { await this.fsImpl.promises.rename(from, to); return; }
-      catch (error) {
-        if (attempt >= 4 || !['EPERM', 'EBUSY', 'EACCES'].includes(error.code)) throw error;
-        await new Promise((resolve) => setTimeout(resolve, 500));
-      }
-    }
+    await renameWithRetryAsync(from, to, {
+      fsImpl: this.fsImpl,
+      delaysMs: PUBLISH_RENAME_DELAYS_MS,
+      retryCodes: SHARING_LOCK_ERROR_CODES,
+    });
   }
 
   async cancel() {

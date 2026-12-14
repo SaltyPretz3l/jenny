@@ -25,7 +25,6 @@ const path = require('path');
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
-const { SessionShadowStore } = require('../services/backend/session-shadow-store');
 const { cleanupTrackedResources, trackDirectory } = require('./helpers/resource-cleanup');
 const { freshStore, seedConversation } = require('./helpers/session-truncate-fixtures');
 
@@ -86,57 +85,6 @@ test('a failure retry leaves the CTL-001 edit boundary untouched for real edits'
     Array.from(new Set(session.turn_events.map((event) => event.turn_id))),
     ['turn_1'],
     'an edit still discards the boundary turn whole'
-  );
-});
-
-test('the shadow store mirrors the failure-retry mode', () => {
-  const userDataPath = fs.mkdtempSync(path.join(os.tmpdir(), 'jenny-retry-shadow-'));
-  trackDirectory(userDataPath);
-  const shadow = new SessionShadowStore(path.join(userDataPath, 'shadow-sessions.json'));
-  shadow.upsertSession('sess_shadow', {
-    messages: [
-      { id: 'msg_user_1', role: 'user', content: 'prompt', timestamp: '2026-05-11T10:00:00.000Z' },
-      { id: 'msg_ai_1', role: 'assistant', content: 'failed attempt', timestamp: '2026-05-11T10:00:01.000Z' },
-    ],
-    message_count: 2,
-    turn_events: [
-      {
-        event_id: 'turn_1:user_bubble:0',
-        turn_id: 'turn_1',
-        kind: 'user_bubble',
-        primary_message_id: 'msg_user_1',
-        source_message_ids: ['msg_user_1'],
-        payload: { text: 'prompt' },
-      },
-      {
-        event_id: 'turn_1:assistant_text_segment:0',
-        turn_id: 'turn_1',
-        kind: 'assistant_text_segment',
-        primary_message_id: 'msg_ai_1',
-        source_message_ids: ['msg_user_1'],
-        payload: { text: 'failed attempt' },
-      },
-    ],
-  });
-
-  const summary = shadow.truncateAfterMessage('sess_shadow', 'msg_user_1', {
-    replaceMessageContent: 'prompt',
-    preserveActiveTurn: true,
-    preserveSupersededTurn: true,
-  });
-  assert.ok(summary, 'the shadow re-anchor must still return a summary');
-
-  const session = shadow.getSession('sess_shadow');
-  assert.deepEqual(
-    session.messages.map((message) => message.id),
-    ['msg_user_1', 'msg_ai_1'],
-    'the shadow must not drop the failed attempt while the primary keeps it'
-  );
-  assert.equal(session.turn_events.length, 2, 'the shadow keeps the failed turn events too');
-  assert.deepEqual(
-    summary.survivingTurnIds,
-    ['turn_1'],
-    'the surviving-turn report must include the preserved turn'
   );
 });
 

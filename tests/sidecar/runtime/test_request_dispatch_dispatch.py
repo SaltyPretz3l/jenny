@@ -224,7 +224,6 @@ def test_emit_phase_notification_canonical_appends_turn_event_and_bumps_seq() ->
         request_id="req2",
         trace_id="tr2",
         session_id="sess2",
-        canonical_enabled=True,
         canonical_seq_state=seq_state,
     )
     assert writer.methods == ["chat.phase_completed", "turn.event"]
@@ -244,7 +243,6 @@ def test_emit_phase_notification_canonical_enabled_without_seq_state_skips_canon
         request_id="req3",
         trace_id=None,
         session_id=None,
-        canonical_enabled=True,
         canonical_seq_state=None,
     )
     # legacy fires, canonical is skipped because seq_state is None
@@ -267,7 +265,6 @@ def test_emit_phase_notification_no_transport_event_emits_nothing_legacy() -> No
         request_id="req4",
         trace_id=None,
         session_id=None,
-        canonical_enabled=True,
         canonical_seq_state=seq_state,
     )
     assert writer.methods == ["turn.event"]
@@ -279,26 +276,10 @@ def test_emit_phase_notification_no_transport_event_emits_nothing_legacy() -> No
 # ---------------------------------------------------------------------------
 
 
-def test_emit_canonical_notification_disabled_emits_nothing() -> None:
-    writer = _RecordingWriter()
-    event = ApprovalRequestedEvent(call_id="c1", tool_name="git")
-    rd._emit_canonical_notification(
-        enabled=False,
-        writer=writer,
-        event=event,
-        request_id="req",
-        trace_id=None,
-        session_id="ss",
-        canonical_seq_state={"seq": 0},
-    )
-    assert writer.messages == []
-
-
 def test_emit_canonical_notification_none_seq_state_emits_nothing() -> None:
     writer = _RecordingWriter()
     event = ApprovalRequestedEvent(call_id="c1", tool_name="git")
     rd._emit_canonical_notification(
-        enabled=True,
         writer=writer,
         event=event,
         request_id="req",
@@ -316,7 +297,6 @@ def test_emit_canonical_notification_emits_turn_event_and_bumps_seq() -> None:
         call_id="c1", approved=True, status="approved", tool_name="git"
     )
     rd._emit_canonical_notification(
-        enabled=True,
         writer=writer,
         event=event,
         request_id="reqc",
@@ -339,7 +319,6 @@ def test_emit_canonical_notification_non_canonical_event_does_not_bump_seq() -> 
     # canonical parts (none exists among loop events that pass through here);
     # use a bare object to force _serialize_turn_event -> None.
     rd._emit_canonical_notification(
-        enabled=True,
         writer=writer,
         event=object(),
         request_id="reqc",
@@ -356,7 +335,6 @@ def test_emit_canonical_notification_iteration_start_is_serialized() -> None:
     writer = _RecordingWriter()
     seq_state = {"seq": 0}
     rd._emit_canonical_notification(
-        enabled=True,
         writer=writer,
         event=IterationStartEvent(iteration=1, max_iterations=8),
         request_id="reqi",

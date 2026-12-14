@@ -1,5 +1,5 @@
 (function (root, factory) {
-  if (typeof module === 'object' && module.exports) { module.exports = factory(require('../../shared/string-utils').escapeHtml, require('../../inventory/action-button')); return; }
+  if (typeof module === 'object' && module.exports) { module.exports = factory(require('../../../shared/string-utils').escapeHtml, require('../../inventory/action-button')); return; }
   root.rendererOllamaDaemonView = factory(root.stringUtils.escapeHtml, root.inventoryActionButton);
 })(typeof globalThis !== 'undefined' ? globalThis : this, function (escapeHtml, button) {
   'use strict';
@@ -27,18 +27,6 @@
     return '<div class="setup-hw-daemon-command"><code>' + escapeHtml(value) + '</code>'
       + button({ id: 'copyDaemonCommand', label: jt('common.copy', 'Copy'), size: 'sm', dataset: { command: value } }) + '</div>';
   }
-  function upgrade(view) {
-    var daemon = view.ollama.daemon;
-    var remedy = daemon.remedy || {};
-    return '<p>' + escapeHtml(jt('setup.ollamaGate.olderDaemon', 'An older Ollama is running. Jenny needs {minimumVersion} or newer.', { minimumVersion: view.ollama.minimumVersion })) + '</p>'
-      + facts(daemon) + '<h3>' + escapeHtml(jt('setup.ollamaGate.upgradeExisting', 'Upgrade this Ollama')) + '</h3>'
-      + '<p>' + escapeHtml(jt('setup.ollamaGate.recommendedUpgrade', 'Recommended: keep your existing models and setup.')) + '</p>'
-      + command(remedy.upgradeCommand)
-      + (!remedy.upgradeCommand ? '<p>' + escapeHtml(jt('setup.ollamaGate.replaceBinary', 'Stop this Ollama and replace its binary from ollama.com/download/linux, then restart it.')) + '</p>' : '')
-      + (daemon.kind === 'docker' ? '<p>' + escapeHtml(jt('setup.ollamaGate.recreateContainer', 'Then recreate the container the way you first started it.')) + '</p>' : '')
-      + '<hr><p>' + escapeHtml(jt('setup.ollamaGate.managedAlternative', 'Or use Jenny’s own Ollama: a {size} download into your home folder.', { size: view.downloadSize })) + '</p>'
-      + button({ id: 'managedFallback', label: jt('setup.ollamaGate.useManaged', 'Use Jenny’s own Ollama instead'), size: 'sm' });
-  }
   function fallback(view) {
     var daemon = view.externalDaemon || {};
     var remedy = daemon.remedy || {};
@@ -58,5 +46,5 @@
       + (view.stopFailed ? '<p role="status">' + escapeHtml(jt('setup.ollamaGate.stopUnconfirmed', 'Jenny could not confirm that the daemon stopped. Re-check before installing.')) + '</p>' : '')
       + '<h3>' + escapeHtml(jt('setup.ollamaGate.downloadManaged', '2 · Download Jenny’s Ollama')) + '</h3>';
   }
-  return Object.freeze({ facts: facts, upgrade: upgrade, fallback: fallback, startedBy: startedBy });
+  return Object.freeze({ facts: facts, fallback: fallback, startedBy: startedBy });
 });

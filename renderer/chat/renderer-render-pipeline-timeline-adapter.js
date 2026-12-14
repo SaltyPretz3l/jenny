@@ -13,7 +13,7 @@
       || {};
     const threadTreeUtils = settings.threadTreeUtils
       || globalRef.rendererThreadTreeUtils
-      || (typeof require === 'function' ? require('./renderer-thread-tree-utils') : null)
+      || (typeof require === 'function' ? require('../../shared/renderer-thread-tree-utils') : null)
       || {};
     const timelineOrientationUtils = settings.timelineOrientationUtils || {};
     const buildTimelineStructureSignature = typeof settings.buildTimelineStructureSignature === 'function'

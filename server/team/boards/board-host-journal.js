@@ -26,7 +26,7 @@ const CAPS = Object.freeze({ batches: model.LIMITS.journal_batches, bytes: model
 // The model's own token and ISO time rules (the model re-checks every batch actor with the same ones).
 const { isIso, isToken } = model;
 
-const isPlainObject = (v) => v !== null && typeof v === 'object' && Object.getPrototypeOf(v) === Object.prototype;
+const { isPlainObject } = require('../../../services/value-utils');
 const isRev = (v) => Number.isSafeInteger(v) && v >= 0;
 const bytesOf = (value) => Buffer.byteLength(JSON.stringify(value), 'utf8');
 const exactKeys = (value, keys) => Object.keys(value).length === keys.length && keys.every((key) => Object.hasOwn(value, key));

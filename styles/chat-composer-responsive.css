@@ -1,0 +1,40 @@
+/* styles/chat-composer-responsive.css - narrow-window rules for the Chat composer, the hero and Chat's message
+ * attachments. Moved verbatim from styles/settings-responsive.css (row 236 W1.6b), which settings.css imports
+ * right after this sheet, so they keep their place in the cascade. */
+
+@media (max-width: 700px) {
+  .composer-popover {
+    min-width: min(280px, calc(100vw - 20px));
+    max-width: calc(100vw - 20px);
+    padding: var(--space-5);
+  }
+}
+
+@media (max-width: 900px) {
+  .hero-stack {
+    width: min(520px, calc(100vw - 64px));
+  }
+
+  .composer-tools {
+    gap: 12px;
+  }
+
+  .composer-jump-tools {
+    width: 100%;
+  }
+}
+
+@media (max-width: 700px) {
+  .chat-view .message-files {
+    gap: var(--space-3);
+    margin-top: var(--space-3);
+  }
+
+  .chat-view .message-attachment-card {
+    max-width: min(100%, calc(100vw - 96px));
+  }
+
+  .chat-view .inv-artifact-figure--attachment {
+    --inv-image-attachment-size: min(220px, calc(100vw - 112px));
+  }
+}

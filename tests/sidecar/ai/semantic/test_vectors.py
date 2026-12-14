@@ -40,3 +40,158 @@ def test_memory_embedding_keeps_its_historical_names() -> None:
     assert embedding_module._validate_vector is vectors.validate_vector
     assert embedding_module._unpack_vector is vectors.unpack_vector
     assert embedding_module.MAX_EMBEDDING_DIM == vectors.MAX_EMBEDDING_DIM
+
+
+# -- row 236 W2.4: the shared cosine engine and the matrix cache ------------------------------
+
+
+def _rows(*embeddings: list[float]) -> list[tuple[int, bytes, float]]:
+    rows = []
+    for key, values in enumerate(embeddings, start=1):
+        blob, _dim, norm = vectors.pack_vector(values)
+        rows.append((key, blob, norm))
+    return rows
+
+
+@pytest.fixture
+def no_numpy(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(vectors, "load_numpy", lambda: None)
+
+
+def test_score_cosine_batch_returns_raw_finite_pairs_in_scan_order() -> None:
+    rows = _rows([1.0, 0.0], [0.0, 1.0], [1.0, 1.0])
+    rows.append((9, b"bad", 1.0))  # wrong width: skipped
+    rows.append((10, rows[0][1], 0.0))  # zero norm: skipped
+    scores, cut = vectors.score_cosine_batch([2.0, 0.0], rows, expired=None)
+    assert cut is False
+    assert [key for _score, key in scores] == [1, 2, 3]
+    assert [round(score, 6) for score, _key in scores] == [1.0, 0.0, 0.707107]
+    assert vectors.score_cosine_batch([0.0, 0.0], rows, expired=None) == ([], False)
+
+
+def test_score_cosine_batch_without_numpy_matches_and_stops_at_the_deadline(no_numpy) -> None:
+    rows = _rows([1.0, 0.0], [0.0, 1.0], [1.0, 1.0])
+    scores, cut = vectors.score_cosine_batch([2.0, 0.0], rows, expired=None)
+    assert (cut, [round(score, 6) for score, _key in scores]) == (False, [1.0, 0.0, 0.707107])
+    many = rows * 300
+    checks: list[int] = []
+
+    def expired() -> bool:
+        checks.append(1)
+        return True
+
+    scores, cut = vectors.score_cosine_batch([1.0, 0.0], many, expired=expired)
+    assert cut is True and checks == [1]
+    assert len(scores) == vectors.PYTHON_SCORE_DEADLINE_STRIDE
+
+
+def test_a_packed_matrix_is_float32_read_only_and_masks_rows() -> None:
+    rows = _rows([1.0, 0.0], [0.0, 1.0], [1.0, 1.0])
+    matrix = vectors.pack_matrix(rows, 2, groups=["a", "b", "a"])
+    assert str(matrix.matrix.dtype) == "float32" and str(matrix.norms.dtype) == "float64"
+    assert not matrix.matrix.flags.writeable and not matrix.norms.flags.writeable
+    mask = vectors.group_mask(matrix.groups, lambda group: group == "a")
+    assert mask == [True, False, True]
+    scores, _cut = vectors.score_cosine_batch([2.0, 0.0], matrix, expired=None, mask=mask)
+    assert [key for _score, key in scores] == [1, 3]
+    assert vectors.score_cosine_batch([1.0, 0.0, 0.0], matrix, expired=None) == ([], False)
+
+
+class _Clock:
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+def _matrix(rows: int, dim: int = 4) -> vectors.VectorMatrix:
+    return vectors.pack_matrix(_rows(*([[1.0] * dim] * rows)), dim)
+
+
+def test_cache_hits_until_the_revision_moves_and_replaces_the_stale_entry() -> None:
+    cache = vectors.VectorMatrixCache(clock=_Clock())
+    token = vectors.new_store_token()
+    first = _matrix(2)
+    assert cache.put((token, "m", 4, "scope", 1), first)
+    assert cache.get((token, "m", 4, "scope", 1)) is first
+    assert cache.get((token, "m", 4, "scope", 2)) is None
+    assert (cache.hits, cache.misses) == (1, 1)
+    assert cache.put((token, "m", 4, "scope", 2), _matrix(3))
+    assert cache.get((token, "m", 4, "scope", 1)) is None, "an older revision is dropped"
+    assert cache.total_bytes == _matrix(3).nbytes
+    cache.drop_store(token)
+    assert cache.total_bytes == 0
+
+
+def test_cache_bounds_bytes_with_lru_and_refuses_an_oversized_matrix() -> None:
+    size = _matrix(4).nbytes
+    cache = vectors.VectorMatrixCache(max_bytes=2 * size, clock=_Clock())
+    keys = [(vectors.new_store_token(), "m", 4, "scope", 1) for _ in range(3)]
+    cache.put(keys[0], _matrix(4))
+    cache.put(keys[1], _matrix(4))
+    assert cache.get(keys[0]) is not None  # keys[1] is now least recently used
+    cache.put(keys[2], _matrix(4))
+    assert cache.get(keys[1]) is None and cache.get(keys[0]) is not None
+    assert cache.total_bytes <= 2 * size
+    assert cache.put((vectors.new_store_token(), "m", 4, "s", 1), _matrix(12)) is False
+    assert cache.total_bytes <= 2 * size
+
+
+def test_cache_drops_idle_entries_lazily_and_held_matrices_stay_usable() -> None:
+    clock = _Clock()
+    cache = vectors.VectorMatrixCache(idle_seconds=300.0, clock=clock)
+    key = (vectors.new_store_token(), "m", 4, "scope", 1)
+    cache.put(key, _matrix(2))
+    held = cache.get(key)
+    clock.now = 299.0
+    assert cache.get(key) is held  # touching it restarts the idle window
+    clock.now = 600.0
+    assert cache.get(key) is None and cache.total_bytes == 0
+    assert held is not None
+    scores, _cut = vectors.score_cosine_batch([1.0] * 4, held, expired=None)
+    assert len(scores) == 2
+
+
+def test_an_idle_timer_frees_matrices_without_another_search(monkeypatch) -> None:
+    armed: list[tuple[float, object]] = []
+
+    class _Timer:
+        def __init__(self, delay: float, callback) -> None:
+            self.delay = delay
+            self.callback = callback
+            self.daemon = False
+
+        def start(self) -> None:
+            armed.append((self.delay, self.callback))
+
+    monkeypatch.setattr(vectors.threading, "Timer", _Timer)
+    clock = _Clock()
+    cache = vectors.VectorMatrixCache(idle_seconds=300.0, clock=clock)
+    key = (vectors.new_store_token(), "m", 4, "scope", 1)
+    cache.put(key, _matrix(2))
+    cache.put((vectors.new_store_token(), "m", 4, "scope", 1), _matrix(2))
+    assert [delay for delay, _cb in armed] == [300.0], "one timer while entries are held"
+    clock.now = 200.0
+    cache.get(key)
+    clock.now = 300.0
+    armed.pop()[1]()
+    assert cache.total_bytes == _matrix(2).nbytes, "the touched entry survives"
+    assert [delay for delay, _cb in armed] == [200.0], "re-armed for the next entry to go idle"
+    clock.now = 500.0
+    armed.pop()[1]()
+    assert cache.total_bytes == 0 and armed == [], "an empty cache arms no timer"
+
+
+def test_the_flag_turns_the_cache_off_and_empties_it() -> None:
+    cache = vectors.VECTOR_MATRIX_CACHE
+    try:
+        key = (vectors.new_store_token(), "m", 4, "scope", 1)
+        assert vectors.configure_vector_matrix_cache({}) is True
+        cache.put(key, _matrix(2))
+        assert vectors.configure_vector_matrix_cache({"vector_matrix_cache": False}) is False
+        assert cache.active is False and cache.total_bytes == 0
+        assert cache.put(key, _matrix(2)) is False and cache.get(key) is None
+        assert vectors.configure_vector_matrix_cache(None) is True
+    finally:
+        cache.configure(enabled=True)

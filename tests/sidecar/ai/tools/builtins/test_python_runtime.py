@@ -21,18 +21,20 @@ from sidecar.ai.error_codes import (
     CMP_TOOL_PYTHON_EXECUTION_FAILED,
     CMP_TOOL_PYTHON_NOT_AVAILABLE,
 )
+from sidecar.ai.tools.builtins.python_runtime import base_interpreter as base_interpreter_module
 from sidecar.ai.tools.builtins.python_runtime import bootstrap_lock as bootstrap_lock_module
 from sidecar.ai.tools.builtins.python_runtime import interpreter as interpreter_module
 from sidecar.ai.tools.builtins.python_runtime import job_object as job_object_module
 from sidecar.ai.tools.builtins.python_runtime import pip_bootstrap as pip_bootstrap_module
+from sidecar.ai.tools.builtins.python_runtime import runtime_wheelhouse as runtime_wheelhouse_module
 from sidecar.ai.tools.builtins.python_runtime import sandbox as sandbox_module
 from sidecar.ai.tools.builtins.python_runtime import tool as tool_module
+from sidecar.ai.tools.builtins.python_runtime.base_interpreter import discover_base_interpreter
 from sidecar.ai.tools.builtins.python_runtime.interpreter import (
     RUNTIME_PACKAGES,
     _bootstrap_lock,
     configured_memory_limit_mb,
     configured_timeout_seconds,
-    discover_base_interpreter,
     ensure_runtime_venv,
 )
 from sidecar.ai.tools.builtins.python_runtime.output import format_python_output
@@ -116,7 +118,7 @@ def test_discover_base_interpreter_prefers_explicit_config(
     validated: list[Path] = []
 
     monkeypatch.setattr(
-        "sidecar.ai.tools.builtins.python_runtime.interpreter._validated_interpreter",
+        "sidecar.ai.tools.builtins.python_runtime.base_interpreter._validated_interpreter",
         lambda candidate: validated.append(candidate) or candidate,
     )
 
@@ -135,13 +137,13 @@ def test_discover_base_interpreter_ignores_untrusted_env_override(
     validated: list[Path] = []
 
     monkeypatch.setattr(
-        interpreter_module,
+        base_interpreter_module,
         "read_environment_value",
         lambda key: str(env_python) if key == "JENNY_PYTHON_RUNTIME" else None,
     )
     monkeypatch.setattr(interpreter_module.shutil, "which", lambda _command: None)
     monkeypatch.setattr(
-        "sidecar.ai.tools.builtins.python_runtime.interpreter._validated_interpreter",
+        "sidecar.ai.tools.builtins.python_runtime.base_interpreter._validated_interpreter",
         lambda candidate: validated.append(candidate) or candidate,
     )
 
@@ -165,7 +167,7 @@ def _write_fresh_marker(venv_dir: Path, config: dict[str, str]) -> None:
             {
                 "schema_version": interpreter_module.RUNTIME_MARKER_SCHEMA_VERSION,
                 "interpreter_identity": "3.12.4",
-                "requirements_fingerprint": interpreter_module._runtime_requirements_fingerprint(config),
+                "requirements_fingerprint": runtime_wheelhouse_module._runtime_requirements_fingerprint(config),
                 "validated_imports": list(interpreter_module._REQUIRED_IMPORT_NAMES),
                 "created_at": time.time(),
             }
@@ -233,7 +235,7 @@ def test_install_runtime_packages_prefers_configured_offline_wheelhouse(
 
     monkeypatch.setattr(interpreter_module.bootstrap_subprocess, "run", fake_run)
 
-    interpreter_module._install_runtime_packages(
+    runtime_wheelhouse_module._install_runtime_packages(
         venv_python,
         {"tools_python_runtime_wheelhouse_dir": str(wheelhouse)},
     )
@@ -279,7 +281,7 @@ def test_ensure_runtime_venv_bootstraps_via_staging_dir(
         return subprocess.CompletedProcess(command, 0, "", "")
 
     monkeypatch.setattr(
-        "sidecar.ai.tools.builtins.python_runtime.interpreter.discover_base_interpreter",
+        "sidecar.ai.tools.builtins.python_runtime.base_interpreter.discover_base_interpreter",
         lambda _config: base_python,
     )
     monkeypatch.setattr(
@@ -287,7 +289,7 @@ def test_ensure_runtime_venv_bootstraps_via_staging_dir(
         fake_run,
     )
     monkeypatch.setattr(
-        "sidecar.ai.tools.builtins.python_runtime.interpreter._install_runtime_packages",
+        "sidecar.ai.tools.builtins.python_runtime.runtime_wheelhouse._install_runtime_packages",
         lambda python_path, _config=None: install_targets.append(python_path),
     )
 
@@ -328,9 +330,9 @@ def test_validation_failure_retains_installed_staging_tree(
             error_sink.append(subprocess.TimeoutExpired("cold imports", 180))
         return False
 
-    monkeypatch.setattr(interpreter_module, "discover_base_interpreter", lambda _config: base_python)
+    monkeypatch.setattr(base_interpreter_module, "discover_base_interpreter", lambda _config: base_python)
     monkeypatch.setattr(interpreter_module.bootstrap_subprocess, "run", fake_run)
-    monkeypatch.setattr(interpreter_module, "_install_runtime_packages", lambda *_args: "wheelhouse")
+    monkeypatch.setattr(runtime_wheelhouse_module, "_install_runtime_packages", lambda *_args: "wheelhouse")
     monkeypatch.setattr(interpreter_module, "_validate_runtime_imports", fail_validation)
 
     config = {"tools_python_runtime_root": str(venv_root)}
@@ -341,7 +343,7 @@ def test_validation_failure_retains_installed_staging_tree(
     assert staging_dir.is_dir()
     assert sentinel.is_file()
     assert json.loads(sentinel.read_text(encoding="utf-8"))["requirements_fingerprint"] == (
-        interpreter_module._runtime_requirements_fingerprint(config)
+        runtime_wheelhouse_module._runtime_requirements_fingerprint(config)
     )
     assert not (staging_dir / interpreter_module.RUNTIME_READY_MARKER).exists()
     assert not (venv_root / "venv").exists()
@@ -363,7 +365,7 @@ def test_sentinel_staging_revalidates_and_publishes_without_reinstall(
     (staging_dir / interpreter_module.RUNTIME_INSTALL_SENTINEL).write_text(
         json.dumps(
             {
-                "requirements_fingerprint": interpreter_module._runtime_requirements_fingerprint(
+                "requirements_fingerprint": runtime_wheelhouse_module._runtime_requirements_fingerprint(
                     config
                 ),
                 "base_interpreter": str(base_python),
@@ -377,12 +379,12 @@ def test_sentinel_staging_revalidates_and_publishes_without_reinstall(
     # Resume re-discovers the interpreter (cheap, cached) so a retained tree
     # is only revalidated behind the interpreter that built it.
     monkeypatch.setattr(
-        interpreter_module,
+        base_interpreter_module,
         "discover_base_interpreter",
         lambda _config: base_python,
     )
     monkeypatch.setattr(
-        interpreter_module,
+        runtime_wheelhouse_module,
         "_install_runtime_packages",
         lambda *_args: pytest.fail("resume must not reinstall packages"),
     )
@@ -436,10 +438,10 @@ def test_marker_write_failure_leaves_staging_resumable_without_reinstall(
             raise OSError("marker write failed")
         original_write_marker(*args, **kwargs)  # type: ignore[arg-type]
 
-    monkeypatch.setattr(interpreter_module, "discover_base_interpreter", lambda _config: base_python)
+    monkeypatch.setattr(base_interpreter_module, "discover_base_interpreter", lambda _config: base_python)
     monkeypatch.setattr(interpreter_module.bootstrap_subprocess, "run", fake_run)
     monkeypatch.setattr(
-        interpreter_module,
+        runtime_wheelhouse_module,
         "_install_runtime_packages",
         lambda python_path, _config=None: install_calls.append(python_path) or "wheelhouse",
     )
@@ -454,7 +456,7 @@ def test_marker_write_failure_leaves_staging_resumable_without_reinstall(
     assert staging_dir.is_dir()
     assert (staging_dir / interpreter_module.RUNTIME_INSTALL_SENTINEL).is_file()
     monkeypatch.setattr(
-        interpreter_module,
+        runtime_wheelhouse_module,
         "_install_runtime_packages",
         lambda *_args: pytest.fail("resume must not reinstall packages"),
     )
@@ -482,10 +484,10 @@ def test_install_failure_deletes_staging_tree_without_sentinel(
             staging_python.write_text("", encoding="utf-8")
         return subprocess.CompletedProcess(command, 0, "", "")
 
-    monkeypatch.setattr(interpreter_module, "discover_base_interpreter", lambda _config: base_python)
+    monkeypatch.setattr(base_interpreter_module, "discover_base_interpreter", lambda _config: base_python)
     monkeypatch.setattr(interpreter_module.bootstrap_subprocess, "run", fake_run)
     monkeypatch.setattr(
-        interpreter_module,
+        runtime_wheelhouse_module,
         "_install_runtime_packages",
         lambda *_args: (_ for _ in ()).throw(RuntimeError("install failed")),
     )
@@ -610,10 +612,10 @@ def test_ensure_runtime_venv_rebuilds_when_marker_fingerprint_is_stale(
             staging_python.write_text("", encoding="utf-8")
         return subprocess.CompletedProcess(command, 0, "", "")
 
-    monkeypatch.setattr(interpreter_module, "discover_base_interpreter", lambda _config: base_python)
+    monkeypatch.setattr(base_interpreter_module, "discover_base_interpreter", lambda _config: base_python)
     monkeypatch.setattr(interpreter_module.bootstrap_subprocess, "run", fake_run)
     monkeypatch.setattr(
-        interpreter_module,
+        runtime_wheelhouse_module,
         "_install_runtime_packages",
         lambda python_path, _config=None: install_calls.append(python_path),
     )
@@ -626,7 +628,7 @@ def test_ensure_runtime_venv_rebuilds_when_marker_fingerprint_is_stale(
     marker = json.loads((venv_dir / interpreter_module.RUNTIME_READY_MARKER).read_text(encoding="utf-8"))
     # The rebuild stamps the fingerprint production validates against: the
     # top-level pins hashed together with the vendored wheelhouse's lock.
-    expected_fingerprint = interpreter_module._runtime_requirements_fingerprint(config)
+    expected_fingerprint = runtime_wheelhouse_module._runtime_requirements_fingerprint(config)
     assert marker["requirements_fingerprint"] == expected_fingerprint
 
 
@@ -656,10 +658,10 @@ def test_ensure_runtime_venv_rebuilds_when_import_validation_fails_on_existing_e
             staging_python.write_text("", encoding="utf-8")
         return subprocess.CompletedProcess(command, 0, "", "")
 
-    monkeypatch.setattr(interpreter_module, "discover_base_interpreter", lambda _config: base_python)
+    monkeypatch.setattr(base_interpreter_module, "discover_base_interpreter", lambda _config: base_python)
     monkeypatch.setattr(interpreter_module.bootstrap_subprocess, "run", fake_run)
     monkeypatch.setattr(
-        interpreter_module,
+        runtime_wheelhouse_module,
         "_install_runtime_packages",
         lambda python_path, _config=None: install_calls.append(python_path),
     )
@@ -701,9 +703,9 @@ def test_ensure_runtime_venv_interrupted_install_produces_no_ready_marker(
     def boom(_python_path: Path, _config: object = None) -> None:
         raise RuntimeError("simulated interrupted install")
 
-    monkeypatch.setattr(interpreter_module, "discover_base_interpreter", lambda _config: base_python)
+    monkeypatch.setattr(base_interpreter_module, "discover_base_interpreter", lambda _config: base_python)
     monkeypatch.setattr(interpreter_module.bootstrap_subprocess, "run", fake_run)
-    monkeypatch.setattr(interpreter_module, "_install_runtime_packages", boom)
+    monkeypatch.setattr(runtime_wheelhouse_module, "_install_runtime_packages", boom)
 
     with pytest.raises(RuntimeError, match="simulated interrupted install"):
         ensure_runtime_venv({"tools_python_runtime_root": str(venv_root)})
@@ -735,9 +737,9 @@ def test_ensure_runtime_venv_concurrent_first_invocation_builds_once(
             install_calls.append(python_path)
         time.sleep(0.05)  # widen the race window so a locking bug would show up
 
-    monkeypatch.setattr(interpreter_module, "discover_base_interpreter", lambda _config: base_python)
+    monkeypatch.setattr(base_interpreter_module, "discover_base_interpreter", lambda _config: base_python)
     monkeypatch.setattr(interpreter_module.bootstrap_subprocess, "run", fake_run)
-    monkeypatch.setattr(interpreter_module, "_install_runtime_packages", fake_install)
+    monkeypatch.setattr(runtime_wheelhouse_module, "_install_runtime_packages", fake_install)
 
     config = {"tools_python_runtime_root": str(venv_root)}
     results: list[Path] = []
@@ -771,7 +773,7 @@ def test_configured_missing_wheelhouse_reports_actionable_fail_closed_error(
     wheelhouse = tmp_path / "missing-wheelhouse"
 
     with pytest.raises(FileNotFoundError) as caught:
-        interpreter_module._runtime_wheelhouse(
+        runtime_wheelhouse_module._runtime_wheelhouse(
             {"tools_python_runtime_wheelhouse_dir": str(wheelhouse)}
         )
 
@@ -799,18 +801,18 @@ def test_install_runtime_packages_fails_closed_on_wheelhouse_checksum_mismatch(
     uv_calls: list[Path] = []
     network_calls: list[Path] = []
     monkeypatch.setattr(
-        interpreter_module,
+        runtime_wheelhouse_module,
         "_install_via_uv",
         lambda candidate: uv_calls.append(candidate) or False,
     )
     monkeypatch.setattr(
-        interpreter_module,
+        runtime_wheelhouse_module,
         "_install_via_network_pip",
         network_calls.append,
     )
 
     with pytest.raises(interpreter_module.PythonRuntimeWheelhouseIntegrityError):
-        interpreter_module._install_runtime_packages(
+        runtime_wheelhouse_module._install_runtime_packages(
             venv_python, {"tools_python_runtime_wheelhouse_dir": str(wheelhouse)}
         )
 
@@ -829,13 +831,13 @@ def test_install_runtime_packages_fails_closed_on_missing_wheelhouse_manifest(
     (wheelhouse / "dummy_pkg-1.0-py3-none-any.whl").write_bytes(b"contents")
     network_calls: list[Path] = []
     monkeypatch.setattr(
-        interpreter_module,
+        runtime_wheelhouse_module,
         "_install_via_network_pip",
         network_calls.append,
     )
 
     with pytest.raises(interpreter_module.PythonRuntimeWheelhouseIntegrityError):
-        interpreter_module._install_runtime_packages(
+        runtime_wheelhouse_module._install_runtime_packages(
             venv_python, {"tools_python_runtime_wheelhouse_dir": str(wheelhouse)}
         )
 
@@ -855,7 +857,7 @@ def test_install_runtime_packages_fails_closed_on_unexpected_extra_wheel(
     (wheelhouse / "unexpected_pkg-9.9-py3-none-any.whl").write_bytes(b"planted")
 
     with pytest.raises(interpreter_module.PythonRuntimeWheelhouseIntegrityError):
-        interpreter_module._install_runtime_packages(venv_python, {
+        runtime_wheelhouse_module._install_runtime_packages(venv_python, {
             "tools_python_runtime_wheelhouse_dir": str(wheelhouse)
         })
 
@@ -870,7 +872,7 @@ def test_install_runtime_packages_raises_typed_error_when_offline_install_fails(
     venv_python.parent.mkdir(parents=True)
     venv_python.write_text("", encoding="utf-8")
 
-    monkeypatch.setattr(interpreter_module, "_runtime_wheelhouse", lambda _config: None)
+    monkeypatch.setattr(runtime_wheelhouse_module, "_runtime_wheelhouse", lambda _config: None)
     monkeypatch.setattr(interpreter_module.shutil, "which", lambda _command: None)
 
     def fake_run(command: list[str], **_kwargs) -> subprocess.CompletedProcess[str]:
@@ -879,7 +881,7 @@ def test_install_runtime_packages_raises_typed_error_when_offline_install_fails(
     monkeypatch.setattr(interpreter_module.bootstrap_subprocess, "run", fake_run)
 
     with pytest.raises(interpreter_module.PythonRuntimeOfflineInstallError):
-        interpreter_module._install_runtime_packages(venv_python, {})
+        runtime_wheelhouse_module._install_runtime_packages(venv_python, {})
 
 
 def test_configured_python_runtime_limits_are_clamped() -> None:
@@ -1908,7 +1910,7 @@ def test_offline_pip_bootstrap_failure_names_the_cause(
     )
 
     with pytest.raises(interpreter_module.PythonRuntimeOfflineInstallError) as excinfo:
-        interpreter_module._ensure_offline_pip(python, wheelhouse)
+        pip_bootstrap_module._ensure_offline_pip(python, wheelhouse)
 
     assert "No module named pip" in str(excinfo.value)
 
@@ -2204,7 +2206,7 @@ def test_ensure_runtime_venv_warm_cache_skips_wheelhouse_resolution(
 
     monkeypatch.setattr(interpreter_module.BootstrapTelemetry, "phase", _counting_phase)
     monkeypatch.setattr(
-        interpreter_module,
+        runtime_wheelhouse_module,
         "_runtime_requirements_fingerprint_for_wheelhouse",
         lambda _wheelhouse: pytest.fail("a warm call must not re-read the manifest"),
     )

@@ -50,7 +50,7 @@ function normalizeAttachmentMetadata(entry) {
   const kind = String(source.kind || 'text').trim().toLowerCase() || 'text';
   const displayName = String(source.displayName || '').trim() || 'Attachment';
   const id = String(
-    source.id || createAttachmentId(kind === 'image' ? 'image' : kind === 'audio' ? 'audio' : 'attachment')
+    source.id || createAttachmentId(['image', 'audio', 'video'].includes(kind) ? kind : 'attachment')
   );
   if (kind === 'image') {
     const assetPath = String(source.assetPath || '').trim();
@@ -99,6 +99,29 @@ function normalizeAttachmentMetadata(entry) {
       transcriptLanguage: String(source.transcriptLanguage || '').trim().toLowerCase(),
     };
   }
+  if (kind === 'video') {
+    // Row 143 S3: the first still names the stored group (stills and soundtrack); the store and main
+    // derive the rest from it. The original file's path is never kept.
+    const assetPath = String(source.assetPath || '').trim();
+    if (!assetPath) {
+      return null;
+    }
+    const stillCount = Math.trunc(Number(source.stillCount));
+    return {
+      id,
+      kind: 'video',
+      displayName,
+      mimeType: String(source.mimeType || '').trim(),
+      sizeBytes: Math.max(Number(source.sizeBytes || 0), 0),
+      durationMs: normalizeDurationMs(source.durationMs),
+      width: Math.max(Math.trunc(Number(source.width) || 0), 0),
+      height: Math.max(Math.trunc(Number(source.height) || 0), 0),
+      stillCount: stillCount > 0 && stillCount <= 16 ? stillCount : 0,
+      hasSound: source.hasSound === true,
+      assetPath,
+      sourceKind: normalizeSourceKind(source.sourceKind, 'file'),
+    };
+  }
   return {
     id,
     kind: 'text',
@@ -128,9 +151,14 @@ function isAudioAttachment(entry) {
   return String(entry?.kind || '').trim().toLowerCase() === 'audio';
 }
 
+function isVideoAttachment(entry) {
+  return String(entry?.kind || '').trim().toLowerCase() === 'video';
+}
+
+// A video's asset path is its first still; the store expands it to the whole group.
 function hasAssetAttachment(entry) {
   const assetPath = String(entry?.assetPath || '').trim();
-  return Boolean(assetPath) && (isImageAttachment(entry) || isAudioAttachment(entry));
+  return Boolean(assetPath) && (isImageAttachment(entry) || isAudioAttachment(entry) || isVideoAttachment(entry));
 }
 
 function collectAssetPaths(entries) {
@@ -161,6 +189,7 @@ module.exports = {
   isTextAttachment,
   isImageAttachment,
   isAudioAttachment,
+  isVideoAttachment,
   hasAssetAttachment,
   collectAssetPaths,
   collectImageAssetPaths,

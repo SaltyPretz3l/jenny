@@ -20,7 +20,7 @@ import contextlib
 import json
 import time
 from collections.abc import Generator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, NamedTuple
 
 from sidecar.ai.engines.vllm_sse_stream import (
@@ -37,6 +37,7 @@ from sidecar.ai.engines.vllm_tool_stream import (
     log_guard_trip,
     log_guard_verdict,
 )
+from sidecar.ai.reasoning_parser import MarkdownCodeSanitizer
 from sidecar.ai.routing.provider_stream_normalizer import (
     FINISH_REASON_INCOMPLETE,
     FINISH_REASON_PROVIDER_ERROR,
@@ -83,6 +84,7 @@ class _StreamState:
     inband_error: str = ""
     stream_usage: GenerationUsage | None = None
     thinking_budget_aborted: bool = False
+    content_sanitizer: MarkdownCodeSanitizer = field(default_factory=MarkdownCodeSanitizer)
 
 
 def _hub() -> Any:
@@ -206,13 +208,15 @@ def _emit_native_reasoning(
     engine: Any, state: _StreamState, reasoning: str
 ) -> Generator[StreamingEvent, None, bool]:
     """Handle a native reasoning delta; True when the thinking budget aborts the turn."""
-    if reasoning and not state.reasoning_output_enabled:
+    if not reasoning:
+        return False
+    state.native_thinking_seen = True
+    if not state.reasoning_output_enabled:
         _log_native_reasoning_suppressed(engine, reasoning)
-    if reasoning and state.reasoning_output_enabled:
-        state.native_thinking_seen = True
-        cleaned = engine._sanitize_thinking(reasoning)
-        if cleaned:
-            return (yield from _emit_thinking(engine, state, cleaned))
+        return False
+    cleaned = engine._sanitize_thinking(reasoning)
+    if cleaned:
+        return (yield from _emit_thinking(engine, state, cleaned))
     return False
 
 
@@ -223,19 +227,26 @@ def _emit_content(
     content = _normalize_content(delta.get("content"))
     if not content:
         return False
-    visible_text = engine._sanitize_content(content)
     reasoning_text = ""
     reasoning_parser = state.reasoning_parser
-    if reasoning_parser is not None and not state.native_thinking_seen:
-        parsed_reasoning, parsed_visible = reasoning_parser.feed(content)
-        reasoning_text = engine._sanitize_thinking(parsed_reasoning)
-        visible_text = engine._sanitize_content(parsed_visible)
-        if reasoning_text and reasoning_parser.used_markers:
-            engine._log_reasoning_parser_fallback(
-                parser_mode="stream_fallback",
-                reasoning_chars=len(reasoning_text),
-                visible_chars=len(visible_text),
+    if state.native_thinking_seen and reasoning_parser is None:
+        # Provider already separated reasoning into native reasoning_content;
+        # keep visible content verbatim so literal tags in code stay intact.
+        visible_text = content
+    else:
+        visible_text = state.content_sanitizer.sanitize(content, engine._sanitize_content)
+        if reasoning_parser is not None and not state.native_thinking_seen:
+            parsed_reasoning, parsed_visible = reasoning_parser.feed(content)
+            reasoning_text = engine._sanitize_thinking(parsed_reasoning)
+            visible_text = state.content_sanitizer.sanitize(
+                parsed_visible, engine._sanitize_content
             )
+            if reasoning_text and reasoning_parser.used_markers:
+                engine._log_reasoning_parser_fallback(
+                    parser_mode="stream_fallback",
+                    reasoning_chars=len(reasoning_text),
+                    visible_chars=len(visible_text),
+                )
     if reasoning_text and (yield from _emit_thinking(engine, state, reasoning_text)):
         return True
     if visible_text:
@@ -293,7 +304,7 @@ def _flush_reasoning_tail(
         return
     tail_reasoning, tail_visible = reasoning_parser.flush()
     sanitized_reasoning = engine._sanitize_thinking(tail_reasoning)
-    sanitized_visible = engine._sanitize_content(tail_visible)
+    sanitized_visible = state.content_sanitizer.sanitize(tail_visible, engine._sanitize_content)
     if sanitized_reasoning and reasoning_parser.used_markers:
         engine._log_reasoning_parser_fallback(
             parser_mode="stream_fallback",

@@ -33,7 +33,7 @@ const agentQuietLaunchMethods = {
   _seedAgentQuietSetupOnce() {
     if (!isAgentQuietLaunch(this.env)) return;
     // Lazy: the renderer scene module loads only for agent launches.
-    const { DISCLOSURE_VERSION } = require('../renderer/features/setup-scenes/scene-utils');
+    const { DISCLOSURE_VERSION } = require('../shared/setup-disclosure');
     const setup = this.state.setup;
     const acknowledged = setup.acknowledgedVersion === DISCLOSURE_VERSION;
     if (acknowledged && (setup.firstRunCompleted || setup.setupComplete)) return;

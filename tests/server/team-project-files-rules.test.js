@@ -20,6 +20,8 @@ const { createRateLimiter } = require('../../server/team/rate-limit');
 const { createTeamCommands } = require('../../server/team/team-commands');
 const { dataFrames } = require('./helpers/session-scope-fixture');
 const { createTeamProjectFixture } = require('./helpers/team-project-fixture');
+const { pollUntil } = require('./helpers/poll-wait');
+require('./helpers/no-disk-flush').stubForFile();
 
 const BOUNDED = { timeout: 60_000 };
 const MIB = 1024 * 1024;
@@ -37,11 +39,7 @@ function sessionIdOf(created) {
 }
 
 async function until(check, what) {
-  for (let tries = 0; tries < 200; tries += 1) {
-    if (await check()) return;
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  assert.fail(`timed out waiting for ${what}`);
+  if (!(await pollUntil(check, { timeoutMs: 2000, stepMs: 10 }))) assert.fail(`timed out waiting for ${what}`);
 }
 
 // The fixture with spies: `counts` of the folder calls the files module makes, `hooks.install` and

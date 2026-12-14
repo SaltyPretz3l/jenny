@@ -80,9 +80,8 @@ test('read: nothing to draw is the empty model; a line keeps no lazy details in 
   const holder = parse(doc, pop.turnBodyHtml({ messages: local, doc, sessionKey: KEY + '|steps', turnId: TURN }));
   const rowKey = holder.querySelector('[data-tool-row-key]').getAttribute('data-tool-row-key');
   assert.equal(toolRows.materializeToolRowDetails(rowKey).ok, true, 'the panel\'s builder keeps one');
-  holder.innerHTML = pop.turnBodyHtml({ messages: local, doc, sessionKey: KEY + '|steps', turnId: TURN });
   steps.read({ messages: local, doc, sessionKey: KEY, turnId: TURN });
-  assert.equal(toolRows.materializeToolRowDetails(rowKey).reason, 'missing_render_context', 'a line dropped it at once');
+  assert.equal(toolRows.materializeToolRowDetails(rowKey).reason, 'missing_render_context', 'a line never registers one');
 });
 
 test('read: a running tool with no saved row yet is a line; the turn\'s live flag reaches the chain', () => {
@@ -305,4 +304,30 @@ test('row 221 C5: the panel and Files share the side: opening the panel says so 
   m.conv.dispose();
   m.root.dispatchEvent(new m.window.CustomEvent('team:file-preview', { bubbles: true, detail: {} }));
   assert.deepEqual(m.renders, draws);
+});
+
+test('row 145 C8: a finished command names its mode or its changed files, a failed one says its exit, never the raw result', () => {
+  const doc = page();
+  const finished = (metadata, extra = {}) => {
+    const model = read(doc, [use('c', 'run_command', { command: 'npm test' }), result('c', 'run_command', { output_text: JSON.stringify({ stdout: 'ok', stderr: '', exit_code: 0 }), metadata, ...extra })]);
+    const line = parse(doc, steps.workHtml(model, { turnId: TURN, open: true }).body).querySelector('.team-step');
+    return [line.querySelector('.tool-call-row-summary').textContent, (line.querySelector('.tool-call-failure-summary') || { textContent: '' }).textContent];
+  };
+  assert.equal(finished({ exit_code: 0, workspace: 'disposable_copy' })[0], 'Run npm test \u00b7 isolated copy, nothing kept');
+  assert.equal(finished({ exit_code: 0, workspace: 'synced', changed_files: 0 })[0], 'Run npm test \u00b7 changed no files');
+  assert.equal(finished({ exit_code: 0, workspace: 'synced', changed_files: 1 })[0], 'Run npm test \u00b7 changed 1 file');
+  assert.equal(finished({ exit_code: 0, workspace: 'synced', changed_files: 3 })[0], 'Run npm test \u00b7 changed 3 files');
+  assert.equal(finished({ exit_code: 0 })[0], 'Run npm test', 'no workspace known: just the command');
+  assert.equal(finished({})[0], 'Run npm test');
+  const failed = { is_error: true, output_text: JSON.stringify({ stdout: 'PASS a', stderr: 'FAIL b', exit_code: 1 }) };
+  assert.deepEqual(finished({ exit_code: 1, workspace: 'disposable_copy' }, failed), ['Run npm test \u00b7 isolated copy, nothing kept', 'failed, exit 1']);
+  const model = read(doc, [use('c', 'run_command', { command: 'npm test' }), result('c', 'run_command', { ...failed, metadata: { exit_code: 1 } })]);
+  assert.equal(model.failed, 1, 'the heading keeps its failed count');
+  assert.equal(model.rows[0].isError, true);
+  assert.ok(!/stdout|FAIL b/.test(parse(doc, steps.workHtml(model, { turnId: TURN, open: true }).body).textContent), 'not the raw result');
+  const timed = { is_error: true, output_text: JSON.stringify({ stdout: '', stderr: '', exit_code: 124, timed_out: true }) };
+  const stepLine = (metadata, extra) => parse(doc, steps.workHtml(read(doc, [use('c', 'run_command', { command: 'npm test' }), result('c', 'run_command', { metadata, ...extra })]), { turnId: TURN, open: true }).body).querySelector('.team-step');
+  assert.equal(stepLine({ exit_code: 124, timed_out: true }, timed).querySelector('.tool-call-status-label').textContent, 'Timed out', 'the host said it timed out: the status says so');
+  assert.equal(finished({}, timed)[1], 'timed out', 'a result that says so and no metadata: the words, not the raw result');
+  assert.equal(finished({}, { output_text: 'ok' })[0], 'Run npm test', 'a result the host sent as plain text');
 });

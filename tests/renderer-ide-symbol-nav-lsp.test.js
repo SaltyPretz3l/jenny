@@ -8,6 +8,7 @@ const assert = require('node:assert/strict');
 const { JSDOM } = require('jsdom');
 
 const { createIdeSymbolNav } = require('../renderer/features/renderer-ide-symbol-nav');
+const { createOutlineSymbolLoader } = require('../renderer/features/renderer-ide-outline-server');
 
 const SERVER_TREE = [
   { name: 'Widget', kind: 5, range: { start: { line: 0, character: 0 }, end: { line: 9, character: 0 } }, selectionRange: { start: { line: 0, character: 6 }, end: { line: 0, character: 12 } },
@@ -193,4 +194,38 @@ test('without the bridge the index is the worker alone, exactly as before', asyn
   const h = pickerHarness(t, models);
   await h.nav.openPicker();
   assert.deepEqual(h.rowsByOpen[0].map((r) => r.name), ['helper']);
+});
+
+test('row 236 W3.2: the Outline and the breadcrumb ask the server once between them for one version', async (t) => {
+  const bridge = installBridge(t);
+  const model = createModel('src/widgets.py', 'python');
+  const h = crumbHarness(t, model, { lineNumber: 4, column: 10 });
+  const docs = [];
+  const loader = createOutlineSymbolLoader({
+    editorHost: { getActiveLanguageId: () => 'python' },
+    providers: { providerFor: () => null },
+    lspSymbols: () => require('../renderer/features/renderer-ide-lsp-symbols'),
+    getSymbolNav: () => h.nav,
+    activePath: () => 'src/widgets.py',
+    logError: () => {},
+    getDoc: () => docs.at(-1) || { path: '', version: null, status: 'none', symbols: [], truncated: '' },
+    setDoc: (next) => docs.push(next),
+    isDisposed: () => false,
+    onSettled: () => {},
+    onModelChange: () => {},
+    onServerStatus: () => {},
+  });
+  t.after(() => loader.dispose());
+  await h.render();
+  loader.load('src/widgets.py', model);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(docs.at(-1).status, 'ready');
+  assert.equal(docs.at(-1).server, true);
+  assert.equal(bridge.requests.length, 1, 'one request for the version, shared by both');
+
+  model.bump();
+  loader.load('src/widgets.py', model); // the Outline asks first this time
+  await new Promise((resolve) => setImmediate(resolve));
+  await h.render();
+  assert.equal(bridge.requests.length, 2, 'an edit asks once again, for both');
 });

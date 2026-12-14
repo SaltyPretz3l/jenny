@@ -6,12 +6,19 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
+const { createPreWindowCoreServices } = require('../services/main/runtime-service-composition');
+const { createPostWindowRuntimeServices } = require('../services/main/runtime-service-composition-post-window');
 const {
-  createRuntimeServicesWithDeps,
   createStatsWatchCadence,
   STATS_WATCHED_INTERVAL_MS,
   STATS_IDLE_INTERVAL_MS,
-} = require('../services/main/runtime-service-composition');
+} = require('../services/main/stats-watch-cadence');
+
+// main.js runs the two phases apart (the second at navigation commit); these tests run them back to back.
+function createRuntimeServicesWithDeps(deps) {
+  const core = createPreWindowCoreServices(deps);
+  return createPostWindowRuntimeServices({ ...deps, core });
+}
 
 // Build a self-contained dependency bundle for the composition root. Every
 // callback records its invocations so the test can assert on real delegation
@@ -501,4 +508,92 @@ test('the usage history prices an API-provider turn from the configured instance
   assert.ok(rows.get('priced').cost_usd > 0);
   assert.equal(rows.get('unknown-instance').cost_source, 'unavailable');
   assert.equal(rows.get('unknown-instance').cost_usd, null);
+});
+
+// Row 236 W1.3: only the pre-window core's modules load with the composition module.
+test('requiring the composition module loads no post-window service module', () => {
+  const { execFileSync } = require('child_process');
+  const root = path.resolve(__dirname, '..');
+  // attachment-asset-store is left out: shell-config-service (a core module) reaches it through attachment-service.
+  const phase2 = [
+    'artifact-workspace-service', 'automation-service', 'browser-session-service',
+    'usage-history-service', 'mcp-discovery-service', 'personality-workspace-service', 'setup-service',
+    'ollama-install-service', 'rea-install-service', 'system-stats', 'update-service', 'github-release-client',
+    'workspace-ide-snapshot-store', 'workspace-presentation-service', 'worktree-service',
+    'worktree-registry-service', 'skills-service', 'knowledge-service', 'tools/index', 'feature-settings-service',
+    'backend/api-provider-spend', 'main/desktop-notifier', 'main/reminder-notifier', 'main/unattended-guard',
+    'main/stats-watch-cadence',
+  ].map((name) => `services/${name}.js`);
+  const script = `require(${JSON.stringify(path.join(root, 'services/main/runtime-service-composition.js'))});`
+    + 'console.log(JSON.stringify(Object.keys(require.cache)));';
+  const loaded = new Set(JSON.parse(execFileSync(process.execPath, ['-e', script], { cwd: root, encoding: 'utf8' }))
+    .map((file) => path.relative(root, file).split(path.sep).join('/')));
+  assert.deepEqual(phase2.filter((file) => loaded.has(file)), []);
+  assert.ok(loaded.has('services/process-log-writer.js'), 'the pre-window core modules do load');
+});
+
+const OLD_COMPOSITION_KEYS = [
+  'attachmentAssetStore', 'artifactService', 'automationService', 'browserSessionService', 'buildEffectiveFeatureFlags',
+  'i18nMain', 'usageHistory', 'knowledgeService', 'logStore', 'mcpDiscoveryService', 'personalityWorkspace',
+  'processLogWriter', 'refreshElectronToolRegistry', 'ollamaInstallService', 'reaInstallService', 'setupService',
+  'shellConfigService', 'skillsService', 'systemStats', 'reminderNotifier', 'desktopNotifier', 'unattendedGuard',
+  'toolExecutor', 'toolPermissionStore', 'updateService', 'windowStateDisplayUnsubscribe', 'windowStateService',
+  'workspaceIdeSnapshotStore', 'workspacePresentationService', 'worktreeService',
+];
+
+test('the pre-window core builds six services and the post-window factory returns every key the single factory did', (t) => {
+  const { deps, tmpDir } = buildDeps();
+  const core = createPreWindowCoreServices(deps);
+  assert.deepEqual(Object.keys(core).sort(), [
+    'i18nMain', 'logStore', 'processLogWriter', 'shellConfigService', 'windowStateDisplayUnsubscribe',
+    'windowStateService', 'windowVisibility',
+  ], 'the core is the six services plus the window-state display unsubscribe handle');
+  const services = createPostWindowRuntimeServices({ ...deps, core });
+  t.after(() => {
+    try { services.systemStats?.stop?.(); } catch { /* best-effort */ }
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch { /* best-effort */ }
+  });
+  for (const key of OLD_COMPOSITION_KEYS) assert.ok(key in services, `the post-window bundle keeps ${key}`);
+  for (const key of Object.keys(core)) assert.equal(services[key], core[key], `${key} is the core instance, not a copy`);
+});
+
+test('the post-window factory fails fast, with a clear message, when the core was not built first', () => {
+  assert.throws(() => createPostWindowRuntimeServices({}), /run createPreWindowCoreServices first/);
+  assert.throws(() => createPostWindowRuntimeServices({ core: { shellConfigService: {} } }), /pre-window core services/);
+});
+
+test('the visibility hook built before the window drives the services built after it', (t) => {
+  const { deps, tmpDir } = buildDeps();
+  const core = createPreWindowCoreServices(deps);
+  core.windowVisibility.setVisible(false); // hidden before the post-window services exist
+  const services = createPostWindowRuntimeServices({ ...deps, core });
+  t.after(() => {
+    try { services.systemStats?.stop?.(); } catch { /* best-effort */ }
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch { /* best-effort */ }
+  });
+  assert.equal(services.skillsService._windowVisible, false, 'a window hidden at construction starts the skills watchers paused');
+  services.systemStats.start();
+  assert.equal(services.systemStats.timer, null, 'and the stats monitor paused');
+
+  core.windowVisibility.setVisible(true);
+  assert.ok(services.systemStats.timer, 'a show restarts the monitor');
+  assert.equal(services.skillsService._windowVisible, true);
+  assert.equal(core.windowVisibility.isVisible(), true);
+});
+
+test('the update service reaches the window exit guard that is registered after composition', (t) => {
+  const calls = [];
+  let guard = null;
+  const { deps, tmpDir } = buildDeps();
+  const core = createPreWindowCoreServices(deps);
+  const services = createPostWindowRuntimeServices({ ...deps, core, getWindowExitGuard: () => guard });
+  t.after(() => {
+    try { services.systemStats?.stop?.(); } catch { /* best-effort */ }
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch { /* best-effort */ }
+  });
+  assert.doesNotThrow(() => services.updateService.authorizeQuit(), 'no guard yet: a no-op');
+  guard = { authorizeNextQuit: () => calls.push('authorize'), revokeQuitAuthorization: () => calls.push('revoke') };
+  services.updateService.authorizeQuit();
+  services.updateService.revokeQuitAuthorization();
+  assert.deepEqual(calls, ['authorize', 'revoke']);
 });

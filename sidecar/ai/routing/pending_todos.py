@@ -3,8 +3,9 @@
 The model tracks multi-step work with ``todo_write``. An empty completion after
 a tool batch normally winds the turn down with a tools-stripped summary; with
 items still open on the turn's latest list that ends the work early (owner
-session 2026-10-31: the user had to type "go"). The one-shot post-tool
-continuation retry is used instead, tools kept, naming the open items.
+session 2026-10-31: the user had to type "go"). A post-tool continuation
+retry is used instead, tools kept, naming the open items; see
+``continuation_available`` for its budget.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ EMPTY_WITH_PENDING_TODOS_TRIGGER = "empty_with_pending_todos"
 _COMPLETED = "completed"
 _NUDGE_ITEMS = 3
 _NUDGE_ITEM_CHARS = 160
+MAX_POST_TOOL_CONTINUATIONS = 3
 
 
 def _pending_in(output: object) -> list[str]:
@@ -69,10 +71,10 @@ def _nudge(items: list[str]) -> str:
 
 
 def continue_pending_todos(loop: Any, iteration: int) -> bool:
-    """Spend the one-shot post-tool continuation on open todo items.
+    """Spend a post-tool continuation on open todo items.
 
     The caller has already established the completion is empty after tools,
-    the continuation is unspent and an iteration remains. Returns ``True``
+    a continuation is available and an iteration remains. Returns ``True``
     when the retry was queued (the caller returns ``None`` to re-generate).
     """
     items = pending_todo_items(loop.outcomes)
@@ -93,15 +95,34 @@ def continue_pending_todos(loop: Any, iteration: int) -> bool:
     return True
 
 
+def continuation_available(loop: Any) -> bool:
+    """Whether a post-tool continuation retry may be spent now.
+
+    One retry per stall: the first is always available; a spent retry re-arms
+    once the model has made progress since it (a successful tool call), up to
+    ``MAX_POST_TOOL_CONTINUATIONS`` per turn. Without progress a second stall
+    falls back, so the loop cannot re-ask the same empty history forever (owner
+    session 2026-12-13: a stall at iteration 66, 27 productive iterations after
+    the turn's only retry, ended a long build with the deterministic dump).
+    """
+    spent = loop.post_tool_continuations
+    if spent == 0:
+        return True
+    if spent >= MAX_POST_TOOL_CONTINUATIONS:
+        return False
+    return any(outcome.success for outcome in loop.outcomes[loop.post_tool_continuation_mark:])
+
+
 def queue_post_tool_retry(loop: Any, *, trigger: str, nudge: str, log_data: dict[str, Any]) -> None:
-    """Spend the one-shot post-tool continuation: regenerate with *nudge*, tools kept.
+    """Spend a post-tool continuation: regenerate with *nudge*, tools kept.
 
     Shared by every post-tool recovery trigger (``tool_loop_finalize``) so the
     retry's heuristic fire, stream reset and log line cannot drift apart.
     """
     import sidecar.ai.routing.tool_loop as _tl_hub
 
-    loop.post_tool_continuation_attempted = True
+    loop.post_tool_continuations += 1
+    loop.post_tool_continuation_mark = len(loop.outcomes)
     _tl_hub.heuristic_fires.emit_heuristic_fire(
         loop.runtime, "post_tool_recovery", trigger=trigger, action="retry"
     )
@@ -114,11 +135,11 @@ def queue_post_tool_retry(loop: Any, *, trigger: str, nudge: str, log_data: dict
         component="ai.router",
         event="ai.router.post_tool_recovery_retry",
         message=(
-            f"Post-tool response needs recovery ({trigger}); retrying once with "
+            f"Post-tool response needs recovery ({trigger}); retrying with "
             "continuation guidance."
         ),
         status="retry",
-        data=log_data,
+        data={**log_data, "continuation": loop.post_tool_continuations},
         request_id=loop.request_id,
     )
     loop.working_messages.append({"role": "user", "content": nudge})

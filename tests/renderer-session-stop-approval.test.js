@@ -8,7 +8,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { JSDOM } = require('jsdom');
 
-const { escapeHtml } = require('../renderer/shared/string-utils');
+const { escapeHtml } = require('../shared/string-utils');
 const { renderApprovalBlock } = require('../renderer/chat/renderer-approval-block');
 // tool-call-utils binds the facts factory (getApprovalCommandPreview) to its normalizers.
 const toolApprovalFacts = require('../renderer/chat/tool-call-utils');

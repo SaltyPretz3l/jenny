@@ -16,6 +16,7 @@ const { samePath } = require('../../server/team/file-checks');
 const { createProjectFolders } = require('../../server/team/project-folders');
 const { createTransferCore } = require('../../server/team/transfer-core');
 const { createTeamProjectFixture } = require('./helpers/team-project-fixture');
+require('./helpers/no-disk-flush').stubForFile();
 
 const WIN = { timeout: 60_000, skip: process.platform !== 'win32' && 'Windows host cases' };
 const sha = (bytes) => crypto.createHash('sha256').update(bytes).digest('hex');

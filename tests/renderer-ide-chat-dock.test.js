@@ -12,7 +12,20 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { JSDOM } = require('jsdom');
 
+const { SHEET_ORDER } = require('../renderer/shared/stylesheet-manifest');
+const { assertDeclares, loadCascade } = require('./helpers/css-cascade');
+
 const ROOT = path.join(__dirname, '..');
+const css = loadCascade();
+// Rules whose selector or declarations mention the pattern.
+const mentioning = (cascade, pattern, options) => cascade.rulesMatching((rule) => pattern.test(rule.selector)
+  || rule.declarations.some(([prop, value]) => pattern.test(`${prop}: ${value}`)), options);
+// The declarations of every rule for the selector that `test(prop, value)` picks out; the rule must exist.
+const declared = (cascade, selector, test) => {
+  const rules = cascade.rulesFor(selector);
+  assert.ok(rules.length > 0, `missing ${selector}`);
+  return rules.flatMap((rule) => rule.declarations).filter(([prop, value]) => test(prop, value));
+};
 
 test('index.html hosts the chat dock aside (hidden) inside #ideShell, outside the workbench tree', () => {
   const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
@@ -611,11 +624,11 @@ test('session picker fences a late switch failure after disposal', async () => {
 });
 
 test('styles.css imports the bounded chat-dock styles after the chat media queries', () => {
-  const css = fs.readFileSync(path.join(ROOT, 'styles.css'), 'utf8');
-  const mediaIdx = css.indexOf('./styles/chat-media-queries.css');
-  const monitorIdx = css.indexOf('./styles/chat-subagent-monitor.css');
-  const dockIdx = css.indexOf('./styles/ide-chat-dock.css');
-  const pickerIdx = css.indexOf('./styles/ide-chat-session-picker.css');
+  const at = (name) => SHEET_ORDER.indexOf(`styles/${name}`); // the cascade order (row 236 W1.1)
+  const mediaIdx = at('chat-media-queries.css');
+  const monitorIdx = at('chat-subagent-monitor.css');
+  const dockIdx = at('ide-chat-dock.css');
+  const pickerIdx = at('ide-chat-session-picker.css');
   assert.ok(mediaIdx >= 0, 'chat-media-queries import present');
   assert.ok(monitorIdx > mediaIdx, 'subagent monitor styles follow main chat media rules');
   assert.ok(dockIdx > monitorIdx, 'dock overrides load after subagent monitor styles');
@@ -626,16 +639,12 @@ test('styles.css imports the bounded chat-dock styles after the chat media queri
 });
 
 test('in the dock the subagent monitor aside covers the thread stage and the thread goes inert', () => {
-  const css = fs.readFileSync(path.join(ROOT, 'styles', 'chat-subagent-monitor.css'), 'utf8');
-  assert.match(css, /\.subagent-monitor-inspector\s*\{[\s\S]*position:\s*absolute;[\s\S]*inset:\s*0;/);
-  assert.match(css, /\.chat-thread-stage:has\(> \.subagent-monitor-inspector:not\(\[hidden\]\)\) > \.chat-thread-shell\s*\{[\s\S]*visibility:\s*hidden;/);
-  assert.equal(/subagent-monitor-stage-(open|compact)/.test(css), false, 'the retired stage-grid layout is gone');
+  assertDeclares(css, '.subagent-monitor-inspector', { position: 'absolute', inset: '0' });
+  assertDeclares(css, '.chat-thread-stage:has(> .subagent-monitor-inspector:not([hidden])) > .chat-thread-shell', { visibility: 'hidden' });
+  assert.deepEqual(mentioning(css, /subagent-monitor-stage-(open|compact)/), [], 'the retired stage-grid layout is gone');
   // It replaces the stage, not a rail beside it: the dock's surface and inset, never the rail fill.
-  const inspectorRule = css.match(/\n\.subagent-monitor-inspector\s*\{([^}]*)\}/);
-  assert.ok(inspectorRule, 'the inspector rule exists');
-  assert.match(inspectorRule[1], /background:\s*var\(--bg-base\);/);
-  assert.match(inspectorRule[1], /--side-panel-gutter:\s*var\(--space-6\);/);
-  assert.doesNotMatch(inspectorRule[1], /--side-panel-bg/);
+  assertDeclares(css, '.subagent-monitor-inspector', { background: 'var(--bg-base)', '--side-panel-gutter': 'var(--space-6)' });
+  assert.deepEqual(declared(css, '.subagent-monitor-inspector', (prop, value) => /--side-panel-bg/.test(`${prop}: ${value}`)), []);
 });
 
 // ── Step 7: dock CSS contract pins (styles/ide-chat-dock.css) ──────────────
@@ -643,98 +652,83 @@ test('in the dock the subagent monitor aside covers the thread stage and the thr
 // and suppression contracts are pinned at the source level; the attribute
 // drivers ([data-chatdock-*], width var) are behavior-tested above.
 
-const DOCK_CSS = fs.readFileSync(path.join(ROOT, 'styles', 'ide-chat-dock.css'), 'utf8')
-  // Strip comments: the header comment QUOTES the forbidden patterns (".composer::after",
-  // gradients) as prose, so guardrail scans must only see code.
-  .replace(/\/\*[\s\S]*?\*\//g, '');
-
-function findDockRuleBody(selector) {
-  const bodies = [];
-  for (const match of DOCK_CSS.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
-    const selectors = match[1].split(',').map((item) => item.trim());
-    if (selectors.includes(selector)) bodies.push(match[2]);
-  }
-  return bodies.join('\n');
-}
+// The guardrail scans below are about what this one sheet may hold, so they keep its file scope.
+const dockSheet = loadCascade({ sheets: ['styles/ide-chat-dock.css'] });
+const COMPACT = '@container chatdock (max-width: 700px)';
 
 test('the dock composer uses the one-line fit toolbar and keeps its control sizes', () => {
-  assert.equal(findDockRuleBody('.ide-chat-dock-body .composer-toolbar'), '');
-  assert.equal(findDockRuleBody('.ide-chat-dock-body .composer-toolbar-left'), '');
-  assert.equal(findDockRuleBody('.ide-chat-dock-body .composer-toolbar-right'), '');
-  assert.equal(findDockRuleBody('.ide-chat-dock-body .composer-toolbar::after'), '');
-  assert.doesNotMatch(DOCK_CSS, /#composer[^{}]*\{[^}]*order:|flex: 1 1 0;/);
-  assert.equal(findDockRuleBody('.ide-chat-dock-body #composerProjectPillSlot'), '');
+  for (const selector of [
+    '.ide-chat-dock-body .composer-toolbar',
+    '.ide-chat-dock-body .composer-toolbar-left',
+    '.ide-chat-dock-body .composer-toolbar-right',
+    '.ide-chat-dock-body .composer-toolbar::after',
+    '.ide-chat-dock-body #composerProjectPillSlot',
+  ]) assert.deepEqual(css.rulesFor(selector), [], `no dock rule for ${selector}`);
+  assert.ok(dockSheet.rules.length > 10, 'the dock sheet parsed');
+  assert.deepEqual(dockSheet.rules.filter((rule) => /#composer/.test(rule.selector) && rule.declarations.some(([prop]) => /order$/.test(prop))), []);
+  assert.deepEqual(dockSheet.rules.flatMap((rule) => rule.declarations).filter(([prop, value]) => prop === 'flex' && value === '1 1 0'), []);
   // The primary controls follow --composer-primary-control-size; the dock only sets the token.
   for (const control of ['send', 'stop-button', 'pause-button']) {
-    assert.equal(findDockRuleBody(`.ide-chat-dock-body .composer-${control}`), '');
+    assert.deepEqual(css.rulesFor(`.ide-chat-dock-body .composer-${control}`), [], `no dock rule for ${control}`);
   }
-  assert.match(findDockRuleBody('.ide-chat-dock-body .composer'), /--composer-primary-control-size:\s*32px;/);
-  assert.match(findDockRuleBody('.ide-chat-dock-body .composer-input'), /max-height:\s*120px;/);
+  assertDeclares(css, '.ide-chat-dock-body .composer', { '--composer-primary-control-size': '32px' });
+  assertDeclares(css, '.ide-chat-dock-body .composer-input', { 'max-height': '120px' });
 });
 
 test('dock body is the chatdock @container and re-derives the chat width vars', () => {
-  assert.ok(DOCK_CSS.includes('container-type: inline-size'), 'dock body establishes a size container');
-  assert.ok(DOCK_CSS.includes('container-name: chatdock'), 'container is named chatdock');
-  assert.ok(DOCK_CSS.includes('@container chatdock (max-width: 700px)'), 'narrow port keys off dock width');
+  assertDeclares(css, '.ide-chat-dock-body', { 'container-type': 'inline-size', 'container-name': 'chatdock' }); // a named size container
+  assert.ok(css.rulesMatching(() => true, { at: COMPACT }).length > 0, 'narrow port keys off dock width');
   // The workbench sizes the view; the column re-derives its margin from the dock body, not a saved width.
-  assert.ok(DOCK_CSS.includes('--content-column-width: calc(100% - 24px)'));
-  assert.ok(DOCK_CSS.includes('--composer-width: calc(100% - 32px)'));
-  assert.equal(DOCK_CSS.includes('--ide-chat-dock-width'), false, 'no saved-width var feeds the dock layout');
-  assert.ok(DOCK_CSS.includes(
-    '--chat-user-bubble-max-width: max(0px, calc(100% - var(--thread-dot-hit-size) - var(--space-5)))'
-  ));
-  assert.equal(DOCK_CSS.includes('--chat-user-bubble-max-width: 100%'), false);
+  assertDeclares(css, '.ide-chat-dock-body', {
+    '--content-column-width': 'calc(100% - 24px)',
+    '--composer-width': 'calc(100% - 32px)',
+    '--chat-user-bubble-max-width': 'max(0px, calc(100% - var(--thread-dot-hit-size) - var(--space-5)))',
+  });
+  assert.deepEqual(mentioning(css, /--ide-chat-dock-width/), [], 'no saved-width var feeds the dock layout');
+  assert.deepEqual(declared(css, '.ide-chat-dock-body', (prop, value) => prop === '--chat-user-bubble-max-width' && value === '100%'), []);
 });
 
 test('dock thread indentation spends no extra gutter at depth 1 and flattens after depth 2', () => {
-  assert.match(DOCK_CSS, /chat-thread-children\[data-thread-depth="1"\]\s*\{\s*padding-inline-start:\s*0;/);
-  assert.match(DOCK_CSS, /chat-thread-children\[data-thread-depth="2"\]\s*\{\s*padding-inline-start:\s*var\(--space-3\);/);
-  assert.match(DOCK_CSS, /chat-thread-children:not\(\[data-thread-depth="1"\]\):not\(\[data-thread-depth="2"\]\)\s*\{\s*padding-inline-start:\s*0;/);
+  const children = '.ide-chat-dock-body .chat-thread-children';
+  assertDeclares(css, `${children}[data-thread-depth="1"]`, { 'padding-inline-start': '0' });
+  assertDeclares(css, `${children}[data-thread-depth="2"]`, { 'padding-inline-start': 'var(--space-3)' });
+  assertDeclares(css, `${children}:not([data-thread-depth="1"]):not([data-thread-depth="2"])`, { 'padding-inline-start': '0' });
 });
 
 test('compact dock nodes keep primary semantic fills with a protected edge gutter', () => {
-  const compactStart = DOCK_CSS.indexOf('@container chatdock (max-width: 700px)');
-  const compactEnd = DOCK_CSS.length; // the compact overrides are the last block (no stacked-narrow rules follow)
-  assert.ok(compactStart >= 0, 'compact dock container exists');
-  const compactCss = DOCK_CSS.slice(compactStart, compactEnd);
-  assert.match(compactCss, /\.chat-thread-column\s*\{[\s\S]*?padding-inline-start:\s*var\(--space-3\);/);
-  assert.match(compactCss, /--thread-dot-size:\s*7px;/);
-  assert.match(
-    compactCss,
-    /\.ide-chat-dock-body \.chat-thread-toggle::before\s*\{[\s\S]*?border-width:\s*1px;/
-  );
-  assert.equal(compactCss.includes('chat-row-node-dot'), false, 'rows no longer draw a gutter dot');
-  assert.equal(
-    DOCK_CSS.slice(0, compactStart).includes('--thread-dot-size'),
-    false,
+  const compactRules = dockSheet.rulesMatching(() => true, { at: COMPACT });
+  assert.ok(compactRules.length > 0, 'compact dock container exists');
+  assertDeclares(dockSheet, '.ide-chat-dock-body .chat-thread-column', { 'padding-inline-start': 'var(--space-3)', '--thread-dot-size': '7px' }, { at: COMPACT });
+  assertDeclares(dockSheet, '.ide-chat-dock-body .chat-thread-toggle::before', { 'border-width': '1px' }, { at: COMPACT });
+  assert.deepEqual(mentioning(dockSheet, /chat-row-node-dot/, { at: COMPACT }), [], 'rows no longer draw a gutter dot');
+  assert.deepEqual(
+    mentioning(dockSheet, /--thread-dot-size/).filter((rule) => !rule.at.includes(COMPACT)),
+    [],
     'primary Chat and wide dock dot sizing remain untouched'
   );
 });
 
 test('chat-active mirror reveals the moved thread shell (transcript visibility, load-bearing)', () => {
-  const revealIdx = DOCK_CSS.indexOf('.ide-chat-dock-body.chat-active .chat-thread-shell');
-  assert.ok(revealIdx >= 0, 'reveal rule present — base .chat-thread-shell is opacity:0 outside .chat-view.chat-active');
-  const block = DOCK_CSS.slice(revealIdx, DOCK_CSS.indexOf('}', revealIdx));
-  assert.ok(block.includes('opacity: 1'), 'shell opaque when dock body carries .chat-active');
-  assert.ok(block.includes('pointer-events: auto'), 'shell interactive when active');
+  // base .chat-thread-shell is opacity:0 outside .chat-view.chat-active
+  assertDeclares(css, '.ide-chat-dock-body.chat-active .chat-thread-shell', { opacity: '1', 'pointer-events': 'auto' });
 });
 
 test('simplified-dock suppression: sprite hidden (§7; row 63 folded the Commands button into the + menu)', () => {
-  assert.match(DOCK_CSS, /\.ide-chat-dock-body \.chat-sprite-layer \{\s*display: none;/);
-  assert.ok(DOCK_CSS.includes('--chat-sprite-size: 0px'), 'sprite size zeroed');
-  assert.ok(DOCK_CSS.includes('--chat-sprite-rail-offset: 0px'), 'thread column rail offset zeroed');
-  assert.doesNotMatch(DOCK_CSS, /composerTerminalShortcut/, 'the retired Commands button has no dead CSS');
-  assert.doesNotMatch(DOCK_CSS, /composer-mode-chip-research/, 'retired research chip has no dead CSS');
+  assertDeclares(css, '.ide-chat-dock-body .chat-sprite-layer', { display: 'none' });
+  assertDeclares(css, '.ide-chat-dock-body', { '--chat-sprite-size': '0px' }); // sprite size zeroed
+  assertDeclares(css, '.ide-chat-dock-body .chat-thread-column', { '--chat-sprite-rail-offset': '0px' }); // thread column rail offset zeroed
+  assert.deepEqual(mentioning(css, /composerTerminalShortcut/), [], 'the retired Commands button has no dead CSS');
+  assert.deepEqual(mentioning(css, /composer-mode-chip-research/), [], 'retired research chip has no dead CSS');
 });
 
 test('holo + palette guardrails: no composer holo suppression, no gradients, no raw hex, no bottom-panel coupling', () => {
-  assert.ok(!DOCK_CSS.includes('box-shadow'), 'no box-shadow anywhere — the composer holo ring is untouched');
-  assert.ok(!DOCK_CSS.includes('.ide-chat-dock-body .composer::after'), 'no rule targets the composer ::after holo ring');
-  assert.ok(!DOCK_CSS.includes('data-composer-holo'), 'holo state attribute never keyed on');
-  assert.ok(!/gradient\(/.test(DOCK_CSS), 'no gradients');
-  assert.ok(!/#[0-9a-fA-F]{3}\b|#[0-9a-fA-F]{6}\b/.test(DOCK_CSS), 'no hardcoded hex colors (palette vars only)');
-  assert.ok(!/bottom-panel|data-bottom/i.test(DOCK_CSS), 'fully independent of the shared bottom panel');
-  assert.match(DOCK_CSS, /\.ide-chat-dock\.hidden \{\s*display: none;/, 'flag-off/closed aside stays display:none via .hidden');
+  assert.deepEqual(mentioning(dockSheet, /box-shadow/), [], 'no box-shadow anywhere — the composer holo ring is untouched');
+  assert.deepEqual(dockSheet.rulesFor('.ide-chat-dock-body .composer::after'), [], 'no rule targets the composer ::after holo ring');
+  assert.deepEqual(mentioning(dockSheet, /data-composer-holo/), [], 'holo state attribute never keyed on');
+  assert.deepEqual(mentioning(dockSheet, /gradient\(/), [], 'no gradients');
+  assert.deepEqual(mentioning(dockSheet, /#[0-9a-fA-F]{3}\b|#[0-9a-fA-F]{6}\b/), [], 'no hardcoded hex colors (palette vars only)');
+  assert.deepEqual(mentioning(dockSheet, /bottom-panel|data-bottom/i), [], 'fully independent of the shared bottom panel');
+  assertDeclares(css, '.ide-chat-dock.hidden', { display: 'none' }); // flag-off/closed aside stays display:none via .hidden
 });
 
 test('dock open/close never touches bottom-panel or foreign shell state (independence)', () => {

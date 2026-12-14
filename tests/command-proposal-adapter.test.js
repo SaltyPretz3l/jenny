@@ -54,9 +54,8 @@ function fakeClient(script, { capability = true } = {}) {
     notificationHandlers: new Map(), approvalHandlers: new Map(),
     electronToolHandlers: new Map(), runtimeOperationHandlers: new Map(),
     suspendRequestTimeout: () => () => {},
-    // Cancel-drain surface (sidecar-client-command-proposal.js); batch4 off aborts at once.
-    batch4: false, cancels: [], pendingRequests: new Map(),
-    _batch4TransportEnabled: () => client.batch4 === true,
+    // Cancel-drain surface (sidecar-client-command-proposal.js); short drain keeps unit tests fast.
+    cancelDrainMs: 80, cancels: [], pendingRequests: new Map(),
     _recordCancelledRequestKey() {},
     _sendBestEffortChatCancel(args) { client.cancels.push(args); },
     _cancelReasonFromSignal: () => 'user_cancel',

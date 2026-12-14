@@ -8,6 +8,8 @@ read too long for one tool result.
 from __future__ import annotations
 
 import os
+from collections.abc import Mapping
+from typing import Any
 
 from sidecar.ai.tools.builtins.file_state import (
     READ_SNAPSHOT_SCOPE_FULL,
@@ -24,6 +26,13 @@ MAX_PAGINATED_OUTPUT_BYTES = MAX_READ_BYTES
 # stops at whole lines inside this budget and says where to continue instead;
 # the rest of the 16,000 is headroom for the header.
 READ_OUTPUT_CHAR_BUDGET = 15_000
+# Large-context models (>= 64K tokens) get a wider read_file budget (and a
+# matching router response cap for read_file) so ~600-line source files land
+# in one read instead of paying an extra continuation round-trip.
+READ_OUTPUT_CHAR_BUDGET_LARGE = 30_000
+READ_OUTPUT_LARGE_CONTEXT_MIN_TOKENS = 64_000
+READ_OUTPUT_ROUTER_HEADROOM_CHARS = 2_000
+READ_OUTPUT_CHAR_BUDGET_ARG = "_jenny_read_output_char_budget"
 # A selected line longer than this is returned clipped, with its true length.
 READ_FILE_MAX_LINE_CHARS = 2000
 # Four bytes cover any UTF-8 character, so this prefix always holds the first
@@ -78,6 +87,29 @@ class StreamedLineBuilder:
         return _clipped_line(head, chars, end)
 
 
+def read_output_char_budget_for_context(context_window: int | None) -> int:
+    """Return the read_file output budget scaled to *context_window*."""
+    if (
+        isinstance(context_window, int)
+        and not isinstance(context_window, bool)
+        and context_window >= READ_OUTPUT_LARGE_CONTEXT_MIN_TOKENS
+    ):
+        return READ_OUTPUT_CHAR_BUDGET_LARGE
+    return READ_OUTPUT_CHAR_BUDGET
+
+
+def read_output_char_budget_from_arguments(arguments: Mapping[str, Any]) -> int:
+    """Read the router-injected read_file budget, clamped to safe bounds."""
+    raw = arguments.get(READ_OUTPUT_CHAR_BUDGET_ARG)
+    if (
+        isinstance(raw, int)
+        and not isinstance(raw, bool)
+        and READ_OUTPUT_CHAR_BUDGET <= raw <= READ_OUTPUT_CHAR_BUDGET_LARGE
+    ):
+        return raw
+    return READ_OUTPUT_CHAR_BUDGET
+
+
 def build_read_window_result(  # noqa: PLR0913 - keyword-only result fields.
     *,
     relative_path: str,
@@ -92,9 +124,11 @@ def build_read_window_result(  # noqa: PLR0913 - keyword-only result fields.
     has_more: bool = False,
     encoding: str = "utf-8",
     whole_file_read: bool = False,
+    output_char_budget: int = READ_OUTPUT_CHAR_BUDGET,
 ) -> ToolHandlerResult:
     selected_lines, truncated_by_budget = _fit_output_budget(
-        [clip_long_line(line) for line in selected_lines]
+        [clip_long_line(line) for line in selected_lines],
+        char_budget=output_char_budget,
     )
     clipped_line_count = sum(isinstance(line, ClippedLine) for line in selected_lines)
     returned_line_count = len(selected_lines)
@@ -179,11 +213,13 @@ def _clipped_label(count: int) -> str:
     return f", {count} long line{'' if count == 1 else 's'} clipped"
 
 
-def _fit_output_budget(lines: list[str]) -> tuple[list[str], bool]:
-    """Keep the leading whole lines that fit READ_OUTPUT_CHAR_BUDGET (at least one)."""
+def _fit_output_budget(
+    lines: list[str], *, char_budget: int = READ_OUTPUT_CHAR_BUDGET
+) -> tuple[list[str], bool]:
+    """Keep the leading whole lines that fit *char_budget* (at least one)."""
     used = 0
     for index, line in enumerate(lines):
         used += len(line)
-        if used > READ_OUTPUT_CHAR_BUDGET and index > 0:
+        if used > char_budget and index > 0:
             return lines[:index], True
     return lines, False

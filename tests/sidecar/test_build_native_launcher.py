@@ -37,7 +37,7 @@ def make_crate(root: Path) -> Path:
     crate = root / "native" / "jenny-launch"
     crate.mkdir(parents=True)
     (crate / "Cargo.toml").write_text(CARGO_TOML, encoding="utf-8")
-    (crate / "Cargo.lock").write_text(LOCK_TEXT, encoding="utf-8")
+    (crate.parent / "Cargo.lock").write_text(LOCK_TEXT, encoding="utf-8")
     return crate
 
 
@@ -58,7 +58,7 @@ class FakeRunner:
         self.calls.append((command, cwd, timeout_seconds))
         if command[1:3] == ["build", "--release"]:
             if self.cargo_code == 0 and self.writes_exe:
-                exe = cwd / "target" / "release" / "jenny-launch.exe"
+                exe = cwd.parent / "target" / "release" / "jenny-launch.exe"
                 exe.parent.mkdir(parents=True, exist_ok=True)
                 exe.write_bytes(self.exe_bytes)
             return done(command, self.cargo_code, "", "error: boom\n")
@@ -192,7 +192,7 @@ def test_binary_left_by_an_earlier_run_is_not_shipped_when_cargo_writes_none(
 ) -> None:
     crate = make_crate(tmp_path)
     assert run_main(tmp_path, FakeRunner()) == 0
-    assert (crate / "target" / "release" / "jenny-launch.exe").is_file()
+    assert (crate.parent / "target" / "release" / "jenny-launch.exe").is_file()
     capsys.readouterr()
     assert run_main(tmp_path, FakeRunner(writes_exe=False)) == 1
     assert "was not produced" in capsys.readouterr().err
@@ -243,3 +243,41 @@ def test_names_and_version_line_agree_across_their_three_owners() -> None:
     assert native.native_launcher_path() == ROOT / bnl.OUTPUT_RELATIVE / bnl.EXE_NAME
     crate_source = (ROOT / bnl.CRATE_RELATIVE / "src" / "lib.rs").read_text(encoding="utf-8")
     assert f'const VERSION_LINE: &str = "{bnl.EXPECTED_VERSION_LINE}\\n";' in crate_source
+
+
+def test_parse_lock_crates_scopes_workspace_lock_to_target_crate() -> None:
+    from build_rust_artifact import parse_lock_crates
+
+    workspace_lock = """version = 4
+
+[[package]]
+name = "jenny-launch"
+version = "0.1.0"
+dependencies = ["jenny-win-proc"]
+
+[[package]]
+name = "jenny-win-proc"
+version = "0.1.0"
+dependencies = ["windows-sys 0.59.0"]
+
+[[package]]
+name = "windows-sys"
+version = "0.59.0"
+
+[[package]]
+name = "jenny-team-bridge"
+version = "0.1.0"
+dependencies = ["iroh", "tokio"]
+
+[[package]]
+name = "iroh"
+version = "0.35.0"
+
+[[package]]
+name = "tokio"
+version = "1.44.0"
+"""
+    crates = parse_lock_crates(workspace_lock, root_package="jenny-launch")
+    names = [c["name"] for c in crates]
+    assert names == ["jenny-launch", "jenny-win-proc", "windows-sys"]
+    assert "iroh" not in names and "tokio" not in names

@@ -69,19 +69,18 @@ root.rendererRenderPipelineThreadDomUtils = factory();
       }
       const childCount = Array.isArray(node.children) ? node.children.length : 0;
       const summaryLabel = expanded ? jtn('chat.thread.collapseNestedItems', childCount, { count: childCount }, 'Collapse {count} nested item', 'Collapse {count} nested items') : jtn('chat.thread.expandNestedItems', childCount, { count: childCount }, 'Expand {count} nested item', 'Expand {count} nested items');
-      return `
-        <button
-          class="chat-thread-toggle"
-          type="button"
-          data-thread-toggle="${escapeHtml(node.id)}"
-          aria-expanded="${expanded ? 'true' : 'false'}"
-          aria-controls="${escapeHtml(childContainerId)}"
-          aria-label="${escapeHtml(summaryLabel)}"
-          title="${escapeHtml(summaryLabel)}"
-        >
-          <span class="chat-thread-toggle-count" aria-hidden="true">${escapeHtml(String(childCount))}</span>
-        </button>
-      `;
+      const actionBtn = (typeof globalThis !== 'undefined' && globalThis.inventoryActionButton)
+        || (typeof require === 'function' ? require('../inventory/action-button') : null);
+      return actionBtn({
+        plain: true,
+        className: 'chat-thread-toggle',
+        dataset: { 'thread-toggle': node.id },
+        ariaExpanded: expanded,
+        ariaControls: childContainerId,
+        ariaLabel: summaryLabel,
+        title: summaryLabel,
+        trustedHtml: `<span class="chat-thread-toggle-count" aria-hidden="true">${escapeHtml(String(childCount))}</span>`,
+      });
     }
 
     function renderThreadChildren(nodes, depth, sessionId, forcedOpenIds, buildArticle, renderOptions) {

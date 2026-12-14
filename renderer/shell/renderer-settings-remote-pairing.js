@@ -15,7 +15,7 @@
   'use strict';
 
   const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
-    || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+    || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
   const QR_SRC = 'renderer/team/renderer-team-qr.js';
   const MAX_PICTURE_CHARS = 512;

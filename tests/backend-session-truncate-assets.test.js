@@ -8,9 +8,6 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const {
-  SessionShadowStore,
-} = require('../services/backend/session-shadow-store');
-const {
   AttachmentAssetStore,
 } = require('../services/attachment-asset-store');
 const {
@@ -151,45 +148,4 @@ test('editUserMessageAndTruncate succeeds and warns when asset pruning fails', a
   assert.equal(logs.some((entry) => entry.level === 'WARN'
     && entry.event === 'session.truncate_asset_prune_failed'
     && entry.data.reason === 'prune_failed'), true);
-});
-
-test('editUserMessageAndTruncate keeps an asset the mirror store still references', async () => {
-  const { editUserMessageAndTruncate } = require('../services/backend/backend-session-truncate');
-  const { store, userDataPath } = freshStore();
-  const { id: sessionId } = store.createSession({ title: 'Mirror lag' });
-  seedConversation(store, sessionId);
-  const attachmentAssetStore = new AttachmentAssetStore({
-    rootDir: path.join(userDataPath, 'attachments'),
-  });
-  const attachment = attachmentAssetStore.saveAudioBufferSync(Buffer.from('524946460c0000005741564500000000', 'hex'), {
-    displayName: 'Mirror.wav',
-    mimeType: 'audio/wav',
-  });
-  store.updateMessage(sessionId, 'msg_ai_2', { attachments: [attachment] });
-
-  // The mirror carries the asset but not the truncation target, so its own
-  // truncate refuses (replication lag is a WARN, not a failure). The canonical
-  // side drops the message; the mirror still points at the file, so the file
-  // must survive.
-  const shadowStore = new SessionShadowStore(path.join(userDataPath, 'shadow-mirror-lag.json'));
-  shadowStore.upsertSession(sessionId, {
-    title: 'Mirror lag',
-    messages: [store.getSession(sessionId).messages.at(-1)],
-  });
-
-  const result = await editUserMessageAndTruncate({
-    sessionStore: store,
-    shadowStore,
-    attachmentAssetStore,
-  }, sessionId, 'msg_user_2', { content: 'edited second prompt' });
-
-  assert.ok(result);
-  assert.equal(
-    store.getSession(sessionId).messages.some(
-      (message) => message.id === 'msg_ai_2'
-    ),
-    false,
-    'canonical dropped the message carrying the asset'
-  );
-  assert.equal(fs.existsSync(attachment.assetPath), true);
 });

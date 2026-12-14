@@ -9,6 +9,7 @@ const fs = require('node:fs');
 const test = require('node:test');
 
 const { createFixture } = require('./helpers/team-store-fixture');
+require('./helpers/no-disk-flush').stubForFile();
 
 const P1 = 'project_p1';
 

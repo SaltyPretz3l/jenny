@@ -55,12 +55,7 @@ function makeContext(t, { root, ideRoot, delivered = true, presentationService }
   };
 }
 
-function deferred() {
-  let resolve;
-  let reject;
-  const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
-  return { promise, resolve, reject };
-}
+const { deferred } = require('./helpers/deferred');
 
 test('valid preview request emits ONE event and reports a request, not an outcome', async (t) => {
   const { context, events } = makeContext(t, {});

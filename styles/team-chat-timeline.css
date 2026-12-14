@@ -1,0 +1,513 @@
+/* ---- timeline ---- */
+.team-main--chat {
+  position: relative;
+  background: var(--bg-base);
+}
+
+.team-timeline {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.team-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 8px 0 6px;
+  position: relative;
+}
+
+.team-scroll:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-outline);
+  outline-offset: -2px;
+}
+
+.team-jump {
+  position: absolute;
+  inset-block-end: var(--space-5);
+  inset-inline: 0;
+  width: max-content;
+  margin-inline: auto;
+  z-index: 3;
+}
+
+.team-jump[hidden] {
+  display: none;
+}
+
+.team-day {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-block: 10px 6px;
+  padding-inline: 18px;
+  font-size: var(--font-size-caption);
+  color: var(--text-muted);
+}
+
+.team-day::before,
+.team-day::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+}
+
+.team-new {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-block: 8px 4px;
+  padding-inline: 18px;
+  font-size: var(--font-size-caption);
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.team-new::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+.team-pruned {
+  margin-block: 4px;
+  padding-inline: 60px 18px;
+  font-size: var(--font-size-footnote);
+  color: var(--text-muted);
+}
+
+.team-timeline-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-4);
+  margin-block: 8px;
+  padding-inline: 60px 18px;
+  font-size: var(--font-size-footnote);
+  color: var(--text-danger-soft);
+}
+
+.team-timeline-error p {
+  margin: 0;
+}
+
+.team-msg {
+  position: relative;
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr);
+  column-gap: 12px;
+  padding: 2px 18px;
+}
+
+.team-msg[data-first="true"] {
+  margin-top: 9px;
+}
+
+.team-msg:hover,
+.team-msg:focus-within {
+  background: color-mix(in srgb, var(--text-muted) 7%, transparent);
+}
+
+.team-msg:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-outline);
+  outline-offset: -2px;
+}
+
+.team-avatar {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  margin-top: 2px;
+  font-size: var(--font-size-caption);
+  font-weight: 600;
+  color: var(--text-secondary);
+  background: color-mix(in srgb, var(--text-muted) 18%, transparent);
+}
+
+.team-avatar[data-jenny="true"] {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
+.team-avatar[data-former="true"] {
+  color: var(--text-muted);
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+
+/* One line always: a time wider than the 30 px gutter ("12:17 PM", about 55 px with proportional digits) uses the row
+   padding and part of the 12 px column gap; the scroll box clips anything past the row edge, so rows with less padding
+   (the thread, a narrow window) take more of the gap. */
+.team-msg__gutter-time {
+  justify-self: end;
+  margin-inline-end: -10px;
+  white-space: nowrap;
+  font-size: var(--font-size-caption);
+  color: transparent;
+  text-align: end;
+  line-height: 22px;
+}
+
+.team-msg:hover .team-msg__gutter-time,
+.team-msg:focus-within .team-msg__gutter-time,
+.team-msg:focus .team-msg__gutter-time {
+  color: var(--text-decorative);
+}
+
+.team-msg__body {
+  min-width: 0;
+}
+
+/* The app root is user-select: none; a message's words, names, times and file lines can be selected and copied, as in the chat. Controls stay unselectable. */
+.team-msg__body {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.team-msg__body button,
+.team-msg__body .btn,
+.team-acts {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.team-msg__meta {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.team-msg__author {
+  font-size: var(--font-size-footnote);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.team-msg__author[data-former="true"] {
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+.team-msg__role {
+  font-size: var(--font-size-caption);
+  color: var(--text-muted);
+}
+
+.team-msg__time {
+  font-size: var(--font-size-caption);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Row 240 F4 (D1 A): unified centered Team column following Appearance > Chat width (--chat-measure-cap).
+ * Avatar (30px) + gap (12px) adds 42px so the prose block matches Local Chat's --chat-measure-cap while trays & composer align. */
+.team-main--chat {
+  --team-col-max: calc(var(--chat-measure-cap) + 42px);
+}
+
+.team-main--chat .team-scroll > :is(.team-day, .team-new, .team-msg, .team-conv-note, .team-pruned, .team-chan-event, .team-timeline-error) {
+  box-sizing: border-box;
+  inline-size: min(var(--team-col-max), 100%);
+  margin-inline: auto;
+}
+
+/* Row 240 F3 (D2 A): crisp ink and calm line spacing in channels & DMs; Project Chats upgrade to --font-size-prose. */
+.team-msg__text {
+  max-inline-size: var(--chat-measure-cap);
+  font-size: var(--font-size-body);
+  line-height: 1.55;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.team-main--chat .team-msg__text {
+  max-inline-size: 100%;
+}
+
+.team-msg__text li + li {
+  margin-block-start: 4px;
+}
+
+.team-msg__text :is(ul, ol) {
+  padding-inline-start: 1.35em;
+}
+
+.team-msg__text .markdown-mermaid-block,
+.team-msg__text .markdown-mermaid-preview svg,
+.team-msg__text .markdown-sketch-block {
+  max-inline-size: 100%;
+}
+
+.team-msg__text p {
+  margin: 0;
+}
+
+.team-msg__text code:not(pre code) {
+  font-family: var(--font-family-mono, ui-monospace, "Cascadia Mono", Consolas, monospace);
+  font-size: var(--font-size-code);
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--text-muted) 14%, transparent);
+  color: var(--text-primary);
+}
+
+.team-msg__edited {
+  font-size: var(--font-size-caption);
+  color: var(--text-muted);
+  margin-inline-start: 6px;
+}
+
+.team-msg__deleted {
+  font-size: var(--font-size-footnote);
+  font-style: italic;
+  color: var(--text-muted);
+}
+
+.team-mention {
+  color: var(--text-link);
+  font-weight: 500;
+}
+
+.team-mention[data-me="true"] {
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  border-radius: 3px;
+  padding: 0 2px;
+  color: var(--text-primary);
+}
+
+.team-msg__foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin-top: 4px;
+}
+
+.team-thread-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-link);
+  font: inherit;
+  font-size: var(--font-size-caption);
+  cursor: pointer;
+}
+
+.team-thread-link:hover {
+  text-decoration: underline;
+}
+
+/* E59: a followed thread's unseen replies, in words inside the link ("2 new"); the rest keeps the link colour. */
+.team-thread-link__new {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.team-thread-link:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-outline);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
+.team-queued {
+  font-size: var(--font-size-caption);
+  color: var(--text-muted);
+}
+
+.team-failed {
+  font-size: var(--font-size-caption);
+  color: var(--text-danger-soft);
+}
+
+.team-msg[data-pending="true"] .team-msg__text {
+  opacity: .6;
+}
+
+.team-foot-btn {
+  min-height: 0;
+  padding-block: 0;
+}
+
+/* the action row: a quiet floating row, shown on hover and focus */
+.team-acts {
+  position: absolute;
+  inset-inline-end: 18px;
+  inset-block-start: -14px;
+  display: none;
+  gap: 1px;
+  padding: 2px;
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  background: var(--bg-surface);
+  z-index: 2;
+}
+
+.team-msg:hover .team-acts,
+.team-msg:focus-within .team-acts {
+  display: flex;
+}
+
+.team-acts .team-icon-btn {
+  height: 24px;
+  padding: 0 5px;
+}
+
+.team-acts svg circle {
+  fill: currentColor;
+  stroke: none;
+}
+
+/* The toolbar floats 14px above its row: the first row of a log keeps that much room, also in the compact density, so it is not clipped. */
+.team-scroll > .team-msg:first-child,
+:root[data-team-density="compact"] .team-scroll > .team-msg:first-child {
+  margin-block-start: var(--space-4);
+}
+
+/* A touch screen has no hover: what hover reveals is shown (the message toolbar, a project title's rename, a conversation row's menu).
+   The selectors are one class deeper than the rules in the team-projects-*.css sheets, so they win in either load order. */
+@media (hover: none) {
+  .team-msg .team-acts {
+    display: flex;
+  }
+
+  .team-head .team-head__rename,
+  .team-row--conv .team-row__menu {
+    opacity: 1;
+  }
+}
+
+/* the two text areas size to their text (no script measures them); edit in place and the delete confirm sit in the row */
+.team-edit__input,
+.team-composer__input {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 40px;
+  field-sizing: content;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--font-size-body);
+  line-height: 1.45;
+}
+
+.team-edit {
+  margin-block: 4px 2px;
+  border: 1px solid var(--border-focus);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+}
+
+.team-edit__input {
+  max-height: 240px;
+  resize: vertical;
+  padding-block: 8px 4px;
+  padding-inline: 10px;
+}
+
+.team-edit__bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding-block: 2px 6px;
+  padding-inline: 10px 6px;
+}
+
+.team-edit__hint {
+  margin-inline-end: auto;
+  font-size: var(--font-size-caption);
+  color: var(--text-muted);
+}
+
+.team-confirm {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--font-size-footnote);
+  color: var(--text-primary);
+}
+
+/* the composer: the typing line keeps its height, so nothing above it shifts */
+.team-composer-root:empty {
+  display: none;
+}
+
+.team-composer-root {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+}
+
+.team-main--chat .team-composer-root {
+  align-items: center;
+  padding-inline: 18px;
+}
+
+.team-main--chat .team-composer-root > :is(.team-typing, .team-composer__scope, .team-composer) {
+  box-sizing: border-box;
+  inline-size: min(var(--team-col-max), 100%);
+  margin-inline: auto;
+}
+
+.team-typing {
+  flex: none;
+  height: 18px;
+  margin-inline: 18px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: var(--font-size-caption);
+  line-height: 18px;
+  color: var(--text-muted);
+}
+
+.team-composer {
+  flex: none;
+  position: relative;
+  container: teambar / inline-size;
+  margin-block: 2px 14px;
+  margin-inline: 18px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--bg-surface);
+}
+
+.team-composer:focus-within {
+  border-color: var(--border-focus);
+}
+
+.team-composer__input {
+  max-height: 180px;
+  resize: none;
+  padding-block: 10px 4px;
+  padding-inline: 12px;
+}
+
+.team-composer__input::placeholder {
+  color: var(--text-muted);
+}
+
+.team-composer__bar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-block: 2px 6px;
+  padding-inline: 6px;
+}
+
+.team-composer__hint {
+  margin-inline-start: auto;
+  padding-inline-end: 8px;
+  font-size: var(--font-size-caption);
+  color: var(--text-muted);
+}

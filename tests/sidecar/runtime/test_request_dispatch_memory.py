@@ -745,3 +745,128 @@ def test_session_transfer_round_trip_with_electrons_request_shapes(tmp_path: Pat
         assert result("memory.chat_sessions", limit=2000)["session_ids"] == ["sess_copy", "sess_source"]
     finally:
         store.close()
+
+
+def test_f22_memory_rpc_before_first_initialize_answers_not_ready_without_configuring(
+    monkeypatch,
+) -> None:
+    from sidecar.ai.container import BrainContainer
+
+    container = BrainContainer()
+    configure_calls: list[Any] = []
+    monkeypatch.setattr(
+        container,
+        "configure",
+        lambda *args, **kwargs: configure_calls.append((args, kwargs)),
+    )
+
+    for method in (MEMORY_STATUS_METHOD, MEMORY_LIST_METHOD):
+        outcome = rdm.process_memory_method(method, 99, accept_params(), False, container, LOGGER)
+        assert outcome is not None
+        assert outcome.response["error"]["code"] == -32000
+        assert "runtime not ready" in outcome.response["error"]["message"]
+        assert outcome.response["error"]["data"]["reason"] == "runtime_not_ready"
+
+    assert configure_calls == []
+
+
+def test_f21_memory_write_on_old_stack_during_configure_is_visible_on_new_stack(
+    monkeypatch, tmp_path: Path
+) -> None:
+    import threading
+
+    import sidecar.ai.container as container_mod
+    from sidecar.ai.container import BrainContainer
+    from sidecar.ai.engines.factory import EngineSelection
+
+    reconfigure_entered = threading.Event()
+    release_reconfigure = threading.Event()
+    calls = {"count": 0}
+
+    def _stub_engine(cfg, **_kwargs):
+        calls["count"] += 1
+        if calls["count"] == 2:
+            reconfigure_entered.set()
+            assert release_reconfigure.wait(3.0)
+        from unittest.mock import MagicMock
+
+        engine = MagicMock()
+        engine.close = MagicMock()
+        engine.list_models = MagicMock(return_value=[])
+        return EngineSelection(engine=engine, engine_type="mock", model="mock-v1")
+
+    monkeypatch.setattr(container_mod, "create_engine", _stub_engine)
+    monkeypatch.setattr(container_mod, "_default_mcp_servers", lambda _c, _r: ())
+
+    db_path = tmp_path / "memory.db"
+    container = BrainContainer()
+    try:
+        container.configure({"engine_type": "mock", "memory_db_path": str(db_path)})
+        reconf_error: list[BaseException] = []
+
+        def _reconfigure() -> None:
+            try:
+                container.configure({"engine_type": "mock", "memory_db_path": str(db_path)})
+            except BaseException as exc:  # noqa: BLE001
+                reconf_error.append(exc)
+
+        worker = threading.Thread(target=_reconfigure)
+        worker.start()
+        assert reconfigure_entered.wait(3.0)
+
+        saved = rdm.process_memory_method(
+            MEMORY_SAVE_METHOD,
+            10,
+            accept_params(
+                session_id="sess_f21",
+                project_id="project_f21",
+                candidate={"lesson_text": "Prefer dark slate", "lesson_kind": "preference"},
+            ),
+            True,
+            container,
+            LOGGER,
+        )
+        assert saved is not None
+        assert "result" in saved.response
+
+        release_reconfigure.set()
+        worker.join(timeout=3.0)
+        assert not worker.is_alive()
+        assert reconf_error == []
+
+        listed = rdm.process_memory_method(
+            MEMORY_LIST_METHOD,
+            11,
+            accept_params(project_id="project_f21"),
+            True,
+            container,
+            LOGGER,
+        )
+        assert listed is not None
+        items = listed.response["result"]["memories"]
+        assert any(
+            "Prefer dark slate" in str(item.get("body", item.get("lesson_text", item.get("content", ""))))
+            for item in items
+        )
+    finally:
+        release_reconfigure.set()
+        container.close()
+
+    # P1 #6: After container.close(), worker RPCs must answer not-ready without auto-configuring.
+    calls_before_closed = calls["count"]
+    _assert_closed_container_answers_not_ready(container)
+    assert calls["count"] == calls_before_closed
+
+
+def _assert_closed_container_answers_not_ready(container) -> None:
+    after_close = rdm.process_memory_method(
+        MEMORY_STATUS_METHOD,
+        12,
+        accept_params(),
+        True,
+        container,
+        LOGGER,
+    )
+    assert after_close is not None
+    assert "error" in after_close.response
+    assert after_close.response["error"]["data"]["reason"] == "runtime_not_ready"

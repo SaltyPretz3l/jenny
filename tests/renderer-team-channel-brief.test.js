@@ -29,7 +29,7 @@ const CHATS = [{ session_id: 'session_a', title: 'Palette' }, { session_id: 'ses
 function env(t) { const h = harness({ show: false }); t.after(h.restore); return h; }
 
 // The form over a fresh root, with the host faked: `answers[method]` is a value or a function of the payload.
-async function open(t, h, { kind = 'team', project = null, channelName = 'team', answers = {}, chats = [], names = [], pool = POOL } = {}) {
+async function open(t, h, { kind = 'team', project = null, channelName = 'team', answers = {}, chats = [], names = [], pool = POOL, now } = {}) {
   const root = h.window.document.createElement('div');
   h.window.document.body.append(root);
   const calls = [];
@@ -38,7 +38,7 @@ async function open(t, h, { kind = 'team', project = null, channelName = 'team',
   const reply = { chatBriefGet: { ok: true, brief: null, projects: [] }, chatBriefSet: (p) => ({ ok: true, brief: { ...SAVED, ...p, rev: 4 } }), chatBriefRun: { ok: true }, ...answers };
   const call = async (method, payload) => { calls.push({ method, payload }); const a = reply[method]; return typeof a === 'function' ? a(payload) : a; };
   const form = brief.createForm({ root, teamId: OTHER, channelId: project ? 'chan_project_site' : 'chan_team', channelName, kind, project, call, pool: () => pool,
-    nameOf: (id) => NAMES[id] || '', channelNames: () => names, chatsOf: () => chats, onClose: () => closed.push(1), say: (text) => said.push(text) });
+    nameOf: (id) => NAMES[id] || '', channelNames: () => names, chatsOf: () => chats, onClose: () => closed.push(1), say: (text) => said.push(text), ...(now ? { now } : {}) });
   t.after(() => form.dispose());
   await flush();
   const q = (selector) => root.querySelector(selector);
@@ -513,4 +513,20 @@ test('in the timeline a member who may not set the brief sees the lines without 
   assert.ok(h.view.q('.team-pulse'));
   assert.equal(h.view.q('[data-team-tab-action="brief-open"]'), null);
   assert.equal(h.view.q('[data-team-tab-action="brief-run"]'), null);
+});
+
+test('a project whose name already ends in project does not repeat the word, and the days note names weekends explicitly', async (t) => {
+  const projects = [
+    ...OPTIONS,
+    { project_id: 'project_q', name: 'Quarterly planning project', channel_id: 'chan_project_q', coverable: true, missing: 0, total: 5 },
+  ];
+  const weekday = await open(t, env(t), { answers: { chatBriefGet: { ok: true, brief: null, projects } }, now: () => new Date(2026, 11, 10) }); // Thursday
+  assert.equal(strip(weekday.cover('project', 'project_docs').closest('label').textContent), 'The Docs project');
+  assert.equal(strip(weekday.cover('project', 'project_q').closest('label').textContent), 'The Quarterly planning project');
+  assert.equal(weekday.text('[data-brief-days-note]'), 'Runs Monday–Friday (skips Saturday and Sunday).');
+
+  const weekend = await open(t, env(t), { answers: { chatBriefGet: { ok: true, brief: null, projects } }, now: () => new Date(2026, 11, 12) }); // Saturday
+  assert.equal(weekend.text('[data-brief-days-note]'), 'Runs Monday–Friday (skips weekends, so it won’t run today). Pick Every day to include weekends.');
+  weekend.click(weekend.q('[data-inv-segmented="teamBriefDays"] [data-value="every"]'));
+  assert.equal(weekend.text('[data-brief-days-note]'), 'Runs every day, including weekends.');
 });

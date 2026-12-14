@@ -3,7 +3,7 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 
-const filters = require('../renderer/features/renderer-ide-search-filters');
+const filters = require('../shared/renderer-ide-search-filters');
 
 test('parseGlobField splits, normalizes slashes, anchors ./ and caps entries', () => {
   assert.deepEqual(filters.parseGlobField('src, *.md\n docs\\api'), ['src', '*.md', 'docs/api']);

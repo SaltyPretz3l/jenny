@@ -1,13 +1,14 @@
 /* Team tab: a shared project's page (row 123, slice 3-10; row 223 Phase 7, C9). Drawn in the project frame's region with its own header,
  * which holds a Home | Settings switch (the choice is kept for each project while the app runs; Home is the default). Home
  * (renderer-team-project-home.js) is the project's first view: actions, chats, brief, places, changes. Settings is the page as it was,
- * in the picks' order: the brief and decisions (renderer-team-project-brain.js), Members, Always allowed (renderer-team-project-rules.js),
- * Review, Jenny's model, the pulse, Commands, Activity for project admins (renderer-team-project-activity.js), Delete for admins and the
- * team owner. Also the new empty project, the stuck delete line, and the team owner's page for a project they are not in (its name
+ * in six groups, one drawn at a time and chosen in a strip (renderer-team-project-groups.js, row 231): What Jenny knows (the brief and
+ * decisions, renderer-team-project-brain.js), People (Members), Approvals (renderer-team-project-rules.js, Review), Model, channel and
+ * files (Jenny's model, the pulse, Files, Commands), Activity for project admins (renderer-team-project-activity.js), and Leave or delete
+ * (Leave for everyone, Delete for admins and the team owner). Also the new empty project, the stuck delete line, and the team owner's page for a project they are not in (its name
  * only in the header; Add myself joins as an admin, E30).
  *
  * Roles: a project admin gets rename, the role selects, Add someone and Remove; the team owner who is not an admin gets nothing beyond
- * Delete and Add myself (the registry's rule); everyone gets Leave. Uploads, downloads and the transfer line are Home's.
+ * Delete and Add myself (the registry's rule); everyone gets Leave. Every group is drawn and only the chosen one is shown. Uploads, downloads and the transfer line are Home's.
  *
  * Reads: one reader (renderer-team-project-data.js) holds the project's settings, brief and decisions for every part; the store's
  * `settings` and `brain` changes drop it before any part reads again. Redraws: the frame and its scroller are built once; each part
@@ -24,18 +25,18 @@
   if (typeof module === 'object' && module.exports) {
     module.exports = factory(require('./renderer-team-project-column'), require('./renderer-team-project-rules'), require('./renderer-team-project-activity'),
       require('../shell/renderer-settings-team-view'), require('./renderer-team-project-pulse'), require('./renderer-team-project-brain'), require('./renderer-team-project-review'),
-      require('./renderer-team-project-data'), require('./renderer-team-project-home'));
+      require('./renderer-team-project-data'), require('./renderer-team-project-home'), require('./renderer-team-project-groups'), require('./renderer-team-project-commands'));
     return;
   }
   root.rendererTeamProjectPage = factory(root.rendererTeamProjectColumn, root.rendererTeamProjectRules, root.rendererTeamProjectActivity, root.rendererSettingsTeamView, root.rendererTeamProjectPulse, root.rendererTeamProjectBrain, root.rendererTeamProjectReview,
-    root.rendererTeamProjectData, root.rendererTeamProjectHome);
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (column, rulesModule, activityModule, teamView, pulseModule, brainModule, reviewModule, dataModule, homeModule) {
+    root.rendererTeamProjectData, root.rendererTeamProjectHome, root.rendererTeamProjectGroups, root.rendererTeamProjectCommands);
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (column, rulesModule, activityModule, teamView, pulseModule, brainModule, reviewModule, dataModule, homeModule, groups, commandsModule) {
   'use strict';
 
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   const jtn = (globalThis.jennyI18n && globalThis.jennyI18n.tn) || function (k, count, params, one, other) { return jt.call(null, k, count === 1 ? one : other, Object.assign({ count }, params || {})); };
   const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
-    || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+    || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
   const SVG = (paths) => '<svg viewBox="0 0 16 16" aria-hidden="true">' + paths + '</svg>';
   const BACK = SVG('<path d="M9.5 3.5L5 8l4.5 4.5"/>');
   const PEN = SVG('<path d="M10.5 3.5l2 2L6 12H4v-2z"/>');
@@ -43,7 +44,7 @@
   const RENAME_ID = 'teamProjectRename';
   const KEEP = Object.freeze([RENAME_ID, 'teamRuleFolder', 'teamRuleReason', 'teamReviewPath']);
   const OUTSIDE = Object.freeze(['header', 'notes']);
-  const INSIDE = Object.freeze(['lede', 'home', 'brain', 'members', 'rules', 'review', 'model', 'pulse', 'files', 'commands', 'activity', 'delete', 'join']);
+  const INSIDE = Object.freeze(['lede', 'home', 'groups', ...groups.partNames(), 'join']); // the group wrappers sit between `groups` and `join`
   const views = new Map(); // `team|project` -> 'home' | 'settings': the view each project was left on while the app runs
 
   function inv() { return globalThis.inventory || {}; }
@@ -56,16 +57,17 @@
   }
   const button = column.button;
   const note = (text) => (text ? '<p class="team-set-note" role="status">' + escapeHtml(text) + '</p>' : '');
-  const section = (name, heading, body, count = '') => '<section data-team-project-section="' + name + '"><h3>' + escapeHtml(heading)
-    + (count ? ' <span class="team-set-count">' + escapeHtml(count) + '</span>' : '') + '</h3>' + body + '</section>';
+  const section = (name, heading, body, count = '', quiet = false) => '<section data-team-project-section="' + name + '"><h4' + (quiet ? ' class="team-sec-quiet"' : '') + '>' + escapeHtml(heading)
+    + (count ? ' <span class="team-set-count">' + escapeHtml(count) + '</span>' : '') + '</h4>' + body + '</section>';
 
   function createProjectPage({ root, teamId, projectId, store, ctx, onShow, onClose, renders = { page: 0 } }) {
     const ids = { team_id: teamId, project_id: projectId };
     const live = { members: null, membersError: '', reading: false, again: false, rename: null, confirmDelete: false, confirm: null, addWho: '', addRole: 'writer',
-      notes: {}, busy: new Set(), disposed: false, rowKey: '', transferState: '', open: new Set(), needed: new Map() };
+      notes: {}, busy: new Set(), disposed: false, rowKey: '', transferState: '' };
     const last = {};
     let rules = null; let activity = null; let review = null; // row 223 Phase 5: Review and Jenny’s model
     let pulse = null; // row 223 Phase 3: the milestone pulse setting
+    let commands = null; // row 145 C4: Commands and Dependencies
     let brain = null; // row 223 Phase 4: Brief for Jenny and Decisions
     let home = null; // row 223 Phase 7: Home
     const viewKey = teamId + '|' + projectId;
@@ -78,6 +80,8 @@
     const unjoined = () => ((state() || {}).unjoined || []).find((r) => r.project_id === projectId) || null;
     const isAdmin = () => (row() || {}).role === 'admin';
     const isOwner = () => ctx().team.role === 'owner';
+    // The groups this member sees, by the same role reading as the page's parts (a row's `owner` reads as admin).
+    const shownGroups = () => { const r = row(); const admin = Boolean(r) && (r.role === 'admin' || r.role === 'owner'); return groups.visible({ admin, mayDelete: admin || isOwner() }); };
     const name = () => column.clean((row() || unjoined() || {}).name) || jt('team.projects.unnamed', 'A project');
     const conversationTitle = (sessionId) => { const r = ((state() || {}).conversations || []).find((c) => c.session_id === sessionId); return r ? r.title : ''; };
     const personOf = (memberId) => (ctx().roster || []).find((m) => m.member_id === memberId) || null;
@@ -105,6 +109,7 @@
       if (row() && !rules) rules = rulesModule.createRules({ teamId, projectId, isAdmin, ...parts }); else if (!row() && rules) { rules.dispose(); rules = null; }
       if (row() && !pulse) pulse = pulseModule.createPulse({ teamId, projectId, isAdmin, projectName: name, ...parts }); else if (!row() && pulse) { pulse.dispose(); pulse = null; }
       if (row() && !review) review = reviewModule.createReview({ teamId, projectId, isAdmin, projectName: name, ...parts }); else if (!row() && review) { review.dispose(); review = null; }
+      if (row() && !commands) commands = commandsModule.createCommands({ teamId, projectId, isAdmin, projectName: name, ...parts }); else if (!row() && commands) { commands.dispose(); commands = null; }
       if (row() && !brain) brain = brainModule.createBrain({ teamId, projectId, isAdmin, canWrite: () => isAdmin() || (row() || {}).role === 'writer', projectName: name, ...parts }); else if (!row() && brain) { brain.dispose(); brain = null; }
       if (isAdmin() && !activity) activity = activityModule.createActivity({ teamId, projectId, ...parts }); else if (!isAdmin() && activity) { activity.dispose(); activity = null; }
     }
@@ -214,60 +219,68 @@
             + button('member-add', jt('team.projects.add', 'Add'), { title: jt('team.projects.addTitle', 'Add this person to the project'), disabled: live.busy.has('add') }) + '</div>';
         }
       }
-      const admins = members.filter((m) => m.role === 'admin');
-      const only = admin && admins.length === 1 && admins[0].member_id === ctx().team.member_id; // C20: a project always has an admin
-      const leave = live.confirm && live.confirm.kind === 'leave' ? column.confirmBlock(jt('team.projects.leave', 'Leave this project'),
-        jt('team.projects.leaveConfirm', 'Leave {project}? You stop seeing its conversations, its channel and its files until a project admin adds you back.', { project: name() }),
-        button('leave-go', jt('team.projects.leaveGo', 'Leave {project}', { project: name() }), { variant: 'danger', disabled: live.busy.has('leave') }) + button('leave-cancel', jt('team.projects.cancel', 'Cancel')))
-        : '<div class="team-page__acts">' + button('leave', jt('team.projects.leave', 'Leave this project'), { title: only ? jt('team.projects.leaveOnlyAdmin', 'A project always has an admin.') : jt('team.projects.leaveTitle', 'Stop being a member of {project}', { project: name() }), disabled: only || live.busy.has('leave') }) + '</div>';
-      return section('members', jt('team.projects.members', 'Members'), (rows ? '<ul class="team-set-list">' + rows + '</ul>' : '') + note(live.membersError) + add + leave + note(live.notes.members),
-        live.members ? number(members.length) : '');
+      return section('members', jt('team.projects.members', 'Members'), (rows ? '<ul class="team-set-list">' + rows + '</ul>' : '') + note(live.membersError) + add + note(live.notes.members),
+        live.members ? number(members.length) : '', true);
     }
 
+    // Leave, a row of the last group (C20: a project always has an admin, so the only admin's is greyed and its reason is the row's help); its confirm and a refusal's note follow it.
+    function leaveSection(role) {
+      const admins = (live.members || []).filter((m) => m.role === 'admin');
+      const only = role === 'admin' && admins.length === 1 && admins[0].member_id === ctx().team.member_id;
+      const label = jt('team.projects.leave', 'Leave this project');
+      const row = inv().settingsField({ variant: 'row', id: 'teamProjectLeave', label, className: only ? 'settings-field--unavailable' : '', help: jt('team.projects.leaveHelp', 'You stop seeing its conversations, its channel and its files until a project admin adds you back.'),
+        reason: only ? jt('team.projects.leaveOnlyAdminReason', 'A project always has an admin. Make someone else its admin first.') : '',
+        controlHtml: button('leave', label, { title: only ? jt('team.projects.leaveOnlyAdmin', 'A project always has an admin.') : jt('team.projects.leaveTitle', 'Stop being a member of {project}', { project: name() }), disabled: only || live.busy.has('leave') }) });
+      const sure = live.confirm && live.confirm.kind === 'leave' ? column.confirmBlock(label, jt('team.projects.leaveConfirm', 'Leave {project}? You stop seeing its conversations, its channel and its files until a project admin adds you back.', { project: name() }),
+        button('leave-go', jt('team.projects.leaveGo', 'Leave {project}', { project: name() }), { variant: 'danger', disabled: live.busy.has('leave') }) + button('leave-cancel', jt('team.projects.cancel', 'Cancel'))) : '';
+      return '<section data-team-project-section="leave">' + row + sure + note(live.notes.leave) + '</section>';
+    }
+
+    const deleteFact = () => jt('team.projects.deleteFact', 'Deletes its conversations and archives its channel. Its files go to the host’s trash for 7 days.');
     // `conversations`: the count this client knows, or null (the owner's page for a project they are not in).
-    function deleteSection(conversations) {
-      const body = '<p class="team-page__fact">' + escapeHtml(jt('team.projects.deleteFact', 'Deletes its conversations and archives its channel. Its files go to the host’s trash for 7 days.')) + '</p>';
+    function deleteConfirm(conversations) {
       const params = { project: name() };
       const sentence = conversations === null
         ? jt('team.projects.deleteConfirmNoCount', 'Delete {project}? Its conversations are deleted and its channel is archived for everyone. Its files stay in the host’s trash for 7 days, where only the host’s owner can get them back.', params)
         : jtn('team.projects.deleteConfirm', conversations, params, 'Delete {project}? Its {count} conversation is deleted and its channel is archived for everyone. Its files stay in the host’s trash for 7 days, where only the host’s owner can get them back.',
           'Delete {project}? Its {count} conversations are deleted and its channel is archived for everyone. Its files stay in the host’s trash for 7 days, where only the host’s owner can get them back.');
-      const confirm = live.confirmDelete ? column.confirmBlock(jt('team.projects.deleteGo', 'Delete {project}', params), sentence,
-        button('delete-go', jt('team.projects.deleteGo', 'Delete {project}', params), { variant: 'danger', disabled: live.busy.has('delete') }) + button('delete-cancel', jt('team.projects.cancel', 'Cancel')))
-        : '<div class="team-page__acts">' + button('delete', jt('team.projects.delete', 'Delete project…'), { title: jt('team.projects.deleteTitle', 'Delete {project} for everyone', params) }) + '</div>';
-      return section('delete', jt('team.projects.deleteHeading', 'Delete this project'), body + confirm + note(live.notes.delete));
+      return column.confirmBlock(jt('team.projects.deleteGo', 'Delete {project}', params), sentence,
+        button('delete-go', jt('team.projects.deleteGo', 'Delete {project}', params), { variant: 'danger', disabled: live.busy.has('delete') }) + button('delete-cancel', jt('team.projects.cancel', 'Cancel')));
     }
 
-    // D2: an admin's rarely used sections fold under their own heading (Settings > Team's markup). A fold is open when the
-    // person opened it, or from the redraw where a confirm, a note or an undo row first shows in it.
-    function fold(id, html) {
-      const head = html && /<h3>([^<]*?)(?: <span class="team-set-count">([^<]*)<\/span>)?<\/h3>/.exec(html);
-      if (!head) return html;
-      // More to answer than at the last draw (a confirm, a note, an undo row, another waiting request) opens it.
-      const needs = (html.match(/team-set-confirm|team-set-note|data-project-action="rule-undo"|data-project-action="rule-decline"/g) || []).length;
-      if (needs > (live.needed.get(id) || 0)) live.open.add(id);
-      live.needed.set(id, needs);
-      // The summary is the heading people see and hear; the section's own h3 is clipped, so it is hidden from readers too.
-      return teamView.foldMarkup(id, { title: head[1], count: head[2], open: live.open.has(id), summaryId: 'teamProjectFold_' + id,
-        body: html.replace('<h3>', '<h3 aria-hidden="true">') });
+    // Delete, a row of the last group (a project's admin, or the team owner); its confirm and a refusal's note follow it.
+    function deleteRow(conversations) {
+      const heading = jt('team.projects.deleteHeading', 'Delete this project');
+      const row = inv().settingsField({ variant: 'row', id: 'teamProjectDelete', label: heading, help: deleteFact(),
+        controlHtml: button('delete', jt('team.projects.delete', 'Delete project…'), { title: jt('team.projects.deleteTitle', 'Delete {project} for everyone', { project: name() }) }) });
+      // The row's title is the group's only naming of it (as the leave row's is): no second heading for the same words.
+      return '<section data-team-project-section="delete">' + row + (live.confirmDelete ? deleteConfirm(conversations) : '') + note(live.notes.delete) + '</section>';
     }
 
-    // D2: members, rules and the latest activity in one line, each fact a link to its section; only when all three are known.
+    // The owner's page for a project they are not in (its confirm stands where its button was).
+    function deleteSection() {
+      return section('delete', jt('team.projects.deleteHeading', 'Delete this project'), '<p class="team-page__fact">' + escapeHtml(deleteFact()) + '</p>'
+        + deleteConfirm(null) + note(live.notes.delete));
+    }
+
+    // D2, C4: members, approvals (the review mode and the rules) and the latest activity in one line, each fact a link to its group; only when all are known.
     function summaryLine() {
       const count = rules ? rules.count() : null;
       const latest = activity ? activity.latest() : null;
-      if (!live.members || count === null || latest === null) return '';
+      const mode = review ? review.mode() : null; // '' after a failed read: the fact says the rules only
+      if (!live.members || count === null || latest === null || mode === null) return '';
+      const word = mode === 'second_eyes' ? jt('team.review.mode.secondEyes', 'Second Eyes') + ' · ' : mode ? jt('team.review.mode.standard', 'Standard') + ' · ' : '';
       const facts = [{ id: 'members', label: jt('team.projects.members', 'Members'), value: number(live.members.length) + ' · ' + jt('team.projects.youAdmin', 'you are an admin') },
-        { id: 'rules', label: jt('team.rules.heading', 'Always allowed'), value: count ? jtn('team.rules.count', count, {}, '{count} rule', '{count} rules') : jt('team.projects.summaryNoRules', 'No rules') },
+        { id: 'rules', label: jt('team.projects.summaryApprovals', 'Approvals'), value: word + (count ? jtn('team.rules.count', count, {}, '{count} rule', '{count} rules') : jt('team.projects.summaryNoRules', 'No rules')) },
         { id: 'activity', label: jt('team.activity.heading', 'Activity'), value: latest ? jt('team.projects.summaryLatest', 'latest {time}', { time: ctx().timeText(latest) }) : jt('team.projects.summaryNothing', 'Nothing yet') }];
       return teamView.summaryLine(facts, (id) => 'data-project-action="summary-jump" data-jump="' + id + '"');
     }
 
-    // A summary link opens the fold that holds its section and moves the focus to its visible heading.
+    // A place in Settings: its group is shown, then its heading takes the focus.
     function jump(id) {
-      if (id !== 'members') live.open.add(id);
+      groups.choose(viewKey, groups.groupOf(id));
       draw();
-      const heading = root.querySelector('[data-team-fold="' + id + '"] > summary') || root.querySelector('[data-team-project-section="' + id + '"] > h3');
+      const heading = root.querySelector('[data-team-project-section="' + id + '"] > h4');
       if (!heading) return;
       heading.setAttribute('tabindex', '-1');
       heading.focus({ preventScroll: true });
@@ -280,15 +293,18 @@
       const role = r.role === 'owner' ? 'admin' : r.role;
       const conversations = s.conversations.filter((c) => c.project_id === projectId).length;
       const deleting = s.deleting.has(projectId) ? '<p class="team-note-line" role="status">' + escapeHtml(jt('team.projects.deleting', 'This project is being deleted. Nothing in it can change; the delete finishes when the team’s host next starts.')) + '</p>' : '';
-      const lede = jt('team.projects.settingsLede', 'Who is in {project}, what Jenny may do here without asking, and how changes are reviewed. Admins change these; everyone can read them.', { project: name() });
+      const lede = jt('team.projects.settingsLedeGroups', 'What Jenny knows here, who works in {project}, and what Jenny may do here without asking.', { project: name() });
       const admin = role === 'admin';
+      const mayDelete = admin || isOwner();
       const header0 = { header: header(subLine(role), true), notes: note(live.notes.header) + deleting };
       if (view() === 'home') return { ...header0, home: home ? home.html() : '' };
+      const shown = shownGroups();
+      const waiting = admin && rules ? rules.waiting() : 0;
       return { ...header0, lede: '<p class="team-page__lede">' + escapeHtml(lede) + '</p>' + (admin ? summaryLine() : ''),
-        members: membersSection(role), rules: rules ? (admin ? fold('rules', rules.html()) : rules.html()) : '',
-        review: review ? (admin ? fold('review', review.html()) : review.html()) : '', model: review ? review.modelHtml() : '', files: review && review.filesHtml ? review.filesHtml() : '', pulse: pulse ? pulse.html() : '', brain: brain ? brain.html() : '',
-        commands: homeModule.commandsHtml(), activity: activity ? (admin ? fold('activity', activity.html()) : activity.html()) : '',
-        delete: admin || isOwner() ? (admin ? fold('delete', deleteSection(conversations)) : deleteSection(conversations)) : '' };
+        groups: groups.stripHtml({ value: groups.choice(viewKey, shown), groups: shown, waiting }), ...Object.fromEntries(shown.map((g) => ['head-' + g.id, groups.headHtml(g)])),
+        brain: brain ? brain.html() : '', members: membersSection(role), rules: rules ? rules.html() : '', review: review ? review.html() : '', model: review ? review.modelHtml() : '',
+        pulse: pulse ? pulse.html() : '', files: review && review.filesHtml ? review.filesHtml() : '', commands: commands ? commands.html() : '', activity: activity ? activity.html() : '',
+        leave: leaveSection(role), delete: mayDelete ? deleteRow(conversations) : '' };
     }
 
     function notMemberParts() {
@@ -296,21 +312,22 @@
       return { header: header(''), lede: '<p class="team-page__lede">' + escapeHtml(lede) + '</p>',
         join: '<div class="team-page__acts">' + button('join', jt('team.projects.addMyself', 'Add myself'), { variant: 'primary', title: jt('team.projects.addMyselfTitle', 'Join {project} as an admin', { project: name() }), disabled: live.busy.has('join') })
           + (live.confirmDelete ? '' : button('delete', jt('team.projects.delete', 'Delete project…'), { title: jt('team.projects.deleteTitle', 'Delete {project} for everyone', { project: name() }) })) + '</div>'
-          + note(live.notes.join) + (live.confirmDelete ? deleteSection(null) : note(live.notes.delete)) };
+          + note(live.notes.join) + (live.confirmDelete ? deleteSection() : note(live.notes.delete)) };
     }
 
     // ------------------------------------------------------------ drawing
 
-    root.innerHTML = OUTSIDE.map((part) => '<div data-page-part="' + part + '"></div>').join('') + '<div class="team-page"><div class="team-page__inner">'
-      + INSIDE.map((part) => '<div data-page-part="' + part + '"></div>').join('') + '</div></div>';
+    root.innerHTML = OUTSIDE.map(groups.partDiv).join('') + '<div class="team-page"><div class="team-page__inner">' + ['lede', 'home', 'groups'].map(groups.partDiv).join('')
+      + groups.frameHtml() + groups.partDiv('join') + '</div></div>';
     const partsEl = Object.fromEntries([...OUTSIDE, ...INSIDE].map((part) => [part, root.querySelector('[data-page-part="' + part + '"]')]));
+    const wrappers = groups.GROUPS.map((g) => [g.id, root.querySelector('[data-team-group="' + g.id + '"]')]);
 
     const dataKey = (el) => (el.dataset ? el.dataset.requestSeq || el.dataset.ruleSeq || el.dataset.memberId || '' : '');
     function focused() {
       const active = root.ownerDocument.activeElement;
       if (!active || !root.contains(active)) return null;
       const part = active.closest('[data-page-part]');
-      const radio = active.closest('.team-page-switch') ? active.dataset.value : '';
+      const radio = active.closest('.team-page-switch, .team-group-tabs') ? active.dataset.value : '';
       return { id: active.id, action: active.dataset ? active.dataset.projectAction || active.dataset.teamTabAction || '' : '', seq: dataKey(active), part: part ? part.dataset.pagePart : '', radio };
     }
     // The control again; else, in the part it was in, a confirm's first field or its Cancel; else the part's first
@@ -319,7 +336,7 @@
       const doc = root.ownerDocument;
       if (!key || (doc.activeElement && doc.activeElement !== doc.body && root.contains(doc.activeElement))) return;
       const part = partsEl[key.part] || root;
-      const same = (key.radio && root.querySelector('.team-page-switch [data-value="' + key.radio + '"]')) || (key.id && doc.getElementById(key.id)) || [...root.querySelectorAll('[data-project-action], [data-team-tab-action]')]
+      const same = (key.radio && part.querySelector('.inv-segmented [data-value="' + key.radio + '"]')) || (key.id && doc.getElementById(key.id)) || [...root.querySelectorAll('[data-project-action], [data-team-tab-action]')]
         .find((el) => (el.dataset.projectAction || el.dataset.teamTabAction) === key.action && dataKey(el) === key.seq);
       const confirm = part.querySelector('.team-set-confirm');
       const next = (same && !same.disabled && same)
@@ -343,6 +360,9 @@
         renders.page += 1;
         renders[part] = (renders[part] || 0) + 1;
       }
+      // Only the chosen group of a member's Settings shows (the others are drawn all the same).
+      const shownGroup = row() && view() === 'settings' ? groups.choice(viewKey, shownGroups()) : '';
+      for (const [id, el] of wrappers) { const hide = id !== shownGroup; if (el.hidden !== hide) el.hidden = hide; }
       refocus(key);
     }
 
@@ -353,10 +373,12 @@
       const el = Array.from(root.querySelectorAll('[data-project-action="' + action + '"]')).find((b) => !memberId || b.dataset.memberId === memberId);
       if (el && !el.disabled) el.focus({ preventScroll: true });
     }
+    // The part that holds the open confirm: Leave's own, or Members (Remove).
+    const confirmPart = (kind) => (kind === 'leave' ? partsEl.leave : partsEl.members);
     function ask(kind, memberId = '') {
       live.confirm = { kind, memberId };
       draw();
-      const cancel = partsEl.members.querySelector('.team-set-confirm [data-project-action$="-cancel"]');
+      const cancel = confirmPart(kind).querySelector('.team-set-confirm [data-project-action$="-cancel"]');
       if (cancel) cancel.focus({ preventScroll: true });
     }
     function closeConfirm() {
@@ -366,7 +388,7 @@
       if (c) focusControl(c.kind === 'leave' ? 'leave' : 'member-remove', c.memberId);
     }
     async function confirmed(kind, memberId, method, payload, after) {
-      await run(kind === 'leave' ? 'leave' : 'remove:' + memberId, 'members', method, payload, after);
+      await run(kind === 'leave' ? 'leave' : 'remove:' + memberId, kind === 'leave' ? 'leave' : 'members', method, payload, after);
       if (live.disposed) return;
       live.confirm = null;
       draw();
@@ -376,6 +398,7 @@
     function onClick(event) {
       if (pulse && pulse.onClick(event)) return;
       if (review && review.onClick(event)) return;
+      if (commands && commands.onClick(event)) return;
       if (brain && brain.onClick(event)) return;
       const target = event.target && event.target.closest ? event.target.closest('[data-project-action]') : null;
       if (!target || target.disabled || !root.contains(target)) return;
@@ -398,8 +421,8 @@
         case 'member-add': void run('add', 'members', 'projectAddMember', { member_id: live.addWho, role: addRoleOf() }, () => readMembers()); return;
         case 'leave': ask('leave'); return;
         case 'leave-go': void confirmed('leave', '', 'projectLeave', {}, () => { store.reread(teamId); onClose(); }); return;
-        case 'delete': live.confirmDelete = true; draw(); return;
-        case 'delete-cancel': live.confirmDelete = false; draw(); return;
+        case 'delete': live.confirmDelete = true; draw(); { const cancel = root.querySelector('[data-project-action="delete-cancel"]'); if (cancel) cancel.focus({ preventScroll: true }); } return;
+        case 'delete-cancel': live.confirmDelete = false; draw(); focusControl('delete'); return;
         case 'delete-go': void run('delete', 'delete', 'projectDelete', {}, () => { store.reread(teamId); onClose(); }); return;
         case 'join': void run('join', 'join', 'projectJoin', { role: 'admin' }, () => store.reread(teamId)); return;
         case 'summary-jump': event.preventDefault(); openAt({ view: 'settings', section: target.dataset.jump }); return;
@@ -424,10 +447,14 @@
     function openAt(options) {
       const o = options && typeof options === 'object' ? options : {};
       setView(o.view === 'settings' || o.section || o.decisionId ? 'settings' : o.view === 'home' ? 'home' : view());
-      if (typeof o.decisionId === 'string' && o.decisionId && brain) brain.reveal(o.decisionId);
+      if (typeof o.decisionId === 'string' && o.decisionId && brain) { groups.choose(viewKey, 'knows'); draw(); brain.reveal(o.decisionId); }
       else if (typeof o.section === 'string' && o.section) jump(o.section === 'brain' ? 'brief' : o.section);
     }
-    const onSegment = (event) => { const d = event.detail; if (d && d.id === 'teamProjectView') setView(d.value); };
+    function onSegment(event) {
+      const d = event.detail;
+      if (d && d.id === 'teamProjectView') setView(d.value);
+      else if (d && d.id === 'teamProjectGroup') { groups.choose(viewKey, d.value); draw(); }
+    }
 
     function onChange(event) {
       const target = event.target;
@@ -443,22 +470,23 @@
       }
     }
 
-    // A fold's own `toggle` (it does not bubble) keeps `live.open`, so a redraw writes the `open` the person left.
-    function onToggle(event) {
-      if (brain && brain.onToggle(event)) return;
-      const el = event.target;
-      const id = el && el.tagName === 'DETAILS' ? el.getAttribute('data-team-fold') : null;
-      if (id) { if (el.open) live.open.add(id); else live.open.delete(id); }
-    }
+    // Decisions' Archived fold keeps its own `toggle` (it does not bubble).
+    const onToggle = (event) => { if (brain) brain.onToggle(event); };
 
     function onKeydown(event) {
       if (brain && brain.onKeydown(event)) return;
       if (review && review.onKeydown(event)) return;
+      if (commands && commands.onKeydown(event)) return;
       const link = event.key === ' ' && event.target && event.target.closest ? event.target.closest('[data-project-action="summary-jump"]') : null;
       if (link) { event.preventDefault(); link.click(); return; } // Space presses a link like a button
-      if ((event.key === 'Escape' || event.key === 'Esc') && live.confirm && event.target && event.target.closest && event.target.closest('.team-set-confirm') && partsEl.members.contains(event.target)) {
+      if ((event.key === 'Escape' || event.key === 'Esc') && live.confirm && event.target && event.target.closest && event.target.closest('.team-set-confirm') && confirmPart(live.confirm.kind).contains(event.target)) {
         event.preventDefault();
         closeConfirm();
+        return;
+      }
+      if ((event.key === 'Escape' || event.key === 'Esc') && live.confirmDelete && event.target && event.target.closest && event.target.closest('.team-set-confirm')) {
+        event.preventDefault();
+        onClick({ target: root.querySelector('[data-project-action="delete-cancel"]') });
         return;
       }
       if (event.target && event.target.id === RENAME_ID) {
@@ -485,7 +513,7 @@
           const key = JSON.stringify(row());
           if (key !== live.rowKey) { live.rowKey = key; readMembers(); }
         }
-        if (change.type === 'settings' && change.project_id === projectId) { for (const part of [pulse, review, rules]) if (part) void part.refresh(); return; }
+        if (change.type === 'settings' && change.project_id === projectId) { for (const part of [pulse, review, commands, rules]) if (part) void part.refresh(); return; }
         if (change.type === 'brain' && change.project_id === projectId) { if (brain) void brain.refresh(change.rev); return; }
         if ((change.type === 'rules' || change.type === 'requests') && change.project_id === projectId) {
           if (rules) void rules.refresh();
@@ -508,8 +536,8 @@
         if (live.disposed) return;
         live.disposed = true;
         for (const [type, handler, capture] of listeners) root.removeEventListener(type, handler, capture);
-        for (const part of [rules, activity, pulse, brain, review, home]) if (part) part.dispose();
-        rules = activity = pulse = brain = review = home = null;
+        for (const part of [rules, activity, pulse, brain, review, commands, home]) if (part) part.dispose();
+        rules = activity = pulse = brain = review = commands = home = null;
         reader.dispose();
       },
     };

@@ -91,6 +91,7 @@ function createLspHost({
   }
 
   function setState(session, state, reason = '') {
+    if (session.state === state && session.reason === reason) return; // nothing changed: nothing to say
     session.state = state;
     session.reason = reason;
     log('info', 'lsp.state', { language: session.language, state, reason });
@@ -111,7 +112,7 @@ function createLspHost({
     session = {
       key, root, language, state: 'stopped', reason: '', helperId: null, release: null, server: null,
       capabilities: null, mapper: null, nextId: 1, pending: new Map(), docs: new Map(), generation: 0,
-      restarts: 0, readyAt: 0, notBefore: 0, starting: null, restartTimer: null, pulls: new Map(),
+      restarts: 0, readyAt: 0, notBefore: 0, starting: null, restartTimer: null, pulls: new Map(), refreshProbe: false,
     };
     sessions.set(key, session);
     return session;
@@ -329,11 +330,12 @@ function createLspHost({
   }
 
   async function start(session) {
-    setState(session, 'starting');
     const stopped = (reason) => {
       if (session.state !== 'off') setState(session, 'stopped', reason);
       return fail(session.reason);
     };
+    const refresh = session.refreshProbe === true; // an owner Restart asks the resolver to look again, once
+    session.refreshProbe = false;
     let helperId = null;
     try {
       const trust = await checkTrust(session.root);
@@ -344,9 +346,10 @@ function createLspHost({
       const projectLocal = [...session.docs.values()].some((doc) => doc.holders.has('editor'));
       const resolved = tools
         ? await resolveContainerServer({ language: session.language, exec: tools.exec, workspaceFolder: tools.paths.workspaceFolder, projectLocal })
-        : await resolveServer({ root: session.root, language: session.language, env, projectLocal });
+        : await resolveServer({ root: session.root, language: session.language, env, projectLocal, ...(refresh ? { refresh: true } : {}) });
       if (!resolved?.ok) return stopped(resolved?.code || 'not_found');
       if (disposed) return stopped('disposed');
+      setState(session, 'starting');
       wire();
       session.server = resolved.server;
       const launch = launchFor(tools, resolved.server, env);
@@ -519,6 +522,7 @@ function createLspHost({
     if (session) {
       await endSession(session);
       session.restarts = 0;
+      session.refreshProbe = true;
       if (session.state === 'off') setState(session, 'stopped', '');
     }
     const started = await ensure(root, language);

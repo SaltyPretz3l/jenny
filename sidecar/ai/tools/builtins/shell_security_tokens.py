@@ -145,6 +145,17 @@ def _redirect_target(command: str, target_index: int, *, powershell: bool) -> st
     return _strip_surrounding_quotes(argv[0])
 
 
+def is_null_device(
+    target: str | None, *, powershell: bool, windows: bool = os.name == "nt"
+) -> bool:
+    """Whether *target* discards output in this shell: `nul` on Windows, `/dev/null`
+    elsewhere, `$null` in PowerShell. Elsewhere each is an ordinary file name."""
+    value = (target or "").lower()
+    if powershell and value == "$null":
+        return True
+    return value == ("nul" if windows else "/dev/null")
+
+
 def _has_truncating_redirect(
     command: str,
     *,
@@ -172,9 +183,13 @@ def _has_truncating_redirect(
                 escape_run = 0
                 i += 1
                 continue
+            target = _redirect_target(command, target_index, powershell=powershell)
+            if is_null_device(target, powershell=powershell):
+                escape_run = 0
+                i += 1
+                continue
             if not sensitive_only:
                 return True
-            target = _redirect_target(command, target_index, powershell=powershell)
             if target is not None and _path_basename(target).lower().endswith(
                 _CONTENT_TRUNCATION_SUFFIXES
             ):

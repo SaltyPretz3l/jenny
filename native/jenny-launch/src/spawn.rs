@@ -9,16 +9,16 @@ use std::mem::{size_of, zeroed};
 use std::ptr::{null, null_mut};
 
 use windows_sys::Win32::Foundation::{
-    GetLastError, ERROR_BROKEN_PIPE, ERROR_NO_DATA, ERROR_PIPE_NOT_CONNECTED, HANDLE, WAIT_OBJECT_0,
+    GetLastError, ERROR_BROKEN_PIPE, ERROR_NO_DATA, ERROR_PIPE_NOT_CONNECTED, WAIT_OBJECT_0,
 };
 use windows_sys::Win32::Storage::FileSystem::WriteFile;
 use windows_sys::Win32::System::Threading::{
-    CreateProcessW, DeleteProcThreadAttributeList, GetExitCodeProcess,
-    InitializeProcThreadAttributeList, TerminateProcess, UpdateProcThreadAttribute,
-    WaitForSingleObject, CREATE_UNICODE_ENVIRONMENT, EXTENDED_STARTUPINFO_PRESENT, INFINITE,
-    LPPROC_THREAD_ATTRIBUTE_LIST, PROCESS_INFORMATION, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+    CreateProcessW, GetExitCodeProcess, TerminateProcess, WaitForSingleObject,
+    CREATE_UNICODE_ENVIRONMENT, EXTENDED_STARTUPINFO_PRESENT, INFINITE, PROCESS_INFORMATION,
     STARTF_USESTDHANDLES, STARTUPINFOEXW, STARTUPINFOW,
 };
+
+use jenny_win_proc::{cmdline::wide, HandleListAttribute};
 
 use crate::cmdline::{env_block, target_command_line};
 use crate::handles::{input_pipe, open_nul, target_outputs, OwnedHandle};
@@ -53,72 +53,6 @@ pub fn run(request: &Request) -> i32 {
     }
 }
 
-/// Keeps a process-thread attribute list alive, and its handle array with it.
-struct HandleListAttribute {
-    list: Vec<usize>,
-    _handles: Vec<HANDLE>,
-}
-
-impl HandleListAttribute {
-    fn new(mut handles: Vec<HANDLE>) -> Option<Self> {
-        let mut size: usize = 0;
-        // SAFETY: a null list with a valid size out pointer is the documented
-        // way to query the required buffer size; the call is expected to
-        // report failure while filling `size`.
-        unsafe {
-            InitializeProcThreadAttributeList(null_mut(), 1, 0, &mut size);
-        }
-        if size == 0 {
-            return None;
-        }
-        // usize storage keeps the buffer pointer-aligned.
-        let mut list = vec![0usize; size.div_ceil(size_of::<usize>())];
-        let pointer = list.as_mut_ptr() as LPPROC_THREAD_ATTRIBUTE_LIST;
-        // SAFETY: `pointer` addresses a zeroed, aligned buffer of at least
-        // `size` bytes, as the size query requested; `size` is a valid out
-        // pointer.
-        if unsafe { InitializeProcThreadAttributeList(pointer, 1, 0, &mut size) } == 0 {
-            return None;
-        }
-        // From here the list is initialised, so `Drop` must delete it.
-        let handle_bytes = handles.len() * size_of::<HANDLE>();
-        let handle_array = handles.as_mut_ptr() as *const c_void;
-        let mut attribute = Self {
-            list,
-            _handles: handles,
-        };
-        // SAFETY: the list was initialised above; `handle_array` points into
-        // the Vec that `attribute` now owns and keeps alive (moving a Vec
-        // does not move its heap buffer); the byte size matches the array;
-        // the optional out pointers are null.
-        let updated = unsafe {
-            UpdateProcThreadAttribute(
-                attribute.as_ptr(),
-                0,
-                PROC_THREAD_ATTRIBUTE_HANDLE_LIST as usize,
-                handle_array,
-                handle_bytes,
-                null_mut(),
-                null(),
-            )
-        };
-        (updated != 0).then_some(attribute)
-    }
-
-    fn as_ptr(&mut self) -> LPPROC_THREAD_ATTRIBUTE_LIST {
-        self.list.as_mut_ptr() as LPPROC_THREAD_ATTRIBUTE_LIST
-    }
-}
-
-impl Drop for HandleListAttribute {
-    fn drop(&mut self) {
-        // SAFETY: `list` was initialised by `InitializeProcThreadAttributeList`
-        // in `new` and is deleted exactly once, here; a value that failed
-        // before initialisation is never constructed.
-        unsafe { DeleteProcThreadAttributeList(self.as_ptr()) };
-    }
-}
-
 /// Create the target. Returns its process handle and, when the request has
 /// input, the write end of its stdin pipe. Every other handle opened here is
 /// closed before returning.
@@ -127,15 +61,8 @@ fn start_target(request: &Request) -> Option<(OwnedHandle, Option<OwnedHandle>)>
         Some(pairs) => Some(env_block(pairs)?),
         None => None,
     };
-    let mut command_line: Vec<u16> = target_command_line(&request.argv)
-        .encode_utf16()
-        .chain(std::iter::once(0))
-        .collect();
-    let directory: Vec<u16> = request
-        .cwd
-        .encode_utf16()
-        .chain(std::iter::once(0))
-        .collect();
+    let mut command_line = wide(&target_command_line(&request.argv));
+    let directory = wide(&request.cwd);
 
     let (stdin_read, stdin_write) = if request.input.is_some() {
         let (read, write) = input_pipe()?;

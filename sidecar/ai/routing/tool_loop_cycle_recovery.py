@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
-from sidecar.ai.error_codes import CMP_TOOL_BACKGROUND_NOT_FOUND
+from sidecar.ai.error_codes import CMP_TOOL_BACKGROUND_NOT_FOUND, CMP_TOOL_DISABLED
 
 _STATUS_TOOLS_WITH_MISSING_IDENTIFIERS = (
     "check_background_job",
@@ -17,9 +18,15 @@ def discovery_generation_payload(
     phase: str,
     tool_payload: list[dict[str, Any]],
     tool_contract: Any,
+    *,
+    cache_enabled: bool = False,
 ) -> list[dict[str, Any]]:
-    """Offer only discovery during the first cycle-recovery generation."""
-    if phase != "discover":
+    """Offer only discovery during the first cycle-recovery generation.
+
+    With prompt caching on, the identical tool payload is kept (changing the tools
+    prefix would discard the cached prompt) and ``discovery_gate`` enforces the rule.
+    """
+    if phase != "discover" or cache_enabled:
         return tool_payload
     entry = tool_contract.entry("tool_search")
     schema = getattr(entry, "prompt_schema", None)
@@ -54,6 +61,50 @@ def next_recovery_payload(
             ]
         return "done", []
     return "done", []
+
+
+def discovery_gate(loop: Any, result: Any, *, last_error_output: str | None) -> tuple[Any, bool]:
+    """Pre-dispatch: with a cached full payload, settle every non-``tool_search`` call unrun.
+
+    Only while a cached loop is in the discover phase. Returns ``(result, ended)``: ``ended``
+    when no call is left, in which case discovery found nothing and the phase moves to wind-down.
+    """
+    if not (
+        loop.cycle_hint_attempted
+        and loop.cycle_recovery_phase == "discover"
+        and loop.prompt_cache_enabled
+    ):
+        return result, False
+    # Deferred: keeps this leaf off the recovery module's import graph.
+    from sidecar.ai.routing import tool_loop_recovery
+
+    allowed = tuple(call for call in result.tool_calls if call.tool_id == "tool_search")
+    rejected = tuple(call for call in result.tool_calls if call.tool_id != "tool_search")
+    if not rejected:
+        return result, False
+    tool_loop_recovery.record_failed_tool_calls(
+        loop,
+        result,
+        rejected,
+        error_code=CMP_TOOL_DISABLED,
+        output_for_call=lambda call: (
+            f"Tool '{call.tool_id}' was not executed: the last tool calls repeated without "
+            "new information, so only tool_search is allowed for this step. Search for the "
+            "tool you need, or answer from the results you already have."
+        ),
+        metadata={"failure_class": "denied", "cycle_recovery": True},
+    )
+    if allowed:
+        return replace(result, tool_calls=allowed), False
+    loop.cycle_recovery_phase, loop.tool_payload = next_recovery_payload(
+        phase=loop.cycle_recovery_phase,
+        resolution_context=loop.tool_resolution_context,
+        baseline_undeferred=loop.cycle_recovery_baseline_undeferred,
+        tool_contract=loop.tool_contract,
+        outcomes=[],
+    )
+    tool_loop_recovery.finish_all_blocked_iteration(loop, rejected, last_error_output)
+    return replace(result, tool_calls=()), True
 
 
 class MissingStatusCounter:

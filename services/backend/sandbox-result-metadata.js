@@ -9,6 +9,7 @@ function normalizeSandboxResultMetadata(value) {
   if (/^[a-f0-9-]{36}$/u.test(source.job_id || '')) result.job_id = source.job_id;
   if (Number.isInteger(source.exit_code) && source.exit_code >= -255 && source.exit_code <= 255) result.exit_code = source.exit_code;
   if (/^[a-z_]{1,100}$/u.test(source.reason || '')) result.reason = source.reason;
+  if (Number.isSafeInteger(source.omitted_count) && source.omitted_count >= 0) result.omitted_count = source.omitted_count;
   return { execution: result };
 }
 module.exports = { normalizeSandboxResultMetadata };

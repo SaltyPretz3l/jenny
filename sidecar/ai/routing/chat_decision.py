@@ -16,7 +16,6 @@ from typing import Any
 from sidecar.ai import config_models as _config_models
 from sidecar.ai.context import history_reframe as _history_reframe
 from sidecar.ai.context import messages as _context_messages
-from sidecar.ai.context import prompt_modes as _prompt_modes
 from sidecar.ai.context import runtime_overlays as _runtime_overlays
 from sidecar.ai.context.prompt_cache import resolve_current_date
 from sidecar.ai.routing import chat_decision_phases as _phases
@@ -39,14 +38,11 @@ from sidecar.runtime.chat_decision_support import (
     StructuredSystemPrompt,
     ToolResolutionContext,
     budget_meter_fields,
-    build_search_index,
-    compute_deferral_set,
     estimate_messages_tokens,
     is_feature_flag_enabled,
-    normalize_deferral_mode,
     policy_for_mode,
+    resolve_request_tool_contract,
     run_tool_loop,
-    scan_history_for_undeferrals,
 )
 from sidecar.runtime.chat_models import ChatRequestContext
 
@@ -59,25 +55,18 @@ compact_semantic_messages_with_report = _context_messages.compact_semantic_messa
 build_context_block_system_messages = _context_messages.build_context_block_system_messages
 resolve_personality_rendered = _context_messages.resolve_personality_rendered
 RuntimeOverlayLogContext = _runtime_overlays.RuntimeOverlayLogContext
-append_mode_runtime_system_messages = _prompt_modes.append_mode_runtime_overlays
-append_approved_plan_runtime_system_message = _prompt_modes.append_approved_plan_runtime_overlay
 build_prompt_memory_recall_system_message = (
     _runtime_overlays.build_prompt_memory_recall_system_message
 )
 append_repository_delta_runtime_system_message = (
     _runtime_overlays.append_repository_delta_runtime_system_message
 )
-append_model_identity_runtime_system_message = (
-    _runtime_overlays.append_model_identity_runtime_system_message
-)
-append_session_environment_runtime_system_message = (
-    _runtime_overlays.append_session_environment_runtime_system_message
-)
 append_interrupted_turn_receipts_runtime_system_message = (
     _runtime_overlays.append_interrupted_turn_receipts_runtime_system_message
 )
 ContextCompactionStartedEvent = _loop_events.ContextCompactionStartedEvent
 ContextCompactedEvent = _loop_events.ContextCompactedEvent
+build_leading_runtime_overlays = _system_messages.build_leading_runtime_overlays
 build_request_system_messages = _system_messages.build_request_system_messages
 split_context_blocks = _system_messages.split_context_blocks
 TurnPromptInput = _turn_prompt.TurnPromptInput
@@ -148,15 +137,15 @@ def _build_runtime_overlay_messages(
     request_id: str,
     session_id: str | None,
 ) -> list[str]:
-    runtime_system_messages: list[str] = []
-    append_mode_runtime_system_messages(
-        runtime_system_messages, request_context=request_context, config=kernel._config
+    runtime_system_messages = build_leading_runtime_overlays(
+        kernel,
+        request_context,
+        tool_payload=tool_payload,
+        request_id=request_id,
+        session_id=session_id,
+        log_logger=logger,
+        component="ai.router",
     )
-    if not bool(getattr(request_context, "plan_mode", False)):
-        append_approved_plan_runtime_system_message(
-            runtime_system_messages,
-            approved_plan=getattr(request_context, "approved_plan", None),
-        )
     memory_message = build_prompt_memory_recall_system_message(
         context_builder=kernel._context_builder,
         memory_store=getattr(kernel, "_memory_store", None),
@@ -172,34 +161,6 @@ def _build_runtime_overlay_messages(
     )
     if memory_message:
         runtime_system_messages.append(memory_message)
-    # Resolve model identity on every turn and depth; the helper is flag-gated
-    # and fail-closed because requests may be served by different engines.
-    append_model_identity_runtime_system_message(
-        runtime_system_messages,
-        config=kernel._config,
-        log_context=RuntimeOverlayLogContext(
-            logger=logger,
-            component="ai.router",
-            event="ai.router.model_identity_overlay_failed",
-            request_id=request_id,
-            session_id=session_id,
-        ),
-    )
-    append_session_environment_runtime_system_message(
-        runtime_system_messages,
-        config=kernel._config,
-        context_builder=kernel._context_builder,
-        execution_context=request_context.execution_context,
-        tool_schemas=tool_payload,
-        session_id=session_id,
-        log_context=RuntimeOverlayLogContext(
-            logger=logger,
-            component="ai.router",
-            event="ai.router.session_environment_overlay_failed",
-            request_id=request_id,
-            session_id=session_id,
-        ),
-    )
     # Repo-delta orientation overlay: depth-0 turns only (a per-session repo
     # signal would be noise repeated for every sub-agent), and only when a
     # session_id is present. Fail-closed inside the helper.
@@ -277,52 +238,6 @@ def _resolve_request_context(
         pinned_current_date = resolve_current_date()
         request_context = replace(request_context, current_date=pinned_current_date)
     return request_context, pinned_current_date
-
-
-def _resolve_tool_contract(
-    kernel: Any,
-    *,
-    request_context: ChatRequestContext,
-    tool_search_enabled: bool,
-    messages: list[dict[str, object]],
-    canonical_session_messages: list[dict[str, object]] | None,
-) -> tuple[Any, ToolResolutionContext | None]:
-    """Assemble the base contract, resolve tool-search deferrals, return the final contract."""
-    base_tool_contract = kernel._assemble_tool_contract(
-        request_context=request_context,
-        resolution_context=None,
-        include_deferred_tools=False,
-    )
-    tool_resolution_context = None
-    if tool_search_enabled:
-        ordered_descriptors = base_tool_contract.filtered_descriptors
-        deferral_mode = normalize_deferral_mode(kernel._config.tool_search_mode)
-        history_for_undeferrals = canonical_session_messages or messages
-        deferred_names = compute_deferral_set(
-            deferral_mode,
-            ordered_descriptors,
-            frozenset(
-                descriptor.name
-                for descriptor in ordered_descriptors
-                if descriptor.availability.defer_eligible is not True
-            ),
-            context_window=(
-                kernel._config.context_length or kernel._engine.get_model_context_length() or 0
-            ),
-            tool_token_threshold_pct=kernel._config.tool_search_auto_threshold_pct,
-        )
-        tool_resolution_context = ToolResolutionContext(
-            deferred_names=deferred_names,
-            un_deferred_names=set(scan_history_for_undeferrals(history_for_undeferrals)),
-            search_index=(
-                build_search_index(deferred_names, ordered_descriptors) if deferred_names else None
-            ),
-        )
-    tool_contract = kernel._assemble_tool_contract(
-        request_context=request_context,
-        resolution_context=tool_resolution_context,
-    )
-    return tool_contract, tool_resolution_context
 
 
 def _make_budget_initializer(
@@ -458,21 +373,23 @@ def build_chat_decision(
     feature_flags = kernel._config.feature_flags or {}
     prompt_cache_enabled = is_feature_flag_enabled(feature_flags, FEATURE_PROMPT_CACHE)
     tool_search_enabled = _phases._is_tool_search_enabled(kernel, feature_flags)
-    tool_contract, tool_resolution_context = _resolve_tool_contract(
+    tool_contract, tool_resolution_context = resolve_request_tool_contract(
         kernel, request_context=request_context, tool_search_enabled=tool_search_enabled,
-        messages=messages, canonical_session_messages=canonical_session_messages,
+        history=canonical_session_messages or messages,
     )
     tool_payload = list(tool_contract.prompt_schemas)
     tool_statuses = tool_contract.status_entries
     context_block_messages, trailing_context_blocks, personality_rendered = (
-        _phases._build_context_messages(kernel, request_context=request_context)
+        _phases._build_context_messages(
+            kernel, request_context=request_context, tool_statuses=tuple(tool_statuses)
+        )
     )
     runtime_system_messages = _build_runtime_overlay_messages(
         kernel, request_context, tool_payload=tool_payload,
         latest_user_content=latest_user_content, request_id=request_id, session_id=session_id,
     )
-    turn_prompt_input = TurnPromptInput(
-        kernel=kernel, request_context=request_context, learned_lessons=learned_lessons,
+    turn_prompt_input = TurnPromptInput.from_kernel(
+        kernel, request_context=request_context, learned_lessons=learned_lessons,
         prompt_cache_enabled=prompt_cache_enabled, pinned_current_date=pinned_current_date,
         latest_user_content=latest_user_content,
         trailing_context_blocks=trailing_context_blocks,
@@ -490,6 +407,7 @@ def build_chat_decision(
         tool_statuses=tuple(tool_statuses),
         runtime_system_messages=runtime_system_messages,
         personality_rendered=personality_rendered,
+        is_sub_agent=_turn_prompt.is_sub_agent_surface(request_context),
         skill_invocation=request_context.skill_invocation,
         context_block_messages=context_block_messages,
         history=semantic_history,

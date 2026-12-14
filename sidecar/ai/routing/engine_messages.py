@@ -17,10 +17,7 @@ from sidecar.ai.routing.vision_turn import (
 )
 from sidecar.ai.tools.sanitization import has_control_tokens
 from sidecar.ai.tools.schema_examples import format_tool_call_example
-from sidecar.ai.tools.tool_families import (
-    aliases_for_tool,
-    find_tool_alias_index,
-)
+from sidecar.ai.tools.tool_families import aliases_for_tool, find_tool_alias_index
 from sidecar.runtime.local_engine.messages import demote_non_leading_system_messages
 
 logger = logging.getLogger(__name__)
@@ -537,7 +534,7 @@ def build_tool_use_nudge(
 
 
 def _apply_row_fields(entry: EngineMessage, message: dict[str, object], images: list[Any]) -> None:
-    """Tool-row fields; the turn's *images* plus a steered user row's own (row 180)."""
+    """Tool-row fields; a steered user row's own images (row 180), then the turn's *images*."""
     tool_call_id, name = message.get("tool_call_id"), message.get("name")
     if entry["role"] == "tool" and isinstance(tool_call_id, str):
         entry["tool_call_id"] = tool_call_id
@@ -546,17 +543,18 @@ def _apply_row_fields(entry: EngineMessage, message: dict[str, object], images: 
     if entry["role"] == "tool" and message.get("is_error") is True:
         entry["is_error"] = True
     own = message.get("images") if entry["role"] == "user" else None
-    if all_images := [*images, *(own if isinstance(own, list) else [])]:
+    if all_images := [*(own if isinstance(own, list) else []), *images]:  # video stills stay last
         entry["images"] = all_images
 
 
-def engine_messages(
+def engine_messages(  # noqa: PLR0913 - one keyword per current-turn media kind.
     messages: list[dict[str, object]],
     *,
     primary_system_text: str,
     vision_images: Sequence[Any] = (),
     vision_anchor_text: str | None = None,
     audio_clips: Sequence[Any] = (),
+    video_note: Any = None,
 ) -> list[EngineMessage]:
     has_media = bool(vision_images or audio_clips)
     anchor_index = None
@@ -596,5 +594,7 @@ def engine_messages(
         _apply_row_fields(entry, message, list(vision_images) if anchored else [])
         if anchored and audio_clips:
             entry["audio"] = list(audio_clips)
+        if anchored and vision_images and video_note is not None:
+            entry["video_note"] = video_note
         normalized.append(entry)
     return normalized

@@ -142,8 +142,10 @@
 
   /** Returns true when the container has a sketch block and its host was asked to draw it. */
   function renderSketchBlocks(container, options) {
-    renderBoardBlocks(container, options);
-    renderMockupBlocks(container, options);
+    if (!(options && options.blocks === 'diagrams')) {
+      renderBoardBlocks(container, options);
+      renderMockupBlocks(container, options);
+    }
     if (!sketchBlocksEnabled || !container || typeof container.querySelector !== 'function'
       || !container.querySelector(SKETCH_CODE_SELECTOR)) {
       return false;
@@ -206,7 +208,7 @@
   }
 
   // The frame utils are a startup script; loaded here only if a page lacks them.
-  const MOCKUP_LOADS = [['renderer/features/renderer-html-artifact-frame-utils.js', 'rendererHtmlArtifactFrameUtils'], ['renderer/features/renderer-mockup-block.js', 'rendererMockupBlock']];
+  const MOCKUP_LOADS = [['shared/html-artifact-csp.js', 'jennyHtmlArtifactCsp'], ['renderer/features/renderer-html-artifact-frame-utils.js', 'rendererHtmlArtifactFrameUtils'], ['renderer/features/renderer-mockup-block.js', 'rendererMockupBlock']];
 
   /** Returns true when the container has a mockup block and its module was asked to show it. */
   function renderMockupBlocks(container, options) {

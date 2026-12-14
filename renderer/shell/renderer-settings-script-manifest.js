@@ -27,18 +27,21 @@
   const teamChatStoreScript = Object.freeze(['renderer/team/renderer-team-chat-store.js', 'rendererTeamChatStore']);
   // Its read marks (E59), loaded right before it wherever it loads.
   const teamChatReadsScript = Object.freeze(['renderer/team/renderer-team-chat-reads.js', 'rendererTeamChatReads']);
+  // Its typing and Jenny's stream frames (row 236 W4.2), loaded right before it, after the read marks.
+  const teamChatLiveScript = Object.freeze(['renderer/team/renderer-team-chat-live.js', 'rendererTeamChatLive']);
   // Slice 6-7: model sharing's store, with the gate (the tab's number), the tab (its notice) and the page; its words are
   // the team strings' `modelWords`; the Library's rows load with the gate's list only.
   const teamModelStoreScript = Object.freeze(['renderer/team/renderer-team-model-store.js', 'rendererTeamModelStore']);
   const teamShareRowsScript = Object.freeze(['renderer/shell/model-library/model-library-share-rows.js', 'modelLibraryShareRows']);
   // The export (2a-6c) loads with the page too, after the channel helpers it shares with the tab: Leave offers it first.
-  const teamSection = Object.freeze([teamReasons, teamStrings, teamStoreScript, teamChatReadsScript, teamChatStoreScript, teamChannelRowMenuScript, teamChannelMenuScript, teamChannelsScript, teamExportScript, teamView, teamOwnerView, teamServerScript,
+  const teamSection = Object.freeze([teamReasons, teamStrings, teamStoreScript, teamChatReadsScript, teamChatLiveScript, teamChatStoreScript, teamChannelRowMenuScript, teamChannelMenuScript, teamChannelsScript, teamExportScript, teamView, teamOwnerView, teamServerScript,
     Object.freeze(['renderer/shell/renderer-settings-team-pairing.js', 'rendererSettingsTeamPairing']), // row 218: the pairing code, the invite picture, the join box
     Object.freeze(['renderer/shell/renderer-settings-team-gpu.js', 'rendererSettingsTeamGpu']), // slice 4e: the GPU groups
     Object.freeze(['renderer/shell/renderer-settings-team-network.js', 'rendererSettingsTeamNetwork']), // slice 5-6: Network
     Object.freeze(['renderer/shell/renderer-settings-team-lifecycle.js', 'rendererSettingsTeamLifecycle']), // 5-6: delete, export
     teamModelStoreScript, Object.freeze(['renderer/shell/renderer-settings-team-models.js', 'rendererSettingsTeamModels']), // 6-7: Model sharing
     Object.freeze(['renderer/shell/renderer-settings-team-files.js', 'rendererSettingsTeamFiles']), // row 123: Project files (file tools on a team host)
+    Object.freeze(['renderer/shell/renderer-settings-team-execution.js', 'rendererSettingsTeamExecution']), // row 145: Project commands, after Project files
     Object.freeze(['renderer/shell/renderer-settings-team-section.js', 'rendererSettingsTeamSection']),
   ]);
   // Settings > Remote Control (row 229): loaded on its own, on the first open of the section (renderer-settings-utils.js
@@ -55,7 +58,7 @@
   // The Team tab (slice 1g-2; the channel since 2a-5a, its composer and actions since 2a-5b): loaded by the gate
   // on the tab's first activation. It shares the strings, the stores and the two Settings views with the page
   // above; each script loads once, search, jump and message links included.
-  const teamTab = Object.freeze([teamReasons, teamStrings, teamStoreScript, teamChatReadsScript, teamChatStoreScript, teamView, teamOwnerView, teamServerScript,
+  const teamTab = Object.freeze([teamReasons, teamStrings, teamStoreScript, teamChatReadsScript, teamChatLiveScript, teamChatStoreScript, teamView, teamOwnerView, teamServerScript,
     teamChannelRowMenuScript, teamChannelMenuScript, teamChannelsScript,
     Object.freeze(['renderer/team/renderer-team-dm-picker.js', 'rendererTeamDmPicker']),
     Object.freeze(['renderer/team/renderer-team-channel-form.js', 'rendererTeamChannelForm']), // row 173: the New channel view
@@ -107,7 +110,10 @@
     Object.freeze(['renderer/team/renderer-team-project-pulse.js', 'rendererTeamProjectPulse']), // row 223 Phase 3: the milestone pulse setting, before the page
     Object.freeze(['renderer/team/renderer-team-project-brain.js', 'rendererTeamProjectBrain']), // row 223 Phase 4: Brief for Jenny and Decisions, before the page
     Object.freeze(['renderer/team/renderer-team-project-review.js', 'rendererTeamProjectReview']), // row 223 Phase 5: Review and Jenny's model, before the page
+    Object.freeze(['renderer/team/renderer-team-project-commands.js', 'rendererTeamProjectCommands']), // row 145 C4: the project page's Commands and Dependencies, before the page
+    Object.freeze(['renderer/team/renderer-team-project-home-transfer.js', 'rendererTeamProjectHomeTransfer']), // row 236 W4.2: the import and update previews and the transfer line, before Home
     Object.freeze(['renderer/team/renderer-team-project-home.js', 'rendererTeamProjectHome']), // row 223 Phase 7: the page's Home view and the Commands switch, before the page
+    Object.freeze(['renderer/team/renderer-team-project-groups.js', 'rendererTeamProjectGroups']), // row 231: the Settings groups and their strip, before the page
     Object.freeze(['renderer/team/renderer-team-project-page.js', 'rendererTeamProjectPage']),
     Object.freeze(['renderer/team/renderer-team-approval-review.js', 'rendererTeamApprovalReview']), // row 223 Phase 5: the dock's guidance, ask, review and wait parts, before the box
     Object.freeze(['renderer/team/renderer-team-project-box.js', 'rendererTeamProjectBox']),
@@ -139,6 +145,8 @@
     Object.freeze(['renderer/team/renderer-team-project-landing.js', 'rendererTeamProjectLanding']), // row 223 Phase 7: landing on a message (load back, scroll, tint), before the column and the conversation
     Object.freeze(['renderer/team/renderer-team-project-side.js', 'rendererTeamProjectSide']), // row 223 Phase 2: the conversation's right-hand column (Work, Files, Thread)
     Object.freeze(['renderer/team/renderer-team-project-refs.js', 'rendererTeamProjectRefs']), // row 223 Phase 7: links and the Board chip in a Project Chat; after refs, ref-chips and composer-refs, before the conversation
+    Object.freeze(['renderer/team/renderer-team-exec-live.js', 'rendererTeamExecLive']), // row 145 C6, C7: a running command's live output, before the conversation
+    Object.freeze(['renderer/team/renderer-team-project-conversation-intake.js', 'rendererTeamProjectConversationIntake']), // row 236 W4.2: what a conversation takes in, before the view
     Object.freeze(['renderer/team/renderer-team-project-conversation.js', 'rendererTeamProjectConversation']),
     Object.freeze(['renderer/team/renderer-team-project-tab.js', 'rendererTeamProjectTab']),
     Object.freeze(['renderer/team/renderer-team-tab-focus.js', 'rendererTeamTabFocus']), // slice 3-10: moved out of the tab, unchanged
@@ -155,7 +163,7 @@
   // Slice 6-7: model sharing's store (the tab's number counts offers) and the Library's share rows (Settings › Models
   // draws them once they load), with the team words their refusals are said in. The send and accept drawers are
   // `teamShareDrawers`, loaded by the share section on first use.
-  const teamChat = Object.freeze([teamChatReadsScript, teamChatStoreScript, Object.freeze(['renderer/team/renderer-team-presence.js', 'rendererTeamPresence']), teamReasons, teamStrings, teamChannelRowMenuScript, teamChannelMenuScript, teamChannelsScript,
+  const teamChat = Object.freeze([teamChatReadsScript, teamChatLiveScript, teamChatStoreScript, Object.freeze(['renderer/team/renderer-team-presence.js', 'rendererTeamPresence']), teamReasons, teamStrings, teamChannelRowMenuScript, teamChannelMenuScript, teamChannelsScript,
     Object.freeze(['renderer/team/renderer-team-notify.js', 'rendererTeamNotify']), Object.freeze(['renderer/team/renderer-team-palette.js', 'rendererTeamPalette']),
     teamModelStoreScript, teamShareRowsScript,
     Object.freeze(['renderer/shell/model-library/model-library-share-section.js', 'modelLibraryShareSection']),
@@ -177,6 +185,10 @@
     Object.freeze(['renderer/features/board/board-team.js', 'rendererBoardTeam']),
   ]);
   return Object.freeze(Object.assign([
+    // Support siblings & adapters deferred from index.html (loaded before Settings renderers).
+    Object.freeze(['renderer/shell/renderer-settings-web-search.js', 'rendererSettingsWebSearch']),
+    Object.freeze(['renderer/shell/renderer-settings-tool-config.js', 'rendererSettingsToolConfig']),
+    Object.freeze(['renderer/shell/renderer-performance-settings.js', 'rendererPerformanceSettings']),
     // Page renderers, in dependency order.
     Object.freeze(['renderer/shell/renderer-settings-control-tower-utils.js', 'rendererSettingsControlTowerUtils']),
     Object.freeze(['renderer/shell/renderer-settings-core-renderers.js', 'rendererSettingsCoreRenderers']),
@@ -198,6 +210,10 @@
     Object.freeze(['renderer/shell/renderer-settings-session-runtime.js', 'rendererSettingsSessionRuntime']),
     Object.freeze(['renderer/shell/renderer-settings-subagents.js', 'rendererSettingsSubagents']),
     Object.freeze(['renderer/shell/renderer-settings-section-binders.js', 'rendererSettingsSectionBinders']),
+    // Row 202: Changed settings (the list's logic, its page, the wiring the Settings shell creates).
+    Object.freeze(['renderer/shell/renderer-settings-changed-model.js', 'rendererSettingsChangedModel']),
+    Object.freeze(['renderer/shell/renderer-settings-changed-section.js', 'rendererSettingsChangedSection']),
+    Object.freeze(['renderer/shell/renderer-settings-changed-page.js', 'rendererSettingsChangedPage']),
     // Settings integrations.
     Object.freeze(['renderer/shell/renderer-settings-command-sandbox.js', 'rendererSettingsCommandSandboxUtils']),
     Object.freeze(['renderer/shell/renderer-settings-conversation-transfer.js', 'rendererSettingsConversationTransfer']),

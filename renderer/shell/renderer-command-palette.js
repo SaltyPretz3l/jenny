@@ -183,7 +183,7 @@
     const {
       appendClientLog = function noopLog() {},
       showToastMessage = function noopToast() {},
-      escapeHtml = (globalThis.stringUtils || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml,
+      escapeHtml = (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml,
     } = callbacks;
 
     const OVERLAY_ID = COMMAND_PALETTE_OVERLAY_ID;

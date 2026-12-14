@@ -1324,6 +1324,73 @@ def test_clean_workspace_root_clutter_and_models_are_opt_in(
         assert path.exists(), f"opt-in cleanup should preserve {path}"
 
 
+def test_clean_workspace_prune_caches_is_opt_in_and_respects_hard_deny_guards(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    module = _load_script_module("clean_workspace.py")
+    repo_root = tmp_path / "repo"
+    clutter = [
+        repo_root / "Projectsjenny" / "stray.txt",
+        repo_root / "remote" / "relay" / "node_modules" / "pkg" / "index.js",
+        repo_root / ".pytest-tmp-123" / "case.txt",
+        repo_root / ".audit-runtime-home" / "state.json",
+        repo_root / "coverage" / "lcov.info",
+        repo_root / "coverage.json",
+        repo_root / "llama_server_extract" / "llama-server.exe",
+        repo_root / "debug.log",
+    ]
+    protected = [
+        repo_root / ".jenny" / "sessions.db",
+        repo_root / "CLAUDE.local.md",
+        repo_root / "notes.md",
+    ]
+    for path in [*clutter, *protected]:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("x\n", encoding="utf-8")
+    monkeypatch.setattr(module, "ROOT", repo_root)
+    monkeypatch.setattr(module, "_tracked_rel_paths", lambda: {"coverage.json"})
+
+    # Default run deletes none of the --prune-caches targets.
+    assert module.main([]) == 0
+    capsys.readouterr()
+    for path in [*clutter, *protected]:
+        assert path.exists(), f"default run must preserve {path}"
+
+    # --prune-caches removes untracked clutter and empty remote/, never touching
+    # .jenny/, CLAUDE.local.md, or any tracked file (coverage.json).
+    assert module.main(["--prune-caches"]) == 0
+    assert "PASS: clean complete" in capsys.readouterr().out
+    assert not (repo_root / "Projectsjenny").exists()
+    assert not (repo_root / "remote").exists()
+    assert not (repo_root / ".pytest-tmp-123").exists()
+    assert not (repo_root / ".audit-runtime-home").exists()
+    assert not (repo_root / "coverage").exists()
+    assert not (repo_root / "llama_server_extract").exists()
+    assert not (repo_root / "debug.log").exists()
+    assert (repo_root / "coverage.json").exists(), "tracked file must not be pruned"
+    for path in protected:
+        assert path.exists(), f"protected path must not be pruned: {path}"
+
+
+def test_clean_workspace_prune_caches_skips_remote_when_source_file_exists(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    module = _load_script_module("clean_workspace.py")
+    repo_root = tmp_path / "repo"
+    nm_file = repo_root / "remote" / "relay" / "node_modules" / "pkg" / "index.js"
+    src_file = repo_root / "remote" / "relay" / "server.js"
+    for path in (nm_file, src_file):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("x\n", encoding="utf-8")
+    monkeypatch.setattr(module, "ROOT", repo_root)
+    monkeypatch.setattr(module, "_tracked_rel_paths", set)
+
+    assert module.main(["--prune-caches"]) == 0
+    capsys.readouterr()
+    assert src_file.exists(), "source file under remote/ must stay"
+    assert nm_file.exists(), "remote/relay/node_modules must be skipped when remote/ holds source"
+
+
 def test_check_sidecar_packaging_passes_when_probes_succeed(monkeypatch, capsys) -> None:
     module = _load_script_module("check_sidecar_packaging.py")
 

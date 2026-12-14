@@ -18,6 +18,7 @@ const { BOARD_EVENT_LIMITS, createBoardEvents } = require('../../server/team/boa
 const { dataFrames } = require('./helpers/session-scope-fixture');
 const { batch, must, note, tree } = require('./helpers/team-board-kit');
 const { createTeamProjectFixture } = require('./helpers/team-project-fixture');
+require('./helpers/no-disk-flush').stubForFile();
 
 const CHANGED = 'team_board_changed';
 const LIST = 'team_board_list_changed';

@@ -11,6 +11,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { JSDOM } = require('jsdom');
+const { loadRendererApp } = require('./helpers/renderer-shell-harness');
 
 function readSource(relativePath) {
   return fs.readFileSync(path.join(__dirname, '..', relativePath), 'utf8');
@@ -82,32 +83,109 @@ test('settings-refresh failures report with origin settings-refresh and keep the
   }
 });
 
-test('offline/companion refresh failures report with origin offline-refresh', () => {
-  // The home-view hydration catches (companion refresh + the home-view
-  // activation offline catch) were extracted to renderer-home-view-hydrate.js;
-  // the bootstrap offline catch lives in renderer-lifecycle-navigation.js (split from
-  // renderer-lifecycle-utils.js, which keeps the FWD_KEYS list). Read all three
-  // so the silent-path wiring is pinned wherever the catch-site now lives.
-  const source = [
-    readSource('renderer/shell/renderer-lifecycle-utils.js'),
-    readSource('renderer/shell/renderer-lifecycle-navigation.js'),
-    readSource('renderer/shell/renderer-home-view-hydrate.js'),
-  ].join('\n');
+/**
+ * Drives the real lifecycle controller (which composes the home-view hydrator and
+ * the bootstrap navigation) with recording callbacks. The catch sites live in
+ * renderer-home-view-hydrate.js and renderer-lifecycle-navigation.js; the reportError
+ * forward lives in renderer-lifecycle-utils.js, so all three are exercised here.
+ */
+function createLifecycleHarness(t, callbacks) {
+  const dom = new JSDOM('<!doctype html><html><body></body></html>');
+  const previous = { window: global.window, document: global.document, jennyShell: global.jennyShell };
+  global.window = dom.window;
+  global.document = dom.window.document;
+  global.jennyShell = {
+    backend: { getStatus: async () => ({ phase: 'ready' }) },
+    auth: { getState: async () => ({ authenticated: false }) },
+    system: { getStats: async () => ({}) },
+  };
+  dom.window.jennyShell = global.jennyShell;
+  const modulePath = require.resolve('../renderer/shell/renderer-lifecycle-utils');
+  delete require.cache[modulePath];
+  const { createLifecycleController } = require('../renderer/shell/renderer-lifecycle-utils');
+  const state = {
+    ui: { activeView: 'chat', activeSettingsSection: 'models' }, logs: [], sessions: [], runtimeDraft: {},
+    features: { featureFlags: {} }, backend: {}, auth: {},
+  };
+  const element = () => dom.window.document.createElement('div');
+  const controller = createLifecycleController({
+    state,
+    constants: { APPEARANCE_STORAGE_KEY: 'appearance', TOAST_SOURCE: {}, INTERACTIVE_SEQUENCE_IDLE: 'idle' },
+    dom: { chatInput: element(), composerAttachMenu: element(), composerAttachShortcut: element() },
+    callbacks,
+    controllers: {},
+  });
+  t.after(() => {
+    controller.disposeLifecycleController();
+    for (const [name, value] of Object.entries(previous)) {
+      if (value === undefined) delete global[name];
+      else global[name] = value;
+    }
+    dom.window.close();
+  });
+  return { controller, state };
+}
 
-  assert.match(source, /dedupeKey: 'offline-refresh:companion' \}, \{ origin: 'offline-refresh' \}/);
-  const offlineSites = source.match(/dedupeKey: 'offline-refresh:offline' \}, \{ origin: 'offline-refresh' \}/g) || [];
-  assert.equal(offlineSites.length, 2, 'home-view activation + bootstrap offline catches both report');
-  assert.ok(source.includes("'reportError'"), 'reportError forwarded through FWD_KEYS');
-  for (const warnEvent of ['home.refresh_companion_failed', 'home.refresh_offline_failed', 'offline.bootstrap_failed']) {
-    assert.ok(source.includes(warnEvent), `observability WARN ${warnEvent} kept`);
-  }
+const flush = () => new Promise((resolve) => setTimeout(resolve, 20));
+const warnEvents = (state) => state.logs.filter((entry) => entry.level === 'WARN').map((entry) => entry.event);
+
+test('home activation refresh failures report with origin offline-refresh and keep their WARN logs', async (t) => {
+  const reports = [];
+  const h = createLifecycleHarness(t, {
+    reportError: (...args) => reports.push(args),
+    refreshCompanionState: async () => { throw new Error('companion down'); },
+    refreshOfflineState: async () => { throw new Error('offline down'); },
+    refreshAwayDigest: async () => null,
+  });
+  h.controller.setActiveView('home');
+  await flush();
+
+  const byKey = Object.fromEntries(reports.map(([input, context]) => [input.dedupeKey, { context, message: input.message }]));
+  assert.deepEqual(Object.keys(byKey).sort(), ['offline-refresh:companion', 'offline-refresh:offline']);
+  assert.equal(reports.length, 2, 'one report per failed refresh');
+  assert.equal(byKey['offline-refresh:companion'].message, 'Companion state could not be refreshed.');
+  assert.equal(byKey['offline-refresh:offline'].message, 'Offline readiness could not be refreshed.');
+  for (const { context } of Object.values(byKey)) assert.equal(context.origin, 'offline-refresh');
+  const warns = warnEvents(h.state);
+  assert.ok(warns.includes('home.refresh_companion_failed'), 'companion WARN kept');
+  assert.ok(warns.includes('home.refresh_offline_failed'), 'offline WARN kept');
 });
 
-test('health pill controller is wired with the flag-gated intake route', () => {
-  const composition = readSource('renderer/app/renderer-app-controller-composition.js');
-  const healthPillBlock = composition.slice(
-    composition.indexOf('createHealthPillController'),
-    composition.indexOf('headerController')
-  );
-  assert.match(healthPillBlock, /reportError: \(\.\.\.a\) => ctx\.reportErrorWhenActive\(\.\.\.a\)/);
+test('bootstrap offline refresh failure reports with origin offline-refresh and keeps its WARN log', async (t) => {
+  const reports = [];
+  const h = createLifecycleHarness(t, {
+    reportError: (...args) => reports.push(args),
+    refreshOfflineState: async () => { throw new Error('offline down'); },
+  });
+  await h.controller.bootstrap();
+  await flush();
+
+  assert.equal(reports.length, 1);
+  assert.equal(reports[0][0].dedupeKey, 'offline-refresh:offline');
+  assert.equal(reports[0][0].message, 'Offline readiness could not be refreshed.');
+  assert.equal(reports[0][1].origin, 'offline-refresh');
+  assert.ok(warnEvents(h.state).includes('offline.bootstrap_failed'), 'bootstrap WARN kept');
+});
+
+test('health pill controller is wired with the flag-gated intake route', async (t) => {
+  let pillDeps = null;
+  const routed = [];
+  const app = await loadRendererApp({
+    windowGlobals: {
+      rendererHealthPillUtils: {
+        createHealthPillController(deps) {
+          pillDeps = deps;
+          return { dispose() {}, refresh: async () => null };
+        },
+      },
+      rendererErrorIntakeControllerUtils: {
+        createErrorIntakeController: () => ({ reportErrorWhenActive: (...args) => { routed.push(args); return null; } }),
+      },
+    },
+  });
+  t.after(() => app.dispose());
+
+  assert.equal(typeof pillDeps?.reportError, 'function', 'the health pill is handed a reportError');
+  pillDeps.reportError({ message: 'probe' }, { origin: 'health-pill' });
+  assert.deepEqual(JSON.parse(JSON.stringify(routed)), [[{ message: 'probe' }, { origin: 'health-pill' }]]);
 });

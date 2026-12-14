@@ -15,9 +15,6 @@ const {
   TURN_EVENT_LOG_VERSION: SESSION_TURN_EVENT_LOG_VERSION,
 } = require('../services/backend/electron-session-store');
 const {
-  STORE_SCHEMA_VERSION: SESSION_SHADOW_SCHEMA_VERSION,
-} = require('../services/backend/session-shadow-store');
-const {
   EXPORT_FORMAT_VERSION,
 } = require('../services/backend/session-export-import');
 const {
@@ -87,7 +84,6 @@ test('getAllSchemaVersions returns Electron registry entries and normalized side
     ['protocol.api', API_VERSION],
     ['electron.session_store', SESSION_STORE_SCHEMA_VERSION],
     ['electron.session_turn_events', SESSION_TURN_EVENT_LOG_VERSION],
-    ['electron.session_shadow_store', SESSION_SHADOW_SCHEMA_VERSION],
     ['electron.shell_config', CONFIG_VERSION],
     ['electron.session_export', EXPORT_FORMAT_VERSION],
     ['electron.turn_event_journal', JOURNAL_SCHEMA_VERSION],

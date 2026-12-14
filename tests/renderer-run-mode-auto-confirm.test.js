@@ -20,11 +20,7 @@ const {
   createRunModeSwitcherRenderer,
 } = require('../renderer/chat/renderer-composer-v2-render');
 
-function deferred() {
-  let resolve;
-  const promise = new Promise((settle) => { resolve = settle; });
-  return { promise, resolve };
-}
+const { deferred } = require('./helpers/deferred');
 
 function createSendHarness(prompt = 'hello') {
   const calls = [];

@@ -13,6 +13,7 @@ import pytest
 
 from sidecar.ai.error_codes import CMP_TOOL_COMMAND_BLOCKED
 from sidecar.ai.tools.builtins import shell as shell_module
+from sidecar.ai.tools.builtins import shell_command_result as shell_command_result_module
 from sidecar.ai.tools.builtins import shell_command_split as shell_command_split_module
 from sidecar.ai.tools.builtins.shell import _shell_argv, run_command_tool
 from sidecar.ai.tools.builtins.shell_command_split import cmd_exe_multiline_refusal
@@ -101,6 +102,7 @@ class _PlatformOs:
 def _use_platform(monkeypatch: pytest.MonkeyPatch, name: str) -> None:
     monkeypatch.setattr(shell_module, "os", _PlatformOs(name))
     monkeypatch.setattr(shell_command_split_module, "os", _PlatformOs(name))
+    monkeypatch.setattr(shell_command_result_module, "os", _PlatformOs(name))
 
 
 def _record_process_starts(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:

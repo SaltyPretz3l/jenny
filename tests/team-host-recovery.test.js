@@ -19,7 +19,14 @@ const { keyPairFromSeed } = require('../server/team/ids');
 const { parseInvite } = require('../server/team/invites');
 const { parseReconnectCode } = require('../services/team/reconnect-code');
 const { HOST_SEED } = require('./server/helpers/team-host-fixture');
-const { BOUNDS, createFakeFork, createTestHostController, healthyHostScript } = require('./helpers/team-host-fakes');
+const fakes = require('./helpers/team-host-fakes');
+const { BOUNDS, createFakeFork } = fakes;
+// A fake host that never sends an owner invite makes the controller wait out its whole invite bound
+// before it answers "missing"; the answer is the same at any bound, so those cases use a short one.
+const NO_INVITE_BOUNDS = { ...fakes.BOUNDS, ownerInviteMs: 1 };
+const healthyHostScript = (options = {}) => Object.assign(fakes.healthyHostScript(options), { noInvite: !options.invite });
+const createTestHostController = (t, options = {}) => fakes.createTestHostController(t, {
+  ...(options.script?.noInvite && !options.bounds ? { bounds: NO_INVITE_BOUNDS } : {}), ...options });
 const { createMemorySecureStore, createTeamClientHost, tempProfile } = require('./helpers/team-client-host');
 
 

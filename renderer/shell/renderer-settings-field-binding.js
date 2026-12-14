@@ -34,7 +34,7 @@
     return error && typeof error.message === 'string' && error.message ? error.message : String(error);
   }
   const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
-    || (typeof require === 'function' ? require('../shared/string-utils') : null)).escapeHtml;
+    || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
   /* Inventory builders resolve from an explicit `inventory` option, the
    * composed globalThis.inventory, the per-module global, or require(). A
    * module that exports an object (toggle-switch) unwraps to its builder;
@@ -184,9 +184,15 @@
     entry.live[adapterId] ||= {};
     return { registry: entry.registry, live: entry.live[adapterId] };
   }
+  // Row 202: the registry that last registered each store, so Changed settings reads and puts back any setting.
+  const LATEST_REGISTRY = new Map(); // adapter id -> registry
+  function settingsRegistryFor(adapterId) {
+    return LATEST_REGISTRY.get(adapterId) || null;
+  }
   function createSettingsAdapterRegistry(options) {
     const log = options && typeof options.log === 'function' ? options.log : noop;
     const entries = new Map();
+    let api = null;
     function register(adapter) {
       if (!isRecord(adapter) || !adapter.id) throw new TypeError('registry.register(adapter): adapter.id is required');
       ['read', 'normalize', 'write', 'ack', 'apply'].forEach((name) => {
@@ -194,6 +200,7 @@
       });
       const entry = { adapter, coordinator: createObjectCoordinator(adapter, { log }) };
       entries.set(adapter.id, entry);
+      LATEST_REGISTRY.set(adapter.id, api);
       return entry.coordinator;
     }
     function entryFor(descriptor) {
@@ -210,7 +217,8 @@
     function revert(descriptor) {
       return write(descriptor, descriptor.default);
     }
-    return { register, has: (id) => entries.has(id), get: (id) => (entries.get(id) || {}).adapter || null, read, write, revert };
+    api = { register, has: (id) => entries.has(id), get: (id) => (entries.get(id) || {}).adapter || null, read, write, revert };
+    return api;
   }
 
   // ── render ──
@@ -399,7 +407,7 @@
       reason: o.reason, tag: o.tag, revertSlot: o.revertHtml !== undefined, revertHtml: o.revertHtml,
       className: [o.rowClassName, o.sub === true ? 'settings-field--sub' : '', o.unavailable ? 'settings-field--unavailable' : ''].filter(Boolean).join(' '),
       controlHtml: (o.controlPrefixHtml || '') + control,
-      dataset: Object.assign({ 'setting-id': o.id, 'setting-kind': 'toggle' }, o.parentOff === true ? { 'setting-parent-off': 'true' } : {}, o.managed ? { 'setting-managed': 'true' } : {}) });
+      dataset: Object.assign({ 'setting-id': o.id, 'setting-kind': 'toggle' }, o.parentOff === true ? { 'setting-parent-off': 'true' } : {}, o.managed ? { 'setting-managed': 'true' } : {}, o.dataset || {}) });
   }
 
   function renderSettingRow(descriptor, value, opts) {
@@ -702,7 +710,10 @@
         return;
       }
       // Stored trimmed, as the primitives show it (else a repaint never sees it painted), without Electron's IPC prefix.
-      errors.set(d.id, String(describeError(error) || '').replace(/^Error invoking remote method '[^']+':\s*(?:\w*Error: )?/, '').trim() || jt('settings.chatUi.confirmError', 'The saved setting could not be confirmed.'));
+      const strip = (globalThis.stringUtils && globalThis.stringUtils.stripIpcErrorPrefix)
+        || (typeof require === 'function' ? require('../../shared/string-utils').stripIpcErrorPrefix : null);
+      const rawError = String(describeError(error) || '');
+      errors.set(d.id, (typeof strip === 'function' ? strip(rawError) : rawError.trim()) || jt('settings.chatUi.confirmError', 'The saved setting could not be confirmed.'));
       // inline: the person can see the reason where they made the change, so the handler need not toast it.
       onError(d, error, { inline: onScreen(paintError(d)) });
       // Painted again after the handler: a section may repaint its rows there.
@@ -829,6 +840,7 @@
 
   return {
     createSettingsAdapterRegistry,
+    settingsRegistryFor,
     sharedRegistryFor,
     resolveSettingCopy,
     renderSettingControl,
@@ -837,6 +849,7 @@
     buildSettingMetaHtml,
     buildSettingRevertHtml,
     applyGroupOffReason,
+    rowReasons,
     readControlValue,
     syncSettingRow,
     mountSettingRow,

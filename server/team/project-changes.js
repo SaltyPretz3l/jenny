@@ -262,7 +262,7 @@ function createProjectChanges({
 
   async function revertOn(params, call) {
     const projectId = params.project_id;
-    const read = snapshots.read(projectId);
+    const read = snapshots.view(projectId); // read-only: only the entry found is read, and entries are never changed in place
     if (!read.ok) return read;
     const entry = read.manifest.entries.find((item) => item.snapshot_id === params.snapshot_id);
     if (!entry) return hostFailure('conflict', 'team_change_not_found');

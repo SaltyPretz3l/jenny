@@ -23,6 +23,7 @@
 const { EventEmitter } = require('events');
 const model = require('./board-model');
 const ids = require('./board-ids');
+const { createKeyedQueue } = require('../keyed-queue');
 
 const { LIMITS } = model;
 const PURGE_AFTER_MS = 10 * 60 * 1000;
@@ -39,8 +40,7 @@ const ISO_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
 const fail = (reason, extra) => (extra ? { ok: false, reason, ...extra } : { ok: false, reason });
 const INVALID = () => fail('invalid');
 const NOT_FOUND = () => fail('not_found');
-const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
-const isPlainObject = (v) => isObj(v) && Object.prototype.toString.call(v) === '[object Object]';
+const { isRecord } = require('../value-utils');
 const isIso = (v) => typeof v === 'string' && v.length <= 30 && ISO_RE.test(v);
 const isRev = (v) => Number.isSafeInteger(v) && v >= 0;
 const isName = (v) => typeof v === 'string' && v.length > 0 && v.length <= NAME_MAX;
@@ -49,7 +49,7 @@ const codeOf = (error) => String(error?.code || error?.name || 'failed').slice(0
 
 /** The argument object when it is a plain object holding only `keys`, else null. */
 function readArgs(raw, keys) {
-  return isPlainObject(raw) && Object.keys(raw).every((key) => keys.includes(key)) ? raw : null;
+  return isRecord(raw) && Object.keys(raw).every((key) => keys.includes(key)) ? raw : null;
 }
 
 /**
@@ -83,17 +83,17 @@ function entryOf(board, deletedAt = null) {
 }
 
 function readIndexEntry(id, raw) {
-  if (!ids.isBoardId(id) || !isObj(raw) || !ids.isProjectId(raw.project_id) || !isName(raw.name) || !isRev(raw.rev)
+  if (!ids.isBoardId(id) || !isRecord(raw) || !ids.isProjectId(raw.project_id) || !isName(raw.name) || !isRev(raw.rev)
     || !isIso(raw.created_at) || !isIso(raw.updated_at) || !(raw.deleted_at === null || isIso(raw.deleted_at))) return null;
   return { id, project_id: raw.project_id, name: raw.name, rev: raw.rev, created_at: raw.created_at,
     updated_at: raw.updated_at, deleted_at: raw.deleted_at };
 }
 
 function readJournalEntries(value, boardId) {
-  if (!isObj(value) || value.schema_version !== JOURNAL_SCHEMA_VERSION || value.board_id !== boardId
+  if (!isRecord(value) || value.schema_version !== JOURNAL_SCHEMA_VERSION || value.board_id !== boardId
     || !Array.isArray(value.entries)) return [];
-  return value.entries.filter((entry) => isObj(entry) && typeof entry.batch_id === 'string' && entry.batch_id.length <= 200
-    && isObj(entry.inverse) && Array.isArray(entry.inverse.ops)).slice(-LIMITS.journal_batches);
+  return value.entries.filter((entry) => isRecord(entry) && typeof entry.batch_id === 'string' && entry.batch_id.length <= 200
+    && isRecord(entry.inverse) && Array.isArray(entry.inverse.ops)).slice(-LIMITS.journal_batches);
 }
 
 function publicEntry(entry) {
@@ -119,7 +119,7 @@ class BoardService extends EventEmitter {
     this._journalCaps = journalCaps;
     this._purgeAfterMs = purgeAfterMs;
     this._index = null; // Map board id -> entry, loaded on the first call
-    this._queues = new Map();
+    this._queue = createKeyedQueue();
     this._cache = new Map(); // board id -> { board, journal }, most recent last
     this._redo = new Map(); // board id -> [{ inverse, bytes }], most recent last
   }
@@ -163,7 +163,7 @@ class BoardService extends EventEmitter {
   apply(raw) {
     // A batch over the document cap is refused before the model ever sees it.
     const shape = readArgs(raw, ['boardId', 'batch']);
-    const size = shape && isPlainObject(shape.batch) ? boundedJsonSize(shape.batch, LIMITS.document_bytes) : -2;
+    const size = shape && isRecord(shape.batch) ? boundedJsonSize(shape.batch, LIMITS.document_bytes) : -2;
     if (size === -1 && ids.isBoardId(shape.boardId)) return this._call(() => fail('limit', { limit: 'document_bytes', op_index: -1 }));
     const valid = () => size >= 0;
     return this._onBoard(raw, ['batch'], (args, board) => {
@@ -277,14 +277,10 @@ class BoardService extends EventEmitter {
   }
 
   _run(key, body) {
-    const run = (this._queues.get(key) || Promise.resolve()).then(() => {
+    return this._queue.run(key, () => {
       this._ready();
       return body();
     });
-    const settled = run.then(() => {}, () => {});
-    this._queues.set(key, settled);
-    settled.then(() => { if (this._queues.get(key) === settled) this._queues.delete(key); });
-    return run;
   }
 
   // A call on one board: arguments checked first, then the board's queue; `open` hands the body a
@@ -305,8 +301,8 @@ class BoardService extends EventEmitter {
     if (this._index) return;
     const index = new Map();
     const read = this._store.readIndex();
-    const stored = read.status === 'ok' && isObj(read.value) && read.value.schema_version === INDEX_SCHEMA_VERSION
-      && isObj(read.value.boards) ? read.value.boards : null;
+    const stored = read.status === 'ok' && isRecord(read.value) && read.value.schema_version === INDEX_SCHEMA_VERSION
+      && isRecord(read.value.boards) ? read.value.boards : null;
     let dirty = !stored && read.status !== 'missing'; // no index and no documents: nothing to write yet
     for (const [id, raw] of Object.entries(stored || {})) {
       const entry = readIndexEntry(id, raw);
@@ -336,7 +332,7 @@ class BoardService extends EventEmitter {
     const read = this._store.readDocument(id);
     const normalized = read.status === 'ok' ? model.normalizeBoard(read.value) : null;
     if (normalized && normalized.ok && normalized.board.id === id) return entryOf(normalized.board);
-    const raw = read.status === 'ok' && isObj(read.value) ? read.value : {};
+    const raw = read.status === 'ok' && isRecord(read.value) ? read.value : {};
     const stamp = new Date(Number.isFinite(mtimeMs) ? mtimeMs : this._nowMs()).toISOString();
     return { id, project_id: ids.isProjectId(raw.project_id) ? raw.project_id : ids.GENERAL_PROJECT_ID,
       name: isName(raw.name) ? raw.name : id, rev: isRev(raw.rev) ? raw.rev : 0,

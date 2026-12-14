@@ -379,7 +379,6 @@ test('managed chat stream runtime stamps stream metadata on raw events before br
 test('managed chat stream runtime captures canonical turn.event without renderer duplication', () => {
   const emitted = [];
   const service = {
-    featureFlags: { canonical_turn_events: true },
     emit(eventName, payload) {
       if (eventName === 'chat-stream') {
         emitted.push(payload);

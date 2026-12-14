@@ -6,9 +6,12 @@
 // size-capped, schema/job-id checked, every field clamped, unknown keys dropped.
 
 const fs = require('fs');
+const { normalizeTestProgress } = require('../backend/chat-stream-test-progress');
 
-// A progress file is tiny (<= 50 marks); anything larger is hostile.
-const MAX_PROGRESS_FILE_BYTES = 16_384;
+// A progress file is small (<= 50 marks, a grid of <= 2500 cells, no labels);
+// anything larger is hostile. The sidecar writer (shell_test_progress.py
+// PROGRESS_FILE_MAX_BYTES) uses the same cap.
+const MAX_PROGRESS_FILE_BYTES = 65_536;
 const MAX_FAILURE_MARKS = 50;
 
 // Bounded read: open + read at most maxBytes + 1 so an oversized file is
@@ -48,9 +51,26 @@ function isFiniteNumber(value) {
   return typeof value === 'number' && Number.isFinite(value);
 }
 
+// The writer sends no grid labels (a file grid can name thousands of files);
+// any that arrive are dropped, so the bridge push stays small.
+function readView(raw) {
+  const view = normalizeTestProgress(raw);
+  return view ? { ...view, labelsFrom: 0, labels: [] } : null;
+}
+
+// What counts as progress moving: the view's clock fields tick every write, so
+// they ride along with a real change but never cause a push on their own.
+function progressChangeKey(progress) {
+  if (!progress?.view) return JSON.stringify(progress);
+  const { elapsedMs: _elapsed, etaMs: _eta, ...view } = progress.view;
+  return JSON.stringify({ ...progress, view });
+}
+
 /**
+ * `view` (2026-12-14 F3) is the timeline test viewer's snapshot, re-bounded by
+ * the foreground tool_test_progress trust boundary; null when absent or invalid.
  * @returns {{percent: number|null, done: number, total: number|null, totalUnit: string,
- *   failed: number, failureMarks: number[]}|null} null when absent or invalid
+ *   failed: number, failureMarks: number[], view: object|null}|null} null when absent or invalid
  */
 function readJobProgress(progressPath, { jobId = '', readFileImpl = (filePath) => readBoundedTextFile(filePath, MAX_PROGRESS_FILE_BYTES) } = {}) {
   let payload;
@@ -72,12 +92,14 @@ function readJobProgress(progressPath, { jobId = '', readFileImpl = (filePath) =
       .filter(isFiniteNumber)
       .slice(0, MAX_FAILURE_MARKS)
       .map((mark) => clampRange(mark, 1)),
+    view: readView(payload.view),
   };
 }
 
 module.exports = {
   MAX_FAILURE_MARKS,
   MAX_PROGRESS_FILE_BYTES,
+  progressChangeKey,
   readBoundedTextFile,
   readJobProgress,
 };

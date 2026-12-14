@@ -30,6 +30,7 @@ from sidecar.ai.error_codes import (
     CMP_TOOL_IO_FAILED,
     CMP_TOOL_SKILL_NOT_FOUND,
 )
+from sidecar.ai.tools.builtins.filesystem_common import refuse_sensitive_read
 from sidecar.ai.tools.config_utils import config_value
 from sidecar.ai.tools.contracts import ToolExecutionFailure, ToolHandlerResult
 from sidecar.ai.tools.workspace import WorkspaceGuard
@@ -336,6 +337,7 @@ def _read_skill(
     reference: str | None = None,
     authorized_root: Path | None = None,
 ) -> ToolHandlerResult:
+    refuse_sensitive_read(skill_path, scope_root.root, reference or "")
     read_result = read_bounded_context_text(
         skill_path,
         authorized_root=scope_root.root if authorized_root is None else authorized_root,

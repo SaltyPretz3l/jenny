@@ -43,6 +43,7 @@ function createLazyChangePicturesService({ app, backendService, browserSessionSe
         )?.workspaceGitService || null,
       }),
       isEnabled: () => backendService.hostMode !== 'server' && backendService.featureFlags?.change_pictures !== false,
+      isParallelCaptureEnabled: () => backendService.featureFlags?.change_pictures_parallel_capture !== false,
       logger: log,
     });
     return service;

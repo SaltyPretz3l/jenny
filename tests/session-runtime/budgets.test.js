@@ -407,3 +407,130 @@ test('portable budgets reader rejects a record path replaced during its descript
   finally { fs.openSync = open; }
   assert.equal(swapped, true);
 });
+
+test('retire removes a settled root budget and refuses while any reservation is unsettled', t => {
+  const root = makeRoot(t);
+  const store = new RootRunBudgetStore(root, { now: clock() });
+  store.create(creation());
+  store.reserve(reservation());
+  assert.throws(() => store.retire('root_run_1'), { code: 'budget_unsettled' });
+  assert.equal(store.snapshot().root_record_count, 1);
+  store.settle(settlement());
+  assert.equal(store.retire('root_run_1'), true);
+  assert.equal(store.retire('root_run_1'), false);
+  assert.equal(store.snapshot().root_record_count, 0);
+  const reopened = new RootRunBudgetStore(root, { now: clock() });
+  assert.equal(reopened.snapshot().read_only, false);
+  assert.equal(reopened.snapshot().root_record_count, 0);
+});
+
+function countRecordReads() {
+  const open = fs.openSync;
+  const readFile = fs.readFileSync;
+  const counter = { opens: 0, readFiles: 0 };
+  fs.openSync = (file, flags, ...rest) => {
+    if (path.basename(String(file)) === 'record.json') counter.opens += 1;
+    return open(file, flags, ...rest);
+  };
+  fs.readFileSync = (file, ...rest) => {
+    if (path.basename(String(file)) === 'record.json') counter.readFiles += 1;
+    return readFile(file, ...rest);
+  };
+  counter.restore = () => { fs.openSync = open; fs.readFileSync = readFile; };
+  return counter;
+}
+
+test('reserve and settle rounds after startup never re-read record.json', t => {
+  const root = makeRoot(t);
+  new RootRunBudgetStore(root, { now: clock() }).create(creation({
+    limits: { inference_requests: 100, input_tokens: 100_000, output_tokens: 100_000 },
+  }));
+  const counter = countRecordReads();
+  t.after(() => counter.restore());
+  const store = new RootRunBudgetStore(root, { now: clock() });
+  const startup = counter.opens + counter.readFiles;
+  assert.equal(startup, 1);
+  for (let round = 0; round < 50; round += 1) {
+    const ids = { workId: `work_${round}`, attemptId: `attempt_${round}`, operationId: `operation_${round}` };
+    assert.equal(store.reserve(reservation(ids)).created, true);
+    assert.equal(store.settle(settlement(ids)).changed, true);
+  }
+  assert.equal(store.get('root_run_1').reservations.length, 50);
+  assert.equal(counter.opens + counter.readFiles - startup, 0);
+  counter.restore();
+  assert.deepEqual(new RootRunBudgetStore(root).get('root_run_1'), store.get('root_run_1'));
+});
+
+test('an out-of-band rewrite of the same size is observed by the next call', t => {
+  const root = makeRoot(t);
+  const io = createRuntimeStoreIO();
+  const store = new RootRunBudgetStore(root, { io, now: clock() });
+  store.create(creation());
+  store.reserve(reservation());
+  const record = clone(store.get('root_run_1'));
+  const file = path.join(ownerDirectory(root, 'root_run_1'), 'record.json');
+  const before = fs.statSync(file).size;
+  record.updated_at = '2030-01-01T00:00:00.000Z';
+  io.writeJsonAtomic(file, record);
+  assert.equal(fs.statSync(file).size, before);
+  assert.equal(store.get('root_run_1').updated_at, '2030-01-01T00:00:00.000Z');
+});
+
+test('without a stable file identity every call reads record.json again', t => {
+  const root = makeRoot(t);
+  new RootRunBudgetStore(root, { now: clock() }).create(creation());
+  const stat = fs.statSync;
+  fs.statSync = (file, options) => {
+    const result = stat(file, options);
+    return options?.bigint && path.basename(String(file)) === 'record.json'
+      ? Object.assign(Object.create(Object.getPrototypeOf(result)), result, { ino: 0n }) : result;
+  };
+  const counter = countRecordReads();
+  t.after(() => { fs.statSync = stat; counter.restore(); });
+  const store = new RootRunBudgetStore(root, { now: clock() });
+  store.reserve(reservation());
+  store.settle(settlement());
+  store.get('root_run_1');
+  // Startup, then each call reads, and each write is read back: 1 + (1 + 1) * 2 + 1.
+  assert.equal(counter.opens, 6);
+  assert.equal(store.get('root_run_1').charged.input_tokens, 75);
+});
+
+test('a write the file stat cannot prove is read back and fails closed', t => {
+  const io = faultingIO();
+  const store = new RootRunBudgetStore(makeRoot(t), { io: { ...io, writeJsonAtomic() {} }, now: clock() });
+  assert.throws(() => store.create(creation()), { code: 'budget_write_uncertain' });
+  const live = new RootRunBudgetStore(makeRoot(t), { io, now: clock() });
+  live.create(creation());
+  live.io = { ...io, writeJsonAtomic() {} };
+  assert.throws(() => live.reserve(reservation()), { code: 'budget_write_uncertain' });
+  assert.equal(live.snapshot().read_only, true);
+});
+
+test('budget snapshots are shared frozen values that callers cannot change', t => {
+  const store = new RootRunBudgetStore(makeRoot(t), { now: clock() });
+  store.create(creation());
+  const { record, reservation: reserved } = store.reserve(reservation());
+  assert.equal(store.get('root_run_1'), record);
+  for (const value of [record, record.charged, record.limits, record.reservations, reserved, reserved.maxima]) {
+    assert.equal(Object.isFrozen(value), true);
+  }
+  assert.throws(() => { record.charged.input_tokens = 0; }, TypeError);
+  const settled = store.settle(settlement()).reservation;
+  assert.equal(Object.isFrozen(settled.settlement.usage), true);
+  assert.equal(store.get('root_run_1').charged.input_tokens, 75);
+});
+
+test('the record cache keeps only the most recently used roots', () => {
+  const { BudgetRecordCache } = require('../../services/session-runtime/budgets-record-persistence');
+  const cache = new BudgetRecordCache({ maxEntries: 2 });
+  const key = (ino) => Object.freeze({ dev: 1n, ino, size: 1n, mtimeNs: 1n, ctimeNs: 1n });
+  const record = { reservations: [] };
+  cache.store('a', key(1n), record);
+  cache.store('b', key(2n), record);
+  assert.ok(cache.lookup('a', key(1n)), 'a hit refreshes a');
+  cache.store('c', key(3n), record);
+  assert.deepEqual([...cache.entries.keys()], ['a', 'c'], 'b was least recently used');
+  assert.equal(cache.lookup('b', key(2n)), null);
+  assert.equal(new BudgetRecordCache().maxEntries, 64);
+});

@@ -1,12 +1,12 @@
 'use strict';
 
 /* tests/renderer-ide-map-render-skip.test.js - coverage for the render-key
- * skip added to renderer-ide-map-controller.js's applyScanResultNow (Slice
+ * skip added to renderer-ide-map-controller-graph.js's applyScanResultNow (Slice
  * C2): a watcher rescan whose graph is structurally IDENTICAL to the last
  * applied one must not pay for renderAtlas's full teardown/rebuild of every
  * district/dot/tile + the spatial index, but the guard must never fire onto
  * a cleared, unfitted, or unkeyable graph — see the THREE-guards comment on
- * the skip check itself (renderer-ide-map-controller.js, applyScanResultNow)
+ * the skip check itself (renderer-ide-map-controller-graph.js, applyScanResultNow)
  * for why each of lastGraph / hasFittedOnce / signature is load-bearing.
  *
  * Shares the jsdom fixtures (setupDom, stubSiblings, graphA/graphB,

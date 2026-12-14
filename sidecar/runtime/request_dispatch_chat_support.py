@@ -43,6 +43,7 @@ from sidecar.runtime.chat_normalization import (
     reasoning_effort_from_params,
     session_start_date_from_params,
 )
+from sidecar.runtime.chat_resume import is_limits_drift, limits_changed_request_error
 from sidecar.runtime.chat_serialization import _serialize_loop_event, _serialize_turn_event
 from sidecar.runtime.multiplexer import TurnCancellationHandle
 from sidecar.runtime.outcomes import ProcessOutcome, chat_error_outcome
@@ -137,7 +138,6 @@ def _emit_phase_notification(
     request_id: str,
     trace_id: str | None,
     session_id: str | None,
-    canonical_enabled: bool = False,
     canonical_seq_state: dict[str, int] | None = None,
 ) -> None:
     if not enabled:
@@ -150,7 +150,7 @@ def _emit_phase_notification(
     )
     if message is not None:
         writer(message)
-    if canonical_enabled and canonical_seq_state is not None:
+    if canonical_seq_state is not None:
         next_seq = int(canonical_seq_state.get("seq", 0)) + 1
         canonical_message = _serialize_turn_event(
             event,
@@ -166,7 +166,6 @@ def _emit_phase_notification(
 
 def _emit_canonical_notification(
     *,
-    enabled: bool,
     writer: Callable[[dict[str, Any]], None],
     event: Any,
     request_id: str,
@@ -174,7 +173,7 @@ def _emit_canonical_notification(
     session_id: str | None,
     canonical_seq_state: dict[str, int] | None,
 ) -> None:
-    if not enabled or canonical_seq_state is None:
+    if canonical_seq_state is None:
         return
     next_seq = int(canonical_seq_state.get("seq", 0)) + 1
     canonical_message = _serialize_turn_event(
@@ -340,6 +339,14 @@ def _post_approval_retryable_terminal_outcome(
     normalized_subcode = str(error.terminal_subcode or "").strip().lower()
     if "plan_drift" not in normalized_subcode:
         return None
+    if is_limits_drift(error):
+        return chat_error_outcome(
+            initialized=initialized,
+            message_id=message_id,
+            error=limits_changed_request_error(request_id=request_id, trace_id=None, session_id=None),
+            error_response=error_response,
+            chat_error_notification=chat_error_notification,
+        )
     return ProcessOutcome(
         initialized=initialized,
         shutdown_requested=False,

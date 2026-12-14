@@ -101,11 +101,18 @@
         const numeric = Number(value);
         return Number.isFinite(numeric) ? Math.min(Math.max(numeric, 0), maximum) : 0;
       };
+      const runtimeHelper = globalThis.jennyModelLoadFailure
+        || (typeof require === 'function' ? require('../shared/model-load-failure') : null);
+      const backendRuntimePhase = runtimeHelper?.resolveBackendRuntimePhase
+        ? runtimeHelper.resolveBackendRuntimePhase(state.backend)
+        : String(state.backend?.runtime_phase || state.backend?.phase || '');
       return {
         agentHooks: true,
         activeView: String(state.ui?.activeView || ''),
         currentSessionId,
         backendPhase: String(state.backend?.phase || ''),
+        backendRuntimePhase,
+        modelState: String(state.backend?.model_state || state.backend?.model_lifecycle?.state || ''),
         authenticated: state.auth?.authenticated === true,
         messageCount: Array.isArray(messages) ? messages.length : 0,
         pendingStreamIds: getInFlightStreamIds(),

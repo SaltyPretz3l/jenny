@@ -25,26 +25,18 @@ def _build_workspace_guard(args: argparse.Namespace) -> WorkspaceGuard:
         from sidecar.ai.routing.mutation_change_set_lifecycle import (
             MutationChangeSetLifecycle,
         )
+        from sidecar.ai.tools import workspace_retention
+        from sidecar.ai.tools.workspace_journal_reconcile import start_startup_pass
         from sidecar.ai.tools.workspace_mutation_journal_store import (
             WorkspaceMutationJournalStore,
         )
-        from sidecar.ai.tools.workspace_retention import (
-            run_recovery_maintenance,
-        )
 
         store = WorkspaceMutationJournalStore.from_version_root(recovery_root)
-        # Reconcile abandoned journals before this subprocess accepts tools.
-        # Commit maintenance must preserve other live or approval-paused turns.
-        # Both retention paths are bounded and best-effort; neither uses a timer.
-        try:
-            store.reconcile_workspace(root)
-        except (OSError, ValueError) as error:
-            logger.warning(
-                "workspace_retention_maintenance_reconcile_failed",
-                extra={"reason": type(error).__name__},
-            )
-        store.on_commit = lambda *_ids: run_recovery_maintenance(store, root)
-        run_recovery_maintenance(store, root)
+        # Reconcile and recovery maintenance run off the stdin path behind the journal
+        # gate (workspace_journal_reconcile). Commit maintenance must preserve other live
+        # or approval-paused turns. Both retention paths are bounded and best-effort.
+        store.on_commit = lambda *_ids: workspace_retention.run_recovery_maintenance(store, root)
+        start_startup_pass(store, root)
         mutation_journal = MutationChangeSetLifecycle(store, root)
     return WorkspaceGuard(
         root,

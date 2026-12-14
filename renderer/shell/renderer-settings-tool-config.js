@@ -40,6 +40,14 @@
       toolIds: Object.freeze(['read_file']),
     },
     {
+      key: 'dataset',
+      fieldType: 'toggle',
+      storage: 'config',
+      default: true,
+      configFlag: 'tools_dataset_enabled',
+      toolIds: Object.freeze(['dataset_inspect', 'dataset_query']),
+    },
+    {
       key: 'imageRead',
       fieldType: 'toggle',
       storage: 'config',

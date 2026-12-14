@@ -58,7 +58,9 @@ function assertImportScanAllowed({
   errorCodes,
 }) {
   for (const source of scan.inspected) {
-    if (!allowSensitive && isSensitiveAttachmentPath(source.source)) {
+    // realPath is the native resolution (fs.promises.realpath), so a short-name spelling is judged by its real name.
+    if (!allowSensitive && (isSensitiveAttachmentPath(source.source)
+      || (source.realPath && isSensitiveAttachmentPath(source.realPath)))) {
       throw workspaceFsError(
         errorCodes.SENSITIVE_SOURCE,
         'Sensitive sources require explicit confirmation.',
@@ -204,6 +206,9 @@ async function scanExternalSources({
       if (summary.kind === 'file' || summary.kind === 'directory') {
         realPath = await fs.realpath(source);
         checkBoundary();
+        if (isSensitiveAttachmentPath(realPath)) {
+          addWarning(path, warnings, warningKeys, 'sensitive_source', name);
+        }
         if (isInsideWorkspace(path, root.realPath, realPath)) {
           addWarning(path, warnings, warningKeys, 'inside_workspace', name);
         }

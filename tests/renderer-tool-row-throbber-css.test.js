@@ -1,22 +1,24 @@
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
 const test = require('node:test');
 const { JSDOM } = require('jsdom');
 const toolCallUtils = require('../renderer/chat/tool-call-utils');
-const { escapeHtml } = require('../renderer/shared/string-utils');
+const { escapeHtml } = require('../shared/string-utils');
 const { createTranscriptToolCallRenderer } = require('../renderer/chat/renderer-transcript-tool-calls');
 const { createTurnRowToolRenderUtils } = require('../renderer/chat/renderer-turn-row-tool-render-utils');
+const { assertDeclares, loadCascade } = require('./helpers/css-cascade');
 
 // Every running tool row breathes its leading dot (the row throbber), not only
 // the file rows that also breathe their icon. jsdom runs no author cascade, so
 // the rule's own selector list is matched against the real row markup.
-const css = fs.readFileSync(path.join(__dirname, '..', 'styles', 'chat-machinery.css'), 'utf8');
-const ROW_THROBBER_SELECTOR = (() => {
-  const rule = css.match(/\/\* Row throbber:[\s\S]*?\*\/\s*([^{]+)\{\s*animation:\s*tool-call-running-breathe/);
-  assert.ok(rule, 'the row-throbber rule should exist in styles/chat-machinery.css');
-  return rule[1].trim();
+const css = loadCascade();
+// The row-throbber rule is the one that breathes the tool rows' status dots; the Answers run row's selector finds it.
+const ROW_THROBBER_RULE = (() => {
+  const rules = css.rulesFor('.tool-run-row[data-tool-run-state="live"] > .tool-run-toggle > .status-dot', { at: null })
+    .filter((rule) => rule.declarations.some(([prop, value]) => prop === 'animation' && value.startsWith('tool-call-running-breathe')));
+  assert.equal(rules.length, 1, 'the row-throbber rule should exist, once');
+  return rules[0];
 })();
+const ROW_THROBBER_SELECTOR = ROW_THROBBER_RULE.selector;
 
 function firstDot(markup) {
   const dom = new JSDOM(`<!doctype html><body>${markup}</body>`);
@@ -61,9 +63,9 @@ test('a live Answers tool run breathes its summary dot; a finished run does not'
 });
 
 test('reduced motion stills every row-throbber dot', () => {
-  const reduced = [...css.matchAll(/@media \(prefers-reduced-motion: reduce\) \{([\s\S]*?)\n\}/g)].map((match) => match[1]).join('\n');
-  for (const selector of ROW_THROBBER_SELECTOR.split(/,\s*\n/)) {
-    assert.ok(reduced.includes(selector.trim()), `reduced motion should list ${selector.trim()}`);
+  assert.ok(ROW_THROBBER_RULE.selectors.length > 0);
+  for (const selector of ROW_THROBBER_RULE.selectors) {
+    assertDeclares(css, selector, { animation: 'none' }, { at: '(prefers-reduced-motion: reduce)' });
   }
 });
 

@@ -28,12 +28,7 @@ const { createArtifactAsyncOps } = require('../renderer/features/renderer-artifa
 const { createArtifactDraftStore } = require('../renderer/features/renderer-artifact-draft-store.js');
 const { createArtifactOperationTarget } = require('../renderer/features/renderer-artifact-operation-target.js');
 
-function deferred() {
-  let resolve;
-  let reject;
-  const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
-  return { promise, resolve, reject };
-}
+const { deferred } = require('./helpers/deferred');
 
 function generatedArtifactFixture(id, sessionId, overrides = {}) {
   return {

@@ -325,3 +325,57 @@ test('a committed delete purges that chat best-effort and drops it from the cach
   h.service.hostMode = 'server';
   await purgeConversationIndex(h.service, 'd');
 });
+
+test('idle ticks skip embed_step RPCs once caught up and re-arm on chat, model, catalog, or 10-min memory recheck', async () => {
+  let memRemaining = 0;
+  let convRemaining = 0;
+  const h = harness({
+    chats: [chat('a')],
+    messages: { a: [row(1)] },
+    catalog: true,
+    flags: { memory_hybrid_recall: true },
+    answers: {
+      'conversations.embed_step': () => ({ ok: true, embedded: convRemaining > 0 ? 1 : 0, remaining: convRemaining }),
+      'memory.embed_step': () => ({ ok: true, embedded: memRemaining > 0 ? 1 : 0, remaining: memRemaining }),
+    },
+  });
+  h.clock.now += 60_000;
+  await h.pump.tick();
+  assert.deepEqual(h.methods(), ['conversations.index_state', 'conversations.index_session', 'conversations.embed_step', 'memory.embed_step']);
+  // Subsequent idle ticks emit zero RPCs while caught up.
+  h.calls.length = 0;
+  h.clock.now += 20_000;
+  await h.pump.tick();
+  h.clock.now += 20_000;
+  await h.pump.tick();
+  assert.deepEqual(h.calls, [], 'no embed RPCs while idle and caught up');
+  // A 10-minute safety recheck polls memory.embed_step once without re-polling conversations.embed_step.
+  h.clock.now += 10 * 60_000;
+  await h.pump.tick();
+  assert.deepEqual(h.methods(), ['memory.embed_step']);
+  // A new chat update re-arms both steps immediately.
+  h.calls.length = 0;
+  h.chats[0].message_count = 3;
+  h.chats[0].updated_at = iso(h.clock.now);
+  h.clock.now += 35_000;
+  await h.pump.tick();
+  assert.deepEqual(h.methods(), ['conversations.index_session', 'conversations.embed_step', 'memory.embed_step']);
+  // Remaining work keeps draining on consecutive ticks until remaining hits 0.
+  convRemaining = 2;
+  h.calls.length = 0;
+  h.busy.value = true;
+  await h.pump.tick();
+  h.busy.value = false;
+  h.clock.now += 35_000;
+  await h.pump.tick();
+  assert.deepEqual(h.methods(), ['conversations.embed_step', 'memory.embed_step']);
+  convRemaining = 0;
+  h.calls.length = 0;
+  h.clock.now += 20_000;
+  await h.pump.tick();
+  assert.deepEqual(h.methods(), ['conversations.embed_step']);
+  h.calls.length = 0;
+  h.clock.now += 20_000;
+  await h.pump.tick();
+  assert.deepEqual(h.calls, []);
+});

@@ -26,7 +26,7 @@ const LIVE_STATES = new Set(['waiting', 'reading', 'writing']);
 const SETTLED_MAX = 16;
 const SEEN_MAX = 256;
 
-const isRecord = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+const { isRecord } = require('../value-utils');
 const count = (value) => (Number.isSafeInteger(value) && value >= 0 ? value : 0);
 
 function createRemoteTeamEvents({

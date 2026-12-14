@@ -54,7 +54,10 @@ class TestStructuredSystemPrompt:
                 CacheSection(name="dynamic", content="Dynamic", cacheable=False),
             ),
         )
-        text = prompt.to_text()
+        # Default omits the dead HTML marker; explicit opt-in still inserts it.
+        assert SYSTEM_PROMPT_DYNAMIC_BOUNDARY not in prompt.to_text()
+        assert prompt.to_text() == "Static\n\nDynamic"
+        text = prompt.to_text(insert_boundary=True)
         assert SYSTEM_PROMPT_DYNAMIC_BOUNDARY in text
         parts = text.split(SYSTEM_PROMPT_DYNAMIC_BOUNDARY)
         assert "Static" in parts[0]
@@ -100,7 +103,7 @@ class TestStructuredSystemPrompt:
                 CacheSection(name="dyn2", content="D2", cacheable=False),
             ),
         )
-        text = prompt.to_text()
+        text = prompt.to_text(insert_boundary=True)
         parts = text.split(SYSTEM_PROMPT_DYNAMIC_BOUNDARY)
         assert len(parts) == 2
         assert "S1" in parts[0]
@@ -167,7 +170,7 @@ class TestBuildStructuredSystemPrompt:
         assert "`2026-07-18`" in str(prompt)
         assert "`2026-03-28`" not in str(prompt)
 
-    def test_context_builder_marks_workspace_instructions_non_cacheable(self, tmp_path) -> None:
+    def test_context_builder_marks_workspace_instructions_cacheable(self, tmp_path) -> None:
         workspace = tmp_path / "workspace"
         skills = workspace / "skills" / "ops"
         skills.mkdir(parents=True)
@@ -191,7 +194,7 @@ class TestBuildStructuredSystemPrompt:
         workspace_section = next(
             section for section in prompt.sections if section.name == "workspace_instructions"
         )
-        assert workspace_section.cacheable is False
+        assert workspace_section.cacheable is True
         assert "## Workspace Instructions (agentj.md)" in workspace_section.content
 
     def test_context_builder_marks_workspace_manifest_non_cacheable(self, tmp_path) -> None:

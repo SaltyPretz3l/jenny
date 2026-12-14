@@ -76,24 +76,6 @@ from sidecar.runtime.local_engine.load_failure import (
 from sidecar.runtime.local_engine.messages import (
     merge_consecutive_system_messages as _merge_consecutive_system_messages,  # noqa: F401
 )
-from sidecar.runtime.local_engine.request_context import (
-    clear_request_context as _clear_shared_request_context,
-)
-from sidecar.runtime.local_engine.request_context import (
-    current_app_profile_behavior as _shared_current_app_profile_behavior,
-)
-from sidecar.runtime.local_engine.request_context import (
-    current_request_context as _shared_current_request_context,
-)
-from sidecar.runtime.local_engine.request_context import (
-    debug_option_enabled as _shared_debug_option_enabled,
-)
-from sidecar.runtime.local_engine.request_context import (
-    install_request_context as _install_shared_request_context,
-)
-from sidecar.runtime.local_engine.request_context import (
-    request_id as _shared_request_id,
-)
 from sidecar.runtime.ollama_support import (
     EngineConnectionError,
     GenerationError,
@@ -136,6 +118,13 @@ def _coerce_optional_nonneg_int(value: Any) -> int | None:
 
 class OllamaEngine(_OllamaGenerationMixin, _OllamaTelemetryMixin, BaseEngine):
     """Ollama inference engine using the REST API at /api/chat and /api/generate."""
+
+    _ENGINE_TYPE: str = "ollama"
+    _REQUEST_CONTEXT_TRACKED_FLAGS: tuple[str, ...] = (
+        "first_chunk_logged",
+        "first_visible_logged",
+        "reasoning_parser_logged",
+    )
 
     def __init__(
         self,
@@ -236,43 +225,8 @@ class OllamaEngine(_OllamaGenerationMixin, _OllamaTelemetryMixin, BaseEngine):
     def supports_inband_tool_calling(self) -> bool:
         return True
 
-    def set_turn_diagnostics_store(self, store: Any | None) -> None:
-        self._turn_diagnostics_store = store
-
-    def set_provider_capability_profile_store(self, store: Any | None) -> None:
-        self._provider_capability_profile_store = store
-
-    def begin_request_context(
-        self,
-        *,
-        request_id: str,
-        trace_id: str | None = None,
-        diagnostics_store: Any | None = None,
-        debug_options: dict[str, Any] | None = None,
-        mode: str | None = None,
-        agent_id: str | None = None,
-        agent_depth: int = 0,
-        app_profile_behavior: dict[str, Any] | None = None,
-    ) -> None:
-        _install_shared_request_context(
-            self,
-            request_id=request_id,
-            trace_id=trace_id,
-            diagnostics_store=diagnostics_store,
-            debug_options=debug_options,
-            mode=mode,
-            agent_id=agent_id,
-            agent_depth=agent_depth,
-            app_profile_behavior=app_profile_behavior,
-            tracked_flags=(
-                "first_chunk_logged",
-                "first_visible_logged",
-                "reasoning_parser_logged",
-            ),
-        )
-
-    def clear_request_context(self, *, request_id: str | None = None) -> None:
-        _clear_shared_request_context(self, request_id=request_id)
+    def _reasoning_logger(self) -> Any:
+        return logger
 
     def set_load_failure_listener(self, callback: Callable[[dict[str, Any]], None] | None) -> None:
         set_ollama_load_failure_listener(self, callback)
@@ -591,18 +545,6 @@ class OllamaEngine(_OllamaGenerationMixin, _OllamaTelemetryMixin, BaseEngine):
             "tool_calling": "engine_default",
             "thinking": "unsupported",
         }
-
-    def _current_request_context(self) -> dict[str, Any] | None:
-        return _shared_current_request_context(self)
-
-    def _request_id(self) -> str:
-        return _shared_request_id(self)
-
-    def _debug_option_enabled(self, key: str) -> bool:
-        return _shared_debug_option_enabled(self, key)
-
-    def _current_app_profile_behavior(self) -> dict[str, Any]:
-        return _shared_current_app_profile_behavior(self)
 
     def _post(
         self,

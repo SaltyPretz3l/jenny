@@ -220,6 +220,8 @@ def _isoformat_utc(timestamp: float) -> str:
 class ProviderCapabilityProfileStore:
     """Thread-safe in-memory store of (endpoint, model) capability profiles."""
 
+    MAX_PROFILES = 64
+
     def __init__(self, *, expiry_seconds: int = PROFILE_EXPIRY_SECONDS) -> None:
         self._lock = threading.Lock()
         self._profiles: dict[str, ProviderCapabilityProfile] = {}
@@ -265,7 +267,25 @@ class ProviderCapabilityProfileStore:
             _generated_at_monotonic=monotonic_now,
         )
         with self._lock:
+            self._profiles.pop(profile_id, None)
             self._profiles[profile_id] = profile
+            if len(self._profiles) > self.MAX_PROFILES:
+                expired = [
+                    key
+                    for key, item in self._profiles.items()
+                    if key != profile_id
+                    and (monotonic_now - item._generated_at_monotonic) >= self._expiry_seconds
+                ]
+                for key in expired:
+                    self._profiles.pop(key, None)
+                while len(self._profiles) > self.MAX_PROFILES:
+                    candidates = [key for key in self._profiles if key != profile_id]
+                    if not candidates:
+                        break
+                    oldest_key = min(
+                        candidates, key=lambda key: self._profiles[key]._generated_at_monotonic
+                    )
+                    self._profiles.pop(oldest_key, None)
         return profile
 
     def mark_failed(

@@ -6,6 +6,7 @@ const test = require('node:test');
 
 const { createFixture, assertOwnerInvariant } = require('./helpers/team-store-fixture');
 const { LOCAL_COMMAND } = require('../../server/team/member-schema');
+require('./helpers/no-disk-flush').stubForFile();
 
 function failureOf(result) {
   assert.equal(result.ok, false, 'expected a failure');

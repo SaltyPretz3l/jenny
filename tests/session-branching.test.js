@@ -212,36 +212,6 @@ describe('forkSession', () => {
     assert.equal(branchSession.message_seq_counter, 10);
   });
 
-  it('mirrors forked sessions into the shadow store', () => {
-    const store = createMockSessionStore({
-      sess_1: {
-        id: 'sess_1',
-        title: 'Original Chat',
-        messages: [
-          { id: 'msg_1', role: 'user', content: 'First' },
-          { id: 'msg_2', role: 'assistant', content: 'Response 1' },
-        ],
-        linked_session_ids: [],
-        last_model_used: '',
-        preferred_model: '',
-        reasoning_effort: 'default',
-        conversation_mode: 'chat',
-        context_preferences: {},
-      },
-    });
-    const shadowStore = createMockShadowStore();
-
-    const branch = forkSession(store, 'sess_1', 'msg_2', { shadowStore });
-
-    assert.ok(branch);
-    const shadowSession = shadowStore.getSession(branch.id);
-    assert.ok(shadowSession);
-    assert.equal(shadowSession.id, branch.id);
-    assert.equal(shadowSession.messages.length, 2);
-    assert.ok(shadowSession.linked_session_ids.includes('sess_1'));
-    assert.deepEqual(shadowSession.branch_origin, branch.branch_origin);
-  });
-
   it('does not carry generated artifact references into the branch', () => {
     const store = createMockSessionStore({
       sess_1: {

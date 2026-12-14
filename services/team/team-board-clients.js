@@ -45,7 +45,7 @@ const NAME_MAX = 200;
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/u;
 const WORD = /^[a-z][a-z0-9_]{0,79}$/u;
 
-const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+const { isRecord: isObject } = require('../value-utils');
 const isRev = (value) => Number.isSafeInteger(value) && value >= 0;
 const isName = (value) => typeof value === 'string' && value.length >= 1 && value.length <= NAME_MAX;
 const isMember = (value) => typeof value === 'string' && value.length >= 1 && value.length <= 160;

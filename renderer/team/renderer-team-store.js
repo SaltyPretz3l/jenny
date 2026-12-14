@@ -24,7 +24,10 @@
  *   hidden; three failures in a row double the interval, up to 5 minutes.
  * - Slice 4e: the state push and the status answer also carry `sharing` (this
  *   PC's GPU, or null) and `pools` (each team's GPU list). A push that changes
- *   only those notifies without re-reading any list. */
+ *   only those notifies without re-reading any list.
+ * - Row 145 E1: the same push also carries `executions` (each team's command status: { enabled, allow_dep_prepare, state, reason },
+ *   from its host's `team_execution_status` events). It is read as `snapshot().executions[team_id]`; a team with no
+ *   event yet has no entry (ask `executionStatus`). */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
     module.exports = factory();
@@ -80,7 +83,7 @@
   // `createTeamStore` is exported for tests; the app uses `getTeamStore()`.
   function createTeamStore({ windowRef = null } = {}) {
     const win = () => windowRef || (typeof window !== 'undefined' ? window : null);
-    const data = { host: null, teams: [], lists: {}, hostRead: { seq: 0, error: null }, sharing: null, pools: {}, forceLocal: false };
+    const data = { host: null, teams: [], lists: {}, hostRead: { seq: 0, error: null }, sharing: null, pools: {}, executions: {}, forceLocal: false };
     const listeners = new Set();
     const consumers = new Set();
     // Bumped by every push and seed; an answer asked for before the bump is older than what is held.
@@ -180,9 +183,11 @@
       if (!payload || typeof payload !== 'object') return false;
       const sharing = payload.sharing && typeof payload.sharing === 'object' && typeof payload.sharing.team_id === 'string' ? payload.sharing : null;
       const pools = payload.pools && typeof payload.pools === 'object' && !Array.isArray(payload.pools) ? payload.pools : {};
-      if (JSON.stringify([sharing, pools]) === JSON.stringify([data.sharing, data.pools])) return false;
+      const executions = payload.executions && typeof payload.executions === 'object' && !Array.isArray(payload.executions) ? payload.executions : {};
+      if (JSON.stringify([sharing, pools, executions]) === JSON.stringify([data.sharing, data.pools, data.executions])) return false;
       data.sharing = sharing;
       data.pools = pools;
+      data.executions = executions;
       return true;
     }
     // E64: Force local is on in main (the teams snapshot or the host state says so): Team is off on this PC.
@@ -461,6 +466,7 @@
       data.hostRead = { seq: 0, error: null };
       data.sharing = null;
       data.pools = {};
+      data.executions = {};
       data.forceLocal = false;
     }
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import inspect
 import json
+import logging
 import subprocess
 from dataclasses import asdict, replace
 from pathlib import Path
@@ -18,10 +19,16 @@ from sidecar.ai.routing import generation_runtime, tool_loop, tool_resolution
 from sidecar.ai.routing.engine_messages import engine_messages
 from sidecar.ai.routing.loop_runtime import LoopRuntime
 from sidecar.ai.routing.preview_vision import (
+    MAX_TURN_VISION_IMAGES,
+    PREVIEW_IMAGE_TOKEN_DEFAULT,
+    PREVIEW_IMAGE_TOKEN_FLOOR,
+    PREVIEW_IMAGE_TOKEN_SHARE,
     admit_preview,
     prepare_preview_messages,
+    preview_image_token_budget,
     preview_token_cost,
     prune_previews,
+    trim_preview_images,
 )
 from sidecar.ai.routing.tool_execution import execute_tool
 from sidecar.ai.routing.tool_execution_results import tool_result_message
@@ -234,6 +241,8 @@ def test_batch_observations_follow_all_tool_results():
         "user",
     ]
     assert "a" in messages[-2]["content"] and "b" in messages[-1]["content"]
+    # Rendered as a user turn by local templates, so it must not read as the user speaking.
+    assert all("not a message from the user" in row["content"] for row in messages[-2:])
 
 
 def test_incomplete_tool_group_never_inserts_or_marks_unseen_pixels():
@@ -251,7 +260,7 @@ def test_incomplete_tool_group_never_inserts_or_marks_unseen_pixels():
     assert runtime.preview_images["a"].supplied is False
 
 
-def test_1000_reviews_keep_at_most_four_images_and_preserve_user_images():
+def test_1000_reviews_stay_within_turn_image_cap_and_preserve_user_images():
     user = VisionImage("image/png", 2, 1, 1, PNG)
     runtime = LoopRuntime(request_context=SimpleNamespace(vision_images=(user,)))
     messages = []
@@ -261,7 +270,7 @@ def test_1000_reviews_keep_at_most_four_images_and_preserve_user_images():
         messages.extend(rows(key)[1:])
         for entry in runtime.preview_images.values():
             entry.supplied = True
-        assert len(runtime.preview_images) <= 3
+        assert len(runtime.preview_images) <= MAX_TURN_VISION_IMAGES - 1
     assert "capture_999" in runtime.preview_images
     assert runtime.request_context.vision_images == (user,)
     assert preview_token_cost(runtime) > 0
@@ -272,15 +281,16 @@ def test_1000_reviews_keep_at_most_four_images_and_preserve_user_images():
 
 def test_image_and_context_budgets_and_nonvision_refuse_honestly():
     runtime = LoopRuntime()
-    for key in ("a", "b", "c", "d"):
+    unseen_keys = [f"u{index}" for index in range(MAX_TURN_VISION_IMAGES)]
+    for key in unseen_keys:
         assert admit(runtime, key)[0] == "queued"
-    assert admit(runtime, "e")[0] == "budget_exceeded"
+    assert admit(runtime, "overflow_unseen")[0] == "budget_exceeded"
     no_vision = SimpleNamespace(capabilities={"vision": False})
     assert admit(LoopRuntime(), engine=no_vision)[0] == "unsupported"
     harness = kernel()
     harness._config = replace(harness._config, context_length=300)
     output, _ = prepare_preview_messages(
-        harness, runtime, rows("a", "b", "c", "d"), system="", tools=[], max_tokens=128
+        harness, runtime, rows(*unseen_keys), system="", tools=[], max_tokens=128
     )
     assert not any(row.get("images") for row in output)
     assert not runtime.preview_images
@@ -290,6 +300,164 @@ def test_image_and_context_budgets_and_nonvision_refuse_honestly():
         admit(LoopRuntime(request_context=SimpleNamespace(vision_images=(full,))))[0]
         == "budget_exceeded"
     )
+
+
+def test_six_to_sixteen_supplied_screenshots_stay_append_only_with_zero_evictions():
+    runtime = LoopRuntime(request_id="req-append", session_id="sess-append")
+    harness = kernel()
+    harness._config = replace(harness._config, context_length=128_000)
+    history = [{"role": "user", "content": "Inspect every tab."}]
+    previous_output = None
+    for index in range(1, MAX_TURN_VISION_IMAGES + 1):
+        key = f"shot_{index}"
+        assert admit(runtime, key)[0] == "queued"
+        history.extend(rows(key)[1:])
+        output, _ = prepare_preview_messages(
+            harness, runtime, history, system="", tools=[], max_tokens=128
+        )
+        assert len(runtime.preview_images) == index
+        assert not any(
+            "No screenshot pixels accompany this result" in str(row.get("content", ""))
+            for row in output
+            if row.get("role") == "tool"
+        )
+        if previous_output is not None:
+            assert output[: len(previous_output)] == previous_output
+        previous_output = output
+
+
+def test_batch_eviction_at_turn_cap_keeps_newest_supplied_then_appends_cleanly(
+    caplog: pytest.LogCaptureFixture,
+):
+    runtime = LoopRuntime(request_id="req-batch", session_id="sess-batch")
+    for index in range(1, MAX_TURN_VISION_IMAGES + 1):
+        key = f"shot_{index}"
+        assert admit(runtime, key)[0] == "queued"
+        runtime.preview_images[key].supplied = True
+
+    with caplog.at_level(logging.INFO):
+        assert admit(runtime, f"shot_{MAX_TURN_VISION_IMAGES + 1}")[0] == "queued"
+
+    assert list(runtime.preview_images) == [
+        f"shot_{MAX_TURN_VISION_IMAGES}",
+        f"shot_{MAX_TURN_VISION_IMAGES + 1}",
+    ]
+    evict_records = [
+        rec for rec in caplog.records if getattr(rec, "event", None) == "ai.router.preview_images_evicted"
+    ]
+    assert len(evict_records) == 1
+    assert evict_records[0].data == {
+        "reason": "capacity",
+        "evicted_count": MAX_TURN_VISION_IMAGES - 1,
+        "kept_count": 2,
+    }
+    runtime.preview_images[f"shot_{MAX_TURN_VISION_IMAGES + 1}"].supplied = True
+
+    # Next 14 screenshots fit without any further eviction (pure appends).
+    caplog.clear()
+    with caplog.at_level(logging.INFO):
+        for offset in range(2, MAX_TURN_VISION_IMAGES):
+            key = f"shot_{MAX_TURN_VISION_IMAGES + offset}"
+            assert admit(runtime, key)[0] == "queued"
+            runtime.preview_images[key].supplied = True
+    assert len(runtime.preview_images) == MAX_TURN_VISION_IMAGES
+    assert not [
+        rec for rec in caplog.records if getattr(rec, "event", None) == "ai.router.preview_images_evicted"
+    ]
+
+
+def test_impossible_fit_refuses_without_wiping_existing_supplied_previews():
+    near_full = VisionImage("image/png", 2, 1, 1, b"x" * (20_000_000 - len(PNG) - 5))
+    runtime = LoopRuntime(request_context=SimpleNamespace(vision_images=(near_full,)))
+    assert admit(runtime, "kept")[0] == "queued"
+    runtime.preview_images["kept"].supplied = True
+
+    # A second image larger than the remaining byte headroom (even after dropping "kept")
+    # must fail closed without evicting the already-supplied preview.
+    large_png = SHAPES  # larger than PNG (len(PNG) + 5 bytes headroom)
+    result = MCPToolResult(
+        "preview_test",
+        "ok",
+        True,
+        preview_image={
+            "call_id": "too_big",
+            "mime_type": "image/png",
+            "width": 64,
+            "height": 32,
+            "data_base64": base64.b64encode(large_png).decode("ascii"),
+            "byte_length": len(large_png),
+        },
+    )
+    assert admit_preview(runtime, Engine(), call("too_big"), result, DESCRIPTOR)[0] == "budget_exceeded"
+    assert list(runtime.preview_images) == ["kept"]
+
+
+def test_prepare_preview_messages_batch_drops_supplied_on_window_overflow_preserving_unseen(
+    caplog: pytest.LogCaptureFixture,
+):
+    runtime = LoopRuntime(request_id="req-win", session_id="sess-win")
+    history = [{"role": "user", "content": "Review."}]
+    for key in ("s1", "s2", "s3", "s4"):
+        assert admit(runtime, key)[0] == "queued"
+        runtime.preview_images[key].supplied = True
+        history.extend(rows(key)[1:])
+    assert admit(runtime, "fresh")[0] == "queued"
+    history.extend(rows("fresh")[1:])
+
+    # Each 2x1 PNG adds 255 vision tokens (85 + 170*1); 5 images = 1275 + text/overhead > 1200,
+    # while dropping all 4 supplied leaves 1 unseen image (~255 + overhead <= 1200).
+    harness = kernel()
+    harness._config = replace(harness._config, context_length=1200)
+    with caplog.at_level(logging.INFO):
+        output, _ = prepare_preview_messages(
+            harness, runtime, history, system="", tools=[], max_tokens=128
+        )
+
+    assert list(runtime.preview_images) == ["fresh"]
+    assert runtime.preview_images["fresh"].supplied is True
+    delivered_images = [img for row in output for img in row.get("images", [])]
+    assert len(delivered_images) == 1
+    evict_records = [
+        rec for rec in caplog.records if getattr(rec, "event", None) == "ai.router.preview_images_evicted"
+    ]
+    assert len(evict_records) == 1
+    assert evict_records[0].data == {
+        "reason": "context_window",
+        "evicted_count": 4,
+        "kept_count": 1,
+    }
+
+
+def test_trim_preview_images_respects_budget_share_keeps_newest_and_spares_unseen():
+    assert preview_image_token_budget(None, 0) == PREVIEW_IMAGE_TOKEN_DEFAULT
+    tiny = SimpleNamespace(auto_compact_threshold=lambda _n: 8_000)
+    assert preview_image_token_budget(tiny, 0) == PREVIEW_IMAGE_TOKEN_FLOOR
+    large = SimpleNamespace(auto_compact_threshold=lambda _n: 100_000)
+    assert preview_image_token_budget(large, 0) == int(100_000 * PREVIEW_IMAGE_TOKEN_SHARE)
+
+    runtime = LoopRuntime(request_id="req-trim", session_id="sess-trim")
+    history = [{"role": "user", "content": "Look."}]
+    for key in ("s1", "s2", "s3", "s4"):
+        assert admit(runtime, key)[0] == "queued"
+        runtime.preview_images[key].supplied = True
+        history.extend(rows(key)[1:])
+    assert admit(runtime, "u5")[0] == "queued"
+    history.extend(rows("u5")[1:])
+    # Each 2x1 PNG costs 255 tokens -> 5 images = 1,275 tokens.
+    assert trim_preview_images(runtime, history, token_budget=1_275) == 0
+    assert list(runtime.preview_images) == ["s1", "s2", "s3", "s4", "u5"]
+
+    # Budget 600 fits newest supplied (s4, 255) + unseen (u5, 255) = 510 <= 600 -> drops s1..s3.
+    assert trim_preview_images(runtime, history, token_budget=600) == 3
+    assert list(runtime.preview_images) == ["s4", "u5"]
+
+    # Budget 300 fits only unseen (u5, 255) -> drops remaining supplied s4, spares unseen u5.
+    assert trim_preview_images(runtime, history, token_budget=300) == 1
+    assert list(runtime.preview_images) == ["u5"]
+
+    # Budget 0 still never drops unseen captures.
+    assert trim_preview_images(runtime, history, token_budget=0) == 0
+    assert list(runtime.preview_images) == ["u5"]
 
 
 CURRENT_TURN_NOTE = "No screenshot pixels accompany this result in the current model request."
@@ -771,9 +939,12 @@ def test_bytes_that_fail_validation_are_not_queued():
 
 def test_a_full_image_budget_refuses_the_chart():
     runtime = LoopRuntime()
-    for index in range(4):
+    for index in range(MAX_TURN_VISION_IMAGES):
         assert _tool_images(runtime, _attachment(), key=f"c{index}")[0] == "queued"
-    assert _tool_images(runtime, _attachment(), key="c4")[0] == "budget_exceeded"
+    assert (
+        _tool_images(runtime, _attachment(), key=f"c{MAX_TURN_VISION_IMAGES}")[0]
+        == "budget_exceeded"
+    )
 
 
 def test_a_replayed_chart_row_says_no_pixels_accompany_it():

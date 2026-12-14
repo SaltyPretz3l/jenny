@@ -47,7 +47,7 @@ function registerGuidanceKnowledgeIpcHandlers(ipcMain, {
     }
   );
   registerKnowledgeIpcHandlers(ipcMain, knowledgeService, {
-    enabled: backendService?.featureFlags?.knowledge_layer === true,
+    enabled: true,
     dialog,
     getOwnerWindow: getMainWindow,
     projectAuthority: backendService?.projectAuthority || null,

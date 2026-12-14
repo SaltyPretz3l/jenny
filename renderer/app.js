@@ -284,14 +284,15 @@ var jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18
     state,
     windowRef: window,
     documentRef: document,
-    factories: {
+    // Read at activation: the effect scripts load the first time an effect turns on (feature manifest `surfaceEffects`).
+    factories: (effectId) => ({
       'reactive-grid': window.rendererReactiveGridUtils?.createReactiveGridController,
       'playlist-scroll': window.rendererPlaylistScrollUtils?.createPlaylistScrollController,
       'atomic-burst': window.rendererAtomicBurstUtils?.createAtomicBurstController,
       'circuit-trace': window.rendererCircuitTraceUtils?.createCircuitTraceController,
       'context-weave': window.rendererContextWeaveUtils?.createContextWeaveController,
       'aurora-ridge': window.rendererAuroraRidgeUtils?.createAuroraRidgeController,
-    },
+    })[effectId],
     options: { reducedMotionQuery },
     // Both gutters + homeView are first-class input surfaces (Rev 2 §3.3).
     dom: { chatView, homeView, chatSurfaceEffects, chatSurfaceEffectLeft },
@@ -299,17 +300,14 @@ var jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18
       appendClientLog: (...args) => appendClientLog(...args), isDisposed: () => rendererDisposed,
       registerCleanup: registerRendererCleanup, getEffectRegistry: () => getSurfaceEffectPresets(),
       resolveActivityPhase: (sessionId) => (resolveSurfaceActivityPhaseRef ? resolveSurfaceActivityPhaseRef(sessionId) : 'idle'),
+      ensureFactories: () => window.rendererFeatureScriptManifest?.sharedLoader(window, { appendClientLog: (...args) => appendClientLog(...args) })
+        .ensureGroup('surfaceEffects'),
     },
   });
   const {
     SURFACE_EFFECT_STAGES, activateSurfaceEffect,
     logSurfaceEffectFailure: _logSurfaceEffectFailure, refreshActiveSurfaceEffect,
   } = surfaceEffectManager;
-  /* surfaceEffectGallery — dev-only, nav-unlinked; defers its window global until the async flag reads true */
-  window.rendererSurfaceGalleryUtils?.installSurfaceEffectGallery?.({
-    windowRef: window, documentRef: document, reducedMotionQuery, registerCleanup: registerRendererCleanup,
-    getEffectRegistry: () => getSurfaceEffectPresets(), isEnabled: () => state.features?.featureFlags?.surface_effect_gallery === true,
-  });
   /* composerHoloController */
   const composerHoloController = composerHoloUtils.createComposerHoloController?.({
     composer, composerHolo, composerHoloContext, composerHoloRuntime, reducedMotionQuery,

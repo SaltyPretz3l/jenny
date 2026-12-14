@@ -18,7 +18,7 @@ test.afterEach(() => {
 });
 
 test('disabled-reason export translates when read after main translator registration', () => {
-  const i18n = require('../renderer/shared/i18n-utils').createI18n();
+  const i18n = require('../shared/i18n-utils').createI18n();
   i18n.load({ tag: 'qps-ploc', strings: {
     'main.codexCli.disabled': '[Cødęx CLI ïş dïşåƀļęd.]',
   } });

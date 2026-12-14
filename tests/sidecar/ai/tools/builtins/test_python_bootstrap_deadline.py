@@ -17,7 +17,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from sidecar.ai.tools.builtins.python_runtime import interpreter
+from sidecar.ai.tools.builtins.python_runtime import interpreter, runtime_venv_create
 from sidecar.ai.tools.builtins.python_runtime.interpreter import ensure_runtime_venv
 from sidecar.ai.tools.contracts import ToolExecutionFailure
 
@@ -64,7 +64,7 @@ def test_no_deadline_keeps_the_existing_signature_working(tmp_path, monkeypatch)
         python.write_text("", encoding="utf-8")
         return python
 
-    monkeypatch.setattr(interpreter, "_create_runtime_venv", fake_create)
+    monkeypatch.setattr(runtime_venv_create, "_create_runtime_venv", fake_create)
     monkeypatch.setattr(interpreter, "_validate_runtime_imports", lambda *_a, **_k: True)
     monkeypatch.setattr(interpreter, "_interpreter_identity", lambda _path: "3.13.14")
     interpreter._READY_VENV_CACHE.clear()
@@ -86,7 +86,7 @@ def test_lock_wait_ends_at_the_deadline_with_limit_exceeded(tmp_path, monkeypatc
         json.dumps({"pid": os.getppid(), "created_at": time.time()}), encoding="utf-8"
     )
     monkeypatch.setattr(
-        interpreter,
+        runtime_venv_create,
         "_create_runtime_venv",
         lambda *_a, **_k: pytest.fail("must not build while the lock is held"),
     )

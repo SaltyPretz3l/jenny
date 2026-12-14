@@ -83,6 +83,7 @@ function createLazyBrowserUse({ getMainWindow, sendBridgeEvent, getBackendServic
       if (!service) {
         const electron = require('electron');
         const { createBrowserUseService } = require('../browser-use/browser-use-service');
+        const { createOwnedServerChecker } = require('../browser-use/owned-server-check');
         const { createReservedPortReader } = require('../browser-use/reserved-ports');
         const { createAdBlocker } = require('../browser-use/ad-block');
         const adBlocker = createAdBlocker({ logger: { warn: () => warn('browser_use.ad_filters_unavailable') } });
@@ -107,6 +108,9 @@ function createLazyBrowserUse({ getMainWindow, sendBridgeEvent, getBackendServic
           writeClipboard: (text) => electron.clipboard.writeText(String(text)),
           revealFile: (filePath) => electron.shell.showItemInFolder(filePath),
           getRunningTurnId: (sessionId) => getBackendService?.()?.sessionStore?.peekActiveTurn?.(sessionId)?.turn_id || '',
+          isOwnedServer: createOwnedServerChecker({
+            getTracker: () => getBackendService?.()?.backgroundJobTracker || null,
+          }),
           getReservedPorts: createReservedPortReader({
             getBaseUrls: () => {
               const options = getBackendService?.()?.options;

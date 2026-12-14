@@ -47,6 +47,10 @@ def default_builtin_tool_config() -> dict[str, Any]:
         "tools_python_runtime_root": None,
         "tools_python_runtime_bundled_python": None,
         "tools_python_runtime_wheelhouse_dir": None,
+        "tools_dataset_enabled": True,
+        "tools_dataset_timeout_seconds": 120,
+        "tools_dataset_max_memory_mb": 2048,
+        "tools_dataset_max_spill_gb": 8,
         "tools_todo_enabled": False,
         "tools_connections_enabled": True,
         "connections_engine_type": "mock",
@@ -126,6 +130,10 @@ def builtin_tool_config(
         or None,
         "tools_python_runtime_wheelhouse_dir": str(args.python_runtime_wheelhouse_dir).strip()
         or None,
+        "tools_dataset_enabled": _parse_bool_arg(args.dataset_enabled),
+        "tools_dataset_timeout_seconds": int(str(args.dataset_timeout_seconds).strip() or "120"),
+        "tools_dataset_max_memory_mb": int(str(args.dataset_max_memory_mb).strip() or "2048"),
+        "tools_dataset_max_spill_gb": int(str(args.dataset_max_spill_gb).strip() or "8"),
         "tools_todo_enabled": _parse_bool_arg(args.todo_enabled),
         "tools_connections_enabled": _parse_bool_arg(args.connections_enabled),
         "connections_engine_type": str(args.connections_engine_type).strip() or "mock",
@@ -267,6 +275,10 @@ def build_argument_parser() -> argparse.ArgumentParser:
         dest="python_runtime_wheelhouse_dir",
         default="",
     )
+    parser.add_argument("--dataset-enabled", dest="dataset_enabled", default="1")
+    parser.add_argument("--dataset-timeout-seconds", dest="dataset_timeout_seconds", default="120")
+    parser.add_argument("--dataset-max-memory-mb", dest="dataset_max_memory_mb", default="2048")
+    parser.add_argument("--dataset-max-spill-gb", dest="dataset_max_spill_gb", default="8")
     parser.add_argument("--todo-enabled", dest="todo_enabled", default="0")
     parser.add_argument("--connections-enabled", dest="connections_enabled", default="1")
     parser.add_argument(

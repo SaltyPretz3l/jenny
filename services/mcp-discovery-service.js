@@ -15,9 +15,7 @@ const BUILTIN_SERVER = Object.freeze({
   transport: 'stdio',
 });
 
-function isPlainObject(value) {
-  return value && typeof value === 'object' && !Array.isArray(value);
-}
+const { isRecord: isPlainObject } = require('./value-utils');
 
 function normalizeTransport(value) {
   const token = String(value || '').trim().toLowerCase();
@@ -209,6 +207,11 @@ function buildDiscoveryState({ backendStatus = {}, configuredServers = [], sseEn
   };
 }
 
+function stdioDeclined() {
+  return { ...structuredError('stdio_not_confirmed', 'The MCP command was not confirmed, so it was not run.'),
+    confirmation_declined: true };
+}
+
 class McpDiscoveryService {
   constructor({
     userDataPath,
@@ -217,6 +220,11 @@ class McpDiscoveryService {
     now = () => new Date().toISOString(),
     log = () => {},
     readinessProbe = probeMcpReadiness,
+    // Asks the user, from the main process, whether to run one stdio command
+    // ({ name, command, args } -> true/false). The page cannot answer it: a
+    // page script that could would launch any command it names (JB-001).
+    // Missing means no stdio server is ever inspected.
+    confirmStdio = null,
   } = {}) {
     if (!userDataPath) {
       throw new Error('userDataPath is required for McpDiscoveryService.');
@@ -231,6 +239,8 @@ class McpDiscoveryService {
     this.readiness = new Map();
     this.readinessProbe = readinessProbe;
     this.inspectionControllers = new Map();
+    this.confirmStdio = typeof confirmStdio === 'function' ? confirmStdio : async () => false;
+    this.stdioConfirmations = new Map();
   }
 
   setBackendService(backendService) {
@@ -481,8 +491,16 @@ class McpDiscoveryService {
     if (!client?.connected || typeof client.request !== 'function') {
       return structuredError('sidecar_unavailable', 'MCP inspection is unavailable until the local runtime is ready.');
     }
-    if (server.transport === 'stdio' && payload.confirmed !== true) {
-      return { ok: false, confirmation_required: true, command: server.command, args: [...server.args] };
+    // A stdio Test starts the server's command, so main asks first, showing the
+    // exact command and arguments. `payload.confirmed` is not read: a yes from
+    // the page is not a yes from the user.
+    if (server.transport === 'stdio') {
+      const confirmed = await this._confirmStdio(server);
+      if (!confirmed) return stdioDeclined();
+      // The configuration may have been edited while the question was open:
+      // only the command the user saw may run.
+      const current = this._loadConfig().mcp_servers.find((row) => row.name === name);
+      if (!current || configurationDigest(current) !== configurationDigest(server)) return stdioDeclined();
     }
     this._cancelInspection(name);
     const controller = new AbortController();
@@ -505,7 +523,8 @@ class McpDiscoveryService {
         accept_version: require('./backend/sidecar-client').API_VERSION,
         server: inspectionServer,
         mcp_sse_enabled: true,
-        confirmed_stdio: server.transport !== 'stdio' || payload.confirmed === true,
+        // Reached only after main's own confirmation of this exact command.
+        confirmed_stdio: true,
       }, { timeoutMs: (server.inspect_timeout_seconds || 15) * 1000 + 5000, signal: controller.signal });
       if (!result?.ok || !/^[a-f0-9]{64}$/.test(String(result.tools_digest || ''))) return result;
       const promptsDigest = String(result.prompts_digest || '');
@@ -532,6 +551,23 @@ class McpDiscoveryService {
         this.inspectionControllers.delete(name);
       }
     }
+  }
+
+  // One question per configuration at a time: a second Test of the same command
+  // while it is open waits on the same answer instead of stacking dialogs. A Test
+  // of an edited configuration asks its own question, so one answer never covers
+  // a command its dialog did not show.
+  _confirmStdio(server) {
+    const key = `${server.name}\u0000${configurationDigest(server)}`;
+    const pending = this.stdioConfirmations.get(key);
+    if (pending) return pending;
+    const question = { name: server.name, command: server.command, args: [...server.args], env: { ...(server.env || {}) } };
+    const asked = Promise.resolve()
+      .then(() => this.confirmStdio(question))
+      .then((answer) => answer === true, () => false)
+      .finally(() => { this.stdioConfirmations.delete(key); });
+    this.stdioConfirmations.set(key, asked);
+    return asked;
   }
 
   _cancelInspection(name) {

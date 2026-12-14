@@ -43,13 +43,7 @@ function createAdvancingClock(stepMs = 25) {
   return () => new Date(BASE_NOW_MS + stepMs * tick++);
 }
 
-function createDeferred() {
-  let resolve;
-  const promise = new Promise((resolvePromise) => {
-    resolve = resolvePromise;
-  });
-  return { promise, resolve };
-}
+const { createDeferred } = require('./helpers/deferred');
 
 function createService({ links, fetchImpl, configService } = {}) {
   const logs = [];

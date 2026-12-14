@@ -8,8 +8,8 @@ const assert = require('node:assert/strict');
 
 const { createHarness } = require('./helpers/renderer-stream-handler-harness');
 const { CanonicalTurnEventCollector } = require('../services/backend/canonical-turn-event-collector');
-const { projectTurnTree } = require('../renderer/chat/renderer-turn-tree-projector');
-const { projectTurnRows } = require('../renderer/chat/renderer-turn-row-projector');
+const { projectTurnTree } = require('../shared/renderer-turn-tree-projector');
+const { projectTurnRows } = require('../renderer/chat/renderer-stream-rehydrate');
 const {
   createTurnReducerState,
   applyTurnStreamEvent,

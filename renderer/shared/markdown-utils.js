@@ -67,8 +67,7 @@
     return null;
   }
 
-  function resolveSanitizePolicy() { if (typeof globalThis !== 'undefined' && globalThis.markdownSanitizePolicy) return globalThis.markdownSanitizePolicy; try { return require('./markdown-sanitize-policy'); } catch (_e) { return null; } }
-  function resolveRawHtmlPolicy() { if (typeof globalThis !== 'undefined' && globalThis.markdownRawHtmlPolicy) return globalThis.markdownRawHtmlPolicy; try { return require('./markdown-raw-html-policy'); } catch (_e) { return null; } }
+  function resolveSafeMarkdown() { if (typeof globalThis !== 'undefined' && (globalThis.sharedSafeMarkdown || globalThis.markdownSanitizePolicy || globalThis.markdownRawHtmlPolicy)) return globalThis.sharedSafeMarkdown || globalThis.markdownSanitizePolicy || globalThis.markdownRawHtmlPolicy; try { return require('../../shared/safe-markdown'); } catch (_e) { return null; } }
 
   function resolveMermaidTextUtils() {
     if (typeof globalThis !== 'undefined' && globalThis.markdownMermaidText) return globalThis.markdownMermaidText;
@@ -96,7 +95,7 @@
       ? require('../features/renderer-mermaid-utils')
       : null;
   /* DOMPurify config — strict allowlist, no scripts/events/javascript: URLs */
-  const sanitizePolicy = resolveSanitizePolicy(); const rawHtmlPolicy = resolveRawHtmlPolicy();
+  const sanitizePolicy = resolveSafeMarkdown(); const rawHtmlPolicy = sanitizePolicy;
   const SANITIZE_CONFIG = sanitizePolicy ? sanitizePolicy.config : { ALLOWED_TAGS: [], ALLOWED_ATTR: [] };
   const mermaidTextUtils = resolveMermaidTextUtils();
 
@@ -475,8 +474,9 @@
     if (!content) return '';
 
     const mermaidMode = options && options.mermaid === 'plain' ? 'plain' : 'rich';
-    // Release feeds may contain HTML even when diagrams remain plain text.
-    const escapeRawHtml = mermaidMode === 'plain' && options?.rawHtml !== 'sanitize';
+    // Release feeds may contain HTML even when diagrams remain plain text; Team renders diagrams while escaping raw HTML.
+    const escapeRawHtml = options?.rawHtml === 'escape'
+      || (mermaidMode === 'plain' && options?.rawHtml !== 'sanitize');
     const frontmatterMode = options && options.frontmatter === 'metadata' ? 'metadata' : 'content';
     const imagesMode = options && options.images === 'omit' ? 'omit' : 'allow';
     const breaksMode = options && options.breaks === true ? 'breaks' : 'no-breaks';

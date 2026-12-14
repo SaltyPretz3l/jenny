@@ -283,3 +283,49 @@ def test_fold_keeps_a_leading_unc_pair() -> None:
 
     assert _fold_windows_path(r"\\server\\share") == r"\\server\share"
     assert _fold_windows_path("C:/A//b") == r"c:\a\b"
+
+
+# ── A workspace root with a space (session review 2026-12-14, F3) ────
+
+_SPACED_ROOT = r"C:\Users\me\Desktop\Test\Incremental Base2"
+
+
+def _spaced_keeper(**kwargs: object):
+    return error_path_keeper(arguments=kwargs.get("arguments", {}), workspace_root=_SPACED_ROOT)
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        f"root: {_SPACED_ROOT}",
+        f"root: {_SPACED_ROOT}.",
+        f"wrote {_SPACED_ROOT}\\src\\main.rs and stopped",
+        f"wrote {_SPACED_ROOT.replace(chr(92), '/')}/src/main.rs",
+        f"wrote {_SPACED_ROOT.upper()}\\src\\main.rs",
+        f'File "{_SPACED_ROOT}\\run.py", line 3',
+    ],
+)
+def test_a_root_with_a_space_prints_intact(message: str) -> None:
+    assert redact_error_paths(message, keep=_spaced_keeper()) == message
+
+
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        (f"read {_SPACED_ROOT}\\..\\..\\secret.txt now", "read <path> now"),
+        # Cut at a space: the root never vouches for the unknown tail (HB-017).
+        (f"read {_SPACED_ROOT}\\safe dir\\..\\..\\x.txt", r"read <path> dir\..\..\x.txt"),
+        # A sibling folder is not the root.
+        (r"read C:\Users\me\Desktop\Test\Incremental Base22\x.txt", r"read <path> Base22\x.txt"),
+        # The root inside a longer path does not vouch for its prefix.
+        (r"read D:\mirror\C\Users\me\Desktop\Test\Incremental Base2\x", r"read <path> Base2\x"),
+        (r"read C:\Windows\System32\drivers now", "read <path> now"),
+    ],
+)
+def test_a_root_with_a_space_never_vouches_for_an_escape(message: str, expected: str) -> None:
+    assert redact_error_paths(message, keep=_spaced_keeper()) == expected
+
+
+def test_a_root_with_a_space_without_a_keeper_is_still_redacted() -> None:
+    redacted = redact_error_paths(f"root: {_SPACED_ROOT}\\src")
+    assert "Users" not in redacted

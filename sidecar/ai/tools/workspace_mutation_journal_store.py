@@ -3,13 +3,9 @@
 from __future__ import annotations
 
 import copy
-import errno
 import logging
-import os
 import re
 import shutil
-import tempfile
-import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -19,9 +15,10 @@ from typing import Any, Callable, Iterator, Mapping, cast
 from filelock import FileLock, Timeout
 
 from sidecar.ai.error_codes import CMP_TOOL_DISABLED, CMP_TOOL_OUTSIDE_WORKSPACE
+from sidecar.ai.tools import workspace_durable_io as durable_io
 from sidecar.ai.tools import workspace_mutation_checkpoint as checkpoints
 from sidecar.ai.tools.hosted_file_io import hosted_file_io_enabled
-from sidecar.ai.tools.jenny_state_dir import ensure_jenny_dir_gitignore
+from sidecar.ai.tools.workspace_journal_reconcile import reconcile_journals, wait_for_gate
 from sidecar.ai.tools.workspace_mutation_journal_contract import (
     MAX_JOURNAL_BYTES,
     ContractFailure,
@@ -35,7 +32,6 @@ from sidecar.ai.tools.workspace_mutation_journal_contract import (
     validate_relative_path,
     workspace_identity,
 )
-from sidecar.ai.tools.workspace_mutation_live_owner import reconcile_abandoned_journal
 from sidecar.runtime.diagnostics import log_event
 
 logger = logging.getLogger(__name__)
@@ -142,7 +138,7 @@ class WorkspaceMutationJournalStore:
     def load(self, workspace_id: str, change_set_id: str) -> StoreResult:
         try:
             journal_path = self.journal_path(workspace_id, change_set_id)
-            data = _read_bounded(journal_path, self.quotas.max_journal_file_bytes)
+            data = durable_io.read_bytes_bounded(journal_path, self.quotas.max_journal_file_bytes)
         except FileNotFoundError:
             return _store_failure("journal_not_found", "Workspace journal was not found.")
         except (OSError, ValueError) as error:
@@ -275,7 +271,13 @@ class WorkspaceMutationJournalStore:
             return reservation
         journal_path = self.journal_path(workspace_id, change_set_id)
         self._forget(workspace_id, change_set_id)
-        _write_bytes_durable(journal_path, data, through_directory=self.version_root)
+        durable_io.write_bytes_durable(
+            journal_path,
+            data,
+            through_directory=self.version_root,
+            logger=logger,
+            degraded_event="workspace_mutation_journal_directory_fsync_degraded",
+        )
         verification = self.load(workspace_id, change_set_id)
         if not verification.ok:
             return verification
@@ -306,32 +308,7 @@ class WorkspaceMutationJournalStore:
 
     def reconcile_workspace(self, workspace_root: str | Path) -> tuple[StoreResult, ...]:
         """Reclassify non-terminal sets using current pre/post signatures."""
-
-        try:
-            identity = workspace_identity(workspace_root)
-        except (OSError, ValueError) as error:
-            return (_store_failure("workspace_identity_unavailable",
-                                   "Workspace identity could not be verified.",
-                                   (type(error).__name__,)),)
-        results: list[StoreResult] = []
-        try:
-            with self._lock(identity.workspace_id):
-                for stored in self._scan_workspace(identity.workspace_id):
-                    with self._lock(identity.workspace_id, stored.change_set_id):
-                        result = reconcile_abandoned_journal(
-                            self, Path(workspace_root), identity.workspace_id,
-                            stored.change_set_id, identity.fingerprint,
-                        )
-                        if result is not None:
-                            results.append(result)
-        except Timeout:
-            results.append(_store_failure("journal_lock_timeout",
-                                          "Workspace journal lock timed out."))
-        except (OSError, ValueError) as error:
-            results.append(_store_failure("journal_reconciliation_failed",
-                                          "Workspace journal reconciliation failed.",
-                                          (type(error).__name__,)))
-        return tuple(results)
+        return reconcile_journals(self, workspace_root)
 
     def complete_no_effect_rollback(
         self,
@@ -540,7 +517,11 @@ class WorkspaceMutationJournalStore:
             raise ValueError("journal eviction target is an unsafe link")
         self._forget(expected_parent.name, stored.change_set_id)
         shutil.rmtree(stored.path)
-        _fsync_directory(expected_parent)
+        durable_io.fsync_directory(
+            expected_parent,
+            logger=logger,
+            degraded_event="workspace_mutation_journal_directory_fsync_degraded",
+        )
         if self.on_evict is not None:
             workspace_id = cast(str, stored.record["workspace"]["workspace_id"])
             try:
@@ -559,12 +540,18 @@ class WorkspaceMutationJournalStore:
                 continue
             updated = copy.deepcopy(stored.record)
             cast(dict[str, Any], updated["retention"])["pinned_as_newest_committed"] = should_pin
-            cast(dict[str, Any], updated["wall_time"])["updated_at"] = _utc_now()
+            cast(dict[str, Any], updated["wall_time"])["updated_at"] = durable_io.utc_now_iso()
             data = canonical_json_bytes(seal_record(updated))
             with self._lock(workspace_id, stored.change_set_id):
                 journal_path = stored.path / "journal.json"
                 self._forget(workspace_id, stored.change_set_id)
-                _write_bytes_durable(journal_path, data, through_directory=self.version_root)
+                durable_io.write_bytes_durable(
+                    journal_path,
+                    data,
+                    through_directory=self.version_root,
+                    logger=logger,
+                    degraded_event="workspace_mutation_journal_directory_fsync_degraded",
+                )
                 verified = self.load(workspace_id, stored.change_set_id)
                 if not verified.ok:
                     raise OSError("committed journal pin transfer failed verification")
@@ -574,13 +561,7 @@ class WorkspaceMutationJournalStore:
         recorded_workspace = cast(dict[str, Any], record["workspace"])
         if identity.fingerprint != recorded_workspace["fingerprint"]:
             raise ValueError("workspace recovery receipt identity changed")
-        jenny_root = workspace_root / ".jenny"
-        if workspace_root.is_symlink() or _is_junction(workspace_root):
-            raise ValueError("workspace recovery receipt root is unsafe")
-        if jenny_root.is_symlink() or _is_junction(jenny_root):
-            raise ValueError("workspace recovery receipt directory is unsafe")
-        receipt_path = workspace_root / ".jenny" / "workspace-recovery.json"
-        receipt = _build_receipt(record)
+        receipt = durable_io.build_workspace_receipt(record)
         data = canonical_json_bytes(receipt)
         events = cast(list[str], receipt["coverage"]["known_unjournaled_tool_call_ids"])
         while len(data) > MAX_RECEIPT_BYTES and events:
@@ -588,8 +569,7 @@ class WorkspaceMutationJournalStore:
             data = canonical_json_bytes(receipt)
         if len(data) > MAX_RECEIPT_BYTES:
             raise ValueError("workspace recovery receipt exceeds its byte cap")
-        _write_bytes_durable(receipt_path, data, through_directory=workspace_root)
-        ensure_jenny_dir_gitignore(jenny_root)
+        durable_io.write_workspace_receipt_durable(workspace_root, data, logger=logger)
 
     def _refresh_receipt_best_effort(self, workspace_root: Path, record: Mapping[str, Any]) -> None:
         try:
@@ -619,7 +599,7 @@ class WorkspaceMutationJournalStore:
         updated["completed_sequences"] = sorted(
             operation["sequence"] for operation in operations if operation["status"] == "applied"
         )
-        timestamp = _utc_now()
+        timestamp = durable_io.utc_now_iso()
         wall_time = cast(dict[str, Any], updated["wall_time"])
         wall_time["updated_at"] = timestamp
         wall_time["terminal_at"] = timestamp
@@ -650,7 +630,14 @@ class WorkspaceMutationJournalStore:
         self._assert_safe_store_path(workspace_id, change_set_id)
         name = f"{change_set_id}.lock" if change_set_id else "workspace.lock"
         lock_path = self.version_root / workspace_id / ".locks" / name
-        _ensure_directory_durable(lock_path.parent, through_directory=self.version_root)
+        if not wait_for_gate(workspace_id):  # the builtin MCP startup reconcile
+            raise Timeout(str(lock_path))
+        durable_io.ensure_directory_durable(
+            lock_path.parent,
+            through_directory=self.version_root,
+            logger=logger,
+            degraded_event="workspace_mutation_journal_directory_fsync_degraded",
+        )
         with FileLock(str(lock_path), timeout=LOCK_TIMEOUT_SECONDS):
             yield
 
@@ -659,12 +646,18 @@ class WorkspaceMutationJournalStore:
             return
         cleaned = 0
         for workspace_path in self.version_root.iterdir():
-            if not _safe_store_directory(workspace_path, _WORKSPACE_ID_RE):
+            if not durable_io.safe_store_directory(workspace_path, _WORKSPACE_ID_RE):
                 continue
             for set_path in workspace_path.iterdir():
-                if not _safe_store_directory(set_path, _CHANGE_SET_ID_RE):
+                if not durable_io.safe_store_directory(set_path, _CHANGE_SET_ID_RE):
                     continue
-                cleaned += _clean_set_temps(set_path, MAX_SCAN_CHANGE_SETS - cleaned)
+                cleaned += durable_io.clean_matching_temps(
+                    set_path,
+                    _TEMP_RE,
+                    min_age_seconds=TEMP_CLEANUP_MIN_AGE_SECONDS,
+                    remaining=MAX_SCAN_CHANGE_SETS - cleaned,
+                    logger=logger,
+                )
                 if cleaned >= MAX_SCAN_CHANGE_SETS:
                     logger.warning("workspace_mutation_journal_temp_cleanup_bounded")
                     return
@@ -685,43 +678,6 @@ class WorkspaceMutationJournalStore:
                 raise ValueError("workspace journal store contains an unsafe link")
             if path.exists() and not path.is_dir():
                 raise ValueError("workspace journal store contains an unsafe link")
-
-
-def _read_bounded(path: Path, byte_cap: int) -> bytes:
-    with path.open("rb") as handle:
-        data = handle.read(byte_cap + 1)
-    if len(data) > byte_cap:
-        raise ValueError("journal byte cap exceeded")
-    return data
-
-
-def _safe_store_directory(path: Path, name_pattern: re.Pattern[str]) -> bool:
-    return bool(
-        name_pattern.fullmatch(path.name)
-        and not path.is_symlink()
-        and not _is_junction(path)
-        and path.is_dir()
-    )
-
-
-def _clean_set_temps(set_path: Path, remaining: int) -> int:
-    cleaned = 0
-    for candidate in set_path.iterdir():
-        if cleaned >= remaining:
-            break
-        if not _TEMP_RE.fullmatch(candidate.name) or candidate.is_symlink():
-            continue
-        try:
-            if time.time() - candidate.stat().st_mtime < TEMP_CLEANUP_MIN_AGE_SECONDS:
-                continue
-            candidate.unlink(missing_ok=True)
-            cleaned += 1
-        except OSError as error:
-            logger.warning(
-                "workspace_mutation_journal_temp_cleanup_failed",
-                extra={"reason": type(error).__name__},
-            )
-    return cleaned
 
 
 def _prepare_record(
@@ -770,64 +726,6 @@ def _is_retention_only_update(
     return immutable_projection(current) == immutable_projection(incoming)
 
 
-def _write_bytes_durable(path: Path, data: bytes, *, through_directory: Path) -> None:
-    _ensure_directory_durable(path.parent, through_directory=through_directory)
-    descriptor, temp_name = tempfile.mkstemp(prefix=f"{path.name}.", suffix=".tmp", dir=path.parent)
-    temp_path = Path(temp_name)
-    try:
-        with os.fdopen(descriptor, "wb") as handle:
-            handle.write(data)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(temp_path, path)
-        with path.open("r+b") as installed:
-            os.fsync(installed.fileno())
-        directory = path.parent
-        stop = through_directory.absolute()
-        while True:
-            _fsync_directory(directory)
-            if directory.absolute() == stop or directory.parent == directory:
-                break
-            directory = directory.parent
-    finally:
-        temp_path.unlink(missing_ok=True)
-
-
-def _ensure_directory_durable(path: Path, *, through_directory: Path) -> None:
-    if not path.absolute().is_relative_to(through_directory.absolute()):
-        raise ValueError("durable directory escaped its boundary")
-    created: list[Path] = []
-    current = path
-    while not current.exists():
-        created.append(current)
-        current = current.parent
-    path.mkdir(parents=True, exist_ok=True)
-    for directory in reversed(created):
-        _fsync_directory(directory.parent)
-        _fsync_directory(directory)
-
-
-def _fsync_directory(path: Path) -> None:
-    try:
-        descriptor = os.open(path, os.O_RDONLY)
-        try:
-            os.fsync(descriptor)
-        finally:
-            os.close(descriptor)
-    except OSError as error:
-        windows_best_effort = os.name == "nt" and error.errno in {
-            errno.EACCES,
-            errno.EINVAL,
-            errno.EPERM,
-        }
-        if not windows_best_effort:
-            raise
-        logger.debug(
-            "workspace_mutation_journal_directory_fsync_degraded",
-            extra={"reason": type(error).__name__},
-        )
-
-
 def _is_first_applying_transition(record: Mapping[str, Any]) -> bool:
     if record["state"] != "in_progress" or record["completed_sequences"]:
         return False
@@ -846,7 +744,7 @@ def _operation_matches(
         relative_path = endpoint["relative_path"]
         if not validate_relative_path(relative_path).ok:
             return False
-        target = _safe_workspace_target(workspace_root, cast(str, relative_path))
+        target = durable_io.safe_workspace_target(workspace_root, cast(str, relative_path))
         if target is None:
             return False
         actual = signature_for_path(target)
@@ -872,7 +770,7 @@ def _identity_failure() -> StoreResult:
 
 def _no_effect_rollback_record(record: Mapping[str, Any]) -> dict[str, Any]:
     updated = copy.deepcopy(dict(record))
-    timestamp = _utc_now()
+    timestamp = durable_io.utc_now_iso()
     for operation in cast(list[dict[str, Any]], updated["operations"]):
         operation["status"] = "skipped"
     updated["state"] = "rolled_back"
@@ -884,24 +782,10 @@ def _no_effect_rollback_record(record: Mapping[str, Any]) -> dict[str, Any]:
     return updated
 
 
-def _safe_workspace_target(workspace_root: Path, relative_path: str) -> Path | None:
-    target = workspace_root.joinpath(*relative_path.split("/"))
-    current = workspace_root
-    for part in relative_path.split("/")[:-1]:
-        current /= part
-        if current.is_symlink() or _is_junction(current):
-            return None
-        if current.exists() and not current.is_dir():
-            return None
-        if not current.exists():
-            break
-    return target
-
-
 def _projected_usage(
     stored_sets: list[_StoredSet], incoming: Mapping[str, Any], incoming_bytes: int
 ) -> _Usage:
-    receipt_bytes = len(canonical_json_bytes(_build_receipt(incoming)))
+    receipt_bytes = len(canonical_json_bytes(durable_io.build_workspace_receipt(incoming)))
     journal_bytes = incoming_bytes + receipt_bytes + sum(item.journal_bytes for item in stored_sets)
     object_sizes: dict[str, int] = {}
     for item in stored_sets:
@@ -973,37 +857,6 @@ def _retention_age_eligible(retention: Mapping[str, Any], now: datetime) -> bool
         return False
     observed = now if now.tzinfo is not None else now.replace(tzinfo=UTC)
     return observed >= due_at
-
-
-def _build_receipt(record: Mapping[str, Any]) -> dict[str, Any]:
-    workspace = cast(dict[str, Any], record["workspace"])
-    coverage = cast(dict[str, Any], record["coverage"])
-    workspace_id = cast(str, workspace["workspace_id"])
-    change_set_id = cast(str, record["change_set_id"])
-    return {
-        "schema_version": 1,
-        "workspace_id": workspace_id,
-        "latest_change_set_id": change_set_id,
-        "latest_state": record["state"],
-        "operation_count": record["operation_count"],
-        "authoritative_store": f"workspace-recovery/v1/{workspace_id}/{change_set_id}/",
-        "updated_at": cast(dict[str, Any], record["wall_time"])["updated_at"],
-        "coverage": {
-            "level": "typed_tools_only",
-            "shell_mutations": "not_journaled_approval_gated",
-            "explorer_rename": "not_journaled_until_wo_27_item_2",
-            "known_unjournaled_tool_call_ids": list(coverage["known_unjournaled_events"]),
-            "partially_undoable": coverage["partially_undoable"],
-            "warning": (
-                "Undo covers typed write, edit, delete, and move operations only. "
-                "Approved shell mutations and Explorer renames may be outside this recovery set."
-            ),
-        },
-    }
-
-
-def _utc_now() -> str:
-    return datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
 def _store_failure(reason: str, message: str, details: tuple[str, ...] = ()) -> StoreResult:

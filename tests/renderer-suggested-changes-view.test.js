@@ -214,7 +214,7 @@ test('dock: the workbench Changes tab counts the changes waiting for a decision'
 
 test('transcript: a recorded propose_change offers Review suggestion; a refused one offers nothing', () => {
   const toolCallUtils = require('../renderer/chat/tool-call-utils');
-  const { escapeHtml } = require('../renderer/shared/string-utils');
+  const { escapeHtml } = require('../shared/string-utils');
   const { createTranscriptToolCallRenderer } = require('../renderer/chat/renderer-transcript-tool-calls');
   const { renderReviewChangesAffordance } = require('../renderer/chat/renderer-code-review-affordance');
   const renderer = createTranscriptToolCallRenderer({ escapeHtml, toolCallUtils });
