@@ -30,7 +30,30 @@ outside a project, and see more of what Git and Team are doing from the workspac
 - Desktop File access rules start at schema version 1. Team linked-folder comparison snapshots advance from 1 to 2 and Jenny reads both formats. Shell configuration stays at 63, canonical sessions at 30, and the sidecar API version at `2026-10-15`.
 - Windows installers are unsigned. Linux x64 and Apple Silicon packages remain experimental. Back up your profile before downgrading and use the verified installer for the intended version.
 - Updated translations for all 18 shipped languages. The strict catalog checks passed.
-- Public CI builds and platform installer qualification are pending. The checksum table under 1.12.1 covers that published release.
+- All four public release jobs (Windows, Apple Silicon, Linux) were green on the build-only run and the tagged run. Installing on real machines remains a separate qualification.
+
+### 1.13.0 download checksums
+
+Published 2026-12-15 from public `83ad4a71` (private `20a5ff31a`, tag `v1.13.0`): Windows installer,
+experimental Linux AppImage and deb, and an experimental Apple Silicon DMG and zip. All four
+release jobs were green on the build-only run and the tagged run.
+
+<!-- JENNY_RELEASE_SHA256_MANIFEST_START -->
+| File | SHA256 |
+| --- | --- |
+| dist/Jenny-Setup-x64.exe | f25c7d362cd719be09039c38670fcebe2c0ba939cb0bdf053ba96c7d6dbe5d32 |
+| dist/Jenny-Setup-x64.exe.blockmap | 811b43c9ac964ef9cf732dd68b01a137aab20d835b0bf2ad8d46fc58a1e83adb |
+| dist/Jenny-amd64.deb | 8b669b6e7ed14402feefff5c0a6289e87032fd41545906d0f6c56f4870058b5e |
+| dist/Jenny-arm64.dmg | 960c789dbd7315957a17c75cc89cd90e4e4dc8a61d7f33f60fa1713f78d7ebf2 |
+| dist/Jenny-arm64.zip | c9f78dfffdaad47af99bbb71e885163f03445d016e6398c55fee6dee56865042 |
+| dist/Jenny-x86_64.AppImage | 13cae17dfee515a90de4ada709cb017af76316fd85264994063181b09cba08bd |
+| dist/SHA256SUMS-linux.txt | 3a73615b2a0913e983432989713de13c2f2254f7680371ea9e18efdc5f2b319b |
+| dist/SHA256SUMS-mac.txt | a6e6f9ef0de09691a3d294c9ea8f1e3decd8530011f5dd3337fd113707f822de |
+| dist/SHA256SUMS-windows.txt | e6387dc95ba2c83e89a169f4d71ee290024c8c9f41227b9be9dd8d2807ad6354 |
+| dist/latest-linux.yml | 3d7ff6ad41209d7ec2c0bd594991c71b02badc7d4229b78cd4a53a6c80369531 |
+| dist/latest-mac.yml | b17ff317508006f477e7ac2451646e6139be702dc33247cac218dc10540ca0f9 |
+| dist/latest.yml | e037bb74f1b45a97f7ab836dd1b5617b8f0101386d7ae8774d18ae3f70846c9e |
+<!-- JENNY_RELEASE_SHA256_MANIFEST_END -->
 
 ## 1.12.1 - 2026-12-14
 
@@ -63,7 +86,6 @@ experimental Linux AppImage and deb, and an experimental Apple Silicon DMG and z
 media add-on. All four release jobs were green on the build-only run and the tagged run (the macOS
 job on a re-run both times, after GitHub found no macOS runner).
 
-<!-- JENNY_RELEASE_SHA256_MANIFEST_START -->
 | File | SHA256 |
 | --- | --- |
 | dist/Jenny-Setup-x64.exe | 55cb5fa0eb58059afbf05c934780bf8c57fbf347492534ddee38e9f24a61e026 |
@@ -78,7 +100,6 @@ job on a re-run both times, after GitHub found no macOS runner).
 | dist/latest-linux.yml | 63bcaf49b75adf23f904f5fb19cd4f4ee5d80cfc2d4ad1daccfcc1cd62b174a2 |
 | dist/latest-mac.yml | 6a4408790056797f65c35325c3fcf859c2b4b2ee0d6b21c2776d3c8321f7e544 |
 | dist/latest.yml | 452ef2f5827302e97a7ce0008ff455e423737a7854882e10a40ea9b6b6309823 |
-<!-- JENNY_RELEASE_SHA256_MANIFEST_END -->
 
 ## 1.12.0 - 2026-12-14
 
