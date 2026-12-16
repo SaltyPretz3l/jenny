@@ -242,6 +242,7 @@
     'CMP-TOOL-0051': function () { return jt('error.tool.datasetUnavailable', 'Data file queries are not ready: Jenny\'s Python runtime could not be set up. The first data query sets it up, about 94 MB, and can take up to ten minutes.'); },
     'CMP-TOOL-0052': function () { return jt('error.tool.datasetRefused', 'The data query was refused before it ran: only one read-only SELECT over the named project files is allowed.'); },
     'CMP-TOOL-0053': function () { return jt('error.tool.datasetQueryFailed', 'The data query failed: a SQL error, or it passed its time, memory or size limit.'); },
+    'CMP-TOOL-0054': function () { return jt('error.tool.outsideProjectFile', 'Outside the project folder.'); },
     'CMP-TSRCH-0002': function () { return jt('error.toolSearch.invalidQuery', 'Tool search query invalid.'); },
     'CMP-TSRCH-0003': function () { return jt('error.toolSearch.deferredTool', 'Tool requires search-then-call.'); },
     'CMP-WEB-0001': function () { return jt('error.web.privateNetworkBlocked', 'Blocked: URL resolves to private network.'); },

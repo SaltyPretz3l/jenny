@@ -66,6 +66,7 @@
     let unsubscribe = null;
     let unsubscribeGit = null;
     let uiRev = 0;
+    let rows = null;
 
     function activeChangeForKey(key) {
       const entry = filesByKey.get(key);
@@ -240,7 +241,7 @@
         && m.turns.length === turns.length && turns.every((vm, idx) => vm === m.turns[idx]);
     }
 
-    function renderView({ force = false, contentOnly = false } = {}) {
+    function renderView({ force = false, contentOnly = false, target = null } = {}) {
       if (disposed || !mountEl) return;
       const nextSessionId = String(getSessionId() || '');
       if (nextSessionId !== sessionId) resetForSession(nextSessionId);
@@ -254,12 +255,20 @@
         return;
       }
       lastRenderMemo = { sessionId, uiRev, list, undoSig, turns: turns.slice() };
+      if (target && host === 'panel') initializedExpand = true;
       lastHistory = buildHistory(turns);
+      if (target) selectTarget(target);
       lastSuggested = buildSuggested();
       mode = resolveMode();
       if (mode === 'suggestion') syncSuggestionDetail();
       if (mode !== 'suggestion') detail = null;
       const vm = viewModel(undoStates);
+      const progressive = target || rows?.pending;
+      rows?.cancel();
+      rows = null;
+      if (progressive && !contentOnly && mode === 'history' && host === 'panel' && filesByKey.size >= 12 && mountEl.ownerDocument.defaultView?.requestAnimationFrame) {
+        vm.pendingRows = [];
+      }
       syncElapsedTimer();
       onHeaderStateChange(getHeaderState());
 
@@ -274,11 +283,11 @@
       }
 
       const html = render.buildViewHtml(vm);
-      if (html === lastHtml && mountEl.querySelector('.changes-view')) {
+      if (!vm.pendingRows && html === lastHtml && mountEl.querySelector('.changes-view')) {
         renderBar();
         return;
       }
-      lastHtml = html;
+      lastHtml = vm.pendingRows ? '' : html;
       const doc = mountEl.ownerDocument;
       const hadFocus = Boolean(doc && mountEl.contains(doc.activeElement));
       const savedFocus = hadFocus ? viewActions.captureFocusKey(doc.activeElement) : null;
@@ -286,6 +295,7 @@
       const scrollTop = scroller ? scroller.scrollTop : 0;
       closePopover();
       mountEl.innerHTML = html;
+      if (vm.pendingRows) rows = viewActions.fillRows(mountEl, vm.pendingRows);
       const nextScroller = mountEl.querySelector('.changes-view-scroll');
       if (nextScroller) nextScroller.scrollTop = scrollTop;
       renderBar();
@@ -473,25 +483,25 @@
     });
     const handleFocusOut = popoverCtrl.handleFocusOut;
 
-    function mount(element) {
+    const listeners = { click: handleClick, keydown: handleKeydown, focusout: handleFocusOut, input: handleInput, contextmenu: actions.handleContextMenu };
+    function mount(element, target) {
       if (disposed || !element) return;
-      if (mountEl === element) { renderView(); return; }
+      if (mountEl === element) return target ? reveal(target) : renderView();
       unmount();
       mountEl = element;
-      mountEl.addEventListener('click', handleClick);
-      mountEl.addEventListener('keydown', handleKeydown);
-      mountEl.addEventListener('focusout', handleFocusOut);
-      mountEl.addEventListener('input', handleInput);
-      mountEl.addEventListener('contextmenu', actions.handleContextMenu);
+      for (const [name, fn] of Object.entries(listeners)) mountEl.addEventListener(name, fn);
       subscribe();
       if (subscribeGit && !unsubscribeGit) unsubscribeGit = subscribeGit(() => { uiRev += 1; renderView({ force: true }); }) || null;
-      renderView({ force: true });
+      if (target) reveal(target);
+      else renderView({ force: true });
     }
 
     function unmount() {
       if (!mountEl) return;
+      rows?.cancel();
+      rows = null;
       closePopover();
-      for (const [name, fn] of [['click', handleClick], ['keydown', handleKeydown], ['focusout', handleFocusOut], ['input', handleInput], ['contextmenu', actions.handleContextMenu]]) mountEl.removeEventListener(name, fn);
+      for (const [name, fn] of Object.entries(listeners)) mountEl.removeEventListener(name, fn);
       if (host === 'panel') mountEl.replaceChildren();
       mountEl = null;
       finish = null;
@@ -504,25 +514,26 @@
       unsubscribeGit = null;
     }
 
-    function reveal({ turnId = '', fileKey = '' } = {}) {
-      if (!mountEl) return false;
+    function selectTarget(target) {
       showHistory = true;
-      if (host === 'panel' && (turnId || fileKey)) initializedExpand = true;
-      uiRev += 1;
-      renderView({ force: true });
-      const turn = lastHistory.turns.find((item) => item.turnId === turnId) || lastHistory.turns[0];
-      if (!turn) return false;
-      const file = turn.files.find((item) => item.fileKey === fileKey) || turn.files[0];
-      if (!file) return false;
+      mode = 'history';
+      const turn = lastHistory.turns.find((item) => item.turnId === target.turnId) || lastHistory.turns[0];
+      const file = turn?.files.find((item) => item.fileKey === target.fileKey) || turn?.files[0];
+      if (!file) return;
+      target.resolvedTurn = turn;
       const key = `${turn.turnId}::${file.fileKey}`;
       selectedKey = key;
       focusKey = key;
-      mode = 'history';
-      detail = null;
       if (host === 'panel') expandedKeys.add(key);
+    }
+
+    function reveal({ turnId = '', fileKey = '' } = {}) {
+      if (!mountEl) return false;
+      const target = { turnId, fileKey };
       uiRev += 1;
-      renderView({ force: true });
-      viewActions.scrollTurnIntoView(mountEl, turn.turnId);
+      renderView({ force: true, target });
+      if (!target.resolvedTurn) return false;
+      viewActions.scrollTurnIntoView(mountEl, target.resolvedTurn.turnId);
       focusCurrent();
       return true;
     }
@@ -575,6 +586,7 @@
       getHistory: () => lastHistory,
       getMode: () => mode,
       mount,
+      refreshDiff: change => viewActions.refreshDiff(mountEl, change, activeChangeForKey, deps.renderDiffBody),
       render: () => { uiRev += 1; renderView({ force: true }); },
       reveal,
       revealSuggested,

@@ -50,6 +50,7 @@
 @import url("./styles/chat-commentary-v2.css");
 @import url("./renderer/inventory/inventory.css");
 @import url("./renderer/inventory/inventory-status-row.css");
+@import url("./renderer/inventory/inventory-disclosure.css");
 @import url("./renderer/inventory/inventory-artifact-figure.css");
 @import url("./renderer/inventory/inventory-chip-popover.css");
 @import url("./renderer/inventory/inventory-segmented.css");

@@ -165,6 +165,7 @@
     Object.freeze(['renderer/features/renderer-ide-git-status-store.js', 'rendererIdeGitStatusStore']),
     Object.freeze(['renderer/features/renderer-ide-scm-conflicts.js', 'rendererIdeScmConflicts']),
     Object.freeze(['renderer/features/renderer-ide-scm-row-actions.js', 'rendererIdeScmRowActions']),
+    Object.freeze(['renderer/features/renderer-ide-scm-status-view.js', 'rendererIdeScmStatusView']),
     Object.freeze(['renderer/features/renderer-ide-source-control-panel.js', 'rendererIdeSourceControlPanel']),
     Object.freeze(['renderer/features/renderer-ide-commit-history.js', 'rendererIdeCommitHistory']),
     Object.freeze(['renderer/features/renderer-ide-problems-filter.js', 'rendererIdeProblemsFilter']),

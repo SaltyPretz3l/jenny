@@ -34,6 +34,7 @@
   const CHATS_MAX = 64;
   const ROWS_MAX = 50;
   const MEMO_MS = 60_000;
+  const BOARD_ICON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.2" y="3" width="11.6" height="10" rx="1.6"/><path d="M6.2 3v10M10 3v6.2"/></svg>';
   const WORD = /(^|\s)#([^\s#]*)$/u;
   const BOARD_ID = /^board_[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u;
   const NO_BOARDS = new Set(['team_board_unavailable', 'unsupported_operation']);
@@ -168,7 +169,8 @@
       const why = boardWhy();
       const name = pick1 ? pick1.name : jt('team.boardChip.none', 'none');
       const title = jt('team.boardChip.title', 'Jenny can read this board and propose changes to it in this chat. A member accepts each proposal.') + (why ? ' ' + why : '');
-      const html = chipOf({ domId: chipId, label: jt('team.boardChip.label', 'Board'), count: name, title, ariaLabel: jt('team.boardChip.aria', 'Board for this chat: {name}', { name }),
+      // Idle: the icon and the word Board (the unset state is in the accessible name, not drawn as a value); picked: the board's name.
+      const html = chipOf({ domId: chipId, iconHtml: BOARD_ICON, label: pick1 ? pick1.name : jt('team.boardChip.label', 'Board'), title, ariaLabel: jt('team.boardChip.aria', 'Board for this chat: {name}', { name }),
         className: 'team-board-chip' + (live.board ? ' inv-chip--open' : '') });
       return '<span class="team-conv-ctl team-conv-ctl--board">' + html.replace(/^<(\w+)/, (_all, tag) => '<' + tag + ' data-board-chip aria-haspopup="listbox" aria-expanded="' + Boolean(live.board) + '"' + (!pick1 ? ' data-chip-idle="true"' : '') + (why ? ' aria-disabled="true"' : '')) + '</span>';
     }

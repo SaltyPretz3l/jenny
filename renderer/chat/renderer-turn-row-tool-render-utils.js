@@ -1,15 +1,16 @@
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('./renderer-turn-elapsed-clock'));
+    module.exports = factory();
     return;
   }
-  root.rendererTurnRowToolRenderUtils = factory(root.rendererTurnElapsedClock || {});
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (turnElapsedClockUtils) {
+  root.rendererTurnRowToolRenderUtils = factory();
+})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
 
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
-  const formatElapsedLabel = turnElapsedClockUtils.formatElapsedLabel;
 
+  // Row 252: the tools whose outside-the-project refusal offers Manage file access.
+  const FILE_ACCESS_READ_TOOLS = new Set(['read_file', 'list_dir', 'glob_files', 'grep_search']);
   const fallbackEscapeHtml = (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
   // Split out of this module; index.html loads each just before it.
   const mermaidFallback = (typeof globalThis !== 'undefined' && globalThis.rendererTurnRowMermaidFallback)
@@ -36,17 +37,6 @@
     return (typeof globalThis !== 'undefined' && globalThis.toolCallUtils) || require('./tool-call-utils');
   }
 
-  // Canonical labels come from tool-call-utils so trace-row and block-family
-  // labels cannot diverge; a command that exited non-zero reads "exit N".
-  function getToolStatusLabel(status, normalizeId, result) {
-    const normalize = typeof normalizeId === 'function' ? normalizeId : fallbackNormalizeId;
-    const normalizedStatus = normalize(status).toLowerCase();
-    const toolCallUtils = sharedToolCallUtils();
-    return result
-      ? toolCallUtils.getResultStatusLabel(normalizedStatus, result)
-      : toolCallUtils.getStatusLabel(normalizedStatus);
-  }
-
   const toolDetailBody = (typeof globalThis !== 'undefined' && globalThis.rendererToolDetailBody)
     || (typeof require === 'function' ? require('./renderer-tool-detail-body') : null);
   const calendarChatBlock = (typeof globalThis !== 'undefined' && globalThis.rendererCalendarChatBlock)
@@ -56,9 +46,6 @@
     || (typeof require === 'function' ? require('../features/renderer-project-notes-entry') : null);
   const memoryChatEntry = () => (typeof globalThis !== 'undefined' && globalThis.rendererMemoryChatEntry)
     || (typeof require === 'function' ? require('../features/renderer-memory-chat-entry') : null);
-  // Resolved per render: a computer step that did not work shows a warn dot and its reason (row 196 C8).
-  const computerStepDisplay = () => (typeof globalThis !== 'undefined' && globalThis.rendererComputerStepDisplay)
-    || (typeof require === 'function' ? require('./renderer-computer-step-display') : null);
   const reviewFindingsModule = () => (typeof globalThis !== 'undefined' && globalThis.rendererReviewFindings)
     || (typeof require === 'function' ? require('./renderer-review-findings') : null);
   const messageStrip = () => (typeof globalThis !== 'undefined' && globalThis.rendererComposerMessageStrip)
@@ -76,52 +63,15 @@
     stopped: 'calm',
   });
 
-  // A CMP-LOOP-0016 slip (a tool_result row) is retried when a call of the same tool issued after it in the
-  // turn, on the same path or command when both name one, succeeded. A parallel sibling never counts.
-  const toolTarget = (payload) => {
-    let input = payload.input;
-    if (!input && typeof payload.input_json === 'string') {
-      try { input = JSON.parse(payload.input_json); } catch (_error) { input = null; }
-    }
-    return input && typeof input === 'object' ? String(input.path || input.file_path || input.command || '') : '';
-  };
-  const isRetriedValidationSlip = (rows, slip) => {
-    const p = slip && slip.payload;
-    if (!p || p.is_error !== true || p.error_code !== 'CMP-LOOP-0016' || !p.tool_name || !Array.isArray(rows)) return false;
-    const idOf = (row) => row.tool_call_id || row.payload.tool_call_id;
-    const isCall = (row) => row && row.payload && /^tool_(call|step)$/.test(row.kind);
-    const slipCall = rows.find((row) => isCall(row) && idOf(row) === idOf(slip));
-    const target = slipCall ? toolTarget(slipCall.payload) : '';
-    for (let i = rows.indexOf(slip) + 1; i > 0 && i < rows.length; i += 1) {
-      const row = rows[i];
-      if (!isCall(row) || row.turn_id !== slip.turn_id || row.payload.tool_name !== p.tool_name) continue;
-      const next = toolTarget(row.payload);
-      if (target && next && next !== target) continue;
-      const done = rows.find((entry) => entry && entry.payload && entry.kind === 'tool_result' && idOf(entry) === idOf(row));
-      return Boolean(done && done.payload.is_error !== true);
-    }
-    return false;
-  };
+  // Row 249: the header model, call/result pairing and the CMP-LOOP-0016 retried-slip rule live in tool-call-status.js toolRowHeaderModel.
+  const headerModel = (typeof globalThis !== 'undefined' && globalThis.toolRowHeaderModel)
+    || (typeof require === 'function' ? require('./tool-call-status').toolRowHeaderModel : null);
 
   // Classify an errored tool result into one of three outcomes from its
   // error_code + status, so denied/cancelled don't read as crashes.
   function classifyToolResultOutcome(payload) {
     return sharedToolCallUtils().classifyToolResultOutcome(payload);
   }
-
-  // The granular call status to use when a paired/standalone result is an
-  // error: prefer an explicit terminal verdict, else derive from the outcome
-  // so getToolStatusLabel/Severity produce the right badge + rail (a denied
-  // tool reads "Denied"/calm, not "Errored"/danger).
-  function erroredStatusForResult(payload) {
-    return sharedToolCallUtils().statusForToolResult(payload);
-  }
-
-  // Statuses that open the minimal tool row's detail body by default: the
-  // user needs to see what went wrong / what is being asked without a click.
-  const TOOL_ROW_TERMINAL_VERDICTS = new Set([
-    'denied', 'cancelled', 'blocked', 'timed_out', 'abandoned',
-  ]);
 
   // User expand/collapse overrides and lazy detail contexts, module-scoped so
   // they survive the streaming pipeline's per-delta full re-renders.
@@ -195,9 +145,11 @@
 
     // W1-4: the summary's path as an open-in-IDE chip (normalized path, original text). A summary
     // without the literal path stays unchipped; the row's data-chat-path menu covers it.
-    function buildSummaryParts(rowSummary, primaryPath, chipPath, pathTarget, summaryOpts) {
-      const summary = String(rowSummary || '');
-      const path = String(primaryPath || '');
+    // The words and the path come apart in tool-call-status.js toolRowHeaderModel `summaryPartsOf` (Team's step lines share it).
+    function buildSummaryParts(model, chipPath, summaryOpts) {
+      const parts = headerModel.summaryPartsOf(model);
+      const path = parts.path;
+      const pathTarget = model.pathTarget;
       const kindAttr = pathTarget && pathTarget.kind ? ` data-chat-path-kind="${escapeHtml(pathTarget.kind)}"` : '';
       const untrustedCompact = Boolean(summaryOpts && summaryOpts.untrustedCompact);
       const allowPathChips = Boolean(summaryOpts && summaryOpts.allowPathChips);
@@ -206,23 +158,8 @@
           ? `<span class="tool-path-chip" data-chat-path-open="${escapeHtml(chipPath)}"${kindAttr}>${escapeHtml(path)}</span>`
           : `<span class="tool-path-text">${escapeHtml(path)}</span>`)
         : `<span class="tool-path-chip" role="link" tabindex="0" data-chat-path-open="${escapeHtml(chipPath)}"${kindAttr} title="${escapeHtml(jt('chat.toolRow.openInIde', 'Open {path} in the IDE', { path: chipPath }))}">${escapeHtml(path)}</span>`;
-      if (!path || !chipPath) {
-        return { summaryText: summary, summaryMarkup: escapeHtml(summary), pathMarkup: '' };
-      }
-      const index = summary.indexOf(path);
-      if (index === -1) {
-        // Glob/grep summaries name the pattern, not the directory: the chip is added beside them.
-        return { summaryText: summary, summaryMarkup: escapeHtml(summary), pathMarkup: pathTarget && pathTarget.appendChip ? chipMarkup : '' };
-      }
-      const surroundingSummary = `${summary.slice(0, index)} ${summary.slice(index + path.length)}`
-        .replace(/\s+/g, ' ')
-        .trim();
-      return {
-        summaryText: surroundingSummary,
-        summaryMarkup: escapeHtml(surroundingSummary),
-        pathMarkup: chipMarkup,
-        pathTakenOut: true,
-      };
+      // Glob/grep summaries name the pattern, not the directory: the chip is added beside them.
+      return { ...parts, pathMarkup: path && chipPath ? chipMarkup : '' };
     }
 
     // The row's "Review changes" target through the change ledger; null when
@@ -297,73 +234,21 @@
       const domToken = toolCallUtils && typeof toolCallUtils.buildToolRowDomToken === 'function'
         ? toolCallUtils.buildToolRowDomToken(rowKey)
         : encodeURIComponent(rowKey || toolCallId || 'unknown');
-      let status = normalizeId(payload.state || payload.status || 'requested');
-      const pairedResultRow = renderOptions.pairedToolResultRow && typeof renderOptions.pairedToolResultRow === 'object'
-        ? renderOptions.pairedToolResultRow
-        : null;
-      const resultPayload = pairedResultRow && pairedResultRow.payload && typeof pairedResultRow.payload === 'object'
-        ? pairedResultRow.payload
-        : null;
-      const resultMessageId = normalizeId(pairedResultRow && pairedResultRow.primary_message_id);
-      const resultMessage = resultMessageId
-        ? (renderOptions.messageById?.get?.(resultMessageId)
-          || (Array.isArray(messages) ? messages.find((message) => normalizeId(message?.id) === resultMessageId) : null))
-        : null;
-      const canonicalResult = resultMessage?.tool_result && typeof resultMessage.tool_result === 'object'
-        ? resultMessage.tool_result
-        : null;
-      const toolName = String(payload.tool_name || jt('chat.toolRow.toolCall', 'Tool call'));
-      if (toolCallUtils?.hasPlanDocumentForTool(toolName, toolCallId, messages)) return '';
-      let summaryInput = payload.input && typeof payload.input === 'object' && !Array.isArray(payload.input)
-        ? payload.input
-        : null;
-      if (!summaryInput) {
-        const inputJson = String(payload.input_json || '').trim();
-        if (inputJson.startsWith('{')) {
-          try { summaryInput = JSON.parse(inputJson); } catch (_error) { summaryInput = null; }
-        }
-      }
-      // A tool whose row names what happened (session_prioritize: Put "<title>" first) puts the words
-      // in its result metadata; the call's input alone cannot say them.
-      const resultRowSummary = String(canonicalResult?.metadata?.row_summary || resultPayload?.metadata?.row_summary || '').trim();
-      const rowSummary = resultRowSummary || (toolCallUtils && typeof toolCallUtils.formatToolCallSummary === 'function'
-        ? toolCallUtils.formatToolCallSummary(toolName, summaryInput)
-        : toolName);
+      // Row 249: the header's facts are one pure model, shared with Team Project Chat's step lines.
+      const model = headerModel.resolveToolCallHeaderModel(row, messages, renderOptions, { toolCallUtils, normalizeId, formatDurationMs, getNow, readApprovalCardState });
+      if (!model) return '';
+      const { status, statusKey, shownStatus, resultPayload, toolName, summaryInput, primaryPath, pathTarget } = model;
+      const resultBodyIsError = model.isError;
       const untrustedCompact = isUntrustedCompact(renderOptions);
       const allowPathChips = renderOptions.allowPathChips === true || settings.allowPathChips === true;
       // W1-4 clickable paths: file-target tools stamp their path on the row
       // (context-menu hook) and render the path portion of the summary as a
       // chip that dispatches ide:open-file-at-line (renderer-chat-path-open).
-      const pathTarget = toolCallUtils && typeof toolCallUtils.getToolPathTarget === 'function'
-        ? toolCallUtils.getToolPathTarget(toolName, summaryInput)
-        : null;
-      const primaryPath = pathTarget ? String(pathTarget.path || '') : '';
       const chipPath = primaryPath.replace(/\\/g, '/');
       // data-chat-path-kind="dir" is the interface with renderer-chat-path-open (omitted when the kind is unknown).
       const chatPathAttr = !untrustedCompact && chipPath ? ` data-chat-path="${escapeHtml(chipPath)}"${pathTarget.kind ? ` data-chat-path-kind="${escapeHtml(pathTarget.kind)}"` : ''}` : '';
-      const summaryParts = buildSummaryParts(rowSummary, primaryPath, chipPath, pathTarget, { untrustedCompact, allowPathChips });
-      let markerBannerMarkup = '';
-      let resultBodyIsError = false;
-      let durationLabel = '';
-      if (resultPayload) {
-        const resultIsError = resultPayload.is_error === true || resultPayload.result_is_error === true;
-        resultBodyIsError = resultIsError;
-        const callState = normalizeId(payload.state || payload.status).toLowerCase();
-        const resultStatus = toolCallUtils && typeof toolCallUtils.statusForToolResult === 'function'
-          ? toolCallUtils.statusForToolResult(resultPayload)
-          : (resultIsError ? erroredStatusForResult(resultPayload) : 'completed');
-        status = resultStatus === 'completed' && TOOL_ROW_TERMINAL_VERDICTS.has(callState) ? callState : resultStatus;
-        durationLabel = formatDurationMs(resultPayload.duration_ms);
-        markerBannerMarkup = buildToolMarkerBannerMarkup(resultPayload);
-      }
-      const statusKey = String(status || '').toLowerCase();
-      // A retried slip reads superseded (warn), not failed; its error text stays in the details.
-      const shownStatus = isRetriedValidationSlip(renderOptions.turnRows?.length ? renderOptions.turnRows : renderOptions.siblingRows, pairedResultRow) ? 'abandoned' : status;
-      // A4: the header says Paused or Withdrawn, muted, when the runtime no
-      // longer waits on the approval (display only; the row keeps its status).
-      const approvalCardState = statusKey === 'awaiting_approval' || statusKey === 'pending_approval'
-        ? readApprovalCardState(row, toolCallId, renderOptions) : null;
-      const headerStatus = { paused: 'paused', inactive: 'withdrawn' }[approvalCardState && approvalCardState.state] || shownStatus;
+      const summaryParts = buildSummaryParts(model, chipPath, { untrustedCompact, allowPathChips });
+      const markerBannerMarkup = resultPayload ? buildToolMarkerBannerMarkup(resultPayload) : '';
       const statusAutoExpand = toolCallUtils && typeof toolCallUtils.shouldAutoExpandToolDetails === 'function'
         ? toolCallUtils.shouldAutoExpandToolDetails(statusKey, { transcriptView: renderOptions.transcriptView })
         : false;
@@ -380,23 +265,6 @@
       const hasResultAttr = resultPayload ? ' data-has-result="true"' : '';
       const severity = getToolStatusSeverity(shownStatus);
       const severityAttr = severity ? ` data-tool-severity="${severity}"` : '';
-      // Live per-tool elapsed: while the call is executing (and no result has
-      // settled it), the duration slot becomes an elapsed node the transcript
-      // clock ticks in place via its data-elapsed-started-at anchor
-      // (renderer-turn-elapsed-clock scans [data-turn-elapsed]).
-      // patchStatus strips the attributes when the call settles so the clock
-      // stops touching the node mid-turn.
-      const runningStartedAtMs = Number(payload.running_started_at_ms);
-      const showLiveElapsed = !resultPayload
-        && (statusKey === 'running' || statusKey === 'executing')
-        && Number.isFinite(runningStartedAtMs)
-        && runningStartedAtMs > 0;
-      const liveElapsedSeedLabel = showLiveElapsed
-        ? formatElapsedLabel(Math.max(0, getNow() - runningStartedAtMs))
-        : '';
-      const liveElapsedAttrs = showLiveElapsed
-        ? ` data-turn-elapsed="true" data-elapsed-started-at="${runningStartedAtMs}" data-elapsed-running="true"`
-        : '';
       const inputPresent = Object.prototype.hasOwnProperty.call(payload, 'input')
         || Object.prototype.hasOwnProperty.call(payload, 'input_json');
       const structuredInputUsable = payload.input && typeof payload.input === 'object'
@@ -411,9 +279,7 @@
       }
       const detailModel = {
         toolName,
-        toolKind: toolCallUtils && typeof toolCallUtils.normalizeToolKind === 'function'
-          ? toolCallUtils.normalizeToolKind(toolName)
-          : toolName,
+        toolKind: model.toolKind,
         status,
         callId: toolCallId,
         isError: resultBodyIsError,
@@ -423,21 +289,13 @@
         inputJson: String(payload.input_json || ''),
         inputExpected: inputPresent,
         inputRecorded: structuredInputUsable || inputJsonUsable,
-        outputText: String(resultPayload && resultPayload.output_text || ''),
-        // The stored result message holds the full metadata; the projected row
-        // keeps a bounded subset, so it refines the message's, never shadows it.
-        metadata: (() => {
-          const isPlain = (value) => value && typeof value === 'object' && !Array.isArray(value);
-          const rowMetadata = isPlain(resultPayload?.metadata) ? resultPayload.metadata : null;
-          const messageMetadata = isPlain(canonicalResult?.metadata) ? canonicalResult.metadata : null;
-          if (!rowMetadata || !messageMetadata) return rowMetadata || messageMetadata || {};
-          return { ...messageMetadata, ...rowMetadata };
-        })(),
-        errorCode: String(resultPayload && resultPayload.error_code || ''),
+        outputText: model.outputText,
+        metadata: model.metadata, // the stored result's metadata, refined by the projected row's
+        errorCode: model.errorCode,
         /* row.turn_id IS the stream id (projector derivation) — it makes the
          * error-code chip a deep link into the Logs Activity view. */
         streamId: String((row && row.turn_id) || ''),
-        resultSummary: String(resultPayload && (resultPayload.result_summary || resultPayload.summary) || ''),
+        resultSummary: model.resultSummary,
         domToken,
         expandFileDiffsByDefault: userOverride === true,
         artifacts: resultPayload && Array.isArray(resultPayload.generated_artifacts)
@@ -492,21 +350,17 @@
         ? reviewFindings.buildReviewFindingsBlockMarkup(reviewFindings.parseReviewFindings(detailModel.outputText), {
           escapeHtml, toolCallId, sessionId: detailModel.sessionId, domToken,
         }) : '';
-      const rowName = toolCallUtils && (toolCallUtils.getToolRowDisplayName || toolCallUtils.getToolDisplayName);
-      const displayToolName = typeof rowName === 'function' ? rowName(toolName, payload.tool_display_name) : toolName;
-      const isFileOperation = /^(Write|Edit|Move)$/.test(detailModel.toolKind);
-      const isRunning = statusKey === 'running' || statusKey === 'executing';
+      const { displayToolName, isRunning } = model;
       // F30: a running image render shows its developing figure (with Stop)
       // beside the header, outside the inert body; the result render replaces
       // it with the real figure.
       const pendingImageFigureMarkup = !untrustedCompact && isRunning && !resultPayload && normalizeId(toolName) === 'image_generate'
         ? (resolveArtifactCardUtils()?.renderImagePendingFigure?.(toolCallId, summaryInput) || '')
         : '';
-      // Row 96: a finished test command keeps its record (skipped, the folded grid, failures) beside the header.
-      const testSummaryMarkup = !untrustedCompact && resultPayload ? (testSummary()?.renderFinished?.(toolName, detailModel.metadata) || '') : '';
-      const fileOperationClass = isFileOperation
-        ? ` tool-call-file-operation${isRunning ? ' tool-call-file-composing' : (toolCallUtils.isFileOperationSettledStatus(status) ? ' tool-call-file-settled' : '')}`
-        : '';
+      // Row 96: a finished test command keeps its record (skipped, folded grid, failures) beside the header; its Files toggle rides in the header cluster.
+      const testSummaryMod = !untrustedCompact && resultPayload ? testSummary() : null;
+      const testSummaryMarkup = testSummaryMod?.renderFinished?.(toolName, detailModel.metadata) || '';
+      const testGridLinkMarkup = testSummaryMod?.headerGridLink?.(toolName, detailModel.metadata) || '';
       // A settled non-specialized row (a suggestion, a script, a move) renders
       // here, not in the tool shell, so it carries its own review affordance.
       const reviewTurnId = normalizeId(row && row.turn_id);
@@ -518,59 +372,21 @@
           : resolveReviewableChange({ toolCallId, toolName, state: status, resultIsError: resultBodyIsError,
             resultMetadata: detailModel.metadata, input: summaryInput }, reviewTurnId));
       const isComputerRow = normalizeId(toolName) === 'computer';
-      const computerStep = isComputerRow && !resultBodyIsError ? computerStepDisplay()?.computerStepDisplay(detailModel.metadata) : null;
-      const headerInner = toolCallUtils.buildToolHeaderInner({
-        tone: computerStep?.tone,
-        displayToolName,
-        reviewableChange,
-        lineCounts: toolCallUtils.getToolLineCounts(toolName, detailModel.metadata, status, resultBodyIsError),
-        summary: rowSummary === displayToolName ? '' : rowSummary,
-        status: headerStatus,
-        isRunning,
-        isFileOperation,
-        icon: toolCallUtils.getToolIcon(toolName),
-        statusLabel: headerStatus === 'paused' ? jt('approval.block.paused', 'Paused')
-          : (headerStatus === 'withdrawn' ? jt('chat.toolCall.withdrawn', 'Withdrawn')
-            : getToolStatusLabel(status, normalizeId, { exit_code: resultPayload?.exit_code, metadata: detailModel.metadata })),
-        // R2-12: a failed row stays collapsed, so its own failure text
-        // rides in the header as one bounded line.
-        failureSummary: resultBodyIsError
-          ? toolCallUtils.summarizeToolFailure({
-              isError: true,
-              status,
-              errorCode: detailModel.errorCode,
-              outputText: detailModel.outputText,
-              resultSummary: detailModel.resultSummary,
-              metadata: detailModel.metadata,
-            })
-          : (computerStep?.failureSummary || ''),
-        durationLabel: liveElapsedAttrs ? liveElapsedSeedLabel : durationLabel,
-        secondaryMeta: testSummary()?.headerMeta?.(toolName, detailModel.metadata) || toolCallUtils.formatToolResultMeta(toolName, detailModel.metadata),
-      }, {
+      const headerInner = toolCallUtils.buildToolHeaderInner(headerModel.headerInnerFields(model, { reviewableChange }), {
         escapeHtml,
-        // The cluster's leading slot: the review affordance, an artifact's Open, then the approval note (before the status and duration).
+        // The cluster's leading slot: review affordance, artifact Open, test Files toggle, then approval note.
         renderReviewChangesAffordance(change) {
           const affordance = globalThis.rendererCodeReviewAffordance
             || (typeof require === 'function' ? require('./renderer-code-review-affordance') : null);
-          return (change && affordance?.renderReviewChangesAffordance?.(change, { escapeHtml }) || '') + resultArtifacts.open + approvalNoteMarkup;
+          return (change && affordance?.renderReviewChangesAffordance?.(change, { escapeHtml }) || '') + resultArtifacts.open + testGridLinkMarkup + approvalNoteMarkup;
         },
-        renderIcon(icon, model) {
-          return model.isFileOperation && icon
-            ? `<span class="tool-call-file-icon" aria-hidden="true">${icon}</span>` : '';
-        },
-        // An empty summary is the header's dedupe (it equalled the tool name).
+        // Live per-tool elapsed: the duration slot becomes an elapsed node the transcript clock ticks in place
+        // (renderer-turn-elapsed-clock scans [data-turn-elapsed]); patchStatus strips it when the call settles.
+        ...headerModel.headerInnerHelpers(model, escapeHtml),
+        // An empty summary is the header's dedupe (it equalled the tool name). Once the path is in its chip, the
+        // name's verb drops ("Read a.rs lines 1-9": "lines 1-9"); an empty span stays as the live patcher's target.
         renderSummary: function renderSummary(summary) {
-          if (!summary) return '';
-          // Once the path is in its chip, the name's verb drops ("Read a.rs lines 1-9": "lines 1-9");
-          // an empty span stays as the live patcher's target.
-          const text = summaryParts.summaryText, lead = `${displayToolName} `;
-          const words = text === displayToolName ? '' : summaryParts.pathTakenOut && text.startsWith(lead) ? text.slice(lead.length) : text;
-          return `<span class="tool-call-summary tool-call-row-summary">${escapeHtml(words)}</span>`;
-        },
-        renderDuration: function renderDuration(label) {
-          return label
-            ? ` <span class="tool-result-duration"${liveElapsedAttrs}>${escapeHtml(label)}</span>`
-            : '';
+          return summary ? `<span class="tool-call-summary tool-call-row-summary">${escapeHtml(summaryParts.words)}</span>` : '';
         },
       });
       // CMP-TOOL-0047 (PDF reading add-on missing): one quiet link, a sibling of
@@ -578,6 +394,12 @@
       // data-inv-error-action delegate opens Settings > Tools at the add-on.
       const pdfAddonLinkMarkup = !untrustedCompact && resultBodyIsError && detailModel.errorCode === 'CMP-TOOL-0047'
         ? `<div class="tool-call-row-action"><span class="tool-call-row-link" role="link" tabindex="0" data-inv-error-action="open_pdf_addon_settings">${escapeHtml(jt('chat.toolRow.setUpPdfReading', 'Set up PDF reading'))}</span></div>`
+        : '';
+      // Row 252: a read, listing or search outside the project's folder that no file access rule
+      // allows. The link opens Settings with nothing filled in.
+      const fileAccessLinkMarkup = !untrustedCompact && resultBodyIsError && FILE_ACCESS_READ_TOOLS.has(toolName)
+        && detailModel.errorCode === 'CMP-TOOL-0054'
+        ? `<div class="tool-call-row-action"><span class="tool-call-row-link" role="link" tabindex="0" data-inv-error-action="open_file_access_settings">${escapeHtml(jt('chat.toolRow.manageFileAccess', 'Manage file access'))}</span></div>`
         : '';
       // TR-008: the turn's first per-chat budget block (the sidecar flags one
       // per turn) offers the existing start_new_session recovery action.
@@ -590,12 +412,12 @@
       // A row that shows content beside its header (banner, action link, chip,
       // calendar block, diagram, artifact or its Open) never folds into an Answers tool run
       // or under the steps heading (row 192), so the stamp rides in every view.
-      const runFoldableAttr = [markerBannerMarkup, pdfAddonLinkMarkup, sessionBudgetLinkMarkup,
+      const runFoldableAttr = [markerBannerMarkup, pdfAddonLinkMarkup, fileAccessLinkMarkup, sessionBudgetLinkMarkup,
         calendarBlockMarkup, notesBlockMarkup, reviewFindingsMarkup, mermaidFallbackMarkup, artifactFiguresMarkup, resultArtifacts.open, pendingImageFigureMarkup, testSummaryMarkup].some((part) => String(part || '').trim())
         ? ' data-run-foldable="false"' : '';
       return `
         ${markerBannerMarkup}
-        <div class="tool-call-row tool-call-row--minimal${fileOperationClass}" data-tool-call-id="${escapeHtml(toolCallId)}"${isComputerRow ? ' data-tool-name="computer"' : ''} data-tool-row-key="${escapeHtml(rowKey)}" data-tool-status="${escapeHtml(shownStatus)}" data-is-error="${resultBodyIsError ? 'true' : 'false'}"${severityAttr}${chatPathAttr}${transcriptViewAttr}${runFoldableAttr} data-expanded="${expanded ? 'true' : 'false'}" data-tool-details-materialized="${detailsMaterialized ? 'true' : 'false'}"${ariaBusy}${hasResultAttr}>
+        <div class="${model.rowClassName}" data-tool-call-id="${escapeHtml(toolCallId)}"${isComputerRow ? ' data-tool-name="computer"' : ''} data-tool-row-key="${escapeHtml(rowKey)}" data-tool-status="${escapeHtml(shownStatus)}" data-is-error="${resultBodyIsError ? 'true' : 'false'}"${severityAttr}${chatPathAttr}${transcriptViewAttr}${runFoldableAttr} data-expanded="${expanded ? 'true' : 'false'}" data-tool-details-materialized="${detailsMaterialized ? 'true' : 'false'}"${ariaBusy}${hasResultAttr}>
           <div class="tool-call-row-header">
           <div
             class="tool-call-row-toggle"
@@ -611,7 +433,7 @@
           </div>
           ${summaryParts.pathMarkup}
           </div>
-          ${pdfAddonLinkMarkup}${sessionBudgetLinkMarkup}${calendarBlockMarkup}${notesBlockMarkup}${reviewFindingsMarkup}
+          ${pdfAddonLinkMarkup}${fileAccessLinkMarkup}${sessionBudgetLinkMarkup}${calendarBlockMarkup}${notesBlockMarkup}${reviewFindingsMarkup}
           ${mermaidFallbackMarkup}
           ${artifactFiguresMarkup}${pendingImageFigureMarkup}${testSummaryMarkup}
           <div class="tool-call-row-body" id="${escapeHtml(bodyId)}"${expanded ? '' : ' inert'}>
@@ -706,9 +528,7 @@
 
   return {
     createTurnRowToolRenderUtils,
-    getToolStatusLabel,
     getToolStatusSeverity,
-    isRetriedValidationSlip,
     setToolRowExpansion,
     getToolRowExpansion,
     hasToolRowExpansionOverrides,

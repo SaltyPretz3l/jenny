@@ -41,6 +41,9 @@
     const textField = typeof inventory.textField === 'function'
       ? inventory.textField
       : resolveInventoryPrimitive('inventoryTextField', '../inventory/text-field');
+    const segmented = typeof inventory.segmentedControl === 'function'
+      ? inventory.segmentedControl
+      : resolveInventoryPrimitive('inventorySegmentedControl', '../inventory/segmented-control');
     const popover = typeof inventory.popover === 'function'
       ? inventory.popover
       : resolveInventoryPrimitive('inventoryPopover', '../inventory/popover');
@@ -55,6 +58,8 @@
     const domOverrides = options.dom && typeof options.dom === 'object' ? options.dom : null;
     const idSuffix = String(options.idSuffix || '').replace(/[^A-Za-z0-9_-]/g, '');
     const listId = 'composerModelPickerList' + idSuffix;
+    const EFFORT = '[data-inv-segmented="pickerEffort"] .inv-segmented-option';
+    let uninstallSegmented = null;
 
     let popoverEl = null;
     let host = null;
@@ -169,28 +174,20 @@
 
     function thinkingHtml(inputs, defaultEffortHint) {
       if (!inputs.effortSupported || inputs.effortOptions.length <= 1) return '';
-      const segments = inputs.effortOptions.map((option) => {
-        const active = option.value === inputs.effort;
-        const title = option.value === 'default'
+      const options = inputs.effortOptions.map((option) => {
+        const tooltip = option.value === 'default'
           ? (defaultEffortHint && defaultEffortHint !== 'default'
             ? jt('composer.modelPicker.modelDefaultWithEffort', 'Model default ({effort})', { effort: utils.effortSegmentLabel(defaultEffortHint) })
             : jt('composer.modelPicker.modelDefault', 'Model default'))
           : jt('composer.modelPicker.thinkingValue', 'Thinking: {effort}', { effort: option.label });
-        return actionButton({
-          plain: true,
-          role: 'radio',
-          className: `composer-model-picker-segment${active ? ' is-active' : ''}`,
-          disabled: inputs.effortLocked,
-          dataset: { 'picker-effort': option.value },
-          title,
-          trustedHtml: escapeHtml(utils.effortSegmentLabel(option.value, option.label)),
-        });
-      }).join('');
+        return { value: option.value, label: utils.effortSegmentLabel(option.value, option.label), tooltip, disabled: inputs.effortLocked };
+      });
+      // The shared segmented control (row 250): its handlers select, slide and send inv-segmented-change.
       return '<div class="composer-model-picker-thinking">'
         + '<span class="composer-model-picker-thinking-label">' + escapeHtml(jt('composer.modelPicker.thinking', 'Thinking')) + '</span>'
-        + '<div class="composer-model-picker-segments" role="radiogroup" aria-label="' + escapeHtml(jt('composer.modelPicker.thinkingEffort', 'Thinking effort')) + '">'
-        + segments
-        + '</div></div>';
+        + segmented({ id: 'pickerEffort', className: 'composer-model-picker-segments', ariaLabel: jt('composer.modelPicker.thinkingEffort', 'Thinking effort'),
+          value: inputs.effort, disabled: inputs.effortLocked, maxOptions: 7, options })
+        + '</div>';
     }
 
     function render() {
@@ -289,7 +286,7 @@
       const showGroups = groups.length > 1;
       const catalogOptions = visibleGroups.map((group, index) => utils.groupSectionHtml(group,
         group.entries.map((entry) => modelOptionHtml(entry, inputs.preferredModel, locked, inputs.pinned)).join(''),
-        { showHeading: showGroups, id: `${listId}-g${index}`, escapeHtml })).join('');
+        { showHeading: showGroups, divided: index > 0, id: `${listId}-g${index}`, escapeHtml })).join('');
       const empty = query && visibleEntries.length === 0
         ? '<div class="composer-model-picker-empty" role="note">' + escapeHtml(jt('composer.modelPicker.noMatches', 'No models match')) + '</div>'
         : '';
@@ -319,12 +316,6 @@
       host.querySelectorAll('.composer-model-picker-option.is-unavailable, .composer-model-picker-option[disabled]').forEach((button) => {
         button.setAttribute('aria-disabled', 'true');
       });
-      host.querySelectorAll('[data-picker-effort]').forEach((button) => {
-        button.setAttribute(
-          'aria-checked',
-          button.dataset.pickerEffort === inputs.effort ? 'true' : 'false'
-        );
-      });
       restorePickerFocus(focusKey);
     }
 
@@ -336,7 +327,7 @@
       if (!active || !host.contains(active) || typeof active.matches !== 'function') return null;
       if (active.matches('[data-picker-search]')) return { type: 'search' };
       if (active.matches('[data-picker-model]')) return { type: 'model', id: active.dataset.pickerModel };
-      if (active.matches('[data-picker-effort]')) return { type: 'effort', value: active.dataset.pickerEffort };
+      if (active.matches(EFFORT)) return { type: 'effort', value: active.dataset.value };
       return null;
     }
 
@@ -351,10 +342,10 @@
         }
         return;
       }
-      const selector = focusKey.type === 'model' ? '[data-picker-model]' : '[data-picker-effort]';
+      const selector = focusKey.type === 'model' ? '[data-picker-model]' : EFFORT;
       const wanted = focusKey.type === 'model' ? focusKey.id : focusKey.value;
       const target = [...host.querySelectorAll(selector)].find((button) => (
-        (focusKey.type === 'model' ? button.dataset.pickerModel : button.dataset.pickerEffort) === wanted
+        (focusKey.type === 'model' ? button.dataset.pickerModel : button.dataset.value) === wanted
       ));
       target?.focus?.();
     }
@@ -439,25 +430,16 @@
         modelSelect.value = id;
         dispatchChange(modelSelect);
         popover.close(popoverEl, { restoreFocus: true });
-        return;
       }
+    }
 
-      const effortButton = target.closest('[data-picker-effort]');
-      if (!effortButton || effortButton.disabled
-          || effortSelect.getAttribute('aria-disabled') === 'true') return;
-      const value = effortButton.dataset.pickerEffort;
-      if (effortSelect.value !== value && hasSelectOption(effortSelect, value)) {
-        effortSelect.value = value;
+    // The Thinking row is the shared segmented control: it has already selected and slid; carry the value.
+    function handleSegment(event) {
+      if (event.detail?.id !== 'pickerEffort' || effortSelect.getAttribute('aria-disabled') === 'true') return;
+      if (effortSelect.value !== event.detail.value && hasSelectOption(effortSelect, event.detail.value)) {
+        effortSelect.value = event.detail.value;
         dispatchChange(effortSelect);
       }
-      // Patch the segments in place: rebuilding host.innerHTML here would
-      // detach the clicked button while its click is still bubbling, and the
-      // inventory click-away handler would then read it as an outside click.
-      host.querySelectorAll('[data-picker-effort]').forEach((button) => {
-        const active = button.dataset.pickerEffort === effortSelect.value;
-        button.classList.toggle('is-active', active);
-        button.setAttribute('aria-checked', active ? 'true' : 'false');
-      });
     }
 
     function handleInput(event) {
@@ -470,7 +452,6 @@
       if (event.key === 'Escape') return;
       const searchInput = event.target?.matches?.('[data-picker-search]');
       const modelButton = event.target?.closest?.('[data-picker-model]');
-      const effortButton = event.target?.closest?.('[data-picker-effort]');
       const modelOptions = [...host.querySelectorAll('[data-picker-model]:not([disabled])')];
 
       if (searchInput && event.key === 'ArrowDown') {
@@ -504,14 +485,6 @@
         modelOptions[nextIndex].focus();
         event.preventDefault();
         return;
-      }
-      if (effortButton && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
-        const segments = [...host.querySelectorAll('[data-picker-effort]:not([disabled])')];
-        const currentIndex = segments.indexOf(effortButton);
-        if (currentIndex < 0 || !segments.length) return;
-        const offset = event.key === 'ArrowRight' ? 1 : -1;
-        segments[(currentIndex + offset + segments.length) % segments.length].click();
-        event.preventDefault();
       }
     }
 
@@ -565,6 +538,8 @@
       host.addEventListener('click', handleClick);
       host.addEventListener('keydown', handleKeydown);
       host.addEventListener('input', handleInput);
+      host.addEventListener('inv-segmented-change', handleSegment);
+      uninstallSegmented = segmented.initSegmentedHandlers?.(host) || null;
       popoverEl.addEventListener('inv-popover-toggle', handlePopoverToggle);
       watchStore();
       bound = true;
@@ -577,6 +552,9 @@
         host.removeEventListener('click', handleClick);
         host.removeEventListener('keydown', handleKeydown);
         host.removeEventListener('input', handleInput);
+        host.removeEventListener('inv-segmented-change', handleSegment);
+        uninstallSegmented?.();
+        uninstallSegmented = null;
         popoverEl.removeEventListener('inv-popover-toggle', handlePopoverToggle);
         watchRoom(false);
       }

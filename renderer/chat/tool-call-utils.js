@@ -497,7 +497,6 @@
         : '')
       + '</span>'
       + '<span class="tool-call-status-cluster">'
-      + affordance(model.reviewableChange)
       + (model.lineCounts
         ? '<span class="tool-call-line-counts">' + (model.lineCounts.files ? '<span class="tool-call-line-files">'
           + esc(jtn('chat.toolShell.filesChanged', model.lineCounts.files, { count: model.lineCounts.files }, '{count} file changed', '{count} files changed')) + '</span>'
@@ -507,6 +506,7 @@
           + '<span aria-hidden="true" class="tool-call-line-add' + (model.lineCounts.additions === 0 ? ' tool-call-line-zero' : '') + '">+' + esc(model.lineCounts.additions) + '</span>'
           + '<span aria-hidden="true" class="tool-call-line-remove' + (model.lineCounts.deletions === 0 ? ' tool-call-line-zero' : '') + '">−' + esc(model.lineCounts.deletions) + '</span>') + '</span>'
         : '')
+      + affordance(model.reviewableChange)
       + (model.secondaryMeta
         ? '<span class="tool-call-meta">' + esc(model.secondaryMeta) + '</span>'
         : '')
@@ -514,7 +514,7 @@
       + '<span class="' + statusLabelClass + '">' + esc(model.statusLabel) + '</span>'
       + durationMarkup
       + '</span>'
-      + '<span class="tool-call-disclosure" aria-hidden="true"></span>'
+      + (helpers.disclosure === false ? '' : '<span class="tool-call-disclosure inv-disclosure-chevron inv-disclosure-chevron--trailing" aria-hidden="true"></span>') // a line that never opens (row 249)
       + '</span>';
   }
 

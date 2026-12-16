@@ -35,13 +35,13 @@
   function isHosted(card) { return viewHelpers().isHostedCard(card); }
   function engineName(card) { return viewHelpers().libraryEngineName(card); }
 
-  function runningButton(action, tag, name, variant, disabled) {
+  function runningButton(action, tag, name, variant, disabled, localOnly) {
     var label = action === 'unload' ? jt('settings.models.running.unload', 'Unload')
       : action === 'setDefault' ? jt('settings.models.running.setDefault', 'Set as default') : jt('settings.models.running.tune', 'Tune');
     return lazy('inventoryActionButton', function () { return require('../../inventory/action-button'); })({
       id: action, label: label, variant: variant, size: 'sm', disabled: disabled, ariaLabel: label + ' ' + name,
       className: 'model-card-action model-card-action--' + action,
-      dataset: { 'model-card-action': action, 'model-tag': tag },
+      dataset: { 'model-card-action': action, 'model-tag': tag, ...(localOnly ? { 'local-helper': 'true' } : {}) },
     });
   }
 
@@ -115,7 +115,7 @@
     var modelId = String(o.activeModelId || '').trim();
     var active = cards.find(function (card) { return card && card.active === true; }) || null;
     var loading = null;
-    if (activation.status === 'running') {
+    if (activation.status === 'running' && !activation.unloadingHelper) {
       var target = cards.find(function (card) { return card && card.key === activation.key; }) || null;
       if (target ? target !== active : !active) loading = target || { key: activation.key, tag: activation.key, displayName: activation.key };
     }
@@ -123,7 +123,7 @@
     var vramMb = Number(hardware.vramMb) || 0;
     var need = shown ? Number(shown.vramRequiredMb) || 0 : 0;
     var hosted = Boolean(shown) && isHosted(shown);
-    var idle = !shown && !modelId;
+    var idle = !shown && !modelId && !o.localHelper;
     var bar = hardware.detected === true && vramMb > 0 && !hosted && (Boolean(shown) || idle);
     var disabled = activation.status === 'running';
     var name = shown ? String(shown.servedFile || shown.displayName || shown.tag || shown.key || '') : modelId;
@@ -134,6 +134,11 @@
       head = '<span class="mm-name">' + escapeHtml(name) + '</span><span class="mm-meta">'
         + (spinner ? spinner({ size: 'sm', label: jt('settings.models.running.startingLabel', 'Starting') }) : '') + ' '
         + escapeHtml(jt('settings.models.running.starting', 'Starting on {engine}…', { engine: engineName(loading) })) + '</span><span class="mm-actions"></span>';
+    } else if (o.localHelper) {
+      var provider = modelId ? ' · ' + jt('healthPill.engine.badgeCloud', 'Cloud') + ' · ' + modelId : '';
+      head = '<span class="mm-name" title="' + escapeHtml(o.localHelper) + '">' + escapeHtml(o.localHelper) + '</span>'
+        + '<span class="mm-meta">llama-server' + escapeHtml(provider) + '</span>'
+        + '<span class="mm-actions">' + runningButton('unload', o.localHelper, o.localHelper, 'secondary', disabled, true) + '</span>';
     } else if (idle) {
       head = '<span class="mm-name mm-name--idle">' + escapeHtml(jt('settings.models.running.nothing', 'Nothing loaded')) + '</span><span class="mm-meta">'
         + escapeHtml(o.preferredModel
@@ -203,7 +208,7 @@
       if (!host) return;
       var html = buildRunningNow({
         merged: d.getMerged() || { cards: [], hardware: {} }, activation: d.activationState(), activeModelId: d.activeModel(),
-        preferredModel: d.preferredModel(), hardwarePending: d.hardwarePending(), preview: preview,
+        preferredModel: d.preferredModel(), localHelper: d.localHelper?.(), hardwarePending: d.hardwarePending(), preview: preview,
       });
       if (html === last && host.firstElementChild) return;
       // Keep keyboard focus on Unload or Tune across a repaint (or on the group when the button goes away).
@@ -256,7 +261,7 @@
     var share = function () { return typeof d.share === 'function' ? d.share() : null; };
     var running = createRunningNow({
       host: d.runningHost, card: d.card, isDisposed: d.isDisposed, getMerged: d.getMerged, hardwarePending: d.hardwarePending,
-      activationState: d.activationState, activeModel: d.activeModel, preferredModel: d.preferredModel,
+      activationState: d.activationState, activeModel: d.activeModel, localHelper: d.localHelper, preferredModel: d.preferredModel,
     });
 
     function modelView() {

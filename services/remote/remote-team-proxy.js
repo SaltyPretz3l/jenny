@@ -476,8 +476,9 @@ function createRemoteTeamProxy({ getService = () => null, isForceLocal = () => f
       // R5.2 (security review): Allow once is checked against the row as the host holds it now. A look opened only
       // for the check is let go right after it: Desktop's own view is held apart (JB-004), so closing it ends nothing else.
       const key = slotKey(params.team_id, params.session_id);
-      const held = holds(actor.device_id, params.team_id, params.session_id);
       const open = await call('conversationOpen', { team_id: params.team_id, session_id: params.session_id });
+      // Read after the open: the phone may have opened or closed its own look meanwhile (JB-026).
+      const held = holds(actor.device_id, params.team_id, params.session_id);
       let refusal;
       try {
         takeSlot(actor.device_id, params.team_id, params.session_id);

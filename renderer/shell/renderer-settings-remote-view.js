@@ -290,7 +290,7 @@
       + btn(v, 'hook-save', words.save(), { disabled: lock })
       + (v.s.has_webhook_token ? btn(v, 'hook-clear', words.hookRemoveToken(), { disabled: lock }) : '') + '</div>'
       + '<span>' + esc(words.hookNote()) + '</span></div>';
-    return '<details class="settings-fold" data-remote-fold="hook"' + (v.folds.hook ? ' open' : '') + '><summary data-remote-summary="hook">' + esc(words.hookSummary()) + '</summary>'
+    return '<details class="settings-fold inv-disclosure" data-remote-fold="hook"' + (v.folds.hook ? ' open' : '') + '><summary data-remote-summary="hook">' + esc(words.hookSummary()) + '</summary>'
       + on + fields + note(v.notes.hook) + '</details>';
   }
 
@@ -316,7 +316,7 @@
     const control = textFieldFn()({ id: 'remotePortInput', type: 'number', min: PORT_LIMITS.min, max: PORT_LIMITS.max, step: 1,
       value: typed === undefined || typed === null ? '' : String(typed), ariaLabel: words.portLabel(), disabled: v.off !== '' })
       + btn(v, 'port-save', words.save());
-    return '<details class="settings-fold" data-remote-fold="advanced"' + (v.folds.advanced ? ' open' : '') + '><summary data-remote-summary="advanced">'
+    return '<details class="settings-fold inv-disclosure" data-remote-fold="advanced"' + (v.folds.advanced ? ' open' : '') + '><summary data-remote-summary="advanced">'
       + esc(words.advancedSummary()) + '</summary>' + row('remotePort', words.portLabel(), words.portHelp(), control) + note(v.notes.port) + '</details>';
   }
 

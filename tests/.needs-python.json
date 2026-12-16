@@ -32,6 +32,7 @@
     "tests/session-runtime/resource-progress-transitions.test.js",
     "tests/session-runtime/review-inference-stdio.test.js",
     "tests/session-runtime/review-plan-continuation.test.js",
+    "tests/team-engine.test.js",
     "tests/workspace-test-runner-contained-runner.test.js"
   ]
 }

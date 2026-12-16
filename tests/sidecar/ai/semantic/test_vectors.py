@@ -97,6 +97,59 @@ def test_a_packed_matrix_is_float32_read_only_and_masks_rows() -> None:
     assert vectors.score_cosine_batch([1.0, 0.0, 0.0], matrix, expired=None) == ([], False)
 
 
+# -- memory review 2026-12-15: packing a page at a time --------------------------------------
+
+
+def _mixed_rows() -> list[tuple[int, bytes, float, str]]:
+    good = _rows([1.0, 0.0], [0.0, 2.0], [3.0, 4.0], [1.0, 1.0], [2.0, 1.0])
+    rows = [(key, blob, norm, f"g{key % 2}") for key, blob, norm in good]
+    rows.insert(1, (90, b"\x00" * 4, 1.0, "g0"))  # wrong width
+    rows.insert(3, (91, rows[0][1], 0.0, "g1"))  # zero norm
+    rows.append((92, rows[0][1], math.nan, "g0"))  # non-finite norm
+    return rows
+
+
+def _same_matrix(left: vectors.VectorMatrix, right: vectors.VectorMatrix) -> None:
+    assert left.keys == right.keys and left.groups == right.groups
+    assert left.matrix.tobytes() == right.matrix.tobytes() and left.matrix.shape == right.matrix.shape
+    assert left.norms.tolist() == right.norms.tolist()
+    assert left.usable.tolist() == right.usable.tolist()
+
+
+@pytest.mark.parametrize("reserved", [0, 3, 8, 50])
+def test_a_builder_packs_pages_exactly_like_one_pack_matrix(reserved: int) -> None:
+    rows = _mixed_rows()
+    whole = vectors.pack_matrix(rows, 2, groups=[row[3] for row in rows], complete=False)
+    builder = vectors.MatrixBuilder(2, group_field=3)
+    builder.reserve(reserved)
+    for start in range(0, len(rows), 3):
+        builder.add(rows[start:start + 3])
+    builder.add([])
+    paged = builder.finish(complete=False, extra="paths")
+
+    _same_matrix(paged, whole)
+    assert paged.usable.tolist() == [True, False, True, False, True, True, True, False]
+    assert paged.complete is False and paged.extra == "paths"
+    for array_ in (paged.matrix, paged.norms, paged.usable):
+        assert not array_.flags.writeable
+        assert array_.base is None or array_.base.shape[0] == len(rows), "no oversized buffer kept"
+    assert paged.nbytes == whole.nbytes
+
+
+def test_an_empty_builder_scores_nothing() -> None:
+    builder = vectors.MatrixBuilder(2)
+    builder.reserve(4)
+    empty = builder.finish(complete=True)
+    assert empty.keys == () and empty.matrix.shape == (0, 2)
+    assert vectors.score_cosine_batch([1.0, 0.0], empty, expired=None) == ([], False)
+
+
+def test_a_builder_needs_numpy(no_numpy) -> None:
+    assert vectors.MatrixBuilder.available() is False
+    with pytest.raises(RuntimeError):
+        vectors.MatrixBuilder(2)
+
+
 class _Clock:
     def __init__(self) -> None:
         self.now = 0.0

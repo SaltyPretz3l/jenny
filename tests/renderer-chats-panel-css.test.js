@@ -56,18 +56,19 @@ test('the dot column is rendered for every runtime state, selected or not', t =>
   }
 });
 
-test('selected rows are highlighted, and an open selected row reads stronger than either alone', () => {
+test('a bulk-selected row is a ring and a light wash, apart from the open chat; open and selected keeps the current fill', () => {
   const selectedHover = '.session-row.sidebar-bulk-selected:is(:hover, :focus-within)';
   const bothHover = '.session-row.active.sidebar-bulk-selected:is(:hover, :focus-within)';
-  assertDeclares(css, selectedHover, { background: 'color-mix(in srgb, var(--accent) 14%, transparent)' });
-  assertDeclares(css, bothHover, { background: 'color-mix(in srgb, var(--accent) 22%, transparent)' });
+  assertDeclares(css, selectedHover, { background: 'color-mix(in srgb, var(--accent) 6%, transparent)', outline: /var\(--accent\) 55%/, 'outline-offset': '-1px' });
+  assertDeclares(css, '.session-row.active:is(:hover, :focus-within)', { background: 'var(--rail-current-bg)' });
+  assertDeclares(css, bothHover, { background: 'var(--rail-current-bg)' });
   const shares = (resting) => css.rulesFor(resting).some((rule) => rule.selectors.some((selector) => selector.startsWith(`${resting}:is(`)));
   assert.ok(shares('.session-row.sidebar-bulk-selected'), 'the resting selected row shares the hover rule');
   assert.ok(shares('.session-row.active.sidebar-bulk-selected'), 'the resting open selected row shares the hover rule');
   // Three classes beat .session-row.active (two) whatever the import order; the hover form beats its :is() twin.
   const firstOrder = (selector) => css.rulesFor(selector)[0].order;
   assert.ok(firstOrder(bothHover) > firstOrder('.session-row.active:is(:hover, :focus-within)'));
-  assert.ok(firstOrder(bothHover) > firstOrder(selectedHover), 'the stronger mix wins over the plain selected mix');
+  assert.ok(firstOrder(bothHover) > firstOrder(selectedHover), 'the current fill wins over the plain selected wash');
   assert.ok(manifest.SHEET_ORDER.indexOf('styles/chats-panel-selection.css') > manifest.SHEET_ORDER.indexOf('styles/chats-panel.css'));
 });
 
@@ -149,4 +150,17 @@ test('tree rows: thread levels resolve through the attribute selectors', t => {
   assert.equal(computed(grand).getPropertyValue('--cw-c1').trim(), 'var(--cw-thread)', 'the grandparent level-1 line runs through the grandchild');
   assert.equal(computed(grand).getPropertyValue('--cw-c2').trim(), '', 'the last child draws its own segment, not a level-2 line');
   assert.equal(computed(middle).getPropertyValue('--cw-c2').trim(), 'var(--cw-thread)');
+});
+
+test('the open chat and the current Team channel share the current-row fill, with no accent bar', () => {
+  assertDeclares(css, '.session-row.active', { background: 'var(--rail-current-bg)' });
+  assertDeclares(css, '.team-row--link[aria-current="true"]', { background: 'var(--rail-current-bg)', color: 'var(--text-primary)' });
+  assertDeclares(css, '.team-row--link:hover', { background: 'var(--rail-hover-bg)' });
+  assertDeclares(css, '.chats-scope-slot .chats-scope-control .inv-segmented-fill', { display: 'none' });
+  assertDeclares(css, '.team-row--link:focus-visible', { outline: /^var\(--focus-ring-width\) solid/ });
+  for (const selector of ['.session-row.active', '.team-row--link[aria-current="true"]']) {
+    const bar = css.rulesFor(selector).flatMap((rule) => rule.declarations)
+      .filter(([prop, value]) => (prop === 'box-shadow' && value !== 'none') || /^border-inline/.test(prop));
+    assert.deepEqual(bar, [], `${selector} draws no bar`);
+  }
 });

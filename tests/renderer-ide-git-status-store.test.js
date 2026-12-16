@@ -433,3 +433,65 @@ test('T7: the store exports its ancestor walk for the tree badges', () => {
   assert.deepEqual(store.parentDirsOf('a/b/c.js'), ['a', 'a/b']);
   assert.deepEqual(store.parentDirsOf('top.js'), []);
 });
+
+// docs/plans/WORKSPACE_GIT_PANEL_SPEC_2026-12-15.md C3: explicit loading and
+// error state, and an uncommitted count that survives staging everything.
+test('the store starts and resets as loading, then settles loadedOnce', async () => {
+  const store = createIdeGitStatusStore({ client: fakeClient(repoResult()), debounceMs: 0, minIntervalMs: 0 });
+  assert.equal(store.getSnapshot().loading, true);
+  assert.equal(store.getSnapshot().loadedOnce, false);
+  await store.refreshNow();
+  assert.equal(store.getSnapshot().loading, false);
+  assert.equal(store.getSnapshot().loadedOnce, true);
+  const reset = store.resetForRoot();
+  assert.equal(store.getSnapshot().loading, true, 'a root switch shows Checking again');
+  assert.equal(store.getSnapshot().loadedOnce, false);
+  await reset;
+  assert.equal(store.getSnapshot().loadedOnce, true);
+});
+
+test('a subfolder or unverified config refusal settles at once, without retries', async () => {
+  for (const reason of ['not_repo_toplevel', 'config_unverified']) {
+    const client = fakeClient({ ok: false, available: true, isRepo: true, op: 'getStatus', reason, message: `refused\n${reason}` });
+    const store = createIdeGitStatusStore({ client, debounceMs: 0, minIntervalMs: 0 });
+    await store.refreshNow();
+    await settle(30);
+    assert.equal(client.state.count, 1, `${reason}: no retry`);
+    const snapshot = store.getSnapshot();
+    assert.equal(snapshot.errorReason, reason);
+    assert.equal(snapshot.errorMessage, `refused ${reason}`, 'one line');
+    assert.equal(snapshot.available, true);
+    assert.equal(snapshot.isRepo, false, 'no consumer acts on a refused repo');
+    assert.equal(snapshot.loadedOnce, true);
+  }
+});
+
+test('spent retries keep the prior files and mark status_failed; with none, report it', async () => {
+  const failure = { ok: false, available: true, isRepo: true, op: 'getStatus', reason: 'git_failed', message: 'boom' };
+  const client = fakeClient([repoResult(), failure]);
+  const store = createIdeGitStatusStore({ client, debounceMs: 0, minIntervalMs: 0 });
+  await store.refreshNow();
+  await store.refreshNow();
+  await settle(60);
+  let snapshot = store.getSnapshot();
+  assert.equal(snapshot.errorReason, 'status_failed');
+  assert.equal(snapshot.errorMessage, 'boom');
+  assert.equal(snapshot.files.length, 4, 'the last known list stays');
+  assert.equal(snapshot.isRepo, true);
+
+  const fresh = createIdeGitStatusStore({ client: fakeClient(failure), debounceMs: 0, minIntervalMs: 0 });
+  await fresh.refreshNow();
+  await settle(60);
+  snapshot = fresh.getSnapshot();
+  assert.equal(snapshot.errorReason, 'status_failed');
+  assert.equal(snapshot.isRepo, false);
+  assert.equal(snapshot.loadedOnce, true, 'never stuck on Checking');
+});
+
+test('uncommittedCount counts staged files too', async () => {
+  const allStaged = repoResult({ files: [{ path: 'staged.js', index: 'M', worktree: ' ', state: 'modified', staged: true }] });
+  const store = createIdeGitStatusStore({ client: fakeClient(allStaged), debounceMs: 0, minIntervalMs: 0 });
+  await store.refreshNow();
+  assert.equal(store.getDirtyCount(), 0);
+  assert.equal(store.getUncommittedCount(), 1);
+});

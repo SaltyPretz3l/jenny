@@ -231,7 +231,10 @@ class _RunStepsMixin(_ToolLoopHost):
         generation_tool_payload = _tl_hub.plan_presentation.gated_generation_payload(
             self,
             _tl_hub.write_progress.gated_generation_payload(
-                self, self._cycle_recovery_generation_payload()
+                self,
+                _tl_hub.pending_todos.gated_generation_payload(
+                    self, self._cycle_recovery_generation_payload()
+                ),
             ),
         )
         generation_response_format = self.pending_retry_response_format
@@ -476,6 +479,9 @@ class _RunStepsMixin(_ToolLoopHost):
             return _Step.CONTINUE
         # A promise of work with nothing done: ask once to do it or name the blocker.
         if _tl_hub.promise_nudge.final_promise_nudge(self, result, iteration):
+            return _Step.CONTINUE
+        # A final reply with checklist steps still open: one step to update the list.
+        if _tl_hub.pending_todos.final_checklist_closeout(self, result, iteration):
             return _Step.CONTINUE
         outcome = self._handle_final_response(result, iteration)
         return _Step.CONTINUE if outcome is None else outcome

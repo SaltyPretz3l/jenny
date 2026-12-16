@@ -334,7 +334,7 @@
         : null;
       var currentDims = String((status && status.model && status.model.dims) || settings.dims || '');
       var on = settings.enabled !== false;
-      return '<details class="knowledge-catalog-advanced"' + (view.advancedOpen ? ' open' : '') + ' data-catalog-advanced>'
+      return '<details class="knowledge-catalog-advanced inv-disclosure"' + (view.advancedOpen ? ' open' : '') + ' data-catalog-advanced>'
         + '<summary>' + escapeHtml(jt('catalog.advanced.title', 'Advanced')) + '</summary>'
         + '<dl class="knowledge-catalog-facts">'
         + '<dt>' + escapeHtml(jt('catalog.advanced.profile', 'Prompt profile')) + '</dt><dd>'
@@ -346,8 +346,8 @@
         + '</dl>'
         + '<div class="settings-actions knowledge-catalog-danger">'
         + (on
-          ? actionButton({ className: 'settings-secondary', label: jt('catalog.advanced.rebuild', 'Rebuild catalog'), dataset: { 'catalog-action': 'rebuild' }, disabled: view.busy })
-          : actionButton({ className: 'settings-secondary settings-danger', label: jt('catalog.advanced.delete', 'Delete catalog…'), dataset: { 'catalog-action': 'delete' }, disabled: view.busy }))
+          ? actionButton({ label: jt('catalog.advanced.rebuild', 'Rebuild catalog'), dataset: { 'catalog-action': 'rebuild' }, disabled: view.busy })
+          : actionButton({ variant: 'danger', label: jt('catalog.advanced.delete', 'Delete catalog…'), dataset: { 'catalog-action': 'delete' }, disabled: view.busy }))
         + '</div>'
         + '<p class="settings-note">' + escapeHtml(jt('catalog.advanced.noteRecatalog', 'Changing the model, profile or dimensions re-catalogs in the background; search by meaning covers more of your folders as it goes.')) + '</p>'
         + '</details>';
@@ -367,7 +367,6 @@
       var actions = '';
       if (line.action === 'choose' || line.action === 'chooseAnother') {
         actions = actionButton({
-          className: 'settings-secondary',
           label: line.action === 'choose' ? jt('catalog.action.choose', 'Choose model file…') : jt('catalog.action.chooseAnother', 'Choose another file…'),
           dataset: { 'catalog-action': 'choose' },
           disabled: view.busy,
@@ -376,7 +375,7 @@
           actions += actionButton({ className: 'settings-link knowledge-catalog-link', label: jt('catalog.action.whatIs', 'What’s an embedding model?'), dataset: { 'catalog-action': 'explain' } });
         }
       } else if (line.action === 'retry') {
-        actions = actionButton({ className: 'settings-secondary', label: jt('catalog.action.retry', 'Try again'), dataset: { 'catalog-action': 'retry' }, disabled: view.busy });
+        actions = actionButton({ label: jt('catalog.action.retry', 'Try again'), dataset: { 'catalog-action': 'retry' }, disabled: view.busy });
       }
       var explainer = view.explainerOpen
         ? '<p class="settings-note">' + escapeHtml(jt('catalog.explainer', 'A small model that turns text into numbers so similar meanings land close together. Use any embedding GGUF, for example EmbeddingGemma, nomic-embed or bge. Jenny doesn’t download one for you.')) + '</p>'

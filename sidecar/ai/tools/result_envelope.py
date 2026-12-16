@@ -24,6 +24,10 @@ _DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 # only written (dogfood TR-019). The model reads "saved"; the stored effects
 # field and its vocabulary keep "committed".
 _FILE_WRITE_TOOLS = frozenset({"write_file", "edit_file", "delete_file", "move_file"})
+# Every other tool reads "completed": on run_command the ledger word "committed"
+# read as a git commit even for `git status`. File changes and a moved HEAD are
+# their own observed lines (_observed_change_lines), never implied.
+_HEAD_RE = re.compile(r"[0-9a-f]{7,64}")
 
 _FIX_TEMPLATES: dict[str, str] = {
     "bad_arguments": "Correct the tool arguments to match the schema, then retry.",
@@ -65,6 +69,26 @@ def _optional_text(value: object, *, tool_name: str | None = None) -> str | None
     text = sanitize_tool_output_no_truncate(str(value), tool_name=tool_name)
     text = _WHITESPACE_RE.sub(" ", text).strip()
     return text[:_FIELD_LIMIT] if text else None
+
+
+def _observed_change_lines(
+    workspace_changed: object, git_head_moved_to: object
+) -> list[str]:
+    """Closed lines for what the shell probe saw; any other value renders nothing."""
+    lines: list[str] = []
+    if type(workspace_changed) is bool:
+        seen = (
+            "observed while the call ran (another process may have made them)"
+            if workspace_changed
+            else "none observed"
+        )
+        lines.append(f"workspace_changes: {seen}")
+    if isinstance(git_head_moved_to, str) and _HEAD_RE.fullmatch(git_head_moved_to):
+        lines.append(
+            f"git_head: moved to {git_head_moved_to} while the call ran "
+            "(verify with git log before calling it this call's commit)"
+        )
+    return lines
 
 
 def _coerce_elapsed_ms(value: object) -> int | None:
@@ -152,6 +176,8 @@ def render_tool_result_envelope(  # noqa: C901, PLR0912, PLR0913  # envelope
     approval: str | None = None,
     refused_reason: str | None = None,
     ran_on: str | None = None,
+    workspace_changed: bool | None = None,
+    git_head_moved_to: str | None = None,
 ) -> str:
     """Render the closed W1 envelope without mutating the raw tool output.
 
@@ -159,6 +185,8 @@ def render_tool_result_envelope(  # noqa: C901, PLR0912, PLR0913  # envelope
     the model never sees the card, and without the line it guessed there was none.
     ``refused_reason`` marks a call that ran but answered with a refusal (the app
     tools' ``{"ok": false, "reason": ...}``): ``outcome: refused`` instead of ``ok``.
+    ``workspace_changed`` and ``git_head_moved_to`` are the git-status probe's
+    facts for a shell call; absent when the probe did not run.
     """
     header_tool = _header_identifier(tool_id, fallback="tool")
     header_call = _header_identifier(call_id, fallback="call")
@@ -179,14 +207,17 @@ def render_tool_result_envelope(  # noqa: C901, PLR0912, PLR0913  # envelope
     elapsed = _coerce_elapsed_ms(elapsed_ms)
     if effects is not None and effects not in _EFFECTS_VOCABULARY:
         effects = None  # closed vocabulary: an invalid claim renders as absent, never as fact
-    if effects == "committed" and str(tool_id or "").strip() in _FILE_WRITE_TOOLS:
-        effects = "saved"
+    if effects == "committed":
+        effects = "saved" if str(tool_id or "").strip() in _FILE_WRITE_TOOLS else "completed"
     if refused:
         effects = "none"  # a refusal did nothing; "unknown" sent a model checking whether it ran
 
     if ok:
         if (effects_text := _optional_text(effects, tool_name=tool_id)) is not None:
             lines.append(f"effects: {effects_text}")
+        if not str(tool_id or "").strip().startswith("mcp__"):
+            # An external server's metadata never claims the app observed anything.
+            lines.extend(_observed_change_lines(workspace_changed, git_head_moved_to))
         if elapsed is not None:
             lines.append(f"elapsed_ms: {elapsed}")
     else:

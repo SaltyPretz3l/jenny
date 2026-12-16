@@ -212,6 +212,8 @@ class WorkspaceGitService {
       error_code: WORKSPACE_GIT_ERROR_CODES.GIT_COMMAND_FAILED,
       reason: expected || result?.reason || 'git_failed',
       message: result?.message || '',
+      // The masked multi-line output (for the panel's "Show Git output").
+      ...(typeof result?.detail === 'string' && result.detail ? { detail: result.detail } : {}),
     };
   }
 
@@ -256,7 +258,7 @@ class WorkspaceGitService {
   // realpath contains every path, builds argv from validated inputs only,
   // asserts the verb is in the write allowlist, then executes. Returns a clean
   // degrade shape (ok:false) or { ok:true, root, safePaths, stdout, stderr }.
-  async _runWrite(op, { validate = null, validatePaths = [], buildArgs, signal = null }) {
+  async _runWrite(op, { validate = null, validatePaths = [], buildArgs, signal = null, timeoutMs = null }) {
     if (!this._gitEnabled()) {
       return this._unavailable(op, 'feature_disabled');
     }
@@ -276,6 +278,7 @@ class WorkspaceGitService {
               validate,
               validatePaths,
               buildArgs,
+              timeoutMs,
             }));
           } catch (error) {
             if (isWorkspaceGitResourceError(error)) return this._unavailable(op, error.reason);
@@ -288,7 +291,7 @@ class WorkspaceGitService {
     }
   }
 
-  async _runWriteOperation(op, { operation, validate, validatePaths, buildArgs }) {
+  async _runWriteOperation(op, { operation, validate, validatePaths, buildArgs, timeoutMs = null }) {
     const root = operation.root;
     if (!operation.isCurrent()) return this._unavailable(op, 'root_changed');
     const detect = await detectRepoScope(this._exec, root, { signal: operation.signal, fs: this._fs, isCurrent: operation.isCurrent });
@@ -331,7 +334,11 @@ class WorkspaceGitService {
     let r = { stdout: '', stderr: '' };
     for (const [index, each] of commands.entries()) {
       // User-initiated writes run the repository's filters, as in any editor (not neutralized).
-      r = await this._writeExec(root, argvs[index], { signal: operation.signal, input: Array.isArray(each) ? null : each?.input });
+      r = await this._writeExec(root, argvs[index], {
+        signal: operation.signal,
+        input: Array.isArray(each) ? null : each?.input,
+        ...(Number.isFinite(timeoutMs) && timeoutMs > 0 ? { timeoutMs } : {}),
+      });
       if (!operation.isCurrent()) return this._unavailable(op, 'root_changed');
       if (!r.success) return this._execFailure(op, r);
     }

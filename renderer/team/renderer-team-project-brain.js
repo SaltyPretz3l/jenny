@@ -402,7 +402,7 @@
           { variant: 'danger', disabled: busy, dataset: { 'decision-id': d.id } }) + btn('decision-delete-cancel', jt('team.brain.cancel', 'Cancel'), { disabled: busy, id: ID.sure })) : '';
         return row(d, act('decision-restore', jt('team.brain.restore', 'Restore')) + (asking ? '' : act('decision-delete', jt('team.brain.deleteGo', 'Delete'))), { after: sure });
       }).join('');
-      return '<details class="settings-fold team-brain__archived" data-brain-fold="archived"' + (archivedOpen ? ' open' : '') + '><summary>' + escapeHtml(jt('team.brain.archived', 'Archived'))
+      return '<details class="settings-fold team-brain__archived inv-disclosure" data-brain-fold="archived"' + (archivedOpen ? ' open' : '') + '><summary>' + escapeHtml(jt('team.brain.archived', 'Archived'))
         + '<span class="settings-fold-count">' + escapeHtml(number(archived.length)) + '</span></summary><ul class="team-set-list">' + rows + '</ul>'
         + fact(jt('team.brain.archivedFact', 'Archived decisions no longer reach Jenny.')) + (admin ? '' : fact(why)) + '</details>';
     }

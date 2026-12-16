@@ -239,6 +239,7 @@ module.exports = Object.freeze({
   'team.importPlan': invokeMethod('team:import-plan'),
   'team.importStart': invokeMethod('team:import-start'),
   'team.projectLink': invokeMethod('team:project-link'),
+  'team.projectLinkStatus': invokeMethod('team:project-link-status'), // row 256: does the linked folder still match the team
   'team.projectUnlink': invokeMethod('team:project-unlink'),
   'team.updatePlan': invokeMethod('team:update-plan'),
   'team.updateStart': invokeMethod('team:update-start'),

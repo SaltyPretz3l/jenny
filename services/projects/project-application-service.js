@@ -9,6 +9,7 @@ const { GENERAL_PROJECT_ID, normalizeProjectId } = require('./project-schema');
 const { ProjectDeleteOperation } = require('./project-delete-operation');
 const { ProjectFolderStatus } = require('./project-folder-status');
 const { canonicalizeProjectRootAsync } = require('./project-service');
+const { ensureWorkspaceProject } = require('./workspace-project-provisioner');
 const { workspaceRootId } = require('../workspace-root-identity');
 const { assignSessionProjectDurably } = require('./session-project-assignment');
 const { PRIMARY_PROTECTED, isPrimaryRole } = require('../backend/primary-session');
@@ -439,21 +440,11 @@ class ProjectApplicationService {
     if (await this._isCurrentProject(project)) return flatFailure(projectFailure('project_is_current'));
     const blocked = this._projectRootBusyFailure(projectId);
     if (blocked) return flatFailure(blocked);
-    if (typeof pickFolder !== 'function') return flatFailure(projectFailure('folder_picker_unavailable'));
-    if (this._choosingRoot) return flatFailure(projectFailure('choose_in_progress'));
-    this._choosingRoot = true;
-    let picked;
-    try {
-      picked = await pickFolder({
-        defaultPath: project.root_path ? path.dirname(project.root_path) : undefined,
-      });
-    } catch (_error) {
-      return flatFailure(projectFailure('folder_picker_unavailable'));
-    } finally {
-      this._choosingRoot = false;
-    }
-    const pickedPath = typeof picked?.path === 'string' ? picked.path.trim() : '';
-    if (!picked || picked.canceled === true || !pickedPath) return { ok: false, reason: 'canceled' };
+    const picked = await this._pickFolderOnce(pickFolder, {
+      defaultPath: project.root_path ? path.dirname(project.root_path) : undefined,
+    });
+    if (!picked.ok) return picked;
+    const pickedPath = picked.path;
     this._folderStatus.invalidate();
     if (await this._isCurrentProject(this._projects.get(projectId) || project)) return flatFailure(projectFailure('project_is_current'));
     const bound = this.bindProjectRoot({
@@ -462,6 +453,49 @@ class ProjectApplicationService {
     return bound.ok
       ? { ok: true, project: bound.project, unchanged: bound.unchanged === true }
       : flatFailure(bound);
+  }
+
+  // One OS folder picker at a time (choose a root, new project from a folder):
+  // { ok: true, path } or the flat failure / canceled answer to return as is.
+  async _pickFolderOnce(pickFolder, options) {
+    if (typeof pickFolder !== 'function') return flatFailure(projectFailure('folder_picker_unavailable'));
+    if (this._choosingRoot) return flatFailure(projectFailure('choose_in_progress'));
+    this._choosingRoot = true;
+    let picked;
+    try {
+      picked = await pickFolder(options);
+    } catch (_error) {
+      return flatFailure(projectFailure('folder_picker_unavailable'));
+    } finally {
+      this._choosingRoot = false;
+    }
+    const pickedPath = typeof picked?.path === 'string' ? picked.path.trim() : '';
+    if (!picked || picked.canceled === true || !pickedPath) return { ok: false, reason: 'canceled' };
+    return { ok: true, path: pickedPath };
+  }
+
+  // "New project" from the Chats sidebar (row 251, desktop only): main opens the
+  // folder picker and finds or creates the project bound to the picked folder.
+  // The Workspace setting is never read for the choice nor written: making a
+  // project here never switches the Workspace. No path crosses IPC.
+  async createProjectFromFolder(payload, { pickFolder } = {}) {
+    if (!hasExactKeys(payload, [])) return flatFailure(projectFailure('invalid_project_request'));
+    const status = this._projectStore.getStatus();
+    if (status.read_only === true) return flatFailure(projectFailure('project_store_read_only'));
+    const picked = await this._pickFolderOnce(pickFolder, {});
+    if (!picked.ok) return picked;
+    const ensured = ensureWorkspaceProject({ projectService: this._projects, projectStore: this._projectStore },
+      picked.path, { reason: 'sidebar_new_project' });
+    if (!ensured.ok) {
+      // A project created but not bound is empty and folderless: remove it (as project_create does).
+      if (ensured.project?.id) this._projects.remove(ensured.project.id);
+      return flatFailure(projectFailure(ensured.reason || 'project_update_failed'));
+    }
+    return {
+      ok: true,
+      created: ensured.created === true,
+      project: { ...this._projectProjection(ensured.project), is_current: await this._isCurrentProject(ensured.project) },
+    };
   }
 
   // "Reveal folder" (desktop only): the renderer names a project, main opens

@@ -18,9 +18,11 @@
   var scrollUi = globalThis.rendererChatsPanelScroll || require('./renderer-chats-panel-scroll');
   var focusQuiet = scrollUi.focusQuiet;
   var PAGE_SIZE = (globalThis.rendererChatsPanelModel || require('./renderer-chats-panel-model')).PAGE_SIZE;
+  var NEW_PROJECT_SVG = '<svg class="chats-project-filter-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
+    + '<path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3l1.5 1.5h4.5A1.5 1.5 0 0 1 14 6v5.5A1.5 1.5 0 0 1 12.5 13h-9A1.5 1.5 0 0 1 2 11.5z"/><path d="M8 6.75v4M6 8.75h4"/></svg>';
 
   // ctx: { documentRef, dom, callbacks, actionButton, segmentedControl, projectsCtl, projectFilterName,
-  //   isCurrentWorkspaceProject, getRow, setRovingSession }
+  //   isCurrentWorkspaceProject, getRow, setRovingSession, canCreateProject }
   function createChrome(ctx) {
     var documentRef = ctx.documentRef;
     var dom = ctx.dom;
@@ -33,6 +35,20 @@
     var setRovingSession = ctx.setRovingSession;
     var lastScopeSignature = '';
 
+    // Row 251 (D2 A): "New project" sits with the project controls, icon only (a label squeezes the filter
+    // name to "All…" in the default panel); its name is the tooltip and the accessible name.
+    function newProjectMarkup() {
+      if (typeof callbacks.getProjectSwitcher !== 'function' || typeof ctx.canCreateProject !== 'function' || !ctx.canCreateProject()) return '';
+      return actionButton({
+        plain: true,
+        className: 'chats-project-filter chats-new-project',
+        ariaLabel: jt('sidebar.chats.projects.newProject', 'New project'),
+        title: jt('sidebar.chats.projects.newProjectTitle', 'New project from a folder'),
+        dataset: { 'chats-new-project': '1' },
+        trustedHtml: NEW_PROJECT_SVG,
+      });
+    }
+
     function renderScopeControl(model) {
       if (!dom.scopeSlot) return;
       var filterLabel = projectFilterName(model.projectId);
@@ -43,7 +59,7 @@
         ? documentRef.activeElement.dataset && documentRef.activeElement.dataset.value
         : '';
       var filterHost = dom.projectRow || dom.scopeSlot;
-      var focusedFilter = scrollUi.focusedSelector(filterHost, ['[data-chats-project-filter]', '[data-chats-group-by]']);
+      var focusedFilter = scrollUi.focusedSelector(filterHost, ['[data-chats-project-filter]', '[data-chats-new-project]', '[data-chats-group-by]']);
       lastScopeSignature = signature;
       var filterMarkup = typeof callbacks.getProjectSwitcher === 'function'
         ? actionButton({
@@ -61,8 +77,9 @@
       // The filter lives on its own row above the tabs (index.html #chatsProjectRow);
       // a host without that row (the unit harnesses) keeps it in the scope slot.
       var groupByMarkup = projectsCtl.groupByMarkup(model);
-      if (dom.projectRow) dom.projectRow.innerHTML = filterMarkup + groupByMarkup;
-      dom.scopeSlot.innerHTML = (dom.projectRow ? '' : filterMarkup + groupByMarkup) + segmentedControl({
+      var rowMarkup = filterMarkup + newProjectMarkup() + groupByMarkup;
+      if (dom.projectRow) dom.projectRow.innerHTML = rowMarkup;
+      dom.scopeSlot.innerHTML = (dom.projectRow ? '' : rowMarkup) + segmentedControl({
         id: 'chats-scope',
         className: 'chats-scope-control',
         ariaLabel: jt('sidebar.chats.historyScope', 'Chat history scope'),

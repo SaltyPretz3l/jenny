@@ -137,7 +137,7 @@
 
 .runs-row.is-selected,
 .runs-row.is-selected:is(:hover, :focus-within) {
-  background: var(--session-row-selected-bg);
+  background: var(--rail-current-bg);
 }
 
 .runs-row-line {

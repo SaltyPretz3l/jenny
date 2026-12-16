@@ -457,9 +457,8 @@ body {
 .rp-fact .btn { min-block-size: 44px; }
 .rp-segwrap { padding: var(--space-3) var(--rp-gutter) var(--space-4); border-block-end: 1px solid var(--border-subtle); }
 .rp-seglabel { display: block; margin-block-end: var(--space-3); font-size: var(--font-size-body); color: var(--text-primary); }
-.rp-seg { display: grid; grid-template-columns: repeat(3, 1fr); padding: var(--space-1); border-radius: var(--radius-base); background: var(--bg-surface-2); gap: var(--space-1); }
-.rp-seg__btn { min-block-size: 44px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--text-muted); font: inherit; font-size: var(--font-size-footnote); font-weight: 500; cursor: pointer; }
-.rp-seg__btn[aria-pressed="true"] { background: var(--bg-surface); color: var(--text-primary); font-weight: 600; box-shadow: var(--shadow-sm); }
+.rp-segwrap .inv-segmented { display: flex; }
+.rp-segwrap .inv-segmented-option { flex: 1 1 0; min-block-size: 44px; max-inline-size: none; }
 
 /* ---- Home Wi-Fi badge ---- */
 .rp-open { flex: none; padding: var(--space-1) var(--space-3); border-radius: var(--radius-pill); border: 1px solid var(--accent-amber); color: var(--accent-amber); font-size: var(--font-size-caption); font-weight: 600; }

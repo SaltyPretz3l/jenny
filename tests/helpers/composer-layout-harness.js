@@ -27,6 +27,7 @@ const MODULES = [
   'renderer/shell/renderer-settings-external-sync.js',
   'renderer/shell/renderer-settings-support.js',
   'renderer/inventory/chip.js',
+  'renderer/inventory/segmented-control.js',
   'renderer/inventory/action-button.js',
   'renderer/chat/renderer-composer-v2-state.js',
   'renderer/chat/renderer-composer-v2-render.js',

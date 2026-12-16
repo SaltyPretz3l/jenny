@@ -90,7 +90,9 @@
     Object.freeze(['renderer/team/renderer-team-message-actions.js', 'rendererTeamMessageActions']),
     Object.freeze(['renderer/team/renderer-team-files.js', 'rendererTeamFiles']),
     Object.freeze(['renderer/team/renderer-team-timeline.js', 'rendererTeamTimeline']),
+    Object.freeze(['renderer/team/renderer-team-attach-chip.js', 'rendererTeamAttachChip']),
     Object.freeze(['renderer/team/renderer-team-attach.js', 'rendererTeamAttach']),
+    Object.freeze(['renderer/team/renderer-team-composer-bar.js', 'rendererTeamComposerBar']),
     Object.freeze(['renderer/team/renderer-team-composer.js', 'rendererTeamComposer']),
     Object.freeze(['renderer/team/renderer-team-thread-data.js', 'rendererTeamThreadData']),
     Object.freeze(['renderer/team/renderer-team-thread.js', 'rendererTeamThread']),
@@ -116,6 +118,7 @@
     Object.freeze(['renderer/team/renderer-team-project-groups.js', 'rendererTeamProjectGroups']), // row 231: the Settings groups and their strip, before the page
     Object.freeze(['renderer/team/renderer-team-project-page.js', 'rendererTeamProjectPage']),
     Object.freeze(['renderer/team/renderer-team-approval-review.js', 'rendererTeamApprovalReview']), // row 223 Phase 5: the dock's guidance, ask, review and wait parts, before the box
+    Object.freeze(['renderer/team/renderer-team-project-send-state.js', 'rendererTeamProjectSendState']),
     Object.freeze(['renderer/team/renderer-team-project-box.js', 'rendererTeamProjectBox']),
     Object.freeze(['renderer/team/renderer-team-project-timeline.js', 'rendererTeamProjectTimeline']), // row 169: the conversation's timeline builders, before the conversation
     Object.freeze(['renderer/team/renderer-team-project-conversation-parts.js', 'rendererTeamProjectConversationParts']), // row 169: the conversation's controllers, after the timeline
@@ -192,6 +195,7 @@
     // Page renderers, in dependency order.
     Object.freeze(['renderer/shell/renderer-settings-control-tower-utils.js', 'rendererSettingsControlTowerUtils']),
     Object.freeze(['renderer/shell/renderer-settings-core-renderers.js', 'rendererSettingsCoreRenderers']),
+    Object.freeze(['renderer/shell/renderer-settings-file-access.js', 'rendererSettingsFileAccess']), // row 252: Permissions > File access, before the page that calls it
     Object.freeze(['renderer/shell/renderer-settings-lazy-renderers.js', 'rendererSettingsLazyRenderers']),
     Object.freeze(['renderer/shell/renderer-settings-v2-surfaces.js', 'rendererSettingsV2Surfaces']),
     Object.freeze(['renderer/shell/renderer-settings-utils.js', 'rendererSettingsUtils']),

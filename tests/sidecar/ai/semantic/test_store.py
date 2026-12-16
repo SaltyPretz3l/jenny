@@ -134,7 +134,8 @@ _CATALOG_READERS = {
     "cache_token", "chunk_rows", "chunks_missing_vectors", "close", "closed",
     "count_missing_vectors", "count_skipped_for_cap", "counts", "document_paths",
     "document_stats", "incomplete_sources", "model_keys", "pending_documents", "revision_key",
-    "root_counts", "roots", "schema_version", "size_bytes", "vector_rows", "write_revision",
+    "root_counts", "roots", "scan_vectors", "schema_version", "size_bytes", "vector_rows",
+    "write_revision",
 }
 
 

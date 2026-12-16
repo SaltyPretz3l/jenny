@@ -292,6 +292,14 @@ test('row 123: a team model sits in its team group with the notice, and the pill
   const section = utils.groupSectionHtml({ key: entry.group.key, label: 'Alpha crew', entries: [entry] }, '<i>rows</i>', { showHeading: true, id: 'g0', escapeHtml: (v) => String(v) });
   assert.equal(section.split(notice).length - 1, 1, 'the group section carries the notice once');
   assert.equal(utils.groupSectionHtml({ key: 'ollama', label: 'Ollama', entries: [] }, '<i>rows</i>', { showHeading: false, id: 'g1', escapeHtml: (v) => String(v) }), '<i>rows</i>', 'a local group is unchanged');
+  // Row 255: the caller's visible index marks a later group; its heading carries the hairline in either structure.
+  const esc = (v) => String(v);
+  assert.match(utils.groupSectionHtml({ key: 'vllm', label: 'vLLM', entries: [entry] }, '', { showHeading: true, divided: true, id: 'g2', escapeHtml: esc }),
+    /^<div class="composer-model-picker-group composer-model-picker-group--divided" role="presentation" id="g2-h">vLLM<\/div>$/);
+  assert.match(utils.groupSectionHtml({ key: entry.group.key, label: 'Alpha crew', entries: [entry] }, '', { showHeading: true, divided: true, id: 'g3', escapeHtml: esc }),
+    /^<div role="group"[^>]*><div class="composer-model-picker-group composer-model-picker-group--divided"/);
+  assert.doesNotMatch(section, /--divided/, 'the first group shown draws none');
+  assert.equal(utils.groupSectionHtml({ key: 'vllm', label: 'vLLM', entries: [entry] }, '<i>rows</i>', { showHeading: false, divided: true, id: 'g4', escapeHtml: esc }), '<i>rows</i>', 'no heading, no hairline');
   assert.deepEqual([entry.family, entry.tag, entry.engineHint], ['qwen3', '8b-q4', 'team']);
   assert.equal(utils.normalizeCatalogEntry({ ...team, team_name: '' }).group.label, 'Unnamed team', 'never the raw team id');
   // A local model of the same name stays in its own group with no notice.

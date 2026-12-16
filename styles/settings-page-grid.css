@@ -84,7 +84,6 @@
   width: var(--settings-page-index-width);
   max-height: calc(100% - var(--space-16));
   overflow-y: auto;
-  scrollbar-width: thin;
   font-size: var(--font-size-footnote);
 }
 

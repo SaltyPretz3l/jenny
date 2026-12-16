@@ -16,6 +16,12 @@
   min-height: 32px;
 }
 
+/* Owner 2026-12-15: the panel header's Preview | Code is the one view switch, so the toolbar holds only
+   the kind badge and is gone while the badge is hidden. */
+.artifact-document-toolbar:has(> .artifact-document-kind-badge[hidden]) {
+  display: none;
+}
+
 .artifact-document-toolbar-spacer {
   flex: 1 1 auto;
 }
@@ -52,7 +58,6 @@
   color: color-mix(in srgb, var(--state-success, var(--accent)) 72%, var(--text-primary));
 }
 
-.artifact-document-mode-button,
 .artifact-document-code-copy {
   min-height: 28px;
   border: 1px solid color-mix(in srgb, var(--line) 76%, transparent);
@@ -69,29 +74,16 @@
     color var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
-.artifact-document-mode-button {
-  padding: 0 var(--space-3);
-}
-
-.artifact-document-mode-button:hover,
 .artifact-document-code-copy:hover,
-.artifact-document-mode-button:focus-visible,
 .artifact-document-code-copy:focus-visible {
   border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
   background: color-mix(in srgb, var(--accent) 12%, var(--surface-toolbar-background));
   color: var(--text-primary);
 }
 
-.artifact-document-mode-button:focus-visible,
 .artifact-document-code-copy:focus-visible {
   outline: var(--focus-ring-width) solid var(--focus-ring-color);
   outline-offset: var(--focus-ring-offset);
-}
-
-.artifact-document-mode-button.active {
-  border-color: color-mix(in srgb, var(--accent) 58%, var(--line));
-  background: color-mix(in srgb, var(--accent) 18%, var(--surface-toolbar-background));
-  color: var(--text-primary);
 }
 
 .artifact-document-reader-chrome {
@@ -480,7 +472,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .artifact-document-mode-button,
   .artifact-document-code-copy,
   .artifact-document-progress-bar {
     transition: none;

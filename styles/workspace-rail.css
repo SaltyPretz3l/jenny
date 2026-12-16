@@ -316,7 +316,6 @@
   max-height: 240px;
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
 }
 .workspace-linked-row {
   display: grid;

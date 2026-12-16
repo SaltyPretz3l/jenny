@@ -328,3 +328,17 @@ test('CTR-005: a turn event repeating its message’s tool summary is one match;
   assert.equal(reasoning[0].sourceMessageId, 'a1');
   assert.equal(reasoning[0].messageId, 'a1', 'under the turn’s article');
 });
+
+test('row 250: one pair of find colours for chat, the code panel, Team results and Workspace hits', () => {
+  const { loadCascade, assertDeclares } = require('./helpers/css-cascade');
+  const css = loadCascade({ sheets: ['styles/foundation.css', 'styles/chat-search-v2.css', 'styles/artifact-panel-text.css', 'styles/team-chat-shell.css', 'styles/ide-view.css'] });
+  assertDeclares(css, ':root', { '--find-match-bg': 'color-mix(in srgb, #f2b33d 20%, transparent)', '--find-current-bg': '#f2b33d', '--find-current-fg': '#1b1404' });
+  for (const selector of ['::highlight(chat-search-match)', '::highlight(chat-search-match-1)', '::highlight(panel-code-find)']) {
+    assertDeclares(css, selector, { 'background-color': 'var(--find-match-bg)', color: 'inherit' });
+  }
+  for (const selector of ['::highlight(chat-search-current)', '::highlight(chat-search-current-1)', '::highlight(panel-code-find-current)']) {
+    assertDeclares(css, selector, { 'background-color': 'var(--find-current-bg)', color: 'var(--find-current-fg)' });
+  }
+  assertDeclares(css, '.team-result mark', { background: 'var(--find-match-bg)', color: 'inherit' });
+  assertDeclares(css, '.ide-search-hit', { background: 'var(--find-match-bg)', color: 'inherit' });
+});

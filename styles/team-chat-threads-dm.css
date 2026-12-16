@@ -348,17 +348,40 @@
 .team-to__chip {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 1px 4px 1px 8px;
+  gap: 2px;
+  max-width: 100%;
+  padding: 0 2px 0 8px;
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-pill);
   font-size: var(--font-size-footnote);
   color: var(--text-primary);
 }
 
-.team-to__chip .team-icon-btn {
-  width: 18px;
-  height: 18px;
+/* A long name gives way (ellipsis); the remove button keeps a 24 x 24 target with a glyph that does not shrink. */
+.team-to__chip > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.team-to .team-to__chip .team-icon-btn {
+  flex: none;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+}
+
+.team-to .team-to__chip .team-icon-btn svg {
+  flex: none;
+  width: 12px;
+  height: 12px;
+}
+
+.team-to .team-to__chip .team-icon-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 .team-to__field {
@@ -389,15 +412,36 @@
   padding-inline: 8px;
 }
 
+/* A picked row stays marked (tint and hairline in the accent) and reads differently from hover, in both themes. */
 .team-pick .team-row--link[aria-selected="true"] {
-  background: var(--rail-hover-bg);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
   color: var(--text-primary);
 }
 
+/* The option the arrow keys reached: the real focus is in the To field. */
+.team-pick .team-row--link.is-active {
+  outline: var(--focus-ring-width) solid var(--focus-outline);
+  outline-offset: -2px;
+}
+
+.team-pick .team-row--link:disabled {
+  cursor: default;
+}
+
 .team-pick__tick {
+  display: inline-flex;
+  flex: none;
   margin-inline-start: auto;
   width: 14px;
+  height: 14px;
   color: var(--accent);
+}
+
+.team-pick__tick svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
 }
 
 .team-pick__note {

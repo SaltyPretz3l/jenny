@@ -18,16 +18,19 @@
 
 .chats-scope-slot .chats-scope-control.inv-segmented { flex-wrap: wrap; }
 
-/* A selected row: one accent wash. The open chat keeps its own wash; open and selected is stronger.
+/* A bulk-selected row (owner 2026-12-15): an accent ring and a light wash, so it reads apart from the
+   open chat's shared current fill. Open and selected keeps the current fill inside the ring.
    Three classes beat .session-row.active in chats-panel.css whatever the import order. */
 .session-row.sidebar-bulk-selected,
 .session-row.sidebar-bulk-selected:is(:hover, :focus-within) {
-  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+  outline: 1px solid color-mix(in srgb, var(--accent) 55%, transparent);
+  outline-offset: -1px;
 }
 
 .session-row.active.sidebar-bulk-selected,
 .session-row.active.sidebar-bulk-selected:is(:hover, :focus-within) {
-  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  background: var(--rail-current-bg);
 }
 
 /* Forced colours drop backgrounds, so the selected row is outlined instead. */

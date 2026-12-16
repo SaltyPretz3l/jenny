@@ -56,7 +56,7 @@
     live: glyph('<path d="M5 3.5v9l7-4.5z"></path>'),
     browser: glyph('<circle cx="8" cy="8" r="5.5"></circle><path d="M2.5 8h11M8 2.5c1.6 1.6 2.3 3.5 2.3 5.5S9.6 11.9 8 13.5C6.4 11.9 5.7 10 5.7 8S6.4 4.1 8 2.5"></path>'),
   });
-  const CHEVRON = '<svg class="session-rail-chevron" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="m4 6 4 4 4-4"></path></svg>';
+  const CHEVRON = '<span class="session-rail-chevron inv-disclosure-chevron" aria-hidden="true"></span>';
   const CHEVRON_END = '<svg class="session-rail-chevron session-rail-chevron--end" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="m4 6 4 4 4-4"></path></svg>';
 
   /* ── Jenny's checklist (spec 2026-12-14) ──
@@ -70,7 +70,7 @@
     done: glyph('<circle cx="8" cy="8" r="5.25"></circle><path d="M5.75 8.15 7.3 9.7 10.4 6.5"></path>').replace('class="session-rail-icon-glyph"', 'class="session-rail-icon-glyph checklist-glyph--done"'),
   });
   const CHECKLIST_HEAD_CHECK = '<svg class="checklist-head-check" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M4 8.5 6.8 11.3 12 5.5"></path></svg>';
-  const CARET = '<svg class="session-hub-caret" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="m4 6 4 4 4-4"></path></svg>';
+  const CARET = '<span class="session-hub-caret inv-disclosure-chevron inv-disclosure-chevron--trailing" aria-hidden="true"></span>';
   const SEP = ' · ';
 
   const DOT_CLASS = Object.freeze({ active: 'status-dot--active', pending: 'status-dot--pending', error: 'status-dot--error', warn: 'status-dot--warn' });
@@ -261,7 +261,9 @@
     return '<div class="session-rail-changes">'
       + button({
         plain: true, className: 'session-rail-changes-main', dataset: { 'row-key': 'changes:main', 'rail-surface': row.surface, 'rail-resource': '' },
-        trustedHtml: `<span class="session-rail-icon" aria-hidden="true">${ICONS.diff}</span><span class="session-rail-section-title">${escapeHtml(row.title)}</span>${countsHtml(row.additions, row.deletions)}${stale}`,
+        // The title and the counts share one baseline-aligned group (the counts are a size smaller, so
+        // centering their boxes left the numbers a pixel off the title's line); the icon stays centered.
+        trustedHtml: `<span class="session-rail-icon" aria-hidden="true">${ICONS.diff}</span><span class="session-rail-changes-labels"><span class="session-rail-section-title">${escapeHtml(row.title)}</span>${countsHtml(row.additions, row.deletions)}${stale}</span>`,
       })
       + '<span class="session-rail-split">'
       + button({ plain: true, className: 'session-rail-split-main', label: row.reviewLabel, dataset: { 'row-key': 'changes:review', 'rail-surface': row.surface, 'rail-resource': '' } })
@@ -455,7 +457,7 @@
     const inner = model.available
       ? `<div class="session-rail-perf-split">${model.rows.map((row) => `<div class="session-rail-perf-split-row" title="${escapeHtml(row.tip)}"><span>${escapeHtml(row.label)}</span><span class="session-rail-perf-split-value">${escapeHtml(row.value)}</span></div>`).join('')}</div>`
       : `<p class="session-rail-perf-detail-line session-rail-perf-split-na">${escapeHtml(model.message)}</p>`;
-    return `<details class="session-rail-perf-details session-rail-perf-model" data-rail-perf-details="${escapeHtml(model.key)}"${open}>`
+    return `<details class="session-rail-perf-details session-rail-perf-model inv-disclosure" data-rail-perf-details="${escapeHtml(model.key)}"${open}>`
       + `<summary><span class="session-rail-perf-model-name">${escapeHtml(model.name)}</span><span class="session-rail-perf-model-total">${escapeHtml(model.total)}</span></summary>${inner}</details>`;
   }
 

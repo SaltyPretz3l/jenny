@@ -220,7 +220,7 @@ test('a refused Create keeps the form and says why; the team-level New channel f
   h.view.q('.team-channels [data-team-tab-action="channel-new"]').click();
   await flush();
   assert.equal(head(h).querySelector('.team-head__name').textContent, 'New channel');
-  assert.match(h.view.q('.team-newchan__who').textContent, /^Everyone on this team can read and post in it/);
+  assert.match(h.view.q('.team-newchan__who').textContent, /^Everyone on the team can read this channel, including future members\./);
   type(h, 'lunch', field(h, 'name'));
   create(h).click();
   await flush();

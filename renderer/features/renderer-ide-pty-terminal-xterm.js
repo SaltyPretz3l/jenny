@@ -246,9 +246,8 @@
       if (!term || !mount) {
         return;
       }
-      if (attach(mount)) {
-        lastHostSize = '';
-      }
+      // A terminal started with the Workspace hidden (the chat's, row 178) read no palette tokens; its new host has them.
+      if (attach(mount)) { lastHostSize = ''; applyAppearance(); }
       // A changed scrollback preference applies to the live terminal.
       const scrollback = readScrollbackPref();
       if (term.options && typeof term.options === 'object' && term.options.scrollback !== scrollback) {

@@ -8,6 +8,9 @@
 use std::ffi::OsString;
 use std::path::Path;
 
+// The one rule for what `cmd` may be handed, shared with `run.start` (JB-042).
+use jenny_win_proc::cmdline::{cmd_safe_arg, CMD_PATH_REFUSED};
+
 use super::run::Invocation;
 use super::Shell;
 use crate::protocol::Failure;
@@ -92,18 +95,6 @@ const POSIX_WINDOWS_ARGS: &str = concat!(
     "unset \"__JENNY_TC_ARG_$__jt_i\"; __jt_i=$((__jt_i+1)); done; ",
     "unset __JENNY_TC_ARGC __JENNY_TC_CODE; ",
 );
-
-/// Characters `cmd` would read as syntax in a script path.
-const CMD_PATH_REFUSED: &[char] = &['"', '%', '^', '&', '|', '<', '>', '!', '(', ')'];
-
-/// `^[A-Za-z0-9_.:=,/\\+-]+$`: the only arguments `cmd` is given, since it has no safe
-/// quoting.
-fn cmd_safe_arg(arg: &str) -> bool {
-    !arg.is_empty()
-        && arg
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "_.:=,/\\+-".contains(c))
-}
 
 /// The invocation that runs `script` in `shell`.
 pub fn build(

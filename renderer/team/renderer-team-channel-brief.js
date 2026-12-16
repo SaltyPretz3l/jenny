@@ -33,7 +33,7 @@
   const { load, isolate, poolFailText } = common;
   const TIME = /^([01]\d|2[0-3]):([0-5]\d)$/;
   const CHATS_MAX = 20;
-  const ID = { on: 'teamBriefOn', idle: 'teamBriefIdle', time: 'teamBriefTime', days: 'teamBriefDays', model: 'teamBriefModel', pc: 'teamBriefPc', runsNote: 'teamBriefHint' };
+  const ID = { on: 'teamBriefOn', idle: 'teamBriefIdle', time: 'teamBriefTime', days: 'teamBriefDays', model: 'teamBriefModel', pc: 'teamBriefPc', runsNote: 'teamBriefHint', note: 'teamBriefNote', runWhy: 'teamBriefRunWhy' };
   const NOT_ONLINE = () => jt('team.brief.offline', 'Available when the team is online.');
 
   function inv() { return globalThis.inventory || {}; }
@@ -147,7 +147,13 @@
     let run = '';
     if (note.kind === 'missed') {
       text = missedText(note, c, when);
-      if (may) run = button({ plain: true, className: 'team-thread-link', label: jt('team.brief.runNow', 'Run now'), disabled: c.online === false, title: c.online === false ? NOT_ONLINE() : '', dataset: { 'team-tab-action': 'brief-run' } });
+      if (may) {
+        // Greyed offline: the reason is text beside the button (audit R1), so the greyed button needs no Tab stop of its own to be understood.
+        const offId = 'teamBriefOff-' + String(message.id).replace(/[^A-Za-z0-9_-]/g, '');
+        run = button({ plain: true, className: 'team-thread-link', label: jt('team.brief.runNow', 'Run now'), disabled: c.online === false, title: c.online === false ? NOT_ONLINE() : '',
+          attrs: c.online === false ? { 'aria-describedby': offId } : {}, dataset: { 'team-tab-action': 'brief-run' } })
+          + (c.online === false ? '<span class="team-brief__off" id="' + escapeHtml(offId) + '" dir="auto">' + escapeHtml(NOT_ONLINE()) + '</span>' : '');
+      }
     } else if (note.kind === 'nothing') {
       const since = typeof note.since === 'string' && rows.lastSeenText ? rows.lastSeenText(note.since) : '';
       text = since ? jt('team.brief.nothingSince', 'Nothing new since {when}. No brief today.', { when: since }) : jt('team.brief.nothing', 'Nothing new. No brief today.');
@@ -294,11 +300,16 @@
       const body = st.phase === 'ready' ? formHtml() : (st.phase === 'loading' ? '<p class="team-newchan__who" role="status">' + escapeHtml(jt('team.brief.loading', 'Loading the daily brief…')) + '</p>' : '');
       o.root.innerHTML = '<div class="team-newchan" role="group" aria-labelledby="teamBriefTitle"><div class="team-newchan__form"><h3 class="team-brief__title" id="teamBriefTitle" dir="auto">'
         + escapeHtml(jt('team.brief.title', 'Daily brief in #{channel}', { channel })) + '</h3>' + body
-        + '<p class="team-newchan__who" data-brief-note role="status" aria-live="polite" dir="auto"></p>' + bar() + '</div></div>';
+        + '<p class="team-newchan__who" data-brief-note role="status" aria-live="polite" dir="auto" id="' + ID.note + '"></p>'
+        + '<p class="team-newchan__who" data-brief-run-why dir="auto" hidden id="' + ID.runWhy + '"></p>' + bar() + '</div></div>';
       sync();
     }
 
-    const setReason = (el, text) => { if (!el) return; if (text) { el.title = text; el.setAttribute('aria-description', text); } else { el.removeAttribute('title'); el.removeAttribute('aria-description'); } };
+    // A greyed button keeps its tooltip and is described by the text on the form that says why (`by`: that text's id), never by the tooltip alone.
+    const setReason = (el, text, by) => {
+      if (!el) return;
+      if (text) { el.title = text; el.setAttribute('aria-describedby', by); } else { el.removeAttribute('title'); el.removeAttribute('aria-describedby'); }
+    };
     const tick = (input, on) => { input.checked = on; const label = input.closest('.inv-checkbox'); if (label) label.classList.toggle('inv-checkbox--on', on); };
 
     // Everything that follows from the draft, patched in place (a redraw would lose the focus and the open list).
@@ -311,9 +322,12 @@
       const save = q('[data-brief-act="save"]');
       const run = q('[data-brief-act="run"]');
       save.disabled = st.busy || Boolean(reason);
-      setReason(save, reason);
+      setReason(save, reason, ID.note);
       run.disabled = st.busy || Boolean(runWhy());
-      setReason(run, runWhy());
+      setReason(run, runWhy(), ID.runWhy);
+      const runNote = q('[data-brief-run-why]');
+      runNote.textContent = runWhy();
+      runNote.hidden = !runWhy();
       q('#' + ID.runsNote).textContent = hintText(d);
       const daysNote = q('[data-brief-days-note]');
       if (daysNote) daysNote.textContent = daysHintText(d);

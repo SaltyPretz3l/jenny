@@ -212,6 +212,7 @@ test('welcome keeps the primary action above a collapsed shortcut catalog (GUI f
   const shortcuts = extra.querySelector('.ide-welcome-shortcuts');
   assert.equal(String(shortcuts.tagName).toLowerCase(), 'details', 'catalog is a native disclosure');
   assert.equal(shortcuts.hasAttribute('open'), false, 'catalog starts collapsed');
+  assert.ok(shortcuts.classList.contains('inv-disclosure'), 'the shared chevron replaces the native marker');
   assert.equal(
     String(shortcuts.querySelector('summary.ide-welcome-heading').textContent).trim(),
     'Keyboard shortcuts'

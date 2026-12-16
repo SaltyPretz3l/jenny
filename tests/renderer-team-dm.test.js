@@ -150,7 +150,9 @@ test('the list: a two-person and a three-person conversation with names, count a
   const h = await openDm();
   t.after(h.restore);
   const label = h.view.q('[data-team-directs] .team-panel__label');
-  assert.equal(label.querySelector('span').textContent, 'Direct messages');
+  assert.equal(label.querySelector('.team-label-fold > span:not(.inv-disclosure-chevron)').textContent, 'Direct messages');
+  assert.equal(label.querySelectorAll('.team-label-fold > .inv-disclosure-chevron').length, 1, 'one shared chevron, a direct child of the fold button');
+  assert.equal(label.querySelector('.team-label-fold svg'), null, 'no private SVG chevron');
   assert.equal(label.querySelector('[data-team-tab-action="dm-new"]').getAttribute('title'), 'New message');
   const rows = dmRows(h);
   assert.deepEqual(rows.map((r) => r.querySelector('.team-row__name').textContent), ['Lena, Maya', 'Olive Owner'], 'names in order, never Dot');
@@ -323,7 +325,8 @@ test('New message: the picker lists the others, filters, picks, says when the co
   assert.deepEqual(h.view.qa('.team-to__chip > span').map((el) => el.textContent), ['Olive Owner'], 'Enter picks the first match');
   assert.equal(hint(), 'You already have this conversation. Start opens it.');
   h.view.q('[data-dm-pick="member_maya"]').click();
-  assert.equal(hint(), STANDING);
+  assert.equal(hint(), '', 'a new recipient: no selection feedback to give');
+  assert.equal(h.view.q('.team-pick__host').textContent, STANDING, 'the host line is its own permanent line');
   key(h, field, 'Backspace');
   assert.equal(h.view.qa('.team-to__chip').length, 1, 'Backspace in the empty field removes the last chip');
   assert.equal(startButton().disabled, false);
@@ -436,7 +439,7 @@ test('fix 2: a redraw keeps the focused row and Start, the hint is one element, 
   start.click();
   await flush();
   assert.equal(h.view.q('.team-pick__error').textContent, 'Someone you picked is no longer on the team. Pick again.');
-  assert.equal(active(h), h.view.q('[data-dm="start"]'), 'after a refused Start the focus is back on Start');
+  assert.equal(active(h), toField(h), 'after a refused Start the focus is in the field (Start was disabled while it was out)');
 });
 
 test('fix 3: a late answer after Esc changes nothing; after a team switch the first team is left on its channel', async (t) => {
@@ -583,5 +586,6 @@ test('E77: the New message view says old direct messages are pruned with the res
   const words = h.view.q('.team-to').parentElement.textContent.replace(/\s+/g, ' ');
   assert.ok(words.includes('When the team’s chat storage is full, the oldest messages are removed, direct messages included.'), words);
   h.view.q('[data-dm-pick="member_maya"]').click();
-  assert.equal(h.view.q('.team-pick__hint').textContent, STANDING, 'the standing statement is unchanged');
+  assert.equal(h.view.q('.team-pick__hint').textContent, '', 'the hint has nothing to add');
+  assert.equal(h.view.q('.team-pick__host').textContent, STANDING, 'the standing statement is unchanged');
 });

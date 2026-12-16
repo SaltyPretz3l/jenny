@@ -191,7 +191,7 @@ async function applyWriteBack({ root, outbox, jobId, stage, signal = null, fsImp
     }
     // JB-008: what sync-in leaves out (credential files and folders) is never written back either, so a
     // command cannot plant an .npmrc, .env or .ssh/authorized_keys in the folder.
-    if (stage.omitSensitive === true && isOmittedEntry(entry.kind === 'directory', checked.components.at(-1), relative)) {
+    if (stage.omitSensitive === true && isOmittedEntry(entry.kind === 'directory', relative)) {
       refuse(relative, 'sensitive'); continue;
     }
     if (entry.refused) { refuse(relative, entry.refused); continue; }

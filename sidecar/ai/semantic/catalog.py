@@ -50,8 +50,8 @@ from sidecar.ai.semantic.store import (
 )
 from sidecar.ai.semantic.vectors import (
     VECTOR_MATRIX_CACHE,
+    MatrixBuilder,
     group_mask,
-    pack_matrix,
     render_template,
     score_cosine_batch,
 )
@@ -619,23 +619,29 @@ class SemanticCatalog:
         """Raw ``(cosine, chunk_id)`` in scope, and whether the read or the score was cut.
 
         The key's revision is read before the rows; a deadline-cut read is never cached.
+        With numpy the rows are packed a page at a time as they are read.
         """
         cache_key = None
         if VECTOR_MATRIX_CACHE.active:
             cache_key = (self._store.cache_token, self._model_key, dim, tuple(sorted(keys)),
                          self._store.revision_key())
         matrix = VECTOR_MATRIX_CACHE.get(cache_key) if cache_key is not None else None
-        if matrix is None:
-            rows, partial = self._store.vector_rows(
-                self._model_key, keys, dim=dim, cap=MAX_SIMILARITY_SCAN_ROWS, expired=expired)
-            if cache_key is not None and not (partial and len(rows) < MAX_SIMILARITY_SCAN_ROWS):
-                matrix = pack_matrix(rows, dim, groups=[row.doc_id for row in rows],
-                                     complete=not partial, extra=self._store.document_paths(keys))
+        if matrix is None and MatrixBuilder.available():
+            builder = MatrixBuilder(dim, group_field=3)
+            partial = self._store.scan_vectors(
+                self._model_key, keys, dim=dim, cap=MAX_SIMILARITY_SCAN_ROWS, expired=expired,
+                sink=builder.add, size=builder.reserve)
+            paths = self._store.document_paths(keys) if cache_key is not None or accept else None
+            matrix = builder.finish(complete=not partial, extra=paths)
+            if cache_key is not None and not (partial
+                                              and len(matrix.keys) < MAX_SIMILARITY_SCAN_ROWS):
                 VECTOR_MATRIX_CACHE.put(cache_key, matrix)
         if matrix is not None:
             mask = group_mask(matrix.groups, _accepts(matrix.extra, accept)) if accept else None
             scored, _cut = score_cosine_batch(query_vector, matrix, expired=expired, mask=mask)
             return scored, not matrix.complete
+        rows, partial = self._store.vector_rows(
+            self._model_key, keys, dim=dim, cap=MAX_SIMILARITY_SCAN_ROWS, expired=expired)
         if accept is not None:
             paths = self._store.document_paths(keys)
             rows = list(compress(rows, group_mask([row.doc_id for row in rows],

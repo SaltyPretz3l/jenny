@@ -272,6 +272,7 @@ test('F33: in the full renderer, a folder picked through the nudge provisions a 
   const app = await loadRendererApp({
     windowGlobals: {
       rendererProjectMenu: require('../renderer/features/renderer-project-menu'),
+      rendererProjectCreate: require('../renderer/features/renderer-project-create'),
       rendererProjectSwitcher: require('../renderer/features/renderer-project-switcher'),
     },
     shell: {

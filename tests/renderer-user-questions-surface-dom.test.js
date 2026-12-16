@@ -284,7 +284,7 @@ test('keyboard selection of Other also lands in its field', async (t) => {
 
 test('digit keys act on the active question only, and the active question moves after a pick', (t) => {
   const { root, keydown, window } = mountCard(t, { questions: REQUIRED_THREE });
-  const keys = (id) => Array.from(root.querySelectorAll(`[data-user-question-id="${id}"] .user-questions-key`)).map((key) => key.textContent);
+  const keys = (id) => Array.from(root.querySelectorAll(`[data-user-question-id="${id}"] .user-questions-option .user-questions-key`)).map((key) => key.textContent);
   const body = window.document.body;
   assert.deepEqual(keys('single'), ['1', '2', '3', '4']);
   assert.deepEqual(keys('multi'), ['1', '2', '3']);

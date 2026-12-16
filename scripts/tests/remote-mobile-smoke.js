@@ -225,9 +225,9 @@ async function runProfileChecks({ browser, engine, profile, server, screenshotsD
     // 5. Verify Compact & Large text sizes + Chalk (Light) palette never drop inputs below 16px or overflow.
     await backToChatsIfNeeded(page, profile);
     await page.locator('[data-stop="settings"]').click();
-    await page.locator('[data-size-choice="compact"]').waitFor({ state: 'visible', timeout: TIMEOUT_MS });
-    await page.locator('[data-size-choice="compact"]').click();
-    await page.locator('[data-theme-choice="light"]').click();
+    await page.locator('[data-inv-segmented="rp-text-size"] [data-value="compact"]').waitFor({ state: 'visible', timeout: TIMEOUT_MS });
+    await page.locator('[data-inv-segmented="rp-text-size"] [data-value="compact"]').click();
+    await page.locator('[data-inv-segmented="rp-theme"] [data-value="light"]').click();
     await page.locator('[data-stop="chats"]').click();
     await openChat(page, server.sessions.auditId);
     assert.equal(await page.locator('html').getAttribute('data-palette'), 'chalk', `${tag}: Light selects Chalk`);
@@ -236,8 +236,8 @@ async function runProfileChecks({ browser, engine, profile, server, screenshotsD
 
     await backToChatsIfNeeded(page, profile);
     await page.locator('[data-stop="settings"]').click();
-    await page.locator('[data-size-choice="large"]').click();
-    await page.locator('[data-theme-choice="dark"]').click();
+    await page.locator('[data-inv-segmented="rp-text-size"] [data-value="large"]').click();
+    await page.locator('[data-inv-segmented="rp-theme"] [data-value="dark"]').click();
     await page.locator('[data-stop="chats"]').click();
     await openChat(page, server.sessions.auditId);
     assertLayoutInvariants(await readLayoutMetrics(page), `${tag}: slate-large`);
@@ -245,7 +245,7 @@ async function runProfileChecks({ browser, engine, profile, server, screenshotsD
     // Reset to Default text size before live streaming check.
     await backToChatsIfNeeded(page, profile);
     await page.locator('[data-stop="settings"]').click();
-    await page.locator('[data-size-choice="default"]').click();
+    await page.locator('[data-inv-segmented="rp-text-size"] [data-value="default"]').click();
     await page.locator('[data-stop="chats"]').click();
 
     // 6. Desktop-only approval caption & disabled Allow once check.

@@ -16,6 +16,7 @@ const {
 } = require('../renderer/chat/renderer-pane-composer-rail.js');
 const toolbarFit = require('../renderer/chat/renderer-composer-toolbar-fit.js');
 const chip = require('../renderer/inventory/chip.js');
+const segmentedControl = require('../renderer/inventory/segmented-control.js');
 
 const MARKUP = `
   <div class="chat-pane" id="chatPane0">
@@ -345,12 +346,12 @@ test('the Chat chip closes the left cluster, and the run-mode hint lives in the 
  * list): row clicks and keys, bounds, and the pill's icon and caret. */
 const AUTO_ICON = '<svg viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14"></polygon></svg>';
 const PLAN_ICON = '<svg viewBox="0 0 24 24"><path d="M9 6h11"></path></svg>';
-const segment = (mode, pressed) => `<button type="button" class="composer-run-mode-segment${pressed ? ' is-active' : ''}" data-run-mode-option="${mode}" aria-pressed="${pressed}">${mode}</button>`;
+const segment = (mode, on) => `<button type="button" role="radio" class="inv-segmented-option${on ? ' inv-segmented-option--on' : ''}" data-value="${mode}" aria-checked="${on}" tabindex="${on ? 0 : -1}">${mode}</button>`;
 const RICH_MARKUP = MARKUP
   .replace(/<div class="composer-run-mode-slot">[\s\S]*?<\/button><\/div>/,
     '<div class="composer-run-mode-slot"><button type="button" class="inv-chip composer-run-mode-chip composer-run-mode-auto" data-inv-chip="composer-run-mode" id="runModeChip">'
     + `<span class="inv-chip-icon" aria-hidden="true">${AUTO_ICON}</span><span class="inv-chip-label">Auto</span></button>`
-    + `<div class="composer-run-mode-segments" role="group" aria-label="Run mode">${segment('ask', false)}${segment('auto', true)}${segment('plan', false)}</div></div>`)
+    + `<div class="inv-segmented composer-run-mode-segments" role="radiogroup" data-inv-segmented="composer-run-mode" aria-label="Run mode">${segment('ask', false)}${segment('auto', true)}${segment('plan', false)}</div></div>`)
   .replace('<div class="inv-popover" hidden></div>', '<div class="inv-popover" hidden><button type="button" id="pickerOption"></button></div>');
 
 function openRich(t) {
@@ -363,7 +364,11 @@ function openRich(t) {
     return event;
   };
   ctx.byId = (id) => ctx.doc.getElementById(id);
-  ctx.seg = (mode) => ctx.group.querySelector(`[data-run-mode-option="${mode}"]`);
+  ctx.seg = (mode) => ctx.group.querySelector(`[data-value="${mode}"]`);
+  // The app installs the segmented control's handlers on document at boot.
+  t.after(segmentedControl.initSegmentedHandlers(ctx.doc));
+  ctx.picks = [];
+  ctx.doc.addEventListener('inv-segmented-change', (event) => ctx.picks.push(event.detail.value));
   return ctx;
 }
 
@@ -371,9 +376,9 @@ test('the pill carries a trailing caret and, outside Ask, the run-mode icon righ
   const ctx = mount(t, { html: RICH_MARKUP });
   const { summary, group } = ctx;
   const caret = summary.lastElementChild;
-  assert.equal(caret.className, 'composer-settings-summary-caret', 'the caret is the last child');
+  assert.equal(caret.className, 'composer-settings-summary-caret inv-disclosure-chevron inv-disclosure-chevron--trailing', 'the caret is the last child and the shared trailing chevron');
   assert.equal(caret.getAttribute('aria-hidden'), 'true');
-  assert.equal(caret.querySelector('svg path').getAttribute('d'), 'M4 10l4-4 4 4', 'an svg chevron-up, not a text glyph');
+  assert.equal(caret.querySelector('svg'), null, 'no private svg, no text glyph');
   assert.equal(caret.textContent, '');
 
   const labelEl = summary.querySelector('.inv-chip-label');
@@ -477,29 +482,36 @@ test('opening clamps the popover to the toolbar width once and suppresses toolti
   assert.deepEqual([ctx.group, ctx.summary].map((node) => node.hasAttribute('data-tooltip-suppressed')), [false, false]);
 });
 
-test('opening focuses the first row\'s target; Up/Down/Home/End walk the rows, Left/Right the run-mode segments', (t) => {
+test('opening focuses the first row\'s target; Up/Down walk the rows, Left/Right/Home/End on a segment belong to the shared control', (t) => {
   const ctx = openRich(t);
   const { summary, doc, byId, seg, key } = ctx;
   summary.click();
-  assert.equal(doc.activeElement, seg('auto'), 'focus-first: the pressed run-mode segment');
+  assert.equal(doc.activeElement, seg('auto'), 'focus-first: the selected run-mode segment');
   key('ArrowRight');
   assert.equal(doc.activeElement, seg('plan'));
   key('ArrowRight');
   assert.equal(doc.activeElement, seg('ask'), 'Right wraps');
   key('ArrowLeft');
   assert.equal(doc.activeElement, seg('plan'));
-  assert.equal(seg('plan').getAttribute('aria-pressed'), 'false', 'moving focus activates nothing');
+  assert.deepEqual(ctx.picks, ['plan', 'ask', 'plan'], 'one change per step, none from the rail');
+  assert.equal(seg('plan').getAttribute('aria-checked'), 'true', 'the shared control moved the selection');
+  key('Home');
+  assert.equal(doc.activeElement, seg('ask'), 'Home on a segment is the control\'s, not the first row');
+  key('End');
+  assert.equal(doc.activeElement, seg('plan'));
+  assert.deepEqual(ctx.picks, ['plan', 'ask', 'plan', 'ask', 'plan']);
+  const before = ctx.picks.length;
   assert.equal(key('ArrowDown').defaultPrevented, true);
   const model = ctx.group.querySelector('[data-inv-chip="composer-model"]');
   assert.equal(doc.activeElement, model);
   key('ArrowDown');
-  assert.equal(doc.activeElement, seg('auto'), 'Down skips the empty tools slot and wraps');
+  assert.equal(doc.activeElement, seg('plan'), 'Down skips the empty tools slot and wraps to the selected segment');
   key('ArrowUp');
   assert.equal(doc.activeElement, model, 'Up wraps');
   key('Home');
-  assert.equal(doc.activeElement, seg('auto'));
-  key('End');
-  assert.equal(doc.activeElement, model);
+  assert.equal(doc.activeElement, seg('plan'), 'Home from another row walks to the first row');
+  model.focus();
+  assert.equal(ctx.picks.length, before, 'walking the rows with Up/Down changes no run mode');
   assert.equal(key('ArrowLeft').defaultPrevented, false, 'Left/Right off a segment are left alone');
 
   // A popover opened from a row owns the keys.

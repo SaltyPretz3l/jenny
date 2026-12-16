@@ -1,0 +1,109 @@
+/* Team project Home's transfer surfaces, split from team-projects-page.css at row 256 to keep that sheet under 600 lines:
+ * the import and update previews (renderer-team-project-home-transfer.js) and the linked-folder card. Loads right after
+ * team-projects-page.css (renderer/shared/stylesheet-manifest.js), so the cascade is what it was. */
+/* Row 225: the import and update preview: the page's confirm block, with a short list of counts. */
+.team-import {
+  max-inline-size: 640px;
+  margin-block-start: var(--space-5);
+}
+
+.team-import__counts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  column-gap: var(--space-5);
+  row-gap: var(--space-1);
+  margin: 0 0 var(--space-4);
+  font-size: var(--font-size-footnote);
+  color: var(--text-secondary);
+}
+
+.team-import__counts dt {
+  color: var(--text-primary);
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+
+.team-import__counts dd {
+  margin: 0;
+}
+
+.team-import .inv-toggle {
+  margin-block-end: var(--space-4);
+}
+
+/* The linked folder: one recessed card under the actions, two lines (the folder with its actions, then where things stand).
+   The shared .inv-recessed-card supplies fill, edge, radius and padding; this sheet's older "no cards" rule keeps its one exception here, and layout stays local. */
+.team-link-line {
+  display: block;
+  margin: var(--space-6) 0 0;
+  font-size: var(--font-size-footnote);
+  color: var(--text-secondary);
+}
+
+.team-link-line__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2) var(--space-4);
+  margin: 0;
+}
+
+/* Update and Unlink wrap as one pair, so Unlink never drops to a row of its own. */
+.team-link-line__actions {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  align-items: baseline;
+  gap: var(--space-2);
+  margin-inline-start: auto;
+}
+
+.team-link-line__path {
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-inline-size: 36ch;
+}
+
+.team-link-line__when {
+  color: var(--text-muted);
+}
+
+/* Where things stand: the app's status dot and one sentence; a single action at the end when there is one. */
+.team-link-line__state {
+  margin: var(--space-3) 0 0;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.team-link-line__state .status-dot {
+  display: inline-block;
+  vertical-align: middle;
+  margin-inline-end: var(--space-3);
+}
+
+.team-link-line__state .btn {
+  margin-inline-start: var(--space-3);
+}
+
+/* Update preview: a count row opens to its file names (at most 50, then "and N more") on the shared .inv-disclosure
+   chevron (renderer/inventory/inventory-disclosure.css); this feature draws no caret of its own. */
+.team-import__files > summary {
+  cursor: pointer;
+}
+
+.team-import__files > summary:hover {
+  color: var(--text-primary);
+}
+
+.team-import__files ul {
+  margin: var(--space-2) 0 var(--space-3);
+  padding-inline-start: var(--space-6);
+  color: var(--text-muted);
+  font-family: var(--font-family-mono);
+  font-size: var(--font-size-caption);
+}
+
+.team-set-note .btn {
+  margin-inline-start: var(--space-2);
+}

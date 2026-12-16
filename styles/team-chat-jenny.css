@@ -113,8 +113,8 @@
 }
 
 [data-conv-box="recap"] {
-  inline-size: min(var(--team-col-max, calc(var(--chat-measure-cap) + 42px)), calc(100% - 36px));
-  max-inline-size: var(--team-col-max, calc(var(--chat-measure-cap) + 42px));
+  inline-size: min(var(--team-composer-col-max, calc(var(--composer-measure-cap) + 42px)), calc(100% - 36px));
+  max-inline-size: var(--team-composer-col-max, calc(var(--composer-measure-cap) + 42px));
   margin-inline: auto;
   box-sizing: border-box;
   padding-inline: var(--space-5);

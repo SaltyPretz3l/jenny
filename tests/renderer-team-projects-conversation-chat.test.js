@@ -25,10 +25,12 @@ const toolResult = (id, turn, call) => message(id, 'tool', '', { kind: 'tool_res
   tool_result: { call_id: call, tool_name: 'read_file', output_text: 'export const load = once;', is_error: false, duration_ms: 40,
     metadata: { path: 'C:/secret/app.js', row_summary: 'Opened C:/secret/app.js' }, generated_artifacts: [{ artifact_id: 'art-1', artifact_kind: 'document', title: 'Report' }] } });
 const running = (turn, user, over = {}) => ({ stream_id: 'stream_1', turn_id: turn, user_message_id: user, status: 'running', ...over });
+// A GPU list read with one ready PC: Ask Jenny waits while the list is unread (audit 4a).
+const READY = { nodes: [{ node_id: 'node_maya', member_id: MAYA, label: 'Maya PC', online: true, paused: false, busy_slots: 0, models: [{ name: 'qwen3' }] }] };
 
 const stream = (m, type, extra = {}) => m.event('chat_stream', { stream_id: 'stream_1', event: { type, ...extra } });
 const click = (m, el) => el.dispatchEvent(new m.window.MouseEvent('click', { bubbles: true, cancelable: true }));
-const key = (m, el, name) => el.dispatchEvent(new m.window.KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }));
+const key = (m, el, name, extra = {}) => el.dispatchEvent(new m.window.KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true, ...extra }));
 const enter = (m, text) => { type(m, text); key(m, field(m), 'Enter'); };
 const liveRow = (m) => m.q('[data-conv-region="live"] .team-msg');
 const turnRow = (m, id) => m.q(`.team-msg[data-turn-id="${id}"]`);
@@ -203,7 +205,7 @@ test('(c) the popover on the running turn: the live tail, the running time, and 
 
 // ------------------------------------------------------------------ (d) a question
 
-test('(d) a question in the live row and the popover, each in its own form; answering in the popover locks both; a submit is prevented', async (t) => {
+test('(d) a question in the live row, in its form; the popover points to it (row 249 D4: one card); answering locks it; a submit is prevented', async (t) => {
   let release;
   const m = mount(t, { answers: { conversationAnswer: () => new Promise((resolve) => { release = resolve; }) },
     open: { ok: true, snapshot: snapshot({ messages: [ask('u1', 'Pick a palette', 'turn_q', MAYA)], active_turn: running('turn_q', 'u1'), pending_questions: [QUESTION] }) } });
@@ -213,28 +215,28 @@ test('(d) a question in the live row and the popover, each in its own form; answ
   assert.equal(m.q('[data-conv-region="announce"]').textContent, 'Waiting for an answer');
   click(m, details(m, 'turn_q'));
   const copies = () => [...m.root.querySelectorAll('.team-conv__question')];
-  assert.ok(m.q('[id$="teamTurnPop"] .team-turn-pop__extra form.team-conv__qform .team-conv__question'), 'and in the popover');
-  assert.equal(m.root.querySelectorAll('form.team-conv__qform').length, 2);
+  assert.equal(m.q('[id$="teamTurnPop"] .team-conv__question'), null, 'no second card in the popover');
+  assert.match(m.q('[id$="teamTurnPop"] .team-turn-pop__extra .team-pop-waits[role="status"]').textContent,
+    /^Waiting for an answer to Jenny’s questions\. Answer them in the conversation\.$/, 'the popover says where the card is');
+  assert.equal(m.root.querySelectorAll('form.team-conv__qform').length, 1);
   const radios = (wrap) => wrap.querySelectorAll('[data-user-question-option]');
-  const [inRow, inPop] = copies();
-  radios(inRow)[0].checked = true;
-  radios(inRow)[0].dispatchEvent(new m.window.Event('change', { bubbles: true }));
-  radios(inPop)[1].checked = true;
-  radios(inPop)[1].dispatchEvent(new m.window.Event('change', { bubbles: true }));
-  assert.deepEqual([radios(inRow)[0].checked, radios(inPop)[1].checked], [true, true], 'the copies\' radios are independent');
+  const [inRow] = copies();
+  radios(inRow)[1].checked = true;
+  radios(inRow)[1].dispatchEvent(new m.window.Event('change', { bubbles: true }));
   const submitted = new m.window.Event('submit', { bubbles: true, cancelable: true });
-  inPop.closest('form').dispatchEvent(submitted);
+  inRow.closest('form').dispatchEvent(submitted);
   assert.equal(submitted.defaultPrevented, true);
-  const free = inPop.querySelector('[data-user-question-free-text]');
+  const free = inRow.querySelector('[data-user-question-free-text]');
   free.value = 'Calm';
   free.dispatchEvent(new m.window.Event('input', { bubbles: true }));
-  click(m, inPop.querySelector('.user-questions-submit-btn'));
-  assert.equal(copies().every((w) => [...w.querySelectorAll('button, input, textarea')].every((el) => el.disabled)), true, 'both copies locked while it is sent');
+  click(m, inRow.querySelector('.user-questions-submit-btn'));
+  assert.equal(copies().every((w) => [...w.querySelectorAll('button, input, textarea')].every((el) => el.disabled)), true, 'locked while it is sent');
   release({ ok: true });
   await flush();
   assert.deepEqual(m.sent('conversationAnswer'), [{ team_id: OTHER, session_id: S1, stream_id: 'stream_1', question_ref: 'q_ref_1',
     answers: [{ question_id: 'colour', answer: 'Cool' }, { question_id: 'why', answer: 'Calm' }] }]);
-  assert.deepEqual(copies(), [], 'answered: both copies go');
+  assert.deepEqual(copies(), [], 'answered: the card goes');
+  assert.equal(m.q('[id$="teamTurnPop"] .team-pop-waits'), null, 'and the popover\'s line');
   assert.notEqual(label(turnRow(m, 'turn_q')), 'Waiting for an answer');
 });
 
@@ -263,9 +265,13 @@ test('a question Jenny asks: the card with whose turn asked; a writer answers it
   assert.deepEqual([wrap().querySelector('[data-user-question-other-input]').value, wrap().querySelector('[data-user-question-free-text]').value, submit().disabled], ['Sepia', 'Keep it calm', false],
     'refused: the card is not redrawn');
   refuse = false;
+  // Row 249 D4 (row 243 parity): plain Enter in a typed-answer box is a new line; Ctrl+Enter submits.
   key(m, wrap().querySelector('[data-user-question-free-text]'), 'Enter');
   await flush();
-  assert.deepEqual(m.sent('conversationAnswer'), [sent, sent], 'Enter in the card submits');
+  assert.deepEqual(m.sent('conversationAnswer'), [sent], 'plain Enter in a textarea does not submit');
+  key(m, wrap().querySelector('[data-user-question-free-text]'), 'Enter', { ctrlKey: true });
+  await flush();
+  assert.deepEqual(m.sent('conversationAnswer'), [sent, sent], 'Ctrl+Enter in the card submits');
   assert.equal(wrap(), null, 'answered: the card goes before the snapshot says so');
   assert.equal(m.window.document.activeElement, field(m));
   m.conv.push({ kind: 'snapshot', session_id: S1, snapshot: snapshot({ pending_questions: [QUESTION] }) });
@@ -275,7 +281,7 @@ test('a question Jenny asks: the card with whose turn asked; a writer answers it
   assert.ok(wrap(), 'the same question asked again later is shown');
 });
 
-test('(d) Skip declines; the asker reads "Your turn asked"; a reader\'s copies, in the row and the popover, are locked', async (t) => {
+test('(d) Skip declines; the asker reads "Your turn asked"; a reader\'s card is locked and the popover only points to it', async (t) => {
   const m = mount(t, { open: { ok: true, snapshot: snapshot({ pending_questions: [{ ...QUESTION, prompter_member_id: DOT }] }) } });
   await flush();
   assert.match(m.q('.team-conv__who').textContent, /^Your turn asked\./);
@@ -286,10 +292,11 @@ test('(d) Skip declines; the asker reads "Your turn asked"; a reader\'s copies, 
   const r = mount(t, { role: 'reader', open: { ok: true, snapshot: snapshot({ messages: [ask('u1', 'Pick', 'turn_q', MAYA)], active_turn: running('turn_q', 'u1'), pending_questions: [QUESTION] }) } });
   await flush();
   click(r, details(r, 'turn_q'));
-  assert.equal(r.root.querySelectorAll('.team-conv__question').length, 2);
+  assert.equal(r.root.querySelectorAll('.team-conv__question').length, 1, 'row 249 D4: one card, in the row');
+  assert.ok(r.q('[id$="teamTurnPop"] .team-pop-waits'));
   assert.match(r.q('.team-conv__who').textContent, /Only members who can write in this project can answer\.$/);
   const controls = [...r.root.querySelectorAll('.team-conv__question button, .team-conv__question input, .team-conv__question textarea')];
-  assert.ok(controls.length >= 10);
+  assert.ok(controls.length >= 5, 'one card\'s controls');
   assert.equal(controls.every((el) => el.disabled), true);
   click(r, r.q('.user-questions-decline-btn'));
   await flush();
@@ -300,12 +307,13 @@ test('(d) Skip declines; the asker reads "Your turn asked"; a reader\'s copies, 
 
 test('(e) while Jenny answers, asking joins Next up: the hint and Ask Jenny\'s title say so; queued clears the box; a full Next up says why and keeps the text', async (t) => {
   let full = false;
-  const m = mount(t, { answers: { conversationSend: () => (full ? { ok: false, error: { reason: 'team_queue_full' } } : { ok: true, queued: true, queue_id: 'q_' + '4'.repeat(26), position: 1 }) } });
+  const m = mount(t, { gpus: READY, answers: { conversationSend: () => (full ? { ok: false, error: { reason: 'team_queue_full' } } : { ok: true, queued: true, queue_id: 'q_' + '4'.repeat(26), position: 1 }) } });
   await flush();
   stream(m, 'started');
   m.frame();
-  assert.match(m.q('[data-conv-box="left"]').textContent, /Asking Jenny now joins Next up/);
-  assert.equal(m.q('[data-project-action="ask"]').title, 'Ask Jenny (Ctrl+Enter). Her turn is running, so this joins Next up.');
+  assert.match(m.q('.team-composer__foot-rule').textContent, /Asking Jenny now joins Next up/);
+  type(m, 'First');
+  assert.equal(m.q('[data-project-action="ask"]').title, 'Ask Jenny (Ctrl+Enter). Her turn is running, so this joins Next up.', 'a draft typed: the title says where it goes');
   const askNow = (text) => { type(m, text); field(m).dispatchEvent(new m.window.KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true })); };
   askNow('First');
   await flush();
@@ -320,7 +328,7 @@ test('(e) while Jenny answers, asking joins Next up: the hint and Ask Jenny\'s t
 });
 
 test('(e) files for Jenny: the paperclip opens #team\'s file dialog; while staged, Send waits and says why; the next ask carries them as attachment_ids', async (t) => {
-  const m = mount(t, { answers: { chatAttachPick: { ok: true, files: [{ name: 'shot.png', type: 'image/png', size: 3, bytes: [1, 2, 3] }] }, conversationAttach: { ok: true, attachment: { id: 'att_one' } } } });
+  const m = mount(t, { gpus: READY, answers: { chatAttachPick: { ok: true, files: [{ name: 'shot.png', type: 'image/png', size: 3, bytes: [1, 2, 3] }] }, conversationAttach: { ok: true, attachment: { id: 'att_one' } } } });
   await flush();
   click(m, m.q('[data-project-action="attach"]'));
   await flush();
@@ -367,9 +375,9 @@ test('(f) the #team composer: the placeholder names the conversation; the code b
   f.setSelectionRange(4, 10);
   click(m, m.q('[data-conv-box="left"] [data-project-action="code"]'));
   assert.equal(f.value, 'see \n```\nload()\n``` here');
-  const hint = () => m.q('[data-conv-box="left"] .team-composer__hint');
+  const hint = () => m.q('.team-composer__meta-foot .team-composer__foot-rule');
   assert.equal(hint().textContent, 'Enter sends · Ctrl+Enter asks Jenny');
-  const [tools, pill] = ['.composer-tools-chip', '.composer-model-pill'].map((c) => m.q(`[data-conv-box="left"] .inv-chip${c}`));
+  const [tools, pill] = [m.q('[data-conv-box="left"] .inv-chip.composer-tools-chip'), m.q('[data-conv-box="bar"] .inv-chip.composer-model-pill')];
   assert.deepEqual([tools.textContent.trim(), pill.textContent.trim()], ['Toolsoff on this host', 'qwen3'], 'the shipped chip and pill; the one model the GPUs offer is the default');
   assert.equal(m.q('.chat-sprite-layer, .composer-send'), null, 'no sprite and no row 169 composer');
   const w = mount(t, { open: { ok: true, snapshot: snapshot({ messages: [ask('u1', 'How many?', 'turn_1'), said('a1', 'Seven.', 'turn_1', { model_used: 'qwen3:30b' })] }) } });

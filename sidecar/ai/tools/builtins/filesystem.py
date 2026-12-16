@@ -9,6 +9,7 @@ from pathlib import Path
 from sidecar.ai.error_codes import (
     CMP_TOOL_INVALID_PATH,
     CMP_TOOL_IO_FAILED,
+    CMP_TOOL_OUTSIDE_WORKSPACE,
 )
 from sidecar.ai.tools.builtins.file_atomic_write import (
     write_bytes_atomic,  # noqa: F401 - compatibility re-export for existing callers.
@@ -33,6 +34,14 @@ from sidecar.ai.tools.builtins.filesystem_common import (
     workspace_relative_path,
 )
 from sidecar.ai.tools.builtins.filesystem_content import is_supported_media_path, read_media_file
+from sidecar.ai.tools.builtins.filesystem_external import (
+    external_read_target,
+    external_scope,
+    is_external_folder,
+    lexically_outside,
+    non_text_failure,
+    outside_project_failure,
+)
 from sidecar.ai.tools.builtins.filesystem_read_text import (
     _oversize_read_hint,
     _read_decoded_file,
@@ -66,6 +75,7 @@ from sidecar.ai.tools.contracts import (
     ToolHandlerResult,
     canonicalize_tool_arguments,
 )
+from sidecar.ai.tools.external_read_grant import granted_external_path
 from sidecar.ai.tools.hosted_file_io import hosted_file_io_enabled
 from sidecar.ai.tools.workspace import WorkspaceGuard
 
@@ -111,11 +121,34 @@ def _extract_paginated_int(
     return candidate
 
 
-def read_file_tool(arguments: dict[str, object], workspace: WorkspaceGuard) -> ToolHandlerResult:
-    path = _as_path_argument(arguments)
-    resolved = workspace.resolve_read_path(path)
-    relative_path = workspace_relative_path(resolved, workspace.root)
+def _read_target(path: str, workspace: WorkspaceGuard) -> tuple[Path, str, Path | None]:
+    """(file, name in results, containment root; None means the workspace root)."""
+    granted = granted_external_path(path)
+    if granted is not None:
+        # Row 252: the one outside file this call's file access grant allows.
+        return external_read_target(path, granted)
+    # Desktop only (a hosted or Team host has no file access rules to point at): an absolute path
+    # outside the folder gets one answer, whatever the disk says, so it never shows what exists.
+    outside = not hosted_file_io_enabled() and lexically_outside(path, workspace.root)
+    if outside and os.name == "nt" and path[:2] in {"\\\\", "//"}:
+        raise outside_project_failure()  # a network path is never touched
+    try:
+        resolved = workspace.resolve_read_path(path)
+    except ToolExecutionFailure as error:
+        if outside and error.code in {CMP_TOOL_OUTSIDE_WORKSPACE, CMP_TOOL_INVALID_PATH}:
+            raise outside_project_failure() from None
+        raise
     refuse_sensitive_read(resolved, workspace.root, path)
+    if is_external_folder(workspace):
+        # Row 252 checkpoint 2: inside a folder a rule allows; named by its full path.
+        return resolved, str(resolved), workspace.root
+    return resolved, workspace_relative_path(resolved, workspace.root), None
+
+
+def read_file_tool(arguments: dict[str, object], workspace: WorkspaceGuard) -> ToolHandlerResult:
+    arguments, workspace = external_scope(arguments, workspace, refuse_outside=False)
+    path = _as_path_argument(arguments)
+    resolved, relative_path, external_root = _read_target(path, workspace)
     if not resolved.is_file():
         # Split the failure modes: the generic "must point to a file" left
         # models unable to tell a missing file from a directory and they gave
@@ -148,9 +181,10 @@ def read_file_tool(arguments: dict[str, object], workspace: WorkspaceGuard) -> T
             + rich_paging_hint(resolved.suffix),
             retryable=False,
         )
-    if hosted_file_io_enabled() and (
-        is_supported_media_path(resolved) or resolved.suffix.lower() in RICH_FILE_SUFFIXES
-    ):
+    non_text = is_supported_media_path(resolved) or resolved.suffix.lower() in RICH_FILE_SUFFIXES
+    if non_text and external_root is not None:
+        raise non_text_failure(resolved)
+    if non_text and hosted_file_io_enabled():
         raise ToolExecutionFailure(
             code=CMP_TOOL_INVALID_PATH,
             message="Hosted workspace reading supports text files.", retryable=False,
@@ -186,13 +220,13 @@ def read_file_tool(arguments: dict[str, object], workspace: WorkspaceGuard) -> T
             relative_path=relative_path,
             offset=offset,
             limit=limit,
-            root=workspace.require_root(),
+            root=external_root or workspace.require_root(),
             output_char_budget=output_char_budget,
         )
     workspace.check_file_size(resolved, MAX_READ_BYTES, hint=_oversize_read_hint(resolved))
     stat_result, raw_bytes, content, encoding = _read_decoded_file(
         resolved, relative_path=relative_path, max_bytes=MAX_READ_BYTES,
-        root=workspace.require_root(),
+        root=external_root or workspace.require_root(),
     )
     if headings_requested:
         section_read = extract_markdown_sections(

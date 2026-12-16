@@ -240,6 +240,66 @@ describe('commit --amend / -s (row 82 G1)', () => {
   });
 });
 
+// docs/plans/WORKSPACE_GIT_PANEL_SPEC_2026-12-15.md C1: a commit runs hooks, so it
+// gets its own 60 s budget, and a failure carries a typed reason plus its output.
+describe('commit failures and timeout (git panel C1)', () => {
+  function failingCommit(repo, failure, seen = []) {
+    return createService(repo, { exec: async (cwd, args, options) => {
+      if (args.includes('--is-inside-work-tree')) return { success: true, stdout: `true\n${repo}\n` };
+      if (args.includes('--show-toplevel')) return { success: true, stdout: `${repo}\n` };
+      seen.push({ args, timeoutMs: options?.timeoutMs });
+      return { success: false, stdout: '', stderr: '', message: '', ...failure };
+    } });
+  }
+
+  test('only the commit passes the 60 s timeout to the write exec', async () => {
+    const repo = await createGitRepo();
+    const seen = [];
+    const svc = failingCommit(repo, { success: true, stdout: '[main abc1234] m' }, seen);
+    await svc.commit({ message: 'm' });
+    await svc.stage({ paths: ['a.txt'] });
+    assert.deepEqual(seen.map((call) => [call.args[0], call.timeoutMs]), [['commit', 60000], ['add', undefined]]);
+  });
+
+  test('each failure is classified and keeps its multi-line output as detail', async () => {
+    const repo = await createGitRepo();
+    const cases = [
+      [{ reason: 'timed_out', message: 'Git command timed out.' }, 'timed_out'],
+      [{ reason: 'git_failed', stderr: 'running pre-commit\nlint: 3 errors\n', detail: 'running pre-commit\nlint: 3 errors' }, 'hook_failed'],
+      [{ reason: 'git_failed', stderr: 'Author identity unknown\n*** Please tell me who you are.' }, 'identity_missing'],
+      [{ reason: 'git_failed', stderr: "fatal: Unable to create '/r/.git/index.lock': File exists." }, 'lock_held'],
+      [{ reason: 'git_failed', stderr: 'error: gpg failed to sign the data\nfatal: failed to write commit object' }, 'signing_failed'],
+      [{ reason: 'git_failed', stderr: 'fatal: You have nothing to amend.' }, 'nothing_to_amend'],
+      [{ reason: 'git_failed', stderr: 'fatal: something new' }, 'git_failed'],
+    ];
+    for (const [failure, reason] of cases) {
+      const res = await failingCommit(repo, failure).commit({ message: 'm' });
+      assert.equal(res.ok, false);
+      assert.equal(res.reason, reason, failure.stderr || failure.message);
+    }
+    const hook = await failingCommit(repo, cases[1][0]).commit({ message: 'm' });
+    assert.equal(hook.detail, 'running pre-commit\nlint: 3 errors');
+  });
+
+  test('an over-long message is a typed refusal, not a throw', async () => {
+    const repo = await createGitRepo();
+    const res = await createService(repo).commit({ message: 'x'.repeat(10_001) });
+    assert.equal(res.ok, false);
+    assert.equal(res.reason, 'message_too_long');
+    await assert.rejects(() => createService(repo).commit({ message: '  ' }), /cannot be empty/);
+  });
+
+  test('the executor masks tokens in detail as well as message', async () => {
+    const token = 'ghp_' + 'a'.repeat(36);
+    const result = await runWorkspaceGit(process.cwd(), ['commit'], {
+      execFileImpl: (_file, _args, _options, callback) => callback(new Error('boom'), '', `hook: push to https://${token}@example.invalid\nfailed`),
+    });
+    assert.equal(result.message.includes(token), false);
+    assert.equal(result.detail.includes(token), false);
+    assert.match(result.detail, /\nfailed$/);
+  });
+});
+
 function hunkPatch(file, body) {
   return `diff --git a/${file} b/${file}\n--- a/${file}\n+++ b/${file}\n${body}`;
 }

@@ -139,7 +139,7 @@
       renderThinkingWidget: thinking.renderThinkingWidget, getApprovalCardState: () => null, renderApprovalBlock: NONE,
       renderUserQuestionsBlock: NONE, renderUserQuestionsReceipt: NONE, renderArtifactTeaser: NONE, renderMessageAttachments: NONE,
       buildInteractiveBatchRowMarkup: NONE, getFeatureFlags: () => ({}) });
-    return { rows, shell: chain.createTurnShellRenderer({ escapeHtml }) };
+    return { rows, shell: chain.createTurnShellRenderer({ escapeHtml }), localMemo: new WeakMap() };
   }
 
   // One turn key for every message: the host may stamp a tool message with the collector's id or the stream id.
@@ -149,25 +149,31 @@
   }
 
   // The model's turnId keys every row when it has one: a saved message stamped with another turn_id (the collector's or
-  // the stream's) must not re-identify the rows.
-  function chainBody(messages, chain, renderer, sessionKey, running, turnKey, renderExtra) {
+  // the stream's) must not re-identify the rows. While the turn runs, a tool with no result yet is running, not interrupted.
+  // Row 249: `memo` gives the same message object its last local copy (the settled-row memo, row 239 F2, holds); only a miss is
+  // normalized, one at a time (a 1:1 map). Its place matters only to a message with no id (its fallback id).
+  function projectRows(messages, chain, running, turnKey, memo) {
     const key = clean(turnKey, 200) || turnKeyOf(messages);
-    const local = chain.normalizeChatMessages(messages.map((m) => ({ ...m, turn_id: key })));
+    const one = (m) => chain.normalizeChatMessages([{ ...m, turn_id: key }])[0];
+    const local = memo ? messages.map((m, i) => { const hit = memo.get(m); if (hit && hit.key === key && (hit.index === i || m.id)) return hit.local; const fresh = one(m); memo.set(m, { key, index: i, local: fresh }); return fresh; })
+      : chain.normalizeChatMessages(messages.map((m) => ({ ...m, turn_id: key })));
     const turns = obj(chain.projectTurnTree({ messages: local })).turns || [];
     const streaming = local.filter((m) => m.status === 'streaming').pop();
     const live = Boolean(streaming) || running === true;
-    // While the turn runs, a tool with no result yet is running, not interrupted (the local chat's guardLiveTurnRows).
-    const now = (r) => (live && r.kind === 'tool_call' && obj(r.payload).state === 'interrupted' ? { ...r, payload: { ...r.payload, state: 'running' } } : r);
-    const rows = turns.flatMap((t) => chain.projectPersistedEventsWithReducer(obj(t).events || [], {
-      turnId: obj(t).turn_id || key,
-      deterministicRowId: true,
-      sealPendingApprovals: false,
-    })?.rows || []).map(now);
+    const rows = turns.flatMap((t) => chain.projectPersistedEventsWithReducer(obj(t).events || [], { turnId: obj(t).turn_id || key, deterministicRowId: true, sealPendingApprovals: false })?.rows || []);
+    const guarded = load('toolCallStatus', '../chat/tool-call-status').toolRowHeaderModel.guardLiveToolRows(rows, live);
+    // The chain's settled-row memo compares fresh payload objects (a row's input, its empty artifacts) unless a row has a fingerprint, as in Local chat.
+    if (memo) for (const r of guarded) if (r.kind === 'tool_call' || r.kind === 'tool_result') r.projection_fingerprint = [r.kind, r.primary_message_id, r.tool_call_id, obj(r.payload).state, obj(r.payload).input_json, obj(r.payload).summary].join('|');
+    return { key, local, streaming, live, rows: guarded };
+  }
+  /** Row 249: one turn's projected rows from its local-shape messages, as data (no document, no markup); null without the chain. */
+  const turnRowsOf = ({ messages, turnId, live, deps } = {}) => { const c = chainOf(deps); return c ? projectRows((Array.isArray(messages) ? messages : []).filter((m) => m && typeof m === 'object'), c, live, turnId) : null; };
+  function chainBody(messages, chain, renderer, sessionKey, running, turnKey, renderExtra) {
+    const { key, local, streaming, live, rows } = projectRows(messages, chain, running, turnKey, renderer.localMemo);
     const options = { turnRows: rows, transcriptView: ROW_VIEW, sessionId: sessionKey, turnId: key,
       messageById: new Map(local.map((m) => [m.id, m])), streamingMessageId: streaming ? streaming.id : '',
       turnLive: live, turnPhase: live ? '' : 'done', mode: 'untrusted-compact',
-      allowPathChips: Boolean(renderExtra && renderExtra.allowPathChips),
-      skipLazyDetailRegistration: Boolean(renderExtra && renderExtra.skipLazyDetailRegistration) };
+      allowPathChips: Boolean(renderExtra && renderExtra.allowPathChips) };
     // The assistant article is keyed by the turn, not by its first message (live-<stream> until the first save).
     const turnAttrs = 'data-turn-id="' + escapeHtml(key) + '" data-pop-key="turn:' + escapeHtml(key) + '"';
     const article = (role, message, list) => {
@@ -184,24 +190,12 @@
       + article('assistant', local.find((m) => m.role === 'assistant'), rows.filter((r) => r.kind !== 'user_bubble')) + '</div>';
   }
 
-  function swept(html, doc, adopt) {
-    const template = doc.createElement('template');
-    template.innerHTML = html;
-    finalizeTurnMarkup(template.content, adopt);
-    return template.innerHTML;
-  }
-
   // The body's markup before path adoption: the chain's (`untrusted-compact`), or the plain body (`plain`).
-  function rawBodyOf({ messages, doc, chain, renderer, sessionKey, live, turnKey, allowPathChips, skipLazyDetailRegistration }) {
+  function rawBodyOf({ messages, doc, chain, renderer, sessionKey, live, turnKey, allowPathChips }) {
     const list = (Array.isArray(messages) ? messages : []).filter((m) => m && typeof m === 'object');
     const plain = () => ({ list, html: plainBody(list), plain: true });
     if (!doc || typeof doc.createElement !== 'function' || !chain || !renderer) return plain();
-    try { return { list, html: chainBody(list, chain, renderer, sessionKey, live, turnKey, { allowPathChips, skipLazyDetailRegistration }), plain: false }; } catch (_error) { return plain(); }
-  }
-
-  function bodyOf(args) {
-    const raw = rawBodyOf(args);
-    try { return raw.plain ? raw.html : swept(raw.html, args.doc, args.adopt); } catch (_error) { return plainBody(raw.list); }
+    try { return { list, html: chainBody(list, chain, renderer, sessionKey, live, turnKey, { allowPathChips }), plain: false }; } catch (_error) { return plain(); }
   }
 
   function htmlFragment(doc, html) { const template = doc.createElement('template'); template.innerHTML = html || ''; return template.content; }
@@ -222,13 +216,20 @@
     return fragment;
   }
 
-  /** The chain's markup for one turn of local-shape messages in `untrusted-compact` mode; the plain body without the chain. */
-  function turnBodyHtml({ messages, markdown, doc, sessionKey, deps, turnId, live, skipLazyDetailRegistration } = {}) {
+  /** The tested pure entry (no panel; the panel draws through `createTurnPop`): one turn's chain markup in `untrusted-compact` mode, or the plain body. */
+  function turnBodyHtml({ messages, markdown, doc, sessionKey, deps, turnId, live } = {}) {
     const d = doc || globalThis.document;
     const chain = chainOf(deps);
     let renderer;
     try { renderer = chain ? createRenderer(chain, markdown, new chain.ThinkingPanelController()) : null; } catch (_error) { renderer = null; }
-    return bodyOf({ messages, doc: d, chain, renderer, sessionKey: clean(sessionKey, 200) || 'team-turn-pop', turnKey: turnId, live, skipLazyDetailRegistration });
+    const raw = rawBodyOf({ messages, doc: d, chain, renderer, sessionKey: clean(sessionKey, 200) || 'team-turn-pop', turnKey: turnId, live });
+    try {
+      if (raw.plain) return raw.html;
+      const template = d.createElement('template');
+      template.innerHTML = raw.html;
+      finalizeTurnMarkup(template.content);
+      return template.innerHTML;
+    } catch (_error) { return plainBody(raw.list); }
   }
 
   // The asker's name above the prompt (D9) and a failed or stopped turn's end line (A7): plain, escaped, keyed.
@@ -594,5 +595,5 @@
     };
   }
 
-  return { toLocalMessages, liveMessage, turnBodyHtml, createTurnPop };
+  return { toLocalMessages, liveMessage, turnBodyHtml, turnRowsOf, createTurnPop };
 });

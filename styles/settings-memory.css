@@ -13,7 +13,6 @@
   gap: var(--space-1);
   overflow-x: auto;
   border-bottom: 1px solid var(--border-subtle);
-  scrollbar-width: thin;
 }
 
 .memory-scope-tab {

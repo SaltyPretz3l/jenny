@@ -234,3 +234,12 @@ test('the guard is never built for a view-only grant, a missing window or withou
   assert.throws(() => buildExpect({ hwnd: 1, grant: null, jenny }), TypeError);
   assert.throws(() => buildExpect({ hwnd: 1, grant: { program: GAME, kind: 'grantable' }, jenny: { pids: [1] } }), TypeError);
 });
+
+test('JB-036: the host waits for a field check before every typed character', () => {
+  const { HELPER_TIMEOUT_MS, helperTimeoutMs } = require('../services/computer-use/parse-input');
+  const typed = (text) => helperTimeoutMs({ op: 'input.type', params: { text } });
+  assert.equal(typed('ab') - HELPER_TIMEOUT_MS, 160);
+  assert.equal(typed('a\nb') - HELPER_TIMEOUT_MS, 300);
+  assert.ok(typed('x'.repeat(2000)) >= 2000 * 80, 'the longest text has 80 ms a character');
+  assert.equal(helperTimeoutMs({ op: 'input.key', params: { hold_ms: 500 } }), HELPER_TIMEOUT_MS + 500);
+});

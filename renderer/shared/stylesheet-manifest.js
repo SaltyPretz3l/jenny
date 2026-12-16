@@ -43,7 +43,7 @@
     ...lazyRun('team', 'before-core', [
       'team-settings', 'team-tab',
       'team-chat-shell', 'team-chat-timeline', 'team-chat-threads-dm', 'team-chat-reactions-files', 'team-chat-previews-channels', 'team-chat-jenny',
-      'team-projects-page', 'team-projects-conversation', 'team-projects-side', 'team-projects-tools-files', 'team-projects-settings',
+      'team-projects-page', 'team-projects-transfer', 'team-projects-conversation', 'team-projects-side', 'team-projects-tools-files', 'team-composer', 'team-projects-settings',
       'board-team',
     ].map((name) => `styles/${name}.css`)),
     boot('styles/foundation-widget-tokens.css', LINK),
@@ -102,6 +102,7 @@
       'styles/chat-commentary-v2.css',
       'renderer/inventory/inventory.css',
       'renderer/inventory/inventory-status-row.css',
+      'renderer/inventory/inventory-disclosure.css',
       'renderer/inventory/inventory-artifact-figure.css',
       'renderer/inventory/inventory-chip-popover.css',
       'renderer/inventory/inventory-segmented.css',
@@ -172,6 +173,7 @@
       'styles/ide-chrome.css',
       'styles/ide-explorer.css',
       'styles/ide-source-control.css',
+      'styles/ide-source-control-chrome.css',
       'styles/ide-problems.css',
       'styles/ide-test-runner.css',
       'styles/ide-preview.css',
@@ -254,7 +256,11 @@
     boot('styles/model-memory-meter.css', LINK),
     lazy('styles/settings-mcp-servers.css', 'settings', 'after-models-page'),
     boot('styles/composer-model-picker-hint.css', LINK),
-    ...lazyRun('settings', 'after-picker-hint', ['styles/settings-api-providers.css', 'styles/settings-runs.css', 'styles/settings-changed.css']),
+    ...lazyRun('settings', 'after-picker-hint', [
+      'styles/settings-api-providers.css', 'styles/settings-runs.css', 'styles/settings-changed.css',
+      // Row 252's Permissions > File access: its own class names, so it loads with Settings rather than at boot.
+      'styles/settings-file-access.css',
+    ]),
     ...container('styles/boot-core-6.css', [
       'styles/markdown.css',
       'styles/composer-workspace-nudge.css',

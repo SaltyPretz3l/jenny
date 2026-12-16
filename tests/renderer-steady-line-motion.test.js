@@ -462,3 +462,51 @@ test('readDrawnThought caches finalized units and preserves inline code/bold wit
   assert.equal(second.text, 'Check `siteKey` and **port**.\n\nNext step updated.');
   assert.equal(walksOnFirst, 0, 'finalized earlier unit served from WeakMap cache without DOM traversal');
 });
+
+test('Last thought holds a freshly settled thought during the 600ms clock hold and never hides a thought above visible rows', (t) => {
+  const dom = new JSDOM('<!doctype html><body><div class="chat-timeline" data-transcript-view="thinking"><div class="turn-row-list" data-turn-live="true"></div></div></body>');
+  t.after(() => dom.window.close());
+  const container = dom.window.document.querySelector('.turn-row-list');
+  let nowMs = 50_000;
+  const { createTurnWordsClock, STEADY_HOLD_MS } = require('../renderer/chat/renderer-turn-words-clock');
+  const clock = createTurnWordsClock({ now: () => nowMs, setTimeout: () => 1, clearTimeout: () => {} });
+  const steady = createSteadyLine({ clock, now: () => nowMs, documentRef: dom.window.document, schedule: () => {} });
+  t.after(() => steady.dispose());
+  const list = createTurnRowListUtils({
+    buildRowId: (row) => row.row_id,
+    isStreamingRow: (row) => row.streaming === true,
+    buildRowBodyMarkup: (row) => (row.kind === 'reasoning'
+      ? `<div class="reasoning-row-block" data-reasoning-status="${row.payload.status}"${row.streaming ? ' data-reasoning-live-tail="true"' : ''}><div class="reasoning-row-panel-body">${row.payload.entries[0].text}</div></div>`
+      : row.kind === 'assistant_text'
+        ? `<div class="chat-bubble">${row.payload.content}</div>`
+        : `<div class="tool-call-row tool-call-row--minimal" data-tool-status="${row.payload.state}" data-is-error="false"><span class="tool-call-name">${row.payload.tool_name}</span></div>`),
+  });
+  const think = (id, text, live = false) => ({ kind: 'reasoning', row_id: `turn-1:reasoning:${id}`, streaming: live, payload: { thinking_id: id, status: live ? 'streaming' : 'complete', entries: [{ text }] } });
+  const note = (id, text) => ({ kind: 'assistant_text', row_id: `turn-1:note:${id}`, assistant_phase: 'commentary', payload: { content: text } });
+  const tool = (id, state) => ({ kind: 'tool_call', row_id: `turn-1:tool:${id}`, tool_call_id: id, payload: { tool_call_id: id, tool_name: 'grep', state, input: { pattern: 'x' } } });
+  const render = (rows) => {
+    const prev = globalThis.rendererSteadyLine;
+    globalThis.rendererSteadyLine = steady;
+    try {
+      container.innerHTML = list.buildTurnRowListMarkup(rows, [], { transcriptView: 'thinking', sessionId: 's1', turnId: 'turn-1', projectionContext: {}, turnLive: true });
+    } finally {
+      globalThis.rendererSteadyLine = prev;
+    }
+    steady.mount();
+  };
+
+  // Live thought settles while a silent running step starts inside the 600ms clock hold:
+  // words.kind is still 'thinking', yet the settled thought stays held so it never flashes in and out.
+  render([think('a', 'Checking the file.', true)]);
+  nowMs += 100;
+  render([think('a', 'Checking the file.'), tool('c1', 'running')]);
+  assert.equal(container.querySelector('[data-row-id="turn-1:reasoning:a"]').getAttribute('data-steady-held'), 'true',
+    'settled thought stays held immediately during the words-clock hold');
+
+  // Narrated turn with a visible completed step after the thought: never hide the thought above that
+  // visible step, so later Last-thought handoffs cannot insert a row above Grep and shift it down.
+  nowMs += STEADY_HOLD_MS;
+  render([note('n1', 'Checking the setup.'), think('a', 'Checking the file.'), tool('c1', 'completed')]);
+  assert.equal(container.querySelector('[data-row-id="turn-1:reasoning:a"]').hasAttribute('data-steady-held'), false,
+    'thought above a visible completed step stays in place instead of hiding and popping back later');
+});

@@ -46,8 +46,8 @@ test('C9.3: two conversations in one document keep their own box and hint ids, t
   assert.notEqual(fields[0].id, fields[1].id, 'each box has its own id');
   for (const [i, root] of [m.root, other.root].entries()) {
     assert.equal(doc.getElementById(fields[i].id), fields[i], 'the id names this box alone');
-    const hint = root.querySelector('.team-composer__hint');
-    assert.equal(fields[i].getAttribute('aria-describedby'), hint.id, 'the box is described by its own hint');
+    const hint = root.querySelector('.team-composer__foot-rule');
+    assert.equal(fields[i].getAttribute('aria-describedby').split(' ')[0], hint.id, 'the box is described by its own hint');
     assert.equal(doc.getElementById(hint.id), hint, 'and the hint id is unique in the document');
   }
   // Keep planning in the first, then in the second: the field that opens and takes the focus is the clicked conversation's own.
@@ -211,7 +211,7 @@ test('D1: the caret opens the menu with the one always item and its note; Escape
   }
 });
 
-test('row 221: the heading folds and opens a turn\'s step lines; a step opens the work panel and Escape returns the focus to Details', async (t) => {
+test('row 221: the heading folds and opens a turn\'s step lines; a step opens the work panel and Escape returns the focus to that step (row 249 D2)', async (t) => {
   const call = { call_id: 'call_t1', tool_name: 'read_file', input_json: JSON.stringify({ path: 'src/app.js' }), status: 'complete' };
   const m = mount(t, { open: { ok: true, snapshot: snapshot({ messages: [message('u1', 'user', 'Check it', { author: { kind: 'member', member_id: DOT }, turn_id: 'turn_1' }),
     message('t1', 'assistant', 'read_file', { kind: 'tool_use', turn_id: 'turn_1', tool_call: call }),
@@ -226,7 +226,8 @@ test('row 221: the heading folds and opens a turn\'s step lines; a step opens th
   const panel = m.q('[id$="teamTurnPop"]');
   assert.deepEqual([panel.dataset.turnId, m.q('.team-steps__more').getAttribute('aria-expanded'), m.q('.team-steps__more').textContent], ['turn_1', 'true', 'Hide details'], 'the step opens the panel');
   key(m, m.q('.team-turn-pop__scroll'), 'Escape');
-  assert.deepEqual([m.q('[id$="teamTurnPop"]'), m.window.document.activeElement === m.q('.team-steps__more')], [null, true], 'Escape returns the focus to Details');
+  assert.deepEqual([m.q('[id$="teamTurnPop"]'), m.window.document.activeElement === m.q('.team-step [data-project-action="turn-step"]')], [null, true],
+    'Escape returns the focus to the clicked step line (row 249 D2; row 221 sent it to Details)');
 });
 
 test('C3/C4: Team CSS unifies column width on --chat-measure-cap, removes 860px hardcodes, and scopes Board drawer', () => {
@@ -241,7 +242,13 @@ test('C3/C4: Team CSS unifies column width on --chat-measure-cap, removes 860px 
     assert.doesNotMatch(text, /calc\(100%\s*-\s*60px\s*-\s*var\(--chat-measure-cap\)\)/, `${name} must drop old .team-acts offset`);
   }
   const css = loadCascade();
-  assertDeclares(css, '.team-main--chat', { '--team-col-max': 'calc(var(--chat-measure-cap) + 42px)' });
+  assertDeclares(css, '.team-main--chat', {
+    '--team-col-max': 'calc(var(--chat-measure-cap) + 42px)',
+    // The composer and its trays follow Local Chat's composer cap (120ch at most in Wide).
+    '--team-composer-col-max': 'calc(var(--composer-measure-cap) + 42px)',
+  });
+  assertDeclares(css, '.team-main--chat .team-composer-root > :is(.team-typing, .team-composer__scope, .team-composer)', { 'inline-size': 'min(var(--team-composer-col-max), 100%)' });
+  assertDeclares(css, '.team-main--chat .team-scroll > :is(.team-day, .team-new, .team-msg, .team-conv-note, .team-pruned, .team-chan-event, .team-timeline-error)', { 'inline-size': 'min(var(--team-col-max), 100%)' });
   assertDeclares(css, '.team-conv--channel:not([data-board="true"]) .team-conv__scroll .team-msg__text', { 'font-size': 'var(--font-size-prose)' });
   assertDeclares(css, '.team-conv--channel[data-board="true"] .team-msg__text', { 'font-size': 'var(--font-size-body)' });
 });

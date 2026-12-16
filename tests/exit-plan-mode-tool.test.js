@@ -66,6 +66,23 @@ test('over-count steps clamp to the limit rather than failing', () => {
   assert.equal(plan.steps[0], 'step 1');
 });
 
+test('a plan sent as heading, item, heading, item folds to one item per step, once', () => {
+  const detail = `Add the rule ${'x'.repeat(340)}`;
+  const plan = tool.normalizePlan({ title: 'Fold', steps: ['Cap the width:', detail, 'Run tests:', 'node run.js'] });
+  assert.deepEqual(plan.steps, [`Cap the width: ${detail}`, 'Run tests: node run.js']);
+  assert.ok(plan.steps[0].length > 300 && plan.steps[0].length <= 400, 'a folded step keeps its words');
+  assert.deepEqual(tool.normalizePlan(plan).steps, plan.steps, 'normalizing again changes nothing');
+  for (const steps of [
+    ['Prepare:', 'Install deps', 'Configure env'], // a heading over several items
+    ['Look first:', 'Then look again:', 'Done', 'Ship'], // two headings in a row
+    ['Run tests:', 'node run.js', 'Last:'], // a heading with nothing after it
+    [`${'h'.repeat(95)}:`, 'detail'], // too long to be a heading
+  ]) assert.deepEqual(tool.normalizePlan({ title: 'Kept', steps }).steps, steps);
+  const long = tool.normalizePlan({ title: 'Long', steps: ['y'.repeat(450)] });
+  assert.equal(long.steps[0].length, 400);
+  assert.ok(long.steps[0].endsWith('…'));
+});
+
 test('structurally invalid payloads still fail, and only those', () => {
   assert.equal(tool.normalizePlan({ title: 'No steps', steps: [] }), null);
   assert.equal(tool.normalizePlan({ title: '', steps: ['a'] }), null);

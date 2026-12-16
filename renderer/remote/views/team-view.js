@@ -7,7 +7,8 @@
 const {
   el, clear, button, rowButton, sheet,
 } = require('../remote-dom');
-const { teamProblem } = require('./team-room-view');
+const { teamProblem } = require('./team-room-composer');
+const { keepTeamDrafts } = require('./team-room-drafts');
 
 const COUNT_CAP = 99;
 
@@ -199,7 +200,7 @@ function createTeamView({
         title: `#${row.name || jt('remote.pwa.team.channel', 'channel')}`,
         unread: row.unread,
         params: {
-          ...base, kind: 'channel', channel_id: row.channel_id, name: row.name || '',
+          ...base, kind: 'channel', channel_id: row.channel_id, name: row.name || '', ...(row.kind ? { channel_kind: row.kind } : {}),
         },
       }))),
       ...section(doc, jt('remote.pwa.team.projectChats', 'Project chats'), conversations.map((row) => {
@@ -245,7 +246,12 @@ function createTeamView({
     setHeader();
     render();
     void load();
-    unsubscribe = state.subscribe(() => { if (container) setHeader(); });
+    unsubscribe = state.subscribe((now) => {
+      if (!container) return;
+      setHeader();
+      // A team this device no longer belongs to takes its unsent text with it.
+      if (Array.isArray(now.teams)) keepTeamDrafts(now.teams.map((row) => row.team_id));
+    });
   }
 
   function unmount() {

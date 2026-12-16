@@ -73,20 +73,6 @@
     return `md-doc:${hashString(parts.join('\u001f'))}:${contentLength}`;
   }
 
-  function renderModeButton(mode, activeMode, label, disabled) {
-    const active = mode === activeMode;
-    const actionBtn = (typeof globalThis !== 'undefined' && globalThis.inventoryActionButton)
-      || (typeof require === 'function' ? require('../inventory/action-button') : null);
-    return actionBtn({
-      plain: true,
-      className: `artifact-document-mode-button${active ? ' active' : ''}`,
-      dataset: { 'artifact-document-view': mode },
-      ariaPressed: active,
-      disabled: Boolean(disabled),
-      label,
-    });
-  }
-
   function renderOutlineShell(surfaceKey) {
     if (surfaceKey === 'split') {
       return (
@@ -131,16 +117,13 @@
     const markdownHtml = mode === 'source'
       ? ''
       : renderMarkdownSafely(content, renderMarkdown, escape, deps.onRenderError);
-    const sourceDisabled = input.editable === false && !content.trim();
     const sourceHiddenAttr = mode === 'source' ? ' hidden' : '';
 
     return (
       `<div class="artifact-document" data-artifact-document="markdown" data-artifact-document-mode="${escape(mode)}" data-artifact-document-surface="${escape(surfaceKey)}">`
-      + '<div class="artifact-document-toolbar" aria-label="' + escape(jt('artifacts.document.viewModeLabel', 'Markdown artifact view mode')) + '">'
+      + '<div class="artifact-document-toolbar">'
       + '<span class="artifact-document-kind-badge" data-artifact-document-kind-badge hidden>Document</span>'
       + '<span class="artifact-document-toolbar-spacer" aria-hidden="true"></span>'
-      + renderModeButton('read', mode, 'Read', false)
-      + renderModeButton('source', mode, input.editable === false ? jt('artifacts.document.viewSource', 'View Source') : jt('artifacts.document.editSource', 'Edit Source'), sourceDisabled)
       + '</div>'
       + `<div class="artifact-document-reader-chrome" data-artifact-document-reader-chrome${sourceHiddenAttr}>`
       + `<div class="artifact-document-progress" data-artifact-document-progress role="progressbar" aria-label="${escape(jt('artifacts.document.readingProgress', 'Reading progress'))}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"${sourceHiddenAttr}>`

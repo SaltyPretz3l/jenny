@@ -395,7 +395,7 @@ def test_the_model_line_names_changed_source_paths_only(tmp_path: Path) -> None:
     first, *rest = result.output.splitlines()
     assert first == "ok"
     line = rest[0]
-    assert line.startswith("This command changed workspace files outside edit_file/write_file: ")
+    assert line.startswith("Workspace files changed while this command ran: ")
     assert "pkg/mod.py" in line and "run.log" not in line
     assert line.endswith("use edit_file/write_file for source edits.")
     assert len(line) <= capture.MAX_NOTE_CHARS
@@ -434,7 +434,7 @@ def test_no_model_line_for_non_source_or_unobserved_changes(
 
     assert non_source.metadata["source_changed"] is False
     assert non_source.metadata["diffs"][0]["path"] == "report.csv"
-    assert "This command changed" not in non_source.output
+    assert "Workspace files changed" not in non_source.output
     assert disabled.output == "ok"
 
 
@@ -455,7 +455,19 @@ def test_the_note_does_not_claim_scripted_edits_cannot_be_undone() -> None:
     note = capture.scripted_edit_note(["src/app.py"])
 
     assert "and undo" not in note
-    assert "undo them from Changes" in note
+
+
+def test_the_note_claims_only_what_the_capture_observed() -> None:
+    # Session review 2026-12-15 (A): a test run was told it "changed" files a
+    # concurrent session had edited, and was pointed at undoing them. The
+    # capture sees only that files changed during the call.
+    note = capture.scripted_edit_note(["renderer/team/renderer-team-attach.js"])
+
+    assert "This command changed" not in note
+    assert "while this command ran" in note
+    assert "Another process or session may have made these changes" in note
+    assert "do not revert or overwrite them" in note
+    assert "undo them from Changes" not in note
 
 
 def test_changed_paths_order_source_first_and_bound_the_review() -> None:
@@ -549,3 +561,57 @@ def test_a_restore_point_keeps_only_its_contract_fields() -> None:
     assert restore_points.bounded_restore_point({"kind": "none", "reason": "failed", "ref": "x"}) == {
         "kind": "none", "reason": "failed"
     }
+
+
+def test_a_moved_head_is_recorded_and_an_unmoved_one_is_not(tmp_path: Path) -> None:
+    # Session review 2026-12-15: a commit made by a command is its own fact,
+    # apart from "the command finished" and "files changed".
+    repo, guard = _repo(tmp_path)
+
+    still = _run_shell(guard, lambda: None, script="git status")
+    unnamed = _run_shell(guard, lambda: _git(repo, "commit", "-q", "--allow-empty", "-m", "x"))
+
+    def commit() -> None:
+        (repo / "tracked.txt").write_text("committed\n", "utf-8")
+        _git(repo, "commit", "-qam", "probe")
+
+    moved = _run_shell(guard, commit, script="git commit -qam probe")
+
+    assert "git_head_moved_to" not in still.metadata
+    assert "git_head_moved_to" not in unnamed.metadata  # only a call naming git pays for HEAD
+    assert still.metadata["workspace_changed"] is False
+    head = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True, check=True
+    ).stdout.strip()
+    assert moved.metadata["git_head_moved_to"] == head[:12]
+
+
+@pytest.mark.parametrize(
+    ("text", "names"),
+    [("git status", True), ('"C:/x/git.exe" log', True), ("a && git commit -F m -- x", True),
+     ("echo digit", False), ("type .gitignore", False), ("open github.com", False)],
+)
+def test_only_a_call_naming_git_resolves_head(text: str, names: bool) -> None:
+    assert worktree_observation._names_git({"command": text}) is names
+
+
+def test_a_first_commit_on_an_unborn_branch_reports_its_head(tmp_path: Path) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    _git(repo, "config", "user.email", "test@example.com")
+    _git(repo, "config", "user.name", "Test")
+    (repo / "a.txt").write_text("a\n", "utf-8")
+    guard = WorkspaceGuard(str(tmp_path))
+
+    def first_commit() -> None:
+        _git(repo, "add", "a.txt")
+        _git(repo, "commit", "-qm", "first")
+
+    result = _run_shell(guard, first_commit, script="git add a.txt && git commit -qm first")
+
+    head = subprocess.run(
+        ["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True, check=True
+    ).stdout.strip()
+    assert result.metadata["git_head_moved_to"] == head[:12]
+

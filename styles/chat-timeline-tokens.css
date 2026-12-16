@@ -53,7 +53,7 @@
 
   /* --- Metrics (comfortable profile; IDE dock overrides to compact) --- */
   --tl-row-h: 30px;          /* machinery one-liner min-height */
-  --tl-row-gap: var(--space-1);
+  --tl-row-gap: var(--space-3);
   /* Comfortable turn rhythm: 40px between turns lets the quiet one-liner
      machinery read as part of its turn instead of bleeding into the next.
      The IDE dock compact profile overrides this back down to 24px. */
@@ -79,6 +79,7 @@
  * everything the dock hosts (transcript + in-flow deck) inherits it. */
 #ideChatDock {
   --tl-row-h: 26px;
+  --tl-row-gap: var(--space-2);
   --tl-turn-gap: 24px;
   --tl-cluster-gap: var(--space-6);
   --tl-detail-indent: 18px;

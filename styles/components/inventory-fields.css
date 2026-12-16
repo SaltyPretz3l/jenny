@@ -63,3 +63,149 @@
   min-height: 64px;
   resize: vertical;
 }
+
+/* ── Row 255: the recessed dropdown (owner pick B, 2026-12-15) ────────────────────────────────────────────
+ * The surface is the palette's base with 6% black; the edge stays neutral and strengthens under the pointer, a
+ * press sinks it, and an open list draws an accent edge. Scoped rules (Settings, Team, the calendar) read the same
+ * --inv-select-surface; hover and press stay at the lowest weight so an error or disabled state keeps precedence. */
+.inv-select-field-control {
+  --inv-select-surface: color-mix(in srgb, var(--bg-base) 94%, black);
+  background: var(--inv-select-surface);
+  transition:
+    border-color var(--motion-duration-fast) var(--motion-ease-standard),
+    box-shadow var(--motion-duration-fast) var(--motion-ease-standard);
+}
+
+.inv-select-field-control:where(:hover:not(:disabled)) {
+  border-color: color-mix(in srgb, var(--text-primary) 42%, transparent);
+}
+
+.inv-select-field-control:where(:active:not(:disabled)) {
+  box-shadow: inset 0 2px 3px color-mix(in srgb, black 28%, transparent);
+  transition: none;
+}
+
+/* The real <select> keeps its label, value, options, change events and type-ahead; where the engine can style
+ * its list (Electron), it draws the shared 16px chevron and Jenny's own list: the saved choice is marked by its
+ * check alone, every enabled row takes the same transient hover and press, and a keyboard ring sits inside the
+ * row. A multiple or sized listbox stays native. Elsewhere the system popup and its single arrow stay. */
+@supports (appearance: base-select) {
+  .inv-select-field-control:not([multiple], [size]),
+  .inv-select-field-control:not([multiple], [size])::picker(select) {
+    appearance: base-select;
+  }
+
+  /* The label takes the room and ellipsizes; the chevron keeps the end slot (8px gap, 16px, 8px padding). */
+  .inv-select-field-control:not([multiple], [size]) {
+    align-items: center;
+    gap: var(--space-4);
+  }
+
+  /* The trigger select-field.js writes first: its selectedcontent mirrors the chosen option and ellipsizes. */
+  .inv-select-field-control > .inv-select-field-trigger {
+    display: flex;
+    flex: 1 1 auto;
+    align-items: center;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+  }
+
+  .inv-select-field-trigger > selectedcontent {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-align: start;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .inv-select-field-control::picker-icon {
+    flex: none;
+    width: 16px;
+    height: 16px;
+    margin-inline-start: auto;
+    background-color: var(--text-muted);
+    content: "";
+    -webkit-mask: var(--inv-disclosure-icon) center / 16px no-repeat;
+    mask: var(--inv-disclosure-icon) center / 16px no-repeat;
+    transform: rotate(90deg);
+    transition: transform var(--inv-disclosure-turn) var(--motion-ease-standard);
+  }
+
+  .inv-select-field-control:open::picker-icon {
+    transform: rotate(-90deg);
+  }
+
+  .inv-select-field-control:where(:open) {
+    border-color: color-mix(in srgb, var(--accent) 65%, var(--widget-button-secondary-border));
+  }
+
+  .inv-select-field-control::picker(select) {
+    margin-block: 6px;
+    padding: 5px;
+    border: 1px solid var(--border-strong);
+    border-radius: 10px;
+    background: var(--surface-popover-background);
+    color: var(--text-primary);
+    box-shadow: var(--shadow-elevation-2);
+    /* A long list scrolls; the picker takes no scrollbar pseudo-elements, so it gets the standard thin scrollbar in
+       the slim thumb's resting colour (.inv-scroll-slim in renderer/inventory/inventory.css). */
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--text-primary) var(--scrollbar-thumb-rest), transparent) transparent;
+  }
+
+  .inv-select-field-control option {
+    gap: var(--space-4);
+    min-block-size: 34px;
+    padding: var(--space-3) var(--space-5);
+    border-radius: var(--radius-sm);
+    background: transparent;
+    color: var(--text-primary);
+    font-size: var(--font-size-body);
+    font-weight: 400;
+  }
+
+  .inv-select-field-control option + option {
+    margin-block-start: var(--space-1);
+  }
+
+  .inv-select-field-control option::checkmark {
+    order: 1;
+    margin-inline-start: auto;
+    color: var(--accent);
+  }
+
+  .inv-select-field-control option:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--text-primary) 7%, transparent);
+  }
+
+  .inv-select-field-control option:active:not(:disabled) {
+    background: color-mix(in srgb, var(--text-primary) 16%, transparent);
+  }
+
+  .inv-select-field-control option:focus-visible {
+    outline: 2px solid var(--focus-outline);
+    outline-offset: -2px;
+  }
+
+  .inv-select-field-control option:disabled {
+    color: var(--text-muted);
+  }
+
+  /* A group's name is a muted caption; one inset hairline between two groups, none before the first. */
+  .inv-select-field-control optgroup {
+    color: var(--text-muted);
+    font-size: var(--font-size-caption);
+    font-weight: 500;
+  }
+
+  .inv-select-field-control optgroup + optgroup {
+    margin-block-start: var(--space-2);
+    padding-block-start: var(--space-2);
+    background: linear-gradient(var(--border-strong), var(--border-strong)) 7px 0 / calc(100% - 14px) 1px no-repeat;
+  }
+}

@@ -83,18 +83,6 @@
         setProp(pane.sendButton, 'disabled', !authenticated || !usable || !(hasDraft || hasFiles) || approvalPending);
         syncPaneSendButton(pane.sendButton, streaming, v2);
       }
-      // Row 192 C11: the status line in the pane's own mode-chips row (the loading line keeps priority).
-      if (v2) {
-        var question = paneQuestionState(pane, sessionId, streaming, hasDraft);
-        var modeLabel = pane.root && pane.root.querySelector('[data-inv-chip="composer-run-mode"] .inv-chip-label');
-        v2.syncComposerStatusLine(pane.root, v2.describeComposerStatus({
-          running: streaming,
-          waiting: approvalPending,
-          question: question,
-          queueHint: streaming && (hasDraft || hasFiles),
-          runModeLabel: (modeLabel && String(modeLabel.textContent || '').trim()) || jt('composer.runMode.ask', 'Ask'),
-        }));
-      }
       if (pane.stopButton) {
         pane.stopButton.classList.toggle('hidden', !streaming);
         setProp(pane.stopButton, 'disabled', !streaming);
@@ -108,18 +96,6 @@
       if (pane.rail) pane.rail.sync({ offline: offline, authenticated: authenticated }); // W2-2a: model, effort, run mode
       syncPaneAttachments(pane);
       if (pane.notices.status) call('renderComposerStatusNotice', { node: pane.notices.status, sessionId: sessionId }); // W3-1
-    }
-
-    // A question card waiting in this pane's live turn: how many picks it holds and whether text is typed, or null.
-    function paneQuestionState(pane, sessionId, streaming, hasText) {
-      var helpers = globalThis.rendererSendFlowHelpers;
-      if (!streaming || !helpers || typeof helpers.findPendingUserQuestionRef !== 'function') return null;
-      var streams = globalThis.rendererMultiStreamController;
-      var questionRef = helpers.findPendingUserQuestionRef(call('getSessionMessages', sessionId) || [],
-        streams && typeof streams.getStreamIdForSession === 'function' ? streams.getStreamIdForSession(sessionId) : '');
-      if (!questionRef) return null;
-      var draft = typeof helpers.readActiveUserQuestionDraft === 'function' ? helpers.readActiveUserQuestionDraft(pane.root, questionRef) : null;
-      return { picks: draft ? draft.pickCount : 0, hasText: hasText };
     }
 
     // Row 192 C11: the pane's shorter Queue is Send's fixed-size round button with the queue icon.
@@ -218,6 +194,22 @@
       if (!drafts) return;
       drafts.restorePaneDraft(id, pane.dom.chatInput);
       autosizeInput(pane.dom.chatInput);
+    }
+
+    /* JB-046: text a send handed back to its own chat (JB-024) shows at once when that chat is
+       open in the second pane with an empty box; the record alone would wait for a rebind. */
+    function showReturnedDraft(sessionId) {
+      var side = panes.get(1);
+      var id = normalizeId(sessionId);
+      var drafts = composerDrafts();
+      if (!id || !drafts || !side || !side.dom.chatInput || side.draftSessionId !== id) return;
+      if (String(side.dom.chatInput.value || '').trim()) return;
+      drafts.restorePaneDraft(id, side.dom.chatInput);
+      autosizeInput(side.dom.chatInput);
+      syncPaneComposer(side);
+    }
+    if (doc && typeof doc.addEventListener === 'function') {
+      doc.addEventListener('jenny:composer-draft-returned', function (event) { showReturnedDraft(event && event.detail && event.detail.sessionId); });
     }
 
     function autosizeInput(input) {

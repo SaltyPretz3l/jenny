@@ -43,7 +43,7 @@ const input = (h, scope = h.view.q('[data-team-region="composer"]')) => scope.qu
 const hint = (h) => h.view.q('[data-team-region="composer"] .team-composer__hint').textContent;
 const sendButton = (h) => h.view.q('[data-team-region="composer"] [data-team-composer="send"]');
 const chips = (h, scope = h.view.q('[data-team-region="composer"]')) => [...scope.querySelectorAll('.team-staged .attachment-chip')]
-  .map((chip) => [chip.querySelector('.attachment-chip-name').textContent, chip.querySelector('.attachment-chip-meta').firstChild.textContent]);
+  .map((chip) => [(chip.querySelector('.attachment-chip-name .team-staged__sr') || chip.querySelector('.attachment-chip-name')).textContent, chip.querySelector('.attachment-chip-meta').firstChild.textContent]);
 const note = (h) => h.view.q('[data-team-region="composer"] .team-staged__note');
 const paste = (h, files, target = input(h)) => {
   const event = new h.window.Event('paste', { bubbles: true, cancelable: true });
@@ -93,7 +93,7 @@ test('the paperclip asks main for files and adds them; its name and tooltip; eac
   const clip = h.view.q('[data-team-composer="attach"]');
   assert.equal(clip.getAttribute('aria-label'), 'Attach files');
   assert.equal(clip.title, 'Attach files (up to 8, 4 MB each)');
-  assert.equal(clip.previousElementSibling.dataset.teamComposer, 'code', 'after Mention and Code');
+  assert.equal(clip.closest('.team-attach').previousElementSibling.dataset.teamComposer, 'code', 'after Mention and Code');
   clip.click();
   await flush();
   assert.deepEqual(h.sent('chatAttachPick').map((c) => c.payload), [{ team_id: OTHER, room: 8 }]);
@@ -101,6 +101,25 @@ test('the paperclip asks main for files and adds them; its name and tooltip; eac
   assert.deepEqual({ ...call.payload, bytes: [...call.payload.bytes] }, { team_id: OTHER, channel_id: CHAN, upload_id: call.payload.upload_id, name: 'notes.pdf', type: 'application/pdf', bytes: [1, 2, 3] });
   assert.match(call.payload.upload_id, /^[A-Za-z0-9_-]{1,64}$/);
   assert.deepEqual(chips(h), [['notes.pdf', 'PDF · 2 KB']]);
+});
+
+test('a picked picture keeps one copy: its chip shows a Blob of the picked bytes and the upload reads that Blob', async (t) => {
+  const shown = [];
+  const saved = { create: URL.createObjectURL, revoke: URL.revokeObjectURL };
+  URL.createObjectURL = (blob) => { shown.push(blob); return 'blob:jenny/' + shown.length; };
+  URL.revokeObjectURL = () => {};
+  t.after(() => { URL.createObjectURL = saved.create; URL.revokeObjectURL = saved.revoke; });
+  const { h } = await openChat({ answers: { chatUpload: uploaded,
+    chatAttachPick: { ok: true, files: [{ name: 'shot.png', type: 'image/png', size: 4, bytes: new Uint8Array([9, 8, 7, 6]) }], not_added: 0 } } });
+  t.after(h.restore);
+  h.view.q('[data-team-composer="attach"]').click();
+  await flush();
+  await flush();
+  assert.equal(shown.length, 1, 'the chip shows the picture');
+  assert.equal(shown[0].size, 4);
+  assert.equal(shown[0].type, 'image/png');
+  const [call] = h.sent('chatUpload');
+  assert.deepEqual([...call.payload.bytes], [9, 8, 7, 6], 'the upload sends the picked bytes, read back from the Blob');
 });
 
 test('a paste of files adds them (a nameless picture is named by the time and its type, anything else nameless is "file"); pasted text stays text', async (t) => {
@@ -163,8 +182,8 @@ test('offline the overlay says files need the team online and a drop adds nothin
   t.after(h.restore);
   await offline(h);
   const clip = h.view.q('[data-team-composer="attach"]');
-  assert.equal(clip.disabled, true);
-  assert.equal(clip.title, 'Attach files. Needs the team online');
+  assert.equal(clip.getAttribute('aria-disabled'), 'true');
+  assert.equal(h.view.q('#' + clip.getAttribute('aria-describedby')).textContent, 'Files need the team online.');
   drag(h, h.view.q('.team-timeline'), 'dragenter');
   const overlay = h.view.q('.team-drop');
   assert.equal(overlay.dataset.blocked, 'true');
@@ -225,8 +244,8 @@ test('a file over 4 MiB is refused before anything is sent; a ninth is not added
   assert.equal(h.sent('chatUpload').some((c) => c.payload.name === 'huge.zip'), false);
   assert.equal(note(h).textContent, 'A message can carry up to 8 files. 2 were not added.');
   const clip = h.view.q('[data-team-composer="attach"]');
-  assert.equal(clip.disabled, true);
-  assert.equal(clip.title, 'Attach files. A message can carry up to 8 files.');
+  assert.equal(clip.getAttribute('aria-disabled'), 'true');
+  assert.equal(h.view.q('#' + clip.getAttribute('aria-describedby')).textContent, 'A message can carry up to 8 files.');
   h.view.q('[data-team-composer="attach-remove"]').click();
   paste(h, [fake('x.pdf'), fake('y.pdf')]);
   await flush();

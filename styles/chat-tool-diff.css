@@ -28,12 +28,7 @@
 }
 .file-diff-toggle--static { cursor: default; }
 
-.file-diff-chevron {
-  flex: 0 0 auto;
-  color: var(--text-decorative);
-  transition: transform var(--motion-duration-fast) var(--motion-ease-standard);
-}
-.file-diff[data-expanded="true"] .file-diff-chevron { transform: rotate(90deg); }
+.file-diff-chevron { color: var(--text-decorative); }
 
 .file-diff-language-dot,
 :is(.chat-bubble-markdown, .tool-result-body) .markdown-code-language::before {
@@ -50,7 +45,8 @@
   flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
-  font: var(--tl-font-code)/1.4 var(--font-family-mono);
+  /* Row 253: a file name is a label, not code; the counts beside it and the diff lines stay mono. */
+  font: var(--tl-font-ui)/1.4 var(--font-family-body);
   white-space: nowrap;
 }
 .file-diff-directory {
@@ -222,6 +218,3 @@
    (inline-block, not the pill's inline-flex, so the ellipsis applies to its text). */
 .tool-call-artifact-open { display: inline-block; max-width: 16em; overflow: hidden; text-overflow: ellipsis; }
 
-@media (prefers-reduced-motion: reduce) {
-  .file-diff-chevron { transition: none; }
-}

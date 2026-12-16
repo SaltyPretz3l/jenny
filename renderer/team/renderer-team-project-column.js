@@ -21,7 +21,7 @@
  * A project row has a chevron (fold), its name (opens the page), "being deleted" where the data says so, and an
  * admin's waiting always-allow requests as a count. Under it, indented: its channel ("#{project}", the existing
  * project channel row; while the chat rows do not hold it yet, a row that opens nothing: "still loading"), its
- * conversations ("running", an approval count) and "New conversation" (writers and admins). The team owner's
+ * conversations ("running", an approval count) and "New chat" (named "New Project Chat in {project}"; writers and admins). The team owner's
  * projects they are not in are muted rows, name only, "You are not in this project". The plus on the label (owners
  * and members, E22) opens the create field in place. Every name is drawn escaped, bidi isolated (dir="auto") and cut
  * by CSS; a name the host gave longer than 80 characters is cut here too.
@@ -53,7 +53,12 @@
   const TITLE_MAX = 80;
   const PSUB_MAX = 16; // the host's cap on live sub-channels in one project
   const SVG = (paths) => '<svg viewBox="0 0 16 16" aria-hidden="true">' + paths + '</svg>';
-  const CHEVRON = SVG('<path d="m4.5 6.5 3.5 3.5 3.5-3.5"/>');
+  const CHEVRON = SVG('<path d="m4.5 6.5 3.5 3.5 3.5-3.5"/>'); // the Allow caret's (chat-tools.css draws it)
+  // The shared disclosure chevron: leading for folds (the control's aria-expanded turns it; `foldMark(open)` for a glyph slot that
+  // nests it), trailing for a picker button.
+  const FOLD = '<span class="inv-disclosure-chevron" aria-hidden="true"></span>';
+  const PICK = '<span class="inv-disclosure-chevron inv-disclosure-chevron--trailing" aria-hidden="true"></span>';
+  const foldMark = (open) => '<span class="inv-disclosure-chevron' + (open ? ' is-open' : '') + '" aria-hidden="true"></span>';
   const PLUS = SVG('<path d="M8 3.5v9M3.5 8h9"/>');
   const DOTS = SVG('<circle cx="3.5" cy="8" r="1.2"/><circle cx="8" cy="8" r="1.2"/><circle cx="12.5" cy="8" r="1.2"/>');
   const BIDI = /[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
@@ -232,7 +237,7 @@
     const verb = folded ? jt('team.list.unfold', 'Unfold {section}', { section: text }) : jt('team.list.fold', 'Fold {section}', { section: text });
     const label = facts.length ? withFacts(verb, facts.join(', ')) : verb;
     const fold = inv().actionButton({ plain: true, className: 'team-label-fold', ariaLabel: label, title: label, ariaExpanded: !folded,
-      dataset: { 'team-tab-action': 'section-fold', section: key }, trustedHtml: CHEVRON + '<span>' + escapeHtml(text) + '</span>' });
+      dataset: { 'team-tab-action': 'section-fold', section: key }, trustedHtml: FOLD + '<span>' + escapeHtml(text) + '</span>' });
     const marks = (folded && waits > 0 ? waitMark(waits) : '') + (folded && unread > 0 ? unreadPill(unread, mention) : '');
     return '<h3 class="team-panel__label" data-team-section="' + escapeHtml(key) + '">' + fold + marks + (fact ? '<span class="team-panel__fact">' + escapeHtml(fact) + '</span>' : '') + add + '</h3>';
   }
@@ -361,7 +366,7 @@
     const shown = lifecycle.layout(pv.conversationsOf(row.id), { open: resolvedOpen(pv.teamId, pv.me, row.id), current });
     const draw = (chats) => chats.map((conversation) => conversationRow(pv, conversation, row)).join('');
     const fold = shown.fold ? rowButton('resolved-fold', { name: lifecycle.foldLabel(shown.fold.count), title: lifecycle.foldLabel(shown.fold.count), tip: lifecycle.foldTip(shown.fold.open),
-      glyph: CHEVRON, extraClass: ' team-row--resolved-fold', expanded: shown.fold.open, dataset: { 'project-id': row.id } }) : '';
+      glyph: foldMark(shown.fold.open), extraClass: ' team-row--resolved-fold', expanded: shown.fold.open, dataset: { 'project-id': row.id } }) : '';
     return draw(shown.chats) + fold + draw(shown.resolved);
   }
 
@@ -401,17 +406,17 @@
     const label = facts.length ? withFacts(name, facts.join(', ')) : name;
     const fold = open ? jt('team.projects.fold', 'Fold {project}', { project: name }) : jt('team.projects.unfold', 'Unfold {project}', { project: name });
     const chevron = inv().actionButton({ plain: true, className: 'team-proj__chev', ariaLabel: fold, title: fold, ariaExpanded: open,
-      dataset: { 'team-tab-action': 'project-fold', 'project-id': row.id, 'project-index': String(index) }, trustedHtml: CHEVRON });
+      dataset: { 'team-tab-action': 'project-fold', 'project-id': row.id, 'project-index': String(index) }, trustedHtml: FOLD });
     const defaultLabel = jt('team.projects.defaultChannel', 'general');
     const defaultTitle = jt('team.projects.defaultChannelTitle', '#general in {project}', { project: name });
     const channel = listed ? helpers.channelRow(listed, { name: defaultLabel, title: defaultTitle }) : loadingChannelRow(channelId, name);
     const writes = row.role === 'admin' || row.role === 'writer' || row.role === 'owner';
     const addChannel = !deleting ? newChannelButton(pv, row, name, writes) : '';
     const kids = channel + subRows(pv, row, helpers) + chatRows(pv, row)
-      + (writes && !deleting ? rowButton('conv-new', { name: jt('team.projects.newConversation', 'New conversation'), disabled: pv.making === true,
-        title: pv.making ? jt('team.projects.creatingConversation', 'A conversation is being created.') : jt('team.projects.newConversationIn', 'New conversation in {project}', { project: name }),
+      + (writes && !deleting ? rowButton('conv-new', { name: jt('team.projects.newChat', 'New chat'), disabled: pv.making === true,
+        title: jt('team.projects.newChatIn', 'New Project Chat in {project}', { project: name }), tip: pv.making ? jt('team.projects.creatingConversation', 'A conversation is being created.') : '',
         extraClass: ' team-proj__new', glyph: '+', dataset: { 'project-id': row.id } }) : '');
-    return '<div class="team-proj" data-open="' + open + '" data-team-project="' + escapeHtml(row.id) + '"><div class="team-proj__head">' + chevron
+    return '<div class="team-proj" data-open="' + open + '" data-current="' + (pv.current === projectPage(row.id)) + '" data-team-project="' + escapeHtml(row.id) + '"><div class="team-proj__head">' + chevron
       + rowButton('project-open', { name, title: label, current: pv.current === projectPage(row.id), trailing, dataset: { 'project-id': row.id } }) + addChannel
       + '</div><div class="team-proj__kids">' + kids + '</div></div>';
   }
@@ -495,11 +500,12 @@
   function jumpEntries(pv, helpers) {
     if (!pv || !pv.loaded) return [];
     const where = jt('team.search.whereProject', 'Project');
+    const general = jt('team.projects.defaultChannel', 'general');
     return pv.projects.flatMap((row) => {
       const name = clean(row.name);
       const listed = pv.channelRowOf('chan_' + row.id);
       return [{ name, html: () => rowButton('project-open', { name, title: withFacts(name, where), glyph: '', meta: where, dataset: { 'project-id': row.id } }) },
-        ...(listed ? [{ name: '#' + name, html: () => helpers.channelRow(listed, { name, title: withFacts('#' + name, name), meta: name }) }] : []),
+        ...(listed ? [{ name: '#' + general + ' ' + name, html: () => helpers.channelRow(listed, { name: general, title: jt('team.projects.defaultChannelTitle', '#general in {project}', { project: name }), meta: name }) }] : []),
         ...pv.subsOf(row.id).live.map((sub) => ({ name: '#' + clean(sub.name), html: () => helpers.channelRow(sub, { name: clean(sub.name), title: withFacts('#' + clean(sub.name), name), meta: name }) })),
         ...pv.conversationsOf(row.id).map((conversation) => {
           const title = clean(conversation.title) || jt('team.projects.untitled', 'Untitled conversation');
@@ -516,6 +522,6 @@
     }
   }
 
-  return { PROJECT, CHEVRON, CREATE_ID, RENAME_ID, TITLE_MAX, PSUB_MAX, clean, plain, button, confirmBlock, withFacts, unreadOf, sectionHead, writeKeeping, checkName, checkFolder, checkReason, isPage, projectPage, conversationPage, idOf, viewOf, show, isFresh, settle,
+  return { PROJECT, CHEVRON, FOLD, PICK, CREATE_ID, RENAME_ID, TITLE_MAX, PSUB_MAX, clean, plain, button, confirmBlock, withFacts, unreadOf, sectionHead, writeKeeping, checkName, checkFolder, checkReason, isPage, projectPage, conversationPage, idOf, viewOf, show, isFresh, settle,
     toggle, pruneFolds, resolvedOpen, toggleResolved, createOf, openCreate, closeCreate, rowOf, openRow, closeRow, rowMenu, forgetTeam, sectionHtml, waitingIn, jumpEntries, columnView, afterWrite };
 });

@@ -98,6 +98,16 @@
   display: none;
 }
 
+/* Grid-only finished record stays collapsed until header Files opens it. */
+.tool-test-progress[data-grid-only="true"][data-grid-open="false"] {
+  display: none;
+}
+
+.tool-call-status-cluster .tool-call-row-link {
+  font-size: var(--tl-font-meta);
+  white-space: nowrap;
+}
+
 .tool-test-progress-fails {
   display: grid;
   gap: 2px;

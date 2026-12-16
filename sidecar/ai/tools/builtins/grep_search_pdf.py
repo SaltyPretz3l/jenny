@@ -136,8 +136,14 @@ def search_pdf(  # noqa: PLR0913
     max_output_bytes: int,
     deadline: float,
     send: SendRequest,
+    allow_ocr: bool = True,
 ) -> PdfSearchOutcome | None:
     """Search every page's text; None when no page of the PDF can be read.
+
+    ``allow_ocr=False`` (a directory-wide search) searches text layers and
+    cached OCR only: an uncached scanned page is counted as skipped, because
+    OCR of fixture or archive PDFs dominated directory searches (owner,
+    2026-12-15: about 5 s of a 6.5 s search under ``tests/``).
 
     Without the PDF add-on, for bytes PyMuPDF cannot open, for an encrypted
     document, or when the first page already fails to extract, the caller
@@ -162,6 +168,7 @@ def search_pdf(  # noqa: PLR0913
         ),
         deadline=deadline,
         send=send,
+        allow_ocr=allow_ocr,
     )
     if source.cached is not None:
         return search.cached(source.cached)
@@ -264,7 +271,9 @@ class _PageSearch:
         aggregate: _Aggregate,
         deadline: float,
         send: SendRequest,
+        allow_ocr: bool = True,
     ) -> None:
+        self.allow_ocr = allow_ocr
         self.compiled = compiled
         self.display_path = display_path
         self.context_lines = context_lines
@@ -303,7 +312,7 @@ class _PageSearch:
                     now >= file_deadline
                     or (
                         session.enabled
-                        and now + ocr_estimate > file_deadline
+                        and (not self.allow_ocr or now + ocr_estimate > file_deadline)
                         and not page.get_text("text").strip()
                     )
                 ):

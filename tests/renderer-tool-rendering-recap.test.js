@@ -135,6 +135,7 @@ test('renderer shows inline recap row collapsed by default and toggles by click 
   assert.ok(recapRow, 'recap row should be focusable in transcript timeline');
   assert.equal(recapRow.getAttribute('aria-expanded'), 'false', 'recap row should default to collapsed');
   assert.match(recapRow.textContent, /Asked 3 questions/);
+  assert.ok(recapRow.querySelector(':scope > .interactive-recap-caret.inv-disclosure-chevron--trailing'), 'the shared trailing chevron, turned by the row');
 
   recapRow.click();
   await waitForUi(window, 20);

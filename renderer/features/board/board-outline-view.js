@@ -176,7 +176,7 @@
           [tpl.ungroup, jt('board.outline.ungroupGroup', 'Ungroup {name}', { name: group.title }), jt('board.outline.ungroupTitle', 'Take the cards out of this group')]],
       });
       li.setAttribute('aria-expanded', closed ? 'false' : 'true');
-      li.querySelector('.board-outline__row').insertBefore(el(doc, 'span', 'board-outline__caret', { 'aria-hidden': 'true', 'data-outline-toggle': '' }), li.querySelector('.board-outline__row').firstChild);
+      li.querySelector('.board-outline__row').insertBefore(el(doc, 'span', ['board-outline__caret', 'inv-disclosure-chevron'].join(' '), { 'aria-hidden': 'true', 'data-outline-toggle': '' }), li.querySelector('.board-outline__row').firstChild);
       const list = el(doc, 'ul', 'board-outline__children', { role: 'group' });
       list.hidden = closed;
       members.forEach((card) => list.appendChild(cardItem(card, 2, outgoing, board, tpl)));

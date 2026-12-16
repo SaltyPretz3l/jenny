@@ -238,6 +238,8 @@ test('rows stay flat siblings with accessible, non-nested toggle controls', () =
   assert.equal(chevron.getAttribute('aria-expanded'), 'true');
   assert.equal(chevron.closest('[data-session-open]'), null, 'the chevron is a sibling of the open button');
   assert.equal(chevron.parentElement.parentElement, parent);
+  assert.equal(chevron.querySelectorAll(':scope > .inv-disclosure-chevron').length, 1, 'an expanded parent also holds one shared chevron span');
+  assert.equal(chevron.querySelectorAll('svg').length, 0);
   assert.equal(parent.querySelector('.session-row__children-chip'), null, 'no count chip while expanded');
   const kid = h.groups.querySelector('[data-session-id="kid"]');
   assert.equal(kid.dataset.treeDepth, '1');
@@ -267,6 +269,10 @@ test('a collapsed parent shows a count chip with accessible state words and keep
   assert.equal(chip.querySelector('.session-row__children-dot').dataset.tone, 'active', 'working wins the dot');
   assert.equal(chip.querySelector('.sr-only').textContent, '2 linked chats hidden, working, unread', 'state is text, not colour');
   assert.equal(row.querySelector('.session-row__chevron').getAttribute('aria-expanded'), 'false');
+  const toggle = row.querySelector('.session-row__chevron');
+  assert.equal(toggle.querySelectorAll(':scope > .inv-disclosure-chevron').length, 1, 'one shared chevron span as a direct child of the toggle');
+  assert.equal(toggle.querySelectorAll('svg').length, 0, 'no private SVG chevron');
+  assert.equal(toggle.querySelector('.inv-disclosure-chevron').getAttribute('aria-hidden'), 'true');
   h.controller.dispose();
 });
 

@@ -385,3 +385,27 @@ test('a visible tooltip whose anchor is removed hides on the next delegated even
   assert.equal(tooltipVisible(document), false);
   assert.equal(anchor.hasAttribute('aria-describedby'), false);
 });
+
+test('a clicked anchor keeps its tooltip away until the pointer leaves it (audit M2)', async (t) => {
+  const dom = new JSDOM('<div id="scroller"><button id="plus" title="New channel">+</button></div>');
+  const { document, MouseEvent, Event } = dom.window;
+  const plus = document.getElementById('plus');
+  plus.getBoundingClientRect = () => ({ top: 100, bottom: 120, left: 100, right: 120, width: 20, height: 20 });
+  t.after(() => {
+    Tooltip.hide({ force: true });
+    dom.window.close();
+  });
+  Tooltip.initTooltipHandlers(document);
+  plus.dispatchEvent(new MouseEvent('mouseenter'));
+  await waitForUiState(dom.window, () => tooltipVisible(document), { timeoutMs: 2000 });
+  plus.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  assert.equal(tooltipVisible(document), false, 'activation hides the tooltip');
+  plus.dispatchEvent(new MouseEvent('mouseenter'));
+  await new Promise((resolve) => setTimeout(resolve, 600));
+  assert.equal(tooltipVisible(document), false, 'still over the clicked anchor: no tooltip');
+  plus.dispatchEvent(new MouseEvent('mouseleave'));
+  plus.dispatchEvent(new MouseEvent('mouseenter'));
+  await waitForUiState(dom.window, () => tooltipVisible(document), { timeoutMs: 2000 });
+  document.getElementById('scroller').dispatchEvent(new Event('scroll'));
+  assert.equal(tooltipVisible(document), false, 'a scroll drops the unpinned tooltip');
+});

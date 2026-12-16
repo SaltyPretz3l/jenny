@@ -190,7 +190,7 @@
     var esc = ctx.escapeHtml;
     var memory = ctx.memoryHtml != null ? ctx.memoryHtml : (ctx.showContext ? fieldRow(ctx, 'contextLength') : '') + fieldRow(ctx, 'ratio');
     var setCount = ADVANCED_KEYS.filter(function (key) { return ctx.profile[key] != null && String(ctx.profile[key]) !== ''; }).length;
-    var fold = '<details class="model-tuning-fold" data-model-tuning-fold' + (ctx.advancedOpen ? ' open' : '') + '>'
+    var fold = '<details class="model-tuning-fold inv-disclosure" data-model-tuning-fold' + (ctx.advancedOpen ? ' open' : '') + '>'
       + '<summary class="model-tuning-fold-summary">' + esc(jt('models.tuning.advancedSampling', 'Advanced sampling'))
       + (setCount ? ' <span class="model-tuning-fold-count">' + esc(jtn('models.tuning.advancedSet', setCount, { count: setCount }, '{count} set', '{count} set')) + '</span>' : '')
       + '</summary>'

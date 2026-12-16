@@ -1,11 +1,24 @@
-"""Keep working when an empty post-tool completion leaves todo items open.
+"""The loop's handling of the model's ``todo_write`` checklist.
 
-The model tracks multi-step work with ``todo_write``. An empty completion after
-a tool batch normally winds the turn down with a tools-stripped summary; with
-items still open on the turn's latest list that ends the work early (owner
-session 2026-10-31: the user had to type "go"). A post-tool continuation
-retry is used instead, tools kept, naming the open items; see
-``continuation_available`` for its budget.
+The model tracks multi-step work with ``todo_write`` and the user watches the
+list in the Session rail as live progress. Three behaviours keep it working:
+
+- Open items keep the turn going. An empty completion after a tool batch
+  normally winds the turn down with a tools-stripped summary; with items still
+  open on the turn's latest list that ends the work early (owner session
+  2026-10-31: the user had to type "go"). A post-tool continuation retry is
+  used instead, tools kept, naming the open items; see
+  ``continuation_available`` for its budget.
+- A stale list gets a reminder. Owner transcripts (2026-12-15) showed one list
+  update per ~27 tool calls, one list left at "0/7" for 270 calls: after
+  ``STALE_CALLS_LIMIT`` calls with no update while items are open, one short
+  row asks for the update.
+- A final reply with items still open gets one closeout per turn: the reply is
+  set aside and the next generation asks for the update (offered only
+  ``todo_write`` when prompt caching is off), then the model gives its reply
+  again. Steps it did not do stay open.
+
+``JENNY_ENABLE_CHECKLIST_NUDGES=0`` disables the reminder and the closeout.
 """
 
 from __future__ import annotations
@@ -13,6 +26,13 @@ from __future__ import annotations
 import json
 import logging
 from typing import Any
+
+from sidecar.ai.config import read_environment_value
+from sidecar.ai.routing.heuristic_fires import emit_heuristic_fire
+from sidecar.ai.routing.loop_event_emit import emit_stream_reset_for_retry
+from sidecar.ai.routing.write_progress import _schema_name
+from sidecar.ai.tools.sanitization import sanitize_assistant_output
+from sidecar.runtime.diagnostics import log_event
 
 logger = logging.getLogger("sidecar.ai.routing.tool_loop")
 
@@ -22,6 +42,12 @@ _COMPLETED = "completed"
 _NUDGE_ITEMS = 3
 _NUDGE_ITEM_CHARS = 160
 MAX_POST_TOOL_CONTINUATIONS = 3
+CHECKLIST_NUDGES_FLAG = "JENNY_ENABLE_CHECKLIST_NUDGES"
+# Owner pick 2026-12-15: 12 calls (fewer reminders over 8 or 5).
+STALE_CALLS_LIMIT = 12
+MAX_STALE_REMINDERS = 6
+CLOSEOUT_PREFIX = "Before you finish: your checklist still shows"
+_MAX_REPLY_CHARS = 16_000
 
 
 def _pending_in(output: object) -> list[str]:
@@ -41,6 +67,27 @@ def _pending_in(output: object) -> list[str]:
     ]
 
 
+def _latest_index(outcomes: Any) -> int | None:
+    """Index of the latest successful ``todo_write`` outcome, else None."""
+    for index in range(len(outcomes) - 1, -1, -1):
+        outcome = outcomes[index]
+        if (
+            str(getattr(outcome, "tool_name", "") or "").strip() == TODO_WRITE_TOOL
+            and getattr(outcome, "success", False) is True
+        ):
+            return index
+    return None
+
+
+def _latest_list(outcomes: Any) -> tuple[int, list[str]] | None:
+    """(index, open items) of the latest successful ``todo_write``, else None."""
+    rows = list(outcomes or ())
+    index = _latest_index(rows)
+    if index is None:
+        return None
+    return index, _pending_in(getattr(rows[index], "output", ""))
+
+
 def pending_todo_items(outcomes: list[Any]) -> list[str]:
     """Open items on the turn's latest successful ``todo_write`` list, in order.
 
@@ -48,22 +95,21 @@ def pending_todo_items(outcomes: list[Any]) -> list[str]:
     ``{"cleared": true}`` once every item is completed. Anything else is read
     as nothing pending.
     """
-    for outcome in reversed(outcomes or ()):
-        if str(getattr(outcome, "tool_name", "") or "").strip() != TODO_WRITE_TOOL:
-            continue
-        if getattr(outcome, "success", False) is not True:
-            continue
-        return _pending_in(getattr(outcome, "output", ""))
-    return []
+    latest = _latest_list(outcomes)
+    return latest[1] if latest is not None else []
 
 
-def _nudge(items: list[str]) -> str:
+def _listed(items: list[str]) -> str:
     listed = "\n".join(f"- {item[:_NUDGE_ITEM_CHARS]}" for item in items[:_NUDGE_ITEMS] if item)
     extra = len(items) - min(len(items), _NUDGE_ITEMS)
     more = f"\n- ...and {extra} more" if extra > 0 else ""
+    return f"{listed}{more}"
+
+
+def _nudge(items: list[str]) -> str:
     return (
         "[Harness note, not a message from the user] Your todo list still has "
-        f"{len(items)} pending item(s):\n{listed}{more}\n"
+        f"{len(items)} pending item(s):\n{_listed(items)}\n"
         "Continue the pending todo items now, using tools. Do not stop to report "
         "progress until they are done or you are blocked; update the list with "
         "todo_write as items complete."
@@ -143,3 +189,206 @@ def queue_post_tool_retry(loop: Any, *, trigger: str, nudge: str, log_data: dict
         request_id=loop.request_id,
     )
     loop.working_messages.append({"role": "user", "content": nudge})
+
+
+# -- Stale-list reminder and end-of-turn closeout -------------------------------
+
+
+def _checklist_nudges_enabled() -> bool:
+    return read_environment_value(CHECKLIST_NUDGES_FLAG, "1") != "0"
+
+
+def _todo_write_offered(loop: Any) -> bool:
+    contract = getattr(loop, "tool_contract", None)
+    return TODO_WRITE_TOOL in set(getattr(contract, "available_names", ()) or ())
+
+
+def _stale_reminder(count: int, items: list[str]) -> str:
+    return (
+        f"[Harness note, not a message from the user] Your checklist has not been "
+        f"updated in {count} tool calls and still shows {len(items)} open step(s):\n"
+        f"{_listed(items)}\n"
+        "The user watches this list as live progress. Call todo_write now with the "
+        "whole list: mark the steps you have finished as completed and the one you are "
+        "working on as in_progress, then carry on with the work."
+    )
+
+
+def stale_checklist_reminder(loop: Any) -> dict[str, object] | None:
+    """The reminder row once the open list is ``STALE_CALLS_LIMIT`` calls old.
+
+    Counted from the loop's outcomes. The next reminder needs another full run
+    of calls after the newer of the latest list update and the previous
+    reminder; a resumed loop seeds its mark at the outcomes it carries, so a
+    resume never reminds before ``STALE_CALLS_LIMIT`` new calls. Not in Plan
+    Mode (its list is a planning aid) or for sub-agents, like the closeout.
+    """
+    if (
+        getattr(loop, "plan_mode", False)
+        or getattr(loop, "is_sub_agent_request", False)
+        or not _checklist_nudges_enabled()
+        or not _todo_write_offered(loop)
+    ):
+        return None
+    sent = int(getattr(loop, "_checklist_reminders_sent", 0) or 0)
+    if sent >= MAX_STALE_REMINDERS:
+        return None
+    outcomes = getattr(loop, "outcomes", None) or []
+    index = _latest_index(outcomes)
+    if index is None:
+        return None
+    mark = max(int(getattr(loop, "_checklist_reminder_mark", 0) or 0), index + 1)
+    if len(outcomes) - mark < STALE_CALLS_LIMIT:
+        return None
+    items = _pending_in(getattr(outcomes[index], "output", ""))
+    if not items:
+        return None
+    calls_since_update = len(outcomes) - index - 1
+    loop._checklist_reminder_mark = len(outcomes)
+    loop._checklist_reminders_sent = sent + 1
+    emit_heuristic_fire(
+        getattr(loop, "runtime", None), "checklist_stale_reminder",
+        calls=calls_since_update, open_items=len(items),
+    )
+    log_event(
+        logger,
+        logging.INFO,
+        component="ai.router",
+        event="ai.router.checklist_stale_reminder",
+        message="Reminded the model to update a checklist left stale with open steps.",
+        status="nudged",
+        data={"calls_since_update": calls_since_update, "open_items": len(items)},
+        request_id=getattr(loop, "request_id", None),
+    )
+    return {"role": "system", "content": _stale_reminder(calls_since_update, items)}
+
+
+def append_stale_checklist_reminder(loop: Any) -> None:
+    """One-line seam for the tool phase: append the reminder row when due."""
+    row = stale_checklist_reminder(loop)
+    if row is not None:
+        loop.working_messages.append(row)
+
+
+def _closeout_text(items: list[str]) -> str:
+    return (
+        f"{CLOSEOUT_PREFIX} {len(items)} open step(s):\n{_listed(items)}\n"
+        "Call todo_write now with the whole list so it matches what you actually did: "
+        "mark the steps you finished as completed and leave the steps you did not do "
+        "open. Then give your final reply again in full; the user sees only that one."
+    )
+
+
+def _closeout_this_turn(loop: Any) -> bool:
+    """Seen on this loop, or in this turn's rows (an approval resume is a new loop)."""
+    if getattr(loop, "_checklist_closeout_done", False):
+        return True
+    latest = str(getattr(loop, "latest_user_content", "") or "")
+    for message in reversed(getattr(loop, "working_messages", None) or ()):
+        if not isinstance(message, dict) or message.get("role") != "user":
+            continue
+        content = message.get("content")
+        if isinstance(content, str) and content.startswith(CLOSEOUT_PREFIX):
+            return True
+        if latest and content == latest:
+            return False
+    return False
+
+
+def final_checklist_closeout(loop: Any, result: Any, iteration: int) -> bool:
+    """Once a turn, a final reply with open steps first brings the list up to date.
+
+    True when the loop should generate again: the reply is kept in the model's
+    history and set aside on the loop (an empty completion afterwards ends on
+    it, see ``finish_with_set_aside_reply``), the user's view of it is
+    discarded by the stream reset (as for the promise nudge), and the next
+    generation asks for the update. It needs two iterations: the update and
+    the reply again. Like the promise nudge it runs before
+    ``_handle_final_response``'s own retries, so a reply those would retry can
+    spend the turn's closeout.
+    """
+    if not _checklist_nudges_enabled() or _closeout_this_turn(loop):
+        return False
+    if (
+        loop.plan_mode
+        or loop.is_sub_agent_request
+        or not _todo_write_offered(loop)
+        or loop.runtime.remaining_tool_calls <= 0
+    ):
+        return False
+    finish_reason = str(getattr(result, "finish_reason", "") or "").strip().lower()
+    if (
+        finish_reason not in {"", "stop"}
+        or result.inband_tool_call_parse_failed
+        or loop._is_continuable_checkpoint(result)
+        or iteration + 1 >= loop.iteration_total + loop.loop_cap.pending_extension()
+    ):
+        return False
+    items = pending_todo_items(loop.outcomes)
+    if not items:
+        return False
+    reply = sanitize_assistant_output(str(result.content or ""), max_chars=_MAX_REPLY_CHARS)
+    if not reply.strip():
+        return False
+    loop._checklist_closeout_done = True
+    loop._checklist_gate_next = True
+    loop._checklist_set_aside_reply = reply.strip()
+    loop._checklist_set_aside_mark = len(loop.outcomes)
+    emit_heuristic_fire(loop.runtime, "checklist_closeout", open_items=len(items))
+    emit_stream_reset_for_retry(loop.runtime, loop.streamed_event_types, reason="nudge_retry")
+    loop.working_messages.append({"role": "assistant", "content": reply.strip()})
+    loop.working_messages.append({"role": "user", "content": _closeout_text(items)})
+    log_event(
+        logger,
+        logging.INFO,
+        component="ai.router",
+        event="ai.router.checklist_closeout",
+        message="Asked the model to bring its checklist up to date before its final reply.",
+        status="nudged",
+        data={"iteration": iteration, "open_items": len(items)},
+        request_id=loop.request_id,
+        session_id=loop.session_id,
+    )
+    return True
+
+
+def finish_with_set_aside_reply(loop: Any, result: Any) -> Any | None:
+    """An empty completion after the closeout ends on the reply it set aside.
+
+    Without this the empty-completion continuation would push a model that
+    stopped on purpose back to work ("continue the pending items") and the
+    reply the user already saw would never come back. Only while every call
+    since the closeout was a ``todo_write``: after other work the set-aside
+    reply may be stale and the ordinary handling applies.
+    """
+    reply = str(getattr(loop, "_checklist_set_aside_reply", "") or "")
+    if not reply or str(getattr(result, "content", "") or "").strip():
+        return None
+    mark = int(getattr(loop, "_checklist_set_aside_mark", 0) or 0)
+    if any(
+        str(getattr(outcome, "tool_name", "") or "").strip() != TODO_WRITE_TOOL
+        for outcome in loop.outcomes[mark:]
+    ):
+        return None
+    loop._checklist_set_aside_reply = ""
+    return loop._finish_text(
+        reply, completion_source="model", reason=loop._final_reason("final_response")
+    )
+
+
+def gated_generation_payload(loop: Any, payload: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Consume an armed closeout gate for one generation.
+
+    With prompt caching on (the default), the identical payload is kept:
+    changing the tools prefix would discard the cached prompt, as in
+    ``tool_loop_cycle_recovery.discovery_generation_payload``, and the closeout
+    instruction alone asks for the update. Without it, the step is offered only
+    ``todo_write``; the gate never empties the payload.
+    """
+    if not getattr(loop, "_checklist_gate_next", False):
+        return payload
+    loop._checklist_gate_next = False
+    if getattr(loop, "prompt_cache_enabled", False):
+        return payload
+    gated = [schema for schema in payload if _schema_name(schema) == TODO_WRITE_TOOL]
+    return gated or payload

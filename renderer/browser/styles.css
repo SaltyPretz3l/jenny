@@ -185,6 +185,8 @@ button:disabled, textarea:disabled, input:disabled, select:disabled { cursor: no
 .inv-segmented { display: inline-flex; padding: 2px; border: 1px solid var(--browser-border); border-radius: 9px; background: #111318; }
 .inv-segmented-option { min-height: 28px; padding: 4px 8px; border: 0; border-radius: 7px; color: var(--browser-muted); background: transparent; font-size: .72rem; }
 .inv-segmented-option--on { color: var(--browser-text); background: #30384f; }
+/* The shared control adds a sliding fill; this page keeps the option's own selected paint. */
+.inv-segmented-fill { display: none; }
 .browser-plan-picker { flex: none; }
 
 @media (max-width: 760px) {

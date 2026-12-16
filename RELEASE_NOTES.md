@@ -1,5 +1,37 @@
 # Release Notes
 
+## 1.13.0 - 2026-12-15
+
+Create projects from Chats, grant Jenny access to specific files and folders
+outside a project, and see more of what Git and Team are doing from the workspace.
+
+### Changelog
+
+**Features**
+
+- Create a project from a folder in the Chats sidebar or from a conversation's Move to project menu. Creating the project from Chats keeps your current Workspace open.
+- In Settings > Tools > File access, choose specific files and folders outside a project and set which projects can read them. The desktop file picker and saved rules make the access visible and revocable.
+- The Git panel shows progress and errors during commits, explains the repository's current operation, and brings in more commit history on request.
+- The Team linked-folder card shows whether your local folder and the Team copy agree, with details about file changes in the update preview.
+
+**Reworks**
+
+- Shared controls give Chat, Settings and Team consistent dropdowns, menus, switchers and scrollbars. File links in chat and diff cards use the interface font, and the chat terminal follows the workspace theme.
+- The chat timeline keeps the latest thought and checklist current, displays finished sketches during a turn, and follows file writes in the Changes pane.
+
+**Fixes**
+
+- Directory-wide search skips OCR for uncached scanned PDF pages. Memory recall uses less work on repeated queries.
+- Fixed Team layout, status and interaction issues, along with reliability fixes for Git, workspace tools and background runs.
+- Updated `semver` for the app, updater and package builder.
+
+### Migration and qualification
+
+- Desktop File access rules start at schema version 1. Team linked-folder comparison snapshots advance from 1 to 2 and Jenny reads both formats. Shell configuration stays at 63, canonical sessions at 30, and the sidecar API version at `2026-10-15`.
+- Windows installers are unsigned. Linux x64 and Apple Silicon packages remain experimental. Back up your profile before downgrading and use the verified installer for the intended version.
+- Updated translations for all 18 shipped languages. The strict catalog checks passed.
+- Public CI builds and platform installer qualification are pending. The checksum table under 1.12.1 covers that published release.
+
 ## 1.12.1 - 2026-12-14
 
 Patch release: the public installers now include the add-on behind images,

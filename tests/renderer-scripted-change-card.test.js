@@ -14,6 +14,7 @@ const detailBody = require('../renderer/chat/renderer-tool-detail-body');
 const fileDiffBindings = require('../renderer/chat/renderer-file-diff-bindings');
 const { escapeHtml } = require('../shared/string-utils');
 const { withInventory } = require('./helpers/inventory-harness');
+const { loadCascade } = require('./helpers/css-cascade');
 const { createTranscriptToolCallRenderer } = require('../renderer/chat/renderer-transcript-tool-calls');
 const { createTurnRowToolRenderUtils } = require('../renderer/chat/renderer-turn-row-tool-render-utils');
 
@@ -352,4 +353,47 @@ test('row 145 C8: a failed command with a parsed result shows no second Error se
     assert.ok(kickers(refused).some((name) => /Error/.test(name)), `${label}: a refusal keeps its Error section (${kickers(refused)})`);
     assert.match(refused.body.textContent, /does not allow commands/, label);
   }
+});
+
+// Row 250: one non-interactive inventory badge after the output, by exit state.
+test('the exit badge follows the state matrix and says its wording once', (t) => {
+  const cases = [
+    ['exit 0', { exit_code: 0 }, 'inv-badge--success', 'exit 0'],
+    ['exit 2', { exit_code: 2 }, 'inv-badge--danger', 'exit 2'],
+    ['timeout with exit 0', { exit_code: 0, timed_out: true }, 'inv-badge--danger', 'exit 0 (timed out)'],
+    ['timeout with exit 3', { exit_code: 3, timedOut: true }, 'inv-badge--danger', 'exit 3 (timed out)'],
+    ['timeout without a code', { exit_code: undefined, timed_out: true }, 'inv-badge--danger', 'timed out'],
+  ];
+  for (const [label, render] of renderers(t)) {
+    for (const [name, metadata, tone, text] of cases) {
+      const doc = render(SCRIPTED_MODELS.run_command(metadata));
+      const badges = doc.querySelectorAll('.bash-exit-badge');
+      assert.equal(badges.length, 1, `${label} ${name}: one badge`);
+      assert.ok(badges[0].matches(`.inv-badge.${tone}`), `${label} ${name}: ${badges[0].className}`);
+      assert.equal(badges[0].textContent, text, `${label} ${name}`);
+      assert.equal(doc.body.textContent.split(text).length - 1, 1, `${label} ${name}: wording once`);
+      assert.equal(badges[0].querySelector('button, a, [tabindex]'), null, `${label} ${name}: inert`);
+    }
+    const none = render(SCRIPTED_MODELS.run_command({ exit_code: undefined }));
+    assert.equal(none.querySelector('.bash-exit-badge'), null, `${label}: no code and no timeout draws no badge`);
+  }
+});
+
+test('the inventory badge is borderless with 4 px corners and the Bash badge keeps no pill of its own', () => {
+  const css = loadCascade({ sheets: ['renderer/inventory/inventory.css', 'styles/chat-tools.css'] });
+  assert.ok(css.declares('.inv-badge', 'border', /^(0|none)$/), 'borderless');
+  assert.ok(css.declares('.inv-badge', 'border-radius', /^(4px|var\(--radius-xs\))$/), '4px corners');
+  assert.equal(css.values('.inv-badge', 'border-radius').length, 1);
+  for (const selector of ['.bash-exit-badge', '.bash-exit-success', '.bash-exit-error']) {
+    for (const prop of ['border-radius', 'border', 'background', 'color']) {
+      assert.deepEqual(css.values(selector, prop), [], `${selector} paints no ${prop}`);
+    }
+  }
+  for (const tone of ['success', 'danger', 'warning', 'pending', 'muted']) {
+    const rules = css.rulesFor(`.inv-badge--${tone}`);
+    assert.ok(rules.length > 0, `${tone} tone`);
+    assert.equal(css.values(`.inv-badge--${tone}`, 'border-color').length, 0, `${tone} paints no border`);
+  }
+  const foundation = loadCascade({ sheets: ['styles/foundation.css'] });
+  assert.ok(foundation.declares(':root', '--radius-xs', '4px'));
 });

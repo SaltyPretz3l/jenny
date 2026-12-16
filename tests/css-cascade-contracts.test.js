@@ -142,3 +142,45 @@ test('the empty-board hint hides while the canvas column is marked as ghosting',
   const [, hintClasses] = specificity(hint.selector);
   assert.ok(hideClasses > hintClasses, 'the hide rule outranks the hint by specificity, not source order');
 });
+
+// Row 253: a clickable file reference in chat prose is a `code` element the path decorator marks; it reads in the
+// interface font at the prose size, while plain inline code keeps the mono face. The label rule must outrank each
+// inline-code rule by specificity (`:not(pre code)` counts as its argument, so those rules are 0,1,3).
+test('a clickable inline file reference takes the body font over the inline-code mono rule', () => {
+  const exactSpecificity = (selector) => {
+    let rest = selector;
+    const extra = [0, 0, 0];
+    rest = rest.replace(/:(?:not|is)\(([^()]*)\)/g, (_m, inner) => {
+      const best = inner.split(',').map((part) => specificity(part.trim())).sort((a, b) => b[0] - a[0] || b[1] - a[1] || b[2] - a[2])[0];
+      best.forEach((value, index) => { extra[index] += value; });
+      return '';
+    });
+    return specificity(rest).map((value, index) => value + extra[index]);
+  };
+  const outranks = (a, b) => {
+    const x = exactSpecificity(a);
+    const y = exactSpecificity(b);
+    for (let index = 0; index < 3; index += 1) if (x[index] !== y[index]) return x[index] > y[index];
+    return false;
+  };
+  for (const container of ['.chat-bubble-markdown', '.team-msg__text']) {
+    const codeRule = topRule(`${container} code:not(pre code)`);
+    const label = topRule(`${container} code.chat-inline-path`);
+    assert.ok(codeRule && label, `${container} has both the inline-code rule and the path label rule`);
+    assert.match(codeRule.value('font-family'), /--font-family-mono/, 'plain inline code stays mono');
+    assert.equal(label.value('font-family'), 'var(--font-family-body)');
+    assert.equal(label.value('font-size'), 'inherit');
+    assert.ok(outranks(label.selector, codeRule.selector), `${label.selector} outranks ${codeRule.selector}`);
+  }
+  // The span variant (workspace-path-resolve) and any other container: the base label rule beats the UA `code` face.
+  assertDeclares(css, '.chat-inline-path', { 'font-family': 'var(--font-family-body)' }, { at: null });
+});
+
+// Row 253: a diff card's file name is a label in the interface font at the UI size; its line counts stay mono.
+test('a diff card names its file in the body font and keeps mono counts', () => {
+  assertDeclares(css, '.file-diff-path', { font: 'var(--tl-font-ui)/1.4 var(--font-family-body)' }, { at: null });
+  assertDeclares(css, '.file-diff-counts', { font: /var\(--font-family-mono\)/ }, { at: null });
+  const monoOverride = css.rulesMatching(/\.file-diff-(path|basename|directory)\b/)
+    .filter((rule) => rule.declarations.some(([prop, value]) => /^font(-family)?$/.test(prop) && /--font-family-mono/.test(value)));
+  assert.deepEqual(monoOverride.map((rule) => rule.selectors.join(', ')), [], 'no rule puts the file name back in mono');
+});

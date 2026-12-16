@@ -102,7 +102,7 @@
         return render.buildFilePreviewFrameHostHtml();
       }
       if (payload.kind === 'markdown' && slot.view !== 'code' && typeof markdownUtils?.renderMarkdown === 'function') {
-        return '<div class="artifact-file-preview-doc">'
+        return '<div class="artifact-file-preview-doc chat-bubble-markdown">'
           + (markdownUtils.renderMarkdown(markdownSourceFor(slot), { frontmatter: 'metadata' }) || '')
           + '</div>';
       }

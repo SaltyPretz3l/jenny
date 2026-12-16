@@ -141,7 +141,7 @@
       state: state, windowRef: windowRef, sourcesModule: sourcesModule, mergeModule: mergeModule,
       loadFailureReader: loadFailureReader, getSourceData: getSourceData, getEngineBlocks: getEngineBlocks, getMerged: getMerged,
     });
-    var activeModel = mergeInputs.activeModel;
+    function localHelper() { return runtimeActionsModule.cloudLlamaAlias(state.status, sourceData?.llamaServer); }
     var accelerationFlagEnabled = mergeInputs.accelerationFlagEnabled;
     // Row 205: found files and first-load contexts, which the merge does not carry (model-library-sources.js).
     var buildMerged = function () { var built = mergeInputs.buildMerged(); return built && accelerationFlagEnabled() ? sourcesModule.decorateLibraryCards(built, Object.assign({ managed: state.localEngines?.openaiCompatible?.managed }, sourceData)) : built; };
@@ -265,7 +265,7 @@
       getEngineBlocks: getEngineBlocks, renderFolders: renderFolders, hideMenu: menu.hide,
       currentPulls: currentPulls, activationState: function () { return runtimeActions.activationState(); },
       renderConfirmModal: deleteFlow.renderConfirmModal, findModel: findModel,
-      runningHost: function () { return byId('modelRunningHost'); }, activeModel: activeModel, preferredModel: mergeInputs.preferredLocalModel, share: share, hf: hf,
+      runningHost: function () { return byId('modelRunningHost'); }, activeModel: mergeInputs.activeModel, localHelper, preferredModel: mergeInputs.preferredLocalModel, share: share, hf: hf,
     });
     var renderRows = renderer.renderRows;
 
@@ -380,7 +380,7 @@
       windowRef: windowRef,
       state: state,
       findModel: function (tag) { return findModel(tag); },
-      activeModel: function () { return activeModel(); },
+      activeModel: mergeInputs.activeModel, localHelper,
       refresh: function () { return refresh({ force: true }); },
       refreshModelPickers: function () { return refreshModelPickers(); },
       render: function () { if (sourceData && !mergeInputs.signatureUnchanged()) merged = buildMerged(); renderRows(); }, // Set as default moves the Default flag
@@ -429,7 +429,7 @@
         } else if (action === 'use') runtimeActions.handleUse(tag);
         else if (action === 'setDefault') runtimeActions.handleSetDefault(tag);
         else if (RECOVERY_ACTIONS.includes(action)) void recovery.handle(action, tag);
-        else if (action === 'unload') runtimeActions.handleUnload(tag);
+        else if (action === 'unload') runtimeActions.handleUnload(tag, modelAction.hasAttribute('data-local-helper'));
         else if (action === 'tune') openModelTuning(tag, modelAction, menu.tuneOptions(findModel(tag)));
         else if (action === 'pull') {
           // An NInfer row downloads through its block (engine + model, one set-up).

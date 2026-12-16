@@ -212,7 +212,7 @@ test('the outline renders nested rows with depth, page labels and the current se
   assert.ok(env.rows().every(item => item.getAttribute('role') === 'treeitem'));
   assert.equal(env.row('Part I').getAttribute('aria-expanded'), 'true');
   assert.equal(env.row('Intro').hasAttribute('aria-expanded'), false);
-  assert.ok(env.row('Part I').querySelector('[data-ide-pdf-twisty] svg'), 'a parent has a chevron');
+  assert.equal(env.row('Part I').querySelectorAll('[data-ide-pdf-twisty] .inv-disclosure-chevron.is-open').length, 1, 'an open parent has one open chevron');
   assert.equal(env.row('Intro').querySelector('[data-ide-pdf-twisty]').firstChild, null, 'a leaf twisty is empty');
   const pageOf = title => env.row(title).querySelector('.ide-pdf-outline-page').textContent;
   assert.equal(pageOf('Intro'), 'i');

@@ -50,7 +50,8 @@ pub const EVENTS: &[&str] = &[
     "log",
 ];
 
-/// Why the helper's own check refused an input operation (`refused`'s `reason`), in the order checked.
+/// Why the helper's own check refused an operation (`refused`'s `reason`): the input checks in the order
+/// checked, then the ones raised part-way or by `run.start`.
 pub const REFUSE_REASONS: &[&str] = &[
     "no_watch",
     "owner_active",
@@ -62,8 +63,11 @@ pub const REFUSE_REASONS: &[&str] = &[
     "unidentified",
     "wrong_program",
     "password_field",
+    "focus_unknown",
     "refused_chord",
     "not_front",
+    "focus_moved",
+    "batch_args_unsafe",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -21,6 +21,8 @@ test('collapsed file diffs contain no line nodes and expose accessible controls'
   assert.equal(doc.querySelectorAll('.diff-line').length, 0);
   assert.ok(doc.querySelector('[data-file-diff-pending]'));
   assert.equal(doc.querySelector('.file-diff-toggle').getAttribute('aria-expanded'), 'false');
+  assert.equal(doc.querySelectorAll('.file-diff-toggle > .inv-disclosure-chevron').length, 1, 'one shared chevron, a direct child of the toggle that carries aria-expanded');
+  assert.equal(doc.querySelector('.file-diff-toggle svg'), null, 'no private SVG chevron');
   assert.equal(doc.querySelector('.file-diff-body').getAttribute('role'), 'list');
   assert.equal(doc.querySelector('.file-diff-count-remove').textContent, '−1');
   assert.equal(doc.querySelector('.file-diff-directory').textContent, 'src/deep/');

@@ -17,5 +17,10 @@ async = ["dep:tokio"]
 zeroize = ["dep:zeroize"]
 
 [dependencies]
-tokio = { version = "~1.54", features = ["io-util"], optional = true }
+tokio = { version = "~1.54", features = ["io-util", "sync"], optional = true }
 zeroize = { version = "~1.9", optional = true }
+
+[dev-dependencies]
+# A current-thread runtime for the async reader tests; a feature of the tokio already locked.
+tokio = { version = "~1.54", features = ["rt"] }
+

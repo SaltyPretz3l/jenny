@@ -217,9 +217,9 @@ function createReadOnlyGitExec(exec, {
       const listed = discovered.listed || {};
       return {
         success: false,
-        // A timed-out or aborted listing keeps its reason; a listing that ran
-        // but cannot be neutralized is a plain failure.
-        reason: listed.success === false && listed.reason ? listed.reason : 'git_failed',
+        // A timed-out or aborted listing keeps its reason; a listing that failed
+        // or cannot be neutralized is config_unverified (the panel says so).
+        reason: listed.success === false && listed.reason && listed.reason !== 'git_failed' ? listed.reason : 'config_unverified',
         stdout: '',
         stderr: '',
         message: t('main.workspaceGit.configUnverified', "The repository's Git configuration could not be verified, so the read-only command was not run."),

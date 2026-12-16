@@ -16,6 +16,7 @@ const words = () => require('../renderer/shell/renderer-settings-team-strings');
 const srcs = (...lists) => lists.flatMap((list) => list.map(([src]) => src));
 const START_SRC = 'renderer/team/renderer-team-start.js';
 const HEADING = 'Work with people you trust';
+const INVITE = 'jteam2_' + 'A'.repeat(100); // a well-formed shape; the checksum is main's to judge
 
 const startPage = (h) => h.view.q('.team-start');
 const heading = (h) => h.view.q('.team-start h2')?.textContent;
@@ -27,6 +28,8 @@ function type(h, id, value) {
 }
 const button = (h, action) => h.view.q(`[data-team-tab-action="${action}"]`);
 const note = (h, place) => h.view.q(`[data-team-start-note="${place}"]`)?.textContent || '';
+const errorText = (h, key) => h.view.q(`[data-team-start-error="${key}"]`)?.textContent || '';
+const active = (h) => h.window.document.activeElement;
 function fillNames(h, name = 'Olive Owner', pc = 'Desk') { type(h, 'teamStartName', name); type(h, 'teamStartPc', pc); }
 
 // The Team tab opened with Ctrl+6 over a shell with the flag on.
@@ -122,14 +125,14 @@ test('Start the team with no team name, or no names, sends nothing and says why 
   button(h, 'start-host').click();
   await flush();
   assert.equal(h.sent('hostDeploy').length, 0);
-  assert.equal(note(h, 'host'), words().errorText({ reason: 'team_name_invalid' }));
-  assert.equal(note(h, 'join'), '');
+  assert.equal(errorText(h, 'teamName'), 'Team name: use 1 to 40 characters with no hidden characters.');
+  assert.equal(errorText(h, 'invite'), '');
   type(h, 'teamStartTeam', 'Studio');
   type(h, 'teamStartName', '   ');
   button(h, 'start-host').click();
   await flush();
   assert.equal(h.sent('hostDeploy').length, 0);
-  assert.equal(note(h, 'you'), words().errorText({ reason: 'team_display_name_invalid' }));
+  assert.equal(errorText(h, 'displayName'), 'Your name: use 1 to 40 characters with no hidden characters.');
   assert.equal(field(h, 'teamStartTeam').value, 'Studio', 'the typed team name survives the rewrite');
   assert.equal(field(h, 'teamStartPc').value, 'Desk');
 });
@@ -141,12 +144,12 @@ test('Join sends exactly join with the code and names, then shows Waiting to be 
     status: () => ({ ok: true, teams: joined ? [memberTeam({ state: 'pending', member_state: 'pending' })] : [] }),
   } });
   fillNames(h);
-  type(h, 'teamStartInvite', ' jteam2_SOMEINVITE ');
+  type(h, 'teamStartInvite', ` ${INVITE} `);
   button(h, 'start-join').click();
   await flush();
   await flush();
   assert.equal(h.sent('join').length, 1);
-  assert.deepEqual(h.sent('join')[0].payload, { invite: 'jteam2_SOMEINVITE', display_name: 'Olive Owner', label: 'Desk' });
+  assert.deepEqual(h.sent('join')[0].payload, { invite: INVITE, display_name: 'Olive Owner', label: 'Desk' });
   assert.equal(h.view.q('.team-state h2').textContent, 'Waiting to be let in');
 });
 
@@ -154,19 +157,19 @@ test('a refused Join says its sentence under Join, gives the button back and kee
   const error = { code: 'CMP-TEAM-0003', reason: 'team_invite_malformed' };
   const { h } = await openTab(t, { answers: { join: { ok: false, error } } });
   fillNames(h);
-  type(h, 'teamStartInvite', 'jteam2_WRONG');
+  type(h, 'teamStartInvite', INVITE);
   button(h, 'start-join').click();
   assert.equal(button(h, 'start-join').disabled, true, 'busy while the call runs');
   await flush();
   assert.equal(note(h, 'join'), words().errorText(error));
   assert.equal(button(h, 'start-join').disabled, false);
-  assert.equal(field(h, 'teamStartInvite').value, 'jteam2_WRONG');
+  assert.equal(field(h, 'teamStartInvite').value, INVITE);
   assert.equal(heading(h), HEADING);
   type(h, 'teamStartInvite', '');
   button(h, 'start-join').click();
   await flush();
   assert.equal(h.sent('join').length, 1, 'an empty code sends nothing');
-  assert.equal(note(h, 'join'), words().errorText({ reason: 'team_invite_malformed' }));
+  assert.equal(errorText(h, 'invite'), 'Paste the invite code you were sent.');
 });
 
 test('typed text is still in its field after a store push redraws the view', async (t) => {
@@ -216,7 +219,7 @@ test('E50: the first Join on the start page ends the quiet state: the store foll
   } }, { teamData: false });
   assert.deepEqual(h.calls, []);
   fillNames(h);
-  type(h, 'teamStartInvite', 'jteam2_SOMEINVITE');
+  type(h, 'teamStartInvite', INVITE);
   button(h, 'start-join').click();
   await flush();
   await flush();
@@ -278,9 +281,207 @@ test('a throw while Join is being sent gives the button back: the next press sen
   const ctx = { store, render() { renders += 1; if (renders === 1) throw new Error('redraw failed'); }, target: null };
   await assert.rejects(start.send('join', 'join', {}, ctx, () => {}), /redraw failed/);
   assert.equal(calls, 0, 'the first redraw threw before the call');
-  for (const [id, value] of [['teamStartName', 'Olive'], ['teamStartPc', 'Desk'], ['teamStartInvite', 'jteam2_code']]) start.onInput({ target: { id, value } });
+  for (const [id, value] of [['teamStartName', 'Olive'], ['teamStartPc', 'Desk'], ['teamStartInvite', INVITE]]) start.onInput({ target: { id, value } });
   assert.equal(start.action('start-join', ctx), true);
   await flush();
   assert.equal(calls, 1, 'Join is not left busy by the throw');
   start.reset();
+});
+
+// ------------------------------------------------- audit J1-J7: the first visit
+
+// Records scrollIntoView on the harness window (JSDOM has none): [{ id, options }].
+function trackScroll(h) {
+  const scrolls = [];
+  h.window.Element.prototype.scrollIntoView = function scrollIntoView(options) { scrolls.push({ id: this.id || this.dataset.teamStartNote || '', options }); };
+  return scrolls;
+}
+const describedBy = (h, id) => (field(h, id).getAttribute('aria-describedby') || '').split(/\s+/).map((ref) => h.window.document.getElementById(ref)).filter(Boolean);
+
+test('J1 J6: a missing display name or PC name is named on its own field, marked, focused and scrolled to; typing a valid value clears it', async (t) => {
+  const { h } = await openTab(t);
+  const scrolls = trackScroll(h);
+  type(h, 'teamStartPc', 'Desk');
+  type(h, 'teamStartInvite', INVITE);
+  button(h, 'start-join').click();
+  await flush();
+  assert.equal(h.sent('join').length, 0);
+  assert.equal(field(h, 'teamStartName').getAttribute('aria-invalid'), 'true');
+  assert.equal(field(h, 'teamStartPc').getAttribute('aria-invalid'), null, 'the PC name is fine');
+  assert.equal(errorText(h, 'displayName'), 'Your name: use 1 to 40 characters with no hidden characters.');
+  assert.equal(errorText(h, 'label'), '');
+  assert.ok(describedBy(h, 'teamStartName').some((el) => el.dataset.teamStartError === 'displayName'), 'the message is the field’s description');
+  assert.equal(active(h), field(h, 'teamStartName'), 'focus is on the first field to correct');
+  assert.deepEqual(scrolls.at(-1), { id: 'teamStartName', options: { block: 'center' } });
+  assert.equal(field(h, 'teamStartInvite').value, INVITE, 'typed values are kept');
+  type(h, 'teamStartName', 'Olive');
+  assert.equal(field(h, 'teamStartName').getAttribute('aria-invalid'), null, 'cleared as soon as the value is valid');
+  assert.equal(errorText(h, 'displayName'), '');
+  type(h, 'teamStartPc', '');
+  type(h, 'teamStartName', '');
+  type(h, 'teamStartName', 'Olive');
+  button(h, 'start-join').click();
+  await flush();
+  assert.equal(errorText(h, 'label'), 'This PC’s name: use 1 to 40 characters with no hidden characters.', 'its own sentence, not the display name’s');
+  assert.equal(errorText(h, 'displayName'), '');
+  assert.equal(active(h), field(h, 'teamStartPc'));
+  type(h, 'teamStartPc', 'Desk');
+  assert.equal(errorText(h, 'label'), '');
+  assert.equal(field(h, 'teamStartPc').getAttribute('aria-invalid'), null);
+});
+
+test('J1: Join with an empty invite and a truncated one say different things, the field is focused and scrolled, and a second identical attempt does it again', async (t) => {
+  const { h } = await openTab(t);
+  const scrolls = trackScroll(h);
+  fillNames(h);
+  button(h, 'start-join').click();
+  await flush();
+  assert.equal(h.sent('join').length, 0);
+  assert.equal(errorText(h, 'invite'), 'Paste the invite code you were sent.');
+  assert.equal(field(h, 'teamStartInvite').getAttribute('aria-invalid'), 'true');
+  assert.ok(describedBy(h, 'teamStartInvite').some((el) => el.dataset.teamStartError === 'invite'));
+  assert.equal(active(h), field(h, 'teamStartInvite'));
+  button(h, 'start-join').focus();
+  scrolls.length = 0;
+  button(h, 'start-join').click();
+  await flush();
+  assert.equal(active(h), field(h, 'teamStartInvite'), 'an unchanged page still moves the focus back to the invalid field');
+  assert.equal(scrolls.at(-1).id, 'teamStartInvite');
+  type(h, 'teamStartInvite', 'jteam2_AB');
+  button(h, 'start-join').click();
+  await flush();
+  assert.equal(h.sent('join').length, 0, 'a truncated code is not sent');
+  assert.equal(errorText(h, 'invite'), 'That code looks incomplete. Check the whole code was pasted.');
+  assert.equal(field(h, 'teamStartInvite').value, 'jteam2_AB');
+  type(h, 'teamStartInvite', INVITE);
+  assert.equal(errorText(h, 'invite'), '');
+  assert.equal(field(h, 'teamStartInvite').getAttribute('aria-invalid'), null);
+});
+
+test('J1: names are checked in page order before the invite, and Host checks its team name last', async (t) => {
+  const { h } = await openTab(t);
+  type(h, 'teamStartInvite', INVITE);
+  button(h, 'start-join').click();
+  await flush();
+  assert.equal(active(h), field(h, 'teamStartName'));
+  assert.equal(errorText(h, 'displayName') !== '' && errorText(h, 'label') !== '', true, 'both names are flagged');
+  assert.equal(errorText(h, 'invite'), '');
+  button(h, 'start-host').click();
+  await flush();
+  assert.equal(errorText(h, 'teamName'), 'Team name: use 1 to 40 characters with no hidden characters.');
+  assert.equal(active(h), field(h, 'teamStartName'), 'the names still come first');
+});
+
+test('J1: a redraw after the error keeps the message, the marks and the typed text, and the page scroll', async (t) => {
+  const { h } = await openTab(t);
+  fillNames(h);
+  button(h, 'start-join').click();
+  await flush();
+  startPage(h).scrollTop = 120;
+  const before = startPage(h);
+  h.listeners.state({ teams: [], force_local: true }); // the page's markup changes (the state line), so it is rewritten
+  await flush();
+  assert.notEqual(startPage(h), before, 'the page was rewritten');
+  assert.equal(errorText(h, 'invite'), 'Paste the invite code you were sent.');
+  assert.equal(field(h, 'teamStartInvite').getAttribute('aria-invalid'), 'true');
+  assert.equal(describedBy(h, 'teamStartInvite').some((el) => el.dataset.teamStartError === 'invite'), true);
+  assert.equal(field(h, 'teamStartName').value, 'Olive Owner');
+  assert.equal(startPage(h).scrollTop, 120, 'the page is back where it was');
+});
+
+test('J1: a refused Join keeps its sentence by the button, scrolls it into view and focuses the invite field', async (t) => {
+  const error = { code: 'CMP-TEAM-0003', reason: 'team_invite_malformed' };
+  const { h } = await openTab(t, { answers: { join: { ok: false, error } } });
+  const scrolls = trackScroll(h);
+  fillNames(h);
+  type(h, 'teamStartInvite', INVITE);
+  button(h, 'start-join').click();
+  await flush();
+  assert.equal(note(h, 'join'), words().errorText(error));
+  assert.ok(scrolls.some((entry) => entry.id === 'teamStartJoinNote' && entry.options.block === 'center'), 'the sentence is scrolled to');
+  assert.equal(active(h), field(h, 'teamStartInvite'));
+  assert.ok(describedBy(h, 'teamStartInvite').some((el) => el.dataset.teamStartNote === 'join'), 'and described by it');
+});
+
+test('J2: a narrow-screen jump line sits above the shared names; its link focuses the invite field and clears nothing', async (t) => {
+  const { h } = await openTab(t);
+  const scrolls = trackScroll(h);
+  const jump = h.view.q('.team-start__jump');
+  assert.equal(jump.textContent.replace(/\s+/g, ' ').trim(), 'Have an invite? Go to Join');
+  assert.ok(jump.compareDocumentPosition(h.view.q('.team-start__you')) & h.window.Node.DOCUMENT_POSITION_FOLLOWING, 'above the names');
+  fillNames(h);
+  type(h, 'teamStartTeam', 'Studio');
+  button(h, 'start-go-join').click();
+  await flush();
+  assert.equal(active(h), field(h, 'teamStartInvite'));
+  assert.equal(scrolls.at(-1).id, 'teamStartInvite');
+  assert.deepEqual(['teamStartName', 'teamStartPc', 'teamStartTeam'].map((id) => field(h, id).value), ['Olive Owner', 'Desk', 'Studio']);
+});
+
+test('J3 J7: Restore with empty fields goes straight to Team settings and asks Settings to land on the Restore button', async (t) => {
+  const { h } = await openTab(t);
+  delete globalThis.jennyTeamSettingsLanding;
+  t.after(() => { delete globalThis.jennyTeamSettingsLanding; });
+  h.view.q('[data-team-start-restore]').click();
+  assert.deepEqual(h.opened, ['team']);
+  assert.equal(globalThis.jennyTeamSettingsLanding.part, 'restore');
+  assert.equal(h.view.q('[data-team-start-leave-ask]'), null, 'nothing asked');
+});
+
+test('J3 J7: Restore with typed text asks first; Stay keeps the text and returns focus to the link; Leave clears it and goes', async (t) => {
+  const { h } = await openTab(t);
+  delete globalThis.jennyTeamSettingsLanding;
+  t.after(() => { delete globalThis.jennyTeamSettingsLanding; });
+  fillNames(h);
+  type(h, 'teamStartInvite', INVITE);
+  h.view.q('[data-team-start-restore]').click();
+  assert.deepEqual(h.opened, [], 'not yet');
+  const ask = h.view.q('[data-team-start-leave-ask]');
+  assert.match(ask.textContent, /Leave setup\? What you typed here is cleared\./);
+  assert.deepEqual([...ask.querySelectorAll('button')].map((el) => el.textContent.trim()), ['Leave', 'Stay']);
+  button(h, 'start-stay').click();
+  assert.equal(h.view.q('[data-team-start-leave-ask]'), null);
+  assert.equal(active(h), h.view.q('[data-team-start-restore]'), 'focus is back on the link');
+  assert.equal(field(h, 'teamStartInvite').value, INVITE);
+  assert.equal(field(h, 'teamStartName').value, 'Olive Owner');
+  assert.deepEqual(h.opened, []);
+  h.view.q('[data-team-start-restore]').click();
+  h.view.q('[data-team-start-leave]').click();
+  assert.deepEqual(h.opened, ['team']);
+  assert.equal(globalThis.jennyTeamSettingsLanding.part, 'restore');
+  assert.deepEqual(['teamStartName', 'teamStartPc', 'teamStartTeam', 'teamStartInvite'].map((id) => field(h, id).value), ['', '', '', ''], 'a deliberate exit clears the form');
+});
+
+test('J4: the start form says what each name is for, marks the required fields and tells whose job it is to let you in', async (t) => {
+  const { h } = await openTab(t);
+  const text = h.view.text();
+  assert.match(text, /The team owner reviews your request\./);
+  assert.doesNotMatch(text, /Their owner then lets you in/);
+  assert.match(text, /1 to 40 characters\./);
+  assert.match(text, /Helps you tell your devices apart\./);
+  assert.match(text, /Up to eight people, you included\. It runs while Jenny is open\./);
+  for (const id of ['teamStartName', 'teamStartPc', 'teamStartTeam', 'teamStartInvite']) {
+    assert.equal(field(h, id).getAttribute('aria-required'), 'true', id);
+    assert.ok(describedBy(h, id).some((el) => /Required/.test(el.textContent)), id + ' carries a visible Required in its description');
+  }
+});
+
+test('J4: "Use a picture of an invite…" sits by the invite field, asks before losing typed text there, and lands Settings on its picture join', async (t) => {
+  const { h } = await openTab(t);
+  delete globalThis.jennyTeamSettingsLanding;
+  t.after(() => { delete globalThis.jennyTeamSettingsLanding; });
+  const picture = h.view.q('#teamStartPicture');
+  assert.equal(picture.textContent.trim(), 'Use a picture of an invite…');
+  assert.ok(picture.closest('section').querySelector('#teamStartInvite'), 'in the Join column');
+  type(h, 'teamStartInvite', 'jteam2_');
+  picture.click();
+  assert.deepEqual(h.opened, []);
+  const ask = h.view.q('[data-team-start-leave-ask]');
+  assert.ok(ask.closest('section').querySelector('#teamStartInvite'), 'the question is by the link that asked');
+  button(h, 'start-stay').click();
+  assert.equal(active(h), h.view.q('#teamStartPicture'), 'Stay returns to the picture link');
+  h.view.q('#teamStartPicture').click();
+  h.view.q('[data-team-start-leave]').click();
+  assert.deepEqual(h.opened, ['team']);
+  assert.equal(globalThis.jennyTeamSettingsLanding.part, 'join-picture');
 });

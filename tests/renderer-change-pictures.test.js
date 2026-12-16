@@ -110,7 +110,7 @@ test('a ready turn gets a slider block, open because it is the newest turn', asy
   assert.equal(text(section.querySelector('.cp-sub')), 'site');
   const toggle = section.querySelector('button.cp-toggle');
   assert.equal(toggle.getAttribute('aria-expanded'), 'true');
-  assert.ok(toggle.querySelector('svg.file-diff-chevron'));
+  assert.ok(toggle.querySelector(':scope > .file-diff-chevron.inv-disclosure-chevron'));
   const tools = section.querySelectorAll('button.changes-scope-tool');
   assert.equal(tools.length, 2);
   assert.equal(tools[0].getAttribute('aria-label'), 'Desktop size');

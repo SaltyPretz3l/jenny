@@ -322,7 +322,10 @@ test('the paperclip names its reason, the tray is a group, typing never rewrites
   assert.equal(writes, 0, 'nothing in the tray changed');
   h.listeners.state({ teams: [memberTeam({ state: 'offline', since: 5 })] });
   await flush();
-  assert.equal(h.view.q('[data-team-composer="attach"]').getAttribute('aria-label'), 'Attach files. Needs the team online');
+  const clip = h.view.q('[data-team-composer="attach"]');
+  assert.equal(clip.getAttribute('aria-label'), 'Attach files');
+  assert.equal(clip.getAttribute('aria-disabled'), 'true');
+  assert.equal(h.view.q('#' + clip.getAttribute('aria-describedby')).textContent, 'Files need the team online.');
   const css = readTeamCss('team-chat', { flat: true });
   assert.match(css, /\.team-staged\[hidden\] \{ display: none; \}/, 'chat-composer.css gives .attachment-tray display: flex');
 });

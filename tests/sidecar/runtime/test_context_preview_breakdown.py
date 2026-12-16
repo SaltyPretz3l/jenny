@@ -429,7 +429,7 @@ def test_each_skill_the_overlay_renders_is_an_item(tmp_path):
 
 def test_the_agents_md_fallback_is_named_as_the_file_read():
     agentj = SimpleNamespace(name="workspace_instructions", content="## Workspace Instructions (agentj.md)\nx")
-    agents = SimpleNamespace(name="workspace_instructions", content="## Workspace Instructions (AGENTS.md)\nx")
+    agents = SimpleNamespace(name="workspace_instructions", content="## Project Notes (AGENTS.md)\nx")
     assert _instruction_section_key(agentj) == "workspace_instructions"
     assert _instruction_section_key(agents) == "workspace_instructions_fallback"
     counts = {"messages": 0, "system_prompt": 0, "tools": 0, "instructions": 7, "skills": 0, "other": 0}

@@ -122,8 +122,8 @@ test('the stop-sharing question is cleared when sharing is no longer serving', a
 test('the fold and the summary line are one markup for this page and a project page', () => {
   const view = require('../renderer/shell/renderer-settings-team-view');
   assert.equal(view.foldMarkup('rules', { title: 'Always allowed', count: '2', body: '<section></section>', open: true, summaryId: 'teamProjectFold_rules' }),
-    '<details class="settings-fold" data-team-fold="rules" open><summary id="teamProjectFold_rules">Always allowed<span class="settings-fold-count">2</span></summary><section></section></details>');
-  assert.equal(view.foldMarkup('use', { title: 'GPU use', body: '' }), '<details class="settings-fold" data-team-fold="use"><summary>GPU use</summary></details>');
+    '<details class="settings-fold inv-disclosure" data-team-fold="rules" open><summary id="teamProjectFold_rules">Always allowed<span class="settings-fold-count">2</span></summary><section></section></details>');
+  assert.equal(view.foldMarkup('use', { title: 'GPU use', body: '' }), '<details class="settings-fold inv-disclosure" data-team-fold="use"><summary>GPU use</summary></details>');
   const facts = [{ id: 'members', label: 'Members', value: '3 & you' }];
   assert.equal(view.summaryLine(facts), '<ul class="team-set-summary"><li><a href="#" data-team-jump="members"><span>Members</span><b>3 &amp; you</b></a></li></ul>');
   assert.match(view.summaryLine(facts, (id) => `data-project-action="summary-jump" data-jump="${id}"`), /<a href="#" data-project-action="summary-jump" data-jump="members">/);

@@ -30,18 +30,6 @@
   min-width: 0;
 }
 
-.composer-input::-webkit-scrollbar {
-  width: 6px;
-}
-
-.composer-input::-webkit-scrollbar-thumb {
-  border-radius: var(--radius-pill);
-  background: var(--widget-composer-scrollbar-color);
-}
-
-.composer-input::-webkit-scrollbar-track {
-  background: transparent;
-}
 .inv-context-details-popover {
   width: min(320px, calc(100vw - 32px));
   padding: var(--space-5);

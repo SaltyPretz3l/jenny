@@ -146,3 +146,47 @@ def test_operation_callback_preserves_check_and_exposes_internal_resource_acquir
     assert sent[1]["params"]["kind"] == "tool"
     assert sent[1]["params"]["phase"] == "admit"
     assert lease is not None
+
+
+def _granted_callback(context: Any, extra: dict[str, Any]) -> Any:
+    def factory(rpc_id: int, **_kwargs: Any) -> _Reader:
+        return _Reader({"id": rpc_id, "result": {
+            "schema_version": 1, "status": "granted", "operation_id": "call_7", **extra,
+        }})
+
+    return build_operation_admission_callback(
+        request_id="request_1", session_id="session_1", execution_context=context,
+        write_message=lambda _message: None, response_reader_factory=factory, cancel_handle=None,
+    )
+
+
+def test_granted_read_carries_its_external_read_grant_for_that_call_only(tmp_path: Path) -> None:
+    # Row 252: the outside file a file access rule allows rides on this call's envelope only.
+    context = _context(tmp_path.resolve())
+    outside = str((tmp_path.parent / "reference.md").resolve())
+    for tool_name, kind in (("read_file", "file"), ("read_file", "folder"), ("grep_search", "folder")):
+        grant = {"version": 1, "kind": kind, "path": outside}
+        callback = _granted_callback(context, {"external_read": grant})
+        envelope = callback(operation_id="call_7", tool_name=tool_name, arguments={"path": outside})
+        assert envelope["external_read"] == grant
+    assert "external_read" not in context.to_wire()
+
+
+@pytest.mark.parametrize(("tool_name", "grant"), [
+    ("write_file", {"version": 1, "kind": "file", "path": "/elsewhere/a.md"}),
+    ("edit_file", {"version": 1, "kind": "folder", "path": "/elsewhere"}),
+    # A listing or a search rides only on a folder grant.
+    ("list_dir", {"version": 1, "kind": "file", "path": "/elsewhere/a.md"}),
+    ("read_file", {"version": 2, "kind": "file", "path": "/elsewhere/a.md"}),
+    ("read_file", {"version": 1, "path": "/elsewhere/a.md"}),
+    ("read_file", {"version": 1, "kind": "file", "path": "relative/a.md"}),
+    ("read_file", {"version": 1, "kind": "file", "path": "/elsewhere/a.md", "extra": True}),
+])
+def test_external_read_grant_on_another_tool_or_malformed_refuses_the_call(
+    tmp_path: Path, tool_name: str, grant: dict[str, Any],
+) -> None:
+    if grant["path"].startswith("/"):
+        grant = {**grant, "path": str(tmp_path.parent.resolve() / "a.md")}
+    callback = _granted_callback(_context(tmp_path.resolve()), {"external_read": grant})
+    with pytest.raises(MCPError, match="malformed"):
+        callback(operation_id="call_7", tool_name=tool_name, arguments={"path": "a.md"})

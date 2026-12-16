@@ -109,6 +109,8 @@ def strip_interpolations(content: str) -> tuple[str, list[str]]:
 
 
 def is_icon_only(content: str) -> bool:
+    if re.search(r"<selectedcontent\b", content, flags=re.IGNORECASE):
+        return False
     content, expressions = strip_interpolations(content)
     content = re.sub(r"<!--.*?-->", "", content, flags=re.DOTALL)
     content = re.sub(r"<svg\b[^>]*>.*?</svg\s*>", "", content, flags=re.IGNORECASE | re.DOTALL)

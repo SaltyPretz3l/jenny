@@ -20,12 +20,19 @@
   /* Sidebar & Actions (shared with chat-hover-action) */
   --widget-item-active-bg: linear-gradient(180deg, rgba(109, 130, 255, 0.1), rgba(109, 130, 255, 0.04));
   --widget-item-active-border: rgba(129, 145, 214, 0.16);
-  --widget-badge-bg: rgba(255, 255, 255, 0.05);
   --widget-action-bg: rgba(255, 255, 255, 0.04);
   --widget-action-hover-bg: rgba(109, 130, 255, 0.12);
   --widget-action-hover-border: rgba(123, 138, 214, 0.24);
   --widget-action-hover-color: #f3f4fc;
   --widget-scrollbar-color: rgba(115, 123, 153, 0.28);
+  /* Row 255: the shared slim scrollbar (renderer/inventory/inventory.css, .inv-scroll-slim): a 6px thumb inside a
+     12px transparent lane, 32px long at least; its strength is primary text at rest, under the pointer and held. */
+  --scrollbar-lane: 12px;
+  --scrollbar-inset: 3px;
+  --scrollbar-thumb-min: 32px;
+  --scrollbar-thumb-rest: 42%;
+  --scrollbar-thumb-hover: 65%;
+  --scrollbar-thumb-held: 84%;
   --widget-collapsed-item-color: #f3f4fc;
 
   /* Chat Meta */
@@ -53,7 +60,6 @@
   --widget-composer-signal-border: rgba(95, 108, 150, 0.18);
   --widget-token-pill-bg: rgba(22, 26, 39, 0.54);
   --widget-token-pill-color: #7f88ab;
-  --widget-composer-scrollbar-color: rgba(121, 136, 196, 0.62);
 
   /* Hero / Sprites */
   --widget-sprite-color: rgba(239, 243, 255, 0.94);
@@ -140,5 +146,4 @@
 
   /* Activity States */
   --widget-activity-pending-color: #e6ecff;
-  --widget-activity-pulse-color: rgba(124, 147, 255, 0.14);
 }

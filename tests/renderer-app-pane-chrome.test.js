@@ -118,19 +118,8 @@ test('syncPaneComposer drives Send/Stop/queued copy from the pane session', (t) 
   assert.equal(rig.pane.sendButton.disabled, false);
   assert.ok(rig.pane.sendButton.classList.contains('composer-send-queue'));
   assert.ok(rig.pane.sendButton.classList.contains('composer-send-queue--icon'));
-  const line = rig.rootEl.querySelector('[data-chat-node="composerModeChips"] > .composer-status-line');
-  assert.equal(line.getAttribute('role'), 'status');
-  assert.equal(line.textContent, 'Enter queues your message (runs in Ask)', 'the status line, in the pane\'s own row');
-  // Row 206 C7: a live step row in the pane's timeline changes nothing: the line never names a step.
-  rig.pane.dom.chatTimeline = rig.doc.createElement('div');
-  rig.pane.dom.chatTimeline.innerHTML = '<div class="turn-row-list" data-turn-live="true"><div class="chat-row" data-row-kind="tool_call">'
-    + '<div class="tool-call-row" data-tool-status="running"><span class="tool-call-name">Run command</span></div></div></div>';
-  rig.chrome.syncPaneComposer(rig.pane);
-  assert.equal(line.textContent, 'Enter queues your message (runs in Ask)', 'the second pane\'s line does not read the running step');
-  // A running reply with no draft adds nothing under the box (2026-12-05): the steady line and Stop say it.
-  rig.pane.dom.chatInput.value = '';
-  rig.chrome.syncPaneComposer(rig.pane);
-  assert.equal(rig.rootEl.querySelector('[data-chat-node="composerModeChips"] > .composer-status-line'), null);
+  // 2026-12-15 (owner): no status line under the box.
+  assert.equal(rig.rootEl.querySelector('.composer-status-line'), null);
   assert.ok(!rig.pane.stopButton.classList.contains('hidden'));
   assert.equal(rig.pane.stopButton.disabled, false);
   assert.equal(rig.pane.queuedNotice.textContent, '2 queued');
@@ -146,12 +135,10 @@ test('syncPaneComposer disables Send without a draft, enables it for a queued fi
   assert.equal(rig.pane.sendButton.disabled, true, 'empty draft, no files');
   assert.equal(rig.pane.sendButton.textContent, '↑');
   assert.ok(rig.pane.stopButton.classList.contains('hidden'));
-  assert.equal(rig.rootEl.querySelector('.composer-status-line'), null, 'no reply running, no status line');
   const waitingRig = makeRig(t, { calls: { isSessionStreaming: () => true, hasPendingToolApproval: () => true } });
   buildPane(waitingRig);
   waitingRig.chrome.syncPaneComposer(waitingRig.pane);
-  assert.equal(waitingRig.rootEl.querySelector('.composer-status-line').textContent, 'Waiting for your answer above.');
-  assert.ok(waitingRig.rootEl.querySelector('.composer-status-line .status-dot--pending'));
+  assert.equal(waitingRig.rootEl.querySelector('.composer-status-line'), null, 'the approval card says it waits');
   rig.state.backend.phase = 'ready';
   const filesRig = makeRig(t, { calls: { getQueuedAttachments: () => [{ id: 'f' }] } });
   buildPane(filesRig);
@@ -178,27 +165,6 @@ test('syncPaneComposer disables Send without a draft, enables it for a queued fi
   // Row 206 C11: the message box stays usable while an approval waits, as in the first pane, so it keeps the focus; Send waits.
   assert.equal(approvalRig.pane.dom.chatInput.disabled, false);
   assert.equal(approvalRig.pane.sendButton.disabled, true);
-});
-
-test('syncPaneComposer tells a split pane\'s question picks instead of repeating that the card waits', (t) => {
-  const flow = require('../renderer/chat/renderer-send-flow-helpers');
-  globalThis.rendererSendFlowHelpers = { ...flow, findPendingUserQuestionRef: (messages, streamId) => (messages.length && streamId === 'stream-b' ? 'question_ref_1' : '') };
-  globalThis.rendererMultiStreamController = { getStreamIdForSession: (id) => (id === 'b' ? 'stream-b' : '') };
-  let picks = 0;
-  globalThis.rendererUserQuestionsActions = { collectUserQuestionAnswers: () => [], countUserQuestionPicks: () => picks };
-  t.after(() => { delete globalThis.rendererSendFlowHelpers; delete globalThis.rendererMultiStreamController; delete globalThis.rendererUserQuestionsActions; });
-  const rig = makeRig(t, { calls: { isSessionStreaming: () => true, getSessionMessages: () => [{ id: 'm1' }] } });
-  buildPane(rig);
-  rig.rootEl.insertAdjacentHTML('beforeend', '<div class="user-questions-block" data-question-ref="question_ref_1"></div>');
-  const line = () => rig.rootEl.querySelector('.composer-status-line');
-  rig.chrome.syncPaneComposer(rig.pane);
-  assert.equal(line(), null, 'no picks: the card above says it waits, and the line adds nothing');
-  picks = 2;
-  rig.chrome.syncPaneComposer(rig.pane);
-  assert.equal(line().textContent, 'Anything you type is sent with your 2 picks');
-  rig.pane.dom.chatInput.value = 'but not on Fridays';
-  rig.chrome.syncPaneComposer(rig.pane);
-  assert.equal(line().textContent, 'Sends with your 2 picks');
 });
 
 test('syncPaneComposer ignores a missing pane or input and syncs the rail once when present', (t) => {
@@ -374,4 +340,21 @@ test('insertButton appends to the host and returns the new node, null without a 
   assert.equal(button, host.lastElementChild);
   assert.equal(button.className, 'x');
   assert.equal(rig.chrome.insertButton(null, { className: 'x' }), null);
+});
+
+test('JB-046: text handed back to the chat shown in pane 1 appears in its empty box, never over typed text', (t) => {
+  const rig = draftRig(t);
+  rig.panes.set(1, rig.pane);
+  rig.chrome.showPaneDraft(rig.pane, 'b');
+  assert.equal(rig.pane.dom.chatInput.value, '');
+  rig.store.set('b', 'handed back');
+  const send = (id) => rig.doc.dispatchEvent(new rig.doc.defaultView.CustomEvent('jenny:composer-draft-returned', { detail: { sessionId: id } }));
+  send('other');
+  assert.equal(rig.pane.dom.chatInput.value, '', 'another chat leaves the box alone');
+  send('b');
+  assert.equal(rig.pane.dom.chatInput.value, 'handed back');
+  rig.pane.dom.chatInput.value = 'typed';
+  rig.store.set('b', 'again');
+  send('b');
+  assert.equal(rig.pane.dom.chatInput.value, 'typed');
 });

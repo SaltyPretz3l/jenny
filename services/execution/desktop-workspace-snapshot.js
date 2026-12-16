@@ -13,8 +13,10 @@ const OMITTED_PATH_CHARS = 512;
 function sandboxOmitSensitive(env = process.env) {
   return isFeatureEnabledByDefault(env.JENNY_ENABLE_SANDBOX_OMIT_SENSITIVE, true);
 }
-function isOmittedEntry(isDirectory, name, relative) {
-  return isDirectory ? isSensitiveDirectoryName(name) : isSensitiveFileParts(String(relative).split('/'));
+// A folder is judged by every folder on its path, as a file is (JB-030): `.ssh/sub` is inside `.ssh`.
+function isOmittedEntry(isDirectory, relative) {
+  const parts = String(relative).split('/');
+  return isDirectory ? parts.some((part) => isSensitiveDirectoryName(part)) : isSensitiveFileParts(parts);
 }
 // The bounded list a receipt and the result text carry, and the true total.
 function omittedSummary(paths) {
@@ -89,7 +91,7 @@ async function stageWorkspaceSnapshot({ root, stagingRoot, forbiddenRoots = [], 
       const initial = await fs.lstat(input);
       observed.push([input, initial]);
       if (initial.isSymbolicLink() || !inside(root, await fs.realpath(input))) throw sandboxError('snapshot_link_rejected');
-      if (omitSensitive && isOmittedEntry(initial.isDirectory(), entry.name, relative)) {
+      if (omitSensitive && isOmittedEntry(initial.isDirectory(), relative)) {
         omittedPaths.push(relative);
         continue;
       }

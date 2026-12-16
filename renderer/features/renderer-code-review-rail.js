@@ -248,6 +248,7 @@
       chatLines = chatLines || (typeof factory === 'function' ? factory({
         getBridge: getChatWorkspace, getSessionId: () => normalizeId(getActiveSessionId()), escapeHtml, actionButton: globalThis.inventoryActionButton,
         fileDiffView: globalThis.rendererFileDiffView, codeHighlight: globalThis.rendererCodeHighlight, log: appendClientLog, onChange: () => view?.render?.(),
+        onProbe: (item) => view?.refreshDiff(item),
       }) : null);
       const html = chatLines?.renderDiff?.(change, view?.getHistory?.(), extra);
       return html || (typeof renderDiffBody === 'function' ? renderDiffBody(change, extra) : '');
@@ -477,7 +478,7 @@
     }
 
     // The switch's two pages share one host: the working tree page or the ledger view.
-    function applyScope() {
+    function applyScope(target) {
       if (!pageEl || !hostEl || !workingTreeEl) return;
       const page = ensureWorkingTree();
       // Working tree and Whole branch share the git page; only This chat shows the ledger.
@@ -486,7 +487,7 @@
       if (!page) {
         workingTreeEl.hidden = true;
         hostEl.hidden = false;
-        view?.mount(hostEl);
+        view?.mount(hostEl, target);
         return;
       }
       workingTreeEl.hidden = false;
@@ -501,7 +502,7 @@
       }
       hostEl.hidden = gitPage;
       if (gitPage) view?.unmount();
-      else view?.mount(hostEl);
+      else view?.mount(hostEl, target);
       if (pendingFocus && pageScope === 'working_tree') {
         pendingFocus = false;
         workingTreeEl.querySelector('[data-changes-scope-menu]')?.focus?.({ preventScroll: true });
@@ -534,14 +535,10 @@
         return;
       }
       ensurePictures();
-      applyScope();
-      if (pageScope !== 'this_chat') return;
-      if (pendingReveal) {
-        const reveal = pendingReveal;
-        pendingReveal = null;
-        if (reveal.scope === 'suggested') view.revealSuggested({ toolCallId: reveal.toolCallId });
-        else view.reveal(reveal);
-      }
+      const reveal = pageScope === 'this_chat' ? pendingReveal : null;
+      if (reveal) pendingReveal = null;
+      applyScope(reveal?.scope === 'suggested' ? null : reveal);
+      if (reveal?.scope === 'suggested') view.revealSuggested({ toolCallId: reveal.toolCallId });
     }
 
     function handleRailKeydown(event) {

@@ -58,9 +58,9 @@ test.beforeEach(() => coreRenderers.resetApprovalRulesCache());
 test('buildApprovalRuleRows lists per-tool policies then path-scoped rules with plain-language labels', () => {
   const rows = coreRenderers.buildApprovalRuleRows(savedFixture());
   assert.deepEqual(rows.map((row) => [row.kind, row.key, row.label, row.detail]), [
-    ['tool', 'run_command', 'Always allow: run_command', 'every call'],
-    ['tool', 'delete_file', 'Never allow: delete_file', 'every call'],
-    ['rule', 'always-allow:write_file:abc123def456', 'Always allow: write_file', 'for docs/a.md'],
+    ['tool', 'run_command', 'Always allow: run_command', 'every call · Every project'],
+    ['tool', 'delete_file', 'Never allow: delete_file', 'every call · Every project'],
+    ['rule', 'always-allow:write_file:abc123def456', 'Always allow: write_file', 'for docs/a.md · Every project'],
   ]);
   assert.deepEqual(coreRenderers.buildApprovalRuleRows(null), []);
 });
@@ -185,7 +185,7 @@ test('review notice persists and expansion never grants permission', async () =>
   assert.deepEqual(h.calls, []);
   assert.equal(h.container.querySelector('private'), null);
   assert.match(h.container.textContent, /docs\/<private>\.md/);
-  assert.match(h.container.textContent, /"action":"create"/);
+  assert.doesNotMatch(h.container.textContent, /"action"/, 'the review row says its match in words, not JSON');
   assert.equal(h.container.querySelector('[data-decision="auto"]').disabled, true);
   await coreRenderers.renderApprovalRules({ ...h.options, force: true });
   assert.ok(h.container.querySelector('[data-permission-review-notice]'));

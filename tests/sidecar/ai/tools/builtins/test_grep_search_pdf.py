@@ -142,6 +142,12 @@ def test_grep_skips_ocr_past_the_file_budget_and_counts_the_page(
     assert result.metadata["total_match_count"] == 0
     assert "PDF page(s)" in result.output
     assert result.metadata["scan_complete"] is False
+    # A zero-match result with skipped pages must not read as a complete negative.
+    body = result.output.split("\n\n", 1)[1]
+    assert body.splitlines()[0] == (
+        "PARTIAL SEARCH: 1 PDF page(s) were not searched, so a missing match in those "
+        "pages proves nothing."
+    )
 
 
 def test_grep_ocrs_a_scanned_page_inside_the_budget(
@@ -150,13 +156,37 @@ def test_grep_ocrs_a_scanned_page_inside_the_budget(
     _write_image_only_pdf(tmp_path / "scan.pdf")
     calls = _fake_rapid(monkeypatch)
 
-    first = grep_module.grep_search_tool({"pattern": "Losses"}, _guard(tmp_path))
+    # A search aimed at PDFs runs OCR; the page is then cached for any search.
+    first = grep_module.grep_search_tool(
+        {"pattern": "Losses", "include_glob": "*.pdf"}, _guard(tmp_path)
+    )
     second = grep_module.grep_search_tool({"pattern": "Losses"}, _guard(tmp_path))
 
     assert len(calls) == 1
     for result in (first, second):
         assert result.metadata["skipped_pdf_pages"] == 0
         assert "scan.pdf:p1:L1:Losses" in result.output
+
+
+def test_a_directory_wide_grep_skips_ocr_and_says_how_to_search_scans(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Owner, 2026-12-15: OCR of fixture PDFs was most of a directory search's time.
+    _write_image_only_pdf(tmp_path / "scan.pdf")
+    _write_text_pdf(tmp_path / "text.pdf", [["Losses in text"]])
+    calls = _fake_rapid(monkeypatch)
+
+    result = grep_module.grep_search_tool({"pattern": "Losses"}, _guard(tmp_path))
+    single = grep_module.grep_search_tool(
+        {"pattern": "Losses", "path": "scan.pdf"}, _guard(tmp_path)
+    )
+
+    assert result.metadata["skipped_pdf_pages"] == 1
+    assert "text.pdf:p1:L1:Losses in text" in result.output
+    assert "a directory-wide search does not run it" in result.output
+    assert "include_glob to *.pdf" in result.output
+    assert len(calls) == 1
+    assert "scan.pdf:p1:L1:Losses" in single.output
 
 
 def test_grep_searches_a_page_read_file_already_recognized_without_budget(
@@ -387,7 +417,9 @@ def test_cached_ocr_page_is_not_served_without_opening_while_ocr_is_off(
 ) -> None:
     _write_image_only_pdf(tmp_path / "scan.pdf")
     _fake_rapid(monkeypatch)
-    first = grep_module.grep_search_tool({"pattern": "Losses"}, _guard(tmp_path))
+    first = grep_module.grep_search_tool(
+        {"pattern": "Losses", "include_glob": "*.pdf"}, _guard(tmp_path)
+    )
     assert "scan.pdf:p1:L1:Losses" in first.output
     opens = _count_opens(monkeypatch)
     monkeypatch.setenv("JENNY_ENABLE_PDF_OCR", "0")

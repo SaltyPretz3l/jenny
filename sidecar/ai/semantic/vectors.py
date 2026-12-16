@@ -148,18 +148,7 @@ def pack_matrix(
     numpy = load_numpy()
     if numpy is None:
         raise RuntimeError("packing a vector matrix needs numpy")
-    width = dim * 4
-    zero = bytes(width)
-    usable = [len(row[1]) == width and _usable_norm(row[2]) for row in rows]
-    matrix = numpy.frombuffer(
-        b"".join(row[1] if ok else zero for row, ok in zip(rows, usable, strict=True)),
-        dtype=numpy.float32,
-    ).reshape(len(rows), dim)
-    norms = numpy.asarray(
-        [float(row[2]) if ok else 1.0 for row, ok in zip(rows, usable, strict=True)],
-        dtype=numpy.float64,
-    )
-    mask = numpy.asarray(usable, dtype=bool)
+    matrix, norms, mask = _pack_arrays(numpy, rows, dim)
     norms.setflags(write=False)
     mask.setflags(write=False)
     return VectorMatrix(
@@ -171,6 +160,95 @@ def pack_matrix(
         complete=complete,
         extra=extra,
     )
+
+
+def _pack_arrays(numpy: Any, rows: Sequence[Sequence[Any]], dim: int) -> tuple[Any, Any, Any]:
+    """``(matrix, norms, usable)`` arrays for ``rows``; an unusable row is a zero row."""
+    width = dim * 4
+    zero = bytes(width)
+    usable = [len(row[1]) == width and _usable_norm(row[2]) for row in rows]
+    matrix = numpy.frombuffer(
+        b"".join(row[1] if ok else zero for row, ok in zip(rows, usable, strict=True)),
+        dtype=numpy.float32,
+    ).reshape(len(rows), dim)
+    norms = numpy.asarray(
+        [float(row[2]) if ok else 1.0 for row, ok in zip(rows, usable, strict=True)],
+        dtype=numpy.float64,
+    )
+    return matrix, norms, numpy.asarray(usable, dtype=bool)
+
+
+class MatrixBuilder:
+    """Packs ``(key, blob, norm, ...)`` pages straight into one float32 matrix.
+
+    A search that packs a whole row list holds every SQLite blob and the joined
+    matrix buffer at once; packing each fetched page into preallocated arrays
+    keeps only one page of blobs beside the matrix.
+    ``reserve`` sizes the arrays from a bounded row count; more rows than
+    reserved grow them, fewer are trimmed by ``finish``. Needs numpy.
+    """
+
+    def __init__(self, dim: int, *, group_field: int | None = None) -> None:
+        numpy = load_numpy()
+        if numpy is None:
+            raise RuntimeError("packing a vector matrix needs numpy")
+        self._numpy = numpy
+        self._dim = dim
+        self._group_field = group_field
+        self._keys: list[Any] = []
+        self._groups: list[Any] = []
+        self._filled = 0
+        self._matrix = numpy.empty((0, dim), dtype=numpy.float32)
+        self._norms = numpy.empty(0, dtype=numpy.float64)
+        self._usable = numpy.empty(0, dtype=bool)
+
+    @staticmethod
+    def available() -> bool:
+        """Whether numpy is importable, so a search can pack its rows a page at a time."""
+        return load_numpy() is not None
+
+    def reserve(self, rows: int) -> None:
+        """Make room for ``rows`` rows in all (called before the first page)."""
+        if rows > len(self._norms):
+            self._resize(rows)
+
+    def add(self, page: Sequence[Sequence[Any]]) -> None:
+        if not page:
+            return
+        start, end = self._filled, self._filled + len(page)
+        if end > len(self._norms):
+            self._resize(max(end, 2 * len(self._norms)))
+        matrix, norms, usable = _pack_arrays(self._numpy, page, self._dim)
+        self._matrix[start:end] = matrix
+        self._norms[start:end] = norms
+        self._usable[start:end] = usable
+        self._keys.extend(row[0] for row in page)
+        if self._group_field is not None:
+            self._groups.extend(row[self._group_field] for row in page)
+        self._filled = end
+
+    def finish(self, *, complete: bool, extra: Any = None) -> VectorMatrix:
+        """The packed rows as a read-only :class:`VectorMatrix` (the builder is spent)."""
+        if self._filled != len(self._norms):
+            self._resize(self._filled)
+        for array_ in (self._matrix, self._norms, self._usable):
+            array_.setflags(write=False)
+        packed = VectorMatrix(
+            keys=tuple(self._keys), groups=tuple(self._groups), matrix=self._matrix,
+            norms=self._norms, usable=self._usable, complete=complete, extra=extra,
+        )
+        self._keys, self._groups = [], []
+        return packed
+
+    def _resize(self, rows: int) -> None:
+        numpy, filled = self._numpy, self._filled
+        matrix = numpy.empty((rows, self._dim), dtype=numpy.float32)
+        norms = numpy.empty(rows, dtype=numpy.float64)
+        usable = numpy.empty(rows, dtype=bool)
+        matrix[:filled] = self._matrix[:filled]
+        norms[:filled] = self._norms[:filled]
+        usable[:filled] = self._usable[:filled]
+        self._matrix, self._norms, self._usable = matrix, norms, usable
 
 
 def group_mask(groups: Sequence[Any], keep: Callable[[Any], bool]) -> list[bool]:

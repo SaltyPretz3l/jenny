@@ -199,7 +199,11 @@
       return -1;
     }
 
+    // JB-029: one composer send is in flight until the box is cleared (onSendBegun) or the send settles.
+    let sendInFlight = false;
+
     async function handleSend() {
+      if (sendInFlight) return;
       const prompt = chatInput.value.trim();
       const paneSessionId = sessionContext.getSessionId();
       const activeSession = (Array.isArray(state?.sessions) ? state.sessions : [])
@@ -221,7 +225,14 @@
         }
         return;
       }
-      await startPromptSend(prompt, { restoreInputOnError: true, attachImageEditDraft: true });
+      sendInFlight = true;
+      let latched = true;
+      const release = () => { if (latched) { latched = false; sendInFlight = false; } };
+      try {
+        await startPromptSend(prompt, { restoreInputOnError: true, attachImageEditDraft: true, onSendBegun: release });
+      } finally {
+        release();
+      }
     }
 
     function handleInteractiveOptionSelect(batchId, questionId, optionId) {

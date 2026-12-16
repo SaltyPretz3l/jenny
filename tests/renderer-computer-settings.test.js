@@ -96,7 +96,7 @@ test('renders the Stop key row, the subheading, the copy and the Add button', as
   assert.doesNotMatch(host.textContent, /Another program holds this key/);
   assert.equal(host.querySelector('.cu-subheading').textContent, 'Your programs');
   assert.match(host.textContent, /Programs with no Start menu entry, such as your own builds\. Jenny may start only these and Start menu programs, and still asks first\./);
-  assert.match(host.querySelector('.settings-primary').textContent, /Add program\u2026/);
+  assert.match(host.querySelector('.btn.btn--primary').textContent, /Add program\u2026/);
   assert.equal(host.querySelector('input'), null, 'the Stop key is shown, never editable');
 });
 
@@ -126,12 +126,12 @@ test('lists each program with its name, an ellipsis path with the full path in t
   assert.equal(path.textContent, PROGRAMS[0].path);
   assert.equal(path.getAttribute('title'), PROGRAMS[0].path);
   assert.match(path.className, /cu-program-path/);
-  assert.equal(list[1].querySelector('.settings-secondary').textContent.trim(), 'Remove');
+  assert.equal(list[1].querySelector('.btn.knowledge-folders-remove-btn').textContent.trim(), 'Remove');
 });
 
 test('Remove calls removeProgram with the path and drops the row at once', async (t) => {
   const { doc, bridge } = await mount(t);
-  rows(doc)[0].querySelector('.settings-secondary').click();
+  rows(doc)[0].querySelector('.knowledge-folders-remove-btn').click();
   assert.equal(rows(doc).length, 1, 'dropped before the bridge answers');
   await settle();
   assert.deepEqual(bridge.calls.removeProgram, [{ path: PROGRAMS[0].path }]);

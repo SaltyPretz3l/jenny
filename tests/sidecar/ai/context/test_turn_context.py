@@ -195,6 +195,7 @@ def test_board_block_rides_the_trailing_row_and_leaves_the_leading_run_alone() -
     board = {"kind": "board", "content": "## Board\nBoard now:\nboard Plan\nnote n1 Ship it"}
 
     assert "board" not in tc.LEADING_CONTEXT_BLOCK_KINDS
+    assert "session_evidence" not in tc.LEADING_CONTEXT_BLOCK_KINDS  # per-turn: trails
     with_board = tc.split_context_blocks(_config("ollama"), (personality, board))
     without = tc.split_context_blocks(_config("ollama"), (personality,))
     assert with_board == ((personality,), (board,))

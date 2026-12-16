@@ -31,7 +31,7 @@ function buildDom() {
           </label>
         </div>
         <div class="settings-actions">
-          <button id="appearanceResetButton" class="settings-secondary" type="button">Reset Appearance</button>
+          <button id="appearanceResetButton" class="btn" type="button">Reset Appearance</button>
         </div>
       </section>
     </body></html>`,

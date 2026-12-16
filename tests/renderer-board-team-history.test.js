@@ -375,6 +375,8 @@ test('deleted boards: an admin gets the closed toggle with the count; writers an
   const block = m.q('[data-board-team-deleted]');
   const toggle = block.querySelector('[data-board-team-deleted="toggle"]');
   assert.deepEqual([toggle.tagName, toggle.getAttribute('aria-expanded'), toggle.textContent.trim(), block.querySelector('ul')], ['BUTTON', 'false', '3 deleted boards', null]);
+  assert.equal(toggle.querySelectorAll(':scope > .inv-disclosure-chevron').length, 1, 'one shared chevron, a direct child of the toggle');
+  assert.equal(toggle.querySelector('svg'), null, 'no private SVG chevron');
   assert.equal(block.nextElementSibling, m.q('[data-board-team-foot]'), 'just before the team foot line');
   assert.equal(m.q('[data-board-list]').lastElementChild, m.q('[data-board-team-foot]'));
   toggle.click();

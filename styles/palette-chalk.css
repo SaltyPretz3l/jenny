@@ -177,7 +177,6 @@
   /* Sidebar & item states */
   --widget-item-active-bg: #dce2e8;
   --widget-item-active-border: rgba(21, 24, 28, 0.14);
-  --widget-badge-bg: rgba(21, 24, 28, 0.05);
   --widget-action-bg: rgba(21, 24, 28, 0.05);
   --widget-action-hover-bg: rgba(31, 111, 168, 0.10);
   --widget-action-hover-border: rgba(31, 111, 168, 0.32);
@@ -231,7 +230,6 @@
   --widget-select-option-bg: var(--bg-surface);
   --widget-select-option-color: #283039;
   --widget-composer-meta-color: #67717d;
-  --widget-composer-scrollbar-color: rgba(21, 24, 28, 0.36);
   --widget-token-pill-bg: rgba(21, 24, 28, 0.06);
   --widget-token-pill-color: #47505b;
 
@@ -265,7 +263,6 @@
 
   /* Activity states */
   --widget-activity-pending-color: #17598a;
-  --widget-activity-pulse-color: rgba(31, 111, 168, 0.12);
 
   /* Sprite activity dot — light-ground inks (light sheets only) */
   --sprite-dot-active: #1f6fa8;

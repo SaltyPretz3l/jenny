@@ -6,27 +6,19 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { JSDOM } = require('jsdom');
 
 const steps = require('../renderer/team/renderer-team-turn-steps');
 const { toLocalMessages } = require('../renderer/team/renderer-team-turn-pop');
 const adapter = require('../renderer/team/renderer-team-turn-adapter');
-const toolRows = require('../renderer/chat/renderer-turn-row-tool-render-utils');
 const { S1, DOT, MAYA, LENA, message, approval, snapshot, flush } = require('./helpers/team-project-renderer-host');
 const { mount } = require('./helpers/team-conversation-mount');
 
 globalThis.inventory = { ...(globalThis.inventory || {}), actionButton: require('../renderer/inventory/action-button') };
 
-const TURN = 'turn_1';
-const KEY = 'team-proj-1-conv-1';
+const { TURN, page, parse, use, result, countDetailRegistrations } = require('./helpers/team-turn-fixtures');
+
 const HOSTILE = '<img src=x onerror=alert(1)>';
-const page = () => new JSDOM('<!doctype html><body><div id="host"></div></body>').window.document;
-const parse = (doc, html) => { const el = doc.createElement('div'); el.innerHTML = html; return el; };
-const use = (id, name, input, over = {}) => ({ id, role: 'assistant', kind: 'tool_use', content: name, status: 'complete', turn_id: TURN,
-  tool_call: { call_id: 'call_' + id, tool_name: name, input_json: JSON.stringify(input), status: 'complete', ...over } });
-const result = (id, name, over = {}) => ({ id: id + '_r', role: 'tool', kind: 'tool_result', content: '', status: 'complete', turn_id: TURN,
-  tool_result: { call_id: 'call_' + id, tool_name: name, output_text: 'ok', is_error: false, duration_ms: 12, ...over } });
-const read = (doc, host, over = {}) => steps.read({ messages: toLocalMessages(host), doc, sessionKey: KEY, turnId: TURN, ...over });
+const read = (doc, host, over = {}) => steps.read({ messages: toLocalMessages(host), turnId: TURN, ...over });
 
 // ------------------------------------------------------------------ the module alone
 
@@ -70,25 +62,24 @@ test('read: hostile names, paths and output make no element or attribute, and no
 
 test('read: nothing to draw is the empty model; a line keeps no lazy details in the local chat\'s store', () => {
   const doc = page();
-  for (const model of [read(doc, []), read(doc, [{ id: 'a1', role: 'assistant', content: 'Hi', status: 'complete', turn_id: TURN }]), steps.read({ messages: toLocalMessages([use('t1', 'read_file', { path: 'a' })]), doc: null, sessionKey: KEY, turnId: TURN })]) {
+  for (const model of [read(doc, []), read(doc, [{ id: 'a1', role: 'assistant', content: 'Hi', status: 'complete', turn_id: TURN }])]) {
     assert.deepEqual([model.count, model.sentence, model.rows.length], [0, '', 0]);
     assert.deepEqual(steps.workHtml(model, { turnId: TURN, open: true }), { html: '', body: '' });
   }
-  // The same turn drawn by the panel's builder registers a context per row; the lines' own keys hold none after `read`.
+  // Row 249: the lines are data; no document is needed to read them.
   const pop = require('../renderer/team/renderer-team-turn-pop');
+  assert.equal(steps.read({ messages: toLocalMessages([use('t1', 'read_file', { path: 'a' })]), turnId: TURN }).count, 1);
+  // The panel's builder puts a context in the lazy-detail store per row; a line puts none.
   const local = toLocalMessages([use('t9', 'read_file', { path: 'a.txt' }), result('t9', 'read_file')]);
-  const holder = parse(doc, pop.turnBodyHtml({ messages: local, doc, sessionKey: KEY + '|steps', turnId: TURN }));
-  const rowKey = holder.querySelector('[data-tool-row-key]').getAttribute('data-tool-row-key');
-  assert.equal(toolRows.materializeToolRowDetails(rowKey).ok, true, 'the panel\'s builder keeps one');
-  steps.read({ messages: local, doc, sessionKey: KEY, turnId: TURN });
-  assert.equal(toolRows.materializeToolRowDetails(rowKey).reason, 'missing_render_context', 'a line never registers one');
+  assert.equal(countDetailRegistrations(() => pop.turnBodyHtml({ messages: local, doc, sessionKey: 'k', turnId: TURN })), 1, 'the probe sees the store');
+  assert.equal(countDetailRegistrations(() => steps.read({ messages: local, turnId: TURN })), 0, 'a line never registers one');
 });
 
 test('read: a running tool with no saved row yet is a line; the turn\'s live flag reaches the chain', () => {
   const doc = page();
   const saved = toLocalMessages([use('t1', 'read_file', { path: 'a.txt' }), result('t1', 'read_file')]);
   const live = adapter.liveToolMessages([{ id: 'call_t1', name: 'read_file', state: 'done' }, { id: 'call_live', name: 'write_file', state: 'running' }], ['call_t1'], TURN, adapter.nextEventSeq(saved));
-  const model = steps.read({ messages: saved.concat(live), doc, sessionKey: KEY, turnId: TURN, live: true });
+  const model = steps.read({ messages: saved.concat(live), turnId: TURN, live: true });
   assert.deepEqual(model.rows.map((row) => [row.id, row.status]), [['call_t1', model.rows[0].status], ['call_live', 'running']]);
   assert.equal(model.notRun, null, 'a running step is not one that did not run');
 });
@@ -102,6 +93,8 @@ test('workHtml: the heading is a button with aria-expanded; folded it adds the a
   const head = parse(doc, folded.html).firstElementChild;
   assert.deepEqual([head.tagName, head.getAttribute('aria-expanded'), head.getAttribute('aria-controls'), head.dataset.projectAction, head.dataset.turnId], ['BUTTON', 'false', 'b1', 'steps-toggle', TURN]);
   assert.equal(head.firstElementChild.textContent, model.sentence);
+  assert.equal(head.querySelectorAll(':scope > .inv-disclosure-chevron').length, 1, 'one shared chevron, a direct child of the head that carries aria-expanded');
+  assert.equal(head.querySelector('svg'), null, 'no private SVG chevron');
   assert.match(head.querySelector('.team-steps__counts').textContent, /· 1 approved$/, 'a denial is not an approval');
   const shut = parse(doc, folded.body).firstElementChild;
   assert.deepEqual([shut.hidden, shut.children.length], [true, 0], 'folded, no line is built');
@@ -111,7 +104,8 @@ test('workHtml: the heading is a button with aria-expanded; folded it adds the a
   const lines = [...parse(doc, open.body).querySelectorAll('.team-step')];
   assert.deepEqual(lines.map((line) => (line.querySelector('.tool-call-approval-note') || { textContent: '' }).textContent), ['✓ Allowed by You · 2:07 PM', 'Denied by Maya · 2:08 PM', '']);
   assert.deepEqual(lines.slice(0, 2).map((line) => line.querySelector('.tool-call-approval-note').getAttribute('data-approval-decision')), ['allowed', 'denied']);
-  assert.ok(lines[0].querySelector('.tool-call-status-cluster > .tool-call-approval-note:first-child'), 'the note closes the row, before the status');
+  // Local's cluster order (28d3d9f9c): line counts, then the affordance slot the note takes, then the status.
+  assert.ok(lines[0].querySelector('.tool-call-status-cluster > .tool-call-line-counts + .tool-call-approval-note'), 'the note closes the row, after the counts and before the status');
   // A member's name is text wherever it lands: "$" patterns in it are not a replacement's.
   const odd = '$`A$&$\'$$';
   const named = parse(doc, steps.workHtml(model, { turnId: TURN, open: true, notes: new Map([['call_t3', steps.noteHtml({ decision: 'allowed', name: odd, time: '2:09 PM' })]]) }).body);
@@ -229,7 +223,7 @@ test('row 221 C4: the heading toggles the steps and carries aria-expanded; folde
   assert.equal(rowOf(m, 'turn_2').querySelector('.team-live-line'), null, 'a settled turn has no live line');
 });
 
-test('row 221 C5: "Details" and a click on a step open the panel at that step, beside the chat; Escape and the × close it and return focus to "Details"', async (t) => {
+test('row 221 C5 / row 249 D2: "Details" and a click on a step open the panel at that step, beside the chat; Escape and the × return focus to who opened it', async (t) => {
   const m = mount(t, { open: settled() });
   await flush();
   const conv = m.q('.team-conv');
@@ -252,6 +246,15 @@ test('row 221 C5: "Details" and a click on a step open the panel at that step, b
   panel(m).querySelector('[data-tool-call-id="call_t1"] [data-tool-row-toggle]').click();
   assert.ok(panel(m).querySelector('[data-tool-call-id="call_t1"] .tool-call-approval-note[data-team-note]'), 'the panel draws its rows again and the note is still there');
   panel(m).querySelector('[data-pop-action="close"]').click();
+  assert.deepEqual([panel(m), active(m)], [null, lines(m)[1].querySelector('button')], 'row 249 D2: back to the step line that opened it');
+  lines(m)[0].querySelector('button').click();
+  key(m, active(m), 'Escape');
+  assert.deepEqual([panel(m), active(m)], [null, lines(m)[0].querySelector('button')], 'Escape too');
+  // Steps folded while the panel is open: the line is gone, so "Details" takes the focus.
+  lines(m)[0].querySelector('button').click();
+  head(m).click();
+  assert.equal(lines(m).length, 0);
+  key(m, panel(m).querySelector('[data-pop-action="close"]'), 'Escape');
   assert.deepEqual([panel(m), active(m)], [null, details(m)]);
   // "Hide details" closes it as well.
   details(m).click();
@@ -306,6 +309,63 @@ test('row 221 C5: the panel and Files share the side: opening the panel says so 
   assert.deepEqual(m.renders, draws);
 });
 
+// A "Reply in thread" control outside the log (a stand-in for any opener of another tab): a log redraw would disconnect
+// one inside it, and a stale opener only takes the focus while it is connected (row 249 review N4).
+const threadFrom = (m) => {
+  const reply = m.root.ownerDocument.createElement('button');
+  Object.assign(reply.dataset, { projectAction: 'thread-reply', rootId: 'u1', rootKind: 'turn' });
+  m.root.append(reply);
+  reply.click();
+  assert.equal(m.q('[data-col-pane="thread"]').hidden, false, 'the thread tab opened from it');
+  return reply;
+};
+const stripWork = (m) => m.q('[data-col-part="strip"] .inv-segmented-option[data-value="work"]');
+
+test('row 249 D2: a control a thread tab was opened from is not where Escape on the work panel sends the focus', async (t) => {
+  const m = mount(t, { open: settled() });
+  await flush();
+  threadFrom(m);
+  details(m).click();
+  assert.ok(panel(m), 'Details opened the work panel');
+  key(m, active(m), 'Escape');
+  assert.deepEqual([panel(m), active(m)], [null, details(m)], 'opened from Details: back to Details, never to the stale opener');
+});
+
+test('row 249 D2 (review F10, N3): Work picked on the strip, or a later turn by "next", after a thread tab sends Escape to Details', async (t) => {
+  for (const next of [false, true]) {
+    const m = mount(t, { open: settled() });
+    await flush();
+    details(m).click();
+    const reply = threadFrom(m);
+    stripWork(m).click();
+    assert.ok(panel(m), 'the strip brought Work back');
+    if (next) panel(m).querySelector('[data-pop-action="next"]').click();
+    key(m, panel(m), 'Escape');
+    assert.equal(panel(m), null);
+    assert.notEqual(active(m), reply, 'never the stale thread opener');
+    assert.equal(active(m), details(m, next ? 'turn_2' : 'turn_1'), 'the shown turn\'s Details');
+  }
+});
+
+test('row 249 D2 (review N2): the step line that opened the panel on a live turn takes Escape after the saved turn id replaces the stream\'s', async (t) => {
+  const m = mount(t, { open: { ok: true, snapshot: snapshot({ messages: [] }) } });
+  await flush();
+  m.event('chat_stream', { stream_id: 'stream_1', event: { type: 'started' } });
+  m.event('chat_stream', { stream_id: 'stream_1', event: { type: 'tool_use', call_id: 'call_live', tool_name: 'read_file' } });
+  m.frame();
+  const stepButton = () => m.q('[data-conv-region="live"] .team-steps__body [data-project-action="turn-step"][data-step-id="call_live"]');
+  const before = stepButton().dataset.turnId;
+  stepButton().click();
+  assert.ok(panel(m), 'the step opened the panel');
+  m.conv.push({ kind: 'snapshot', session_id: S1, snapshot: snapshot({ messages: [ask('u1', 'turn_1'), tool('live', 'turn_1', 'read_file', 'a.js')],
+    active_turn: { stream_id: 'stream_1', turn_id: 'turn_1', user_message_id: 'u1', status: 'running' } }) });
+  m.frame();
+  assert.ok(panel(m), 'the panel stays open on the renamed turn');
+  assert.notEqual(stepButton().dataset.turnId, before, 'the live turn now carries its saved id');
+  key(m, panel(m), 'Escape');
+  assert.deepEqual([panel(m), active(m)], [null, stepButton()], 'back to the step line');
+});
+
 test('row 145 C8: a finished command names its mode or its changed files, a failed one says its exit, never the raw result', () => {
   const doc = page();
   const finished = (metadata, extra = {}) => {
@@ -330,4 +390,156 @@ test('row 145 C8: a finished command names its mode or its changed files, a fail
   assert.equal(stepLine({ exit_code: 124, timed_out: true }, timed).querySelector('.tool-call-status-label').textContent, 'Timed out', 'the host said it timed out: the status says so');
   assert.equal(finished({}, timed)[1], 'timed out', 'a result that says so and no metadata: the words, not the raw result');
   assert.equal(finished({}, { output_text: 'ok' })[0], 'Run npm test', 'a result the host sent as plain text');
+});
+
+// ------------------------------------------------------------------ row 249 review, wave 1: the caches key on content
+
+const turnPop = require('../renderer/team/renderer-team-turn-pop');
+const { createChannel } = require('../renderer/team/renderer-team-project-channel');
+
+// A running or settled turn's channel, drawn from the host's messages; `draw(held)` is one snapshot (a page of fresh objects).
+function driver({ running = true } = {}) {
+  const st = { held: [], running };
+  const s = { snapshot: {}, stream: null, liveTurn: '', popTurn: '', announced: '', thought: new Map(), steps: new Map([[TURN, true]]), error: '', closed: false };
+  const channel = createChannel({ s, history: { messages: () => st.held, topHtml: () => '', more: () => false }, approvals: { pending: () => [], rowsHtml: () => '', receiptsHtml: () => '' },
+    queue: { entries: () => [] }, rows: { html: (items, o) => items.map((i) => (i.kind === 'turn' ? o.leadOf(i) : '')).join(''), keep() {} }, clock: () => 0, me: () => 'member_maya',
+    nameOf: () => '', role: () => 'writer', mayWrite: () => true, canStop: () => true, running: () => st.running, streamId: () => '', asking: () => [], projectName: () => 'P',
+    modelName: (m) => m || '', liveText: () => '', notes: () => [] });
+  return { s, draw(held, run = st.running, tools = null) {
+    Object.assign(st, { held, running: run });
+    s.stream = tools ? { id: 's1', text: '', reasoning: [], status: '', tools, ended: '', startedAt: 0 } : null;
+    s.snapshot = run ? { active_turn: { turn_id: TURN, stream_id: 's1', status: 'running', user_message_id: 'u1' } } : {};
+    const v = channel.view();
+    return channel.logHtml(v) + channel.liveHtml(v);
+  } };
+}
+const prompt = () => ({ id: 'u1', role: 'user', kind: 'message', content: 'Go', status: 'complete', author: { kind: 'member', member_id: 'member_maya' }, turn_id: TURN, event_seq: 1 });
+// One call, its use and its result, with the session's event_seq (large, as the store assigns it).
+const call = (n, over = {}) => [{ ...use('c' + n, 'read_file', { path: 'f' + n + '.txt' }), event_seq: 1000 + 2 * n },
+  { ...result('c' + n, 'read_file', over), event_seq: 1001 + 2 * n }];
+const calls = (from, to) => { const out = []; for (let n = from; n < to; n += 1) out.push(...call(n)); return out; };
+// Counts the calls the chain projects (renderer-team-turn-pop.js `turnRowsOf`).
+function projections() {
+  const real = turnPop.turnRowsOf;
+  const seen = { count: 0, stop: () => { turnPop.turnRowsOf = real; } };
+  turnPop.turnRowsOf = (args) => { seen.count += 1; return real(args); };
+  return seen;
+}
+const step = (html, n = 0) => { const el = parse(page(), html).querySelectorAll('.team-step')[n]; return el ? el.dataset.toolStatus : null; };
+
+test('row 249 review F1: a snapshot page of fresh equal objects plus one new call projects only the new call', () => {
+  const d = driver();
+  const first = [prompt(), ...calls(0, 5)];
+  const spy = projections();
+  try {
+    d.draw(first);
+    assert.equal(spy.count, 5);
+    const html = d.draw([...structuredClone(first), ...call(5)]);
+    assert.equal(spy.count, 6, 'one new call, one projection');
+    assert.equal(parse(page(), html).querySelectorAll('.team-step').length, 6);
+    d.draw([...structuredClone(first), ...structuredClone(call(5))]);
+    assert.equal(spy.count, 6, 'the same content again projects nothing');
+  } finally { spy.stop(); }
+});
+
+test('row 249 review N1: a result upserted on the same id changes the step line and the heading', () => {
+  for (const running of [true, false]) {
+    const d = driver({ running });
+    const interrupted = call(0, { is_error: true, output_text: 'interrupted' });
+    const before = d.draw([prompt(), ...interrupted]);
+    const after = d.draw([prompt(), interrupted[0], { ...interrupted[1], finalized_at: '2026-12-15T10:00:00.000Z', tool_result: { ...interrupted[1].tool_result, is_error: false, output_text: 'ok' } }]);
+    assert.notEqual(step(before), 'completed', 'running ' + running);
+    assert.equal(step(after), 'completed', 'running ' + running);
+    const heading = (html) => parse(page(), html).querySelector('.team-steps__head').textContent;
+    assert.match(heading(before), /failed/);
+    assert.doesNotMatch(heading(after), /failed/);
+  }
+});
+
+test('row 249 review F2: a turn that ends projects again only the call with no result', () => {
+  const d = driver();
+  const held = [prompt(), ...calls(0, 4), call(9)[0]];
+  const spy = projections();
+  try {
+    d.draw(held);
+    assert.equal(spy.count, 5);
+    d.draw(held, false);
+    assert.equal(spy.count, 6, 'only the call that never got a result');
+  } finally { spy.stop(); }
+});
+
+test('row 249 review F4: a settled turn keeps no per-call cache; a later change projects that turn once', () => {
+  const d = driver();
+  const held = [prompt(), ...calls(0, 4)];
+  const spy = projections();
+  try {
+    d.draw(held);
+    d.draw(held, false);
+    assert.equal(spy.count, 4);
+    d.draw(structuredClone(held));
+    assert.equal(spy.count, 4, 'equal content: the model stands, nothing is read');
+    const changed = structuredClone(held);
+    changed[2].tool_result.output_text = 'changed';
+    d.draw(changed);
+    assert.equal(spy.count, 8, 'its cache was dropped: the turn is read once');
+    d.draw(structuredClone(changed));
+    assert.equal(spy.count, 8);
+  } finally { spy.stop(); }
+});
+
+test('row 249 review F1: a long turn of 200 fresh pages projects each call once', () => {
+  const d = driver();
+  const spy = projections();
+  try {
+    let held = [prompt()];
+    for (let n = 0; n < 200; n += 1) {
+      held = [...structuredClone(held), ...call(n)];
+      d.draw(held);
+    }
+    assert.equal(spy.count, 200);
+  } finally { spy.stop(); }
+});
+
+test('read: steps are ordered by event_seq only when every call has one, else as they first appear', () => {
+  const doc = page();
+  const seq = (list, ...n) => list.map((m, i) => (n[i] === undefined ? m : { ...m, event_seq: n[i] }));
+  const mixed = [...seq([use('a', 'read_file', { path: 'a' }), result('a', 'read_file')], 1000, 1001), use('b', 'read_file', { path: 'b' }), result('b', 'read_file'),
+    ...seq([use('c', 'read_file', { path: 'c' }), result('c', 'read_file')], 1002, 1003)];
+  assert.deepEqual(read(doc, mixed).rows.map((row) => row.id), ['call_a', 'call_b', 'call_c']);
+  const all = [...seq([use('b', 'read_file', { path: 'b' }), result('b', 'read_file')], 1002, 1003), ...seq([use('a', 'read_file', { path: 'a' }), result('a', 'read_file')], 1000, 1001)];
+  assert.deepEqual(read(doc, all).rows.map((row) => row.id), ['call_a', 'call_b'], 'every call has one: by it');
+});
+
+test('row 249 review F1: a running tool with no saved row keeps its line over fresh pages while its id, tool and state stand', () => {
+  const d = driver();
+  const held = [prompt(), ...calls(0, 3)];
+  const running = (state = 'running') => [{ id: 'call_live', name: 'read_file', state }];
+  const spy = projections();
+  try {
+    d.draw(held, true, running());
+    assert.equal(spy.count, 4, 'three saved calls and the live one');
+    const html = d.draw(structuredClone(held), true, running());
+    assert.equal(spy.count, 4, 'fresh equal pages and a fresh equal tool list');
+    assert.deepEqual([...parse(page(), html).querySelectorAll('.team-step')].map((el) => el.dataset.toolStatus).slice(-1), ['running']);
+    d.draw(structuredClone(held), true, [...running(), { id: 'call_live2', name: 'grep_search', state: 'running' }]);
+    assert.equal(spy.count, 5, 'a second live tool is the only new projection');
+    d.draw(structuredClone(held), true, [{ id: 'call_live', name: 'read_file', state: 'done' }]);
+    assert.equal(spy.count, 5, 'a finished tool with no saved row is not a line, and nothing is projected');
+  } finally { spy.stop(); }
+});
+
+test('localSteps: the same local objects while a call\'s key holds, a new one when it changes, and a call that left is forgotten', () => {
+  const cache = new Map();
+  const host = [...call(0), ...call(1)];
+  const first = steps.localSteps(host, cache).messages();
+  const again = steps.localSteps(structuredClone(host), cache);
+  assert.equal(again.key, steps.localSteps(host, new Map()).key, 'the key is the content\'s');
+  assert.deepEqual(again.messages().map((m, i) => m === first[i]), [true, true, true, true]);
+  const changed = structuredClone(host);
+  changed[3].tool_result.output_text = 'other';
+  const next = steps.localSteps(changed, cache);
+  assert.notEqual(next.key, again.key);
+  assert.deepEqual(next.messages().map((m, i) => m === first[i]), [true, true, false, false], 'the call that changed is rebuilt, the other stands');
+  steps.localSteps(host.slice(0, 2), cache).messages();
+  assert.deepEqual([...cache.keys()], ['call_c0']);
 });

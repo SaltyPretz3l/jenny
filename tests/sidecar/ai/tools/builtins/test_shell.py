@@ -1305,7 +1305,7 @@ def test_persist_large_output_returns_none_on_guarded_store_refusal(
     guard = _guard(tmp_path)
     big = "x" * (MAX_OUTPUT_CHARS + 10)
 
-    result = shell_command_output._persist_large_output(guard, big, "abc123abc123")
+    result = shell_command_output._persist_large_output(guard, big)
 
     assert result is None
     assert not (tmp_path / ".jenny" / "tool-results").exists()
@@ -1317,7 +1317,7 @@ def test_persist_large_output_still_writes_when_destination_is_safe(
     guard = _guard(tmp_path)
     big = "y" * (MAX_OUTPUT_CHARS + 10)
 
-    result = shell_command_output._persist_large_output(guard, big, "abc123abc123")
+    result = shell_command_output._persist_large_output(guard, big)
 
     assert result is not None
     result_path = Path(result.absolute_path)
@@ -1333,7 +1333,7 @@ def test_persist_large_output_redacts_secrets_before_disk_write(tmp_path: Path) 
         f"api_key={token}\nhttps://example.test/file?X-Amz-Signature={signature}"
     )
 
-    result = shell_command_output._persist_large_output(guard, big, "abc123abc123")
+    result = shell_command_output._persist_large_output(guard, big)
 
     assert result is not None
     persisted = Path(result.absolute_path).read_text(encoding="utf-8")
@@ -1352,7 +1352,7 @@ def test_persist_large_output_quarantines_junctioned_tool_results_dir(tmp_path: 
     make_dir_link(jenny / "tool-results", elsewhere)
     guard = _guard(tmp_path)
     big = "z" * (MAX_OUTPUT_CHARS + 10)
-    outcome = shell_command_output._persist_large_output(guard, big, "abc123abc123")
+    outcome = shell_command_output._persist_large_output(guard, big)
 
     assert outcome is not None
     assert Path(outcome.absolute_path).read_text(encoding="utf-8") == big

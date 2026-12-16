@@ -67,7 +67,7 @@ function createFlowHarness(options = {}) {
     isInteractiveQuestionAnswered() { return true; },
     buildInteractiveAnswerPrompt() { return ''; },
     buildInteractiveSelectedAnswers() { return []; },
-    chatInput: { value: '' },
+    chatInput: options.chatInput || { value: '' },
     clearComposerStatusNotice() {},
     setComposerStatusNotice(message, options) {
       calls.statusNotices.push({ message, options });
@@ -113,7 +113,10 @@ function createFlowHarness(options = {}) {
     persistRuntimePreferences: async () => {},
     queueInteractiveComposerFocus() {},
     renderComposerInteractivePanel() {},
-    startPromptSend: async (prompt, settings) => {
+    startPromptSend: options.startPromptSend ? (prompt, settings) => {
+      calls.sends.push({ prompt, settings });
+      return options.startPromptSend(prompt, settings);
+    } : async (prompt, settings) => {
       calls.sends.push({ prompt, settings });
       return null;
     },
@@ -280,4 +283,38 @@ test('composer paste guard ignores malformed clipboard events', () => {
   assert.deepEqual(result, { accepted: true, sizeBytes: 0, warned: false });
   assert.equal(event.defaultPrevented, false);
   assert.deepEqual(harness.calls.logs, []);
+});
+
+// JB-029: a '/'-prefixed send awaits the slash-command scope before the box is cleared; a second Enter or click
+// in that gap must not start a second send of the same text.
+test('a second Send while the first has not yet cleared the box is ignored, then Send works again', async () => {
+  let release;
+  const harness = createFlowHarness({
+    chatInput: { value: '/x text' },
+    startPromptSend: () => new Promise((resolve) => { release = resolve; }),
+  });
+
+  const first = harness.controller.handleSend();
+  harness.controller.handleSend();
+  await Promise.resolve();
+  assert.equal(harness.calls.sends.length, 1, 'the double Enter started one send');
+  release(null);
+  await first;
+  harness.controller.handleSend();
+  await Promise.resolve();
+  assert.equal(harness.calls.sends.length, 2, 'a settled send no longer blocks Send');
+});
+
+test('Send is free again once the box is cleared, even while the first send is still waiting on the turn start', async () => {
+  const harness = createFlowHarness({
+    chatInput: { value: 'hello' },
+    startPromptSend: (_prompt, settings) => { settings.onSendBegun(); return new Promise(() => {}); },
+  });
+
+  harness.controller.handleSend();
+  await Promise.resolve();
+  harness.controller.handleSend();
+  await Promise.resolve();
+
+  assert.equal(harness.calls.sends.length, 2, 'the cleared box released the latch');
 });

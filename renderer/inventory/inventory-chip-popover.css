@@ -1,14 +1,11 @@
-/* renderer/inventory/inventory-chip-popover.css
- * Structural styles for the inv-chip and inv-popover primitives.
- * Contextual looks (composer rail, etc.) layer on top in feature stylesheets.
- */
+/* Structural styles for the inv-chip and inv-popover primitives; feature sheets layer their looks on top. */
 
 .inv-chip {
   display: inline-flex;
   align-items: center;
   gap: var(--space-3);
   padding: var(--space-2) var(--space-5);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-base);
   border: 1px solid var(--border-strong);
   background: var(--widget-action-bg);
   color: var(--text-secondary);
@@ -38,10 +35,7 @@
   background: color-mix(in srgb, var(--accent) 10%, var(--widget-action-bg));
 }
 
-/* Pressed toggle-chip state (aria-pressed): unmistakably "engaged" — a
- * stronger accent tint + border than the popover-open look, matching the
- * composer mode chips' pressed grammar (accent tint, text-primary label); the
- * count slot doubles as an "ON" badge. */
+/* Pressed toggle chip (aria-pressed): a stronger accent tint than popover-open. */
 .inv-chip--on {
   color: var(--text-primary);
   border-color: var(--accent);
@@ -50,21 +44,13 @@
 }
 
 .inv-chip--on:hover:not(.inv-chip--disabled) {
-  color: var(--text-primary);
   border-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 36%, var(--widget-action-bg));
 }
 
-/* No on-accent text token exists in the palette system, so the badge stays
- * a strong tint under text-primary instead of a solid accent fill. */
+/* The count is plain text; a pressed chip reads it in the label colour. */
 .inv-chip--on .inv-chip-count {
-  padding: 0 var(--space-2);
-  border-radius: var(--radius-pill);
-  border: 1px solid var(--accent);
-  background: color-mix(in srgb, var(--accent) 45%, var(--widget-action-bg));
   color: var(--text-primary);
-  font-size: var(--font-size-caption);
-  font-weight: 500;
 }
 
 .inv-chip--disabled {

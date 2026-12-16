@@ -277,14 +277,28 @@
     else if (node.hasAttribute(name)) node.removeAttribute(name);
   };
 
-  /** Keeps data-steady-held="true" on at most the single settled reasoning row currently shown in .now-thought-shell. */
+  /** Keeps data-steady-held="true" on at most the single settled reasoning row currently shown in
+   *  .now-thought-shell, and only while no visible sibling sits between it and the shell (hiding/unhiding
+   *  a row above visible steps shifts every row between them). */
   function syncHeldThoughtRow(row, heldRowId) {
     const list = row?.closest?.('.turn-row-list');
     if (!list || !list.children) return;
     const targetId = String(heldRowId || '').trim();
-    for (const node of Array.from(list.children)) {
+    const children = Array.from(list.children);
+    const anchorRow = children.find((node) => node.getAttribute?.('data-row-kind') === 'now_line'
+      && String(node.getAttribute?.('data-row-id') || '').endsWith(':now_line:thought')) || row;
+    const rowIdx = children.indexOf(anchorRow);
+    const hiddenRow = (node) => (node.hasAttribute?.('data-ledger-member') && node.getAttribute?.('data-ledger-show') !== 'true')
+      || node.getAttribute?.('data-row-visually-empty') === 'true'
+      || node.getAttribute?.('data-row-kind') === 'now_line';
+    for (let i = 0; i < children.length; i += 1) {
+      const node = children[i];
       if (node.getAttribute?.('data-row-kind') !== 'reasoning') continue;
-      setFlagAttr(node, 'data-steady-held', Boolean(targetId && node.getAttribute('data-row-id') === targetId));
+      let hold = Boolean(targetId && node.getAttribute('data-row-id') === targetId);
+      if (hold && rowIdx > i) {
+        for (let j = i + 1; j < rowIdx; j += 1) if (!hiddenRow(children[j])) { hold = false; break; }
+      }
+      setFlagAttr(node, 'data-steady-held', hold);
     }
   }
 
@@ -344,7 +358,7 @@
       if (options.windowLabel !== undefined) setOptAttr(win, 'aria-label', options.windowLabel);
       if (open !== undefined && win.hidden !== !expanded) win.hidden = !expanded;
     }
-    if (row) syncHeldThoughtRow(row, settledAbove && settled ? (thought && thought.key) : '');
+    if (row) syncHeldThoughtRow(row, has && settled ? (thought && thought.key) : '');
     return { has, settled, expanded, settledAbove };
   }
 
@@ -369,14 +383,14 @@
       + `<span class="turn-activity-label">${esc(words.label)}</span>`
       + '<span class="tool-call-status-cluster">'
       + `<span class="turn-activity-elapsed" data-turn-elapsed="true" data-elapsed-started-at="${esc(String(words.anchorMs))}">${esc(formatElapsedText)}</span>`
-      + '<span class="tool-call-disclosure" aria-hidden="true"></span></span></div>';
+      + '<span class="tool-call-disclosure inv-disclosure-chevron inv-disclosure-chevron--trailing" aria-hidden="true"></span></span></div>';
     const shellHtml = `<div class="now-thought-shell" data-paused-note="${esc(pausedNote)}"`
       + `${lineIsToggle ? ' data-thought-live="true"' : ''}${settledAbove ? ' data-thought-settled="true"' : ''}${!hasThought || (isThinking && !open) ? ' hidden' : ''}>`
       + `<div class="now-thought-header" role="button" tabindex="0" data-thought-toggle="true"`
       + `${settledAbove ? ` aria-expanded="${open ? 'true' : 'false'}" title="${esc(lineTitleText)}"` : ' hidden'}>`
       + `<span class="now-thought-header-name">${esc(lastThoughtLabel)}</span>`
       + `<span class="now-thought-header-preview">${esc(settledAbove ? previewText : '')}</span>`
-      + '<span class="tool-call-disclosure" aria-hidden="true"></span></div>'
+      + '<span class="tool-call-disclosure inv-disclosure-chevron inv-disclosure-chevron--trailing" aria-hidden="true"></span></div>'
       + `<div class="now-window" data-now-window="true" tabindex="0" aria-label="${esc(windowLabel)}"`
       + `${settled ? ' data-settled="true"' : ''}${hasThought ? '' : ' data-empty="true"'}${scrolled ? ' data-scrolled="true"' : ''}${open ? '' : ' hidden'}>${bodyHtml}</div></div>`;
     const inner = part === 'thought' ? shellHtml : part === 'line' ? lineHtml : (settledAbove ? shellHtml + lineHtml : lineHtml + shellHtml);

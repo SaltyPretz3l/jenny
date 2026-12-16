@@ -96,7 +96,7 @@
     Promise.resolve(win.scriptLoaderUtils?.ensureScript?.({ src: 'renderer/shell/renderer-command-sandbox-offer.js', isReady: () => Boolean(win.rendererCommandSandboxOffer) })).then((ok) => {
       if (!ok || sandboxOfferDisposed) return;
       let storage = null; try { storage = win.localStorage; } catch (_error) { /* blocked */ }
-      (sandboxOffer = win.rendererCommandSandboxOffer.createCommandSandboxOffer({ bridge: win.jennyShell.commandSandbox, showToastMessage: (...a) => ctx.showToastMessage(...a), openSettingsSection: (id) => ctx.openSettingsSection(id), storage })).start();
+      (sandboxOffer = win.rendererCommandSandboxOffer.createCommandSandboxOffer({ bridge: win.jennyShell.commandSandbox, showToastMessage: (...a) => ctx.showToastMessage(...a), openSettingsSection: (id) => ctx.openSettingsSection(id), storage, deferWhile: () => win.rendererCommandSandboxOffer.teamSetupOnScreen(win.document) })).start();
     }).catch(() => null);
   };
   ctx.registerRendererCleanup(() => { sandboxOfferDisposed = true; sandboxOffer?.stop(); }); onIdle(startSandboxOffer);

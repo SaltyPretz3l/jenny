@@ -2,7 +2,9 @@
 
 const { TOOL_ERROR_CODES } = require('../../backend/error-codes');
 
-const LIMITS = Object.freeze({ title: 120, summary: 1200, steps: 20, step: 300, notes: 4000, verification: 1200 });
+const LIMITS = Object.freeze({ title: 120, summary: 1200, steps: 20, step: 400, notes: 4000, verification: 1200 });
+// A plan sent as heading, item, heading, item ("Cap the width:", "Add the rule …") shows one item per step.
+const HEADING_STEP_MAX = 90;
 // The usual cause is shape, not size: steps sent as one string or as objects (row 129, B10).
 const PLAN_SHAPE_HELP = 'The plan was not shown: send title as text and steps as a list of 1 to '
   + `${LIMITS.steps} short text items, for example {"title": "Add search", "steps": ["Add the index", `
@@ -33,6 +35,19 @@ function boundedString(value, limit, { required = false } = {}) {
   return `${normalized.slice(0, Math.max(0, limit - ELLIPSIS.length)).trimEnd()}${ELLIPSIS}`;
 }
 
+// Only a list that alternates throughout is folded: a heading over several items stays as sent, and a
+// folded list has no headings left, so normalizing it again changes nothing.
+function foldHeadingSteps(steps) {
+  const text = (step) => (typeof step === 'string' ? step.trim() : '');
+  const heading = (step) => text(step).endsWith(':') && text(step).length <= HEADING_STEP_MAX;
+  const alternates = steps.length >= 2 && steps.length % 2 === 0
+    && steps.every((step, index) => (index % 2 ? text(step) && !text(step).endsWith(':') : heading(step)));
+  if (!alternates) return steps;
+  const folded = [];
+  for (let index = 0; index < steps.length; index += 2) folded.push(`${text(steps[index])} ${text(steps[index + 1])}`);
+  return folded;
+}
+
 function normalizePlan(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)) return null;
   const title = boundedString(input.title, LIMITS.title, { required: true });
@@ -42,7 +57,7 @@ function normalizePlan(input) {
   if (title == null || summary == null || notes == null || verification == null) return null;
   if (!Array.isArray(input.steps) || input.steps.length < 1) return null;
   // Over-count clamps like over-length does: keep the first LIMITS.steps.
-  const steps = input.steps
+  const steps = foldHeadingSteps(input.steps)
     .slice(0, LIMITS.steps)
     .map((step) => boundedString(step, LIMITS.step, { required: true }));
   if (steps.some((step) => step == null)) return null;

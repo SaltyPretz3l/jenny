@@ -42,6 +42,10 @@ from sidecar.ai.tools.contracts import ToolExecutionFailure
 PYTHON_RESULT_SCHEMA_VERSION = 1
 MAX_RESULT_JSON_BYTES = 4 * 1024 * 1024
 MAX_WRAPPER_PIPE_BYTES = 512 * 1024
+# The python_execute wrapper writes this file in the work folder just before user code runs
+# (JB-035).
+CODE_STARTED_MARKER = "_code_started"
+NOT_STARTED_SUFFIX = " before user code started"
 _WRAPPER_PIPE_READ_CHUNK_BYTES = 64 * 1024
 
 logger = logging.getLogger(__name__)
@@ -484,8 +488,10 @@ def run_managed_child(  # noqa: PLR0913 - keyword-only launch inputs.
         # started is still alive in its group.
         ledger_confirmed = _sandbox_tree_exited(proc)
         if not result_path.exists():
+            started = (work_dir / CODE_STARTED_MARKER).exists()
             raise RuntimeError(
                 "python runtime wrapper did not produce a result file"
+                + ("" if started else NOT_STARTED_SUFFIX)
                 + (f": {wrapper_stderr.strip()}" if wrapper_stderr.strip() else "")
             )
         payload = _read_result_payload(result_path, validate_result)

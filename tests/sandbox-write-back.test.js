@@ -201,6 +201,20 @@ test('JB-008: a command cannot plant credential files in the folder; an ordinary
   assert.equal(result.resync.has('.npmrc'), true);
 });
 
+test('JB-030: a folder inside a credential folder is refused, so the credential folder is never created', async (t) => {
+  const setup = await fixture(t);
+  await setup.changes([
+    { path: '.ssh/sub', change: 'added', kind: 'directory' },
+    { path: 'src/.ssh/deeper/more', change: 'added', kind: 'directory' },
+    { path: 'src/ok', change: 'added', kind: 'directory' },
+  ]);
+  const result = await run(setup);
+  assert.deepEqual(reasons(result), { '.ssh/sub': 'sensitive', 'src/.ssh/deeper/more': 'sensitive' });
+  await assert.rejects(fs.lstat(path.join(setup.root, '.ssh')), { code: 'ENOENT' });
+  await assert.rejects(fs.lstat(path.join(setup.root, 'src', '.ssh')), { code: 'ENOENT' });
+  assert.equal((await fs.lstat(path.join(setup.root, 'src', 'ok'))).isDirectory(), true);
+});
+
 test('JB-008: with omission off (the stage carried the files), write-back keeps its old rule', async (t) => {
   const setup = await fixture(t);
   await setup.changes([{ path: '.npmrc', change: 'added', text: 'registry=x' }]);

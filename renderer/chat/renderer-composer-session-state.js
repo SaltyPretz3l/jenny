@@ -133,6 +133,14 @@
     return record;
   }
 
+  function setDraftIfEmpty(state, sessionId, text) { // JB-024: text back to a chat whose composer is not live
+    const record = ensureQueueRecord(state, sessionId), value = String(text || '');
+    if (!record || !value || String(record.text || '').trim()) return false; // the session's own draft wins
+    Object.assign(record, { text: value, selectionStart: value.length, selectionEnd: value.length, sendReceiptId: '',
+      touchedAtMs: Date.now(), draftRevision: (Number(record.draftRevision) || 0) + 1 });
+    return true;
+  }
+
   function getQueuedAttachments(state, sessionId) {
     if (isLiveQueueSession(state, sessionId)) {
       return Array.isArray(state?.attachments?.queued) ? state.attachments.queued : [];
@@ -579,6 +587,7 @@
     getQueueSessionId,
     isLiveQueueSession,
     getQueuedAttachments,
+    setDraftIfEmpty,
     setQueuedAttachments,
     appendQueuedAttachments,
     removeQueuedAttachment,

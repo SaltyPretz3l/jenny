@@ -37,6 +37,7 @@
   const TOPIC_MAX = 250;
   const CHANNELS_MAX = 32; // the host's bound on live custom channels
   const BUTTON_ID = 'teamChannelMenuButton';
+  const WHY_ID = 'teamChannelMenuWhy';
   const DELETE_ID = 'team-channel-delete';
   const DOTS = '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r=".9"/><circle cx="8" cy="8" r=".9"/><circle cx="12.5" cy="8" r=".9"/></svg>';
 
@@ -49,6 +50,7 @@
   // ------------------------------------------------------------------ rules
 
   const readOnlyWhy = () => jt('team.channels.why.readOnly', 'Read-only members can read channels but not change them.');
+  const fixedWhy = () => jt('team.channels.why.fixed', '#team is the team’s own channel: everyone is in it and its name stays.');
   // Whether this member may make a channel: null, or why not.
   function createWhy(team) { return team && team.role === 'read_only' ? readOnlyWhy() : null; }
 
@@ -82,7 +84,7 @@
     const owner = team.role === 'owner';
     const label = row.kind === 'team' ? 'team' : String(row.name || '');
     if (row.kind === 'team') {
-      const fixed = jt('team.channels.why.fixed', '#team is the team’s own channel: everyone is in it and its name stays.');
+      const fixed = fixedWhy();
       return { ...all(fixed), create: null, topic: owner ? null : jt('team.channels.why.teamTopic', 'Only the owner sets #team’s topic.') };
     }
     if (row.kind === 'project_sub') return subActions(row, team, nameOf, project);
@@ -256,7 +258,13 @@
       menuKey = keyOf(team, channelId, row);
       deps.render();
       const anchor = buttonEl();
-      const item = (value, label, extra = {}) => ({ value, label, ...(can[value] ? { disabled: true, description: can[value] } : {}), ...extra });
+      // Audit M1: #team's three fixed actions share one reason, shown once under the menu (footer) and pointed to by each.
+      const shared = row.kind === 'team' && can.rename === fixedWhy() ? jt('team.channels.why.teamFixed', 'Everyone belongs to #team. It can’t be renamed, archived or deleted.') : '';
+      const item = (value, label, extra = {}) => {
+        const entry = { value, label, ...(can[value] ? { disabled: true, description: can[value] } : {}), ...extra };
+        if (shared && entry.description === fixedWhy()) delete entry.description;
+        return entry;
+      };
       const briefItem = item('brief', jt('team.brief.menu', 'Daily brief…'), { description: briefWhy(row, team) || jt('team.brief.menuDesc', 'Jenny posts one summary here on a schedule.'), action: () => openBrief(team, row), ...(briefWhy(row, team) ? { disabled: true } : {}) });
       const items = row.kind === 'project' ? [briefItem] : row.archived
         ? [item('unarchive', jt('team.channels.menu.unarchive', 'Unarchive'), { description: can.unarchive || (row.kind === 'project_sub' ? jt('team.psub.menu.unarchiveDesc', 'Back among {project}’s channels.', { project: projectName }) : jt('team.channels.menu.unarchiveDesc', 'Back in Channels; everyone can post again.')), action: () => archive(team, row, false) }),
@@ -268,7 +276,12 @@
           item('archive', jt('team.channels.menu.archive', 'Archive channel'), { description: can.archive || (row.kind === 'project_sub' ? jt('team.psub.menu.archiveDesc', 'Moves it to the end of {project}’s channels. Nobody can post; messages stay readable.', { project: projectName }) : jt('team.channels.menu.archiveDesc', 'Moves it under Archived. Nobody can post; messages stay readable.')), action: () => archive(team, row, true) }),
           item('delete', jt('team.channels.menu.delete', 'Delete channel…'), { danger: true, action: () => askDelete(team, row) })];
       api.show({ anchorEl: anchor, rootEl: anchor, restoreFocusTo: anchor, className: 'team-channel-menu', ariaLabel: jt('team.channels.menu.label', 'Channel options'),
-        heading: title, items, onHide: () => { if (menuOn) { menuOn = false; deps.render(); } } });
+        heading: title, items, ...(shared ? { footer: shared } : {}), onHide: () => { if (menuOn) { menuOn = false; deps.render(); } } });
+      const note = shared ? doc().querySelector('.team-channel-menu .inv-context-menu-footer') : null;
+      if (note) {
+        note.id = WHY_ID;
+        for (const el of doc().querySelectorAll('.team-channel-menu [role="menuitem"]:disabled:not([aria-describedby])')) el.setAttribute('aria-describedby', WHY_ID);
+      }
     }
 
     // ------------------------------------------------------------ edit, archive

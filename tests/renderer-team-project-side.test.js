@@ -313,13 +313,14 @@ test('Changes is enabled when the host has project files: picking it opens the p
 });
 
 // The column alone: openChanges is the approval card's "Open in Changes" (a later slice) and the restored tab.
-function bareSide(t, { filesOk = true } = {}) {
-  const dom = new JSDOM('<!doctype html><body><div class="team-conv"><div id="host"></div></div></body>');
+function bareSide(t, { filesOk = true, turns = false, prepare = null, dir = '' } = {}) {
+  const dom = new JSDOM('<!doctype html><body' + (dir ? ' dir="' + dir + '"' : '') + '><div class="team-conv"><div id="host"></div></div></body>', { pretendToBeVisual: true });
+  if (prepare) prepare(dom.window);
   const saved = globalThis.inventory;
   globalThis.inventory = inventory();
   const calls = [];
   const host = dom.window.document.getElementById('host');
-  const ch = { view: () => ({ turns: [] }), invalidate() {}, popModel: () => null };
+  const ch = { view: () => ({ turns: turns ? [{}] : [] }), invalidate() {}, popModel: () => null };
   const s = { snapshot: null, popTurn: '' };
   const threads = { call: async () => ({ ok: true }), me: () => DOT, mayWrite: () => true, online: () => true, nameOf: (id) => (id === MAYA ? 'Maya' : 'Dot'), timeText: () => '10:40', errorText: (e) => e.reason };
   let side = null;
@@ -376,4 +377,171 @@ test('Show in chat tints the row (data-jumped) for 2.4 s, focuses it, and moves 
   assert.deepEqual([first.dataset.jumped, row(m, 'messageId', 'u1').dataset.jumped], [undefined, 'true'], 'one tint at a time');
   m.advance(2400);
   assert.equal(row(m, 'messageId', 'u1').dataset.jumped, undefined, 'the tint ends after 2.4 s');
+});
+
+// ------------------------------------------------------------------ S2 (Team UI audit): the strip reveals its active option
+// JSDOM has no layout, so a stand-in gives the strip a width and each option a place; the strip's own scroll offset moves the
+// options the way a browser does (left to right, and mirrored for right-to-left, where the offset runs from 0 to a negative).
+const GAP = 104; // an option is 100 wide, 4 apart
+function layout(win, { view = 220, count = 4 } = {}) {
+  const state = { view };
+  const place = (el) => {
+    const tabs = el.closest('.team-col__tabs');
+    const index = [...tabs.querySelectorAll('.inv-segmented-option')].indexOf(el);
+    const rtl = Boolean(tabs.closest('[dir="rtl"]'));
+    const left = rtl ? state.view - index * GAP - 100 - tabs.scrollLeft : index * GAP - tabs.scrollLeft;
+    return { left, right: left + 100, top: 0, bottom: 20, width: 100, height: 20, x: left, y: 0 };
+  };
+  const proto = win.HTMLElement.prototype;
+  const rect = proto.getBoundingClientRect;
+  proto.getBoundingClientRect = function () {
+    if (this.classList.contains('team-col__tabs')) return { left: 0, right: state.view, top: 0, bottom: 20, width: state.view, height: 20, x: 0, y: 0 };
+    return this.classList.contains('inv-segmented-option') && this.closest('.team-col__tabs') ? place(this) : rect.call(this);
+  };
+  Object.defineProperty(proto, 'clientWidth', { configurable: true, get() { return this.classList.contains('team-col__tabs') ? state.view : 0; } });
+  Object.defineProperty(proto, 'scrollWidth', { configurable: true, get() { return this.classList.contains('team-col__tabs') ? count * GAP - 4 : 0; } });
+  const watchers = [];
+  win.ResizeObserver = class { constructor(fn) { watchers.push(fn); } observe() {} disconnect() {} };
+  return { state, resize: (width) => { state.view = width; for (const fn of watchers) fn([]); } };
+}
+const tabsOf = (m) => m.host.querySelector('.team-col__tabs');
+const optionOf = (m, value) => tabsOf(m).querySelector(`[data-value="${value}"]`);
+const inView = (m, value) => { const box = tabsOf(m).getBoundingClientRect(); const at = optionOf(m, value).getBoundingClientRect(); return at.left >= box.left && at.right <= box.right; };
+// What the inventory's arrow keys do after moving the focus: the group's change event with the new value.
+const arrowTo = (m, value) => {
+  const tabs = tabsOf(m);
+  optionOf(m, value).focus({ preventScroll: true });
+  tabs.dispatchEvent(new m.win.CustomEvent('inv-segmented-change', { bubbles: true, detail: { id: tabs.dataset.invSegmented, value } }));
+};
+const German = { 'team.column.work': 'Arbeitsschritte', 'team.column.changes': 'Änderungen', 'team.column.files': 'Dateien', 'team.column.thread': 'Unterhaltungsfaden' };
+function german(t) {
+  const saved = globalThis.jennyI18n;
+  globalThis.jennyI18n = { t: (key, text, params) => (German[key] || String(text).replace(/\{(\w+)\}/g, (all, name) => (params && name in params ? params[name] : all))) };
+  delete require.cache[require.resolve('../renderer/team/renderer-team-project-side')];
+  t.after(() => { if (saved === undefined) delete globalThis.jennyI18n; else globalThis.jennyI18n = saved; delete require.cache[require.resolve('../renderer/team/renderer-team-project-side')]; });
+  return require('../renderer/team/renderer-team-project-side');
+}
+
+test('S2: the strip brings the chosen option into view, through the arrow keys and a programmatic open, and keeps it there after a redraw', async (t) => {
+  let stand;
+  const m = bareSide(t, { turns: true, prepare: (win) => { stand = layout(win); } });
+  assert.equal(optionOf(m, 'work').textContent.trim(), 'Work');
+  assert.equal(tabsOf(m).scrollLeft, 0);
+  assert.equal(m.side.openChanges({ scope: 'project' }), true, 'programmatic selection of the second option');
+  await flush();
+  assert.equal(inView(m, 'changes'), true);
+  arrowTo(m, 'files');
+  await flush();
+  assert.equal(inView(m, 'files'), true, 'the arrow key\'s selection is revealed');
+  arrowTo(m, 'thread');
+  await flush();
+  assert.deepEqual([optionOf(m, 'thread').getAttribute('aria-checked'), inView(m, 'thread')], ['true', true], 'the last option, 43 px past the edge, is shown whole');
+  const was = tabsOf(m).scrollLeft;
+  assert.ok(was > 0, 'it scrolled to it');
+  arrowTo(m, 'files');
+  await flush();
+  assert.equal(tabsOf(m).scrollLeft, was, 'the strip is drawn again for the new choice and keeps where it was while the option is in view');
+  assert.equal(stand.state.view, 220);
+});
+
+test('S2: the active option is brought back into view when the open strip is resized, and the page around the strip stays where it was', async (t) => {
+  let stand;
+  const m = bareSide(t, { turns: true, prepare: (win) => { stand = layout(win, { view: 440 }); } });
+  m.side.openChanges({ scope: 'project' });
+  await flush();
+  arrowTo(m, 'thread');
+  await flush();
+  assert.equal(tabsOf(m).scrollLeft, 0, 'everything fits: no scrolling');
+  stand.resize(150);
+  assert.equal(inView(m, 'thread'), true, 'a resize of the open strip reveals the active option');
+  stand.resize(440);
+  assert.equal(inView(m, 'thread'), true);
+  const outer = m.win.document.scrollingElement || m.win.document.documentElement;
+  assert.equal(outer.scrollTop, 0, 'the page around the strip never moved');
+});
+
+test('S2: a scroll cue marks the edge that has more behind it, and clears when nothing is hidden', async (t) => {
+  let stand;
+  const m = bareSide(t, { turns: true, prepare: (win) => { stand = layout(win); } });
+  m.side.openChanges({ scope: 'project' });
+  await flush();
+  const cue = () => [tabsOf(m).hasAttribute('data-more-left'), tabsOf(m).hasAttribute('data-more-right')];
+  assert.deepEqual(cue(), [false, true], 'the first options are shown, more wait to the right');
+  arrowTo(m, 'thread');
+  await flush();
+  assert.deepEqual(cue(), [true, false], 'at the far end the cue moves to the other side');
+  tabsOf(m).scrollLeft = 60;
+  tabsOf(m).dispatchEvent(new m.win.Event('scroll'));
+  assert.deepEqual(cue(), [true, true], 'a scroll by hand updates it');
+  stand.resize(440);
+  assert.deepEqual(cue(), [false, false], 'wide enough: no cue');
+});
+
+test('S2: in a right-to-left strip the same options are revealed from the other end and the cue sits on the matching sides', async (t) => {
+  const m = bareSide(t, { turns: true, dir: 'rtl', prepare: (win) => { layout(win); } });
+  m.side.openChanges({ scope: 'project' });
+  await flush();
+  assert.equal(inView(m, 'changes'), true);
+  arrowTo(m, 'thread');
+  await flush();
+  assert.deepEqual([inView(m, 'thread'), tabsOf(m).scrollLeft < 0], [true, true], 'right-to-left scrolls toward a negative offset');
+  assert.deepEqual([tabsOf(m).hasAttribute('data-more-left'), tabsOf(m).hasAttribute('data-more-right')], [false, true], 'the hidden options are to the right now');
+});
+
+test('S2: with German labels the strip draws all four options and the last one is reachable', async (t) => {
+  const side = german(t);
+  const dom = new JSDOM('<!doctype html><body><div class="team-conv"><div id="host"></div></div></body>', { pretendToBeVisual: true });
+  layout(dom.window);
+  const saved = globalThis.inventory;
+  globalThis.inventory = inventory();
+  const host = dom.window.document.getElementById('host');
+  const ch = { view: () => ({ turns: [{}] }), invalidate() {}, popModel: () => null };
+  let made = null;
+  made = side.createSide({ s: { snapshot: null, popTurn: '' }, ch, popper: () => ({ isOpen: () => false, close() {}, focus() {} }), host, root: host.parentElement, scroller: host, board: null,
+    draw: () => made.paint(ch.view()), renders: {}, memoryKey: 'de:' + Math.random(), teamId: OTHER, projectId: P1, sessionId: S1, projectName: () => 'jenny-site', call: async () => ({ ok: true }),
+    listen: () => () => {}, filesOk: () => true, field: () => null, redraw() {}, focusBox() {}, threads: { call: async () => ({ ok: true }), me: () => DOT, mayWrite: () => true, online: () => true, nameOf: () => 'Dot', timeText: () => '10:40', errorText: (e) => e.reason } });
+  t.after(() => { made.dispose(); if (saved === undefined) delete globalThis.inventory; else globalThis.inventory = saved; });
+  made.paint(ch.view());
+  made.openChanges({ scope: 'project' });
+  await flush();
+  const tabs = () => host.querySelector('.team-col__tabs');
+  assert.deepEqual([...tabs().querySelectorAll('.inv-segmented-option')].map((b) => b.textContent.trim()), ['Arbeitsschritte', 'Änderungen', 'Dateien', 'Unterhaltungsfaden']);
+  tabs().querySelector('[data-value="thread"]').focus({ preventScroll: true });
+  tabs().dispatchEvent(new dom.window.CustomEvent('inv-segmented-change', { bubbles: true, detail: { id: tabs().dataset.invSegmented, value: 'thread' } }));
+  await flush();
+  const box = tabs().getBoundingClientRect();
+  const at = tabs().querySelector('[data-value="thread"]').getBoundingClientRect();
+  assert.deepEqual([at.left >= box.left, at.right <= box.right], [true, true]);
+});
+
+// ------------------------------------------------------------------ S3: the nested panes keep their own scroll
+test('S3: opening a thread, switching tabs and closing the column leave the conversation\'s own scroll where it was', async (t) => {
+  const m = mount(t, { open: opened({ threads: [summary('tm1', 'message', 1)] }), answers: { conversationThreadRead: threadAnswer('tm1', 'message', [reply(R1, DOT, 'Yes, once.')]),
+    projectFiles: { ok: true, entries: [], next_cursor: null, total: 0, capped: false } } });
+  await flush();
+  const log = m.q('[data-conv-region="log"]');
+  for (const [name, value] of [['scrollHeight', 2000], ['clientHeight', 500]]) Object.defineProperty(m.window.HTMLElement.prototype, name, { configurable: true, get() { return this === log ? value : 0; } });
+  log.scrollTop = 600; // reading back history, well away from the end
+  click(m, row(m, 'messageId', 'tm1').querySelector('.team-thread-link'));
+  await flush();
+  assert.deepEqual(shown(m), ['thread']);
+  assert.equal(log.scrollTop, 600, 'a thread opened in the column does not move the chat behind it');
+  click(m, tab(m, 'work'));
+  click(m, tab(m, 'thread'));
+  m.event('team_conv_thread_changed', { root_id: 'tm1', root_kind: 'message', reply_count: 2, last_reply_at: T, rev: 4 });
+  m.frame();
+  assert.equal(log.scrollTop, 600, 'switching tabs and a live reply count leave it too');
+  key(m, pane(m, 'thread'), 'Escape');
+  assert.equal(m.q('.team-conv').hasAttribute('data-work'), false, 'closed');
+  assert.equal(log.scrollTop, 600, 'closing the thread leaves it');
+});
+
+// The panes' own overflow is declared in the stylesheet; JSDOM has no layout, so the declared rules are read from the parsed cascade.
+test('S3: the Files, Changes and thread panes scroll on their own and do not hand their scroll to the chat behind them', () => {
+  const { loadCascade } = require('./helpers/css-cascade');
+  const css = loadCascade();
+  const panes = css.rulesMatching((rule) => rule.declarations.some(([prop, value]) => prop === 'overscroll-behavior' && value === 'contain'), { sheet: 'team-projects-side.css' });
+  const named = panes.map((rule) => rule.selector).join(' | ');
+  for (const pane of ['.team-preview__body', '.team-col-thread__scroll']) assert.match(named, new RegExp(pane.replace('.', '\\.')), pane + ' keeps its scroll: ' + named);
+  for (const rule of panes) assert.ok(rule.declarations.some(([prop, value]) => /^overflow(-y)?$/.test(prop) && value === 'auto'), rule.selector + ' scrolls on its own');
 });

@@ -66,8 +66,11 @@ const REFUSE_REASONS = Object.freeze([
   'unidentified',
   'wrong_program',
   'password_field',
+  'focus_unknown',
   'refused_chord',
   'not_front',
+  'focus_moved',
+  'batch_args_unsafe',
 ]);
 
 const ERROR_CODES = Object.freeze([

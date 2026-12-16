@@ -297,7 +297,9 @@ test('the detail button is described by its text at render time and still is aft
 test('selectField groups options and preserves the flat option markup', (t) => {
   const selectField = require('../renderer/inventory/select-field');
   const flat = [{ value: 'a', label: 'A' }, { value: 'b', label: 'B', disabled: true }];
-  assert.equal(selectField.optionsMarkup(flat, 'a'), '<option value="a" selected>A</option><option value="b" disabled>B</option>');
+  // Row 255: the list opens with the customizable-select trigger; options and groups follow unchanged.
+  assert.equal(selectField.optionsMarkup(flat, 'a'), '<button class="inv-select-field-trigger"><selectedcontent></selectedcontent></button>'
+    + '<option value="a" selected>A</option><option value="b" disabled>B</option>');
   const options = [{ label: 'Group <one>', options: flat }, { value: 'c', label: 'C' }];
   const dom = new JSDOM(selectField({ id: 'grouped', options, value: 'b' }));
   t.after(() => dom.window.close());

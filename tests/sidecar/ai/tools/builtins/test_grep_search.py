@@ -386,7 +386,12 @@ def test_grep_search_rejects_unsafe_path(tmp_path: Path) -> None:
 
     with pytest.raises(ToolExecutionFailure) as exc_info:
         grep_module.grep_search_tool({"pattern": "needle", "path": str(outside)}, _guard(tmp_path))
+    # Row 252: an absolute path outside the project gets the plain outside-the-project refusal.
+    assert exc_info.value.code == "CMP-TOOL-0054"
 
+    # A relative path that climbs out keeps the workspace refusal.
+    with pytest.raises(ToolExecutionFailure) as exc_info:
+        grep_module.grep_search_tool({"pattern": "needle", "path": "../grep_outside"}, _guard(tmp_path))
     assert exc_info.value.code == CMP_TOOL_OUTSIDE_WORKSPACE
 
 
@@ -585,6 +590,41 @@ def test_budget_exhaustion_never_claims_complete_zero_match(
     assert result.metadata["files_remaining"] is None
     assert result.metadata["narrowing_hint"]
     assert "No complete zero-match conclusion" in result.output
+
+
+def test_a_stopped_scan_with_matches_says_partial_before_its_matches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Session review 2026-12-15: 14 matches from a budget-stopped scan read as
+    # complete because the only notice was the last note line.
+    for index in range(3):
+        (tmp_path / f"f{index}.txt").write_text("needle\n", encoding="utf-8")
+    checks = iter(range(1000))
+    # The walk and the scan both check the budget; it runs out partway through.
+    monkeypatch.setattr(
+        grep_module, "_runtime_budget_exhausted", lambda _started: next(checks) >= 2
+    )
+
+    result = grep_module.grep_search_tool({"pattern": "needle"}, _guard(tmp_path))
+
+    assert result.success is True
+    assert result.metadata["scan_complete"] is False
+    assert 1 <= result.metadata["candidate_files"] < 3
+    body = result.output.split("\n\n", 1)[1]
+    first, second = body.splitlines()[:2]
+    assert first.startswith("PARTIAL SEARCH: stopped at the 30 s runtime budget")
+    assert "a missing match proves nothing" in first
+    assert "include_glob" in first
+    assert second.startswith("Found ")
+
+
+def test_a_complete_scan_has_no_partial_line(tmp_path: Path) -> None:
+    (tmp_path / "a.txt").write_text("needle\n", encoding="utf-8")
+
+    result = grep_module.grep_search_tool({"pattern": "needle"}, _guard(tmp_path))
+
+    assert result.metadata["scan_complete"] is True
+    assert "PARTIAL SEARCH" not in result.output
 
 
 # --- Row 108: matches grouped under one line per file ---------------------------

@@ -322,7 +322,7 @@ async function cleanupDeletedSession(
   attachmentPreparationError,
   deletedPayloadPaths,
   payloadPreparationError,
-  { artifactDeletion = null, artifactPreparationError = null } = {}
+  { artifactDeletion = null, artifactPreparationError = null, spillRoots = [] } = {}
 ) {
   const cleanupErrors = [];
   const tally = await beginFreedTally(service, sessionId, { assetPaths: deletedAssetPaths, payloadPaths: deletedPayloadPaths });
@@ -461,7 +461,7 @@ async function cleanupDeletedSession(
     );
   }
 
-  await runSessionPurges(service, sessionId, cleanupErrors, runDeleteCleanupStep, tally);
+  await runSessionPurges(service, sessionId, cleanupErrors, runDeleteCleanupStep, tally, { spillRoots });
 
   return {
     cleanup_status: cleanupErrors.length ? 'degraded' : 'complete',
@@ -489,6 +489,13 @@ async function deleteSession(service, sessionId) {
       artifactPreparationError = error;
     }
   }
+  // JB-028: the chat's folder (its worktree, if any) is read while the chat still exists, so
+  // the purge finds the full tool results saved there.
+  let spillRoots = [];
+  try {
+    const root = service.projectAuthority?.captureSession?.(sessionId)?.root_path;
+    if (typeof root === 'string' && root) spillRoots = [root];
+  } catch (_error) { /* the registered project folders are still searched */ }
   let deletedAssetPaths = [];
   let attachmentPreparationError = null;
   if (service.attachmentAssetStore) {
@@ -523,7 +530,7 @@ async function deleteSession(service, sessionId) {
       attachmentPreparationError,
       deletedPayloadPaths,
       payloadPreparationError,
-      { artifactDeletion, artifactPreparationError }
+      { artifactDeletion, artifactPreparationError, spillRoots }
     );
     return {
       object: 'session',

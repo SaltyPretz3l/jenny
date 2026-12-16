@@ -80,7 +80,7 @@ test('danger card renders alert role, badge, title, message, and details', () =>
   assert.ok(html.includes('Sidecar connection issue'), 'server title preferred');
   assert.ok(html.includes('Sidecar exited unexpectedly'), 'message body');
   assert.ok(html.includes('Restart the local sidecar, then retry this turn.'), 'hint body');
-  assert.ok(html.includes('<details class="chat-error-card-details">'), 'collapsed details');
+  assert.ok(html.includes('<details class="chat-error-card-details inv-disclosure">'), 'collapsed details');
   assert.ok(html.includes('chat-error-card-raw'), 'raw error block');
   assert.ok(html.includes('data-inv-error-action="open_logs"'), 'view-in-logs deep link');
 });
@@ -420,7 +420,7 @@ function extractActionsRow(html) {
 }
 
 function extractDetails(html) {
-  const match = html.match(/<details class="chat-error-card-details">[\s\S]*?<\/details>/);
+  const match = html.match(/<details class="chat-error-card-details inv-disclosure">[\s\S]*?<\/details>/);
   return match ? match[0] : '';
 }
 

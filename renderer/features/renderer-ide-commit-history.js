@@ -43,16 +43,14 @@
   ];
 
   const DEFAULT_LIMIT = 20;
+  // Spec C8: "Show 20 more" grows the page up to this many commits.
+  const MAX_LOG_LIMIT = 200;
   // Row 82 G1: file lists of expanded cards, cached per commit (FIFO).
   const MAX_CACHED_FILE_LISTS = 20;
   const MAX_LISTED_FILES = 300;
 
-  // Inline SVG carets (CSP-safe: no external src; fill=currentColor inherits the
-  // toggle's themed text colour).
-  const CARET_RIGHT = '<svg class="icon-mirror-rtl" viewBox="0 0 16 16" width="10" height="10" aria-hidden="true"'
-    + ' focusable="false" fill="currentColor"><path d="M6 4l4 4-4 4z"/></svg>';
-  const CARET_DOWN = '<svg viewBox="0 0 16 16" width="10" height="10" aria-hidden="true"'
-    + ' focusable="false" fill="currentColor"><path d="M4 6l4 4 4-4z"/></svg>';
+  // The shared leading chevron (inventory-disclosure.css); it turns with .is-open.
+  const chevronMarkup = (open) => `<span class="inv-disclosure-chevron${open ? ' is-open' : ''}" aria-hidden="true"></span>`;
 
   const defaultEscapeHtml = (globalThis.stringUtils || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
 
@@ -100,13 +98,19 @@
   // Best-effort absolute timestamp for the card's hover tooltip. Locale/timezone
   // dependent on purpose (it's a human hint, never asserted); falls back to the
   // raw ISO string if Date formatting throws.
+  // One formatter per locale tag (F12): toLocaleString builds a new one per call.
+  const exactFormatters = new Map();
   function formatExactTime(dateISO) {
     const then = Date.parse(String(dateISO || ''));
     if (!Number.isFinite(then)) {
       return '';
     }
     try {
-      return new Date(then).toLocaleString(globalThis.jennyI18n?.tag?.());
+      const tag = globalThis.jennyI18n?.tag?.() || '';
+      if (!exactFormatters.has(tag)) {
+        exactFormatters.set(tag, new Intl.DateTimeFormat(tag || undefined, { dateStyle: 'short', timeStyle: 'medium' }));
+      }
+      return exactFormatters.get(tag).format(then);
     } catch (_error) {
       return String(dateISO || '');
     }
@@ -161,6 +165,9 @@
     const limit = Number.isFinite(options.limit) && options.limit > 0
       ? Math.floor(options.limit)
       : DEFAULT_LIMIT;
+    let currentLimit = limit;
+    let filesVersion = 0; // bumped when an expanded card's file list lands
+    let memo = null; // F12: the last [key, markup], so an unchanged render skips toCardModels
 
     // commits === null means "never loaded"; an array (possibly empty) means a
     // result has landed. `silenced` is set for any no-repo degrade shape
@@ -189,7 +196,7 @@
       }
       silenced = false;
       if (result.ok === true && Array.isArray(result.commits)) {
-        commits = result.commits.slice(0, limit);
+        commits = result.commits.slice(0, currentLimit);
         loadError = false;
         return;
       }
@@ -203,9 +210,12 @@
       commits = [];
     }
 
+    // A full page may have older commits behind it (spec C8).
+    const hasMore = () => Array.isArray(commits) && commits.length > 0 && commits.length === currentLimit && currentLimit < MAX_LOG_LIMIT;
+
     function headerMarkup() {
       const count = Array.isArray(commits) ? commits.length : 0;
-      const label = jt('ide.commitHistory.historyCount', 'History{count}', { count: count ? ` (${count})` : '' });
+      const label = jt('ide.commitHistory.historyCount', 'History{count}', { count: count ? ` (${count}${hasMore() ? '+' : ''})` : '' });
       if (!actionButton) {
         return `<div class="ide-scm-history-head"><span class="ide-scm-history-title">${escapeHtml(label)}</span></div>`;
       }
@@ -216,7 +226,7 @@
         ariaLabel: jt('ide.commitHistory.toggleLabel', 'Toggle commit history'),
         title: expanded ? jt('ide.commitHistory.hide', 'Hide recent commits') : jt('ide.commitHistory.show', 'Show recent commits'),
         dataset: { 'ide-scm-action': 'history-toggle' },
-        trustedHtml: `<span class="ide-scm-history-chevron" aria-hidden="true">${expanded ? CARET_DOWN : CARET_RIGHT}</span>`
+        trustedHtml: chevronMarkup(expanded)
           + `<span class="ide-scm-history-title">${escapeHtml(label)}</span>`,
       });
       return `<div class="ide-scm-history-head">${toggle}</div>`;
@@ -236,20 +246,21 @@
       const clickable = (onGetCommitDiff || expandable) && ref;
       const expanded = expandable && expandedRef === ref;
       const cardAttrs = clickable
-        ? ` class="ide-scm-card ide-scm-card--clickable${expanded ? ' ide-scm-card--expanded' : ''}" role="button" tabindex="0"`
+        ? ` class="ide-scm-card ide-scm-card--flat ide-scm-card--clickable${expanded ? ' ide-scm-card--expanded' : ''}" role="button" tabindex="0"`
           + ` data-ide-scm-action="history-open" data-ide-scm-hash="${escapeHtml(ref)}"`
           + (expandable ? ` aria-expanded="${expanded ? 'true' : 'false'}"` : '')
           + ` aria-label="${escapeHtml(expandable
             ? jt('ide.commitHistory.showCommitFiles', 'Show the files changed in commit {ref}', { ref: modelEntry.shortHash || ref })
             : jt('ide.commitHistory.viewCommit', 'View changes in commit {ref}', { ref: modelEntry.shortHash || ref }))}"`
         : ' class="ide-scm-card"';
-      const card = cardBody(cardAttrs, modelEntry, mergeTag, hash);
+      const chevron = expandable ? chevronMarkup(expanded) : '';
+      const card = cardBody(cardAttrs, modelEntry, mergeTag, hash, chevron);
       return expandable ? `<div class="ide-scm-card-wrap">${card}${expanded ? filesMarkup(ref) : ''}</div>` : card;
     }
 
-    function cardBody(cardAttrs, modelEntry, mergeTag, hash) {
+    function cardBody(cardAttrs, modelEntry, mergeTag, hash, chevron) {
       return `<div${cardAttrs}>`
-        + `<div class="ide-scm-card-subject" title="${escapeHtml(modelEntry.subject)}">${escapeHtml(modelEntry.subject)}</div>`
+        + `<div class="ide-scm-card-top">${chevron}<div class="ide-scm-card-subject" title="${escapeHtml(modelEntry.subject)}">${escapeHtml(modelEntry.subject)}</div></div>`
         + '<div class="ide-scm-card-meta">'
         + `<span class="ide-scm-card-author">${escapeHtml(modelEntry.author)}</span>`
         + '<span class="ide-scm-card-dot" aria-hidden="true">·</span>'
@@ -300,6 +311,7 @@
       if (fileLists.has(ref) && !fileLists.get(ref).error) return;
       const token = filesGate.capture();
       fileLists.set(ref, { loading: true });
+      filesVersion += 1;
       let result = null;
       try {
         result = await onGetCommitFiles(ref);
@@ -311,6 +323,7 @@
         ? { files: result.files.slice(0, MAX_LISTED_FILES), truncated: result.truncated === true || result.files.length > MAX_LISTED_FILES }
         : { error: true });
       while (fileLists.size > MAX_CACHED_FILE_LISTS) fileLists.delete(fileLists.keys().next().value);
+      filesVersion += 1;
       render();
     }
 
@@ -325,6 +338,7 @@
       const ref = String(actionEl?.dataset?.ideScmHash || '');
       if (action === 'history-toggle') { toggle(); return true; }
       if (action === 'history-retry') { refresh(); return true; }
+      if (action === 'history-more') { showMore(); return true; }
       if (action === 'history-open') { openCommit(ref); return true; }
       if (action === 'history-file') {
         const entry = fileLists.get(ref)?.files?.[Number(actionEl.dataset.ideScmFileIndex)];
@@ -344,7 +358,17 @@
 
     function cardsMarkup() {
       const models = toCardModels(commits, nowFn());
-      return `<div class="ide-scm-history-list">${models.map(cardMarkup).join('')}</div>`;
+      const more = hasMore() && actionButton ? actionButton({
+        plain: true, className: 'ide-scm-history-more', label: jt('ide.commitHistory.showMore', 'Show {count} more', { count: DEFAULT_LIMIT }),
+        dataset: { 'ide-scm-action': 'history-more' },
+      }) : '';
+      return `<div class="ide-scm-history-list ide-scm-history-list--flat">${models.map(cardMarkup).join('')}</div>${more}`;
+    }
+
+    function showMore() {
+      if (!hasMore()) return Promise.resolve();
+      currentLimit = Math.min(MAX_LOG_LIMIT, currentLimit + DEFAULT_LIMIT);
+      return refresh();
     }
 
     function errorMarkup() {
@@ -389,7 +413,12 @@
       if (!mount) {
         return;
       }
-      const markup = buildMarkup();
+      // F12: the panel re-renders often (staging, Amend, hints); skip the card
+      // models when nothing History shows has changed (relative times by the minute).
+      const key = [commits, expandedRef, expanded, loading, loadError, silenced, filesVersion, currentLimit,
+        Math.floor(nowFn() / MINUTE), globalThis.jennyI18n?.tag?.() || ''];
+      if (!memo || key.some((value, index) => !Object.is(value, memo[0][index]))) memo = [key, buildMarkup()];
+      const markup = memo[1];
       if (mount.__jennyScmHistoryMarkup === markup) {
         return;
       }
@@ -423,7 +452,7 @@
             const token = refreshGate.capture();
             let result;
             try {
-              result = await onGetLog({ limit });
+              result = await onGetLog({ limit: currentLimit });
             } catch (error) {
               appendClientLog('WARN', 'ide.scm_history_load_failed', {
                 message: String((error && error.message) || error || ''),
@@ -475,6 +504,7 @@
       filesGate.bump();
       fileLists.clear();
       expandedRef = '';
+      currentLimit = limit;
       commits = null;
       stale = false;
       silenced = false;
@@ -531,6 +561,7 @@
 
   return {
     createIdeCommitHistory,
+    MAX_LOG_LIMIT,
     formatRelativeTime,
     formatExactTime,
     toCardModel,

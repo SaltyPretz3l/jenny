@@ -37,6 +37,9 @@ module.exports = Object.freeze({
   // Desktop only: { project_id, expected_root_revision }. Main opens the OS
   // folder picker and rebinds the same project; the renderer never sends a path.
   'projects.chooseRoot': invokeMethod('projects:choose-root'),
+  // Desktop only (row 251): {}. Main opens the folder picker and finds or creates
+  // that folder's project; the Workspace never changes.
+  'projects.createFromFolder': invokeMethod('projects:create-from-folder'),
   'projects.revealFolder': invokeMethod('projects:reveal-folder'),
   // Row 150: project boards (services/main/board-ipc-registration.js). Ids and batches cross, never a
   // path or a whole document; every call resolves, { ok: false, reason: 'disabled' } with the flag off.

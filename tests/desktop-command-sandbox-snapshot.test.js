@@ -177,8 +177,8 @@ test('each listed omitted path is cut to 512 characters while the count stays tr
 });
 test('a posix file name with a backslash is judged as one name, not split into folders', () => {
   const { isOmittedEntry } = require('../services/execution/desktop-workspace-snapshot');
-  assert.equal(isOmittedEntry(false, '.env\\x', 'dir/.env\\x'), true);
-  assert.equal(isOmittedEntry(false, 'notes.txt', 'dir/notes.txt'), false);
-  assert.equal(isOmittedEntry(false, 'a\\b', 'dir/a\\b'), false);
-  assert.equal(isOmittedEntry(true, '.ssh', 'dir/.ssh'), true);
+  assert.equal(isOmittedEntry(false, 'dir/.env\\x'), true);
+  assert.equal(isOmittedEntry(false, 'dir/notes.txt'), false);
+  assert.equal(isOmittedEntry(false, 'dir/a\\b'), false);
+  assert.equal(isOmittedEntry(true, 'dir/.ssh'), true);
 });

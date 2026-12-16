@@ -84,3 +84,30 @@ test('a settled decision clears the draft', async () => {
   controller.dispose();
   dom.window.close();
 });
+
+test('row 250: every plan disclosure shows exactly one shared chevron, leading on sections and trailing on receipts', () => {
+  const plan = { plan_id: 'p1', title: 'Ship it', steps: ['Inspect', 'Run'], notes: 'Short note', verification: 'npm test', feedback: 'Cover rollback' };
+  const markups = {
+    pending: documentUi.fullDocumentMarkup({ ...plan, state: 'pending' }),
+    receipt: documentUi.collapsedReceiptMarkup({ ...plan, state: 'accepted' }),
+    version: documentUi.fullDocumentMarkup({ ...plan, state: 'superseded' }, { version: 1 }),
+  };
+  for (const [name, markup] of Object.entries(markups)) {
+    const doc = new JSDOM(`<body>${markup}</body>`).window.document;
+    for (const details of doc.querySelectorAll('details')) {
+      const summary = details.querySelector(':scope > summary');
+      const leading = details.classList.contains('inv-disclosure');
+      const spans = summary.querySelectorAll('.inv-disclosure-chevron');
+      assert.equal(leading ? 0 : spans.length, leading ? 0 : 1, `${name}: ${details.className} has one chevron`);
+      assert.equal(leading ? spans.length : 0, 0, `${name}: a leading section has no extra span`);
+      if (!leading) {
+        assert.ok(spans[0].classList.contains('inv-disclosure-chevron--trailing'), `${name}: receipt chevron is trailing`);
+        assert.equal(spans[0].getAttribute('aria-hidden'), 'true');
+        assert.equal(spans[0].textContent, '', 'decorative: no text');
+      }
+      assert.doesNotMatch(summary.textContent, /[\u25B6-\u25BF\u2039\u203A\u276F]/, `${name}: no literal glyph`);
+    }
+  }
+  const sections = new JSDOM(`<body>${markups.pending}</body>`).window.document.querySelectorAll('details.plan-document__section.inv-disclosure');
+  assert.equal(sections.length, 2, 'Notes and How it gets checked both opt in');
+});

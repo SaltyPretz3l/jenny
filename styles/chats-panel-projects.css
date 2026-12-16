@@ -84,11 +84,14 @@
 }
 
 /* Folder at rest; the chevron swaps in on hover or focus and points down while the project is open. */
-.project-header__chevron { opacity: 0; }
+.project-header__icon .inv-disclosure-chevron {
+  position: absolute;
+  inset: -1px;
+  opacity: 0;
+  transition: opacity var(--motion-duration-fast) var(--motion-ease-standard), transform var(--inv-disclosure-turn) var(--motion-ease-standard);
+}
 .project-header:is(:hover, :focus-within) .project-header__folder { opacity: 0; }
-.project-header:is(:hover, :focus-within) .project-header__chevron { opacity: 1; }
-.project-header__toggle[aria-expanded="true"] .project-header__chevron { transform: rotate(90deg); }
-:dir(rtl) .project-header__toggle[aria-expanded="false"] .project-header__chevron { transform: scaleX(-1); }
+.project-header:is(:hover, :focus-within) .project-header__icon .inv-disclosure-chevron { opacity: 1; }
 
 .project-header__name {
   min-width: 0;
@@ -194,6 +197,17 @@
   margin-inline-end: 0;
 }
 
+/* Row 251: "New project" (icon only) before "By project"; it takes the auto margin when shown. */
+.chats-project-row .chats-new-project {
+  flex: 0 0 auto;
+  margin-inline-start: auto;
+  padding-inline: var(--space-2);
+}
+
+.chats-project-row .chats-new-project + .chats-group-by {
+  margin-inline-start: 0;
+}
+
 /* Narrow panel: rows hide their time; the count goes too and the dot moves to the end margin. */
 @container viewpanel (max-width: 279px) {
   .project-header__count { display: none; }
@@ -201,7 +215,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .project-header__icon svg,
+  .project-header__icon :is(svg, .inv-disclosure-chevron),
   .project-header__count { transition: none; }
 }
 

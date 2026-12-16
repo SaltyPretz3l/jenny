@@ -216,7 +216,8 @@ function createRunService(options = {}) {
       });
     } catch (error) {
       if (r.runId === runId) r.runId = null;
-      return fail(error?.code || 'start_failed');
+      // A refusal names why (batch_args_unsafe: a .bat/.cmd given arguments cmd cannot take safely, JB-042).
+      return fail(error?.code === 'refused' && error.reason ? error.reason : error?.code || 'start_failed');
     }
     if (r.runId !== runId) {
       // A newer generation replaced this one: nothing else will stop this run. A record still ours stays, so a

@@ -359,6 +359,47 @@ function engineHarness(t, { diagnostics, loaded = true, lifecycle = 'ready' } = 
   return { window, controller, calls, box, push: (reading) => listeners.forEach((listener) => listener(reading)) };
 }
 
+test('cloud popover unloads only the owned llama-server and refuses stale or failed stops', async t => {
+  const h = engineHarness(t);
+  const shell = h.window.jennyShell;
+  const server = { state: 'ready', alias: 'local-gguf', reused: false };
+  const runtime = { engine: 'chatgpt', model: 'cloud-model', lifecycle: { available: true, state: 'ready' } };
+  shell.diagnostics.getJennyStatus = async () => ({ runtime: { ...runtime, llama_server: { ...server } } });
+  let stops = 0;
+  shell.llamaServer = {
+    getStatus: async () => ({ ok: true, ...server }),
+    stop: async () => {
+      if (++stops === 1) return { ok: false, reason: 'busy' };
+      server.state = 'stopped';
+      return { ok: true, ...server };
+    },
+  };
+  await h.controller.refresh({ silent: true });
+  const doc = h.window.document;
+  doc.querySelector('#workbenchHealthPillButton').click();
+  await flush();
+  const unload = () => doc.querySelector('[data-health-pill-action="unload-llama"]');
+  assert.match(unload().title, /local-gguf/);
+  server.reused = true;
+  unload().click();
+  await flush(16);
+  assert.equal(stops, 0);
+  assert.equal(unload(), null);
+  server.reused = false;
+  await h.controller.refresh({ silent: true });
+  unload().click();
+  await flush(16);
+  assert.equal(stops, 1);
+  assert.equal(h.calls.toasts.at(-1), 'Could not unload the model.');
+  unload().click();
+  await flush(16);
+  assert.equal(stops, 2);
+  assert.equal(h.calls.unload, 0);
+  assert.equal(unload(), null);
+  assert.equal(doc.querySelector('.workbench-health-popover-name').textContent, 'cloud-model');
+  assert.equal(doc.querySelector('.workbench-health-popover-badge').textContent, 'Cloud');
+});
+
 test('the real pill: opening reads the default and the card name once, shows the block, and registers as a watcher', async (t) => {
   const h = engineHarness(t);
   await h.controller.refresh({ silent: true });

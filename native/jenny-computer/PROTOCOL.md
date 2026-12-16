@@ -143,7 +143,13 @@ events for that window and to the job's notifications. While that window is hidd
 that hides instead of closing), it looks for another such window of the job about once a second and follows the
 first it finds (`run.window`).
 
-Result: `{"run_id": string, "pid": int}`. Errors: `run_exists`, `bad_request`, `start_failed`.
+Windows runs a `.bat` or `.cmd` file through `cmd`, which reads `&`, `|`, `%` and the like as syntax even
+inside the quoting above. So a batch file is started only when its path has none of `" % ^ & | < > ! ( )` and
+every argument is non-empty and made only of `A-Z a-z 0-9 _ . : = , / \ + -`; otherwise the reply is `refused`
+with reason `batch_args_unsafe`.
+
+Result: `{"run_id": string, "pid": int}`. Errors: `run_exists`, `bad_request`, `start_failed`, `refused`
+(`batch_args_unsafe`).
 
 ### `run.close`
 
@@ -232,6 +238,7 @@ refuses the input when, checked in this order, one of these holds. The error rep
 | `unidentified` | That window's program cannot be told (a Store app whose own window cannot be found) |
 | `wrong_program` | That window belongs to another program than `expect.program` |
 | `password_field` | `input.type` or `input.key` while Windows says the focused field is a password field |
+| `focus_unknown` | `input.type` or `input.key` while Windows cannot say whether the focused field is a password field (UI Automation timed out or failed, and the field is not a classic edit control); retrying later may pass |
 | `refused_chord` | `input.key` with a chord on the never list below |
 | `not_front` | `input.focus` asked for the window and it did not come to the front |
 
@@ -268,8 +275,8 @@ it one off. Keys are sent by hardware scan code, which game engines read; text b
 | `input.click` | `expect`, `scale`, `point`, `button` (`"left"` default, `"right"`, `"middle"`), `count` (1 to 3, default 1), `modifiers` (array of `"shift"`, `"ctrl"`, `"alt"`, default none) | `{"screen": {"x", "y"}}` |
 | `input.drag` | `expect`, `scale`, `from`, `to`, `button` (default `"left"`), `modifiers`, `duration_ms` (100 to 2000, default 200) | Presses at `from`, moves in steps of at most 16 ms to `to`, releases. `{"from": {"x", "y"}, "to": {"x", "y"}}` in screen pixels |
 | `input.scroll` | `expect`, `scale`, `point`, `dy` (-20 to 20 wheel notches, up is positive, default 0), `dx` (-20 to 20, right is positive, default 0); not both 0 | `{"screen": {"x", "y"}}` |
-| `input.type` | `expect`, `text` (1 to 2000 characters) | Each character is sent as itself, never through the clipboard; a line feed is the Enter key and a tab the Tab key; any other control character is a `bad_request`. `{"typed": int}` |
-| `input.key` | `expect`, `chord`, `hold_ms` (0 to 2000, default 0) | Presses the chord's modifiers, then its key; holds for `hold_ms`; releases in reverse order. `{}` |
+| `input.type` | `expect`, `text` (1 to 2000 characters) | Each character is sent as itself, never through the clipboard; a line feed is the Enter key and a tab the Tab key; any other control character is a `bad_request`. The checks above run again before every character, so a window that takes the front part-way stops the rest; the characters already sent stay sent. `{"typed": int}` |
+| `input.key` | `expect`, `chord`, `hold_ms` (0 to 2000, default 0) | Presses the chord's modifiers, then its key; holds for `hold_ms`; releases in reverse order. If another window comes to the front during the hold, every key is let go and the reply is `refused` with reason `focus_moved`. `{}` |
 | `input.release_all` | none | Lets go of every key and button this helper holds. `{"released": int}` |
 | `watch.start` | `stop_chord` (default `"ctrl+alt+shift+f12"`), `move_px` (8 to 100, default 18), `move_ms` (50 to 1000, default 200) | Starts the owner's watch, or restarts it with new settings. `{"stop_chord_registered": bool}`: false when another program holds that chord, and the service says so |
 | `watch.stop` | none | Stops the watch and unregisters the Stop chord. `{}` |

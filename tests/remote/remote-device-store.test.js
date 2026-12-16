@@ -339,6 +339,20 @@ test('JB-011: a Forget All whose delete failed signs every phone out; one paired
   assert.deepEqual(store.listDevices().map((device) => device.label), ['New']);
 });
 
+test('JB-033: a failed Forget All holds the devices it saw, not a time: a clock stepped back changes nothing', (t) => {
+  const { store, secureStore, clock } = setup(t);
+  clock.at += 10_000;
+  const old = store.addSession({ label: 'Old', origin: HTTPS, transport: 'loopback_https' });
+  clock.at -= 60_000;
+  failOnce(secureStore);
+  assert.equal(refusal(() => store.forgetAll()), 'not_reachable/secure_store');
+  assert.equal(store.authenticate(old.token, HTTPS), null);
+  assert.deepEqual(store.listDevices(), []);
+  const fresh = store.addSession({ label: 'New', origin: HTTPS, transport: 'loopback_https' });
+  assert.equal(store.authenticate(fresh.token, HTTPS).deviceId, fresh.device.device_id);
+  assert.equal(store.authenticate(old.token, HTTPS), null);
+});
+
 test('renameDevice cleans the label like pairing does, persists it and tells the listeners', (t) => {
   const { store, secureStore } = setup(t);
   const events = [];

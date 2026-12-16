@@ -7,46 +7,6 @@
   padding: 0;
 }
 
-.artifact-panel-v2-icon-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 22px;
-  padding: 3px;
-  border: none;
-  border-radius: var(--radius-base);
-  background: none;
-  color: var(--text-secondary);
-  cursor: pointer;
-  transition: color var(--motion-duration-fast) var(--motion-ease-standard);
-}
-
-.artifact-panel-v2-icon-btn svg {
-  width: 15px;
-  height: 15px;
-  stroke: currentColor;
-  fill: none;
-  display: block;
-}
-
-.artifact-panel-v2-icon-btn:hover:not(:disabled),
-.artifact-panel-v2-icon-btn:focus-visible,
-.artifact-panel-v2-icon-btn[aria-pressed="true"] {
-  color: var(--text-primary);
-  background: none;
-}
-
-.artifact-panel-v2-icon-btn:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-
-.artifact-panel-v2-icon-btn:focus-visible {
-  outline: 2px solid var(--focus-outline);
-  outline-offset: 1px;
-}
-
 .artifact-panel-v2-stepper {
   display: inline-flex;
   align-items: center;
@@ -63,17 +23,6 @@
   min-height: 0;
   overflow-y: auto;
   padding: 0;
-  scrollbar-width: thin;
-  scrollbar-color: var(--widget-scrollbar-color) transparent;
-}
-
-.artifact-panel-v2-scroll::-webkit-scrollbar {
-  width: 6px;
-}
-
-.artifact-panel-v2-scroll::-webkit-scrollbar-thumb {
-  background: var(--widget-scrollbar-color);
-  border-radius: var(--radius-pill);
 }
 
 .artifact-panel-v2-empty {
@@ -217,7 +166,9 @@
   flex-shrink: 0;
 }
 
-.artifact-panel-icon-btn {
+/* One icon-button base, the sidebar .icon-button pattern (rail hover, 6px corners, 16px glyph). */
+.artifact-panel-icon-btn,
+.artifact-panel-v2-icon-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -225,38 +176,45 @@
   height: 22px;
   padding: 3px;
   border: none;
-  border-radius: var(--radius-base);
-  background: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
   color: var(--text-secondary);
   cursor: pointer;
-  transition: color var(--motion-duration-fast) var(--motion-ease-standard);
+  transition:
+    background-color var(--motion-duration-fast) var(--motion-ease-standard),
+    color var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
-.artifact-panel-icon-btn svg {
+.artifact-panel-icon-btn svg,
+.artifact-panel-v2-icon-btn svg {
   display: block;
-  width: 15px;
-  height: 15px;
+  width: 16px;
+  height: 16px;
   stroke: currentColor;
   fill: none;
 }
 
 .artifact-panel-icon-btn:hover:not(:disabled),
 .artifact-panel-icon-btn:focus-visible,
-.artifact-panel-icon-btn[aria-pressed="true"] {
-  background: none;
+.artifact-panel-icon-btn[aria-pressed="true"],
+.artifact-panel-v2-icon-btn:hover:not(:disabled),
+.artifact-panel-v2-icon-btn:focus-visible,
+.artifact-panel-v2-icon-btn[aria-pressed="true"] {
+  background: var(--rail-hover-bg);
   color: var(--text-primary);
 }
 
-.artifact-panel-icon-btn:disabled {
+.artifact-panel-icon-btn:disabled,
+.artifact-panel-v2-icon-btn:disabled {
   cursor: default;
   opacity: 0.45;
 }
 
-/* Header icons sit on 28px hit areas; the glyph stays 15px. */
+/* Header icons sit on 28px hit areas around the 16px glyph. */
 .artifact-panel-header .artifact-panel-icon-btn {
   width: 28px;
   height: 28px;
-  padding: 6.5px;
+  padding: 6px;
 }
 
 /* Pressed Wrap reads as pressed by more than a colour shift. */
@@ -266,6 +224,7 @@
 }
 
 .artifact-panel-icon-btn:focus-visible,
+.artifact-panel-v2-icon-btn:focus-visible,
 .artifact-panel-text-btn:focus-visible,
 .artifact-panel-title:focus-visible {
   outline: var(--focus-ring-width) solid var(--focus-ring-color);
@@ -367,14 +326,7 @@ button.artifact-panel-title:focus-visible { background: var(--rail-hover-bg); }
   white-space: nowrap;
 }
 
-.artifact-panel-title-chevron {
-  width: 12px;
-  height: 12px;
-  color: var(--text-muted);
-  flex: 0 0 auto;
-}
-
-.artifact-panel-title-chevron svg { display: block; width: 12px; height: 12px; }
+.artifact-panel-title-chevron { color: var(--text-muted); }
 
 .artifact-panel-dirty-dot {
   align-self: center;
@@ -525,12 +477,7 @@ button.artifact-panel-title:focus-visible { background: var(--rail-hover-bg); }
   overflow: auto;
   color: var(--text-primary);
   font: var(--font-size-code)/1.6 var(--font-family-mono);
-  scrollbar-width: thin;
-  scrollbar-color: var(--widget-scrollbar-color) transparent;
 }
-
-.artifact-output-body::-webkit-scrollbar { width: 5px; height: 5px; }
-.artifact-output-body::-webkit-scrollbar-thumb { background: var(--widget-scrollbar-color); }
 
 /* The artifact/code-review rail still consumes the legacy two-gutter hunk
    markup. Keep that presentation scoped here so timeline diffs stay flat. */

@@ -8,12 +8,14 @@
   --settings-row-text-basis: max(15rem, 46%);
 }
 
-/* The strip of groups (the inventory segmented control). It wraps rather than scrolls, so no group is ever out of
- * sight in a narrow view. A waiting rule request is the rail's pending mark on Approvals: the dot and the number. */
-.team-group-tabs {
-  align-self: flex-start;
+/* The strip of groups (the inventory segmented control). It never scrolls, so no group is out of sight. P5 (Team UI audit): a
+ * stacked list unless the view is wide, so "Leave or delete" never sits alone on a wrapped capsule line; it stays the last row,
+ * set apart, and the selected group keeps the control's own mark and its 8/6 px corners (row 250). A waiting rule request is the rail's pending mark on
+ * Approvals: the dot and the number. */
+.team-group-tabs.inv-segmented {
+  align-self: stretch;
   max-inline-size: 100%;
-  flex-wrap: wrap;
+  flex-direction: column;
   row-gap: var(--space-1);
 }
 
@@ -22,8 +24,39 @@
   max-inline-size: none;
   display: inline-flex;
   align-items: center;
+  justify-content: flex-start;
+  text-align: start;
   gap: var(--space-2);
-  padding-inline: var(--space-3);
+  padding-block: var(--space-3);
+  padding-inline: var(--space-5);
+}
+
+/* A flex option would lay the bold-width reserve out as an item; these tabs are flex: none anyway. */
+.team-group-tabs .inv-segmented-option::after { display: none; }
+
+.team-group-tabs .inv-segmented-option[data-value="leave"] {
+  margin-block-start: var(--space-4);
+}
+
+.team-group-tabs .inv-segmented-count {
+  margin-inline-start: auto;
+}
+
+@container teamview (min-width: 1100px) {
+  .team-group-tabs.inv-segmented {
+    align-self: flex-start;
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+
+  .team-group-tabs .inv-segmented-option {
+    padding-block: var(--space-1);
+    padding-inline: var(--space-3);
+  }
+
+  .team-group-tabs .inv-segmented-option[data-value="leave"] {
+    margin-block-start: 0;
+  }
 }
 
 .team-group-tabs .inv-segmented-count {
@@ -403,25 +436,6 @@
 .team-row--resolved-fold {
   color: var(--text-muted);
   font-size: var(--font-size-footnote);
-}
-
-.team-row--resolved-fold svg {
-  inline-size: 12px;
-  block-size: 12px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.5;
-  transition: transform var(--motion-duration-fast, 120ms);
-}
-
-.team-row--resolved-fold[aria-expanded="false"] svg {
-  transform: rotate(-90deg);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .team-row--resolved-fold svg {
-    transition: none;
-  }
 }
 
 /* Row 223 L73: the Thread tab's list marks a thread with new replies; in the Board's column a thread takes the chat's place, with one way back. */

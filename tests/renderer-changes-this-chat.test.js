@@ -291,3 +291,83 @@ test('review fixes: tooltip, edit-bar listitem, popover cleanup, binary truncati
 
   view.dispose();
 });
+
+test('a completed line probe adds gap controls without replacing the file list or edit selector', async () => {
+  const dom = new JSDOM('<main></main>');
+  const root = dom.window.document.querySelector('main');
+  const changes = [makeChange({ changeId: 'before' }), makeChange({ changeId: 'after' })];
+  const lines = createChatLines({
+    getBridge: () => ({ getFileRange: async () => ({ ok: true, total_lines: 20, lines: ['x'] }) }),
+    getSessionId: () => 's1', escapeHtml, actionButton, fileDiffView,
+    onProbe: item => view.refreshDiff(item),
+  });
+  const view = createChangesView({
+    host: 'panel', getSessionId: () => 's1', getTurnViewModels: () => [{ turnId: 't1' }],
+    buildLedger: () => ({ changes, notices: [] }), actionButton, fileDiffView,
+    renderDiffBody: (item, options) => lines.renderDiff(item, view.getHistory(), options),
+  });
+  view.mount(root);
+  const toggle = root.querySelector('[data-file-diff-toggle]');
+  const edits = root.querySelector('.changes-edit-bar');
+  assert.ok(toggle && edits);
+  assert.equal(root.querySelector('[data-changes-gap]'), null);
+  await settle();
+  assert.ok(root.querySelector('[data-changes-gap]'));
+  assert.equal(root.querySelector('[data-file-diff-toggle]'), toggle);
+  assert.equal(root.querySelector('.changes-edit-bar'), edits);
+  view.dispose();
+  dom.window.close();
+});
+
+test('large timeline reveals paint the requested header first and supersede unfinished rows', async () => {
+  const changes = Array.from({ length: 50 }, (_, i) => makeChange({ path: `file${i}.js` }));
+  changes.push(makeChange({ turnId: 't2', path: 'new.js' }));
+  let builds = 0;
+  const painted = [];
+  const dom = new JSDOM('<aside><div></div></aside>');
+  const { document } = dom.window;
+  const detailPanel = document.querySelector('aside > div');
+  const rail = require('../renderer/features/renderer-code-review-rail').createCodeReviewRail({
+    state: { ui: { artifactReview: {} } },
+    dom: { artifactReviewPanel: document.querySelector('aside') },
+    loadChangesView: async () => ({ createChangesView }),
+    getTurnViewModelsForActiveSession: () => [{ turnId: 't1' }, { turnId: 't2' }],
+    getActiveSessionId: () => 's1',
+    renderArtifactReviewPanel: () => rail.renderRailContent({ detailPanel }),
+    buildJennyChangeLedgerFromTurnViewModels: () => { builds++; return { changes, notices: [] }; },
+    renderDiffBody: item => { painted.push(item.path); return item.path; },
+  });
+  const frames = new Map();
+  const win = dom.window;
+  win.requestAnimationFrame = fn => { frames.set(fn, fn); return fn; };
+  win.cancelAnimationFrame = id => frames.delete(id);
+  function tick() {
+    const callbacks = [...frames.values()];
+    frames.clear();
+    callbacks.forEach(fn => fn());
+  }
+  rail.openCodeReviewTarget({ scope: 'turn', turnId: 't2' });
+  await settle();
+  tick();
+  rail.openCodeReviewTarget({ scope: 'file', turnId: 't1', fileKey: 'ws:file25.js' });
+  await settle();
+  assert.equal(builds, 2);
+  const toggle = document.activeElement;
+  assert.equal(toggle.dataset.diffId, 'tc:t1::ws:file25.js');
+  assert.ok(detailPanel.querySelector('.changes-diff-loading'));
+  assert.equal(detailPanel.querySelectorAll('.changes-row-loading').length, 50);
+  tick();
+  assert.deepEqual(painted, []);
+  tick();
+  assert.deepEqual(painted, ['file25.js']);
+  for (let i = 0; i < 55 && frames.size; i++) tick();
+  assert.equal(detailPanel.querySelectorAll('.file-diff').length, 51);
+  assert.equal(detailPanel.querySelector('.changes-row-loading'), null);
+  assert.equal(document.activeElement, toggle);
+  assert.deepEqual(painted, ['file25.js', 'new.js']);
+  rail.openCodeReviewTarget({ scope: 'turn', turnId: 't1' });
+  await settle();
+  rail.dispose();
+  assert.equal(frames.size, 0);
+  win.close();
+});

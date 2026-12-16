@@ -127,7 +127,7 @@
       previousFocus = root.document.activeElement;
       var body = '<div class="data-lifecycle-mode-options" role="group" aria-label="' + escapeHtml(jt('dataLifecycle.archive.privacyLabel', 'Archive privacy')) + '">'
         + button('modal-mode-encrypted', 'Encrypted (recommended)', 'secondary', { ariaPressed: true })
-        + '</div><details class="data-lifecycle-advanced"><summary>Advanced</summary>'
+        + '</div><details class="data-lifecycle-advanced inv-disclosure"><summary>Advanced</summary>'
         + '<p class="data-lifecycle-privacy-warning">' + escapeHtml(jt('dataLifecycle.archive.plainPrivacyWarning', 'Plain archives have no password protection. Anyone with folder access can read them.')) + '</p>'
         + button('modal-mode-plain', jt('dataLifecycle.archive.useReadablePlain', 'Use readable plain archive'), 'danger', { ariaPressed: false })
         + '</details>'

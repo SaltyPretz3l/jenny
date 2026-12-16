@@ -39,15 +39,20 @@
   const popoverOf = (o) => (inv().popover || require('../inventory/popover'))(o);
   const toggleOf = (o) => (inv().toggleSwitch || require('../inventory/toggle-switch').toggleSwitch)(o);
   const buttonOf = (o) => (inv().actionButton || require('../inventory/action-button'))(o);
+  const segmentedOf = () => inv().segmentedControl || require('../inventory/segmented-control');
 
-  const SVG = (paths) => '<svg viewBox="0 0 16 16" aria-hidden="true">' + paths + '</svg>';
+  // Drawn as strokes in the text colour (audit C1): without these a path is a black silhouette and the sliders' dots are filled discs.
+  const SVG = (paths) => '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + paths + '</svg>';
   const SLIDERS = SVG('<path d="M3 4.5h6M12 4.5h1M3 11.5h1M7 11.5h6"/><circle cx="10.5" cy="4.5" r="1.5"/><circle cx="5.5" cy="11.5" r="1.5"/>');
   const FILE = SVG('<path d="M4.5 2.5h4.5l2.5 2.5v8.5h-7z"/><path d="M9 2.5V5h2.5"/>');
   const PEN = SVG('<path d="M10.5 3.5l2 2-6.5 6.5-2.5.5.5-2.5z"/>');
   const SLOT = '\u2063';
   const MODEL_MAX = 256;
+  const LIFT_PROPERTY = '--team-model-lift';
+  const ABOVE_ROOM = 220; // the room above the box (px) that lets the model picker rise over all of it
   const LOG_MAX = 50;
   const EFFORTS = Object.freeze(['default', 'low', 'medium', 'high']);
+  const EFFORT_ID = 'teamPrefEffort'; // the Thinking row's segmented control; events are read inside this view's root only
   const NO_NOTES = Object.freeze([]);
   const IDS = Object.freeze({ chip: 'teamConvToolsChip', pill: 'teamConvModelPill', tools: 'teamConvToolsPanel', model: 'teamConvModelPopover' });
   // The two switches. Members are the host's tool names (`propose_change` only where the team host offers it).
@@ -240,7 +245,8 @@
         disabled: v.locked || !v.available, blocked: !v.available }));
     }
 
-    function rowHtml(d) {
+    // `shared`: the id of the one note that says why every row is blocked (X4); a row then has no sub line of its own.
+    function rowHtml(d, shared = '') {
       const id = d.id;
       const label = d.label;
       const sub = d.warn ? '<span class="composer-tool-warn">' + escapeHtml(d.warn) + '</span>' : escapeHtml(d.sub);
@@ -248,9 +254,9 @@
       const count = d.members ? buttonOf({ plain: true, className: 'composer-tool-count', ariaExpanded: shown, ariaControls: pref('Members-' + id), title: jt('team.conv.prefs.showMembers', 'Show the tools in {label}', { label }), dataset: { 'pref-members': id },
         label: jtn('team.conv.prefs.toolCount', d.members.length, { count: d.members.length }, '{count} tool', '{count} tools') }) : '';
       return '<div class="composer-tool-row" data-on="' + d.checked + '" data-blocked="' + d.blocked + '"><span class="composer-tool-icon" aria-hidden="true">' + d.icon + '</span>'
-        + '<span class="composer-tool-text"><span class="composer-tool-label" id="' + pref('Label-' + id) + '">' + escapeHtml(label) + '</span><span class="composer-tool-sub" id="' + pref('Sub-' + id) + '">' + sub + '</span></span>'
+        + '<span class="composer-tool-text"><span class="composer-tool-label" id="' + pref('Label-' + id) + '">' + escapeHtml(label) + '</span>' + (shared ? '' : '<span class="composer-tool-sub" id="' + pref('Sub-' + id) + '">' + sub + '</span>') + '</span>'
         + '<span class="composer-tool-trail">' + count
-        + toggleOf({ domId: pref('Switch-' + id), bare: true, labelledBy: pref('Label-' + id), describedBy: pref('Sub-' + id), checked: d.checked, disabled: d.disabled })
+        + toggleOf({ domId: pref('Switch-' + id), bare: true, labelledBy: pref('Label-' + id), describedBy: shared || pref('Sub-' + id), checked: d.checked, disabled: d.disabled })
         + '</span>' + (d.members ? '<div class="composer-tool-members" id="' + pref('Members-' + id) + '"' + (shown ? '' : ' hidden') + '>' + d.members.map((n) => '<code>' + escapeHtml(n) + '</code>').join(', ') + '</div>' : '') + '</div>';
     }
 
@@ -258,12 +264,16 @@
       const title = say('panelTitle', v, jt('team.conv.prefs.chipTitle', 'Tools for this conversation'));
       const tally = say('tally', v, jt('team.conv.prefs.tally', '{on} of {total} on', { on: v.count, total: v.total }));
       const rows = o.rows ? o.rows(v, defaultRows(v)) : defaultRows(v);
+      // Every row blocked for the same reason (a host with no file access): said once, in full, above the rows; reasons that differ stay on their rows.
+      const shared = rows.length > 1 && rows[0].warn && rows.every((d) => d.warn === rows[0].warn) ? rows[0].warn : '';
+      const sharedId = shared ? pref('Common') : '';
       const reset = v.off && !o.noReset ? buttonOf({ plain: true, className: 'composer-chat-link', label: jt('team.conv.prefs.reset', 'Reset to defaults'), title: jt('team.conv.prefs.resetTitle', 'Turn every tool switch back on'),
         disabled: v.locked, dataset: { 'pref-reset': 'tools' } }) : '';
       const inner = '<div class="composer-chat-panel-head"><span class="composer-chat-panel-title">' + escapeHtml(title) + '</span>'
         + (tally ? '<span class="composer-chat-panel-tally">' + escapeHtml(tally) + '</span>' : '') + '</div>' + readOnly(v)
         + '<div class="composer-chat-list"><section><div class="composer-chat-section-label" dir="auto">' + escapeHtml(say('section', v, jt('team.conv.prefs.section', 'In this project · {project}', { project: o.projectName() }))) + '</div>'
-        + rows.map(rowHtml).join('') + '</section><p class="composer-chat-always-on">' + escapeHtml(say('alwaysOn', v, jt('team.conv.prefs.alwaysOn', 'Always on: questions'))) + '</p></div>'
+        + (shared ? '<p class="composer-tool-common composer-tool-warn" id="' + sharedId + '" dir="auto">' + escapeHtml(shared) + '</p>' : '')
+        + rows.map((d) => rowHtml(d, sharedId)).join('') + '</section><p class="composer-chat-always-on">' + escapeHtml(say('alwaysOn', v, jt('team.conv.prefs.alwaysOn', 'Always on: questions'))) + '</p></div>'
         + '<div class="composer-chat-panel-foot">' + reset + '<span>' + escapeHtml(say('foot', v, jt('team.conv.prefs.everyone', 'For everyone in this conversation'))) + '</span></div>';
       return withAttrs(popoverOf({ domId: ids.tools, ariaLabel: title, className: 'composer-chat-panel', trustedHtml: inner }).replace(' hidden>', '>'), 'tabindex="-1"');
     }
@@ -300,9 +310,8 @@
         group.models.forEach((m, i) => { const [family, tag] = split(m.name); items.push(optionHtml({ name: m.key, family, tag, active: v.model === m.key, stalled: !v.offer.ready.has(m.key), loaded: true, id: pref('Model-' + g + '-' + i) }, v)); });
       });
       const segments = v.thinks ? '<div class="composer-model-picker-thinking"><span class="composer-model-picker-thinking-label">' + escapeHtml(jt('team.conv.prefs.thinking', 'Thinking')) + '</span>'
-        + '<div class="composer-model-picker-segments" role="radiogroup" aria-label="' + escapeHtml(jt('team.conv.prefs.thinkingEffort', 'Thinking effort')) + '">'
-        + EFFORTS.map((e) => withAttrs(buttonOf({ plain: true, role: 'radio', className: 'composer-model-picker-segment' + (v.effort === e ? ' is-active' : ''), disabled: v.locked, domId: pref('Effort-' + e),
-          title: jt('team.conv.prefs.thinkingValue', 'Thinking: {effort}', { effort: effortLabel(e) }), dataset: { 'pref-effort': e }, trustedHtml: escapeHtml(effortLabel(e)) }), 'aria-checked="' + (v.effort === e) + '"')).join('') + '</div></div>' : '';
+        + segmentedOf()({ id: EFFORT_ID, className: 'composer-model-picker-segments', ariaLabel: jt('team.conv.prefs.thinkingEffort', 'Thinking effort'), value: v.effort, disabled: v.locked,
+          options: EFFORTS.map((e) => ({ value: e, label: effortLabel(e), tooltip: jt('team.conv.prefs.thinkingValue', 'Thinking: {effort}', { effort: effortLabel(e) }), disabled: v.locked })) }) + '</div>' : '';
       const inner = '<div class="composer-model-picker">' + readOnly(v) + '<div class="composer-model-picker-list" role="listbox" aria-label="' + escapeHtml(jt('team.conv.prefs.modelLabel', 'Model')) + '">' + items.join('') + '</div>'
         + segments + '<div class="inv-popover-footer">' + escapeHtml(say('footer', v, jt('team.conv.prefs.footer', 'Applies to this conversation, for everyone in it. The team default lives in Settings › Team.'))) + '</div></div>';
       return withAttrs(popoverOf({ domId: ids.model, ariaLabel: jt('team.conv.prefs.modelPopover', 'Model and thinking'), trustedHtml: inner, className: 'composer-model-popover' }).replace(' hidden>', '>'), 'tabindex="-1"');
@@ -335,18 +344,46 @@
       const trigger = byId(open === 'tools' ? ids.chip : ids.pill);
       open = null;
       members = null;
+      liftModel(false);
       watchRoom(false);
       doc.removeEventListener('click', away);
+      o.root.removeEventListener('inv-segmented-change', onEffort);
       o.redraw();
       const again = byId(trigger ? trigger.id : '');
       if (refocus && again) again.focus({ preventScroll: true });
     }
+    // The model picker opens above the whole box, not just above its pill, so it never covers the writing (audit X6): the room above the box is
+    // read now and the picker raised by how far the pill sits below the box's top, kept on the view's root because the picker is redrawn. With too
+    // little room above the box the picker stays above the pill, as before.
+    function liftModel(on) {
+      if (!o.root.style) return;
+      const pillEl = on ? byId(ids.pill) : null;
+      const ctl = pillEl && pillEl.closest('.team-conv-ctl');
+      const frame = ctl && ctl.closest('.team-composer');
+      if (frame) {
+        const rail = doc.querySelector('.titlebar');
+        const above = frame.getBoundingClientRect().top - (rail ? Math.max(0, rail.getBoundingClientRect().bottom) : 0);
+        const rise = Math.round(ctl.getBoundingClientRect().top - frame.getBoundingClientRect().top);
+        if (above >= ABOVE_ROOM && rise > 0) { o.root.style.setProperty(LIFT_PROPERTY, rise + 'px'); return; }
+      }
+      o.root.style.removeProperty(LIFT_PROPERTY);
+    }
+    // The Thinking row has already selected and slid; the host is told.
+    function onEffort(event) {
+      const d = event.detail;
+      if (d && d.id === EFFORT_ID && event.target.closest('.inv-popover') && view().locked !== true) void apply({ reasoning_effort: d.value });
+    }
     function toggle(kind) {
       if (open === kind) { close(true); return; }
-      if (!open) doc.addEventListener('click', away);
+      if (!open) {
+        doc.addEventListener('click', away);
+        o.root.addEventListener('inv-segmented-change', onEffort);
+        if (segmentedOf().initSegmentedHandlers) segmentedOf().initSegmentedHandlers(o.root);
+      }
       open = kind;
       members = null;
       o.redraw();
+      liftModel(kind === 'model');
       watchRoom(kind === 'model');
       const pop = byId(kind === 'tools' ? ids.tools : ids.model);
       const first = pop ? pop.querySelector('.composer-model-picker-option.is-active:not([disabled]), button:not([disabled])') || pop : null;
@@ -391,15 +428,13 @@
       if (reset) { if (!reset.disabled) void apply({ team_tools: { read: true, write: true } }); return true; }
       const model = on('[data-pref-model]');
       if (model) { if (!model.disabled) pick(model.dataset.prefModel); return true; }
-      const effort = on('[data-pref-effort]');
-      if (effort) { if (!effort.disabled) void apply({ reasoning_effort: effort.dataset.prefEffort }); return true; }
       const back = on('[data-project-action="pref-default"]');
       if (back) { if (!back.disabled) void apply({ preferred_model: null }); return true; }
       return Boolean(on('.team-conv-ctl'));
     }
 
     // Escape closes the open popover (the focus goes back to its control when it was inside); the arrows walk the
-    // options and switches, and Left and Right step the Thinking segments.
+    // options and switches. The Thinking row is the shared segmented control: its own handlers step and select it.
     function key(event) {
       if (!open || !event.target || !event.target.closest) return false;
       if (event.key === 'Escape' || event.key === 'Esc') { event.preventDefault(); event.stopPropagation(); close(Boolean(event.target.closest('.team-conv-ctl'))); return true; }
@@ -407,16 +442,6 @@
       if (!pop) return false;
       const list = (selector) => Array.from(pop.querySelectorAll(selector));
       const wrap = (items, at, by) => items[(at + by + items.length) % items.length];
-      if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-        const segments = list('[data-pref-effort]:not([disabled])');
-        const at = segments.indexOf(event.target.closest('[data-pref-effort]'));
-        if (at < 0) return false;
-        event.preventDefault();
-        const next = wrap(segments, at, event.key === 'ArrowRight' ? 1 : -1);
-        next.focus({ preventScroll: true });
-        next.click();
-        return true;
-      }
       const down = event.key === 'ArrowDown';
       const walk = list('[data-pref-model]:not([disabled]), button[role="switch"]:not([disabled]), [data-pref-reset]:not([disabled])');
       const here = walk.indexOf(event.target.closest('[data-pref-model], button[role="switch"], [data-pref-reset]'));
@@ -450,7 +475,7 @@
         return notesMemo.notes;
       },
       click, key,
-      dispose() { doc.removeEventListener('click', away); watchRoom(false); open = null; },
+      dispose() { doc.removeEventListener('click', away); liftModel(false); watchRoom(false); open = null; },
     };
   }
 

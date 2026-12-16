@@ -48,15 +48,28 @@ test('narrow tool rows keep the name ahead of the path chip', () => {
   assertDeclares(css, '.tool-call-row--minimal .tool-call-main', { overflow: 'hidden' }, machinery);
 });
 
-test('machinery lines that are never ledger members keep the 32px row pitch after a folded step', () => {
+test('machinery lines that are never ledger members keep the row pitch and left-align job receipts', () => {
   // 2026-12-14: the live "Thinking" line and a "Background job ... finished" receipt took the 16px prose break
-  // after a folded step, and the receipt sat 6px short of a row, so the run read 44px above and 28px below it.
+  // after a folded step, and the receipt sat 6px short of a row.
+  // 2026-12-15: .chat-row is flex-direction: column, so align-items: center without flex-direction: row
+  // horizontally centered the background-job receipt text.
   const css = loadCascade();
   const rail = { sheet: 'styles/chat-thread-rail.css' };
   assertDeclares(css, '.turn-row-list .chat-row[data-ledger-member]:not([data-ledger-show="true"]) + .chat-row:not([data-ledger-member]):not([data-row-kind="now_line"]):not(:has(.chat-job-receipt))',
     { 'margin-block-start': 'var(--tl-cluster-gap)' }, rail);
   assertDeclares(css, '.turn-row-list .chat-row[data-row-kind="system_notice"]:has(.chat-job-receipt)',
-    { 'min-block-size': 'var(--tl-row-h)', 'padding-block': '0' }, rail);
+    { 'flex-direction': 'row', 'align-items': 'center', 'min-block-size': 'var(--tl-row-h)', 'padding-block': '0' }, rail);
+});
+
+test('timeline machinery rows carry breathing room and collapse grid-only test records until opened', () => {
+  const css = loadCascade();
+  const tokens = { sheet: 'styles/chat-timeline-tokens.css' };
+  assertDeclares(css, ':root', { '--tl-row-gap': 'var(--space-3)' }, tokens);
+  assertDeclares(css, '#ideChatDock', { '--tl-row-gap': 'var(--space-2)' }, tokens);
+  assertDeclares(css, '.tool-test-progress[data-grid-only="true"][data-grid-open="false"]',
+    { display: 'none' }, { sheet: 'styles/chat-test-progress.css' });
+  assertDeclares(css, '.tool-call-status-cluster .tool-call-row-link',
+    { 'font-size': 'var(--tl-font-meta)', 'white-space': 'nowrap' }, { sheet: 'styles/chat-test-progress.css' });
 });
 
 test('a thought row draws no status dot in the Thinking view, whatever its state', () => {

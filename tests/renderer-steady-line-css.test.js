@@ -75,7 +75,8 @@ test('the thinking window uses a soft flush full-width tray capped at 6 lines, f
   assert.equal(win.get('max-height'), 'calc(1.62em * 6 + var(--space-6))');
   assert.equal(declsOf(`${T} .now-window code`).get('font-family'), 'var(--font-family-mono)');
   assert.equal(declsOf(`${T} .now-window strong`).get('font-weight'), 'var(--tl-weight-label)');
-  assert.equal(declsOf(`${T} .now-thought-header[aria-expanded="true"] .tool-call-disclosure`).get('transform'), 'rotate(-135deg)');
+  // The open caret turns in the one machinery rule (chat-machinery.css), not a thinking-view copy.
+  assert.equal(declsOf('.now-thought-header[aria-expanded="true"] .tool-call-disclosure').get('transform'), 'rotate(-90deg)');
   assert.equal(declsOf(`${T} .turn-activity-row.now-line:not([data-has-thought="true"]) .tool-call-disclosure`).get('display'), 'none');
   assert.equal(declsOf(`${T} .now-window[data-empty="true"]`).get('display'), 'none');
   assert.equal(declsOf(`${T} .turn-row-list[data-turn-live="true"] > .chat-row[data-row-kind="reasoning"][data-steady-held="true"]`).get('display'), 'none');

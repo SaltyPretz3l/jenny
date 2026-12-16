@@ -380,8 +380,6 @@
   overflow-y: auto;
   padding: 2px 0;
   margin: 0;
-  scrollbar-width: thin;
-  scrollbar-color: var(--widget-composer-scrollbar-color) transparent;
 }
 
 .composer-input::placeholder {
@@ -919,10 +917,15 @@
 }
 
 .composer-project-pill.inv-chip::after {
-  content: "\25BE";
-  color: var(--text-muted);
-  font-size: 0.8em;
-  line-height: 1;
+  content: "";
+  flex: none;
+  inline-size: 16px;
+  block-size: 16px;
+  margin-inline: calc(var(--space-2) * -1);
+  background-color: var(--text-muted);
+  -webkit-mask: var(--inv-disclosure-icon) center / 16px no-repeat;
+  mask: var(--inv-disclosure-icon) center / 16px no-repeat;
+  transform: rotate(90deg);
 }
 
 .composer[data-toolbar-compact] .composer-settings-group .composer-project-pill.inv-chip::after {

@@ -66,7 +66,6 @@ test('settings-grid sheet defines the 2026-07 redesign primitives and stays flat
     '.settings-toggle-list .inv-toggle-description',
     '.settings-field-row',
     '.settings-field-description',
-    '.settings-primary',
   ]) {
     assert.ok(css.rulesMatching((rule) => rule.selector.includes(selector), own).length > 0, `missing ${selector}`);
   }
@@ -83,4 +82,76 @@ test('settings-grid sheet defines the 2026-07 redesign primitives and stays flat
   );
   // toggle row labels use the body role
   assertDeclares(css, '.settings-toggle-list .inv-toggle-label', { 'font-size': 'var(--font-size-body)' }, own);
+});
+
+test('row 250: the shared disclosure chevron replaces the native marker only where a fold opts in', () => {
+  const INV = 'renderer/inventory/inventory-disclosure.css';
+  const css = loadCascade({ sheets: [INV, 'styles/settings-rows.css', 'styles/settings-control-tower.css'] });
+  // One 16 px mask painted in currentColor, the Chats path at 1.5 stroke.
+  const icon = css.values(':root', '--inv-disclosure-icon', { sheet: INV }).join('');
+  assert.match(icon, /m6 4 4 4-4 4/);
+  assert.match(icon, /stroke-width='1\.5'/);
+  assert.match(icon, /stroke-linecap='round'/);
+  assertDeclares(css, '.inv-disclosure-chevron', { width: '16px', height: '16px', 'background-color': 'currentColor', mask: /var\(--inv-disclosure-icon\)/ }, { sheet: INV });
+  assertDeclares(css, '.inv-disclosure-chevron', { transition: /transform var\(--inv-disclosure-turn\)/ }, { sheet: INV, at: null });
+  assert.deepEqual(css.values(':root', '--inv-disclosure-turn', { sheet: INV }), ['var(--motion-duration-press)']);
+  assert.deepEqual(loadCascade({ sheets: ['styles/foundation.css'] }).values(':root', '--motion-duration-press'), ['120ms']);
+  // Leading turns down; trailing turns down to up.
+  assertDeclares(css, '.inv-disclosure[open] > summary::before', { transform: 'rotate(90deg)' }, { sheet: INV });
+  assertDeclares(css, '.inv-disclosure--trailing[open] > summary::before', { transform: 'rotate(-90deg)' }, { sheet: INV });
+  assertDeclares(css, '.inv-disclosure--trailing > summary::before', { transform: 'rotate(90deg)' }, { sheet: INV });
+  assertDeclares(css, '.inv-disclosure:where(:dir(rtl)) > summary::before', { transform: 'scaleX(-1)' }, { sheet: INV });
+  assertDeclares(css, 'details[open] > summary .inv-disclosure-chevron--trailing', { transform: 'rotate(-90deg)' }, { sheet: INV });
+  // Instant with reduced motion; still visible in forced colors.
+  assertDeclares(css, '.inv-disclosure-chevron', { transition: 'none' }, { sheet: INV, at: /prefers-reduced-motion/ });
+  assertDeclares(css, '.inv-disclosure-chevron', { 'forced-color-adjust': 'none', 'background-color': 'currentColor' }, { sheet: INV, at: /forced-colors/ });
+  // The native marker goes only on opted-in summaries: no global summary rule anywhere in the app.
+  const app = loadCascade();
+  const markerRules = app.rulesMatching((rule) => /details-marker|summary\b[^,]*$/.test(rule.selector) && rule.declarations.some(([prop, value]) => (prop === 'list-style' && value === 'none') || (prop === 'display' && value === 'none' && /details-marker/.test(rule.selector))));
+  for (const rule of markerRules) {
+    assert.doesNotMatch(rule.selector, /^(?:details\s*>\s*)?summary(?:::-webkit-details-marker)?$/, `global marker rule in ${rule.sheet}`);
+  }
+  // Settings Readiness opts in and keeps its count as separate text.
+  assertDeclares(css, '.settings-fold-count', { 'margin-inline-start': 'var(--space-4)' });
+});
+
+test('row 250: the segmented width reserve and fill stay out of layouts that cannot host them', () => {
+  // Team group tabs are flex options: the bold-width ::after would be laid out as a flex item there.
+  assertDeclares(loadCascade({ sheets: ['styles/team-projects-settings.css'] }), '.team-group-tabs .inv-segmented-option::after', { display: 'none' });
+  // The hosted browser page ships its own sheet without the fill's positioning: the fill must not take space.
+  assertDeclares(loadCascade({ sheets: ['renderer/browser/styles.css'] }), '.inv-segmented-fill', { display: 'none' });
+});
+
+test('row 250: Settings buttons are the shared .btn; the legacy settings-primary/secondary/danger family is gone', () => {
+  const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+  for (const id of ['appearanceResetButton', 'checkUpdatesButton']) {
+    assert.match(html, new RegExp(`<button class="btn" id="${id}"`), id);
+  }
+  const css = loadCascade();
+  assert.deepEqual(css.rulesMatching(/\.settings-(primary|secondary|danger)\b/).map((rule) => rule.selector), []);
+});
+
+test('row 250: the Team project page defines every Settings control token its rows read', () => {
+  // Outside .settings-view an undefined token leaves a row's dropdown and segmented control with a white square
+  // edge, no surface and a white dropdown list.
+  const css = loadCascade();
+  const used = new Set();
+  for (const rule of css.rulesMatching(/\.settings-field--row/)) {
+    for (const [, value] of rule.declarations) for (const m of value.matchAll(/var\((--settings-control-[a-z-]+)\)/g)) used.add(m[1]);
+  }
+  assert.ok(used.size >= 5, 'the control family reads its tokens');
+  for (const token of used) assert.ok(css.values('.team-page', token).length > 0, `${token} on .team-page`);
+});
+
+test('row 250: the Team settings strip keeps the shared 8/6 px corners in both layouts', () => {
+  const css = loadCascade({ sheets: ['styles/team-projects-settings.css'] });
+  for (const selector of ['.team-group-tabs.inv-segmented', '.team-group-tabs .inv-segmented-option']) {
+    assert.deepEqual(css.values(selector, 'border-radius'), [], selector);
+  }
+});
+
+test('row 250 (owner 2026-12-15): the Runs list selected row is the shared current row', () => {
+  const css = loadCascade();
+  assertDeclares(css, '.runs-row.is-selected', { background: 'var(--rail-current-bg)' });
+  assert.deepEqual(css.rulesMatching(/./).filter((rule) => rule.declarations.some(([, value]) => value.includes('--session-row-selected-bg'))).map((rule) => rule.selector), []);
 });

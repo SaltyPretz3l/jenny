@@ -174,7 +174,7 @@ def test_index_state_lists_at_most_the_session_cap(
 # Row 236 W2.4: every public mutating method bumps write_revision (vector matrix cache upkeep).
 _CONVERSATION_READERS = {
     "cache_token", "close", "closed", "count_missing_vectors", "index_state", "lexical_rows",
-    "message_rows", "messages_missing_vectors", "revision_key", "schema_version",
+    "message_rows", "messages_missing_vectors", "revision_key", "scan_vectors", "schema_version",
     "vector_model_keys", "vector_rows", "write_revision",
 }
 

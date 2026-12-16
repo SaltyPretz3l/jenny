@@ -83,7 +83,6 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  scrollbar-width: thin;
 }
 
 /* Bounded state card (empty / unsupported / missing / binary / too-large /
@@ -233,6 +232,15 @@
   padding: 2px 14px;
   border-inline-start: 3px solid var(--accent);
   color: var(--text-secondary);
+}
+
+.ide-preview-content .markdown-table-wrapper {
+  width: fit-content;
+  max-width: 100%;
+}
+
+.ide-preview-content .markdown-table-header {
+  padding: 0.25em 0;
 }
 
 .ide-preview-content table {

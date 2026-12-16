@@ -48,9 +48,12 @@ const CONTEXT_BLOCK_KINDS = Object.freeze([
   // Rides the leading system run (turn_context.py) so it never reappears mid-conversation
   // inside trailing `## Turn Context` looking like a fresh mid-session state change.
   'chat_tool_notes',
+  // Closed facts per persisted tool result, only on an /insight turn
+  // (session-evidence-summary.js). Per-turn, so it trails like 'board'.
+  'session_evidence',
 ]);
 const CONTEXT_BLOCK_KIND_SET = new Set(CONTEXT_BLOCK_KINDS);
-const MAX_CONTEXT_BLOCKS = 10;
+const MAX_CONTEXT_BLOCKS = 11;
 // Generous by design: context-budget-trimmer.js already trims these blocks to
 // the model's MEASURED effective window, so these ceilings are a
 // transport-integrity backstop against a runaway block, not a context policy. A

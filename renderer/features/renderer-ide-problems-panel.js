@@ -34,7 +34,7 @@
   // Pure filter state, the row cap, the F8 walk order, the glyphs and the toolbar markup;
   // loaded before this panel by the IDE script manifest (and required directly under Node).
   const filterLib = globalRef.rendererIdeProblemsFilter || require('./renderer-ide-problems-filter');
-  const { GLYPHS, SEVERITY_ICON, fileNameOf, parentDirOf } = filterLib;
+  const { SEVERITY_ICON, fileNameOf, parentDirOf } = filterLib;
   // Language-server marker dedupe, empty-state hint and status binding; loaded before this panel by the IDE script manifest.
   const lspLib = globalRef.rendererIdeProblemsLsp || require('./renderer-ide-problems-lsp');
   function noop() {}
@@ -196,7 +196,7 @@
           ariaExpanded: !isCollapsed,
           title: jtn('ide.problems.fileProblemCount', total, { path, count: total }, '{path} — {count} problem', '{path} — {count} problems'),
           dataset: { 'ide-prb-group': path },
-          trustedHtml: `<span class="ide-prb-file-chevron" aria-hidden="true">${GLYPHS.chevron || ''}</span>`
+          trustedHtml: '<span class="inv-disclosure-chevron" aria-hidden="true"></span>'
             + `<span class="ide-prb-file-name">${escapeHtml(fileNameOf(path))}</span>`
             + (dirHint ? `<span class="ide-prb-file-dir">${escapeHtml(dirHint)}</span>` : '')
             + `<span class="ide-prb-file-count">${escapeHtml(String(total))}</span>`,

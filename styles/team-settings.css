@@ -194,7 +194,7 @@
   padding-block: 0;
   border-color: var(--settings-control-border, var(--widget-button-secondary-border));
   border-radius: var(--settings-control-radius, var(--radius-base));
-  background-color: var(--settings-control-bg, var(--surface-input-background));
+  background-color: var(--inv-select-surface);
 }
 
 .team-set-inline:has(> .inv-segmented, > .inv-select-field) > .btn {

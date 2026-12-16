@@ -374,8 +374,8 @@ test('delete: your own message through the two-step confirm; Cancel sends nothin
   assert.equal(row(h, 2).querySelector('.team-confirm'), null);
   assert.equal(h.sent('chatDelete').length, 0, 'Cancel sends nothing');
   row(h, 2).querySelector('[data-team-msg-action="more"]').click();
-  assert.deepEqual(menuLabels(h), ['Add reaction', 'PinP', SAVE_GREY, 'Copy with source', PIN_GREY, 'Edit', 'Delete', 'Mark unread']);
-  pick(h, 'Delete');
+  assert.deepEqual(menuLabels(h), ['Add reaction', 'PinP', SAVE_GREY, 'Copy with source', PIN_GREY, 'EditE', 'DeleteDel', 'Mark unread']);
+  pick(h, 'DeleteDel');
   row(h, 2).querySelector('[data-team-msg-action="delete-confirm"]').click();
   await flush();
   assert.deepEqual(h.sent('chatDelete').map((call) => call.payload), [{ team_id: OTHER, channel_id: CHAN, message_id: msgId(2) }]);
@@ -386,7 +386,7 @@ test('the team owner can delete anyone’s message, through the confirm', async 
   const { h } = await openChat({ teams: [snapshot()], host: hostState(), messages: [message(1)] }); // by Dot; this Jenny is Olive, the owner
   t.after(h.restore);
   row(h, 1).querySelector('[data-team-msg-action="more"]').click();
-  assert.deepEqual(menuLabels(h), ['Add reaction', 'PinP', SAVE_GREY, 'Copy with source', PIN_GREY, 'Delete', 'Mark unread'], 'no Edit on someone else’s message');
+  assert.deepEqual(menuLabels(h), ['Add reaction', 'PinP', SAVE_GREY, 'Copy with source', PIN_GREY, 'DeleteDel', 'Mark unread'], 'no Edit on someone else’s message');
   key(h, h.window.document.activeElement, 'Escape');
   row(h, 1).focus();
   key(h, row(h, 1), 'Delete');
@@ -510,7 +510,7 @@ test('an open edit is kept: E, Delete, another row’s Edit or Delete and Up in 
     assert.equal(h.view.qa('.team-edit__input, .team-confirm').length, 1, how);
   };
   for (const name of ['e', 'Delete']) { row(h, 2).focus(); key(h, row(h, 2), name); kept(name); }
-  for (const label of ['Edit', 'Delete']) { row(h, 2).querySelector('[data-team-msg-action="more"]').click(); pick(h, label); kept(label); }
+  for (const label of ['EditE', 'DeleteDel']) { row(h, 2).querySelector('[data-team-msg-action="more"]').click(); pick(h, label); kept(label); }
   key(h, input(h), 'ArrowUp');
   kept('Up');
 });

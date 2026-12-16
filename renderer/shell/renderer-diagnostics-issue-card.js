@@ -134,7 +134,7 @@
       + '<span class="diagnostics-issue-when">' + when + ' \u00b7 ' + escapeHtml(countPhrase(merged)) + '</span></div>'
       + '<p class="diagnostics-issue-cause">' + escapeHtml(explanation.cause) + '</p>'
       + '<div class="diagnostics-issue-actions">' + button
-      + '<details class="diagnostics-issue-tech" data-issue-group="' + escapeHtml(explanation.id) + '">'
+      + '<details class="diagnostics-issue-tech inv-disclosure--trailing" data-issue-group="' + escapeHtml(explanation.id) + '">'
       + '<summary>' + escapeHtml(jt('diagnostics.issues.details', 'Details')) + '</summary>'
       + techBody(merged, options, !mapped) + '</details></div></div></li>';
   }

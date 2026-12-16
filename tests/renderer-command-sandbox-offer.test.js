@@ -30,7 +30,7 @@ function makeStorage({ initial = null, getThrows = false, setThrows = false } = 
   };
 }
 
-function setup({ state = { offer: true }, getState, storage = makeStorage(), setEnabled, noToast = false, noBridge = false } = {}) {
+function setup({ state = { offer: true }, getState, storage = makeStorage(), setEnabled, noToast = false, noBridge = false, deferWhile, recheckMs, maxRechecks } = {}) {
   const calls = { toasts: [], sections: [], enabled: [], unsubscribed: 0 };
   let push = null;
   const bridge = noBridge ? null : {
@@ -43,6 +43,9 @@ function setup({ state = { offer: true }, getState, storage = makeStorage(), set
     showToastMessage: noToast ? undefined : (message, options) => { storage.log.push('toast'); calls.toasts.push({ message, options }); return 'toast'; },
     openSettingsSection: (id) => { calls.sections.push(id); },
     storage,
+    deferWhile,
+    recheckMs,
+    maxRechecks,
   });
   return { offer, calls, storage, push: (value) => push && push(value), hasPush: () => push !== null };
 }
@@ -166,4 +169,77 @@ test('no bridge or no showToastMessage: start does nothing and does not throw', 
   await flush();
   noToast.push({ offer: true });
   assert.equal(noToast.storage.data.has(KEY), false);
+});
+
+// ------------------------------------------------ audit J5: not over the Team setup
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+test('J5: while deferWhile says a setup page is on screen the offer waits, writes no mark, then shows once when the page is gone', async () => {
+  let busy = true;
+  const { offer, calls, storage } = setup({ deferWhile: () => busy, recheckMs: 5 });
+  await offer.start();
+  await sleep(30);
+  assert.equal(calls.toasts.length, 0, 'not over the setup page');
+  assert.equal(storage.data.has(KEY), false, 'the offer is not spent while it waits');
+  busy = false;
+  await sleep(30);
+  assert.equal(calls.toasts.length, 1, 'shown on a timer re-check once the page is left');
+  assert.equal(storage.data.get(KEY), '1');
+  await sleep(30);
+  assert.equal(calls.toasts.length, 1, 'once');
+  offer.stop();
+});
+
+test('J5: a pushed state change re-checks at once; stop cancels the wait; a throwing predicate does not hold the offer back', async () => {
+  let busy = true;
+  const pushed = setup({ deferWhile: () => busy, recheckMs: 60_000 });
+  await pushed.offer.start();
+  await flush();
+  assert.equal(pushed.calls.toasts.length, 0);
+  busy = false;
+  pushed.push({ offer: true });
+  assert.equal(pushed.calls.toasts.length, 1, 'the next state change shows it without waiting for the timer');
+  pushed.offer.stop();
+
+  const stopped = setup({ deferWhile: () => true, recheckMs: 5 });
+  await stopped.offer.start();
+  stopped.offer.stop();
+  await sleep(25);
+  assert.equal(stopped.calls.toasts.length, 0);
+
+  const throwing = setup({ deferWhile: () => { throw new Error('dom gone'); } });
+  await throwing.offer.start();
+  await flush();
+  assert.equal(throwing.calls.toasts.length, 1);
+});
+
+test('J5: the wait is bounded: after maxRechecks the timer stops, a later push still re-checks', async () => {
+  let checks = 0;
+  const t = setup({ deferWhile: () => { checks += 1; return true; }, recheckMs: 2, maxRechecks: 3 });
+  await t.offer.start();
+  await sleep(40);
+  const seen = checks;
+  await sleep(30);
+  assert.equal(checks, seen, 'no more timer checks');
+  assert.ok(seen <= 5, 'a handful only');
+  assert.equal(t.calls.toasts.length, 0);
+  t.offer.stop();
+});
+
+test('J5: teamSetupOnScreen sees the Team first-visit page and Team settings only while their view is the active one', () => {
+  const { JSDOM } = require('jsdom');
+  const { teamSetupOnScreen } = require('../renderer/shell/renderer-command-sandbox-offer.js');
+  const dom = new JSDOM('<!doctype html><body><section id="teamView" class="main-view team-view"><div class="team-start"></div></section>'
+    + '<section id="settingsView" class="main-view"><section id="teamSettingsSection" class="settings-card"></section></section></body>');
+  const doc = dom.window.document;
+  assert.equal(teamSetupOnScreen(doc), false, 'the Team view is not the active view');
+  doc.getElementById('teamView').classList.add('active-view');
+  assert.equal(teamSetupOnScreen(doc), true, 'the first-visit page');
+  doc.getElementById('teamView').classList.remove('active-view');
+  doc.getElementById('settingsView').classList.add('active-view');
+  assert.equal(teamSetupOnScreen(doc), false, 'Settings on another section');
+  doc.getElementById('teamSettingsSection').classList.add('settings-section-active');
+  assert.equal(teamSetupOnScreen(doc), true, 'Team settings');
+  assert.equal(teamSetupOnScreen(null), false);
 });

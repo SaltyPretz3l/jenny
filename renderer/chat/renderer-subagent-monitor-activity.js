@@ -237,7 +237,7 @@
       + `<span class="reasoning-row-main${entry.live ? ' shimmer-active' : ''}">${escapeHtml(entry.live ? jt('chat.subagentMonitor.thinking', 'Thinking…') : first)}</span>`
       + '<span class="reasoning-row-status-cluster" aria-hidden="true">'
       + (entry.ms ? `<span class="reasoning-row-meta">${escapeHtml(toolCallUtils.formatToolDurationMs(entry.ms))}</span>` : '')
-      + (entry.live || !entry.text ? '' : '<span class="reasoning-row-caret"></span>')
+      + (entry.live || !entry.text ? '' : '<span class="reasoning-row-caret inv-disclosure-chevron inv-disclosure-chevron--trailing" aria-hidden="true"></span>')
       + '</span>';
     if (entry.live || !entry.text) {
       return `<li class="subagent-transcript-item"><div class="reasoning-row-header subagent-transcript-thought">${head}</div></li>`;

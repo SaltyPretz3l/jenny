@@ -572,27 +572,61 @@ class CatalogStore:
         documents are joined only to filter by root; ``chunk_rows`` hydrates
         the ranked winners.
         """
+        rows: list[VectorRow] = []
+        partial = self.scan_vectors(model_key, root_keys, dim=dim, cap=cap, expired=expired,
+                                    sink=rows.extend)
+        return rows, partial
+
+    def scan_vectors(  # noqa: PLR0913 - vector_rows' scope plus the page hooks.
+        self,
+        model_key: str,
+        root_keys: Sequence[str],
+        *,
+        dim: int,
+        cap: int,
+        expired: Callable[[], bool],
+        sink: Callable[[list[VectorRow]], object],
+        size: Callable[[int], object] | None = None,
+    ) -> bool:
+        """``vector_rows`` a page at a time: ``sink`` gets each page, at most ``cap`` rows in all.
+
+        ``size``, when given, first gets the bounded count of rows the read can
+        deliver (at most ``cap``), so a caller can preallocate. Returns whether the
+        cap or the deadline stopped the read before every candidate row was fetched.
+        """
         if not root_keys:
-            return [], False
-        sql = f"""SELECT v.chunk_id, v.blob, v.norm, c.doc_id
-                  FROM vectors v JOIN chunks c ON c.chunk_id = v.chunk_id
+            return False
+        scope = f"""FROM vectors v JOIN chunks c ON c.chunk_id = v.chunk_id
                   JOIN documents d ON d.doc_id = c.doc_id
                   WHERE v.model_key = ? AND v.dim = ?
-                    AND d.root_key IN ({_placeholders(len(root_keys))})
-                  ORDER BY v.chunk_id DESC LIMIT ?"""
-        rows: list[VectorRow] = []
-        with self._lock:
-            cursor = self._connection.execute(sql, (model_key, dim, *root_keys, cap + 1))
+                    AND d.root_key IN ({_placeholders(len(root_keys))})"""
+        params = (model_key, dim, *root_keys, cap + 1)
+        # One snapshot: a commit from another connection between the count and
+        # the read would otherwise make the preallocated arrays the wrong size.
+        with self._lock, sqlite_store.read_snapshot(self._connection):
+            if size is not None:
+                (count,) = self._connection.execute(
+                    f"SELECT COUNT(*) FROM (SELECT 1 {scope} LIMIT ?)", params).fetchone()
+                size(min(count, cap))
+            cursor = self._connection.execute(
+                f"SELECT v.chunk_id, v.blob, v.norm, c.doc_id {scope}"
+                " ORDER BY v.chunk_id DESC LIMIT ?", params)
+            delivered = 0
             try:
                 while True:
                     if expired():
-                        return rows, True
+                        return True
                     page = cursor.fetchmany(_VECTOR_FETCH_PAGE)
                     if not page:
-                        return rows, False
-                    rows.extend(VectorRow(*row) for row in page)
-                    if len(rows) > cap:
-                        return rows[:cap], True
+                        return False
+                    over = delivered + len(page) > cap
+                    if over:
+                        page = page[:cap - delivered]
+                    if page:
+                        sink([VectorRow(*row) for row in page])
+                    delivered += len(page)
+                    if over:
+                        return True
             finally:
                 cursor.close()
 

@@ -86,6 +86,9 @@ describe('chrome-render — header Open in IDE markup', () => {
     const trigger = dom.window.document.querySelector('[data-artifact-switcher-trigger]');
     assert.equal(trigger.getAttribute('aria-label'), 'Chart, switch artifact', 'the name leads with the title');
     assert.equal(trigger.title, 'Chart, switch artifact');
+    const chevron = trigger.querySelector(':scope > .inv-disclosure-chevron--trailing');
+    assert.ok(chevron, 'the shared trailing chevron, a direct child so the trigger\'s aria-expanded turns it');
+    assert.equal(trigger.querySelectorAll('svg').length, 0, 'no private chevron svg');
   });
 
   test('the header renders an inventory action button, hidden and disabled by default', () => {
@@ -239,6 +242,20 @@ describe('chrome-render — one 36px header row (area 3, owner pick A + Copy vis
     assertDeclares(css, '.artifact-panel-kind-caption', { 'font-size': 'var(--font-size-caption)', color: 'var(--text-muted)' });
     assertDeclares(css, '.artifact-panel-header-primary', { 'flex-wrap': 'wrap', overflow: 'hidden' }); // the caption wraps out of view instead of ellipsizing
     assertDeclares(css, '.artifact-panel-wrap[aria-pressed="true"]', { background: 'var(--widget-action-bg)' }); // pressed Wrap is visible
+  });
+
+  test('the header, stepper and footer icons share one base: 6px corners, 16px glyph, the sidebar rail hover', () => {
+    const [base, ...others] = css.rulesFor('.artifact-panel-icon-btn').filter((rule) => rule.declarations.some(([prop]) => prop === 'border-radius'));
+    assert.deepEqual(others, [], 'one base rule');
+    assert.ok(base.selectors.includes('.artifact-panel-v2-icon-btn'), 'the stepper button rides the same rule');
+    assertDeclares(css, '.artifact-panel-icon-btn', { 'border-radius': 'var(--radius-sm)', background: 'transparent' });
+    assertDeclares(css, '.artifact-panel-v2-icon-btn svg', { width: '16px', height: '16px' });
+    assertDeclares(css, '.artifact-panel-v2-icon-btn:hover:not(:disabled)', { background: 'var(--rail-hover-bg)' });
+    assertDeclares(css, '.artifact-panel-v2-icon-btn:focus-visible', { outline: /var\(--focus-ring-width\) solid/ });
+    const doc = mount();
+    for (const selector of ['.artifact-panel-copy', '.artifact-panel-wrap', '.artifact-panel-overflow', '.artifact-panel-close']) {
+      assert.ok(doc.querySelector(`.artifact-panel-header ${selector}.artifact-panel-icon-btn`), `${selector} keeps the shared icon-button class`);
+    }
   });
 
   test('no side accent bars on diff or cited rows', () => {

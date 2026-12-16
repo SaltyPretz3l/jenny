@@ -134,7 +134,7 @@ test('the alerts note says they pass through the browser push service and carry 
   assert.doesNotMatch(lan.text(), /push service/, 'no alert switch on Wi-Fi, so no push note');
 });
 
-test('v1.1: Appearance controls update Theme and Text size preferences through state', async () => {
+test('v1.1: Appearance controls are shared segmented controls and update Theme and Text size through state', async () => {
   const { createRemoteState } = require('../../renderer/remote/remote-state');
   const dom = new JSDOM('<!doctype html><body><div id="root"></div></body>');
   const data = new Map();
@@ -144,13 +144,27 @@ test('v1.1: Appearance controls update Theme and Text size preferences through s
   const root = dom.window.document.getElementById('root');
   const view = createSettingsView({ state, transport: { session: async () => ({ capabilities: {} }), command: async () => ({}) }, nav: { signedOut() {} }, jt, env: {} });
   view.mount(root);
-  assert.equal(root.querySelector('[data-theme-choice="system"]').getAttribute('aria-pressed'), 'true');
-  assert.equal(root.querySelector('[data-size-choice="default"]').getAttribute('aria-pressed'), 'true');
-  root.querySelector('[data-theme-choice="light"]').click();
-  root.querySelector('[data-size-choice="compact"]').click();
+  const theme = (value) => root.querySelector(`[data-inv-segmented="rp-theme"] [data-value="${value}"]`);
+  const size = (value) => root.querySelector(`[data-inv-segmented="rp-text-size"] [data-value="${value}"]`);
+  assert.equal(root.querySelectorAll('[data-inv-segmented="rp-theme"][role="radiogroup"] [role="radio"]').length, 3);
+  assert.equal(root.querySelectorAll('[data-inv-segmented="rp-text-size"][role="radiogroup"] [role="radio"]').length, 3);
+  assert.equal(root.querySelector('[data-inv-segmented="rp-theme"]').getAttribute('aria-label'), 'Theme');
+  assert.equal(root.querySelector('.rp-seg, .rp-seg__btn'), null, 'no private switcher markup is left');
+  assert.equal(theme('system').getAttribute('aria-checked'), 'true');
+  assert.equal(size('default').getAttribute('aria-checked'), 'true');
+  theme('light').click();
+  size('compact').click();
   assert.equal(state.theme(), 'light');
   assert.equal(state.textSize(), 'compact');
-  assert.equal(root.querySelector('[data-theme-choice="light"]').getAttribute('aria-pressed'), 'true');
-  assert.equal(root.querySelector('[data-size-choice="compact"]').getAttribute('aria-pressed'), 'true');
+  assert.equal(theme('light').getAttribute('aria-checked'), 'true');
+  assert.equal(theme('system').getAttribute('aria-checked'), 'false');
+  assert.ok(theme('light').classList.contains('inv-segmented-option--on'));
+  assert.equal(size('compact').getAttribute('aria-checked'), 'true');
+  // Arrow keys move the pick through the same handler.
+  theme('light').dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+  assert.equal(state.theme(), 'dark');
   view.unmount();
+  // After unmount the delegated handlers are gone: a pick no longer reaches state.
+  theme('light').click();
+  assert.equal(state.theme(), 'dark');
 });

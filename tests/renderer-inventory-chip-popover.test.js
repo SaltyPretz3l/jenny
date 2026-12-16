@@ -283,3 +283,15 @@ test('inventory barrel exposes actionButton, chip, and popover and installs popo
   global.inventoryChip = prevChip;
   global.inventoryPopover = prevPopover;
 });
+
+/* ── Shape (row 250): 8 px chips, a count that is plain text ── */
+
+test('a chip has 8 px corners and its count is plain text, not a nested pill', () => {
+  const { assertDeclares, loadCascade } = require('./helpers/css-cascade');
+  const css = loadCascade({ sheets: ['renderer/inventory/inventory-chip-popover.css'] });
+  assertDeclares(css, '.inv-chip', { 'border-radius': 'var(--radius-base)' });
+  const countRules = css.rulesMatching((rule) => /\.inv-chip-count\b/.test(rule.selector));
+  assert.ok(countRules.length > 0, 'the count still has its text rule');
+  const paint = countRules.flatMap((rule) => rule.declarations).filter(([prop]) => /^(?:background|border|border-radius|padding)/.test(prop));
+  assert.deepEqual(paint, [], 'no pill background, border, radius or padding on a count');
+});

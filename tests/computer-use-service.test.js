@@ -114,6 +114,7 @@ test('each helper refusal maps to its status and a plain sentence', async () => 
     no_watch: /watch/i, secure_desktop: /security|locked/i, outside_window: /outside the window's picture\. Points are pixels in the latest picture, not a 0 to 1,000 scale/, denied: /cannot be used/,
     elevated: /administrator/, unidentified: /which program/, wrong_program: /different program/, password_field: 'That is a password field; the owner fills it in.',
     refused_chord: 'That key combination is never sent.', not_front: /front/,
+    focus_unknown: /could not say whether the focused field is a password field/, focus_moved: /came to the front while the key was held/,
   };
   for (const [reason, message] of Object.entries(expected)) {
     const s = setup();

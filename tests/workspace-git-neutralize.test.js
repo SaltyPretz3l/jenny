@@ -218,6 +218,7 @@ test('an unverifiable or unoverridable config refuses the read without running i
     const read = createReadOnlyGitExec(fakeExec(listing, calls), { fs: { stat: async () => { throw new Error('no fs'); } } });
     const result = await read('/repo', ['status']);
     assert.equal(result.success, false);
+    assert.equal(result.reason, 'config_unverified');
     assert.match(result.message, /configuration could not be verified/);
     assert.deepEqual(calls.map((args) => args[0]), ['config']);
   }

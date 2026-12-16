@@ -303,7 +303,7 @@
       group('language-servers', jt('settings.editor.languageServers.heading', 'Language servers'), languageServerRows),
       group('debug-adapters', jt('settings.editor.debugAdapters.group', 'Debuggers'), debugAdapterRows),
       group('dev-containers', devcontainer().heading(), devcontainer().rows({ binding, descriptors, byKey, form })),
-      '<details class="settings-fold settings-editor-advanced"><summary>'
+      '<details class="settings-fold settings-editor-advanced inv-disclosure"><summary>'
         + escapeHtml(jt('settings.editor.group.advanced', 'Advanced')) + '</summary>' + advanced.join('') + '</details>',
     ];
     requestTerminalProfiles(() => renderEditorSection({ container, status, ide }));

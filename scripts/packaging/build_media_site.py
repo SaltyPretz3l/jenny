@@ -38,8 +38,10 @@ SDIST_SUFFIXES: tuple[str, ...] = (".tar.gz", ".zip")
 # several locked wheels are published only under an older or newer compatible tag:
 # pyclipper ships manylinux_2_17/manylinux2014 x86_64 wheels, and onnxruntime 1.30
 # ships macOS arm64 wheels only as macosx_14_0 (so OCR and dictation need macOS 14 on
-# a Mac; Pillow and numpy still load on older releases). The manifest keeps the
-# primary tag, which is what check_media_site.py compares.
+# a Mac; Pillow and numpy still load on older releases). pip prefers the tags in the
+# order given, so the primary tag comes first and 14_0 last: numpy 2.4.3 publishes both
+# an 11_0 and a 14_0 arm64 wheel, and the 14_0 one does not import on macOS 12-13
+# (JB-025). The manifest keeps the primary tag, which is what check_media_site.py compares.
 COMPATIBLE_PLATFORM_TAGS: dict[str, tuple[str, ...]] = {
     "manylinux_2_28_x86_64": (
         "manylinux_2_28_x86_64",
@@ -47,9 +49,9 @@ COMPATIBLE_PLATFORM_TAGS: dict[str, tuple[str, ...]] = {
         "manylinux2014_x86_64",
     ),
     "macosx_11_0_arm64": (
-        "macosx_14_0_arm64",
         "macosx_11_0_arm64",
         "macosx_10_9_universal2",
+        "macosx_14_0_arm64",
     ),
 }
 

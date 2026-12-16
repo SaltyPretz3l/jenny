@@ -2,8 +2,9 @@
  * the import preview, the line for the folder the project is linked to, the update preview and the transfer's progress and
  * outcome line. Markup only; every click is Home's (`data-project-action`). Host text is untrusted: every name is escaped.
  *
- * `createTransferMarkup({ projectId, live, ctx, state, project, writes, filesWhy, note, number })` -> { leftAlone(u), planHtml(), linkHtml(),
- * updateHtml(), transferLine(transfer) }. It is built inside `createHome` and reads that home's `live` state at draw time. */
+ * `createTransferMarkup({ projectId, live, ctx, state, project, writes, filesWhy, downloadWhy, note, number })` -> { leftAlone(u), planHtml(), linkHtml(),
+ * updateHtml(), transferLine(transfer) }. It is built inside `createHome` and reads that home's `live` state at draw time:
+ * `live.link` (this PC's record of the folder), `live.status` (the last quick check of folder against team) and `live.statusReading`. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
     module.exports = factory(require('./renderer-team-project-column'), require('./renderer-team-project-activity'));
@@ -32,7 +33,7 @@
   function inv() { return globalThis.inventory || {}; }
   const mb = (bytes) => (Number(bytes || 0) / (1024 * 1024)).toLocaleString(globalThis.jennyI18n?.tag?.() || undefined, { maximumFractionDigits: 0 });
 
-  function createTransferMarkup({ projectId, live, ctx, state, project, writes, filesWhy, note, number }) {
+  function createTransferMarkup({ projectId, live, ctx, state, project, writes, filesWhy, downloadWhy, note, number }) {
     // The sensitive names an upload left out (.git, .env and the like, as spelled in the member's folder), as a sentence.
     // An import's done line also counts the files .gitignore named (`ignored`, the preview's number).
     function leftOut(transfer, ignored = 0) {
@@ -74,21 +75,90 @@
         + column.button('import-cancel', jt('team.projects.cancel', 'Cancel'), { title: jt('team.import.cancelTitle', 'Close this preview. Nothing is sent.') }) + '</div></div>';
     }
 
-    // Wave 2 (owner pick P2): one quiet line under the buttons while the project is linked to a folder on this PC.
+    // Row 256: the linked folder reads as one recessed card of two lines: the folder with its actions, then where things stand.
+    const count = (value) => (Number.isSafeInteger(value) && value > 0 ? value : 0);
+    // The Git note of the last update: ` · main at 4f2c9a1`, or ` · at 4f2c9a1` on a detached HEAD.
+    function gitNote(git) {
+      if (!git || typeof git.commit !== 'string' || !git.commit) return '';
+      const commit = column.clean(git.commit.slice(0, 7));
+      const branch = typeof git.branch === 'string' ? column.clean(git.branch) : '';
+      return ' · ' + (branch ? jt('team.link.gitBranch', '{branch} at {commit}', { branch, commit }) : jt('team.link.gitDetached', 'at {commit}', { commit }));
+    }
+    // What the last update or import did, as the tooltip of its time.
+    function lastTip(link) {
+      const last = link.last;
+      if (!last || typeof last !== 'object' || !link.updated_at) return '';
+      const when = ctx().timeText(link.updated_at);
+      if (count(last.imported)) return jtn('team.link.lastImported', last.imported, { when, n: number(last.imported) }, 'Imported, {when}: {n} file.', 'Imported, {when}: {n} files.');
+      if (Number.isSafeInteger(last.added) && Number.isSafeInteger(last.replaced)) return jt('team.link.lastUpdate', 'Last update, {when}: {added} added, {replaced} replaced.', { when, added: number(last.added), replaced: number(last.replaced) });
+      return '';
+    }
+    // Who changed files on the team: member names, Jenny for her tool edits; three names read "a, b and others".
+    function namesOf(ids) {
+      const names = (Array.isArray(ids) ? ids : []).filter((id) => typeof id === 'string' && id).slice(0, 3)
+        .map((id) => (id === 'jenny' ? jt('team.link.jenny', 'Jenny') : column.clean(ctx().nameOf(id)))).filter(Boolean);
+      if (names.length === 1) return names[0];
+      if (names.length === 2) return jt('team.link.namesTwo', '{a} and {b}', { a: names[0], b: names[1] });
+      return names.length ? jt('team.link.namesMany', '{a}, {b} and others', { a: names[0], b: names[1] }) : '';
+    }
+    function downloadButton() {
+      const why = downloadWhy();
+      return column.button('link-download', jt('team.projects.download', 'Download a copy'), { variant: 'ghost', disabled: Boolean(why), ariaDescription: why,
+        title: why || jt('team.link.downloadTitle', 'Save the team’s version of {project} to a folder you pick, to compare by hand', { project: project() }) });
+    }
+    // The sentence of the status line: what changed here, on the team and on both sides.
+    function statusText(st) {
+      const here = count(st.here);
+      const team = count(st.team);
+      const both = count(st.both);
+      const names = namesOf(st.team_by);
+      const parts = [];
+      if (here) parts.push(jtn('team.link.here', here, { n: number(here) }, '{n} file changed here', '{n} files changed here'));
+      else if (!team && !both) parts.push(jt('team.link.nothingHere', 'No changes here'));
+      if (team) {
+        const n = number(team);
+        parts.push(st.capped === true ? (names ? jt('team.link.teamByCapped', 'more than {n} changed on the team by {names}', { n, names }) : jt('team.link.teamCapped', 'more than {n} changed on the team', { n }))
+          : names ? jt('team.link.teamBy', '{n} changed on the team by {names}', { n, names }) : jt('team.link.team', '{n} changed on the team', { n }));
+      }
+      if (both) parts.push(jt('team.link.both', '{n} changed on both sides', { n: number(both) }));
+      if (st.team_known !== true) {
+        parts.push(ctx().team.state !== 'online' ? jt('team.link.teamLater', 'the team’s side shows when the team is online') : jt('team.link.teamUnread', 'the team’s side could not be read'));
+      }
+      return parts.join(' · ');
+    }
+    // Line 2: a dot and one sentence, and one action after it when both sides changed. Plain text, not a live region.
+    function statusLine(folder, moving) {
+      if (moving) return '';
+      const st = live.status;
+      const line = (tone, words, action = '') => '<p class="team-link-line__state"><span class="status-dot status-dot--' + tone + '" aria-hidden="true"></span><span>' + escapeHtml(words) + '</span>' + action + '</p>';
+      if (!st) return live.statusReading ? line('active', jt('team.link.comparing', 'Comparing {folder} with the team…', { folder })) : '';
+      if (st.missing === true) return line('error', ctx().errorText({ reason: 'team_link_folder_missing' }));
+      if (!count(st.here) && !count(st.team) && !count(st.both) && st.team_known === true) return line('ok', jt('team.link.matches', 'Matches the team'));
+      const both = count(st.both) > 0;
+      return line(both ? 'warn' : 'pending', statusText(st), both ? downloadButton() : '');
+    }
+
+    // Wave 2 (owner pick P2): the linked folder reads as one recessed group under the buttons while the project is
+    // linked to a folder on this PC. The card is the shared .inv-recessed-card; the early return keeps no empty shell.
     function linkHtml() {
       const link = live.link;
       if (!link) return '';
       const s = state();
-      const moving = Boolean(s.transfer && ACTIVE.has(s.transfer.state)) || live.busy.has('upload');
+      const moving = Boolean(s.transfer && ACTIVE.has(s.transfer.state)) || live.busy.has('upload') || live.busy.has('download');
+      const gone = Boolean(live.status && live.status.missing === true);
       const why = !writes() ? jt('team.home.uploadReader', 'Only writers can add files to {project}.', { project: project() })
-        : ctx().team.state !== 'online' ? jt('team.link.offline', 'Update works when the team is online.') : filesWhy() || (moving ? jt('team.home.busy', 'One moment…') : '');
-      const when = link.updated_at ? ' · ' + jt('team.link.updated', 'updated {when}', { when: ctx().timeText(link.updated_at) }) : '';
+        : gone ? ctx().errorText({ reason: 'team_link_folder_missing' })
+          : ctx().team.state !== 'online' ? jt('team.link.offline', 'Update works when the team is online.') : filesWhy() || (moving ? jt('team.home.busy', 'One moment…') : '');
+      const when = [jt('team.link.onThisPc', 'on this PC'), link.updated_at ? jt('team.link.updated', 'updated {when}', { when: ctx().timeText(link.updated_at) }) : ''].filter(Boolean).join(' · ') + gitNote(link.git);
+      const tip = lastTip(link);
+      const folder = column.clean(link.folder || '');
       const shown = column.plain(link.path, 1024);
-      return '<p class="team-link-line"><span>' + escapeHtml(jt('team.link.linkedTo', 'Linked to')) + '</span><span class="team-link-line__path" dir="auto" title="' + escapeHtml(shown) + '">' + escapeHtml(shown) + '</span><span>'
-        + escapeHtml(jt('team.link.onThisPc', 'on this PC') + when) + '</span>'
+      return '<div class="team-link-line inv-recessed-card"><p class="team-link-line__head"><span>' + escapeHtml(jt('team.link.linkedTo', 'Linked to')) + '</span><span class="team-link-line__path" dir="auto" title="' + escapeHtml(shown) + '">' + escapeHtml(folder || shown) + '</span>'
+        + '<span class="team-link-line__when"' + (tip ? ' title="' + escapeHtml(tip) + '"' : '') + '>' + escapeHtml(when) + '</span>'
         + '<span class="team-link-line__actions">'
-        + column.button('link-update', jt('team.link.update', 'Update from my folder'), { disabled: Boolean(why), title: why || jt('team.link.updateTitle', 'Send what changed in that folder to {project}. A preview comes first.', { project: project() }) })
-        + column.button('link-unlink', jt('team.link.unlink', 'Unlink'), { variant: 'ghost', disabled: live.busy.has('link'), title: jt('team.link.unlinkTitle', 'Forget this folder on this PC. No file is changed anywhere.') }) + '</span></p>';
+        + column.button('link-update', jt('team.link.update', 'Update from my folder'), { disabled: Boolean(why), ariaDescription: why, title: why || jt('team.link.updateTitle', 'Send what changed in that folder to {project}. A preview comes first.', { project: project() }) })
+        + column.button('link-unlink', jt('team.link.unlink', 'Unlink'), { variant: 'ghost', disabled: live.busy.has('link'), title: jt('team.link.unlinkTitle', 'Forget this folder on this PC. No file is changed anywhere.') }) + '</span></p>'
+        + statusLine(folder || shown, moving) + '</div>';
     }
     // What an update leaves alone, as a sentence (owner pick P4: both-sides changes are left and counted).
     function leftAlone(u) {
@@ -98,25 +168,41 @@
       if (u.gone > 0) parts.push(jtn('team.update.gone', u.gone, { n: number(u.gone) }, '{n} deleted on this PC', '{n} deleted on this PC'));
       return parts.length ? ' ' + jt('team.update.leftAlone', 'Left as they are on the team: {list}.', { list: parts.join(', ') }) : '';
     }
+    // One count of the update preview. A count with names opens to them (50 at most, then how many more); a zero count, or an
+    // answer without the lists (an older main), is just the sentence.
+    function updateRow(n, names, label) {
+      const first = '<dt>' + escapeHtml(number(n)) + '</dt>';
+      const shown = Array.isArray(names) ? names.filter((p) => typeof p === 'string' && p).slice(0, 50) : [];
+      if (!(n > 0) || !shown.length) return first + '<dd>' + escapeHtml(label) + '</dd>';
+      const rest = n - shown.length;
+      const items = shown.map((p) => '<li dir="auto">' + escapeHtml(column.plain(p, 1024)) + '</li>').join('')
+        + (rest > 0 ? '<li>' + escapeHtml(jt('team.update.more', 'and {n} more', { n: number(rest) })) + '</li>' : '');
+      return first + '<dd><details class="team-import__files inv-disclosure"><summary>' + escapeHtml(label) + '</summary><ul>' + items + '</ul></details></dd>';
+    }
     function updateHtml() {
       const u = live.update;
       if (!u) return '';
-      const rows = [[number(u.add), jt('team.update.rowAdd', 'new on this PC: added')],
-        [number(u.replace), jt('team.update.rowReplace', 'changed on this PC: replaced (the old version is kept in Changes)')],
-        [number(u.team_changed), jt('team.update.rowTeam', 'changed on the team only: left alone')],
-        [number(u.conflict), jt('team.update.rowBoth', 'changed on both sides: left alone')],
-        [number(u.gone), jt('team.update.rowGone', 'deleted on this PC: kept on the team')]];
-      const counts = '<dl class="team-import__counts">' + rows.map(([n, text]) => '<dt>' + escapeHtml(n) + '</dt><dd>' + escapeHtml(text) + '</dd>').join('') + '</dl>';
+      const counts = '<dl class="team-import__counts">'
+        + updateRow(u.add, u.add_paths, jt('team.update.rowAdd', 'new on this PC: added'))
+        + updateRow(u.replace, u.replace_paths, jt('team.update.rowReplace', 'changed on this PC: replaced (the old version is kept in Changes)'))
+        + updateRow(u.team_changed, u.team_paths, jt('team.update.rowTeam', 'changed on the team only: left alone'))
+        + updateRow(u.conflict, u.conflict_paths, jt('team.update.rowBoth', 'changed on both sides: left alone'))
+        + updateRow(u.gone, u.gone_paths, jt('team.update.rowGone', 'deleted on this PC: kept on the team')) + '</dl>';
+      const r = u.room;
+      const room = r && [r.files, r.bytes, r.cap_files, r.cap_bytes].every((v) => Number.isSafeInteger(v) && v >= 0)
+        ? '<p class="team-set-note team-import__room" role="status">' + escapeHtml(jt('team.update.room', 'After this update {project} holds {files} of {capFiles} files and {size} of {capSize}.',
+          { project: project(), files: number(r.files), capFiles: number(r.cap_files), size: activityModule.sizeText(r.bytes), capSize: activityModule.sizeText(r.cap_bytes) })) + '</p>' : '';
       // Owner pick P3: a protected path guards Jenny's changes, not a person's; the preview says how many are replaced.
       const guarded = u.protected_files > 0 ? note(jtn('team.update.protected', u.protected_files, { n: number(u.protected_files) },
         '{n} of the changed files is in a protected path. It is replaced like the rest.', '{n} of the changed files are in a protected path. They are replaced like the rest.')) : '';
       const later = u.later > 0 ? note(jtn('team.update.later', u.later, { n: number(u.later) }, '{n} more changed file waits for the next update.', '{n} more changed files wait for the next update.')) : '';
-      const both = u.conflict > 0 ? note(jt('team.update.bothHint', 'To see the team’s version of a file changed on both sides, use Download a copy.')) : '';
+      const both = u.conflict > 0 ? '<p class="team-set-note" role="status">' + escapeHtml(jtn('team.update.bothLeft', u.conflict, { n: number(u.conflict) },
+        '{n} file changed on both sides is left alone.', '{n} files changed on both sides are left alone.')) + ' ' + downloadButton() + '</p>' : '';
       const sends = u.add + u.replace;
       const label = jt('team.link.update', 'Update from my folder');
-      return '<div class="team-set-confirm team-import" role="group" aria-label="' + escapeHtml(label) + '"><p dir="auto">'
-        + escapeHtml(jt('team.update.lede', 'Update {project} from {path}. Nothing on this PC is changed, and nothing on the team is deleted.', { project: project(), path: column.plain(u.path, 1024) })) + '</p>'
-        + counts + guarded + later + both + '<div class="team-set-inline">'
+      return '<div class="team-set-confirm team-import" role="group" aria-label="' + escapeHtml(label) + '"><p dir="auto" title="' + escapeHtml(column.plain(u.path, 1024)) + '">'
+        + escapeHtml(jt('team.update.ledeFolder', 'Update {project} from {folder}. Nothing on this PC is changed, and nothing on the team is deleted.', { project: project(), folder: column.clean(u.folder || '') || column.plain(u.path, 1024) })) + '</p>'
+        + counts + room + guarded + later + both + '<div class="team-set-inline">'
         + column.button('update-start', jtn('team.update.start', sends, { n: number(sends) }, 'Update {n} file', 'Update {n} files'), { variant: 'primary', disabled: live.busy.has('upload') })
         + column.button('update-cancel', jt('team.projects.cancel', 'Cancel'), { title: jt('team.import.cancelTitle', 'Close this preview. Nothing is sent.') }) + '</div></div>';
     }

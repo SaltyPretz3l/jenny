@@ -22,6 +22,7 @@ const CSS_INPUTS = Object.freeze([
   'styles/palette-chalk.css',
   'styles/components/buttons.css',
   'renderer/inventory/inventory.css',
+  'renderer/inventory/inventory-segmented.css',
 ]);
 // index.html, app.js, sw.js, styles.css, manifest.json and the two icons. No locale catalogue ships to the phone.
 const OUTPUT_ENTRY_COUNT = REMOTE_INPUTS.length + ICON_NAMES.length;

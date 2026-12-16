@@ -19,7 +19,10 @@ use super::spawn::spawn;
 use crate::events::Emitter;
 use crate::geometry::win::hwnd_of;
 use crate::protocol::{reply_ok, ErrorCode, ProtoError, Request};
-use jenny_win_proc::cmdline::{command_line_msvc as command_line, env_block_sorted as env_block};
+use jenny_win_proc::cmdline::{
+    cmd_safe_arg, command_line_msvc as command_line, env_block_sorted as env_block,
+    CMD_PATH_REFUSED,
+};
 
 /// Default and largest `close_timeout_ms` of `run.stop`.
 const DEFAULT_CLOSE_MS: u64 = 2000;
@@ -144,6 +147,23 @@ fn start_failed(step: &str) -> ProtoError {
     )
 }
 
+/// A batch file runs through `cmd`, whose syntax the C-runtime quoting of the command line does not
+/// escape; only a plain path and plain arguments are handed to it.
+fn check_batch_args(program: &str, args: &[String]) -> Result<(), ProtoError> {
+    // Windows drops trailing dots and spaces from a file name, so `run.bat.` starts `run.bat`.
+    let is_batch = Path::new(program.trim_end_matches(['.', ' ']))
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("bat") || e.eq_ignore_ascii_case("cmd"));
+    if is_batch && (program.contains(CMD_PATH_REFUSED) || !args.iter().all(|a| cmd_safe_arg(a))) {
+        return Err(ProtoError::refused(
+            "batch_args_unsafe",
+            "a batch file runs through cmd, which cannot quote this argument safely",
+        ));
+    }
+    Ok(())
+}
+
 impl Runs {
     pub fn new(emitter: Emitter) -> Self {
         static AWARENESS: Once = Once::new();
@@ -197,6 +217,7 @@ impl Runs {
                 "cwd must be the absolute path of an existing folder",
             ));
         }
+        check_batch_args(program, &args)?;
         let env_block = env_block(&env).ok_or_else(|| {
             ProtoError::bad_request("env holds a name or value the system refuses")
         })?;
@@ -418,4 +439,47 @@ impl Runs {
 
 fn no_such_run() -> ProtoError {
     ProtoError::new(ErrorCode::NoSuchRun, "no run with that id")
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    fn strings(args: &[&str]) -> Vec<String> {
+        args.iter().map(|a| (*a).to_owned()).collect()
+    }
+
+    #[test]
+    fn a_batch_file_is_only_given_plain_arguments() {
+        assert!(check_batch_args(r"C:\x\build.cmd", &strings(&["--release", "out/dir"])).is_ok());
+        assert!(check_batch_args(r"C:\x\BUILD.BAT", &strings(&["--release"])).is_ok());
+        for bad in ["a&b", "%PATH%", "x y"] {
+            let err = check_batch_args(r"C:\x\build.cmd", &strings(&[bad])).unwrap_err();
+            assert_eq!(err.code, ErrorCode::Refused, "{bad}");
+            assert_eq!(err.reason, Some("batch_args_unsafe"), "{bad}");
+        }
+        assert!(check_batch_args(r"C:\x\build.CMD", &strings(&["a&b"])).is_err());
+    }
+
+    #[test]
+    fn a_batch_file_with_a_cmd_syntax_path_is_refused() {
+        let err = check_batch_args(r"C:\x\a&b.bat", &[]).unwrap_err();
+        assert_eq!(err.reason, Some("batch_args_unsafe"));
+    }
+
+    #[test]
+    fn a_trailing_dot_or_space_still_names_a_batch_file() {
+        for program in [r"C:\x\run.bat.", r"C:\x\run.cmd ", r"C:\x\run.bat. ."] {
+            let err = check_batch_args(program, &strings(&["a&b"])).unwrap_err();
+            assert_eq!(err.reason, Some("batch_args_unsafe"), "{program}");
+        }
+    }
+
+    #[test]
+    fn other_programs_keep_every_argument() {
+        assert!(check_batch_args(r"C:\x\run.exe", &strings(&["a&b", "x y", "%PATH%"])).is_ok());
+        assert!(check_batch_args(r"C:\x\a&b.exe", &[]).is_ok());
+        assert!(check_batch_args(r"C:\x\script.bat.exe", &strings(&["a&b"])).is_ok());
+    }
 }

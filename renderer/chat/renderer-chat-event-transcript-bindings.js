@@ -384,6 +384,9 @@
           return;
         }
 
+        // A finished test command's Files link sits inside the header cluster; let its document delegate handle it without expanding the row.
+        if (event.target.closest('[data-test-progress-action]')) return;
+
         const toolRowToggle = event.target.closest('[data-tool-row-toggle]');
         if (toolRowToggle) {
           event.preventDefault();
@@ -465,8 +468,8 @@
         // div[role="button"] (raw-primitive policy) needs explicit
         // Enter/Space activation.
         const toolRowToggle = event.target.closest('[data-tool-row-toggle]');
-        // A button on the row's line (Review changes, an artifact's Open) activates natively.
-        if (toolRowToggle && event.target !== toolRowToggle && event.target.closest('button')) return;
+        // A button or test Files link on the row's line activates on its own delegate.
+        if (toolRowToggle && event.target !== toolRowToggle && event.target.closest('button, [data-test-progress-action]')) return;
         if (toolRowToggle) {
           event.preventDefault();
           toggleMinimalToolRow(toolRowToggle);

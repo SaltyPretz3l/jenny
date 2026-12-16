@@ -128,8 +128,6 @@
      popover. The run-mode row's focus target is its pressed segment (first
      enabled segment, else the cycling chip when no segments render). */
   var ROW_CONTROL = '[data-inv-chip]:not([disabled]), button:not([disabled])';
-  var SUMMARY_CARET_SVG = '<svg viewBox="0 0 16 16" width="10" height="10" fill="none" stroke="currentColor" stroke-width="2"'
-    + ' stroke-linecap="round" stroke-linejoin="round"><path d="M4 10l4-4 4 4"/></svg>';
 
   function rowPrimaryControl(slot) {
     if (slot.tagName === 'BUTTON') return slot.disabled ? null : slot;
@@ -139,9 +137,9 @@
   }
   function rowFocusTarget(slot) {
     if (!slot.classList.contains('composer-run-mode-slot')) return rowPrimaryControl(slot);
-    var segments = Array.prototype.filter.call(slot.querySelectorAll('.composer-run-mode-segment'), function (node) { return !node.disabled; });
-    if (slot.querySelector('.composer-run-mode-segment')) {
-      return segments.find(function (node) { return node.getAttribute('aria-pressed') === 'true'; }) || segments[0] || null;
+    var segments = Array.prototype.filter.call(slot.querySelectorAll('.composer-run-mode-segments .inv-segmented-option'), function (node) { return !node.disabled; });
+    if (slot.querySelector('.composer-run-mode-segments .inv-segmented-option')) {
+      return segments.find(function (node) { return node.getAttribute('aria-checked') === 'true'; }) || segments[0] || null;
     }
     return rowPrimaryControl(slot);
   }
@@ -297,9 +295,8 @@
     // mode icon, when there is one, sits right before the label so both stay
     // visible when the label ellipsizes to nothing.
     var caretEl = doc.createElement('span');
-    caretEl.className = 'composer-settings-summary-caret';
+    caretEl.className = 'composer-settings-summary-caret inv-disclosure-chevron inv-disclosure-chevron--trailing';
     caretEl.setAttribute('aria-hidden', 'true');
-    caretEl.innerHTML = SUMMARY_CARET_SVG;
     summary.appendChild(caretEl);
     var modeIconEl = null;
 
@@ -339,17 +336,10 @@
     function onRowKey(event) {
       var active = doc.activeElement;
       if (!active || !groupEl.contains(active) || active.matches('input, select, textarea')) return;
-      if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-        // Left/Right move between the run-mode segments; focus only, no activation.
-        var bar = active.classList.contains('composer-run-mode-segment') ? active.parentNode : null;
-        if (!bar) return;
-        var segments = Array.prototype.filter.call(bar.querySelectorAll('.composer-run-mode-segment'), function (node) { return !node.disabled; });
-        var at = segments.indexOf(active);
-        if (at < 0 || segments.length < 2) return;
-        event.preventDefault();
-        segments[(at + (event.key === 'ArrowRight' ? 1 : -1) + segments.length) % segments.length].focus();
-        return;
-      }
+      // On a run-mode segment the shared segmented control owns Left/Right/Home/End; Up/Down still walk the rows.
+      var onSegment = active.matches('.composer-run-mode-segments .inv-segmented-option');
+      if (event.key === 'ArrowLeft' || event.key === 'ArrowRight' || (onSegment && (event.key === 'Home' || event.key === 'End'))) return;
+      if (onSegment) event.stopPropagation(); // else the control would also read Up/Down as an option step
       var rows = settingsRows();
       if (!rows.length) return;
       var current = rows.findIndex(function (slot) { return slot.contains(active); });
@@ -498,7 +488,7 @@
       }
       setOpen(false);
       if (active === summary) focusFirstControl();
-      else if (active && active.classList && active.classList.contains('composer-run-mode-segment')) {
+      else if (active && active.classList && active.matches('.composer-run-mode-segments .inv-segmented-option')) {
         // The segments exist only in the open list: the toolbar's cycling chip takes the focus.
         var modeSlot = active.closest('.composer-run-mode-slot');
         var modeChip = modeSlot && modeSlot.querySelector('[data-inv-chip="composer-run-mode"]');

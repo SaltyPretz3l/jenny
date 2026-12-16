@@ -39,7 +39,7 @@ const LIST_METHODS = new Set(['projectList', 'projectConversations']);
 const ATTACHMENT_READS = new Set(ATTACHMENT_READ_METHODS); // row 223 L73/L74.2: a Project Chat's attachment as a picture or text
 const TRANSFER_METHODS = new Set(['uploadFolder', 'uploadCancel', 'downloadProject', 'downloadCancel', 'projectFileUpload',
   'importPlan', 'importStart', // row 225: a whole-folder import, previewed then sent in parts
-  'projectLink', 'projectUnlink', 'updatePlan', 'updateStart']); // wave 2: the folder it came from, and Update from my folder
+  'projectLink', 'projectLinkStatus', 'projectUnlink', 'updatePlan', 'updateStart']); // wave 2: the folder it came from, whether it still matches the team (row 256), and Update from my folder
 const REDO_METHODS = new Set(['projectRegenerate', 'projectEditResend']); // row 175 item 6: recorded as this member's turn
 // Calls whose success changes the list: it is marked stale, so the host's event or the next list call reads it once.
 const CHANGES_LIST = new Set(['projectCreate', 'projectRename', 'projectDelete', 'projectLeave', 'projectJoin',

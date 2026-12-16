@@ -20,6 +20,8 @@ function createFakeMonaco() {
         altVersion += 1;
       },
       getAlternativeVersionId: () => altVersion,
+      // Monaco's per-model decoration delta: returns one id per new decoration.
+      deltaDecorations: (_oldIds, next) => (Array.isArray(next) ? next.map((_d, i) => `dec-${altVersion}-${i}`) : []),
       __bumpForEdit(next) {
         current = String(next || '');
         altVersion += 1;

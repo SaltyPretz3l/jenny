@@ -491,3 +491,25 @@ test('queued image edit restores source context on Stop and preserves a newer se
   assert.equal(restored, null);
   assert.ok(harness.controller.getQueuedSend('session-1'));
 });
+
+// JB-024: a typed answer to a question card whose waiter has already settled is restored (and sent) for the
+// chat it was typed in, never into the box of a chat the owner switched to during the round trip.
+test('a refused question reply after a chat switch puts the text back in its own chat, not the new chat\'s box', async (t) => {
+  const pending = { id: 'tool_use_q', role: 'tool', kind: 'tool_use', tool_call: {
+    tool_name: 'ask_user', status: 'pending_user_input', question_ref: 'question_ref_1', parent_stream_id: 'stream-1' } };
+  const harness = createHarness({
+    chatInputValue: 'my typed answer',
+    sessions: [{ id: 'session-1', title: 'Session 1' }, { id: 'session-2', title: 'Session 2' }],
+    messagesBySession: [['session-1', [{ id: 'u1', role: 'user', content: 'Set up a backup' }, pending]], ['session-2', []]],
+  });
+  t.after(() => harness.restore());
+  harness.multiStreamController.registerStream('session-1', 'stream-1');
+  global.window.jennyShell.chat.answerUserQuestions = async () => { harness.state.currentSessionId = 'session-2'; harness.chatInput.value = ''; return false; };
+
+  const result = await harness.controller.startPromptSend('my typed answer', { attachImageEditDraft: true });
+
+  assert.deepEqual(result, { rejected: true, reason: 'session_changed', sessionId: 'session-1' });
+  assert.equal(harness.chatInput.value, '', 'the other chat\'s box stays empty');
+  assert.equal(harness.state.composerSessionState?.get('session-1')?.text, 'my typed answer', 'chat 1 keeps the draft');
+  assert.deepEqual(harness.calls.startStream, [], 'nothing was sent');
+});

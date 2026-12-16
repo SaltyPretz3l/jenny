@@ -129,7 +129,7 @@
 }
 
 .session-rail-perf-model-total {
-  float: inline-end;
+  margin-inline-start: auto;
   color: var(--text-secondary);
 }
 

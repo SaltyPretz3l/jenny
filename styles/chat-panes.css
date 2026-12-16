@@ -9,7 +9,9 @@
    the pane's inline size minus a gutter on each side). The gutter is 3% of the
    pane, 16 to 40px (12px floor in a split pane), and never narrower than the avatar rail so the rail always
    sits inside it. The transcript utilities live in the session bar above the stage
-   (chat-session-bar.css), so they reserve nothing here. The timeline and the composer read the same value.
+   (chat-session-bar.css), so they reserve nothing here. The timeline reads --chat-measure-cap and the
+   composer --composer-measure-cap: the same value in Narrow and Standard, 120ch in Wide (foundation.css),
+   so in Wide the composer stays centred under the column but narrower than it.
    - --content-column-width is for the timeline column. It uses cqi, which
      resolves against #chatThreadStage (the `chatstage` size container, as wide
      as the pane).
@@ -22,7 +24,7 @@
   --chat-gutter-min: 16px;
   --chat-reading-floor: 320px;
   --content-column-width: min(var(--chat-measure-cap), calc(100cqi - 2 * max(clamp(var(--chat-gutter-min), 3cqi, 40px), var(--chat-sprite-rail-offset))));
-  --composer-width: min(var(--chat-measure-cap), calc(100% - 2 * max(clamp(var(--chat-gutter-min), 3%, 40px), var(--chat-sprite-rail-offset))));
+  --composer-width: min(var(--composer-measure-cap), calc(100% - 2 * max(clamp(var(--chat-gutter-min), 3%, 40px), var(--chat-sprite-rail-offset))));
 }
 
 /* Split panes may be as narrow as the 320px resizer floor, where the streaming

@@ -1,3 +1,4 @@
+const { defaultDecisions, fileAccessHandlers } = require('./file-access-ipc');
 const { registerIpcInvokeHandlers } = require('../../ipc-contract');
 const { normalizeRuntimeToolStatusMap } = require('../../ipc-validation-helpers');
 const { normalizeToolName } = require('../../tools/tool-permission-store');
@@ -151,6 +152,7 @@ function registerToolIpcHandlers(ipcMainLike, {
   toolExecutor,
   toolPermissionStore,
   ipcAuthorization,
+  pickFile = null,
 }) {
   registerIpcInvokeHandlers(ipcMainLike, {
     'tools.list': (_, options = {}) => {
@@ -203,12 +205,13 @@ function registerToolIpcHandlers(ipcMainLike, {
       ? markAcceptedPlanApproved({ service: backendService, sessionId, planId })
       : { ok: false, reason: 'unavailable' }),
     'tools.deny': (_, callId) => Boolean(backendService && backendService.denyToolCall(callId)),
-    'tools.getPermissions': () => ({
-      policies: toolPermissionStore.getAllPolicies(),
-      // saved = the user's own decisions (Settings > Tools > Approval rules).
-      saved: toolPermissionStore.listStoredDecisions(),
-      blanket_auto_approve_retired: toolPermissionStore.consumeBlanketRuleRetiredNotice(),
-    }),
+    'tools.getPermissions': () => {
+      // saved = the user's own decisions (Settings > Permissions > Saved rules), with each
+      // tool's default so Remove can say what really happens next (row 252).
+      const saved = toolPermissionStore.listStoredDecisions();
+      return { policies: toolPermissionStore.getAllPolicies(), saved: { ...saved, default_decisions: defaultDecisions(saved) },
+      blanket_auto_approve_retired: toolPermissionStore.consumeBlanketRuleRetiredNotice() };
+    },
     'tools.clearPermission': (_, name) => {
       const result = toolPermissionStore.clearPolicy(name);
       pushToolPermissionUpdate(backendService);
@@ -225,6 +228,8 @@ function registerToolIpcHandlers(ipcMainLike, {
     'tools.answerParked': (_, answer) => (typeof backendService?.answerParkedApproval === 'function'
       ? backendService.answerParkedApproval({ parked_id: answer?.parked_id, decision: answer?.decision })
       : parkedUnavailable()),
+    // Row 252: file access rules, Settings only.
+    ...fileAccessHandlers({ toolPermissionStore, backendService, pickFile }),
   }, ipcAuthorization);
 }
 

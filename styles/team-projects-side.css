@@ -52,6 +52,20 @@
   max-inline-size: none;
 }
 
+/* S2: the bar is hidden, so an edge with more behind it fades out (the side marks it, renderer-team-project-side.js). The mask
+ * only uses its alpha. */
+.team-col__tabs[data-more-right] {
+  mask-image: linear-gradient(to right, currentColor calc(100% - var(--space-9)), transparent);
+}
+
+.team-col__tabs[data-more-left] {
+  mask-image: linear-gradient(to left, currentColor calc(100% - var(--space-9)), transparent);
+}
+
+.team-col__tabs[data-more-left][data-more-right] {
+  mask-image: linear-gradient(to right, transparent, currentColor var(--space-9), currentColor calc(100% - var(--space-9)), transparent);
+}
+
 .team-col__strip > .team-icon-btn {
   flex: none;
   margin-inline-start: auto;
@@ -62,6 +76,7 @@
   flex: 1;
   min-block-size: 0;
   overflow: auto;
+  overscroll-behavior: contain; /* S3: the pane's scroll ends at its edge and is not handed to the chat behind it */
 }
 
 /* The thread: what it hangs from, the one rule, the replies (#team's rows), bring-in and the reply box. */
@@ -112,6 +127,7 @@
   flex: 1;
   min-block-size: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding-block-end: var(--space-3);
 }
 
@@ -168,6 +184,7 @@
 
 .team-col-thread__box .team-composer__bar > div:last-child {
   flex: none;
+  margin-inline-start: auto; /* Reply at the end: the shared bar starts its items (team-composer.css) */
 }
 
 .team-col-thread__locked {
@@ -256,7 +273,7 @@
   text-overflow: ellipsis;
 }
 
-.team-conv--channel .team-conv__box .team-composer__bar [data-project-action="ask"] {
+.team-conv--channel[data-board="true"] .team-conv__box .team-composer__bar [data-project-action="ask"] {
   margin-inline-start: auto;
 }
 

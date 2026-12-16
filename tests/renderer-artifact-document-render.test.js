@@ -36,7 +36,7 @@ test('buildMarkdownArtifactDocumentHtml renders sanitized markdown inside docume
   assert.match(html, /artifact-document/);
   assert.match(html, /data-artifact-document-mode="read"/);
   assert.match(html, /Implementation Plan/);
-  assert.match(html, /data-artifact-document-view="source"/);
+  assert.doesNotMatch(html, /data-inv-segmented=/, 'the panel header\'s Preview | Code is the one view switch (owner 2026-12-15)');
   assert.match(html, /data-artifact-document-progress/);
   assert.match(html, /data-artifact-document-back-to-top/);
   assert.match(html, /markdown-code-block/);
@@ -287,6 +287,13 @@ test('artifact document CSS is registered between studio and HTML preview styles
   assert.ok(studioRank >= 0, 'artifacts-studio.css import is missing');
   assert.ok(documentRank > studioRank, 'artifact-document.css must follow artifacts-studio.css');
   assert.ok(htmlPreviewRank > documentRank, 'artifact-document.css must precede artifact-html-preview.css');
+});
+
+test('the document toolbar is gone while its kind badge is hidden (owner 2026-12-15)', () => {
+  const { loadCascade, assertDeclares } = require('./helpers/css-cascade');
+  const css = loadCascade({ sheets: ['styles/artifact-document.css'] });
+  assertDeclares(css, '.artifact-document-toolbar:has(> .artifact-document-kind-badge[hidden])', { display: 'none' });
+  assert.deepEqual(css.rulesMatching(/artifact-document-mode-button/).map((rule) => rule.selector), []);
 });
 
 test('decorateMarkdownArtifactDocument upgrades portable callouts and code copy buttons', () => {

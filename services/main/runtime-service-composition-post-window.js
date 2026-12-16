@@ -362,6 +362,9 @@ function createPostWindowRuntimeServices({
     path.join(userDataPath, 'tool-permissions.json'),
     { logger: log, currentProtection: () => commandProtection(shellConfigService.getCommandSandbox(), { syncedAllowed }) }
   );
+  // Row 252: desktop only. Files outside a project's folder that Settings allowed that project to read.
+  const { FileAccessRuleStore } = require('../tools/file-access-rules');
+  toolPermissionStore.fileAccessRules = new FileAccessRuleStore(path.join(userDataPath, 'file-access-rules.json'), { logger: log });
   // Preserve a retired per-type inspect deny by disabling the folded capability.
   if (toolPermissionStore.consumeRetiredInspectDenyNotice()) {
     try {

@@ -5,10 +5,16 @@
   overflow-wrap: anywhere;
 }
 
+/* The plan still waiting sits in the question card's soft tray (.user-questions-block); decided plans stay flat lines. */
 .plan-document {
   display: grid;
-  gap: var(--space-8);
-  padding: var(--space-5) 0;
+  box-sizing: border-box;
+  gap: var(--space-7);
+  margin-block: var(--space-4);
+  padding: var(--space-6) var(--space-7);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--tl-radius-bubble); /* the recap card's radius (--radius-md) */
+  background: color-mix(in srgb, var(--bg-surface) 60%, transparent);
   color: var(--text-primary);
   line-height: 1.5;
   max-width: min(100%, var(--chat-card-max-width), 1100px);
@@ -70,7 +76,7 @@
 
 .plan-document__steps {
   display: grid;
-  gap: var(--space-8);
+  gap: var(--space-6);
   margin: 0;
   padding: 0;
   list-style: none;
@@ -187,9 +193,10 @@
   opacity: 0.5;
 }
 
+/* Its "+" lines up with the step text. */
 .plan-document__add-step {
-  margin-top: calc(-1 * var(--space-4));
-  padding-inline-start: 22px;
+  margin-top: calc(-1 * var(--space-3));
+  padding-inline-start: 20px;
 }
 
 .plan-document__section {
@@ -240,6 +247,7 @@
   flex-wrap: wrap;
   gap: var(--space-2);
   align-items: center;
+  padding-top: var(--space-2);
 }
 
 .plan-document__edited-chip {
@@ -250,8 +258,33 @@
   font-size: var(--tl-font-meta);
 }
 
+/* Team's Keep planning field (renderer-team-project-plan.js) sits in the actions row. */
 .plan-document__decision .inv-text-field {
   flex: 1 1 260px;
+}
+
+/* Keep planning's field: its own full-width row, Cancel and Keep planning under it, every control 32px. */
+.plan-document__feedback {
+  display: grid;
+  flex: 1 1 100%;
+  gap: var(--space-3);
+}
+
+.plan-document__feedback .inv-text-field-control {
+  box-sizing: border-box;
+  min-height: 32px;
+  padding: 6px 10px;
+  font-size: var(--tl-font-ui);
+  resize: vertical;
+}
+
+.plan-document__feedback .inv-text-field-label {
+  color: var(--text-muted);
+  font-size: var(--tl-font-meta);
+}
+
+.plan-document__feedback-actions {
+  justify-self: end;
 }
 
 .plan-document__decision[data-error]::after {

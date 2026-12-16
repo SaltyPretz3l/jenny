@@ -17,8 +17,8 @@ from typing import Any, Protocol
 from sidecar.ai.conversations.store import MAX_MESSAGES_PER_SESSION, ConversationStore, MessageRow
 from sidecar.ai.semantic.vectors import (
     VECTOR_MATRIX_CACHE,
+    MatrixBuilder,
     group_mask,
-    pack_matrix,
     render_template,
     score_cosine_batch,
 )
@@ -115,9 +115,10 @@ def _cached_scores(
     matrix = VECTOR_MATRIX_CACHE.get(key)
     if matrix is None:
         window = MAX_SIMILARITY_SCAN_ROWS + MAX_MESSAGES_PER_SESSION
-        rows = store.vector_rows(model_key, dim, project_id, (), cap=window + 1)
-        matrix = pack_matrix(rows[:window], dim, groups=[row[3] for row in rows[:window]],
-                             complete=len(rows) <= window)
+        builder = MatrixBuilder(dim, group_field=3)
+        beyond = store.scan_vectors(model_key, dim, project_id, (), cap=window,
+                                    sink=builder.add, size=builder.reserve)
+        matrix = builder.finish(complete=not beyond)
         VECTOR_MATRIX_CACHE.put(key, matrix)
     excluded = set(exclude)
     keep = group_mask(matrix.groups, lambda session_id: session_id not in excluded)
@@ -153,9 +154,16 @@ def _vector(store: ConversationStore, query_vector: list[float], model_key: str,
             project_id: str | None, exclude: Sequence[str]) -> list[int]:
     scores = _cached_scores(store, query_vector, model_key, project_id, exclude)
     if scores is None:
-        rows = store.vector_rows(model_key, len(query_vector), project_id, exclude,
-                                 cap=MAX_SIMILARITY_SCAN_ROWS)
-        scores = score_cosine_batch(query_vector, rows, expired=None)[0]
+        dim = len(query_vector)
+        if MatrixBuilder.available():
+            builder = MatrixBuilder(dim)
+            store.scan_vectors(model_key, dim, project_id, exclude, cap=MAX_SIMILARITY_SCAN_ROWS,
+                               sink=builder.add, size=builder.reserve)
+            source: Any = builder.finish(complete=True)
+        else:
+            source = store.vector_rows(model_key, dim, project_id, exclude,
+                                       cap=MAX_SIMILARITY_SCAN_ROWS)
+        scores = score_cosine_batch(query_vector, source, expired=None)[0]
     ranked = sorted(
         ((score, rowid) for score, rowid in scores if score >= COSINE_FLOOR),
         key=lambda pair: (-pair[0], -pair[1]),

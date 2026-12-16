@@ -1,22 +1,23 @@
 /* Row 223 C7 + Row 240 F4 (D1 A): #team's typing line above the box, in the unified column; its height stays. */
 .team-conv__box .team-typing {
-  inline-size: min(var(--team-col-max, calc(var(--chat-measure-cap) + 42px)), calc(100% - 36px));
-  max-inline-size: var(--team-col-max, calc(var(--chat-measure-cap) + 42px));
+  inline-size: min(var(--team-composer-col-max, calc(var(--composer-measure-cap) + 42px)), calc(100% - 36px));
+  max-inline-size: var(--team-composer-col-max, calc(var(--composer-measure-cap) + 42px));
   margin-inline: auto;
   padding-inline: 2px;
   box-sizing: border-box;
 }
 
-/* D1 A: Ask Jenny beside Send. The two buttons keep their size; the hint gives way first. */
-.team-conv--channel .team-composer__bar [data-project-action="ask"] {
+/* D1 A: Ask Jenny beside Send on the Board's column. The two buttons keep their size; the hint gives way first. (Elsewhere the
+ * bar's right group spaces them: team-composer.css.) */
+.team-conv--channel[data-board="true"] .team-composer__bar [data-project-action="ask"] {
   flex: none;
   margin-inline-end: var(--space-2);
 }
 
 /* D2 A: Next up, one soft tray above the box (the .team-batch tray's frame), one line per queued ask. */
 .team-next {
-  inline-size: min(var(--team-col-max, calc(var(--chat-measure-cap) + 42px)), calc(100% - 36px));
-  max-inline-size: var(--team-col-max, calc(var(--chat-measure-cap) + 42px));
+  inline-size: min(var(--team-composer-col-max, calc(var(--composer-measure-cap) + 42px)), calc(100% - 36px));
+  max-inline-size: var(--team-composer-col-max, calc(var(--composer-measure-cap) + 42px));
   margin-inline: auto;
   margin-block-end: var(--space-3);
   padding-block: var(--space-3);
@@ -91,8 +92,8 @@
 /* A waiting approval (row 221 D1 + Row 240 F4): Local Chat's own dock directly above the message box in the unified column. */
 .team-conv__box .approval-dock {
   box-sizing: border-box;
-  inline-size: min(var(--team-col-max, calc(var(--chat-measure-cap) + 42px)), calc(100% - 36px));
-  max-inline-size: var(--team-col-max, calc(var(--chat-measure-cap) + 42px));
+  inline-size: min(var(--team-composer-col-max, calc(var(--composer-measure-cap) + 42px)), calc(100% - 36px));
+  max-inline-size: var(--team-composer-col-max, calc(var(--composer-measure-cap) + 42px));
   margin-inline: auto;
 }
 
@@ -127,7 +128,7 @@
 /* The readers' line (E68 + Row 240 F4): always there, under the box, aligned with the unified column. */
 .team-conv__standing {
   box-sizing: border-box;
-  max-inline-size: var(--team-col-max, calc(var(--chat-measure-cap) + 42px));
+  max-inline-size: var(--team-composer-col-max, calc(var(--composer-measure-cap) + 42px));
   margin: 0 auto;
   padding-block: 0 var(--space-4);
   padding-inline: var(--space-8);
@@ -302,7 +303,9 @@
   display: none;
 }
 
-.team-conv--channel .team-composer__bar > [data-conv-box] {
+/* The Board's column keeps its in-bar hint between the controls: there the groups give their items to the bar. Outside the Board
+ * the left and right groups are boxes of their own (team-composer.css), so Ask Jenny and Send stay together at the end. */
+.team-conv--channel[data-board="true"] .team-composer__bar > [data-conv-box] {
   display: contents;
 }
 
@@ -362,24 +365,6 @@
   flex: none;
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
-}
-
-.team-steps__head svg {
-  flex: none;
-  inline-size: 12px;
-  block-size: 12px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.6;
-  transition: transform var(--motion-duration-fast);
-}
-
-.team-steps__head[aria-expanded="false"] svg {
-  transform: rotate(-90deg);
-}
-
-.team-steps__head[aria-expanded="false"]:dir(rtl) svg {
-  transform: rotate(90deg);
 }
 
 .team-steps__more {
@@ -516,10 +501,6 @@
   .team-live-line__label.shimmer-active {
     animation: none;
   }
-
-  .team-steps__head svg {
-    transition: none;
-  }
 }
 
 /* A question in the channel: the Team's own card at the text's measure, with whose turn asked under it. */
@@ -577,4 +558,13 @@
   box-sizing: border-box;
   background: var(--bg-base);
   border-inline-start: 1px solid var(--line-strong);
+}
+
+/* Audit X5: the project keeps a readable name (two chats can share a title); in a narrow head Catch me up and Files fold to their icons, their
+ * words kept as their names, and the title gives way before the project does. */
+.team-conv--channel[data-board="false"] .team-head { container: team-conv-head / inline-size; }
+.team-conv--channel[data-board="false"] .team-head__project-link { min-inline-size: min(12ch, 40%); }
+@container team-conv-head (max-width: 760px) {
+  .team-conv--channel .team-head__actions .team-icon-btn > span { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .team-conv--channel[data-board="false"] .team-head__name { flex-shrink: 1; }
 }

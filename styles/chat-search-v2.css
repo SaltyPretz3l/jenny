@@ -178,21 +178,18 @@
   text-underline-offset: 3px;
 }
 
-/* ── Highlight paint (CSS Custom Highlight API, renderer-chat-search-highlight.js) ──
-   Amber mixed with transparent reads on every palette, light or dark, so the
-   paint does not key off the OS colour scheme. The current match takes a
-   stronger fill and dark text, which stays readable on that fill.
-   A second pane paints under its own names (-1). */
+/* Highlight paint (CSS Custom Highlight API, renderer-chat-search-highlight.js): the shared find
+   colours (foundation.css --find-*). A second pane paints under its own names (-1). */
 ::highlight(chat-search-match),
 ::highlight(chat-search-match-1) {
-  background-color: color-mix(in srgb, #f2b33d 34%, transparent);
+  background-color: var(--find-match-bg);
   color: inherit;
 }
 
 ::highlight(chat-search-current),
 ::highlight(chat-search-current-1) {
-  background-color: color-mix(in srgb, #f2b33d 78%, transparent);
-  color: #1b1404;
+  background-color: var(--find-current-bg);
+  color: var(--find-current-fg);
 }
 
 /* A narrow pane (split view, the IDE explorer filter): the field keeps the input, count and steps.

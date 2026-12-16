@@ -337,8 +337,33 @@ test('renderer timeout badge does not duplicate timed out label', async (t) => {
   );
   const badges = Array.from(block.querySelectorAll('.bash-exit-badge'));
   assert.equal(badges.length, 1, 'one exit badge');
+  assert.ok(badges[0].matches('.inv-badge.inv-badge--danger'), 'a timeout is the danger tone');
   assert.equal((badges[0].textContent.match(/timed out/g) || []).length, 1, 'timed out should appear once in the badge');
   assert.equal(block.querySelector('.tool-call-status-label').textContent, 'Timed out');
+});
+
+test('a finished command that exited 0 opens to one success exit badge', async (t) => {
+  const sessionId = 'session-bash-exit-zero';
+  const streamId = `stream-${sessionId}`;
+  const { window, shell } = await loadRendererTestApp(t, {
+    shell: { chat: { startStream: createToolSessionStartStream(sessionId, 'Exit Zero Session') } },
+  });
+  await submitPrompt(window, 'Run the build');
+  await shell.__emitChat({
+    type: 'tool_use', sessionId, streamId, callId: 'call-bash-zero', toolName: 'run_command',
+    summary: 'run_command build', input: { command: 'npm run build' }, status: 'running',
+  });
+  await shell.__emitChat({
+    type: 'tool_result', sessionId, streamId, callId: 'call-bash-zero', toolName: 'run_command',
+    input: { command: 'npm run build' }, summary: 'run_command build', content: '', isError: false,
+    approvalState: 'auto', durationMs: 900, metadata: { stdout: 'built\n', stderr: '', exit_code: 0 },
+  });
+  await expandToolDetails(window, 'call-bash-zero');
+  const block = await waitForToolBlock(window, 'call-bash-zero', (candidate) => Boolean(candidate.querySelector('.bash-exit-badge')));
+  const badges = Array.from(block.querySelectorAll('.bash-exit-badge'));
+  assert.equal(badges.length, 1, 'one exit badge');
+  assert.ok(badges[0].matches('.inv-badge.inv-badge--success'), badges[0].className);
+  assert.equal(badges[0].textContent, 'exit 0');
 });
 
 test('renderer generic tool details keep full expanded output for diagnosis', async (t) => {

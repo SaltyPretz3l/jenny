@@ -155,6 +155,10 @@ test('variables: scopes, an expanded scope, and expandable rows toggle on click 
   assert.match(vars[0].textContent, /x: 1/);
   assert.equal(vars[0].title, 'int');
   assert.equal(vars[0].hasAttribute('aria-expanded'), false);
+  assert.equal(vars[0].querySelector('.inv-disclosure-chevron'), null, 'a leaf value has no chevron');
+  assert.equal(scopes[0].querySelectorAll('.inv-disclosure-chevron.is-open').length, 1, 'an open scope turns its chevron');
+  assert.equal(scopes[1].querySelectorAll('.inv-disclosure-chevron').length, 1);
+  assert.equal(scopes[1].querySelectorAll('.inv-disclosure-chevron.is-open').length, 0, 'a closed scope keeps it unturned');
   assert.equal(vars[1].getAttribute('aria-expanded'), 'true');
   assert.ok(vars[2].classList.contains('ide-debug-row--child'));
   scopes[1].click();

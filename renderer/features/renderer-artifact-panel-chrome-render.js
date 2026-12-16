@@ -18,7 +18,6 @@
     browser: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"></rect><path d="M3 9h18M7 6.5h.01M10 6.5h.01"></path></svg>',
     photo: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"></rect><circle cx="8.5" cy="9" r="1.5"></circle><path d="m4 17 5-5 4 4 2-2 5 4"></path></svg>',
     'terminal-2': '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 7 4 4-4 4M12 17h7"></path></svg>',
-    'chevron-down': '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"></path></svg>',
     x: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg>',
     dots: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="5" cy="12" r="1"></circle><circle cx="12" cy="12" r="1"></circle><circle cx="19" cy="12" r="1"></circle></svg>',
     'text-wrap': '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16"></path><path d="M4 12h12a3 3 0 0 1 0 6h-3"></path><path d="m15 16-2 2 2 2"></path><path d="M4 18h5"></path></svg>',
@@ -82,7 +81,7 @@
     var titleContent = titleTextHtml(title);
     var switchLabel = jt('artifacts.review.switchArtifact', '{title}, switch artifact', { title: title });
     var titleNode = input?.artifactCount >= 2
-      ? actionButton({ plain: true, domId: 'artifactReviewDetailTitle', className: 'artifact-panel-title', ariaLabel: switchLabel, title: switchLabel, ariaHaspopup: 'listbox', ariaExpanded: input.switcherOpen === true, ariaControls: 'artifactPanelSwitcher', dataset: { 'artifact-switcher-trigger': '' }, trustedHtml: titleContent + '<span class="artifact-panel-title-chevron">' + ICONS['chevron-down'] + '</span>' })
+      ? actionButton({ plain: true, domId: 'artifactReviewDetailTitle', className: 'artifact-panel-title', ariaLabel: switchLabel, title: switchLabel, ariaHaspopup: 'listbox', ariaExpanded: input.switcherOpen === true, ariaControls: 'artifactPanelSwitcher', dataset: { 'artifact-switcher-trigger': '' }, trustedHtml: titleContent + '<span class="artifact-panel-title-chevron inv-disclosure-chevron inv-disclosure-chevron--trailing" aria-hidden="true"></span>' })
       : '<span class="artifact-panel-title" id="artifactReviewDetailTitle" tabindex="-1" title="' + escapeHtml(input?.tooltip || title) + '">' + titleContent + '</span>';
     var failed = artifact?.status === 'error'
       ? '<span class="artifact-panel-title-status">' + escapeHtml(jt('runtime.runs.state.failed', 'failed')) + '</span>'

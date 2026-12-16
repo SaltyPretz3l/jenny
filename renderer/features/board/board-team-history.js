@@ -27,8 +27,7 @@
   const DAY_MS = 86400000;
   const svg = (path) => `<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">${path}</svg>`;
   const CLOCK = svg('<circle cx="8" cy="8" r="5.5"/><path d="M8 5v3l2 1.5"/>');
-  const RIGHT = svg('<path d="m6 4 4 4-4 4"/>');
-  const DOWN = svg('<path d="m4 6 4 4 4-4"/>');
+  const CHEVRON = '<span class="inv-disclosure-chevron" aria-hidden="true"></span>';
 
   function createTeamHistory({ ctx, windowRef, jt, data }) {
     const doc = ctx.document;
@@ -481,7 +480,7 @@
         block.textContent = '';
         if (rows.length) { block.insertAdjacentHTML('beforeend', inv().actionButton({ variant: 'ghost', size: 'sm', className: 'board-team-deleted__toggle', ariaExpanded: expanded,
           label: jtn('board.team.deleted.count', rows.length, {}, '{count} deleted board', '{count} deleted boards'), dataset: { 'board-team-deleted': 'toggle' } }));
-        block.firstElementChild.insertAdjacentHTML('afterbegin', expanded ? DOWN : RIGHT); }
+        block.firstElementChild.insertAdjacentHTML('afterbegin', CHEVRON); }
         if (trashErr) { block.insertAdjacentHTML('beforeend', '<p class="board-team-deleted__error" role="alert"></p>' + inv().actionButton({ variant: 'ghost', size: 'sm',
           label: jt('board.team.history.retry', 'Try again'), title: jt('board.team.history.retry', 'Try again'), dataset: { 'board-team-deleted': 'retry' } })); block.querySelector('.board-team-deleted__error').textContent = trashErr; }
         if (expanded) {

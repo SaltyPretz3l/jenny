@@ -20,7 +20,8 @@
 
   const RECENT_SESSION_LIMIT = 12;
   const SEARCH_RESULT_LIMIT = 50;
-  const CHEVRON_DOWN_GLYPH = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6l6-6"></path></svg>';
+  // The trigger carries aria-expanded, so the shared trailing chevron turns itself.
+  const CHEVRON_DOWN_GLYPH = '<span class="inv-disclosure-chevron inv-disclosure-chevron--trailing" aria-hidden="true"></span>';
 
   function resolveInventoryPrimitive(globalName, requirePath) {
     if (typeof globalRef[globalName] === 'function') {

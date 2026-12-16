@@ -2,16 +2,19 @@
  * the status words and their labels, how a tool_result payload maps to a row
  * status and outcome, the shell exit-code and time-out readers, the collapsed
  * header's one-line failure text, the severity / status-dot palette, and the
- * fixed-word row labels (createToolRowLabels: browser, scheduled checks, data files).
+ * fixed-word row labels (createToolRowLabels: browser, scheduled checks, data files), and the tool row header
+ * model (toolRowHeaderModel, row 249).
  * Loaded before tool-call-utils.js, which binds it at factory time (its i18n
  * reader and label clip) and re-exports it so consumers keep calling
  * toolCallUtils.normalizeToolStatus and related APIs. */
 (function (root, factory) {
+  const api = factory();
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory();
+    module.exports = api;
     return;
   }
-  root.toolCallStatus = factory();
+  root.toolCallStatus = api;
+  root.toolRowHeaderModel = api.toolRowHeaderModel;
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
 
@@ -345,5 +348,252 @@
     return { browserRowLabel, scheduleChangeLabel, datasetRowLabel, datasetResultMeta };
   }
 
-  return { createToolCallStatus, createToolRowLabels };
+  /* Row 249: the tool row header model (what one tool step's header says, as data), shared by Local Chat's tool rows
+   * (renderer-turn-row-tool-render-utils.js) and Team Project Chat's step lines (renderer-team-turn-steps.js), both
+   * drawing through tool-call-utils.js `buildToolHeaderInner`; plus call/result pairing (orphans stay unpaired), the
+   * CMP-LOOP-0016 retried-slip rule and the live-turn guard. Pure and zero-DOM; global toolRowHeaderModel. An
+   * exit_plan_mode call with a plan document has no header (its plan card owns it): the model is null. */
+  function createToolRowHeaderModel() {
+
+    const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
+    const norm = (value) => String(value || '').trim();
+    const plain = (value) => (value && typeof value === 'object' && !Array.isArray(value) ? value : null);
+    // Resolved per call: index.html loads these before or after this file, and tests install globals late.
+    const lazy = (name, path) => () => (typeof globalThis !== 'undefined' && globalThis[name])
+      || (typeof require === 'function' ? (() => { try { return require(path); } catch (_error) { return null; } })() : null);
+    const sharedToolCallUtils = lazy('toolCallUtils', './tool-call-utils');
+    const elapsedClock = lazy('rendererTurnElapsedClock', './renderer-turn-elapsed-clock');
+    const testSummary = lazy('rendererToolTestSummary', './renderer-tool-test-summary');
+    const computerStepDisplay = lazy('rendererComputerStepDisplay', './renderer-computer-step-display');
+
+    // Call verdicts a completed result does not overwrite.
+    const TERMINAL_VERDICTS = new Set(['denied', 'cancelled', 'blocked', 'timed_out', 'abandoned']);
+
+    // One tool call = one row. Pair each tool_call row with the first tool_result row (of `resultCandidates`) that shares
+    // its call id; the paired result is consumed. A result with no call row stays an orphan (its own standalone row).
+    function pairToolResultRows(sourceRows, resultCandidates = sourceRows) {
+      const pairedResultRowByCallRow = new Map();
+      const consumedResultRows = new Set();
+      const resultRowByCallId = new Map();
+      const callIdOf = (row) => norm(row && (row.tool_call_id || (row.payload && row.payload.tool_call_id)));
+      for (const row of resultCandidates) {
+        if (norm(row && row.kind) !== 'tool_result') continue;
+        const callId = callIdOf(row);
+        if (callId && !resultRowByCallId.has(callId)) resultRowByCallId.set(callId, row);
+      }
+      if (resultRowByCallId.size) {
+        for (const row of sourceRows) {
+          if (norm(row && row.kind) !== 'tool_call') continue;
+          const callId = callIdOf(row);
+          const resultRow = callId ? resultRowByCallId.get(callId) : null;
+          if (resultRow && !consumedResultRows.has(resultRow)) {
+            pairedResultRowByCallRow.set(row, resultRow);
+            consumedResultRows.add(resultRow);
+          }
+        }
+      }
+      return { pairedResultRowByCallRow, consumedResultRows };
+    }
+
+    // A CMP-LOOP-0016 slip (a tool_result row) is retried when a call of the same tool issued after it in the
+    // turn, on the same path or command when both name one, succeeded. A parallel sibling never counts.
+    const toolTarget = (payload) => {
+      let input = payload.input;
+      if (!input && typeof payload.input_json === 'string') {
+        try { input = JSON.parse(payload.input_json); } catch (_error) { input = null; }
+      }
+      return input && typeof input === 'object' ? String(input.path || input.file_path || input.command || '') : '';
+    };
+    const LOOP_SLIP = 'CMP-LOOP-0016';
+    const isValidationSlip = (row) => Boolean(row && row.kind === 'tool_result' && row.payload && row.payload.is_error === true && row.payload.error_code === LOOP_SLIP);
+    // `index` (optional, built once per read by the caller): Map(call id -> { callRow, resultRow, at }), the first call row, the first result row and its position in `rows`.
+    function isRetriedValidationSlip(rows, slip, index) {
+      const p = slip && slip.payload;
+      if (!p || p.is_error !== true || p.error_code !== LOOP_SLIP || !p.tool_name || !Array.isArray(rows)) return false;
+      const idOf = (row) => row.tool_call_id || row.payload.tool_call_id;
+      const isCall = (row) => row && row.payload && /^tool_(call|step)$/.test(row.kind);
+      const mine = index && index.get(idOf(slip));
+      const slipCall = index ? mine && mine.callRow : rows.find((row) => isCall(row) && idOf(row) === idOf(slip));
+      const target = slipCall ? toolTarget(slipCall.payload) : '';
+      for (let i = (mine && mine.resultRow === slip ? mine.at : rows.indexOf(slip)) + 1; i > 0 && i < rows.length; i += 1) {
+        const row = rows[i];
+        if (!isCall(row) || row.turn_id !== slip.turn_id || row.payload.tool_name !== p.tool_name) continue;
+        const next = toolTarget(row.payload);
+        if (target && next && next !== target) continue;
+        const done = index ? (index.get(idOf(row)) || {}).resultRow : rows.find((entry) => entry && entry.payload && entry.kind === 'tool_result' && idOf(entry) === idOf(row));
+        return Boolean(done && done.payload.is_error !== true);
+      }
+      return false;
+    }
+
+    // While a turn runs, a tool_call row the projector sealed `interrupted` (no result yet) is running. A copy when
+    // anything changes, else the same array.
+    function guardLiveToolRows(rows, live) {
+      const list = Array.isArray(rows) ? rows : [];
+      if (!live) return list;
+      let changed = false;
+      const out = list.map((row) => {
+        const payload = plain(row && row.payload);
+        if (!row || row.kind !== 'tool_call' || !payload || payload.state !== 'interrupted') return row;
+        changed = true;
+        return { ...row, payload: { ...payload, state: 'running' } };
+      });
+      return changed ? out : list;
+    }
+
+    function parseInput(payload) {
+      if (plain(payload.input)) return payload.input;
+      const inputJson = String(payload.input_json || '').trim();
+      if (!inputJson.startsWith('{')) return null;
+      try { return JSON.parse(inputJson); } catch (_error) { return null; }
+    }
+
+    /**
+     * The header model of one projected tool_call (or tool_step) row, or null when its plan card owns it.
+     * `options`: the row list's render options (pairedToolResultRow, messageById, turnRows, siblingRows).
+     * `deps` (all optional): toolCallUtils, normalizeId, formatDurationMs, getNow, readApprovalCardState(row, callId, options).
+     */
+    function resolveToolCallHeaderModel(row, messages, options, deps) {
+      const o = options || {};
+      const d = deps || {};
+      const tcu = d.toolCallUtils || sharedToolCallUtils();
+      const normalizeId = typeof d.normalizeId === 'function' ? d.normalizeId : norm;
+      const payload = plain(row && row.payload) || {};
+      const callId = tcu.resolveProjectedRowCallId(row);
+      const rawToolName = normalizeId(payload.tool_name);
+      const toolName = String(payload.tool_name || jt('chat.toolRow.toolCall', 'Tool call'));
+      if (tcu.hasPlanDocumentForTool(toolName, callId, messages)) return null;
+      const pairedResultRow = plain(o.pairedToolResultRow);
+      const resultPayload = plain(pairedResultRow && pairedResultRow.payload);
+      const resultMessageId = normalizeId(pairedResultRow && pairedResultRow.primary_message_id);
+      const resultMessage = resultMessageId
+        ? (o.messageById?.get?.(resultMessageId) || (Array.isArray(messages) ? messages.find((m) => normalizeId(m?.id) === resultMessageId) : null))
+        : null;
+      const canonicalResult = plain(resultMessage?.tool_result);
+      const summaryInput = parseInput(payload);
+      // A tool whose row names what happened puts the words in its result metadata; the call's input alone cannot say them.
+      const resultRowSummary = String(canonicalResult?.metadata?.row_summary || resultPayload?.metadata?.row_summary || '').trim();
+      const rowSummary = resultRowSummary || tcu.formatToolCallSummary(toolName, summaryInput);
+      const pathTarget = tcu.getToolPathTarget(toolName, summaryInput);
+      const primaryPath = pathTarget ? String(pathTarget.path || '') : '';
+      let status = normalizeId(payload.state || payload.status || 'requested');
+      let isError = false;
+      let durationLabel = '';
+      if (resultPayload) {
+        isError = resultPayload.is_error === true || resultPayload.result_is_error === true;
+        const callState = normalizeId(payload.state || payload.status).toLowerCase();
+        const resultStatus = tcu.statusForToolResult(resultPayload);
+        status = resultStatus === 'completed' && TERMINAL_VERDICTS.has(callState) ? callState : resultStatus;
+        durationLabel = (typeof d.formatDurationMs === 'function' ? d.formatDurationMs : tcu.formatToolDurationMs)(resultPayload.duration_ms);
+      }
+      const statusKey = String(status || '').toLowerCase();
+      // A retried slip reads superseded (warn), not failed; its error text stays in the details.
+      const shownStatus = isRetriedValidationSlip(o.turnRows?.length ? o.turnRows : o.siblingRows, pairedResultRow, o.slipIndex) ? 'abandoned' : status;
+      // The header says Paused or Withdrawn, muted, when the runtime no longer waits on the approval (display only).
+      const approvalCardState = (statusKey === 'awaiting_approval' || statusKey === 'pending_approval') && typeof d.readApprovalCardState === 'function'
+        ? d.readApprovalCardState(row, callId, o) : null;
+      const headerStatus = { paused: 'paused', inactive: 'withdrawn' }[approvalCardState && approvalCardState.state] || shownStatus;
+      const isRunning = statusKey === 'running' || statusKey === 'executing';
+      // Live per-tool elapsed while the call executes and no result settled it (the transcript clock ticks it in place).
+      const startedAtMs = Number(payload.running_started_at_ms);
+      const now = typeof d.getNow === 'function' ? d.getNow() : Date.now();
+      const formatElapsed = elapsedClock()?.formatElapsedLabel;
+      const liveElapsed = !resultPayload && isRunning && Number.isFinite(startedAtMs) && startedAtMs > 0
+        ? { startedAtMs, label: typeof formatElapsed === 'function' ? formatElapsed(Math.max(0, now - startedAtMs)) : '' } : null;
+      // The stored result message holds the full metadata; the projected row keeps a bounded subset, so it refines the message's.
+      const rowMetadata = plain(resultPayload?.metadata);
+      const messageMetadata = plain(canonicalResult?.metadata);
+      const metadata = rowMetadata && messageMetadata ? { ...messageMetadata, ...rowMetadata } : (rowMetadata || messageMetadata || {});
+      const errorCode = String(resultPayload && resultPayload.error_code || '');
+      const outputText = String(resultPayload && resultPayload.output_text || '');
+      const resultSummary = String(resultPayload && (resultPayload.result_summary || resultPayload.summary) || '');
+      const toolKind = tcu.normalizeToolKind(toolName);
+      const rowName = tcu.getToolRowDisplayName || tcu.getToolDisplayName;
+      const displayToolName = rowName(toolName, payload.tool_display_name);
+      const isFileOperation = /^(Write|Edit|Move)$/.test(toolKind);
+      const computerStep = normalizeId(toolName) === 'computer' && !isError ? computerStepDisplay()?.computerStepDisplay?.(metadata) : null;
+      const failureSummary = isError
+        ? tcu.summarizeToolFailure({ isError: true, status, errorCode, outputText, resultSummary, metadata })
+        : (computerStep?.failureSummary || '');
+      return {
+        callId, rawToolName, toolName, toolKind, displayToolName, summaryInput, rowSummary, pathTarget, primaryPath,
+        status, statusKey, shownStatus, headerStatus, isError, isRunning, isFileOperation,
+        tone: computerStep?.tone, icon: tcu.getToolIcon(toolName),
+        lineCounts: tcu.getToolLineCounts(toolName, metadata, status, isError),
+        statusLabel: headerStatus === 'paused' ? jt('approval.block.paused', 'Paused')
+          : (headerStatus === 'withdrawn' ? jt('chat.toolCall.withdrawn', 'Withdrawn')
+            : tcu.getResultStatusLabel(normalizeId(status).toLowerCase(), { exit_code: resultPayload?.exit_code, metadata })),
+        failureSummary, durationLabel, liveElapsed,
+        secondaryMeta: testSummary()?.headerMeta?.(toolName, metadata) || tcu.formatToolResultMeta(toolName, metadata),
+        metadata, errorCode, outputText, resultSummary, resultPayload, canonicalResult, payload,
+        rowClassName: ['tool-call-row', 'tool-call-row--minimal'].join(' ') + (isFileOperation // tokens joined: a spaced literal reads as prose to the i18n ledger
+          ? ' tool-call-file-operation' + (isRunning ? ' tool-call-file-composing' : (tcu.isFileOperationSettledStatus(status) ? ' tool-call-file-settled' : '')) : ''),
+      };
+    }
+
+    // One step as the tool-run summarizer's member (tool-run-utils.js summarizeToolRun), for Local's run summarizer and
+    // Team's step lines. The status, error and start time are the caller's (Local reads them off the row's open tag).
+    function runMemberOf({ toolName, payload, status, isError, metadata, durationMs, startedAtMs }, tcu) {
+      return {
+        tool: toolName, toolLabel: tcu.getToolDisplayName(toolName, payload.tool_display_name), status, isError,
+        lines: tcu.toolRunMemberLines(toolName, status, isError, tcu.getToolLineCounts(toolName, metadata, status, isError)),
+        durationMs: Number(durationMs) || 0,
+        label: tcu.formatToolCallSummary(toolName, parseInput(payload)),
+        startedAtMs,
+      };
+    }
+
+    /**
+     * The header's words with its path taken apart: { summaryText, path, pathTakenOut, words, hasSummary }.
+     * `path` is the path the header shows beside the words ('' when none): the summary named it, or a search
+     * names a pattern and its directory rides beside. `words` is what the summary span says once the path is
+     * out (the verb drops: "Read a.rs lines 1-9" reads "lines 1-9"). `hasSummary`: the summary is not the name.
+     */
+    function summaryPartsOf(model) {
+      const summary = String(model.rowSummary || '');
+      const path = String(model.primaryPath || '');
+      const name = String(model.displayToolName || '');
+      let summaryText = summary;
+      let shown = '';
+      let pathTakenOut = false;
+      if (path) {
+        const index = summary.indexOf(path);
+        if (index === -1) shown = model.pathTarget && model.pathTarget.appendChip ? path : '';
+        else {
+          summaryText = (summary.slice(0, index) + ' ' + summary.slice(index + path.length)).replace(/\s+/g, ' ').trim();
+          shown = path;
+          pathTakenOut = true;
+        }
+      }
+      const lead = name + ' ';
+      const words = summaryText === name ? '' : pathTakenOut && summaryText.startsWith(lead) ? summaryText.slice(lead.length) : summaryText;
+      return { summaryText, path: shown, pathTakenOut, words, hasSummary: summary !== name };
+    }
+
+    // The header model's fields buildToolHeaderInner reads (`reviewableChange` is the caller's own).
+    function headerInnerFields(model, extra) {
+      return {
+        tone: model.tone, displayToolName: model.displayToolName, lineCounts: model.lineCounts,
+        summary: model.rowSummary === model.displayToolName ? '' : model.rowSummary,
+        status: model.headerStatus, isRunning: model.isRunning, isFileOperation: model.isFileOperation, icon: model.icon,
+        statusLabel: model.statusLabel, failureSummary: model.failureSummary,
+        durationLabel: model.liveElapsed ? model.liveElapsed.label : model.durationLabel,
+        secondaryMeta: model.secondaryMeta, reviewableChange: null, ...(extra || {}),
+      };
+    }
+
+    // The live elapsed node's anchor attributes (renderer-turn-elapsed-clock.js scans [data-turn-elapsed]).
+    const liveElapsedAttrs = (model) => (model.liveElapsed
+      ? ` data-turn-elapsed="true" data-elapsed-started-at="${model.liveElapsed.startedAtMs}" data-elapsed-running="true"` : '');
+
+    // The header's icon and duration markup, the same on Local's rows and Team's step lines.
+    const headerInnerHelpers = (model, escapeHtml) => ({
+      renderIcon: (icon) => (model.isFileOperation && icon ? '<span class="tool-call-file-icon" aria-hidden="true">' + icon + '</span>' : ''),
+      renderDuration: (label) => (label ? ' <span class="tool-result-duration"' + liveElapsedAttrs(model) + '>' + escapeHtml(label) + '</span>' : ''),
+    });
+
+    return Object.freeze({ pairToolResultRows, isValidationSlip, isRetriedValidationSlip, guardLiveToolRows, resolveToolCallHeaderModel, runMemberOf, parseInput, plain, summaryPartsOf, headerInnerFields, headerInnerHelpers, liveElapsedAttrs });
+  }
+
+  return { createToolCallStatus, createToolRowLabels, toolRowHeaderModel: createToolRowHeaderModel() };
 });

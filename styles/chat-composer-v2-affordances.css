@@ -32,42 +32,6 @@
   flex: 0 0 auto;
 }
 
-.composer-failed-send-notice-button {
-  display: inline-flex;
-  align-items: center;
-  min-height: var(--composer-secondary-meta-height);
-  padding: 0 var(--space-3);
-  border-radius: var(--radius-pill);
-  background: color-mix(in srgb, var(--text-primary) 8%, transparent);
-  border: 1px solid color-mix(in srgb, var(--text-primary) 22%, transparent);
-  color: var(--text-primary);
-  font-size: var(--font-size-footnote);
-  cursor: pointer;
-  transition: var(--composer-control-transition);
-}
-
-.composer-failed-send-notice-button:hover,
-.composer-failed-send-notice-button:focus-visible {
-  background: color-mix(in srgb, var(--text-primary) 14%, transparent);
-  border-color: color-mix(in srgb, var(--text-primary) 36%, transparent);
-}
-
-.composer-failed-send-notice-button:focus-visible {
-  outline: 2px solid var(--focus-outline);
-  outline-offset: 2px;
-}
-
-.composer-failed-send-notice-button--retry {
-  background: color-mix(in srgb, var(--state-danger) 22%, transparent);
-  border-color: color-mix(in srgb, var(--state-danger) 55%, transparent);
-}
-
-.composer-failed-send-notice-button--retry:hover,
-.composer-failed-send-notice-button--retry:focus-visible {
-  background: color-mix(in srgb, var(--state-danger) 32%, transparent);
-  border-color: color-mix(in srgb, var(--state-danger) 72%, transparent);
-}
-
 /* data-send-state comes directly from message.send_failure; recoverable failures
  * use warning styling. renderer-composer-v2-render.js also maintains
  * data-message-state for the notice-mounted bubble. */
@@ -119,14 +83,6 @@
   align-items: baseline;
   gap: var(--space-3);
   color: var(--text-secondary);
-}
-
-/* Row 192: the status line while a reply runs, built like the loading line with a leading status dot. */
-.composer-status-line {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-width: 0;
 }
 
 .composer-loading-line-action {

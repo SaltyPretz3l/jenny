@@ -75,7 +75,7 @@
       + `<p class="tool-approval-round-heading">${escapeHtml(heading)}</p>`
       + round.map((call) => {
         const path = call.exact.fields.find((field) => field.name === 'file_path' || field.name === 'path');
-        return `<details class="tool-approval-disclosure tool-approval-round-call" data-approval-round-call="${escapeHtml(call.callId)}">`
+        return `<details class="tool-approval-disclosure tool-approval-round-call inv-disclosure" data-approval-round-call="${escapeHtml(call.callId)}">`
           + `<summary><code>${quotedArgumentMarkup(path ? path.text : call.summary, escapeHtml)}</code></summary>`
           + `${renderExactApproval(call.exact, escapeHtml)}</details>`;
       }).join('')

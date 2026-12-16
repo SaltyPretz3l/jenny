@@ -1,0 +1,341 @@
+/* The Team composer's look (owner pick 2026-12-14, docs/plans/TEAM_COMPOSER_POLISH_SPEC_2026-12-14.md: D1 A, D2 A, D3 A; audit 4a and C1, C2, X4, X6).
+ * One elevated surface with a quiet toolbar, the keyboard rule in a footer under the box, a left group (insert icons, a divider, Tools, Plan,
+ * Board) and a right group (model, Ask Jenny, Send) on one 30px rhythm. Shared by Project Chats, #team and project channels, direct messages
+ * and thread columns; it loads after styles/team-projects-tools-files.css and before the core sheets, so the chip and button rules here carry
+ * a `.team-composer__bar` prefix to beat `.inv-chip` and `.btn--sm`. */
+
+/* ---- D1 A: the surface ---- */
+.team-composer {
+  --team-ctl-h: 30px;
+  margin-block: 2px 6px;
+  border-color: color-mix(in srgb, var(--line-strong) 82%, transparent);
+  border-radius: 18px;
+  background: var(--surface-composer-inner, var(--bg-surface));
+  box-shadow:
+    var(--shadow-elevation-2),
+    inset 0 1px 0 color-mix(in srgb, var(--text-primary) 5%, transparent);
+  transition:
+    border-color var(--motion-duration-fast) var(--motion-ease-standard),
+    box-shadow var(--motion-duration-fast) var(--motion-ease-standard);
+}
+
+.team-composer:hover {
+  border-color: color-mix(in srgb, var(--widget-input-focus-border) 42%, var(--line-strong));
+}
+
+.team-composer:focus-within {
+  border-color: var(--border-focus);
+  box-shadow: 0 0 0 3px var(--accent-a-20);
+}
+
+/* D3 A: the draft asks Jenny: the whole box says so, with the words in the footer and the button. */
+.team-composer.team-composer--asking,
+.team-composer[data-asking-jenny="true"] {
+  border-color: color-mix(in srgb, var(--accent) 56%, var(--line-strong));
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+/* Threads and the Board's column stay lean. */
+.team-thread .team-composer,
+.team-conv--channel[data-board="true"] .team-composer {
+  margin-block: 2px 10px;
+  border-radius: 12px;
+  box-shadow: var(--shadow-elevation-1);
+}
+
+/* The one-line "read only" and "archived" composers are not boxes. */
+.team-composer.team-composer--closed {
+  margin-block: 2px 14px;
+  border-color: var(--line);
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  transition: none;
+}
+
+.team-conv--channel:not([data-board="true"]) .team-composer__input {
+  min-block-size: 48px;
+  padding-block: 12px 6px;
+  padding-inline: 16px;
+  font-size: var(--font-size-prose);
+  line-height: 1.55;
+}
+
+.team-main--chat .team-composer__input {
+  min-block-size: 46px;
+  padding-block: 11px 6px;
+  padding-inline: 16px;
+}
+
+.team-thread .team-composer__input,
+.team-conv--channel[data-board="true"] .team-composer__input {
+  min-block-size: 40px;
+  padding-block: 10px 4px;
+  padding-inline: 12px;
+}
+
+/* A quiet hairline between the writing and the controls, and one row that stays one row until a container width says otherwise. */
+.team-composer .team-composer__bar {
+  flex-wrap: nowrap;
+  justify-content: flex-start;
+  gap: 6px;
+  padding-block: 6px 8px;
+  padding-inline: 10px;
+  border-block-start: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+}
+
+.team-thread .team-composer .team-composer__bar,
+.team-conv--channel[data-board="true"] .team-composer .team-composer__bar {
+  gap: 4px;
+  padding-inline: 8px;
+}
+
+/* ---- D2 A: the two groups ---- */
+.team-composer__left-group,
+.team-composer__right-group {
+  display: inline-flex;
+  align-items: center;
+  min-inline-size: 0;
+}
+
+.team-composer__left-group {
+  flex: 0 0 auto;
+  gap: 2px;
+}
+
+.team-composer__right-group {
+  flex: 0 1 auto;
+  gap: 6px;
+  margin-inline-start: auto;
+}
+
+.team-composer__right-group .team-conv-ctl--model {
+  margin-inline-start: 0;
+}
+
+.team-composer__sep {
+  flex: none;
+  inline-size: 1px;
+  block-size: 16px;
+  margin-inline: 4px;
+  background: var(--line);
+}
+
+/* ---- D3 A: one 30px rhythm ---- */
+.team-composer__bar .team-icon-btn {
+  justify-content: center;
+  block-size: var(--team-ctl-h);
+  min-inline-size: 26px;
+  padding: 0;
+  border-radius: var(--radius-sm);
+}
+
+.team-composer__bar .team-conv-ctl {
+  margin: 0;
+}
+
+.team-composer__bar .team-conv-ctl + .team-conv-ctl {
+  margin-inline-start: 2px;
+}
+
+.team-composer__bar .team-conv-ctl .inv-chip {
+  block-size: var(--team-ctl-h);
+  min-block-size: var(--team-ctl-h);
+  padding-block: 0;
+  padding-inline: 9px;
+  gap: 5px;
+}
+
+/* Active chips take the local composer's rail pill; Plan's own amber (styles/team-projects-tools-files.css) stays for a Plan that is on. */
+.team-composer__bar .team-conv-ctl .inv-chip:not(.inv-chip--on) {
+  background: var(--widget-composer-rail-pill-bg, var(--widget-action-bg));
+  border-color: var(--widget-composer-rail-pill-border, var(--line-strong));
+  color: var(--widget-composer-rail-pill-color, var(--text-secondary));
+}
+
+.team-composer__bar .team-conv-ctl .inv-chip:not(.inv-chip--on):hover:not(.inv-chip--disabled) {
+  background: var(--widget-composer-rail-pill-hover-bg, var(--rail-hover-bg));
+  border-color: var(--widget-composer-rail-pill-hover-border, var(--border-strong));
+  color: var(--text-primary);
+}
+
+/* Idle chips (Plan off, Board none, Tools off) are borderless until pointed at. */
+.team-composer__bar .team-conv-ctl .inv-chip[data-chip-idle="true"] {
+  background: transparent;
+  border-color: transparent;
+  color: var(--text-muted);
+}
+
+.team-composer__bar .team-conv-ctl .inv-chip[data-chip-idle="true"]:hover:not(.inv-chip--disabled) {
+  background: var(--rail-hover-bg);
+  border-color: var(--line);
+  color: var(--text-secondary);
+}
+
+/* The model pill is metadata, so it stays quiet beside Ask Jenny. */
+.team-composer__bar .team-conv-ctl .inv-chip.composer-model-pill {
+  padding-inline: 7px;
+  background: transparent;
+  border-color: transparent;
+}
+
+.team-composer__bar .team-conv-ctl .inv-chip.composer-model-pill:hover:not(.inv-chip--disabled),
+.team-composer__bar .team-conv-ctl .inv-chip.composer-model-pill[aria-expanded="true"] {
+  background: var(--rail-hover-bg);
+  border-color: var(--line);
+}
+
+.team-board-chip .inv-chip-label {
+  max-inline-size: 22ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.team-composer__bar .btn--sm {
+  --btn-min-height: var(--team-ctl-h);
+  --btn-padding-block: 0;
+  --btn-padding-inline: 11px;
+  gap: 5px;
+  margin: 0;
+  white-space: nowrap;
+}
+
+/* Ask Jenny beside Send: tinted, with the sparkle; as the primary action (the draft names her) Send carries the sparkle itself. */
+.team-composer__bar .team-ask-btn {
+  --btn-bg: color-mix(in srgb, var(--accent) 14%, transparent);
+  --btn-border: color-mix(in srgb, var(--accent) 44%, var(--line-strong));
+  --btn-color: color-mix(in srgb, var(--accent) 72%, var(--text-primary));
+  --btn-hover-bg: color-mix(in srgb, var(--accent) 22%, transparent);
+  --btn-hover-border: var(--accent);
+  --btn-hover-color: var(--text-primary);
+}
+
+.team-ask-btn__icon {
+  display: inline-flex;
+  align-items: center;
+}
+
+.team-ask-btn__icon svg {
+  inline-size: 13px;
+  block-size: 13px;
+}
+
+/* ---- D1 A: the footer under the box: the keyboard rule on the left, the standing line on the right, wrapping rather than cutting ---- */
+.team-composer__meta-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 3px 16px;
+  box-sizing: border-box;
+  inline-size: min(var(--team-composer-col-max, calc(var(--composer-measure-cap) + 42px)), calc(100% - 36px));
+  margin-inline: auto;
+  padding-block: 2px 10px;
+  padding-inline: 6px;
+  font-size: var(--font-size-caption);
+  color: var(--text-muted);
+}
+
+.team-composer__meta-foot .team-composer__foot-rule,
+.team-conv__box .team-composer__meta-foot .team-composer__foot-rule {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  max-block-size: none;
+  margin: 0;
+  padding: 0;
+  overflow: visible;
+  overflow-wrap: anywhere;
+  text-align: start;
+  text-overflow: clip;
+  white-space: normal;
+}
+
+.team-composer__meta-foot .team-conv__standing {
+  flex: 0 1 auto;
+  max-inline-size: none;
+  margin: 0;
+  padding: 0;
+  text-align: start;
+  opacity: 0.78;
+}
+
+/* #team and channels: as wide as the box above it. */
+.team-main--chat .team-composer-root > .team-composer__meta-foot {
+  inline-size: min(var(--team-composer-col-max), 100%);
+}
+
+.team-thread .team-composer__meta-foot,
+.team-conv--channel[data-board="true"] .team-composer-root > .team-composer__meta-foot {
+  inline-size: auto;
+  max-inline-size: none;
+  margin-inline: 14px;
+  padding-block: 2px 8px;
+}
+
+/* ---- D2 A: fitting a narrow box. The bar measures its own container (the box), not the window. ---- */
+@container teambar (max-width: 660px) {
+  .team-conv-ctl--plan .composer-plan-chip[data-chip-idle="true"] .inv-chip-label,
+  .team-conv-ctl--board .team-board-chip[data-chip-idle="true"] .inv-chip-label {
+    display: none;
+  }
+
+  .team-conv-ctl--plan .composer-plan-chip[data-chip-idle="true"],
+  .team-conv-ctl--board .team-board-chip[data-chip-idle="true"] {
+    padding-inline: 7px;
+  }
+
+  .team-conv-ctl--model .composer-model-pill .inv-chip-label {
+    max-inline-size: 12ch;
+  }
+}
+
+/* Below this the bar wraps deliberately: the right group goes to its own row and stays at the end. */
+@container teambar (max-width: 540px) {
+  .team-composer .team-composer__bar {
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+
+  .team-conv-ctl--model .composer-model-pill .inv-chip-label {
+    max-inline-size: 16ch;
+  }
+}
+
+/* ---- audit X4: a blocked tool says why in full, once when the reason is the same for every row ---- */
+.team-conv-ctl .composer-tool-sub,
+.team-conv-ctl .composer-tool-common {
+  overflow: visible;
+  overflow-wrap: anywhere;
+  text-overflow: clip;
+  white-space: normal;
+}
+
+.team-conv-ctl .composer-tool-common {
+  margin: 0;
+  padding-block: var(--space-2) var(--space-1);
+  padding-inline: var(--space-5);
+  font-size: var(--font-size-caption);
+  line-height: 1.4;
+}
+
+/* ---- audit X6: the model picker rises over the whole box (renderer-team-conversation-controls.js sets the distance), never over what is being written ---- */
+.team-conv-ctl--model .composer-model-popover {
+  bottom: calc(100% + var(--space-3) + var(--team-model-lift, 0px));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .team-composer {
+    transition: none;
+  }
+}
+
+/* Audit X7: "With Send" / "With Ask Jenny" before each group of staged chips says which action carries them. */
+.team-staged__dest {
+  flex: none;
+  align-self: center;
+  margin-inline-end: 2px;
+  font-size: var(--font-size-caption);
+  color: var(--text-muted);
+  white-space: nowrap;
+}

@@ -14,6 +14,8 @@ from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from test_tool_loop import (  # shared loop harness.
@@ -25,7 +27,7 @@ from test_tool_loop import (  # shared loop harness.
 
 from sidecar.ai.mcp.models import MCPToolDescriptor
 from sidecar.ai.routing.loop_runtime import LoopRuntime
-from sidecar.ai.routing.pending_todos import pending_todo_items
+from sidecar.ai.routing.pending_todos import CHECKLIST_NUDGES_FLAG, pending_todo_items
 from sidecar.ai.routing.router import ToolExecutionOutcome
 from sidecar.ai.tools.models import GenerationResult, ToolCallRequest
 
@@ -77,6 +79,14 @@ def test_malformed_results_and_no_todo_write_have_nothing_pending() -> None:
 
 
 # -- the loop -------------------------------------------------------------------
+
+
+@pytest.fixture(autouse=True)
+def _no_checklist_closeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    # These turns end on a reply while the stub list stays open; they pin the
+    # empty-completion continuation alone. The closeout and the stale reminder
+    # are covered in test_tool_loop_checklist_nudges.py.
+    monkeypatch.setenv(CHECKLIST_NUDGES_FLAG, "0")
 
 
 class _TodoClient(_StubMCPClient):

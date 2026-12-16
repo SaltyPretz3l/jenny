@@ -219,7 +219,8 @@ def test_glob_files_rejects_unsafe_search_path(tmp_path: Path) -> None:
     with pytest.raises(ToolExecutionFailure) as exc_info:
         glob_files_tool({"pattern": "**/*.py", "path": str(outside)}, _guard(tmp_path))
 
-    assert exc_info.value.code == "CMP-TOOL-0003"
+    # Row 252: an absolute path outside the project gets the plain outside-the-project refusal.
+    assert exc_info.value.code == "CMP-TOOL-0054"
 
 
 def test_glob_files_rejects_static_prefix_traversal(tmp_path: Path) -> None:

@@ -14,6 +14,7 @@ async function boot(t, shell = {}) {
     // The Chats panel asks for the project switcher at boot; the harness lazy loader
     // cannot serve it, so hand it over as the app would load it (no load-failed WARN).
     rendererProjectMenu: require('../renderer/features/renderer-project-menu'),
+    rendererProjectCreate: require('../renderer/features/renderer-project-create'),
     rendererProjectSwitcher: require('../renderer/features/renderer-project-switcher') },
     shell: { ...shell, diagnostics: { logs: { getSnapshot: async () => ({
       active_run: { run_id: 'run' }, entries: [], sources: {},

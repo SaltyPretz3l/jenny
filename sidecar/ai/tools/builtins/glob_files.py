@@ -8,7 +8,7 @@ import os
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from time import monotonic
-from typing import Iterator
+from typing import TYPE_CHECKING, Iterator
 
 from sidecar.ai.error_codes import CMP_TOOL_INVALID_PATH
 from sidecar.ai.tools.builtins.filesystem_common import (
@@ -17,6 +17,7 @@ from sidecar.ai.tools.builtins.filesystem_common import (
     sensitive_files_note,
     workspace_relative_path,
 )
+from sidecar.ai.tools.builtins.filesystem_external import external_scope, is_external_folder
 from sidecar.ai.tools.builtins.grep_search_file import (
     MAX_BRACE_EXPANSIONS,
     BraceExpansionLimitError,
@@ -31,8 +32,10 @@ from sidecar.ai.tools.builtins.search_ignore import (
     load_search_ignore_filter,
 )
 from sidecar.ai.tools.contracts import ToolExecutionFailure, ToolHandlerResult
-from sidecar.ai.tools.workspace import WorkspaceGuard
 from sidecar.runtime.diagnostics import log_event
+
+if TYPE_CHECKING:
+    from sidecar.ai.tools.workspace import WorkspaceGuard
 
 logger = logging.getLogger(__name__)
 
@@ -43,14 +46,21 @@ GLOB_SCAN_TIME_BUDGET_SECONDS = 2.0
 
 
 def glob_files_tool(arguments: dict[str, object], workspace: WorkspaceGuard) -> ToolHandlerResult:
+    arguments, workspace = external_scope(arguments, workspace, refuse_outside=True)
+    # Row 252 checkpoint 2: in a folder outside the project, matches are named by their full path.
+    shown_root = None if is_external_folder(workspace) else workspace.root
+    header_note = (
+        "outside the project folder, allowed in Settings" if shown_root is None
+        else "workspace-relative"
+    )
     pattern = _pattern_argument(arguments)
     base_root = _search_root(arguments, workspace)
-    display_root = workspace_relative_path(base_root, workspace.root)
+    display_root = workspace_relative_path(base_root, shown_root)
     plans = _resolve_search_plans(pattern, base_root, workspace)
     if not plans:
         return ToolHandlerResult(
             output=(
-                f"path: {display_root} (workspace-relative)\n\n"
+                f"path: {display_root} ({header_note})\n\n"
                 f"{_format_output(pattern, [], truncation_reason=None, scan_complete=True)}"
             ),
             metadata=_metadata(0, None, 0, True, None),
@@ -71,7 +81,7 @@ def glob_files_tool(arguments: dict[str, object], workspace: WorkspaceGuard) -> 
         ):
             if not _matches_any_plan(candidate, plans) or not sensitive.allows(candidate):
                 continue
-            relative_path = workspace_relative_path(candidate, workspace.root)
+            relative_path = workspace_relative_path(candidate, shown_root)
             matched_count_scanned += 1
             bisect.insort(
                 matched_paths,
@@ -100,7 +110,7 @@ def glob_files_tool(arguments: dict[str, object], workspace: WorkspaceGuard) -> 
         output = f"{output}\n{ignored_directories_note(ignored_directories)}"
     if sensitive.omitted:
         output = f"{output}\n{sensitive_files_note(sensitive.omitted)}"
-    output = f"path: {display_root} (workspace-relative)\n\n{output}"
+    output = f"path: {display_root} ({header_note})\n\n{output}"
     metadata = _metadata(
         len(ordered_matches),
         budget,

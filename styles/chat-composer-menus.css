@@ -102,16 +102,33 @@
 }
 
 /* Row 63 composer menus: a muted heading naming what picking does, a leading
-   glyph column, the check at the trailing edge, and a muted footer note. */
+   glyph column, the check at the trailing edge, and a muted footer note.
+   Row 255: rows sit 2px apart; a heading that opens a later section after a row carries the one inset hairline
+   between groups (an explicit separator before it already draws the line, so the heading adds none). */
+.inv-context-menu > .inv-context-menu-item + .inv-context-menu-item {
+  margin-block-start: var(--space-1);
+}
 .inv-context-menu-heading {
-  padding: var(--space-2) var(--space-6) var(--space-2);
+  padding: var(--space-2) var(--space-5) var(--space-2);
   color: var(--text-muted);
   font-size: var(--font-size-caption);
   font-weight: 500;
 }
 /* A heading between rows opens a section. */
 .inv-context-menu-item + .inv-context-menu-heading {
-  padding-block-start: var(--space-4);
+  position: relative;
+  margin-block-start: var(--space-2);
+  padding-block-start: var(--space-6);
+}
+.inv-context-menu-item + .inv-context-menu-heading::before {
+  position: absolute;
+  inset: 0 7px auto;
+  border-top: 1px solid var(--border-strong);
+  content: "";
+}
+/* Destructive commands keep their text colour and get a restrained danger hover; a disabled one does not react. */
+.inv-context-menu-item--danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--state-danger) 12%, transparent);
 }
 /* Outranks the primitive's radio-row `[role] > span:first-child { flex: 1 }` (0,3,1). */
 .inv-context-menu-item.inv-context-menu-item--icon[role] > .inv-context-menu-icon {
@@ -119,7 +136,7 @@
   flex: none;
   width: 16px;
   height: 16px;
-  margin-inline-end: var(--space-4);
+  margin-inline-end: var(--space-5);
   color: var(--text-secondary);
 }
 .inv-context-menu-icon svg {
@@ -128,6 +145,7 @@
 }
 .inv-context-menu-item--icon {
   justify-content: flex-start;
+  min-height: 38px;
   text-align: start;
 }
 .inv-context-menu-item--icon > .inv-context-menu-text,
@@ -140,15 +158,13 @@
   margin-inline: var(--space-4) 0;
   font-size: var(--font-size-footnote);
 }
-.inv-context-menu-item--icon[aria-checked="true"] .inv-context-menu-text > span:first-child {
-  font-weight: 600;
-}
-.inv-context-menu-item--icon .inv-context-menu-description {
+/* A second line explains a choice or its consequence; it wraps. */
+.inv-context-menu-description {
   line-height: 1.35;
   white-space: normal;
 }
 .inv-context-menu-footer {
-  margin: var(--space-2) var(--space-6) 0;
+  margin: var(--space-2) var(--space-5) 0;
   padding: var(--space-3) 0 var(--space-1);
   border-top: 1px solid var(--border-subtle);
   color: var(--text-muted);
@@ -174,7 +190,7 @@
   border-color: var(--state-danger);
   background: color-mix(in srgb, var(--state-danger) 24%, var(--widget-composer-mode-active-bg));
 }
-.composer-run-mode-segment--full_auto.is-active {
+.composer-run-mode-segments .inv-segmented-option--on[data-value="full_auto"] {
   color: var(--state-danger);
 }
 .inv-context-menu.composer-run-mode-menu .inv-context-menu-item--danger .inv-context-menu-text > span:first-child,

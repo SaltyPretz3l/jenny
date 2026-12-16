@@ -148,6 +148,7 @@ const PRE_W11_CASCADE = Object.freeze([
   'styles/chat-commentary-v2.css',
   'renderer/inventory/inventory.css',
   'renderer/inventory/inventory-status-row.css',
+  'renderer/inventory/inventory-disclosure.css',
   'renderer/inventory/inventory-artifact-figure.css',
   'renderer/inventory/inventory-chip-popover.css',
   'renderer/inventory/inventory-segmented.css',
@@ -204,6 +205,7 @@ const PRE_W11_CASCADE = Object.freeze([
   'styles/ide-chrome.css',
   'styles/ide-explorer.css',
   'styles/ide-source-control.css',
+  'styles/ide-source-control-chrome.css',
   'styles/ide-problems.css',
   'styles/ide-test-runner.css',
   'styles/ide-preview.css',
@@ -274,6 +276,7 @@ const PRE_W11_CASCADE = Object.freeze([
   'styles/settings-api-providers.css',
   'styles/settings-runs.css',
   'styles/settings-changed.css', // row 202: Changed settings, lazy with Settings, after the rows it reuses
+  'styles/settings-file-access.css', // row 252: Permissions > File access, lazy with Settings
   'styles/markdown.css',
   'styles/composer-workspace-nudge.css',
   'styles/chat-send-outbox.css',

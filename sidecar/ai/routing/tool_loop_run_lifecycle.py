@@ -116,6 +116,12 @@ if TYPE_CHECKING:
         _promise_nudged: bool
         _propose_nudged: bool
         _write_progress: Any | None
+        _checklist_reminders_sent: int
+        _checklist_reminder_mark: int
+        _checklist_closeout_done: bool
+        _checklist_gate_next: bool
+        _checklist_set_aside_reply: str
+        _checklist_set_aside_mark: int
         _jenny_mutation_kernel: Any | None
         _jenny_mutation_attribution: Any | None
         _jenny_mutation_context_token: Any | None

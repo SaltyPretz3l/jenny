@@ -93,6 +93,11 @@ class MirrorTests(unittest.TestCase):
         before = manifest(str(self.workspace))
         (self.outbox / "planted").write_text("left by someone", encoding="utf-8")
         (self.workspace / "edit.txt").write_text("after!", encoding="utf-8")
+        if os.name == "nt":
+            # Windows ctime is the creation time, so a same-size edit inside one clock tick looks
+            # untouched there; the worker runs on Linux, where ctime still catches it.
+            edited = self.workspace / "edit.txt"
+            os.utime(edited, ns=(before["edit.txt"][2] + 10**9, before["edit.txt"][2] + 10**9))
         (self.workspace / "gone.txt").unlink()
         (self.workspace / "new").mkdir()
         (self.workspace / "new" / "file.txt").write_text("fresh", encoding="utf-8")

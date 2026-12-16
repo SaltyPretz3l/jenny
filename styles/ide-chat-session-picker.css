@@ -42,10 +42,6 @@
   outline-offset: 1px;
 }
 
-.ide-chat-dock-session-trigger svg {
-  flex: 0 0 auto;
-}
-
 .ide-chat-dock-session-picker.inv-popover {
   top: calc(100% + var(--space-2));
   inset-inline-start: 0;

@@ -205,7 +205,8 @@
         return false;
       }
       const draft = state.interactiveDraftsBySession.get(resolveSessionId(sid));
-      if (!draft || String(draft.batchId || '').trim() !== String(batch.batch_id || '').trim()) {
+      if (!draft || draft.parkedByEviction
+        || String(draft.batchId || '').trim() !== String(batch.batch_id || '').trim()) {
         return false;
       }
       const timeoutMs = Number.isFinite(Number(INTERACTIVE_BATCH_ORPHAN_TIMEOUT_MS))
@@ -321,6 +322,10 @@
       const existing = state.interactiveDraftsBySession.get(key);
       if (existing && existing.batchId === normalizedBatch.batch_id) {
         const touchedAt = Date.now();
+        if (existing.parkedByEviction) { // reopened after cache eviction: the orphan clock starts again
+          delete existing.parkedByEviction;
+          existing.lastTouchedAtMs = touchedAt;
+        }
         if (!Number.isFinite(Number(existing.createdAtMs))) {
           existing.createdAtMs = touchedAt;
         }

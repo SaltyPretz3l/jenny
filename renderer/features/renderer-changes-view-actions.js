@@ -505,6 +505,55 @@
     return { sync, stop };
   }
 
+  function frameBatch(win) {
+    return { pending: true, cancel() { win.cancelAnimationFrame(this.frame); this.pending = false; } };
+  }
+
+  function fillRows(root, jobs) {
+    const win = root.ownerDocument.defaultView;
+    const batch = frameBatch(win);
+    const slots = Array.from(root.querySelectorAll('.changes-row-loading, .changes-diff-loading'));
+    const priority = slots.findIndex(slot => slot.classList.contains('changes-diff-loading'));
+    let index = 0;
+    function fill() {
+      if (!root.isConnected) { batch.pending = false; return; }
+      const deadline = win.performance.now() + 6;
+      while (index < jobs.length) {
+        const i = index++;
+        if (i !== priority) slots[i].outerHTML = jobs[i]();
+        if (win.performance.now() >= deadline) break;
+      }
+      batch.pending = index < jobs.length;
+      if (batch.pending) batch.frame = win.requestAnimationFrame(fill);
+    }
+    // Give the drawer a paint before highlighting even the first diff.
+    batch.frame = win.requestAnimationFrame(() => {
+      batch.frame = win.requestAnimationFrame(() => {
+        if (!root.isConnected) { batch.pending = false; return; }
+        if (priority >= 0) slots[priority].outerHTML = jobs[priority]();
+        batch.frame = win.requestAnimationFrame(fill);
+      });
+    });
+    return batch;
+  }
+
+  // A line probe may finish while the rest of the turn is still being painted.
+  function refreshDiff(root, change, getChange, renderBody) {
+    if (!root || !renderBody) return;
+    const key = `${change.turnId}::${change.fileKey}`;
+    const current = getChange(key);
+    if (!current || current.afterHash !== change.afterHash || current.changeId !== change.changeId) return;
+    const row = Array.from(root.querySelectorAll('.file-diff[data-expanded="true"]'))
+      .find(el => el.dataset.diffId === `tc:${key}`);
+    const body = row?.querySelector('.file-diff-body');
+    if (!body || body.querySelector('.changes-diff-loading')) return;
+    const html = renderBody(current);
+    if (!html) return;
+    const bar = body.querySelector('.changes-edit-bar');
+    body.innerHTML = html;
+    if (bar) body.prepend(bar);
+  }
+
   function resolveChangesViewDeps(deps = {}) {
     const noop = function () {};
     const fn = (value, fallback = null) => (typeof value === 'function' ? value : fallback);
@@ -535,6 +584,6 @@
   return {
     buildFileMenuItems, buildUnifiedPatch, captureFocusKey, createChangesPageActions, createChangesViewEvents,
     createElapsedTimer, createListFocusHelper, createTooltipPopover, filterHistoryTurns, findTurnAction, isTyping,
-    nextItemKey, resolveChangesViewDeps, restoreFocusKey, scrollTurnIntoView,
+    fillRows, refreshDiff, nextItemKey, resolveChangesViewDeps, restoreFocusKey, scrollTurnIntoView,
   };
 });

@@ -4,6 +4,8 @@
 })(typeof globalThis!=='undefined'?globalThis:this,function(strings){
   'use strict';
   const esc=strings.escapeHtml;
+  // The scope switch is the shared segmented control; resolved on use so script order does not matter.
+  const segmented=()=>globalThis.inventory?.segmentedControl||globalThis.inventorySegmentedControl||(typeof require==='function'?require('./segmented-control'):null);
   const jt=(globalThis.jennyI18n && globalThis.jennyI18n.t)||globalThis.jennyI18nFallback||((key,fallback)=>fallback);
   const unknown=()=>jt('activity.unknown','Unknown');
   const groups=()=>({attention:jt('activity.group.attention','Needs attention'),running:jt('activity.group.running','Running'),waiting:jt('activity.group.waiting','Waiting'),finished:jt('activity.group.finished','Finished')});
@@ -40,7 +42,7 @@
   }
   function render({items=[],scope='project',context={},expanded=new Set(),stale=false,loading=false,error='',historyCoverage=''}){
     const choices=[['session',jt('activity.scope.chat','This chat'),!context.sessionId],['project',jt('activity.scope.project','This project'),!context.projectId&&!context.workspaceAvailable],['all',jt('activity.scope.all','All Jenny'),false]];
-    let html='<div class="activity-scope" role="group" aria-label="'+esc(jt('activity.scope.label','Activity scope'))+'">'+choices.map(([key,label,disabled])=>'<button type="button" data-activity-scope="'+key+'" aria-pressed="'+(scope===key)+'"'+(disabled?' disabled':'')+'>'+esc(label)+'</button>').join('')+'</div>';
+    let html=segmented()({id:'activity-scope',className:'inv-segmented--compact activity-scope',ariaLabel:jt('activity.scope.label','Activity scope'),value:scope,options:choices.map(([value,label,disabled])=>({value,label,disabled}))});
     for(const message of [loading&&jt('activity.loading','Checking activity…'),stale&&jt('activity.unavailable','Activity unavailable. Showing the last update.'),error]){
       if(message)html+=`<div class="activity-notice" role="status">${esc(message)}</div>`;
     }

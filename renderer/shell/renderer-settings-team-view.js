@@ -50,7 +50,7 @@
   // The fold itself, for this page and a team project's page (renderer-team-project-page.js): `title` and `count` are
   // markup text already escaped (both callers lift them out of a heading they drew), `body` is what it holds.
   function foldMarkup(id, { title, count = '', body, open, summaryId = '' }) {
-    return '<details class="settings-fold" data-team-fold="' + id + '"' + (open ? ' open' : '') + '><summary' + (summaryId ? ' id="' + summaryId + '"' : '') + '>' + title
+    return '<details class="settings-fold inv-disclosure" data-team-fold="' + id + '"' + (open ? ' open' : '') + '><summary' + (summaryId ? ' id="' + summaryId + '"' : '') + '>' + title
       + (count ? '<span class="settings-fold-count">' + count + '</span>' : '') + '</summary>' + body + '</details>';
   }
 
@@ -90,6 +90,30 @@
     const still = Boolean(win && typeof win.matchMedia === 'function' && win.matchMedia('(prefers-reduced-motion: reduce)').matches);
     if (typeof target.scrollIntoView === 'function') target.scrollIntoView({ block: 'start', behavior: still ? 'auto' : 'smooth' });
     return opened;
+  }
+
+  // Audit J3: the Team tab's start page asks Settings > Team to open on its Restore button (`globalThis[LANDING]`, set by
+  // renderer-team-start.js just before it opens Settings). Called after each page write: the request is used once, when
+  // the button is on the page (the host status may arrive after the first write), and dropped after LANDING_MS.
+  const LANDING = 'jennyTeamSettingsLanding';
+  const LANDING_MS = 15000;
+  // Answers the fold it opened (for the section's `live.folds`, so a redraw keeps it open), '' when it opened none, or false when
+  // it did not land. The request waits while the Team card is not on screen (a render of a hidden card would use it up).
+  function landOnRestore(root) {
+    const ask = globalThis[LANDING];
+    if (!ask || !root) return false;
+    if (typeof root.checkVisibility === 'function' && !root.checkVisibility()) return false;
+    if (!(Date.now() - ask.at < LANDING_MS)) { delete globalThis[LANDING]; return false; }
+    const action = { restore: 'restore-open', 'join-picture': 'join-picture' }[ask.part];
+    const target = action ? root.querySelector('[data-team-action="' + action + '"]') : null;
+    if (!target) return false;
+    delete globalThis[LANDING];
+    const holder = target.closest('details[data-team-fold]');
+    const opened = holder && !holder.open ? holder.getAttribute('data-team-fold') : '';
+    if (holder) holder.open = true;
+    if (typeof target.scrollIntoView === 'function') target.scrollIntoView({ block: 'center' });
+    target.focus({ preventScroll: true });
+    return opened || '';
   }
 
   // Where focus was, as a selector that outlives a redraw: a control without an id is found again by its data attributes
@@ -245,7 +269,7 @@
         textInput('teamNewName', vm.drafts.teamName, jt('settings.team.host.name', 'Team name')), 'teamNewName')
         + fieldRow('teamDeployRow', jt('settings.team.host.server', 'Team server'),
           jt('settings.team.host.serverHelp', 'Windows may ask once to allow Jenny on your network. People on the same network can then join with an invite.'),
-          button(vm, 'deploy', jt('settings.team.host.deploy', 'Deploy'), { variant: 'primary' }))
+          button(vm, 'deploy', jt('settings.team.host.startAction', 'Start the team'), { variant: 'primary' }))
         + note(vm.errors.host) + (vm.restoreHtml || ''),
     });
   }
@@ -260,7 +284,7 @@
     }
     return group('join', heading, {
       copy: full ? jt('settings.team.join.fullRevoked', 'Jenny can be in four teams at once. You can still paste a new invite for a team you were removed from.')
-        : jt('settings.team.join.copyCode', 'Type the code someone read to you, paste an invite, or drop a picture of one. The team’s owner then lets you in.'),
+        : jt('settings.team.join.copyReview', 'Type the code someone read to you, paste an invite, or drop a picture of one. The team owner reviews your request.'),
       body: '<div class="team-set-inline">' + textInput('teamInviteCode', vm.drafts.invite, jt('settings.team.join.codeOrInvite', 'Code or invite'),
         { placeholder: jt('settings.team.join.codePlaceholder', 'Code or invite'), maxLength: 512 })
         + button(vm, 'join', jt('settings.team.join.join', 'Join')) + button(vm, 'join-picture', jt('settings.team.join.picture', 'Use a picture…'), { variant: 'ghost' }) + '</div>'
@@ -351,5 +375,5 @@
       + '<p class="team-set-code__note">' + escapeHtml(noteText) + '</p></div>';
   }
 
-  return { button, group, fold, foldMarkup, foldLast, summaryLine, revealGroup, keepFocus, submitOnEnter, note, textInput, fieldRow, confirmBlock, row, codeBlock, statusLine, stopConfirm, ownDevicesOf, youGroup, hostGroup, joinGroup, joinedGroup, reclaimGroup, HELD_ACTIONS };
+  return { button, group, fold, foldMarkup, foldLast, summaryLine, revealGroup, landOnRestore, keepFocus, submitOnEnter, note, textInput, fieldRow, confirmBlock, row, codeBlock, statusLine, stopConfirm, ownDevicesOf, youGroup, hostGroup, joinGroup, joinedGroup, reclaimGroup, HELD_ACTIONS };
 });

@@ -119,8 +119,6 @@
   overscroll-behavior-y: contain;
   scroll-padding-bottom: 24px;
   scrollbar-gutter: stable;
-  scrollbar-width: thin;
-  scrollbar-color: var(--widget-scrollbar-color) transparent;
 }
 
 .chat-thread-scroll-sentinel {
@@ -129,45 +127,6 @@
   height: calc(1px + var(--chat-tail-cushion, 0px));
   pointer-events: none;
   flex-shrink: 0;
-}
-
-.chat-thread-scroll::-webkit-scrollbar {
-  width: 7px;
-}
-
-.chat-thread-scroll::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.chat-thread-scroll::-webkit-scrollbar-thumb {
-  background: var(--widget-scrollbar-color);
-  border-radius: var(--radius-pill);
-}
-
-.chat-thread-scroll:hover {
-  scrollbar-color: color-mix(in srgb, var(--widget-scrollbar-color) 82%, var(--text-primary)) transparent;
-}
-
-.chat-thread-scroll:active {
-  scrollbar-color: color-mix(in srgb, var(--widget-scrollbar-color) 62%, var(--text-primary)) transparent;
-}
-
-.chat-thread-scroll:hover::-webkit-scrollbar-thumb {
-  background: color-mix(in srgb, var(--widget-scrollbar-color) 82%, var(--text-primary));
-}
-
-.chat-thread-scroll::-webkit-scrollbar-thumb:active {
-  background: color-mix(in srgb, var(--widget-scrollbar-color) 62%, var(--text-primary));
-}
-
-@media (forced-colors: active) {
-  .chat-thread-scroll {
-    scrollbar-color: CanvasText Canvas;
-  }
-
-  .chat-thread-scroll::-webkit-scrollbar-thumb {
-    background: CanvasText;
-  }
 }
 
 /* Chat thread column */
@@ -572,8 +531,4 @@
   justify-content: flex-start;
   flex-wrap: wrap;
   gap: var(--space-5);
-}
-
-.proactive-suggestion-action {
-  min-height: 36px;
 }

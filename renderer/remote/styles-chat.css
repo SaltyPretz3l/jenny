@@ -304,3 +304,5 @@
 .rp-team__approval { margin-inline: 0; padding: var(--space-5); }
 .rp-team__approval .rp-tray__acts { padding: var(--space-3) 0 0; }
 .rp-team__readnote { padding-block: var(--space-4) max(var(--space-4), env(safe-area-inset-bottom)); }
+/* The host-visibility line above a direct message's field stays whatever is typed. */
+.rp-team__dmnote { margin-block: 0 var(--space-3); }

@@ -3939,7 +3939,7 @@
     },
     {
       "name": "todo_write",
-      "description": "Write your step list for a task with several steps: send the whole list each time, with each step pending, in_progress or completed. The user sees it as progress.",
+      "description": "Your step list for a task with several steps; the user watches it as live progress. Write it before your other tool calls, with the first step in_progress and the rest pending. Send the whole list each time. Keep exactly one step in_progress: the moment a step is finished, call todo_write to mark it completed and the next one in_progress. Never save several completions for the end. Before your final reply, mark every finished step completed and leave steps you did not do open.",
       "category": "builtin",
       "side_effecting": true,
       "read_only": false,
@@ -4219,7 +4219,7 @@
     },
     {
       "name": "ask_user",
-      "description": "Ask the user one to four structured questions and wait for their answers before continuing the turn. Each question may offer up to eight options of at most 240 characters each. An option may be an object with a short `label` plus an optional `description` line, a short `tag` such as a time cost, and `recommended: true` for the suggested pick. Give each question a one- or two-word `header`. Other is offered on single-choice questions unless `allow_other` is false. The user may skip a question, skip them all, or reply in their own words instead of using the options; read the reply as their answer. A reply typed in the composer may arrive as a note alongside the picks.",
+      "description": "Ask the user one to four structured questions and wait for their answers before continuing the turn. Each question may offer up to eight options of at most 240 characters each. An option may be an object with a short `label` plus an optional `description` line, a short `tag` such as a time cost, and `recommended: true` for the suggested pick. Give each question a one- or two-word `header`. Every question with options also offers the user a field for their own answer; `allow_other` is accepted and ignored. The user may skip a question, skip them all, or reply in their own words instead of using the options; read the reply as their answer. A reply typed in the composer may arrive as a note alongside the picks.",
       "category": "builtin",
       "side_effecting": false,
       "read_only": true,

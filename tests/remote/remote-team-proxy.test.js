@@ -552,3 +552,36 @@ test('M7.3: Allow once is refused for a desktop-only tool and for a parked appro
   await decide({ approval_id: 'appr_live', decision_revision: 'parked_1', decision: 'approve_once' });
   assert.equal(decided(), 2);
 });
+
+test('JB-026: a look opened or closed while Allow once checks the host row keeps its slot right', async () => {
+  const t = setup();
+  const closes = () => t.methods().filter((m) => m === 'conversationClose').length;
+  const look = (op) => t.run(`team.project.conversation.${op}`, { team_id: TEAM, session_id: SESSION });
+  const handle = t.service.handle;
+  let gate = null;
+  t.service.handle = async (method, ...rest) => {
+    if (method === 'conversationOpen' && gate) { const wait = gate; gate = null; await wait.promise; }
+    return handle(method, ...rest);
+  };
+  const pause = () => { let release; const promise = new Promise((resolve) => { release = resolve; }); gate = { promise }; return release; };
+  const allow = () => t.run('team.project.approval.resolve', { ...APPROVAL, decision: 'approve_once' });
+
+  // Opened during the check: the phone's view keeps its slot and the host conversation stays open.
+  let release = pause();
+  let allowing = allow();
+  await new Promise((resolve) => setImmediate(resolve));
+  await look('snapshot');
+  release();
+  await allowing;
+  assert.equal(t.proxy.isOpenByPhone(TEAM, SESSION), true);
+  assert.equal(closes(), 0);
+
+  // Closed during the check: the slot is let go, not kept for ever.
+  release = pause();
+  allowing = allow();
+  await new Promise((resolve) => setImmediate(resolve));
+  await look('close');
+  release();
+  await allowing;
+  assert.equal(t.proxy.isOpenByPhone(TEAM, SESSION), false);
+});

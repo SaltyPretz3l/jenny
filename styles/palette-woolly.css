@@ -148,7 +148,6 @@
   --widget-close-hover-bg: #b84040;
   --widget-item-active-bg: linear-gradient(180deg, rgba(61, 140, 42, 0.08), rgba(61, 140, 42, 0.03));
   --widget-item-active-border: rgba(61, 140, 42, 0.16);
-  --widget-badge-bg: rgba(128, 112, 88, 0.1);
   --widget-action-bg: rgba(234, 224, 206, 0.5);
   --widget-action-hover-bg: rgba(221, 210, 190, 0.78);
   --widget-action-hover-border: rgba(61, 140, 42, 0.24);
@@ -174,7 +173,6 @@
   --widget-composer-signal-border: rgba(128, 112, 88, 0.18);
   --widget-token-pill-bg: rgba(128, 112, 88, 0.12);
   --widget-token-pill-color: #6b5a42;
-  --widget-composer-scrollbar-color: rgba(128, 112, 88, 0.5);
   --widget-sprite-color: rgba(44, 36, 23, 0.92);
   --widget-face-glow-color: #3d8c2a;
   --widget-face-shine-color: rgba(228, 242, 220, 0.82);
@@ -230,7 +228,6 @@
   --widget-attachment-remove-color: #6b5a42;
   --widget-attachment-clear-color: #9a8a72;
   --widget-activity-pending-color: #2d7a1e;
-  --widget-activity-pulse-color: rgba(61, 140, 42, 0.14);
   --text-bright: #2c2417;
   --text-danger-soft: #993440;
   --text-accent-soft: #4a6233;

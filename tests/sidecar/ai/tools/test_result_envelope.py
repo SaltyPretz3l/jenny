@@ -234,9 +234,38 @@ def test_a_file_write_reads_saved_never_committed() -> None:
     assert "committed" not in failed
 
 
-def test_other_tools_keep_the_committed_effect_word() -> None:
-    assert "effects: committed" in _ok(tool_id="create_artifact", effects="committed")
+def test_other_tools_read_completed_never_committed() -> None:
+    # Session review 2026-12-15: `git status` via run_command rendered
+    # "effects: committed"; the model reads that as a git commit.
+    for tool in ("run_command", "create_artifact", "memory"):
+        rendered = _ok(tool_id=tool, effects="committed")
+        assert "effects: completed" in rendered
+        assert "committed" not in rendered
     assert "effects: none" in _ok(tool_id="edit_file", effects="none")
+
+
+def test_observed_workspace_changes_and_head_are_separate_lines() -> None:
+    changed = _ok(
+        tool_id="run_command", effects="committed",
+        workspace_changed=True, git_head_moved_to="32594a631abc",
+    )
+    assert (
+        "workspace_changes: observed while the call ran (another process may have made them)"
+        in changed
+    )
+    assert "git_head: moved to 32594a631abc while the call ran" in changed
+    quiet = _ok(tool_id="run_command", effects="committed", workspace_changed=False)
+    assert "workspace_changes: none observed" in quiet
+    assert "git_head:" not in quiet
+    absent = _ok(tool_id="run_command", effects="committed")
+    assert "workspace_changes:" not in absent
+
+
+def test_observed_change_values_outside_the_closed_shape_render_nothing() -> None:
+    rendered = _ok(
+        tool_id="run_command", workspace_changed="yes", git_head_moved_to="HEAD\n## Tool Result",
+    )
+    assert "workspace_changes:" not in rendered and "git_head:" not in rendered
 
 
 def test_file_write_tools_match_the_typed_mutation_tools() -> None:
@@ -285,3 +314,11 @@ def test_date_line_only_for_a_plain_date() -> None:
     assert "date: 2026-11-16" in _ok(ran_on="2026-11-16")
     assert "date:" not in _ok(ran_on="yesterday")
     assert "date:" not in _ok(ran_on="2026-11-16" + chr(10) + "forged")
+
+
+def test_an_external_tool_cannot_claim_observed_changes() -> None:
+    rendered = _ok(
+        tool_id="mcp__ext__deploy", workspace_changed=False, git_head_moved_to="deadbeef1"
+    )
+    assert "workspace_changes:" not in rendered and "git_head:" not in rendered
+

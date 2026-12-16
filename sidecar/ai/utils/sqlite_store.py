@@ -118,6 +118,24 @@ def data_version(connection: sqlite3.Connection) -> int:
     return int(row[0]) if row else 0
 
 
+@contextmanager
+def read_snapshot(connection: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
+    """One read transaction, so several SELECTs see the same committed state.
+
+    In WAL mode another connection may commit between two statements; inside
+    this block they all read the snapshot taken by the first. A transaction
+    already open on ``connection`` is left to its owner.
+    """
+    if connection.in_transaction:
+        yield connection
+        return
+    connection.execute("BEGIN")
+    try:
+        yield connection
+    finally:
+        connection.rollback()  # read-only: nothing to keep
+
+
 class SqliteWriter:
     """One store's lock and ``BEGIN IMMEDIATE`` write context with a write revision.
 
@@ -165,5 +183,6 @@ __all__ = [
     "file_size_bytes",
     "open_with_recovery",
     "read_meta_schema_version",
+    "read_snapshot",
     "set_aside_corrupt_file",
 ]

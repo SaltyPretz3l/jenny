@@ -66,6 +66,7 @@
 
   function createDocxViews(deps) {
     const actionButton = resolveModule('inventoryActionButton', '../inventory/action-button');
+    const segmented = resolveModule('inventorySegmentedControl', '../inventory/segmented-control');
     const readSafety = resolveModule('rendererIdeDocxReadSafety', './renderer-ide-docx-read-safety');
     const { decodeBase64, encodeBase64 } = resolveModule('rendererBytesBase64', '../shared/bytes-base64') || {};
     const getPane = typeof deps?.getPane === 'function' ? deps.getPane : () => null;
@@ -101,6 +102,7 @@
     let mode = 'read';
     let paneEl = null;
     let barEl = null;
+    let uninstallSegmented = () => {};
     let viewsEl = null;
     let engines;
     let enginesPromise = null;
@@ -134,38 +136,31 @@
 
     // ── Mode bar ──
 
-    function modeButton(name, label) {
-      return actionButton({
-        plain: true,
-        className: 'ide-docx-action ide-docx-mode-button',
-        label,
-        ariaPressed: name === 'read',
-        dataset: { 'ide-docx-mode': name },
-      });
-    }
-
     function barMarkup() {
-      return '<div class="ide-docx-modebar" role="group" aria-label="' + actionButton.escapeHtml(jt('ide.docx.modeBar', 'Document view')) + '">'
-        + modeButton('read', jt('ide.docx.mode.read', 'Read'))
-        + modeButton('edit', jt('ide.docx.mode.edit', 'Edit'))
-        + modeButton('pages', jt('ide.docx.mode.pages', 'Pages'))
+      return '<div class="ide-docx-modebar">'
+        + segmented({
+          id: 'ide-docx-mode', className: 'inv-segmented--compact ide-docx-modeseg',
+          ariaLabel: jt('ide.docx.modeBar', 'Document view'), value: mode,
+          options: [
+            { value: 'read', label: jt('ide.docx.mode.read', 'Read') },
+            { value: 'edit', label: jt('ide.docx.mode.edit', 'Edit') },
+            { value: 'pages', label: jt('ide.docx.mode.pages', 'Pages'), disabled: !engines },
+          ],
+        })
         + '<span class="ide-docx-modebar-spacer"></span>'
         + actionButton({
-          plain: true,
-          className: 'ide-docx-action ide-docx-open-default',
-          label: jt('ide.docx.openDefault', 'Open in default app'),
-          dataset: { 'ide-docx-open-default': 'true' },
+          plain: true, className: 'ide-docx-action ide-docx-open-default',
+          label: jt('ide.docx.openDefault', 'Open in default app'), dataset: { 'ide-docx-open-default': 'true' },
         })
         + '</div>';
     }
 
     function refreshBar() {
       if (!barEl) return;
-      for (const button of barEl.querySelectorAll('[data-ide-docx-mode]')) {
-        button.setAttribute('aria-pressed', String(button.dataset.ideDocxMode === mode));
-      }
-      const pages = barEl.querySelector('[data-ide-docx-mode="pages"]');
+      segmented.sync(barEl.querySelector('[data-inv-segmented="ide-docx-mode"]'), mode);
+      const pages = barEl.querySelector('[data-inv-segmented="ide-docx-mode"] [data-value="pages"]');
       pages.disabled = !engines;
+      pages.setAttribute('aria-disabled', String(!engines));
       if (engines === null) pages.title = unavailableMessage();
       else pages.removeAttribute('title');
       barEl.querySelector('[data-ide-docx-open-default]').disabled = typeof getApi()?.openInDefaultApp !== 'function';
@@ -213,15 +208,16 @@
 
     function handleClick(event) {
       const target = event.target;
-      const modeTarget = target?.closest?.('[data-ide-docx-mode]');
-      if (modeTarget) {
-        if (!modeTarget.disabled) setMode(modeTarget.dataset.ideDocxMode);
-      } else if (target?.closest?.('[data-ide-docx-open-default]')) {
+      if (target?.closest?.('[data-ide-docx-open-default]')) {
         if (!target.closest('[data-ide-docx-open-default]').disabled) openDefault();
       } else if (target?.closest?.('[data-ide-docx-pages-retry]')) {
         const path = getCurrentPath();
         if (path) renderPages(path, 0, true);
       }
+    }
+
+    function handleModeChange(event) {
+      if (event.detail?.id === 'ide-docx-mode' && barEl?.contains(event.target)) setMode(event.detail.value);
     }
 
     // Save works in every mode; the keymap defers to the pane (data-ide-save-shortcut).
@@ -244,6 +240,8 @@
       paneEl.appendChild(viewsEl);
       paneEl.addEventListener('click', handleClick);
       paneEl.addEventListener('keydown', handleKeydown);
+      paneEl.addEventListener('inv-segmented-change', handleModeChange);
+      if (!paneEl.ownerDocument.__invSegmentedHandlersInstalled) uninstallSegmented = segmented.initSegmentedHandlers(paneEl);
       const ResizeObserverRef = paneEl.ownerDocument.defaultView?.ResizeObserver;
       if (typeof ResizeObserverRef === 'function') {
         resizeObserver = new ResizeObserverRef(scheduleRefit);
@@ -318,6 +316,8 @@
       resizeObserver?.disconnect();
       paneEl?.removeEventListener('click', handleClick);
       paneEl?.removeEventListener('keydown', handleKeydown);
+      paneEl?.removeEventListener('inv-segmented-change', handleModeChange);
+      uninstallSegmented();
       viewsEl?.remove();
       paneEl = null;
       barEl = null;

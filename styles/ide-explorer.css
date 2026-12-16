@@ -91,10 +91,7 @@
   max-width: 160px;
 }
 
-.ide-tree-header-project svg {
-  width: 12px;
-  height: 12px;
-  flex: 0 0 auto;
+.ide-tree-header-project .inv-disclosure-chevron {
   color: var(--text-muted);
 }
 
@@ -382,7 +379,7 @@
     transparent 1px 14px
   );
   background-repeat: no-repeat;
-  background-position: 15px 0;
+  background-position: 17px 0;
   background-size: calc(var(--ide-tree-depth, 0) * 14px) 100%;
 }
 

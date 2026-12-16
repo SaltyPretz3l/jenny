@@ -1,5 +1,6 @@
 //! Whether the focused field is a password field, asked two ways: the classic edit-control style and UI
-//! Automation. Either saying yes is a yes; a failure of either is only no answer, never an error.
+//! Automation. Either saying yes is a yes; a failure of either is only no answer, never an error. The
+//! classic way answers only for an edit control: for any other window it cannot tell (JB-034).
 
 use std::cell::RefCell;
 
@@ -26,7 +27,8 @@ thread_local! {
 }
 
 /// The classic answer: the foreground thread's focused window is an edit control with `ES_PASSWORD`.
-/// The style bit means something else on other classes, so only edit controls are asked.
+/// The style bit means something else on other classes, so only edit controls answer; a browser, Electron,
+/// WPF, UWP or Qt field is not one, and gets no answer here rather than a "no".
 fn classic() -> Option<bool> {
     // SAFETY: plain queries; a missing window answers null or 0.
     let thread = unsafe {
@@ -52,7 +54,7 @@ fn classic() -> Option<bool> {
     let edit = class_name(info.hwndFocus)
         .to_ascii_lowercase()
         .contains("edit");
-    Some(edit && style & ES_PASSWORD != 0)
+    edit.then_some(style & ES_PASSWORD != 0)
 }
 
 fn create_automation() -> Option<IUIAutomation> {

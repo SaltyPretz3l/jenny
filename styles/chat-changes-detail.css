@@ -4,7 +4,7 @@
    tokens. Alignment contract: one start edge on the panel's 12px inline padding (owner line, header
    row, chevrons, footer) and one end edge (header tools, open buttons); every
    row reserves the same scrollbar gutter as the scrolling body so the end edge never jumps when
-   the list starts to scroll. Logical properties only; no motion beyond the existing chevron turn. */
+   the list starts to scroll. Logical properties only. */
 
 /* Hold scrolling inside .changes-wt-scroll / .changes-view-scroll so the 36px .changes-scope header stays pinned
    under the right drawer's Wide / Maximize / Close buttons instead of scrolling away with the diffs. */
@@ -31,6 +31,24 @@
 .changes-view-host { flex: 1 1 0; min-block-size: 0; }
 .changes-detail-page[data-changes-scope="this_chat"] > .changes-wt { flex: none; }
 .changes-view-host[hidden] { display: none; }
+
+.changes-row-loading {
+  min-block-size: 40px;
+  display: grid;
+  align-items: center;
+  opacity: 0.12;
+  margin-inline-start: var(--changes-wt-name-indent);
+}
+.changes-row-loading::before {
+  content: "";
+  inline-size: 45%;
+  block-size: 8px;
+  background: var(--text-muted);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .changes-diff-loading { animation: changes-loading 800ms ease-in-out infinite alternate; }
+}
+@keyframes changes-loading { to { opacity: 0.55; } }
 
 .changes-wt {
   display: flex;
@@ -191,7 +209,7 @@
   padding-block: var(--space-2);
   padding-inline: 0 var(--space-3);
 }
-.changes-detail-page .file-diff-chevron { margin-block-start: calc((var(--changes-wt-name-line) - 13px) / 2); }
+.changes-detail-page .file-diff-chevron { margin-block-start: calc((var(--changes-wt-name-line) - 16px) / 2); }
 .changes-detail-page .file-diff-language-dot { margin-block-start: calc((var(--changes-wt-name-line) - 7px) / 2); }
 .changes-detail-page .file-diff-counts,
 .changes-detail-page .file-diff-note { line-height: var(--changes-wt-name-line); }

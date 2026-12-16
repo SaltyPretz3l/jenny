@@ -454,9 +454,17 @@ def execute_tool(
         keep_full=True,
     )
     metadata = _results.merge_result_metadata(result.metadata, audit_metadata)
+    live_run_mode = current_live_run_mode_state()
+    # A read-only or Plan turn changes nothing in the project: no spill file either.
+    read_only = (
+        getattr(request_context, "plan_mode", False)
+        or getattr(request_context, "read_only", False)
+        or (live_run_mode is not None and live_run_mode.snapshot()[1])
+    )
     _results.attach_spill_note(
-        metadata, root=bound_root, result=result, tool_name=result_tool_name,
-        sanitized_output=sanitized_full, truncated=router_output_truncated,
+        metadata, root=None if read_only else bound_root, result=result,
+        tool_name=result_tool_name, sanitized_output=sanitized_full,
+        truncated=router_output_truncated, session_id=session_id,
     )
     sanitized_output = io_mod.admit_preview_notice(
         runtime, getattr(kernel, "_engine", None), call, result, descriptor,

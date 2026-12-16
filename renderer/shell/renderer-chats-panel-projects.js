@@ -34,7 +34,6 @@
   var MORE_SELECTOR = '.project-group__more';
 
   var FOLDER_SVG = '<svg class="project-header__folder" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h3l1.5 1.5h4.5A1.5 1.5 0 0 1 14 6v5.5A1.5 1.5 0 0 1 12.5 13h-9A1.5 1.5 0 0 1 2 11.5z" /></svg>';
-  var CHEVRON_SVG = '<svg class="project-header__chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m6 4 4 4-4 4" /></svg>';
   var PLUS_SVG = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9" /></svg>';
   var DOTS_SVG = '<svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.25" cy="8" r="1.25" /><circle cx="8" cy="8" r="1.25" /><circle cx="12.75" cy="8" r="1.25" /></svg>';
 
@@ -72,7 +71,8 @@
       ariaExpanded: !group.collapsed,
       tabIndex: 0,
       dataset: { 'project-toggle': id },
-      trustedHtml: '<span class="project-header__icon" aria-hidden="true">' + FOLDER_SVG + CHEVRON_SVG + '</span>'
+      trustedHtml: '<span class="project-header__icon" aria-hidden="true">' + FOLDER_SVG
+        + '<span class="inv-disclosure-chevron' + (group.collapsed ? '' : ' is-open') + '" aria-hidden="true"></span></span>'
         + '<span class="project-header__name">' + escapeHtml(name) + '</span>',
     });
     var dot = group.collapsed && group.tone

@@ -161,7 +161,7 @@
       ? jt('settings.editor.setup.other.countMissing', '{count} · {missing} not found', { count: rest.length, missing })
       : String(rest.length);
     return '<h5 class="setup-subheading">' + escapeHtml(jt('settings.editor.setup.thisProject', 'This project uses')) + '</h5>' + mine.map(row).join('')
-      + '<details class="settings-fold setup-other"' + (otherOpen ? ' open' : '') + '><summary>' + escapeHtml(jt('settings.editor.setup.other', 'Other tools'))
+      + '<details class="settings-fold setup-other inv-disclosure"' + (otherOpen ? ' open' : '') + '><summary>' + escapeHtml(jt('settings.editor.setup.other', 'Other tools'))
       + ' <span class="settings-fold-count">' + escapeHtml(count) + '</span></summary>' + rest.map(row).join('') + '</details>';
   }
 

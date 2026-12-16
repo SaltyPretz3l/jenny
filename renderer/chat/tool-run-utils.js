@@ -293,7 +293,7 @@
         buildToolRunFailedMarkup(model, esc),
         buildToolRunNotRunMarkup(model.notRun, esc),
         buildToolRunThoughtsMarkup(model.thoughtCount, esc),
-        `<span class="tool-call-status-cluster">${metaMarkup}<span class="tool-call-disclosure" aria-hidden="true"></span></span>`,
+        `<span class="tool-call-status-cluster">${metaMarkup}<span class="tool-call-disclosure inv-disclosure-chevron inv-disclosure-chevron--trailing" aria-hidden="true"></span></span>`,
       ].filter(Boolean).join(' ');
     }
 
@@ -327,7 +327,7 @@
       return `<span class="status-dot status-dot--${tone}" aria-hidden="true"></span>` + [
         `<span class="tool-run-summary${model.live ? ' shimmer-active' : ''}" title="${esc(text)}">${esc(text)}</span>`,
         buildToolRunFailedMarkup(model, esc),
-        `<span class="tool-call-status-cluster">${metaMarkup}<span class="tool-call-disclosure" aria-hidden="true"></span></span>`,
+        `<span class="tool-call-status-cluster">${metaMarkup}<span class="tool-call-disclosure inv-disclosure-chevron inv-disclosure-chevron--trailing" aria-hidden="true"></span></span>`,
       ].filter(Boolean).join(' ');
     }
 

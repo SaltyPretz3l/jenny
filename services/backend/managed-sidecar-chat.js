@@ -443,7 +443,7 @@ async function startManagedSidecarChatStream(service, {
         logTiming,
         activeFileContext,
         mentionContents,
-        executionAuthority, boardId,
+        executionAuthority, boardId, skillInvocation,
       });
       Object.assign(promptContributions, assembledPromptContributions || {});
       turnDiagnosticState.promptContributions = promptContributions;

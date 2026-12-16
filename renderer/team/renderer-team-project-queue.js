@@ -11,7 +11,9 @@
  *   with their names only, kept by #team's attach module (renderer-team-attach.js `createHeld`: the same states, upload queue and
  *   hour's expiry) outside the view, per team and chat (row 223 L74): closing the view keeps them, sent, removed, a deleted chat
  *   or a team let go ends them. A staged file is bound to this device and goes only with the next ask (`attachment_ids`). Only PNG,
- *   JPEG, WebP and plain text are taken; anything else is refused on its chip before an upload.
+ *   JPEG, WebP and plain text are taken; anything else is refused on its chip before an upload. Composer spec C3: `intake` takes
+ *   files pasted into the box's field or dropped on the conversation through the same rules (#team's `.team-drop` overlay and depth
+ *   count); a file past the eighth is counted and said under the chips, as the picker's room refuses it.
  * Lazy with the Team tab. Host text is escaped where it enters markup; a refusal is `uploadErrorText`'s sentence. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
@@ -292,11 +294,54 @@
     const held = attach.createHeld({ teamId, id: key || '~' + (seq += 1), route, onChange: changed });
     let picking = false;
     let stopped = false;
+    let notAdded = 0; // files past the eighth in the last add
     const list = () => held.files();
+    // `items`: [{ name, type, size, bytes? , blob? }] (a pasted or dropped File is the blob); at most eight in all, the rest counted.
     function add(items) {
-      held.add(items.map((item) => ({ name: str(item.name), type: str(item.type).toLowerCase(), size: Number(item.size) || (item.bytes ? item.bytes.byteLength : 0), bytes: item.bytes || null, blob: null })));
+      const room = Math.max(0, FILES_MAX - list().length);
+      notAdded = Math.max(0, items.length - room);
+      held.add(items.slice(0, room).map((item) => ({ name: str(item.name), type: str(item.type).toLowerCase(), size: Number(item.size) || (item.bytes ? item.bytes.byteLength : 0), bytes: item.bytes || null, blob: item.blob || null })));
+      if (notAdded && !room) changed();
     }
+    const fromFiles = (files) => Array.from(files || []).filter(Boolean).map((file) => ({ name: file.name, type: file.type, size: file.size, blob: file }));
     function discard() { stopped = true; held.discard(); changed(); }
+
+    // C3: paste into `o.field` and drop on `o.host` (the overlay drawn in `o.overlay`; drags inside `o.skip`, the side column, are not
+    // this box's). `o.ready()` is whether files may be taken now (a writer, not the Board); `o.online()`; `o.offline()` says why not.
+    // Text paste is left alone. Answers { dispose } (every listener off, the overlay gone).
+    function intake(o) {
+      const doc = o.host.ownerDocument;
+      let depth = 0;
+      let overlay = null;
+      const hasFiles = (event) => { const types = event.dataTransfer && event.dataTransfer.types; return Boolean(types && Array.prototype.indexOf.call(types, 'Files') >= 0); };
+      const ours = (event) => hasFiles(event) && o.ready() && !(o.skip && o.skip.contains(event.target));
+      function show(on) {
+        if (!on) { if (overlay) overlay.remove(); overlay = null; return; }
+        if (!overlay) { overlay = doc.createElement('div'); overlay.className = 'team-drop'; overlay.setAttribute('aria-hidden', 'true'); o.overlay.appendChild(overlay); }
+        const online = o.online();
+        overlay.dataset.blocked = String(!online);
+        overlay.innerHTML = '<div class="team-drop__words"><strong>' + escapeHtml(online ? jt('team.conv.dropTitle', 'Drop to give these files to Jenny') : jt('team.attach.dropOffline', 'Files need the team online')) + '</strong>'
+          + (online ? '<span>' + escapeHtml(jt('team.conv.dropLine', 'PNG, JPEG, WebP or text, up to 8 files. They go with your next Ask Jenny.')) + '</span>' : '') + '</div>';
+      }
+      function take(files) { if (!o.online()) { o.offline(); return; } if (!stopped) add(fromFiles(files)); }
+      const on = {
+        dragenter: (event) => { if (!ours(event)) return; event.preventDefault(); depth += 1; if (depth === 1) show(true); },
+        dragover: (event) => { if (!ours(event)) return; event.preventDefault(); event.dataTransfer.dropEffect = o.online() ? 'copy' : 'none'; },
+        dragleave: (event) => { if (!ours(event)) return; depth = Math.max(0, depth - 1); if (!depth) show(false); },
+        drop: (event) => { if (!ours(event)) return; event.preventDefault(); depth = 0; show(false); take(event.dataTransfer.files); },
+      };
+      const onPaste = (event) => {
+        const files = event.clipboardData && event.clipboardData.files ? Array.from(event.clipboardData.files) : [];
+        if (event.target !== o.field || !files.length || !o.ready()) return; // pasted text stays text
+        const text = typeof event.clipboardData.getData === 'function' ? event.clipboardData.getData('text/plain') : '';
+        if (text.trim()) return; // text with a picture of it (cells from a spreadsheet, a page): the text is what was meant
+        event.preventDefault();
+        take(files);
+      };
+      for (const [type, fn] of Object.entries(on)) o.host.addEventListener(type, fn);
+      o.field.addEventListener('paste', onPaste);
+      return { dispose() { for (const [type, fn] of Object.entries(on)) o.host.removeEventListener(type, fn); o.field.removeEventListener('paste', onPaste); show(false); depth = 0; } };
+    }
     return {
       // #team's file dialog; what it answers is added (at most eight in all).
       async pick() {
@@ -308,8 +353,8 @@
           add(answer.files.map((f) => ({ name: f.name, type: f.type, size: f.size, bytes: f.bytes ? new Uint8Array(f.bytes) : null })));
         } finally { picking = false; }
       },
-      add,
-      remove(uploadId) { held.remove(uploadId); changed(); },
+      add, intake,
+      remove(uploadId) { notAdded = 0; held.remove(uploadId); changed(); },
       count: () => list().length,
       // Why an ask cannot carry them yet, or '' (#team's words).
       blockReason() {
@@ -319,7 +364,7 @@
       },
       ids: () => held.ids(),
       // After an ask: the files it carried go; one added while it was out stays.
-      clearSent(ids) { held.clearSent(ids); changed(); },
+      clearSent(ids) { notAdded = 0; held.clearSent(ids); changed(); },
       // The host refused an ask because it no longer holds a staged upload: the uploaded files are gone from the list.
       refused(error) {
         if (!error || !GONE.has(error.reason)) return false;
@@ -328,7 +373,8 @@
         return true;
       },
       trayHtml: () => (list().length ? '<div class="attachment-tray team-staged" role="group" aria-label="' + escapeHtml(jt('team.next.filesLabel', 'Files for Jenny')) + '">'
-        + list().map((f) => attach.chipHtml(f, { attr: 'project-action', retry: false })).join('') + '</div>' : ''),
+        + list().map((f) => attach.chipHtml(f, { attr: 'project-action', retry: false })).join('') + '</div>'
+        + (notAdded ? '<p class="team-staged__note" role="status">' + escapeHtml(jtn('team.attach.notAdded', notAdded, {}, 'A message can carry up to 8 files. {count} was not added.', 'A message can carry up to 8 files. {count} were not added.')) + '</p>' : '') : ''),
       // The view closed: a kept list stays (nothing is cancelled); an unkept one ends.
       stop() { stopped = true; if (key) held.detach(); else held.discard(); },
       discard,

@@ -19,7 +19,7 @@
 
 const { WORKSPACE_GIT_ERROR_CODES, workspaceGitError } = require('./workspace-git-errors');
 const {
-  MAX_COMMIT_MESSAGE_CHARS, MAX_STASH_MESSAGE_CHARS, buildPathspecCommand, literalPathspec,
+  MAX_COMMIT_MESSAGE_CHARS, MAX_STASH_MESSAGE_CHARS, WORKSPACE_GIT_COMMIT_TIMEOUT_MS, buildPathspecCommand, literalPathspec,
 } = require('./workspace-git-executor');
 const { branchNameIsSafe } = require('./worktree-service');
 const { US, parseBlamePorcelain } = require('./workspace-git-parsers');
@@ -250,7 +250,8 @@ function validateCommitMessage(msg) {
   if (msg.length > MAX_COMMIT_MESSAGE_CHARS) {
     throw workspaceGitError(
       WORKSPACE_GIT_ERROR_CODES.COMMIT_MESSAGE_EMPTY,
-      `Commit message cannot exceed ${MAX_COMMIT_MESSAGE_CHARS} characters.`
+      `Commit message cannot exceed ${MAX_COMMIT_MESSAGE_CHARS} characters.`,
+      { reason: 'message_too_long' }
     );
   }
 }
@@ -334,16 +335,28 @@ function createWorkspaceGitExtras(svc) {
   async function commit({ message, amend = false, signoff = false, signal = null } = {}) {
     const msg = String(message != null ? message : '');
     const flags = [...(amend === true ? ['--amend'] : []), ...(signoff === true ? ['-s'] : [])];
-    const r = await svc._runWrite('commit', {
-      validate: () => validateCommitMessage(msg),
-      buildArgs: () => ['commit', ...flags, '-m', msg],
-      signal,
-    });
+    let r;
+    try {
+      r = await svc._runWrite('commit', {
+        validate: () => validateCommitMessage(msg),
+        buildArgs: () => ['commit', ...flags, '-m', msg],
+        signal,
+        // Hooks run inside the commit: the quick-read timeout would kill them.
+        timeoutMs: WORKSPACE_GIT_COMMIT_TIMEOUT_MS,
+      });
+    } catch (error) {
+      // An over-long message is a typed refusal the panel can explain; an
+      // empty one stays a throw (the panel never sends one).
+      if (error?.details?.reason !== 'message_too_long') throw error;
+      return {
+        ok: false, available: true, isRepo: true, op: 'commit',
+        error_code: error.error_code, reason: 'message_too_long', message: error.message,
+      };
+    }
     if (!r.ok) {
       if (r.error_code === WORKSPACE_GIT_ERROR_CODES.GIT_COMMAND_FAILED && r.reason === 'nothing_to_commit') {
         return ok('commit', { committed: false, reason: 'nothing_to_commit' });
       }
-      if (amend === true && /nothing to amend/i.test(String(r.message || ''))) return { ...r, reason: 'nothing_to_amend' };
       return r;
     }
     const match = /\[[^\]]*\s([0-9a-f]{7,40})\]/.exec(r.stdout || '');

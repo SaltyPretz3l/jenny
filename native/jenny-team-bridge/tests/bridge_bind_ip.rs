@@ -18,23 +18,27 @@ async fn host_with_bind_ip(options: RunOptions, bind_ip: &str, port: u16) -> (Br
     (host, line)
 }
 
+/// Only a private (RFC 1918) address is a pairing bridge address; the check is the bridge's own.
 #[tokio::test]
-async fn a_bind_ip_host_reports_only_that_address() {
-    let port = free_udp_port();
-    let (mut host, ready) = host_with_bind_ip(options(), "127.0.0.1", port).await;
-    assert_eq!(ready["t"], "ready", "{ready}");
-    assert_eq!(ready["addresses"], json!([format!("127.0.0.1:{port}")]));
-    assert_eq!(ready["bind_ip"], 1, "the bridge says it reads bind_ip");
-    host.stop_until_stopped().await;
+async fn a_bind_ip_that_is_not_private_is_start_invalid() {
+    for bind_ip in ["8.8.8.8", "100.64.0.1", "127.0.0.1", "169.254.1.1"] {
+        let (_host, line) = host_with_bind_ip(options(), bind_ip, free_udp_port()).await;
+        assert_eq!(
+            line,
+            json!({ "t": "error", "reason": "start_invalid" }),
+            "{bind_ip}"
+        );
+    }
 }
 
 /// `loopback_only` wins over `bind_ip`: an address that is not loopback still binds loopback.
 #[tokio::test]
 async fn loopback_only_wins_over_bind_ip() {
     let port = free_udp_port();
-    let (mut host, ready) = host_with_bind_ip(options(), "192.0.2.77", port).await;
+    let (mut host, ready) = host_with_bind_ip(options(), "192.168.1.20", port).await;
     assert_eq!(ready["t"], "ready", "{ready}");
     assert_eq!(ready["addresses"], json!([format!("127.0.0.1:{port}")]));
+    assert_eq!(ready["bind_ip"], 1, "the bridge says it reads bind_ip");
     host.stop_until_stopped().await;
 }
 
@@ -42,6 +46,6 @@ async fn loopback_only_wins_over_bind_ip() {
 #[tokio::test]
 async fn an_address_the_machine_lacks_is_bind_failed() {
     let (_host, line) =
-        host_with_bind_ip(RunOptions::default(), "192.0.2.77", free_udp_port()).await;
+        host_with_bind_ip(RunOptions::default(), "10.254.253.77", free_udp_port()).await;
     assert_eq!(line, json!({ "t": "error", "reason": "bind_failed" }));
 }

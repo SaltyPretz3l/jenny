@@ -144,9 +144,9 @@
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-::highlight(panel-code-find) { background-color: color-mix(in srgb, var(--accent) 28%, transparent); }
-::highlight(panel-code-find-current) { background-color: color-mix(in srgb, var(--accent) 60%, transparent); color: var(--text-primary); }
-.artifact-review-panel .is-find-current { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+::highlight(panel-code-find) { background-color: var(--find-match-bg); color: inherit; }
+::highlight(panel-code-find-current) { background-color: var(--find-current-bg); color: var(--find-current-fg); }
+.artifact-review-panel .is-find-current { background: var(--find-match-bg); }
 
 /* Previous / Next file around "Change i of n" on the Changes detail page. */
 .changes-detail-step {

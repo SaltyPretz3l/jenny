@@ -39,7 +39,7 @@
   const MAX_AUTO_TURNS = 5;
   const MAX_REMEMBERED = 200;
   const ASK_AGAIN_MS = 6000;
-  const CHEVRON_GLYPH = '<svg class="file-diff-chevron icon-mirror-rtl" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>';
+  const CHEVRON_GLYPH = '<span class="file-diff-chevron inv-disclosure-chevron" aria-hidden="true"></span>';
   const DESKTOP_GLYPH = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.8" y="2.8" width="12.4" height="8.2" rx="1.2"/><path d="M5.5 13.6h5M8 11v2.6"/></svg>';
   const PHONE_GLYPH = '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4.6" y="1.8" width="6.8" height="12.4" rx="1.4"/><path d="M7.3 12.2h1.4"/></svg>';
 

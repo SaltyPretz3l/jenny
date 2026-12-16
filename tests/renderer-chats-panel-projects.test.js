@@ -251,6 +251,9 @@ test('clicking a header toggle collapses it: rows unmounted, state persisted, su
   assert.equal(h.q('[data-session-id="a1"]'), null, 'collapsed rows are not mounted');
   const next = section.querySelector('[data-project-toggle]');
   assert.equal(next.getAttribute('aria-expanded'), 'false');
+  assert.equal(next.querySelectorAll('.inv-disclosure-chevron').length, 1, 'one shared chevron span in the collapsed toggle');
+  assert.equal(next.querySelector('.inv-disclosure-chevron').classList.contains('is-open'), false);
+  assert.deepEqual([...next.querySelectorAll('svg')].map((el) => el.getAttribute('class')), ['project-header__folder'], 'only the folder stays an SVG');
   assert.equal(h.doc.activeElement, next, 'focus returns to the rebuilt toggle');
   assert.deepEqual(h.stored().collapsed, { project_alpha: true });
   h.controller.renderNow();
@@ -259,6 +262,7 @@ test('clicking a header toggle collapses it: rows unmounted, state persisted, su
   h.q('[data-project-toggle="project_alpha"]').click();
   h.controller.renderNow();
   assert.deepEqual(h.rowsIn('recent_project:project_alpha'), ['a1', 'a2', 'a3']);
+  assert.equal(h.q('[data-project-toggle="project_alpha"] .inv-disclosure-chevron').classList.contains('is-open'), true, 'an open project turns its chevron down');
   assert.deepEqual(h.stored().collapsed, {});
 });
 
@@ -458,4 +462,33 @@ test('a window that refuses localStorage still renders project groups and keeps 
   h.controller.renderNow();
   assert.equal(h.q('.project-group'), null, 'the group-by choice holds for the session');
   assert.ok(h.qa('.group-label').length >= 1);
+});
+
+test('row 251: "New project" sits between the filter and By project when main offers it, and asks the switcher', async (t) => {
+  const switcher = makeSwitcher();
+  const created = [];
+  switcher.createProjectFromFolder = async (options) => { created.push(options); return { ok: true }; };
+  const h = makeHarness(t, { switcher, setupWindow: (window) => { window.jennyShell = { projects: { createFromFolder: async () => ({}) } }; } });
+  await ready(h);
+  const row = Array.from(h.q('#chatsProjectRow').children);
+  assert.deepEqual(row.map((el) => Object.keys(el.dataset)[0]), ['chatsProjectFilter', 'chatsNewProject', 'chatsGroupBy']);
+  const button = h.q('[data-chats-new-project]');
+  assert.equal(button.getAttribute('aria-label'), 'New project');
+  assert.equal(button.getAttribute('title'), 'New project from a folder');
+  assert.equal(button.textContent.trim(), '', 'icon only');
+  button.click();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(created, [{ source: 'sidebar_row' }]);
+
+  h.q('[data-chats-group-by]').click();
+  h.pickMenu('Group by date');
+  h.controller.renderNow();
+  assert.ok(h.q('#chatsProjectRow [data-chats-new-project]'), 'it stays in By date grouping');
+});
+
+test('row 251: no "New project" without main\'s createFromFolder (hosted browser, Remote Control)', async (t) => {
+  const h = makeHarness(t);
+  await ready(h);
+  assert.equal(h.q('[data-chats-new-project]'), null);
+  assert.ok(h.q('[data-chats-group-by]'));
 });

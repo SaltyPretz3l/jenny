@@ -102,6 +102,7 @@ from sidecar.ai.tools.builtins.python_runtime.pip_bootstrap import (  # noqa: E4
     PIP_PROBE_TIMEOUT_SECONDS,
     _extract_verified_pip_wheel,  # noqa: F401 -- retained test seam
 )
+from sidecar.ai.tools.builtins.python_runtime.sandbox import NOT_STARTED_SUFFIX  # noqa: E402
 
 # The wheelhouse manifest module loads on first use: it is only needed when a
 # runtime is provisioned, and the sidecar startup import budget counts modules.
@@ -374,16 +375,15 @@ def is_runtime_import_fault(error: object) -> bool:
 
 
 def is_runtime_wrapper_fault(error: BaseException) -> bool:
-    """True when the exec wrapper died importing the runtime, before writing any result.
+    """True when the exec wrapper died before user code started, writing no result.
 
     A missing result alone is not enough: user code that ends its own process
     (``os._exit``) leaves none either, and a retry would run its side effects twice.
+    Only the wrapper's own marker tells the two apart; stderr does not, since a child
+    process or ``os.write(2, ...)`` can put any text there (JB-035).
     """
-    text = str(error)
-    return (
-        type(error) is RuntimeError
-        and text.startswith("python runtime wrapper did not produce a result file")
-        and ("ModuleNotFoundError" in text or "ImportError" in text)
+    return type(error) is RuntimeError and str(error).startswith(
+        "python runtime wrapper did not produce a result file" + NOT_STARTED_SUFFIX
     )
 
 

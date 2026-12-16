@@ -13,7 +13,13 @@ from pathlib import Path
 from typing import NamedTuple
 
 from sidecar.ai.error_codes import CMP_TOOL_INVALID_PATH, CMP_TOOL_IO_FAILED
-from sidecar.ai.tools.builtins.filesystem_common import _as_path_argument, workspace_relative_path
+from sidecar.ai.tools.builtins.filesystem_common import (
+    SensitiveWalkFilter,
+    _as_path_argument,
+    sensitive_files_note,
+    workspace_relative_path,
+)
+from sidecar.ai.tools.builtins.filesystem_external import external_scope, is_external_folder
 from sidecar.ai.tools.contracts import ToolExecutionFailure, ToolHandlerResult
 from sidecar.ai.tools.hosted_file_io import (
     HostedEntry,
@@ -103,30 +109,66 @@ def _render_retained(scanned: list[HostedEntry]) -> list[ListedEntry | None]:
     return [format_list_entry(entry) for entry in retained[:MAX_LIST_ENTRIES]]
 
 
+def _without_sensitive(
+    resolved: Path, scanned: list[HostedEntry], root: Path | None,
+) -> tuple[list[HostedEntry], int]:
+    """Row 252 checkpoint 2: a listing outside the project names no credentials file or folder."""
+    sensitive = SensitiveWalkFilter(root)
+    kept: list[HostedEntry] = []
+    for entry in scanned:
+        try:
+            is_dir = entry.is_dir(follow_symlinks=False)
+        except OSError:
+            is_dir = False
+        # A folder is tested as the folder of a file inside it.
+        if sensitive.allows(resolved / entry.name / "x" if is_dir else resolved / entry.name):
+            kept.append(entry)
+    return kept, sensitive.omitted
+
+
+def _scan_and_render(
+    resolved: Path, workspace: WorkspaceGuard,
+) -> tuple[list[HostedEntry], list[ListedEntry | None], int]:
+    """(scanned entries, rendered rows, credentials entries left out)."""
+    if not hosted_file_io_enabled():
+        scanned = _scan_directory(resolved)
+        hidden = 0
+        if is_external_folder(workspace):
+            scanned, hidden = _without_sensitive(resolved, scanned, workspace.root)
+        return scanned, _render_retained(scanned), hidden
+    # Enumerate through the pinned root so a concurrent
+    # directory->symlink swap cannot redirect the scan outside the root.
+    try:
+        with open_hosted_directory(resolved) as directory:
+            scanned = directory.scan(MAX_LIST_SCAN_ENTRIES + 1)
+            # Entry stat() is handle-relative: render before the directory closes.
+            return scanned, _render_retained(scanned), 0
+    except ToolExecutionFailure:
+        raise
+    except OSError as error:
+        raise ToolExecutionFailure(
+            code=CMP_TOOL_IO_FAILED,
+            message=f"failed to list directory: {error}",
+            retryable=True,
+        ) from error
+
+
+def _listing_header(resolved: Path, workspace: WorkspaceGuard, count: int) -> str:
+    if is_external_folder(workspace):
+        # Outside the project: the full path, so a read of an entry names it the same way.
+        where = "outside the project folder, allowed in Settings"
+        return f"path: {resolved} ({where}) entries: {count}"
+    shown = workspace_relative_path(resolved, workspace.root)
+    return f"path: {shown} (workspace-relative) entries: {count}"
+
+
 def list_dir_tool(
     arguments: dict[str, object], workspace: WorkspaceGuard
 ) -> ToolHandlerResult:
+    arguments, workspace = external_scope(arguments, workspace, refuse_outside=True)
     path = _as_path_argument(arguments, allow_empty=True)
     resolved = workspace.resolve_list_path(path.strip() or ".")
-    if hosted_file_io_enabled():
-        # Enumerate through the pinned root so a concurrent
-        # directory->symlink swap cannot redirect the scan outside the root.
-        try:
-            with open_hosted_directory(resolved) as directory:
-                scanned = directory.scan(MAX_LIST_SCAN_ENTRIES + 1)
-                # Entry stat() is handle-relative: render before the directory closes.
-                rendered_entries = _render_retained(scanned)
-        except ToolExecutionFailure:
-            raise
-        except OSError as error:
-            raise ToolExecutionFailure(
-                code=CMP_TOOL_IO_FAILED,
-                message=f"failed to list directory: {error}",
-                retryable=True,
-            ) from error
-    else:
-        scanned = _scan_directory(resolved)
-        rendered_entries = _render_retained(scanned)
+    scanned, rendered_entries, hidden = _scan_and_render(resolved, workspace)
 
     scan_complete = len(scanned) <= MAX_LIST_SCAN_ENTRIES
     formatted: list[str] = []
@@ -168,8 +210,9 @@ def list_dir_tool(
         )
     if failed_entries:
         output = f"{output}\n...[{failed_entries} entries could not be inspected and were skipped]"
-    relative_path = workspace_relative_path(resolved, workspace.root)
-    output = f"path: {relative_path} (workspace-relative) entries: {len(formatted)}\n\n{output}"
+    if hidden:
+        output = f"{output}\n{sensitive_files_note(hidden)}"
+    output = f"{_listing_header(resolved, workspace, len(formatted))}\n\n{output}"
     metadata: dict[str, object] = {
         # Truthful to what was actually returned: entries isolated by a failed
         # is_dir() or omitted by the output budget never reached `formatted`.
@@ -182,6 +225,8 @@ def list_dir_tool(
         "total_entries": len(scanned) if scan_complete else None,
         "cursor": None,
     }
+    if is_external_folder(workspace):
+        metadata["skipped_sensitive_files"] = hidden
     if size_unknown_entries:
         # total_size_bytes would otherwise under-report with no signal at all.
         metadata["size_unknown_entries"] = size_unknown_entries

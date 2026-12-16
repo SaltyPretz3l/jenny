@@ -24,6 +24,8 @@
       case 'outside_window': return jt('chat.computerStep.reason.outsideWindow', 'outside the window');
       case 'refused_chord': return jt('chat.computerStep.reason.refusedChord', 'key not allowed');
       case 'password_field': return jt('chat.computerStep.reason.passwordField', 'password field');
+      case 'focus_unknown': return jt('chat.computerStep.reason.focusUnknown', 'field not recognised');
+      case 'focus_moved': return jt('chat.computerStep.reason.focusMoved', 'another window came up');
       case 'elevated': return jt('chat.computerStep.reason.elevated', 'runs as administrator');
       case 'window_gone': return jt('chat.computerStep.reason.windowGone', 'the window closed');
       case 'wrong_program': return jt('chat.computerStep.reason.wrongProgram', 'a different program');

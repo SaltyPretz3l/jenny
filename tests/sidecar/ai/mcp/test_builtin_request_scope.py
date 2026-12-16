@@ -357,3 +357,53 @@ def test_without_a_boundary_a_single_owner_host_keeps_todays_binding(projects: P
     scope = _bound(_scope_envelope(str(root), (None, None)),
                    {"host_mode": "server", "host_execution_policy_version": 1})
     assert scope is not None and scope.workspace.root == root
+
+
+@pytest.mark.parametrize("tag", ["0123456789AB", "short", 7, "0123456789abc"])
+def test_a_malformed_spill_tag_is_the_malformed_context_failure(tmp_path: Path, tag: object) -> None:
+    carrier = _envelope(tmp_path.resolve(), tmp_path.resolve(), tmp_path.resolve())
+    carrier["_jenny_execution_context"]["spill_tag"] = tag
+    with pytest.raises(Exception, match="malformed"):
+        builtin_request_scope(
+            carrier, legacy_workspace=WorkspaceGuard(str(tmp_path.resolve())),
+            host_config={"host_mode": "desktop"},
+        )
+
+
+def test_the_spill_tag_is_carried_for_the_server_to_bind(tmp_path: Path) -> None:
+    carrier = _envelope(tmp_path.resolve(), tmp_path.resolve(), tmp_path.resolve())
+    carrier["_jenny_execution_context"]["spill_tag"] = "0123456789ab"
+    scope = builtin_request_scope(
+        carrier, legacy_workspace=WorkspaceGuard(str(tmp_path.resolve())),
+        host_config={"host_mode": "desktop"},
+    )
+    assert scope is not None and scope.spill_tag == "0123456789ab"
+
+
+def test_a_spill_made_during_a_tool_call_carries_the_envelopes_tag(tmp_path: Path) -> None:
+    from sidecar.ai.mcp.builtin_server import BuiltinTool
+    from sidecar.ai.tools.tool_result_files import spill_name
+
+    names: list[str] = []
+
+    def probe(_arguments, _workspace):
+        names.append(spill_name("run"))
+        return "ok"
+
+    tool = BuiltinTool(
+        name="probe_tool", description="spill-tag probe", side_effecting=False,
+        input_schema={"type": "object", "properties": {}}, handler=probe,
+    )
+    root = tmp_path.resolve()
+    carrier = _envelope(root, root, root)
+    carrier["_jenny_execution_context"]["spill_tag"] = "0123456789ab"
+    response = builtin_server._handle_tools_call(
+        "call-spill-tag", {tool.name: tool}, WorkspaceGuard(str(root)),
+        {"name": tool.name, "arguments": {"_jenny_operation_id": "call-spill-tag", **carrier}},
+        {"host_mode": "desktop"},
+    )
+
+    # JB-038: a python or command spill written inside the call is named for the chat.
+    assert "error" not in response
+    assert names and names[0].startswith("run-s0123456789ab-")
+    assert "-s0123456789ab-" not in spill_name("run")

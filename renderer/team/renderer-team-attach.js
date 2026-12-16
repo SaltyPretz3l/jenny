@@ -24,11 +24,11 @@
  * Names are text: escaped in markup, never part of a path, URL, selector or log. Nothing here reaches a log. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('../shell/renderer-settings-team-strings'), require('./renderer-team-files'), require('./renderer-team-store'));
+    module.exports = factory(require('../shell/renderer-settings-team-strings'), require('./renderer-team-files'), require('./renderer-team-store'), require('./renderer-team-attach-chip'));
     return;
   }
-  root.rendererTeamAttach = factory(root.rendererSettingsTeamStrings, root.rendererTeamFiles, root.rendererTeamStore);
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (words, files, teamStore) {
+  root.rendererTeamAttach = factory(root.rendererSettingsTeamStrings, root.rendererTeamFiles, root.rendererTeamStore, root.rendererTeamAttachChip);
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (words, files, teamStore, chipText) {
   'use strict';
 
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
@@ -50,6 +50,7 @@
   let running = 0;
   let expiryTimer = null;
   let seq = 0;
+  let viewSeq = 0; // one DOM id for each composer's paperclip reason
 
   function inv() { return globalThis.inventory || {}; }
   let nodeButton;
@@ -204,7 +205,11 @@
         continue;
       }
       if (picture && !where.route && urls() && typeof urls().createObjectURL === 'function' && typeof Blob === 'function') {
-        try { file.url = urls().createObjectURL(file.blob || new Blob([file.bytes], { type: declared })); } catch { file.url = ''; }
+        // One backing copy: picked bytes move into the Blob the chip shows, and upload and Retry read that Blob.
+        try {
+          if (!file.blob) { file.blob = new Blob([file.bytes], { type: declared }); file.bytes = null; }
+          file.url = urls().createObjectURL(file.blob);
+        } catch { file.url = ''; }
       }
       enqueue(file);
     }
@@ -231,7 +236,7 @@
       : '<span class="team-staged__glyph" aria-hidden="true">' + files.FILE_GLYPH + '</span>';
     const remove = jt('team.attach.remove', 'Remove {name}', { name: file.name });
     return '<div class="attachment-chip attachment-chip-image" data-team-upload="' + escapeHtml(file.uploadId) + '">' + preview
-      + '<span class="attachment-chip-copy"><span class="attachment-chip-name" dir="auto" title="' + escapeHtml(file.name) + '">' + escapeHtml(file.name) + '</span>'
+      + '<span class="attachment-chip-copy"><span class="attachment-chip-name" dir="auto" title="' + escapeHtml(file.name) + '">' + chipText.nameHtml(file.name) + '</span>'
       + '<span class="attachment-chip-meta"' + (line.tone ? ' data-tone="' + line.tone + '"' : '') + '>' + escapeHtml(line.text)
       + (line.retry && o.retry !== false ? chipButton({ plain: true, className: 'team-staged__retry', label: jt('team.attach.retry', 'Retry'),
         ariaLabel: jt('team.attach.retry', 'Retry') + ' ' + file.name, title: jt('team.attach.retry', 'Retry') + ' ' + file.name, dataset: { [attr]: 'attach-retry', 'team-upload': file.uploadId } }) : '')
@@ -251,6 +256,7 @@
   function retryIn(stash, uploadId) {
     const file = stash.files.find((f) => f.uploadId === uploadId);
     if (!file || !canUpload(file) || (file.state === 'failed' && !words.uploadRetry(file.error))) return;
+    file.retrying = true; // the live region says so once
     enqueue(file);
     tell(stash);
   }
@@ -332,18 +338,23 @@
     const q = (selector) => root.querySelector(selector);
     const list = () => stash.files;
 
+    // The paperclip keeps its name. Its reason is text beside it (shown on hover and focus), the button is described by it, and the
+    // button is `aria-disabled`, not `disabled`, so Tab still reaches it; a press does nothing (`pick`).
+    const whyId = 'teamAttachWhy' + (viewSeq += 1);
     function buttonHtml(c) {
-      const label = jt('team.attach.button', 'Attach files');
-      return inv().actionButton({ plain: true, className: 'team-icon-btn', ariaLabel: buttonReason(c) || label, title: buttonTitle(c), disabled: Boolean(buttonReason(c)),
-        dataset: { 'team-composer': 'attach' }, trustedHtml: CLIP });
+      const reason = buttonReason(c);
+      const button = inv().actionButton({ plain: true, className: 'team-icon-btn', ariaLabel: jt('team.attach.button', 'Attach files'), title: reason ? '' : buttonTitle(),
+        dataset: { 'team-composer': 'attach' }, attrs: reason ? { 'aria-disabled': true, 'aria-describedby': whyId } : {}, trustedHtml: CLIP });
+      return chipText.withReason(button, whyId, reason);
     }
     function buttonReason(c) {
-      if (!c.online) return jt('team.attach.buttonOffline', 'Attach files. Needs the team online');
-      if (list().length >= MAX_FILES) return jt('team.attach.buttonFull', 'Attach files. A message can carry up to 8 files.');
+      if (!c.online) return jt('team.attach.reasonOffline', 'Files need the team online.');
+      if (list().length >= MAX_FILES) return jt('team.attach.reasonFull', 'A message can carry up to 8 files.');
       return '';
     }
-    function buttonTitle(c) { return buttonReason(c) || jt('team.attach.buttonTitle', 'Attach files (up to 8, 4 MB each)'); }
-    const trayHtml = () => '<div class="attachment-tray team-staged" role="group" aria-label="' + escapeHtml(jt('team.attach.trayLabel', 'Files to send')) + '" hidden></div><p class="team-staged__note" role="status" hidden></p>';
+    const buttonTitle = () => jt('team.attach.buttonTitle', 'Attach files (up to 8, 4 MB each)');
+    const trayHtml = () => '<div class="attachment-tray team-staged" role="group" aria-label="' + escapeHtml(jt('team.attach.trayLabel', 'Files to send')) + '" hidden></div><p class="team-staged__note" role="status" hidden></p>'
+      + '<p class="team-staged__live sr-only" role="status" aria-live="polite"></p>';
 
     function draw() {
       if (!mounted) return;
@@ -359,14 +370,26 @@
         if (note.textContent !== text) note.textContent = text;
         note.hidden = !text;
       }
+      announce();
       const button = q('[data-team-composer="attach"]');
       if (button) {
-        const c = ctx();
-        const reason = buttonReason(c);
-        button.disabled = Boolean(reason);
-        button.title = buttonTitle(c);
-        button.setAttribute('aria-label', reason || jt('team.attach.button', 'Attach files'));
+        const reason = buttonReason(ctx());
+        const why = q('#' + whyId);
+        if (why && why.textContent !== reason) why.textContent = reason;
+        if (reason) { button.setAttribute('aria-disabled', 'true'); button.setAttribute('aria-describedby', whyId); button.removeAttribute('title'); }
+        else { button.removeAttribute('aria-disabled'); button.removeAttribute('aria-describedby'); button.title = buttonTitle(); }
       }
+    }
+    // What the live region says: a failure, an expiry, a Retry, once each (`chipText.cueOf`); a redraw says nothing again.
+    function announce() {
+      const region = q('.team-staged__live');
+      if (!region) return;
+      const fresh = [];
+      for (const file of list()) {
+        const cue = chipText.cueOf(file, lineOf(file).text);
+        if (cue && cue.key !== file.said) { file.said = cue.key; fresh.push(cue.text); }
+      }
+      if (fresh.length) region.textContent = fresh.join(' ');
     }
     // The composer's redraw draws the tray too (renderer-team-composer.js `refresh`): one draw per change.
     function changed() { if (onChange) onChange(); else draw(); }

@@ -59,6 +59,7 @@ function registerSessionRuntimeIpcHandlers(ipcMainLike, {
     'projects.adoptWorkspace': (_event, payload) => applicationService.adoptWorkspaceSession(payload),
     'projects.delete': (_event, payload) => applicationService.deleteProject(payload),
     'projects.chooseRoot': (_event, payload) => applicationService.chooseProjectRoot(payload, { pickFolder }),
+    'projects.createFromFolder': (_event, payload) => applicationService.createProjectFromFolder(payload, { pickFolder }),
     // shell.openPath resolves '' on success, else an error string.
     'projects.revealFolder': (_event, payload) => applicationService.revealProjectFolder(payload, {
       openFolder: shell && typeof shell.openPath === 'function' ? (folder) => shell.openPath(folder) : null,

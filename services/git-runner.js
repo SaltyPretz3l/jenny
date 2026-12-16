@@ -24,8 +24,10 @@
  *
  * Returned shape (always resolves, never rejects):
  *   { success, stdout, stderr, message, reason }
- *   reason ∈ '' (success) | 'aborted' | 'git_failed'
+ *   reason ∈ '' (success) | 'aborted' | 'timed_out' | 'git_failed'
  *   message = '' on success, else a single-line clipped tail of stderr/stdout.
+ *   detail  = on failure only: up to 4,000 chars of stderr/stdout with its
+ *   newlines kept (for an expandable output viewer; message stays one line).
  *   On a timeout or abort the whole process tree is killed (never the pid of
  *   a child that has already exited) and `terminationConfirmed` reports
  *   whether the kill was confirmed. A git that exited but whose descendant
@@ -59,6 +61,15 @@ const SCRUB_EXTRA_DENY = [
 function clipText(value, limit = DEFAULT_MAX_MESSAGE_CHARS) {
   const text = normalizeString(value).replace(/[\r\n]+/g, ' ');
   return text.length > limit ? `${text.slice(0, limit - 3).trim()}...` : text;
+}
+
+const DEFAULT_MAX_DETAIL_CHARS = 4000;
+
+// The multi-line failure output (newlines kept, CRLF folded), capped from the end
+// so the last lines, where git and hooks report why, survive.
+function clipDetail(value, limit = DEFAULT_MAX_DETAIL_CHARS) {
+  const text = String(value == null ? '' : value).replace(/\r\n?/g, '\n').trim();
+  return text.length > limit ? `...${text.slice(text.length - (limit - 3))}` : text;
 }
 
 function errorWasAborted(error) {
@@ -135,10 +146,11 @@ function runGit(cwd, args, {
         const message = clipText(stderr || stdout || error.message || String(error), maxMessageChars);
         resolve({
           success: false,
-          reason: aborted ? 'aborted' : 'git_failed',
+          reason: termination?.reason === 'timed_out' ? 'timed_out' : (aborted ? 'aborted' : 'git_failed'),
           stdout: String(stdout || ''),
           stderr: String(stderr || ''),
           message,
+          detail: clipDetail([stderr, stdout].filter((part) => String(part || '').trim()).join('\n') || error.message || String(error)),
           ...(extra || {}),
         });
         return;
@@ -157,8 +169,9 @@ function runGit(cwd, args, {
     const childAlive = () => Boolean(child) && child.exitCode === null && child.signalCode === null;
     const requestTermination = async (reason, message) => {
       if (settled || termination) return;
-      termination = { reason, message };
       const alive = childAlive();
+      // A git that already exited is not a timeout of git itself (see above).
+      termination = { reason: reason === 'timed_out' && !alive ? 'git_failed' : reason, message };
       let confirmed = true;
       if (alive) {
         try {
@@ -208,7 +221,7 @@ function runGit(cwd, args, {
     if (signal?.aborted) onAbort();
     if (settled || termination) return;
     timer = setTimeoutImpl(
-      () => { void requestTermination('git_failed', 'Git command timed out.'); },
+      () => { void requestTermination('timed_out', 'Git command timed out.'); },
       Math.max(1, Number(timeoutMs) || DEFAULT_TIMEOUT_MS)
     );
     timer?.unref?.();

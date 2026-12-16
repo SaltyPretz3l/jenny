@@ -127,7 +127,8 @@ function registerAuxiliaryIpcHandlers({
     clipboard, getMainWindow, getWindowState, getMainLifecycle, windowExitGuard, appearanceRelay, log,
     ipcAuthorization,
   });
-  registerToolIpcHandlers(ipcMainLike, { backendService, toolExecutor, toolPermissionStore, ipcAuthorization });
+  registerToolIpcHandlers(ipcMainLike, { backendService, toolExecutor, toolPermissionStore, ipcAuthorization,
+    pickFile: (options) => (getMainWindow?.() ? dialog.showOpenDialog(getMainWindow(), options) : dialog.showOpenDialog(options)) });
   registerUsageIpcHandlers(ipcMainLike, { usageHistory, ipcAuthorization });
 
   registerWorkspaceRecoveryIpcHandlers({

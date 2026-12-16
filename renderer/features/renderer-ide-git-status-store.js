@@ -77,6 +77,14 @@
       folderRollup: new Map(),
       dirtyCount: 0,
       stagedCount: 0,
+      // Every changed file, staged or not: the Git tab badge (a fully staged
+      // tree has dirtyCount 0 but still has work waiting to be committed).
+      uncommittedCount: 0,
+      // The panel says "Checking…" before the first status and explains a refusal.
+      loading: false,
+      loadedOnce: true,
+      errorReason: '',
+      errorMessage: '',
       // getStatus's own 8MB execFile-buffer truncation (workspace-git-
       // service.js) - surfaced here (not silently dropped) so the panel can
       // tell the user the status it is rendering may be partial.
@@ -134,9 +142,27 @@
       folderRollup,
       dirtyCount,
       stagedCount: Number(summary.staged_count) || 0,
+      uncommittedCount: files.length,
       truncated: result.truncated === true,
       droppedBytes: Math.max(0, Number(result.droppedBytes) || 0),
+      loading: false,
+      loadedOnce: true,
+      errorReason: '',
+      errorMessage: '',
     };
+  }
+
+  // One line of the backend's (already masked) message for a state card.
+  function oneLine(value) {
+    const text = String(value || '').replace(/\s+/g, ' ').trim();
+    return text.length > 240 ? `${text.slice(0, 237)}...` : text;
+  }
+
+  // A refusal that a retry will not change: shown at once, never retried.
+  const PERMANENT_REASONS = new Set(['not_repo_toplevel', 'config_unverified']);
+
+  function errorSnapshot(reason, result) {
+    return emptySnapshot({ available: true, errorReason: reason, errorMessage: oneLine(result && result.message) });
   }
 
   // A getStatus that RAN but failed ({ ok:false } from the service's
@@ -146,7 +172,8 @@
   // transient: the previous snapshot stays and a bounded retry follows.
   function isTransientFailure(result) {
     return result === undefined
-      || (Boolean(result) && result.ok === false && result.available === true && result.isRepo === true);
+      || (Boolean(result) && result.ok === false && result.available === true && result.isRepo === true
+        && !PERMANENT_REASONS.has(result.reason));
   }
   const MAX_TRANSIENT_RETRIES = 3;
 
@@ -158,8 +185,9 @@
     const summary = [
       snapshot.available ? 1 : 0, snapshot.isRepo ? 1 : 0, snapshot.unborn ? 1 : 0,
       snapshot.branch, snapshot.detached ? 1 : 0, snapshot.ahead, snapshot.behind, snapshot.operation,
-      snapshot.dirtyCount, snapshot.stagedCount, snapshot.panelFilesOmitted,
+      snapshot.dirtyCount, snapshot.stagedCount, snapshot.uncommittedCount, snapshot.panelFilesOmitted,
       snapshot.truncated ? 1 : 0, snapshot.droppedBytes,
+      snapshot.loading ? 1 : 0, snapshot.loadedOnce ? 1 : 0, snapshot.errorReason, snapshot.errorMessage,
     ].join('/');
     return `${summary}/${rows}`;
   }
@@ -181,7 +209,7 @@
       ? options.clearTimeoutFn
       : (typeof clearTimeout === 'function' ? clearTimeout : null);
 
-    let snapshot = emptySnapshot();
+    let snapshot = emptySnapshot({ loading: true, loadedOnce: false });
     let signature = signatureOf(snapshot);
     const subscribers = new Set();
     let pending = null;
@@ -212,7 +240,20 @@
     }
 
     function applyResult(result) {
-      const next = buildSnapshot(result);
+      const reason = result && result.ok === false && result.available === true ? result.reason : '';
+      applySnapshot(PERMANENT_REASONS.has(reason) ? errorSnapshot(reason, result) : buildSnapshot(result));
+    }
+
+    // Retries spent: a prior list stays (never pretend the tree is clean) with
+    // a refresh-failed mark; with none, the panel says status could not be read.
+    function applyExhausted(result) {
+      const message = oneLine(result && result.message);
+      applySnapshot(snapshot.isRepo === true
+        ? Object.assign({}, snapshot, { loading: false, loadedOnce: true, errorReason: 'status_failed', errorMessage: message })
+        : emptySnapshot({ available: true, errorReason: 'status_failed', errorMessage: message }));
+    }
+
+    function applySnapshot(next) {
       const nextSignature = signatureOf(next);
       snapshot = next;
       if (nextSignature !== signature) {
@@ -260,6 +301,7 @@
             // Budget spent: stop polling, but the next triggered refresh
             // (watcher, mutation) gets its own bounded retries.
             transientRetries = 0;
+            applyExhausted(result);
           }
         } while (dirtyAgain && !disposed && refreshHoldCount === 0);
       })().finally(() => {
@@ -328,7 +370,7 @@
       cancelTimer();
       dirtyAgain = false;
       transientRetries = 0;
-      applyResult(null);
+      applySnapshot(emptySnapshot({ loading: true, loadedOnce: false }));
       return refreshNow();
     }
 
@@ -362,6 +404,7 @@
       getSnapshot: () => snapshot,
       getBranch: () => snapshot.branch,
       getDirtyCount: () => snapshot.dirtyCount,
+      getUncommittedCount: () => snapshot.uncommittedCount,
       isAvailable: () => snapshot.available,
       isRepo: () => snapshot.isRepo,
       getDecoration: (relPath) => snapshot.byPath.get(relPath) || null,

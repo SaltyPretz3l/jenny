@@ -15,8 +15,10 @@ const {
   isRuntimeSessionId,
   purgeJobOutputs,
   purgeRepoAnchors,
+  purgeSessionSpills,
   runSessionPurges,
   scheduleTurnDiagnosticsPurge,
+  sessionSpillTag,
 } = require('../services/backend/session-delete-purges');
 const { createBackgroundJobTracker } = require('../services/main/background-job-tracker');
 const { linkDirectory } = require('./helpers/platform-skips');
@@ -438,4 +440,97 @@ test('runSessionPurges records each failing step as degraded and keeps going', a
 
   assert.deepEqual(errors, [{ step: 'repo_anchors', code: 'cleanup_failed' }]);
   assert.equal(fs.existsSync(path.join(outside, 'sess_a', 'anchor.json')), true);
+});
+
+// sha256("sess-fixed-1")[:12]; tests/sidecar/ai/routing/test_tool_result_spill.py pins the same value.
+const FIXED_TAG = 'b15212029f75';
+const FIXED_SESSION = 'sess-fixed-1';
+
+const spillRoots = (...roots) => ({ spillRoots: roots });
+
+test('session spills: the tag is the first 12 hex of the id\'s SHA-256, as the sidecar computes it', () => {
+  assert.equal(sessionSpillTag(FIXED_SESSION), FIXED_TAG);
+  assert.equal(sessionSpillTag(''), '');
+  assert.equal(sessionSpillTag(null), '');
+});
+
+test('session spills: removes the chat\'s tagged files and leaves other chats, untagged files and job folders', async (t) => {
+  const workspaceRoot = path.join(tempRoot(t), 'ws');
+  const results = path.join(workspaceRoot, '.jenny', 'tool-results');
+  const mine = `mcp__web__fetch-s${FIXED_TAG}-0123456789abcdef.txt`;
+  const mineTwo = `read-s${FIXED_TAG}-fedcba9876543210.txt`;
+  const otherChat = `mcp__web__fetch-s${sessionSpillTag('sess-other')}-0123456789abcdef.txt`;
+  const untagged = 'mcp__web__fetch-0123456789abcdef.txt';
+  write(path.join(results, mine), '12345');
+  write(path.join(results, mineTwo), '123');
+  write(path.join(results, otherChat), 'other chat');
+  write(path.join(results, untagged), 'untagged');
+  write(path.join(results, 'aaaaaaaaaaaa', 'output.txt'), 'job');
+  write(path.join(results, `lookalike-s${FIXED_TAG}-0123456789abcdef.txt.bak`), 'not a spill');
+  write(path.join(results, `lookalike-s${FIXED_TAG}-0123456789abcdef.txt`, 'nested.txt'), 'a folder, not a spill');
+  const tally = makeTally();
+
+  await purgeSessionSpills({}, FIXED_SESSION, tally, spillRoots(workspaceRoot));
+
+  assert.equal(fs.existsSync(path.join(results, mine)), false);
+  assert.equal(fs.existsSync(path.join(results, mineTwo)), false);
+  for (const kept of [otherChat, untagged, 'aaaaaaaaaaaa', `lookalike-s${FIXED_TAG}-0123456789abcdef.txt.bak`,
+    `lookalike-s${FIXED_TAG}-0123456789abcdef.txt`]) {
+    assert.equal(fs.existsSync(path.join(results, kept)), true, kept);
+  }
+  assert.deepEqual(tally.total, { files: 2, bytes: 8 });
+  await purgeSessionSpills({}, FIXED_SESSION, tally, spillRoots(workspaceRoot));
+  assert.equal(tally.total.files, 2, 'a second run frees nothing');
+});
+
+test('session spills: only the captured folders are read: absolute ones, once each, never a registered project', async (t) => {
+  const base = tempRoot(t);
+  const wsA = path.join(base, 'a');
+  const project = path.join(base, 'project');
+  const name = `tool-s${FIXED_TAG}-0123456789abcdef.txt`;
+  write(path.join(wsA, '.jenny', 'tool-results', name), 'a');
+  write(path.join(project, '.jenny', 'tool-results', name), 'kept');
+  const service = { projectService: { list: () => [{ id: 'p', root_path: project }] } };
+  const tally = makeTally();
+
+  await purgeSessionSpills(service, FIXED_SESSION, tally, { spillRoots: [null, 'relative/root', path.join(base, 'missing'), wsA, wsA] });
+  await purgeSessionSpills(service, FIXED_SESSION, tally);
+
+  assert.equal(fs.existsSync(path.join(wsA, '.jenny', 'tool-results', name)), false);
+  assert.equal(fs.existsSync(path.join(project, '.jenny', 'tool-results', name)), true);
+  assert.deepEqual(tally.total, { files: 1, bytes: 1 });
+});
+
+test('session spills: a linked tool-results folder is refused, reported, and its target survives', async (t) => {
+  const root = tempRoot(t);
+  const outside = path.join(root, 'outside');
+  const name = `tool-s${FIXED_TAG}-0123456789abcdef.txt`;
+  write(path.join(outside, name), 'keep');
+  const linked = path.join(root, 'ws');
+  fs.mkdirSync(path.join(linked, '.jenny'), { recursive: true });
+  linkDirectory(outside, path.join(linked, '.jenny', 'tool-results'));
+  const tally = makeTally();
+
+  await assert.rejects(purgeSessionSpills({}, FIXED_SESSION, tally, spillRoots(linked)), /could not be removed/);
+
+  assert.equal(fs.readFileSync(path.join(outside, name), 'utf8'), 'keep');
+  assert.deepEqual(tally.total, { files: 0, bytes: 0 });
+});
+
+test('runSessionPurges includes the spill step and records its failure as degraded', async (t) => {
+  const root = tempRoot(t);
+  const name = `tool-s${FIXED_TAG}-0123456789abcdef.txt`;
+  const ws = path.join(root, 'ws');
+  write(path.join(ws, '.jenny', 'tool-results', name), 'x');
+  const errors = [];
+  const runStep = async (_service, _sessionId, cleanupErrors, step, cleanup) => {
+    try { await cleanup(); } catch (_error) { cleanupErrors.push({ step, code: 'cleanup_failed' }); }
+  };
+  const tally = makeTally();
+
+  await runSessionPurges({ options: { userDataPath: path.join(root, 'profile') } }, FIXED_SESSION, errors, runStep, tally, spillRoots(ws));
+
+  assert.deepEqual(errors, []);
+  assert.equal(fs.existsSync(path.join(ws, '.jenny', 'tool-results', name)), false);
+  assert.equal(tally.total.files, 1);
 });

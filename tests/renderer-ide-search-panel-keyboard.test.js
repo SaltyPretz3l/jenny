@@ -138,6 +138,8 @@ test('Enter on a file-group row collapses it, same as a click', async (t) => {
 
   const fileRow = panel.querySelector('[data-ide-search-file="src/app.js"]');
   assert.equal(fileRow.getAttribute('aria-expanded'), 'true');
+  assert.equal(fileRow.querySelectorAll(':scope > .inv-disclosure-chevron').length, 1, 'one shared chevron, turned by the header aria-expanded');
+  assert.doesNotMatch(fileRow.textContent, /[\u25B8\u25BE]/);
   fileRow.dispatchEvent(new harness.dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
   await settle();
 

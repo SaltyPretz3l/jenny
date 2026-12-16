@@ -168,7 +168,7 @@
     if (options.error) parts.push(note(options.error, ' data-ide-location-error="1"'));
     const lines = Array.isArray(options.logLines) ? options.logLines : [];
     if ((view.state === 'opening' || view.state === 'failed') && lines.length > 0) {
-      parts.push(`<details class="ide-location-log"${options.logOpen ? ' open' : ''}><summary>${escapeHtml(jt('ide.location.showLog', 'Show log'))}</summary>`
+      parts.push(`<details class="ide-location-log inv-disclosure"${options.logOpen ? ' open' : ''}><summary>${escapeHtml(jt('ide.location.showLog', 'Show log'))}</summary>`
         + `<pre class="ide-location-log-text" data-ide-location-log>${escapeHtml(lines.join('\n'))}</pre></details>`);
     }
     return parts.join('');

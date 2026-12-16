@@ -421,7 +421,7 @@
       ?.getElementById?.('settingsControlTower')?.querySelector?.('details.settings-readiness-fold');
     const folded = attention ? okItems : items;
     const fold = folded.length
-      ? '<details class="settings-fold settings-readiness-fold" data-readiness-fold="' + kind + '"' + (prior?.open && prior.dataset.readinessFold === kind ? ' open' : '') + '><summary>'
+      ? '<details class="settings-fold settings-readiness-fold inv-disclosure" data-readiness-fold="' + kind + '"' + (prior?.open && prior.dataset.readinessFold === kind ? ' open' : '') + '><summary>'
         + escapeHtml(attention ? jt('settings.controlTower.showReady', 'Show what is ready') : jt('settings.controlTower.showDetails', 'Show details'))
         + '<span class="settings-fold-count">' + escapeHtml(jtn('settings.controlTower.checkCount', folded.length, { count: folded.length }, '{count} check', '{count} checks')) + '</span></summary>'
         + list(folded) + '</details>'

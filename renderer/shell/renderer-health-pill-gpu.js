@@ -261,6 +261,8 @@
 
   // A provider model (cloud or CLI): the facts module's one residency rule.
   const isCloud = (runtime) => markup.readModelResidency(runtime).isProvider;
+  const modelActions = () => globalThis.modelLibraryRuntimeActions || require('./model-library/model-library-runtime-actions');
+  const localHelper = runtime => runtime.llama_server ? modelActions().cloudLlamaAlias(runtime, runtime.llama_server) : '';
 
   // The state the control and popover name, or '' while a warning, an error or another lifecycle state owns the words.
   function engineKind(signal, runtime) {
@@ -397,6 +399,11 @@
       view.meta = def ? jt('healthPill.engine.metaDefaultIs', '{engine} · default is {model}', { engine: provider, model: def }) : provider;
       view.hint = jt('healthPill.engine.hintCloud', 'Messages in chats that picked it leave this PC.');
       view.actions = loadDefault(loadDefaultShort);
+      const alias = localHelper(runtime);
+      if (alias) {
+        view.meta = provider + ' · llama-server · ' + alias;
+        view.actions.unshift({ action: 'unload-llama', label: [unload.label, 'llama-server'].join(' · '), title: unload.label + ' · ' + alias });
+      }
     } else {
       const teamId = pickerUtils().parseTeamModel(text(runtime.model)).teamId;
       const teamName = (teamId && facts && facts.teams && text(facts.teams[teamId])) || jt('settings.team.joined.unnamed', 'Unnamed team');
@@ -427,6 +434,7 @@
     // read after the call settled (a call that changed nothing still gives the buttons back).
     let pending = null; // { action, key, at, settledSeq }: settledSeq is the last status read begun when the call settled
     let runtimeKey = '';
+    let helperAlias = '';
     const changed = () => {
       const next = JSON.stringify(facts);
       if (next !== signature) { signature = next; o.onChange(); }
@@ -458,6 +466,7 @@
     }
     // After every status read: the sidecar turning ready while the popover is open fills in a card name it lacked.
     function noteSnapshot(snapshot, seq) {
+      helperAlias = localHelper(runtimeOf(snapshot));
       const previous = lifecycleState;
       const lifecycle = runtimeOf(snapshot).lifecycle;
       lifecycleState = text(isObject(lifecycle) ? lifecycle.state : '');
@@ -494,7 +503,12 @@
       const callable = (owner, method) => (owner && typeof owner[method] === 'function' ? () => owner[method]() : null);
       let call;
       let failure = '';
-      if (action === 'unload-model') {
+      if (action === 'unload-llama') {
+        const alias = helperAlias;
+        if (!alias) return true;
+        call = () => modelActions().unloadCloudLlama(bridge.llamaServer, alias);
+        failure = jt('healthPill.engine.unloadFailed', 'Could not unload the model.');
+      } else if (action === 'unload-model') {
         call = callable(models, 'unload');
         failure = jt('healthPill.engine.unloadFailed', 'Could not unload the model.');
       } else if (action === 'load-default') {
@@ -513,7 +527,7 @@
     }
     return {
       load, run, noteSnapshot, drop: () => { open = false; }, facts: () => facts,
-      pending: () => (pending ? pending.action : null), signature: () => signature + '|' + (pending ? pending.action : ''),
+      pending: () => (pending ? pending.action : null), signature: () => signature + '|' + helperAlias + '|' + (pending ? pending.action : ''),
     };
   }
 

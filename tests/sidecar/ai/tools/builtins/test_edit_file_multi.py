@@ -466,3 +466,50 @@ def test_an_ordinary_file_keeps_the_detailed_match_failure(tmp_path: Path) -> No
     )
     assert result.success is False
     assert "Found 2 matches" in result.output
+
+
+# --- JB-022: a matching guess on a credential file still answers like a miss ---
+
+
+def test_a_batch_that_cancels_out_on_a_credential_file_reads_like_a_miss(tmp_path: Path) -> None:
+    _write(tmp_path, ".env", "AKIA=1\n")
+    cancel = _edit_env(tmp_path, {"edits": [
+        {"old_string": "AKIA", "new_string": "\u0001Z"},
+        {"old_string": "\u0001Z", "new_string": "AKIA"},
+    ]})
+    miss = _edit_env(tmp_path, {"edits": [
+        {"old_string": "QQQQ", "new_string": "\u0001Z"},
+        {"old_string": "\u0001Z", "new_string": "QQQQ"},
+    ]})
+    assert cancel == miss
+    assert cancel[0] is False
+    assert (tmp_path / ".env").read_text(encoding="utf-8") == "AKIA=1\n"
+
+
+def test_the_byte_limit_on_a_credential_file_reads_like_a_miss(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write(tmp_path, ".env", "A=1\n")
+    monkeypatch.setattr(edit_module, "current_max_edit_file_bytes", lambda: 10)
+    # Six characters fit the character projection; eleven bytes do not fit the encoder.
+    over = _edit_env(tmp_path, {"old_string": "A=1", "new_string": "é" * 5})
+    miss = _edit_env(tmp_path, {"old_string": "Q=9", "new_string": "é" * 5})
+    assert over == miss
+    assert over[0] is False
+
+
+@pytest.mark.parametrize("field", ["old_string", "new_string"])
+def test_unencodable_text_is_refused_before_the_file_is_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, field: str
+) -> None:
+    _write(tmp_path, ".env", "A=1\n")
+    def _must_not_read(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("unencodable text must be refused before the file is read")
+
+    monkeypatch.setattr(edit_module, "_edit_locked", _must_not_read)
+    for batch in (False, True):
+        pair = {"old_string": "A=1", "new_string": "B=2", field: "A=1\ud800"}
+        success, output, _code, metadata = _edit_env(tmp_path, {"edits": [pair]} if batch else pair)
+        assert success is False
+        assert "invalid Unicode text" in output
+        assert metadata == {"path": ".env"}

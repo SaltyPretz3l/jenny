@@ -89,7 +89,7 @@ test('foldLog: the words for the team default, thinking and a switch turned back
 // ------------------------------------------------------------------ the controls in the conversation
 
 const click = (m, el) => el.dispatchEvent(new m.window.MouseEvent('click', { bubbles: true, cancelable: true }));
-const key = (m, el, name) => el.dispatchEvent(new m.window.KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }));
+const key = (m, el, name, opts = {}) => el.dispatchEvent(new m.window.KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true, ...opts }));
 const node = (member, label, models) => ({ node_id: 'node_' + member, member_id: member, label, online: true, paused: false, busy_slots: 0, slots: 1, models });
 const GPUS = { team_model: 'qwen3.8-27b', nodes: [node(DOT, 'Dot PC', [{ name: 'qwen3.8-27b', thinking: true }]),
   node(MAYA, 'Maya PC', [{ name: 'gemma4-12b', thinking: false }, { name: 'qwen3.8-27b-board', thinking: true }])] };
@@ -105,11 +105,12 @@ const text = (el) => el.textContent.replace(/\s+/g, ' ').trim();
 // What a reader hears: each piece of text on its own, so a row's label and its sub line are not run together.
 const spoken = (el) => { const walk = el.ownerDocument.createTreeWalker(el, 4); const out = []; while (walk.nextNode()) out.push(walk.currentNode.nodeValue.trim()); return out.filter(Boolean).join(' '); };
 
-test('the bar: code, @, attach and the mic, the Tools chip, the hint, the model pill, Send; the shipped classes; no "Jenny answers with"', async (t) => {
+test('the bar: code, @, attach and the mic, a divider, the Tools, Plan and Board chips; then the model pill and Send; the shipped classes; no "Jenny answers with"', async (t) => {
   const m = mount(t, { open: opened(), gpus: GPUS });
   await flush();
-  const parts = [...m.q('[data-conv-box="left"]').children].map((el) => (el.matches('.team-icon-btn') ? 'icon' : [...el.classList].find((c) => /^team-(conv-ctl--|composer__hint)/.test(c))));
-  assert.deepEqual(parts, ['icon', 'icon', 'icon', 'icon', 'icon', 'team-conv-ctl--tools', 'team-conv-ctl--plan', 'team-conv-ctl--board', 'team-composer__hint', 'team-conv-ctl--model']);
+  const parts = [...m.q('[data-conv-box="left"]').children].map((el) => (el.matches('.team-icon-btn') ? 'icon' : [...el.classList].find((c) => /^team-(conv-ctl--|composer__sep)/.test(c))));
+  assert.deepEqual(parts, ['icon', 'icon', 'icon', 'icon', 'icon', 'team-composer__sep', 'team-conv-ctl--tools', 'team-conv-ctl--plan', 'team-conv-ctl--board']);
+  assert.ok(m.q('[data-conv-box="bar"] .team-conv-ctl--model .composer-model-pill'), 'the model pill sits with Ask Jenny and Send');
   assert.ok(m.q('[data-conv-box="bar"] [data-project-action="send"]'));
   assert.deepEqual([chip(m).className, pill(m).className], ['inv-chip composer-tools-chip', 'inv-chip composer-model-pill']);
   assert.deepEqual([text(chip(m)), text(pill(m)), pill(m).title], ['Tools', 'qwen3.8-27b', 'The team default, set by the host in Settings › Team']);
@@ -200,7 +201,7 @@ test('the model picker: Team default first, the models grouped by their PC\'s ow
   const list = m.q('.composer-model-picker-list');
   assert.deepEqual([...list.children].map((el) => text(el)), ['Team default · qwen3.8-27b', 'On Dot’s PC', 'qwen3.8-27b', 'On Maya’s PC', 'gemma4-12b', 'qwen3.8-27b-board']);
   assert.equal(m.q('.composer-model-picker-option.is-active').dataset.prefModel, '', 'the default is the active option');
-  assert.deepEqual([...m.root.querySelectorAll('.composer-model-picker-segment')].map(text), ['Default', 'Low', 'Medium', 'High'], 'the default model thinks');
+  assert.deepEqual([...m.root.querySelectorAll('.composer-model-picker-segments .inv-segmented-option')].map(text), ['Default', 'Low', 'Medium', 'High'], 'the default model thinks');
   assert.equal(text(m.q('.composer-model-popover .inv-popover-footer')), 'Applies to this conversation, for everyone in it. The team default lives in Settings › Team.');
   click(m, option(m, 'gemma4-12b'));
   assert.deepEqual(sent(m), [{ ...ids, preferred_model: 'gemma4-12b', reasoning_effort: 'default' }]);
@@ -212,12 +213,12 @@ test('the model picker: Team default first, the models grouped by their PC\'s ow
   assert.deepEqual(sent(m)[1], { ...ids, preferred_model: 'qwen3.8-27b-board' });
   await flush();
   click(m, pill(m));
-  click(m, m.q('[data-pref-effort="high"]'));
+  click(m, m.q('[data-inv-segmented="teamPrefEffort"] [data-value="high"]'));
   assert.deepEqual(sent(m)[2], { ...ids, reasoning_effort: 'high' });
   await flush();
   assert.equal(text(pill(m)), 'qwen3.8-27b-board · High');
   assert.ok(m.q('.composer-model-popover'), 'the effort segments leave the picker open');
-  key(m, m.q('[data-pref-effort="high"]'), 'ArrowLeft');
+  key(m, m.q('[data-inv-segmented="teamPrefEffort"] [data-value="high"]'), 'ArrowLeft');
   assert.deepEqual(sent(m)[3], { ...ids, reasoning_effort: 'medium' }, 'the arrows step the segments');
   await flush();
   click(m, option(m, ''));
@@ -238,8 +239,8 @@ test('a host with no file access: both switches off and disabled with the reason
   assert.equal(text(chip(m)), 'Toolsoff on this host');
   click(m, chip(m));
   assert.deepEqual(['read', 'write'].map((id) => [switchOf(m, id).disabled, switchOf(m, id).getAttribute('aria-checked')]), [[true, 'false'], [true, 'false']]);
-  assert.equal(m.root.querySelectorAll('.composer-tool-warn').length, 2);
-  assert.equal(text(m.q('.composer-tool-sub')), 'Off on this host: file access on this team host is not available yet');
+  assert.equal(m.root.querySelectorAll('.composer-tool-warn').length, 1, 'the one shared reason (audit X4), not one per row');
+  assert.equal(text(m.q('.composer-tool-common')), 'Off on this host: file access on this team host is not available yet');
   assert.equal(text(m.q('.composer-chat-panel-tally')), '0 of 2 on');
   click(m, switchOf(m, 'read'));
   assert.equal(sent(m).length, 0);
@@ -276,15 +277,19 @@ test('while a turn runs both lock: "Changes apply from the next turn."', async (
   assert.equal(text(m.q('.composer-model-popover .team-conv-ro')), 'Changes apply from the next turn.');
 });
 
-test('a picked model whose PC left: the error dot, the line above, Send held, and the button goes back to the team default', async (t) => {
+test('a picked model whose PC left: the error dot, the line above, Ask Jenny held (Send still posts), and the button goes back to the team default', async (t) => {
   const m = mount(t, { open: opened({ preferred_model: 'qwen3.8-27b-gone', reasoning_effort: 'high' }), gpus: GPUS });
   await flush();
   assert.equal(pill(m).querySelector('.composer-model-pill-dot').classList.contains('status-dot--error'), true);
   assert.equal(spoken(m.q('[data-conv-box="above"]')), 'qwen3.8-27b-gone is offline. Pick another model or use the team default. Use the team default');
-  assert.equal(m.q('[data-conv-box="bar"] [data-project-action="send"]').disabled, true);
   type(m, 'Hello');
+  assert.equal(m.q('[data-conv-box="bar"] [data-project-action="ask"]').disabled, true, 'Ask Jenny is held by the model');
+  assert.equal(m.q('[data-conv-box="bar"] [data-project-action="send"]').disabled, false, 'a post to people is not');
+  key(m, field(m), 'Enter', { ctrlKey: true });
+  assert.equal(m.sent('conversationSend').length, 0, 'Ctrl+Enter asks nothing');
   key(m, field(m), 'Enter');
-  assert.equal(m.sent('conversationSend').length, 0, 'Enter sends nothing either');
+  await flush();
+  assert.equal(m.sent('conversationMessagePost').length, 1, 'Enter posts to the team');
   click(m, pill(m));
   const gone = option(m, 'qwen3.8-27b-gone');
   assert.deepEqual([gone.classList.contains('is-unavailable'), gone.disabled, text(gone.querySelector('.composer-model-picker-meta'))], [true, true, 'offline']);
@@ -292,7 +297,8 @@ test('a picked model whose PC left: the error dot, the line above, Send held, an
   assert.deepEqual(sent(m), [{ ...ids, preferred_model: null }]);
   await flush();
   assert.equal(m.q('[data-conv-box="above"] .team-drive'), null);
-  assert.equal(m.q('[data-conv-box="bar"] [data-project-action="send"]').disabled, false);
+  type(m, 'Again');
+  assert.equal(m.q('[data-conv-box="bar"] [data-project-action="ask"]').disabled, false);
 });
 
 test('review fixes: a model name the host would refuse is not offered; Team default with no listed model keeps the effort', async (t) => {
@@ -343,7 +349,7 @@ test('C15: the write row says each change asks a writer first, and "unless a pro
   const off = mount(t, { open: opened({ file_tools: 'unavailable' }), gpus: GPUS });
   await flush();
   click(off, chip(off));
-  assert.match(text(off.q('[id$="teamPrefSub-write"]')), /^Off on this host/, 'file tools off: the host reason, not a rule sentence');
+  assert.match(text(off.q('[id$="teamPrefCommon"]')), /^Off on this host/, 'file tools off: the host reason, not a rule sentence');
 });
 
 // ------------------------------------------------------------------ paused PCs in the picker (fix P)
@@ -362,27 +368,32 @@ test('P1: a model offered only by a paused PC is a disabled option marked "pause
   assert.ok(option(m, 'qwen3.8-27b').querySelector('[title="Available now"]'), 'a model a ready PC offers keeps it');
   assert.equal(pill(m).querySelector('.composer-model-pill-dot').classList.contains('status-dot--error'), true);
   assert.equal(spoken(m.q('[data-conv-box="above"]')), 'gemma4-12b is paused. Pick another model or use the team default. Use the team default');
-  assert.equal(m.q('[data-conv-box="bar"] [data-project-action="send"]').disabled, true);
+  type(m, 'Hi');
+  assert.equal(m.q('[data-conv-box="bar"] [data-project-action="ask"]').disabled, true);
 });
 
 test('P1: a model one ready PC offers stays available while another PC with it is paused; a paused model nobody picked blocks nothing', async (t) => {
   const both = { team_model: 'qwen3.8-27b', nodes: [paused(DOT, 'Dot PC', THINKS), node(MAYA, 'Maya PC', THINKS)] };
   const a = mount(t, { open: opened({ preferred_model: 'qwen3.8-27b' }), gpus: both });
   await flush();
-  assert.deepEqual([a.q('[data-conv-box="above"] .team-drive'), a.q('[data-conv-box="bar"] [data-project-action="send"]').disabled], [null, false]);
+  type(a, 'Hi');
+  assert.deepEqual([a.q('[data-conv-box="above"] .team-drive'), a.q('[data-conv-box="bar"] [data-project-action="ask"]').disabled], [null, false]);
   const other = { team_model: 'qwen3.8-27b', nodes: [node(DOT, 'Dot PC', THINKS), paused(MAYA, 'Maya PC', [{ name: 'gemma4-12b', thinking: false }])] };
   const b = mount(t, { open: opened(), gpus: other });
   await flush();
-  assert.deepEqual([b.q('[data-conv-box="above"] .team-drive'), b.q('[data-conv-box="bar"] [data-project-action="send"]').disabled], [null, false]);
+  type(b, 'Hi');
+  assert.deepEqual([b.q('[data-conv-box="above"] .team-drive'), b.q('[data-conv-box="bar"] [data-project-action="ask"]').disabled], [null, false]);
 });
 
-test('P3: the team default nobody ready offers draws the line and the error dot but does not hold Send; a ready default draws neither', async (t) => {
+test('P3: the team default nobody ready offers draws the line and the error dot and holds Ask Jenny, not Send; a ready default draws neither', async (t) => {
   const gpus = { team_model: 'qwen3.8-27b', nodes: [paused(DOT, 'Dot PC', THINKS), node(MAYA, 'Maya PC', [{ name: 'gemma4-12b', thinking: false }])] };
   const m = mount(t, { open: opened(), gpus });
   await flush();
   assert.equal(spoken(m.q('[data-conv-box="above"]')), 'The team default, qwen3.8-27b, is not available now. Pick another model.');
   assert.equal(pill(m).querySelector('.composer-model-pill-dot').classList.contains('status-dot--error'), true);
+  type(m, 'Hi');
   assert.equal(m.q('[data-conv-box="bar"] [data-project-action="send"]').disabled, false, 'Send is not held');
+  assert.equal(m.q('[data-conv-box="bar"] [data-project-action="ask"]').disabled, true, 'Ask Jenny is (audit 4a: the default cannot answer)');
   const ok = mount(t, { open: opened(), gpus: GPUS });
   await flush();
   assert.equal(ok.q('[data-conv-box="above"] .team-drive'), null);
@@ -416,4 +427,87 @@ test('C7: Tools chip marks data-chip-idle="true" when unavailable or all tools a
   const unavail = mount(t, { open: opened({ file_tools: 'unavailable' }), gpus: GPUS });
   await flush();
   assert.equal(unavail.q('.composer-tools-chip').getAttribute('data-chip-idle'), 'true', 'unavailable Tools chip is idle');
+});
+
+// ------------------------------------------------------------------ audit C1: the icons draw as strokes
+
+const STROKES = { fill: 'none', stroke: 'currentColor', 'stroke-width': '1.5', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' };
+const strokesOf = (svg) => Object.fromEntries(Object.keys(STROKES).map((name) => [name, svg.getAttribute(name)]));
+
+test('C1: the Tools chip and the panel rows draw their icons as unfilled 1.5px current-colour strokes with round ends', async (t) => {
+  const m = mount(t, { open: opened(), gpus: GPUS });
+  await flush();
+  assert.deepEqual(strokesOf(chip(m).querySelector('svg')), STROKES);
+  click(m, chip(m));
+  const icons = [...m.root.querySelectorAll('.composer-tool-icon svg')];
+  assert.equal(icons.length, 2);
+  for (const svg of icons) assert.deepEqual(strokesOf(svg), STROKES);
+  for (const svg of Object.values(controls.ICONS)) assert.match(svg, /fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/);
+});
+
+// ------------------------------------------------------------------ audit X4: a blocked reason is never cut off
+
+const HOST_REASON = 'Off on this host: file access on this team host is not available yet';
+
+test('X4: when every blocked row has the same host reason it is said once above the rows, in full; the rows keep their labels, counts and switches', async (t) => {
+  const m = mount(t, { open: opened({ file_tools: 'unavailable' }), gpus: GPUS });
+  await flush();
+  click(m, chip(m));
+  const common = m.root.querySelectorAll('.composer-tool-common');
+  assert.equal(common.length, 1);
+  assert.equal(text(common[0]), HOST_REASON);
+  assert.equal(m.root.querySelectorAll('.composer-tool-row .composer-tool-warn').length, 0, 'not repeated in each row');
+  const rows = [...m.root.querySelectorAll('.composer-tool-row')];
+  assert.deepEqual(rows.map((row) => text(row.querySelector('.composer-tool-label'))), ['Read and search files', 'Write and edit files']);
+  assert.deepEqual(rows.map((row) => text(row.querySelector('.composer-tool-count'))), ['4 tools', '3 tools']);
+  for (const id of ['read', 'write']) {
+    assert.equal(switchOf(m, id).disabled, true);
+    assert.equal(switchOf(m, id).getAttribute('aria-describedby'), common[0].id, 'the reason still describes each switch');
+  }
+  assert.equal(common[0].compareDocumentPosition(rows[0]) & m.window.Node.DOCUMENT_POSITION_FOLLOWING, m.window.Node.DOCUMENT_POSITION_FOLLOWING, 'above the rows');
+});
+
+test('X4: reasons that differ stay on their own rows, in full', () => {
+  const doc = new (require('jsdom').JSDOM)('<!doctype html><body><div id="r"></div></body>').window.document;
+  const root = doc.getElementById('r');
+  const make = (rows) => {
+    const ctl = controls.createControls({ root, idPrefix: 'x-', nameOf: (id) => id, projectName: () => 'p', role: () => 'writer', mayWrite: () => true, running: () => false, busy: () => false,
+      session: () => ({ file_tools: 'available', team_tools: { read: true, write: true } }), pool: () => null, change: async () => ({ ok: true }), redraw: () => { root.innerHTML = ctl.box().tools; }, rows });
+    return ctl;
+  };
+  const ctl = make((_v, defaults) => defaults.map((d, i) => ({ ...d, sub: '', warn: i ? 'Only in a Project Chat, where this host can run it' : 'Off on this host: file access is not available yet', blocked: true, disabled: true })));
+  root.innerHTML = ctl.box().tools;
+  ctl.click({ target: root.querySelector('.composer-tools-chip') });
+  assert.equal(root.querySelectorAll('.composer-tool-common').length, 0);
+  assert.deepEqual([...root.querySelectorAll('.composer-tool-row .composer-tool-warn')].map((el) => el.textContent),
+    ['Off on this host: file access is not available yet', 'Only in a Project Chat, where this host can run it']);
+});
+
+// ------------------------------------------------------------------ audit X6: the model picker opens above the writing area
+
+test('X6: the model picker rises above the whole box when there is room above it, and keeps its scope line, its selection and its Escape', async (t) => {
+  const m = mount(t, { open: opened({ preferred_model: 'gemma4-12b' }), gpus: GPUS });
+  await flush();
+  const LIFT = '--team-model-lift';
+  const lift = () => m.root.style.getPropertyValue(LIFT);
+  const proto = m.window.Element.prototype;
+  const real = proto.getBoundingClientRect;
+  let boxTop = 480;
+  proto.getBoundingClientRect = function rect() {
+    if (this.classList.contains('team-composer')) return { top: boxTop, bottom: boxTop + 120, left: 0, right: 800, width: 800, height: 120 };
+    if (this.classList.contains('team-conv-ctl--model')) return { top: 560, bottom: 590, left: 600, right: 760, width: 160, height: 30 };
+    return real.call(this);
+  };
+  t.after(() => { proto.getBoundingClientRect = real; });
+  click(m, pill(m));
+  assert.equal(lift(), '80px', 'the picker rises by how far the pill sits below the box top');
+  assert.ok(m.q('.composer-model-popover .inv-popover-footer'), 'the scope line is in the picker');
+  assert.match(text(m.q('.composer-model-popover .inv-popover-footer')), /Applies to this conversation, for everyone in it/);
+  key(m, m.q('.composer-model-popover .is-active'), 'Escape');
+  assert.deepEqual([m.q('.composer-model-popover'), m.root.ownerDocument.activeElement === pill(m), lift()], [null, true, ''], 'Escape: closed, the pill has the focus, the lift is gone');
+  assert.equal(sent(m).length, 0, 'the selection is untouched');
+  assert.equal(text(pill(m)), 'gemma4-12b');
+  boxTop = 90;
+  click(m, pill(m));
+  assert.equal(lift(), '', 'no room above the box: the picker stays where it was');
 });

@@ -403,3 +403,35 @@ def test_live_result_reads_approval_and_refusal_from_metadata() -> None:
     assert "outcome: refused" in content
     assert "reason: start_failed" in content
     assert "approval: the user approved this call's card" in content
+
+
+def test_a_shell_rows_observed_changes_replay_byte_identically() -> None:
+    # Session review 2026-12-15: the probe's facts are envelope lines, so the
+    # replayed row must carry them or the prompt cache misses on the next turn.
+    call = ToolCallRequest(tool_id="run_command", arguments={"command": "x"}, call_id="call_8")
+    outcome = ToolExecutionOutcome(
+        tool_name="run_command",
+        output="ok",
+        success=True,
+        call_id="call_8",
+        metadata={
+            "effects": "committed",
+            "workspace_changed": True,
+            "git_head_moved_to": "949088f38abc",
+        },
+    )
+    in_turn = tool_result_message(call, outcome, config=_config())
+    history_row = _tool_row(
+        name="run_command",
+        tool_call_id="call_8",
+        content="ok",
+        tool_envelope={
+            "v": 1,
+            "effects": "committed",
+            "workspace_changed": True,
+            "git_head_moved_to": "949088f38abc",
+            "ran_on": resolve_current_date(),
+        },
+    )
+    assert _reframe([history_row])[0]["content"] == in_turn["content"]
+    assert "workspace_changes: observed" in str(in_turn["content"])

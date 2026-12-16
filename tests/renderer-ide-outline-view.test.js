@@ -111,7 +111,9 @@ test('a Markdown file renders the explorer header and a three-level tree in the 
   assert.equal(windows.style.getPropertyValue('--ide-tree-depth'), '2');
   assert.equal(windows.title, 'Windows (heading, line 4)');
   assert.equal(h.row('Guide').getAttribute('aria-expanded'), 'true');
-  assert.equal(h.row('Guide').querySelector('.ide-tree-twisty').textContent, '▾');
+  assert.equal(h.row('Guide').querySelectorAll('.ide-tree-twisty .inv-disclosure-chevron.is-open').length, 1, 'an open parent turns the shared chevron');
+  assert.equal(h.row('Windows').querySelector('.inv-disclosure-chevron'), null, 'a leaf keeps an empty slot');
+  assert.equal(h.row('Windows').querySelector('.ide-tree-twisty').textContent, '');
   assert.equal(h.row('Windows').hasAttribute('aria-expanded'), false, 'a leaf has no expanded state');
   assert.equal(h.host.querySelectorAll('[data-ide-outline-action]').length, 2, 'Sort and Collapse All');
 });

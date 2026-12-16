@@ -97,25 +97,6 @@
   color: var(--text-primary);
 }
 
-.session-row__chevron svg {
-  inline-size: 12px;
-  block-size: 12px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.5;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  transition: transform var(--motion-duration-fast) var(--motion-ease-standard);
-}
-
-.session-row__chevron[aria-expanded="true"] svg {
-  transform: rotate(90deg);
-}
-
-:dir(rtl) .session-row__chevron[aria-expanded="false"] svg {
-  transform: scaleX(-1);
-}
-
 .session-row__children-chip {
   display: inline-flex;
   align-items: center;
@@ -188,8 +169,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .session-row__chevron,
-  .session-row__chevron svg {
+  .session-row__chevron {
     transition: none;
   }
 }

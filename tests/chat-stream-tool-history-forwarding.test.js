@@ -164,3 +164,24 @@ test('an error row is never marked refused, and odd values are not forwarded', (
   assert.equal(message.tool_envelope.approval, undefined);
   assert.equal(message.tool_envelope.ran_on, undefined);
 });
+
+test('the shell probe\'s observed facts ride the envelope; odd values do not', () => {
+  const message = convertToolResultToProviderMessage({
+    role: 'tool',
+    tool_result: {
+      call_id: 'call_s', tool_name: 'run_command', output_text: 'ok', is_error: false,
+      metadata: { effects: 'committed', workspace_changed: false, git_head_moved_to: '949088f38abc' },
+    },
+  });
+  assert.equal(message.tool_envelope.workspace_changed, false);
+  assert.equal(message.tool_envelope.git_head_moved_to, '949088f38abc');
+  const odd = convertToolResultToProviderMessage({
+    role: 'tool',
+    tool_result: {
+      call_id: 'call_o', tool_name: 'run_command', output_text: 'ok', is_error: false,
+      metadata: { workspace_changed: 'yes', git_head_moved_to: 'HEAD~1' },
+    },
+  });
+  assert.equal(odd.tool_envelope.workspace_changed, undefined);
+  assert.equal(odd.tool_envelope.git_head_moved_to, undefined);
+});

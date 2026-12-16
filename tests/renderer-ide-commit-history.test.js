@@ -260,6 +260,7 @@ test('cards render static (no open-commit action) when onGetCommitDiff is absent
   await history.refresh();
   assert.equal(mount.querySelectorAll('.ide-scm-card').length, 1);
   assert.equal(mount.querySelector('[data-ide-scm-action="history-open"]'), null, 'no open action without an opener');
+  assert.equal(mount.querySelectorAll('.ide-scm-card .inv-disclosure-chevron').length, 0, 'a commit that cannot expand has no chevron');
 });
 
 test('cards become clickable and openCommit forwards the full ref', async () => {
@@ -289,6 +290,57 @@ test('limit caps the number of cards rendered', async () => {
   const { mount, history } = controllerSetup({ commits: many, limit: 3 });
   await history.refresh();
   assert.equal(mount.querySelectorAll('.ide-scm-card').length, 3);
+});
+
+// Spec C8 (WORKSPACE_GIT_PANEL_SPEC_2026-12-15): flat rows with a chevron, a
+// "Show 20 more" page, and an unchanged re-render that skips the card models.
+test('a full page reads History (20+), and Show 20 more fetches 40', async () => {
+  const dom = new JSDOM('<!doctype html><body><div data-ide-scm-history></div></body>');
+  const mount = dom.window.document.querySelector('[data-ide-scm-history]');
+  const limits = [];
+  const history = createIdeCommitHistory({
+    onGetLog: async ({ limit }) => {
+      limits.push(limit);
+      return { ok: true, available: true, isRepo: true, commits: Array.from({ length: limit === 20 ? 20 : 31 }, (_v, i) => commit({ sha: `${i}`.padStart(7, 'a') })) };
+    },
+    onGetCommitFiles: async () => ({ ok: true, files: [] }),
+    fileRowInner: () => '',
+    getMount: () => mount, actionButton, nowFn: () => NOW,
+  });
+  await history.refresh();
+  assert.match(mount.textContent, /History \(20\+\)/);
+  const row = mount.querySelector('.ide-scm-card--flat[data-ide-scm-action="history-open"]');
+  assert.equal(row.querySelectorAll('.inv-disclosure-chevron').length, 1, 'one shared chevron on an expandable row');
+  assert.ok(!row.querySelector('.inv-disclosure-chevron').classList.contains('is-open'), 'closed until expanded');
+  assert.equal(row.querySelector('svg'), null, 'no filled triangle');
+  const toggle = mount.querySelector('[data-ide-scm-action="history-toggle"]');
+  assert.equal(toggle.querySelectorAll('.inv-disclosure-chevron.is-open').length, 1, 'the open History header carries one open chevron');
+  assert.ok(mount.querySelector('.ide-scm-history-list--flat'));
+  assert.ok(history.handleAction('history-more', mount.querySelector('[data-ide-scm-action="history-more"]')));
+  await history.refresh();
+  assert.deepEqual(limits.slice(0, 2), [20, 40]);
+  assert.match(mount.textContent, /History \(31\)/);
+  assert.equal(mount.querySelector('[data-ide-scm-action="history-more"]'), null, 'a short page has no more');
+  history.reset();
+  await history.refresh();
+  assert.equal(limits.at(-1), 20, 'a root switch goes back to one page');
+});
+
+test('an unchanged re-render skips the card models', async () => {
+  let reads = 0;
+  const counted = commit();
+  const subject = counted.subject;
+  Object.defineProperty(counted, 'subject', { get: () => { reads += 1; return subject; } });
+  const { history } = controllerSetup({ commits: [counted] });
+  await history.refresh();
+  const after = reads;
+  assert.ok(after > 0);
+  history.render();
+  history.render();
+  assert.equal(reads, after, 'no toCardModels on an identical render');
+  history.toggle();
+  history.toggle();
+  assert.ok(reads > after, 'a real change rebuilds');
 });
 
 // ── Panel integration (the real Source Control panel wiring) ───────────────
@@ -481,8 +533,11 @@ test('an expanded card lists its files; a file, View full diff and Copy hash rou
   await settle();
   const card = host.querySelector('[data-ide-scm-action="history-open"]');
   assert.equal(card.getAttribute('aria-expanded'), 'false');
+  assert.equal(card.querySelectorAll('.inv-disclosure-chevron').length, 1);
+  assert.equal(card.querySelectorAll('.inv-disclosure-chevron.is-open').length, 0);
   card.click();
   await settle();
+  assert.equal(host.querySelectorAll('[data-ide-scm-action="history-open"] .inv-disclosure-chevron.is-open').length, 1, 'an expanded card turns its chevron');
   assert.deepEqual(calls.files, [sha]);
   assert.equal(host.querySelector('[data-ide-scm-action="history-open"]').getAttribute('aria-expanded'), 'true');
   const fileRows = host.querySelectorAll('[data-ide-scm-action="history-file"]');

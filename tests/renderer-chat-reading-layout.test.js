@@ -9,7 +9,8 @@
  *
  *   1  the timeline measure is no wider than 68ch (Narrow) / 92ch (Standard) in
  *      the prose font, and follows its pane, not the viewport;
- *   2  the composer's edges are the measure's edges (1px), at every viewport;
+ *   2  the composer is centred under the measure and min(measure, 120ch) wide in
+ *      Wide, so in Narrow and Standard its edges are the measure's edges (1px);
  *   3  nothing scrolls horizontally except the code block / table that is
  *      oversized, and those never exceed the measure;
  *   4  the composer tools stay on one line;
@@ -25,7 +26,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {
   SKIP, frames, FONT_SCALE_IDS, CHAT_WIDTH_IDS, mountReadingLayout, setReadingAppearance,
-  measureReadingLayout, measureComposerToolbar, createCollector, checkToolbarOneLine, checkPaneReadingLayout, fmt,
+  measureReadingLayout, measureComposerToolbar, createCollector, checkToolbarOneLine, checkPaneReadingLayout, checkComposerUnderMeasure, fmt,
 } = require('./helpers/chat-reading-layout-harness');
 const { withSharedBrowser, closeSharedBrowser } = require('./helpers/layout-shared-browser');
 
@@ -43,7 +44,7 @@ const VIEWPORTS = [
 ];
 
 for (const { name, viewport, split, sidebarCollapsed = false, narrowFloor = true } of VIEWPORTS) {
-  test(`reading layout ${name}: measure within cap, composer = measure, no horizontal scroll, one-line tools`, { skip: SKIP, timeout: 120000 }, async () => {
+  test(`reading layout ${name}: measure within cap, composer under the measure, no horizontal scroll, one-line tools`, { skip: SKIP, timeout: 120000 }, async () => {
     const collector = createCollector();
     await withSharedBrowser(async (browser) => {
       const page = await mountReadingLayout(browser, { viewport, split, sidebarCollapsed });
@@ -96,7 +97,7 @@ const ROOT = path.resolve(__dirname, '..');
 const READING_FLOOR_PX = 320;
 const injectModules = (page, files) => files.reduce((chain, file) => chain.then(() => page.addScriptTag({ content: fs.readFileSync(path.join(ROOT, file), 'utf8') })), Promise.resolve());
 
-test('reading layout: the session bar never covers the measure; the composer keeps its edges', { skip: SKIP, timeout: 180000 }, async () => {
+test('reading layout: the session bar never covers the measure; the composer stays centred under it', { skip: SKIP, timeout: 180000 }, async () => {
   const collector = createCollector();
   await withSharedBrowser(async (browser) => {
     for (const { name, viewport, sidebarCollapsed = false } of VIEWPORTS.filter((cell) => !cell.split)) {
@@ -111,13 +112,18 @@ test('reading layout: the session bar never covers the measure; the composer kee
           await frames(page, 3);
           const box = await page.evaluate(() => {
             const rect = (el) => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, width: r.width, top: r.top, bottom: r.bottom }; };
-            return { cluster: rect(document.getElementById('chatTimelineUtilityCluster')), stage: rect(document.getElementById('chatThreadStage')), measure: rect(document.getElementById('chatTimeline')), composer: rect(document.querySelector('#chatPane0 .composer')) };
+            const prose = document.querySelector('#chatPane0 .chat-entry.assistant .chat-bubble-markdown p');
+            const probe = document.createElement('span');
+            probe.style.cssText = 'display:inline-block;width:1ch;height:1px;';
+            prose.appendChild(probe);
+            const ch = probe.getBoundingClientRect().width;
+            probe.remove();
+            return { ch, cluster: rect(document.getElementById('chatTimelineUtilityCluster')), stage: rect(document.getElementById('chatThreadStage')), measure: rect(document.getElementById('chatTimeline')), composer: rect(document.querySelector('#chatPane0 .composer')) };
           });
           collector.ok(box.cluster.right > box.cluster.left, `${label}: the utility cluster is shown`);
           collector.ok(box.cluster.bottom <= box.stage.top + 0.5, `${label}: the bar ends at ${fmt(box.cluster.bottom)}, above the stage at ${fmt(box.stage.top)}, so nothing covers the measure`);
           collector.ok(box.measure.width >= Math.min(READING_FLOOR_PX, box.stage.width - 2 * 40) - 1, `${label}: the measure keeps its reading width (${fmt(box.measure.width)}px in a ${fmt(box.stage.width)}px pane)`);
-          collector.ok(Math.abs(box.composer.left - box.measure.left) <= 1 && Math.abs(box.composer.right - box.measure.right) <= 1,
-            `${label}: composer [${fmt(box.composer.left)}, ${fmt(box.composer.right)}] keeps the measure's edges [${fmt(box.measure.left)}, ${fmt(box.measure.right)}]`);
+          checkComposerUnderMeasure(collector, label, { composer: box.composer, measure: box.measure, ch: box.ch, chatWidth });
         }
       }
       await page.close();

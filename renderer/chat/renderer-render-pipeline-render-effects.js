@@ -677,7 +677,9 @@
 
     function renderInlineMermaidAfterTimelinePatch(isStreaming, targetRoot = chatTimeline) {
       if (window.markdownUtils && typeof window.markdownUtils.renderInlineMermaidBlocks === 'function') {
-        window.markdownUtils.renderInlineMermaidBlocks(targetRoot, { isStreaming: Boolean(isStreaming) });
+        // The timeline marks the text still being written, so a sketch waits by that mark, not by
+        // being last in a live turn (a turn parked on a plan streams nothing).
+        window.markdownUtils.renderInlineMermaidBlocks(targetRoot, { isStreaming: Boolean(isStreaming), liveTextMarked: true });
       }
       renderMathAfterTimelinePatch(targetRoot);
       decorateCodeAfterTimelinePatch(targetRoot);

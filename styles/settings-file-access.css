@@ -1,0 +1,62 @@
+/* Settings > Permissions > File access (row 252): the heading row, the scope footnote and the one-line rule rows.
+ * Loaded after settings-controls.css so these tie-break over the shared .tools-approval-rule rows. */
+
+/* The heading's hairline runs under the whole row, so the Add button sits on it, not under it. */
+.settings-card .file-access-heading-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding-bottom: var(--space-4);
+  border-bottom: 1px solid var(--settings-shell-muted-border);
+}
+
+.settings-card .file-access-heading-row .settings-group-heading {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+/* "This computer", a muted footnote on its own line above the Project label. */
+.file-access-scope {
+  margin: var(--space-4) 0 var(--space-1);
+  color: var(--text-muted);
+  font-size: var(--font-size-footnote);
+}
+
+/* A rule's path stays on one line; the row's title holds the whole path. */
+.file-access-rule .tools-approval-rule-text {
+  min-width: 0;
+}
+
+.file-access-rule .tools-approval-rule-detail {
+  overflow: hidden;
+  font-family: var(--font-family-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-access-rule[data-stale] .tools-approval-rule-detail {
+  font-family: inherit;
+  white-space: normal;
+}
+
+.file-access-rule-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.file-access-review {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--text-secondary);
+  font-size: var(--font-size-footnote);
+}
+
+.file-access-rule--pending {
+  opacity: 0.85;
+}

@@ -353,6 +353,8 @@ test('the section collapses, remembers the choice, and survives unreadable stora
   assert.ok(count, 'the answerable count is plain text inside the kicker, never a pill beside it');
   assert.equal(count.textContent, '1');
   assert.equal(toggle.querySelector('.attention-inbox__chevron').getAttribute('aria-hidden'), 'true');
+  assert.equal(toggle.querySelectorAll(':scope > .attention-inbox__chevron.inv-disclosure-chevron').length, 1, 'one shared chevron, a direct child of the toggle');
+  assert.equal(toggle.querySelector('.attention-inbox__chevron').textContent, '', 'no triangle glyph');
   assert.equal(toggle.getAttribute('aria-expanded'), 'true');
   toggle.click();
   assert.equal(h.document.querySelector('.attention-inbox__toggle').getAttribute('aria-expanded'), 'false');

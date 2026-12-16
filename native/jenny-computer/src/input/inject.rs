@@ -1,9 +1,13 @@
 //! The one place that calls `SendInput`, and the process-wide record of what it holds down. Every event
 //! goes through [`send`], which records under one lock exactly the events Windows took, so the panic hook,
-//! the watch's notifier and every exit can let go of what is still down.
+//! the watch's notifier and every exit can let go of what is still down. Every event carries this process's
+//! mark in `dwExtraInfo`, so the watch can tell the helper's own injected input from input another program
+//! injects for the owner (a software KVM, the on-screen keyboard), which is the owner's.
 
+use std::collections::hash_map::RandomState;
+use std::hash::BuildHasher;
 use std::mem::size_of;
-use std::sync::{Mutex, MutexGuard, TryLockError};
+use std::sync::{Mutex, MutexGuard, OnceLock, TryLockError};
 use std::time::Duration;
 
 use windows_sys::Win32::Foundation::POINT;
@@ -64,6 +68,19 @@ fn normalise(pixel: i32, origin: i32, size: i32) -> i32 {
     ((offset * 65536 + size - 1) / size).clamp(0, 65535) as i32
 }
 
+/// The mark this process puts on its own input: non-zero, and different on every run (the hasher's keys are
+/// random per process). Hook callbacks read it without locking once it is set.
+pub fn own_mark() -> usize {
+    static MARK: OnceLock<usize> = OnceLock::new();
+    *MARK.get_or_init(|| (RandomState::new().hash_one(()) as usize).max(1))
+}
+
+/// Whether a hooked event is this helper's own: injected and carrying [`own_mark`]. Anything else, injected
+/// or not, is the owner's.
+pub fn is_own(injected: bool, extra_info: usize) -> bool {
+    injected && extra_info == own_mark()
+}
+
 fn mouse(dx: i32, dy: i32, data: u32, flags: u32) -> INPUT {
     INPUT {
         r#type: INPUT_MOUSE,
@@ -74,7 +91,7 @@ fn mouse(dx: i32, dy: i32, data: u32, flags: u32) -> INPUT {
                 mouseData: data,
                 dwFlags: flags,
                 time: 0,
-                dwExtraInfo: 0,
+                dwExtraInfo: own_mark(),
             },
         },
     }
@@ -89,7 +106,7 @@ fn keyboard(scan: u16, flags: u32) -> INPUT {
                 wScan: scan,
                 dwFlags: flags,
                 time: 0,
-                dwExtraInfo: 0,
+                dwExtraInfo: own_mark(),
             },
         },
     }
@@ -274,6 +291,46 @@ mod tests {
             assert!((0..=65535).contains(&n));
             assert_eq!(back(n, origin, size), pixel, "{pixel}");
         }
+    }
+
+    #[test]
+    fn only_injected_input_with_the_mark_is_the_helpers_own() {
+        let mark = own_mark();
+        assert_ne!(mark, 0);
+        assert!(is_own(true, mark));
+        // Injected by another program (a KVM, the on-screen keyboard): the owner's.
+        assert!(!is_own(true, mark.wrapping_add(1)));
+        assert!(!is_own(true, 0));
+        // Real input is never the helper's, whatever it carries.
+        assert!(!is_own(false, mark));
+        assert!(!is_own(false, 0));
+    }
+
+    #[test]
+    fn every_built_input_carries_the_mark() {
+        let mark = own_mark();
+        let key = keyboard(0x1E, KEYEVENTF_SCANCODE);
+        // SAFETY: the union was written as `ki` just above.
+        assert_eq!(unsafe { key.Anonymous.ki }.dwExtraInfo, mark);
+        let click = mouse(0, 0, 0, MOUSEEVENTF_LEFTUP);
+        // SAFETY: the union was written as `mi` just above.
+        assert_eq!(unsafe { click.Anonymous.mi }.dwExtraInfo, mark);
+        // A release goes through the same builders as a press.
+        let up = input_of(
+            Ev::Key {
+                scan: 0x1E,
+                extended: false,
+                down: false,
+            },
+            &Desk {
+                x: 0,
+                y: 0,
+                width: 1000,
+                height: 1000,
+            },
+        );
+        // SAFETY: the union was written as `ki` just above.
+        assert_eq!(unsafe { up.Anonymous.ki }.dwExtraInfo, mark);
     }
 
     #[test]

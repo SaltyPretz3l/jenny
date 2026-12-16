@@ -3,8 +3,9 @@
 // The Settings stop (row 229, phone C9 and C10): where Jenny opens, how this phone is connected, alerts on
 // this phone, and Sign out. Settings of the PC are never edited from here.
 const {
-  el, clear, button, rowButton,
+  el, clear, button, rowButton, fromHtml,
 } = require('../remote-dom');
+const segmentedControl = require('../../inventory/segmented-control');
 
 const OPEN_CHOICES = Object.freeze(['last', 'chats', 'team', 'settings']);
 
@@ -31,6 +32,17 @@ function createSettingsView({
   let problem = '';
   let busy = false;
   let alive = false;
+  let uninstallSegmented = null;
+
+  // A pick on a segmented control (it has already marked itself) reaches the matching preference here.
+  const picks = {
+    'rp-theme': (value) => { if (typeof state.setTheme === 'function') state.setTheme(value); },
+    'rp-text-size': (value) => { if (typeof state.setTextSize === 'function') state.setTextSize(value); },
+  };
+  function onSegmentedChange(event) {
+    const { id, value } = event.detail || {};
+    if (Object.hasOwn(picks, id)) picks[id](value);
+  }
 
   function lan() {
     const session = state.get().session;
@@ -143,22 +155,11 @@ function createSettingsView({
     return fact(doc, jt('remote.pwa.settings.alerts', 'Alerts on this phone'), status, toggle);
   }
 
-  function segmented(doc, { label, choices, current, attr, id, onPick }) {
-    const buttons = choices.map(([value, text]) => {
-      const btn = button(doc, {
-        id,
-        plain: true,
-        className: 'rp-seg__btn',
-        label: text,
-        ariaPressed: value === current,
-        dataset: { [attr]: value },
-      });
-      btn.addEventListener('click', () => { onPick(value); render(); });
-      return btn;
-    });
+  function segmented(doc, { label, choices, current, id }) {
+    const options = choices.map(([value, text]) => ({ value, label: text }));
     return el(doc, 'div', { className: 'rp-segwrap' }, [
       el(doc, 'span', { className: 'rp-seglabel', text: label }),
-      el(doc, 'div', { className: 'rp-seg', attrs: { role: 'group' }, aria: { label } }, buttons),
+      fromHtml(doc, segmentedControl({ id, ariaLabel: label, value: current, options })),
     ]);
   }
 
@@ -200,9 +201,7 @@ function createSettingsView({
             ['light', jt('remote.pwa.settings.themeLight', 'Light')],
           ],
           current: curTheme,
-          attr: 'theme-choice',
-          id: 'set-theme',
-          onPick: (value) => { if (typeof state.setTheme === 'function') state.setTheme(value); },
+          id: 'rp-theme',
         }),
         segmented(doc, {
           label: jt('remote.pwa.settings.textSize', 'Text size'),
@@ -212,9 +211,7 @@ function createSettingsView({
             ['large', jt('remote.pwa.settings.sizeLarge', 'Large')],
           ],
           current: curSize,
-          attr: 'size-choice',
-          id: 'set-size',
-          onPick: (value) => { if (typeof state.setTextSize === 'function') state.setTextSize(value); },
+          id: 'rp-text-size',
         }),
       ]),
       el(doc, 'p', { className: 'rp-heading', text: jt('remote.pwa.settings.openHeading', 'When Jenny opens, show') }),
@@ -251,6 +248,8 @@ function createSettingsView({
   function mount(host) {
     container = host;
     alive = true;
+    uninstallSegmented = segmentedControl.initSegmentedHandlers(host);
+    host.addEventListener('inv-segmented-change', onSegmentedChange);
     render();
     void readPush();
     unsubscribe = state.subscribe(() => { if (alive && !busy) render(); });
@@ -260,6 +259,9 @@ function createSettingsView({
     alive = false;
     if (unsubscribe) unsubscribe();
     unsubscribe = null;
+    if (container) container.removeEventListener('inv-segmented-change', onSegmentedChange);
+    if (uninstallSegmented) uninstallSegmented();
+    uninstallSegmented = null;
     container = null;
   }
 

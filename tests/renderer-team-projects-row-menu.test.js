@@ -56,8 +56,8 @@ test('row 169: a conversation row is a link and a menu button; a running turn is
   assert.equal(label(convLink(h, S1)), 'Palette loader cleanup, running, 2 approvals waiting');
   assert.equal(convRow(h, S1).querySelector('.team-row__trail .team-wait').textContent, '2');
   const fresh = h.view.q('[data-team-tab-action="conv-new"]');
-  assert.equal(fresh.querySelector('.team-row__name').textContent, 'New conversation', 'the plus is in the glyph slot, not in the name');
-  assert.equal(label(fresh), 'New conversation in jenny-site');
+  assert.equal(fresh.querySelector('.team-row__name').textContent, 'New chat', 'the plus is in the glyph slot, not in the name');
+  assert.equal(label(fresh), 'New Project Chat in jenny-site');
   assert.equal(fresh.querySelector('[aria-hidden="true"]').textContent, '+');
 });
 
@@ -330,6 +330,9 @@ test('C10: under a project the pinned chats come first, then the others, then on
   assert.deepEqual([fold.querySelector('.team-row__name').textContent, fold.getAttribute('aria-expanded'), fold.dataset.teamTabAction, label(fold), fold.getAttribute('title')],
     ['Resolved (2)', 'false', 'resolved-fold', 'Resolved (2)', 'Show resolved chats']);
   assert.ok(fold.classList.contains('team-row--link') && fold.dataset.teamProjectRow === 'true', 'a row button like the others');
+  assert.equal(fold.querySelectorAll('.inv-disclosure-chevron').length, 1, 'one shared chevron');
+  assert.equal(fold.querySelector('.inv-disclosure-chevron').classList.contains('is-open'), false, 'folded, it is not turned');
+  assert.equal(fold.querySelector('svg'), null, 'no private SVG chevron');
   assert.equal(convRow(h, S5), null);
 });
 

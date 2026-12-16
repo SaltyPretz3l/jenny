@@ -7,10 +7,7 @@
 .settings-badge,
 .settings-note,
 .select-shell,
-.composer-select-shell,
-.settings-primary,
-.settings-secondary,
-.settings-danger {
+.composer-select-shell {
   transition:
     border-color var(--motion-duration-regular) var(--motion-ease-standard),
     box-shadow var(--motion-duration-regular) var(--motion-ease-standard),
@@ -25,10 +22,7 @@
   .settings-badge,
   .settings-note,
   .select-shell,
-  .composer-select-shell,
-  .settings-primary,
-  .settings-secondary,
-  .settings-danger {
+  .composer-select-shell {
     transition: none;
   }
 }

@@ -546,7 +546,7 @@ test('split view opens generated artifacts in the chat rail and transcript studi
     await waitForUi(window, 20);
     assert.equal(splitScroller.scrollTop, 0);
 
-    doc.querySelector('#artifactReviewPreviewContent [data-artifact-document-view="source"]').click();
+    doc.querySelector('[data-inv-segmented="artifact-view"] [data-value="code"]').click();
     await waitForUi(window, 20);
 
     const splitSourceDocument = doc.querySelector('#artifactReviewPreviewContent .artifact-document');
@@ -570,7 +570,7 @@ test('split view opens generated artifacts in the chat rail and transcript studi
     await waitForUi(window, 40);
     assert.equal(doc.getElementById('chatTopRailTab').getAttribute('aria-selected'), 'true');
     assert.equal(splitPanel.classList.contains('hidden'), false);
-    doc.querySelector('#artifactReviewPreviewContent [data-artifact-document-view="source"]').click();
+    doc.querySelector('[data-inv-segmented="artifact-view"] [data-value="code"]').click();
     await waitForUi(window, 20);
 
     splitEditor.value = '# Split Scratch Plan\n\n- updated';

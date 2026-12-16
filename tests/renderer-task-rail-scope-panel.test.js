@@ -32,6 +32,7 @@ async function bootScoped(board = SCOPE_BOARD, { listed = SCOPE_PROJECTS, chatPr
   // The harness lazy loader only serves the IDE manifest, so hand it the shared project switcher scripts.
   options.windowGlobals = {
     rendererProjectMenu: require('../renderer/features/renderer-project-menu'),
+    rendererProjectCreate: require('../renderer/features/renderer-project-create'),
     rendererProjectSwitcher: require('../renderer/features/renderer-project-switcher'),
   };
   const app = await loadRendererApp(options);

@@ -286,12 +286,12 @@ test('chat column: who else has the board open, by name', async (t) => {
 test('a message sent from the Board names the open board; with no board open it names none', async (t) => {
   const board = teamBoard(1, 'Plan');
   const m = await teamChat(t, { boards: [board] });
-  const send = async (text) => { const field = m.q('[data-board-chat-host] .team-composer__input'); field.value = text; m.q('[data-project-action="send"]').click(); await m.flush(); };
+  const send = async (text) => { const field = m.q('[data-board-chat-host] .team-composer__input'); field.value = text; field.dispatchEvent(new m.window.Event('input', { bubbles: true })); m.q('[data-project-action="send"]').click(); await m.flush(); };
   await send('look at this');
   assert.deepEqual(m.bridge.of('conversationSend').at(-1), { team_id: TEAM, session_id: S1, prompt: 'look at this', board_id: board.id });
   assert.equal(m.q('.team-composer__hint').textContent, 'Jenny can see this board from here. The host and the computer that runs the model can read it.');
   const none = await teamChat(t);
-  await (async () => { none.q('[data-board-chat-host] .team-composer__input').value = 'hello'; none.q('[data-project-action="send"]').click(); await none.flush(); })();
+  await (async () => { const field = none.q('[data-board-chat-host] .team-composer__input'); field.value = 'hello'; field.dispatchEvent(new none.window.Event('input', { bubbles: true })); none.q('[data-project-action="send"]').click(); await none.flush(); })();
   assert.deepEqual(none.bridge.of('conversationSend').at(-1), { team_id: TEAM, session_id: S1, prompt: 'hello' });
   assert.equal(none.q('.team-composer__hint').textContent.includes('Jenny can see this board'), false, 'the hint is for an open board');
 });

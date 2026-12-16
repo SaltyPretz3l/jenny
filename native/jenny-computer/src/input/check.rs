@@ -509,18 +509,23 @@ pub fn check_step(
     check_target(screen, expect, screen.root_at(point))
 }
 
-/// `input.type` and `input.key`: the window in front belongs to the granted program and the focused field
-/// is not a password field.
+/// `input.type` and `input.key`: the window in front belongs to the granted program and Windows says the
+/// focused field is not a password field. No answer is a refusal too (JB-034): a slow or missing UI
+/// Automation answer must not let text into a password box.
 pub fn check_keyboard(gate: Gate, screen: &dyn Screen, expect: &Expect) -> Result<(), ProtoError> {
     check_common(gate, screen, expect, false)?;
     check_target(screen, expect, screen.foreground_root())?;
-    if screen.focused_is_password() == Some(true) {
-        return Err(ProtoError::refused(
+    match screen.focused_is_password() {
+        Some(false) => Ok(()),
+        Some(true) => Err(ProtoError::refused(
             "password_field",
             "the focused field is a password field",
-        ));
+        )),
+        None => Err(ProtoError::refused(
+            "focus_unknown",
+            "Windows could not say whether the focused field is a password field",
+        )),
     }
-    Ok(())
 }
 
 /// `input.focus`, before: the granted window itself may be minimised, but must be the granted program's.

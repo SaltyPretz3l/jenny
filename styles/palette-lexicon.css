@@ -159,7 +159,6 @@
   /* ── Sidebar & item states — brass selection ── */
   --widget-item-active-bg: linear-gradient(180deg, rgba(200, 143, 82, 0.14), rgba(200, 143, 82, 0.04));
   --widget-item-active-border: rgba(200, 143, 82, 0.22);
-  --widget-badge-bg: rgba(243, 237, 228, 0.04);
   --widget-action-bg: rgba(243, 237, 228, 0.04);
   --widget-action-hover-bg: rgba(200, 143, 82, 0.14);
   --widget-action-hover-border: rgba(200, 143, 82, 0.30);
@@ -208,7 +207,6 @@
   --widget-select-option-bg: #171319;
   --widget-select-option-color: #e6ddd0;
   --widget-composer-meta-color: #8a7e71;
-  --widget-composer-scrollbar-color: rgba(200, 143, 82, 0.50);
   --widget-token-pill-bg: rgba(27, 22, 29, 0.66);
   --widget-token-pill-color: #b7aa98;
 
@@ -234,7 +232,6 @@
 
   /* ── Activity states — brass pending, sage success ── */
   --widget-activity-pending-color: #e0b072;
-  --widget-activity-pulse-color: rgba(200, 143, 82, 0.16);
 
   /* ── Attachments ── */
   --widget-attachment-bg: rgba(24, 19, 26, 0.88);

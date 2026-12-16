@@ -15,7 +15,6 @@
   const TOGGLES = ['error', 'warning', 'info', 'activeOnly'];
   const GLYPH_OPEN = '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">';
   const GLYPHS = {
-    chevron: GLYPH_OPEN + '<path d="M5.5 6.5 8 9l2.5-2.5"></path></svg>',
     collapseAll: GLYPH_OPEN + '<path d="M4 3.5 8 7l4-3.5"></path><path d="M4 12.5 8 9l4 3.5"></path></svg>',
     expandAll: GLYPH_OPEN + '<path d="M4 7 8 3.5 12 7"></path><path d="M4 9 8 12.5 12 9"></path></svg>',
   };

@@ -105,3 +105,37 @@ test('row 145 C8: each skipped protected path of a command is listed in the pane
   draw();
   assert.equal(host.querySelectorAll('.team-pop-skipped').length, 2, 'a second draw adds none');
 });
+
+// Row 249 review wave 4: with Details open, a stream tick normalizes the tail and no settled message.
+test('wave 4: a tick that changes only the tail normalizes only the tail; a message with no memo hit is normalized alone', () => {
+  const real = require('../renderer/chat/chat-message-utils').normalizeChatMessages;
+  let normalized = 0;
+  const deps = { normalizeChatMessages: (list, options) => { normalized += list.length; return real(list, options); } };
+  const host = new JSDOM('<!doctype html><body><div id="host"></div></body>').window.document.getElementById('host');
+  const p = createTurnPop({ host, doc: host.ownerDocument, markdown, sessionKey: KEY, deps });
+  const base = toLocalMessages(hostTurn());
+  const live = (text) => liveMessage({ stream: { id: 's1', text, reasoning: [] }, turnId: TURN, model: 'qwen3:30b' });
+  p.render(model([...base, live('Writing')], { live: true }));
+  assert.equal(normalized, base.length + 1, 'the first draw normalizes every message');
+  normalized = 0;
+  p.render(model([...base, live('Writing the description')], { live: true }));
+  assert.equal(normalized, 1, 'the tick normalizes the tail only');
+  assert.match(host.querySelector('[data-streaming-row="true"]').textContent, /Writing the description/);
+  assert.equal(host.querySelectorAll('.tool-call-row').length, 2, 'the settled rows are still drawn');
+  // One message at a time gives the ids the whole list gives: the adapter always sets an id, so no fallback index is involved.
+  assert.equal(base.every((m) => typeof m.id === 'string' && m.id), true);
+  assert.deepEqual(base.map((m) => real([{ ...m, turn_id: TURN }])[0].id), real(base.map((m) => ({ ...m, turn_id: TURN }))).map((m) => m.id));
+});
+
+test('wave 4: a live turn\'s settled rows are drawn again only when their own messages changed', () => {
+  const { countDetailRegistrations } = require('./helpers/team-turn-fixtures');
+  const { host, p } = mount();
+  const base = toLocalMessages(hostTurn());
+  const draw = (messages) => countDetailRegistrations(() => p.render(model(messages, { live: true })));
+  assert.equal(draw(base), 2, 'the first draw builds both tool rows');
+  assert.equal(draw([...base]), 0, 'the same messages build nothing');
+  // The second result is saved again with other words (a new local object under the same id): only its row is built again.
+  const changed = base.map((m) => (m.id === 't4' ? { ...m, tool_result: { ...m.tool_result, output_text: 'const a = 2;' } } : m));
+  assert.equal(draw(changed), 1, 'one row');
+  assert.equal(host.querySelectorAll('.tool-call-row').length, 2);
+});

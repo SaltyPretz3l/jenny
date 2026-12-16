@@ -451,7 +451,7 @@ function view({ projects = listAnswer().projects, conversations = listAnswer().c
   const column = require('../renderer/team/renderer-team-project-column');
   return { column, pv: column.columnView({ team, state: { projects: error ? undefined : projects, conversations, activity, requests: {}, unjoined, error: error || undefined }, channelRows: channels, errorText: () => error }) };
 }
-const helpers = (extra = {}) => ({ channelRow: (channel, o) => `<button data-team-channel="${channel.channel_id}" data-meta="${escapeHtml(o.meta || '')}" aria-label="${escapeHtml(o.title)}">${escapeHtml(o.name)}</button>`, ...extra });
+const helpers = (extra = {}) => ({ channelRow: (channel, o) => `<button data-team-channel="${channel.channel_id}" data-meta="${escapeHtml(o.meta || '')}" aria-label="${escapeHtml(o.title)}">${escapeHtml(o.name)}${o.meta ? `<span>${escapeHtml(o.meta)}</span>` : ''}</button>`, ...extra });
 const channelOf = (id, over = {}) => chatChannel({ channel_id: 'chan_' + id, kind: 'project', ...over });
 const WAITING = { [S1]: { approvals: 2, running: false }, [S2]: { approvals: 1, running: false }, [S3]: { approvals: 4, running: true } };
 
@@ -467,8 +467,8 @@ test('row 221 C3: a conversation row keeps the glyph\'s empty slot; New conversa
   }
   const add = h.view.q('[data-team-tab-action="conv-new"]');
   assert.equal(add.querySelector('.team-row__glyph').textContent, '+');
-  assert.equal(add.querySelector('.team-row__name').textContent, 'New conversation');
-  assert.equal(label(add), 'New conversation in jenny-site');
+  assert.equal(add.querySelector('.team-row__name').textContent, 'New chat', 'P2: the short noun inside the project group');
+  assert.equal(label(add), 'New Project Chat in jenny-site', 'P2: named with the full noun and its project');
 });
 
 test('row 221 C7: a project folded or opened by the member is kept per team and per member, and survives a reload; nothing kept: the first is open', async (t) => {
@@ -551,7 +551,7 @@ test('row 221 C5: waitingIn sums the approvals over the joined projects\' listed
   const unloaded = column.columnView({ team: memberTeam(), state: null });
   assert.deepEqual([column.waitingIn(pv), column.waitingIn(view().pv), column.waitingIn(null), column.waitingIn(unloaded)], [7, 0, 0, 0], 'a conversation that is not listed does not count');
   const entries = column.jumpEntries(pv, helpers());
-  assert.deepEqual(entries.map((e) => e.name), ['jenny-site', '#jenny-site', 'Palette loader cleanup', 'Blog post draft', 'palette-tools', 'Contrast checker'], 'the list\'s order; unjoined left out; no row for a channel the chat rows lack');
+  assert.deepEqual(entries.map((e) => e.name), ['jenny-site', '#general jenny-site', 'Palette loader cleanup', 'Blog post draft', 'palette-tools', 'Contrast checker'], 'the list\'s order; unjoined left out; no row for a channel the chat rows lack');
   const rows = entries.map((e) => dom(h, e.html())); // a row is drawn when asked for
   const projectRow1 = rows[0].querySelector('[data-team-tab-action="project-open"]');
   assert.equal(projectRow1.dataset.projectId, P1);

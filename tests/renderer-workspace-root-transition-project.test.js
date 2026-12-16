@@ -118,6 +118,7 @@ test('the facade loads the project menu + switcher lazily through scriptLoaderUt
       async ensureScript({ src }) {
         loads.push(src);
         if (src.endsWith('renderer-project-menu.js')) windowRef.rendererProjectMenu = require('../renderer/features/renderer-project-menu');
+        else if (src.endsWith('renderer-project-create.js')) windowRef.rendererProjectCreate = require('../renderer/features/renderer-project-create');
         else windowRef.rendererProjectSwitcher = require('../renderer/features/renderer-project-switcher');
         return true;
       },
@@ -129,7 +130,7 @@ test('the facade loads the project menu + switcher lazily through scriptLoaderUt
   const [a, b] = await Promise.all([service.workspaceRootService.getProjectSwitcher(), service.workspaceRootService.getProjectSwitcher()]);
   assert.ok(a);
   assert.equal(a, b, 'one instance per window');
-  assert.deepEqual(loads, ['renderer/features/renderer-project-menu.js', 'renderer/features/renderer-project-switcher.js']);
+  assert.deepEqual(loads, ['renderer/features/renderer-project-menu.js', 'renderer/features/renderer-project-create.js', 'renderer/features/renderer-project-switcher.js']);
   assert.equal(service.workspaceRootService.peekProjectSwitcher(), a);
   await a.refresh();
   assert.equal(a.title(), 'Ascend', 'the switcher reads the same state and shell bridge as the facade');

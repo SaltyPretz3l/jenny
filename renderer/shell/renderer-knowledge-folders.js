@@ -134,8 +134,7 @@
       + '</div>'
       + '<div class="knowledge-folders-row-actions">'
       + resolveActionButton()({
-        plain: true,
-        className: 'settings-secondary knowledge-folders-remove-btn',
+        className: 'knowledge-folders-remove-btn',
         label: isPending ? jt('knowledge.removing', 'Removing…') : jt('common.remove', 'Remove'),
         disabled: isPending,
         dataset: { 'knowledge-folders-action': 'remove', 'root-id': entry.id },
@@ -193,8 +192,6 @@
 
     var browseButtonHtml = hasPicker
       ? actionButton({
-        plain: true,
-        className: 'settings-secondary',
         label: jt('knowledge.browse', 'Browse…'),
         disabled: controlsDisabled,
         dataset: { 'knowledge-folders-action': 'browse' },
@@ -217,8 +214,7 @@
       })
       + browseButtonHtml
       + actionButton({
-        plain: true,
-        className: 'settings-primary',
+        variant: 'primary',
         label: view.addBusy ? jt('knowledge.adding', 'Adding…') : jt('knowledge.addFolder', 'Add folder'),
         disabled: controlsDisabled,
         dataset: { 'knowledge-folders-action': 'add' },

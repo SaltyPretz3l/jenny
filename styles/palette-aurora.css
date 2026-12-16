@@ -169,7 +169,6 @@
   /* Sidebar & item states */
   --widget-item-active-bg: #1e2c3b;
   --widget-item-active-border: rgba(150, 182, 208, 0.18);
-  --widget-badge-bg: rgba(255, 255, 255, 0.04);
   --widget-action-bg: rgba(255, 255, 255, 0.04);
   --widget-action-hover-bg: rgba(95, 211, 160, 0.14);
   --widget-action-hover-border: rgba(95, 211, 160, 0.42);
@@ -223,7 +222,6 @@
   --widget-select-option-bg: var(--bg-surface);
   --widget-select-option-color: #dfe0e3;
   --widget-composer-meta-color: #8197a8;
-  --widget-composer-scrollbar-color: rgba(150, 182, 208, 0.50);
   --widget-token-pill-bg: rgba(22, 22, 26, 0.66);
   --widget-token-pill-color: #b0b0b6;
 
@@ -257,7 +255,6 @@
 
   /* Activity states */
   --widget-activity-pending-color: #86e6bd;
-  --widget-activity-pulse-color: rgba(95, 211, 160, 0.16);
 
   /* Attachments */
   --widget-attachment-bg: rgba(22, 22, 26, 0.88);

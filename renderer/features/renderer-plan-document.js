@@ -31,7 +31,7 @@
   function normalizePlanDocument(value) {
     const source = value && typeof value === 'object' ? value : {};
     const steps = (Array.isArray(source.steps) ? source.steps : [])
-      .map((step) => bounded(typeof step === 'string' ? step : step?.summary, 300))
+      .map((step) => bounded(typeof step === 'string' ? step : step?.summary, 400))
       .filter(Boolean).slice(0, 20);
     const state = bounded(source.transition || source.state || source.status || 'pending', 40).toLowerCase();
     return {
@@ -97,9 +97,13 @@
     return lead ? span('lead', lead) + (detail ? span('detail', detail) : '') : span('plain', detail);
   }
 
+  // The shared trailing chevron (renderer/inventory/inventory.css): a receipt's summary is a flex line, so the mark is
+  // a span at the end of its meta rather than the summary's own pseudo-element; it turns up while the receipt is open.
+  const TRAILING_CHEVRON = '<span class="inv-disclosure-chevron inv-disclosure-chevron--trailing" aria-hidden="true"></span>';
+
   function sectionsMarkup(plan, escapeHtml, options) {
     const renderMarkdown = options?.renderMarkdown || ((text) => `<p>${escapeHtml(text)}</p>`);
-    const section = (name, open, label, body) => `<details class="plan-document__section" data-plan-section="${name}"${open ? ' open' : ''}><summary>${escapeHtml(label)}</summary>${body}</details>`;
+    const section = (name, open, label, body) => `<details class="plan-document__section inv-disclosure" data-plan-section="${name}"${open ? ' open' : ''}><summary>${escapeHtml(label)}</summary>${body}</details>`;
     return (plan.notes ? section('notes', plan.notes.length <= NOTES_OPEN_MAX, jt('chat.planDocument.notesLabel', 'Notes'),
       `<div class="plan-document__section-body plan-document__notes markdown-body chat-bubble-markdown" dir="auto">${renderMarkdown(plan.notes)}</div>`) : '')
       + (plan.verification ? section('check', true, jt('chat.planDocument.checkLabel', 'How it gets checked'),
@@ -118,13 +122,16 @@
     };
   }
 
+  // options.stateLabel: the caller's words for the state (Team names who decided and when); options.buildSlot: false
+  // leaves out an accepted plan's Build it slot (a surface that builds another way, or not at all).
   function collapsedReceiptMarkup(value, options) {
     const plan = normalizePlanDocument(value);
     const escapeHtml = options?.escapeHtml || escapeFallback;
+    const ownLabel = typeof options?.stateLabel === 'string' && options.stateLabel ? escapeHtml(options.stateLabel) : '';
     return `<details class="plan-document-receipt" data-plan-document="true" data-plan-state="${escapeHtml(plan.state)}">`
-      + `<summary><span>${escapeHtml(plan.title)}</span><span class="plan-document-receipt__meta"><span class="plan-document-receipt__state">${plan.plan_edited ? `${escapeHtml(jt('artifacts.plan.editedPrefix', 'edited'))} &middot; ` : ''}${escapeHtml(stateLabel(plan.state))}</span>`
-      + (plan.state === 'accepted' && plan.plan_id ? `<span data-plan-build-accepted data-plan-id="${escapeHtml(plan.plan_id)}"></span>` : '')
-      + '</span></summary>'
+      + `<summary><span>${escapeHtml(plan.title)}</span><span class="plan-document-receipt__meta"><span class="plan-document-receipt__state">${ownLabel || `${plan.plan_edited ? `${escapeHtml(jt('artifacts.plan.editedPrefix', 'edited'))} &middot; ` : ''}${escapeHtml(stateLabel(plan.state))}`}</span>`
+      + (plan.state === 'accepted' && plan.plan_id && options?.buildSlot !== false ? `<span data-plan-build-accepted data-plan-id="${escapeHtml(plan.plan_id)}"></span>` : '')
+      + `${TRAILING_CHEVRON}</span></summary>`
       + '<div class="plan-document-receipt__body">'
       + (plan.summary ? `<p class="plan-document__summary" dir="auto">${planInlineMarkup(plan.summary, escapeHtml)}</p>` : '')
       + `<ol class="plan-document__steps">${plan.steps.map((step) => `<li><span class="plan-document__step-text" dir="auto">${planStepInnerMarkup(step, escapeHtml)}</span></li>`).join('')}</ol>`
@@ -140,31 +147,41 @@
     const ask = plan.feedback && plan.feedback !== NO_FEEDBACK_PLACEHOLDER
       ? `<span class="plan-version-line__ask" dir="auto">${esc(jt('artifacts.plan.youAsked', 'You asked: {feedback}', { feedback: plan.feedback }))}</span>` : '';
     return `<details class="plan-document-receipt plan-version-line" data-plan-document="true" data-plan-state="superseded"><summary><span class="plan-version-line__name">${esc(jt('artifacts.plan.versionLine', 'Plan, version {number}', { number: version }))}</span>`
-      + `${ask}<span class="plan-document-receipt__meta"><span class="plan-document-receipt__state">${esc(stateLabel(plan.state))}</span></span></summary>`
+      + `${ask}<span class="plan-document-receipt__meta"><span class="plan-document-receipt__state">${esc(stateLabel(plan.state))}</span>${TRAILING_CHEVRON}</span></summary>`
       + body.slice(body.indexOf('<div class="plan-document-receipt__body">'));
   }
 
   // options.version: place among the turn's plans; options.latest: the session's latest plan, which
   // stays a full card with Build it (no editing) when its reply stopped before a decision.
+  // A pending plan, row 249: options.readOnly draws it without the editing hooks (title, steps, reorder, add a step);
+  // options.actions: a string is the caller's own (trusted) decision markup inside the decision bar; false leaves the bar
+  // out (a reader who cannot decide); absent (or anything else) is the default bar. options.tailHtml: trusted caller markup
+  // drawn just before the closing </section> of a pending or stopped-latest plan.
   function fullDocumentMarkup(value, options) {
     const plan = normalizePlanDocument(value);
     const version = options?.version || 1;
     if (plan.state === 'superseded') return versionLineMarkup(plan, version, options);
-    const edit = plan.state === 'pending';
-    if (!edit && !(plan.state === 'abandoned' && options?.latest && plan.plan_id)) return collapsedReceiptMarkup(plan, options);
+    const pending = plan.state === 'pending';
+    if (!pending && !(plan.state === 'abandoned' && options?.latest && plan.plan_id)) return collapsedReceiptMarkup(plan, options);
+    const edit = pending && options?.readOnly !== true;
     const escapeHtml = options?.escapeHtml || escapeFallback;
     const approvalRef = plan.approval_id || plan.tool_call_id;
     const editable = (label) => (edit ? ` role="button" tabindex="0" aria-label="${escapeHtml(label)}"` : '');
+    const actionsHtml = typeof options?.actions === 'string' ? options.actions : '';
+    const decisionBar = options?.actions === false ? ''
+      : '<div class="plan-document__decision" role="status" aria-live="polite"><span class="plan-document__edited-chip" data-plan-edited hidden>' + escapeHtml(jt('artifacts.plan.edited', 'Plan edited')) + `</span><div data-plan-actions>${actionsHtml}</div></div>`;
     return `<section class="plan-document" data-plan-document="true" data-plan-state="${plan.state}" data-approval-ref="${escapeHtml(approvalRef)}">`
       + '<header class="plan-document__header"><span class="plan-document__eyebrow">' + escapeHtml(version > 1 ? jt('artifacts.plan.eyebrowVersion', 'Plan · version {number}', { number: version }) : jt('artifacts.document.plan', 'Plan')) + '</span><span class="plan-document__rule" aria-hidden="true"></span>'
       + `<span class="plan-document__meta" data-plan-files-read-count="${plan.files_read.length}">${escapeHtml(jt('artifacts.plan.stepCount', '{count} steps', { count: plan.steps.length }))}${plan.files_read.length ? ` · ${escapeHtml(jt('artifacts.plan.filesRead', '{count} files read', { count: plan.files_read.length }))}` : ''}</span></header>`
       + `<h3 class="plan-document__title"${edit ? ' data-plan-title' : ''} dir="auto"${editable(jt('artifacts.plan.editTitleLabel', 'Edit plan title'))}>${escapeHtml(plan.title)}</h3>`
       + (plan.summary ? `<p class="plan-document__summary" dir="auto">${planInlineMarkup(plan.summary, escapeHtml)}</p>` : '')
       + `<ol class="plan-document__steps">${plan.steps.map((step, index) => `<li${edit ? ` draggable="true" data-plan-step-index="${index}"` : ''}><span class="plan-document__step-text"${edit ? ` data-plan-step-text data-plan-step-raw="${escapeHtml(step)}"` : ''} dir="auto"${editable(jt('artifacts.plan.editStepLabel', 'Edit step {number}', { number: index + 1 }))}>${planStepInnerMarkup(step, escapeHtml)}</span>${edit ? '<span class="plan-document__step-controls" data-plan-step-controls></span>' : ''}</li>`).join('')}</ol>`
-      + (edit ? '<div class="plan-document__add-step" data-plan-add-step></div>' : '')
+      // A read-only pending plan keeps the add-step row as the spacer it is (its negative margin sets the gap), unhooked.
+      + (pending ? `<div class="plan-document__add-step"${edit ? ' data-plan-add-step' : ''}></div>` : '')
       + sectionsMarkup(plan, escapeHtml, options)
-      + (edit ? '<div class="plan-document__decision" role="status" aria-live="polite"><span class="plan-document__edited-chip" data-plan-edited hidden>' + escapeHtml(jt('artifacts.plan.edited', 'Plan edited')) + '</span><div data-plan-actions></div></div>'
+      + (pending ? decisionBar
         : `<div class="plan-document__decision"><p class="plan-document__stopped-note" dir="auto">${escapeHtml(jt('artifacts.plan.stoppedNote', 'The reply stopped before you decided. The plan is kept: build it, or send a message to keep planning.'))}</p><span data-plan-build-accepted data-plan-id="${escapeHtml(plan.plan_id)}"></span></div>`)
+      + (typeof options?.tailHtml === 'string' ? options.tailHtml : '')
       + '</section>';
   }
 

@@ -37,6 +37,8 @@
   /** Each frame holds tens of MB (plan 5.2), so only this many stay up; see parkFarthest. */
   const MAX_LIVE_FRAMES = 8;
   const CODE_SELECTOR = 'pre > code.language-sketch';
+  // Text still being written; the chat timeline marks it (renderer-turn-row-render-utils.js), Team's live region does not.
+  const LIVE_TEXT_SELECTOR = '.chat-bubble-streaming, [data-streaming-bubble], [data-streaming-row]';
   const RETRYABLE = new Set(['timeout', 'unavailable']);
   // The frame's messages, checked, and its problems as words. The loader brings it in first.
   const messages = globalThis.rendererSketchFrameMessages
@@ -510,16 +512,18 @@
   }
 
   /**
-   * Finds the sketch code blocks in `container` and draws each when it comes near the viewport. The
-   * last block is left alone while its message is still streaming. A block whose markup was rebuilt
-   * from a string (a row the timeline put back) starts again.
+   * Finds the sketch code blocks in `container` and draws each when it comes near the viewport. A block
+   * inside text still being written waits. A surface that does not mark its live text (Team) passes
+   * isStreaming, and then its last block waits too; the chat timeline marks it and passes liveTextMarked,
+   * since its live turn can hold finished text with nothing streaming (a plan waiting on the owner).
+   * A block whose markup was rebuilt from a string (a row the timeline put back) starts again.
    */
   function renderInline(container, options) {
     if (!container || typeof container.querySelectorAll !== 'function') return;
     prune();
-    const blocks = findBlocks(container);
+    const blocks = findBlocks(container).filter((block) => !block.closest(LIVE_TEXT_SELECTOR));
     if (!blocks.length) return;
-    const isStreaming = Boolean(options && options.isStreaming);
+    const isStreaming = Boolean(options && options.isStreaming && !options.liveTextMarked);
     const IOCtor = typeof globalThis !== 'undefined' ? globalThis.IntersectionObserver : null;
     if (typeof IOCtor === 'function' && !lazyObserver) {
       observedBlocks = new Set();

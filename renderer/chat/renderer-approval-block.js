@@ -422,7 +422,7 @@
       // not what survived the clip.
       const lineCount = commandText.split('\n').length;
       commandMarkup = lineCount > 1
-        ? `<details class="tool-approval-disclosure"><summary>`
+        ? `<details class="tool-approval-disclosure inv-disclosure"><summary>`
           + `${escapeHtml(jt('approval.block.showAllLines', 'Show all {count} {unit}', { count: lineCount, unit: commandUnitNoun(toolName) }))}</summary>${quoted}</details>`
         : quoted;
     }

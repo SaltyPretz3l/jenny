@@ -182,13 +182,14 @@ def _run_once(
 
 def _run_with_runtime_recovery(
     code: str, workspace: WorkspaceGuard, config: Any
-) -> tuple[Any, Path, Path | None]:
-    """Run once; when the runtime itself failed, forget its import stamp and run once more.
+) -> tuple[tuple[Any, Path, Path | None], bool]:
+    """Run once; when the runtime itself failed, forget its import stamp.
 
     A restart trusts a stamp that says the runtime's packages import, so a package
-    that vanished since is only noticed here: the code reports one of the runtime's
-    own modules missing, or the exec wrapper never produced a result. The code's own
-    errors never reach the retry.
+    that vanished since is only noticed here. When the exec wrapper died importing
+    the runtime, no code ran, so it runs once more. When the code itself reported one
+    of the runtime's modules missing, it may already have done work: it is never run
+    again (JB-021); the second value says the next call repairs the runtime.
     """
     try:
         outcome = _run_once(code, workspace, config)
@@ -197,14 +198,12 @@ def _run_with_runtime_recovery(
             raise
     else:
         raw_payload = getattr(outcome[0], "payload", None)
-        if not (isinstance(raw_payload, dict) and is_runtime_import_fault(raw_payload.get("error"))):
-            return outcome
-        try:
-            outcome[0].cleanup()
-        except Exception:  # noqa: BLE001 - the retry's own result is what matters.
-            logger.warning("Python runtime scratch cleanup failed before a retry.")
+        missing = isinstance(raw_payload, dict) and is_runtime_import_fault(raw_payload.get("error"))
+        if missing:
+            invalidate_runtime_validation_stamp(config)
+        return outcome, missing
     invalidate_runtime_validation_stamp(config)
-    return _run_once(code, workspace, config)
+    return _run_once(code, workspace, config), False
 
 
 def python_execute_tool(
@@ -236,8 +235,8 @@ def python_execute_tool(
     sandbox_result = None
     call_started_at = time.time()
     try:
-        sandbox_result, authority_root, scratch_root = _run_with_runtime_recovery(
-            code, workspace, config
+        (sandbox_result, authority_root, scratch_root), runtime_repair = (
+            _run_with_runtime_recovery(code, workspace, config)
         )
         payload, trusted_attachments = format_python_output(
             sandbox_result.payload,
@@ -262,7 +261,11 @@ def python_execute_tool(
             metadata={} if success or payload.get("error") is None else {
                 "failure_class": "precondition_unmet",
                 "remediation": (
-                    "The code raised an error; the traceback is in the result. Fix the "
+                    "A package of Jenny's Python runtime was missing; it is repaired before "
+                    "the next run. The code ran up to that import, so check what it already "
+                    "did, then run it again."
+                    if runtime_repair
+                    else "The code raised an error; the traceback is in the result. Fix the "
                     "code and run it again."
                 ),
             },

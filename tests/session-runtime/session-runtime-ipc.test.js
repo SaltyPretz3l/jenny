@@ -20,6 +20,7 @@ const METHOD_PATHS = [
   'projects.adoptWorkspace',
   'projects.delete',
   'projects.chooseRoot',
+  'projects.createFromFolder',
   'projects.revealFolder',
   'permissionReview.getState',
   'permissionReview.resolve',
@@ -43,6 +44,7 @@ test('preload contract exposes the closed project and permission-review invoke s
   await bridge.projects.adoptWorkspace({ session_id: 'sess_one' });
   await bridge.projects.delete({ project_id: 'project_alpha' });
   await bridge.projects.chooseRoot({ project_id: 'project_alpha', expected_root_revision: 1 });
+  await bridge.projects.createFromFolder({});
   await bridge.projects.revealFolder({ project_id: 'project_alpha' });
   await bridge.permissionReview.getState();
   await bridge.permissionReview.resolve({ review_id: 'review_one', decision: 'dismiss' });
@@ -65,6 +67,7 @@ test('desktop registration forwards snake-case payloads and denies untrusted sen
     adoptWorkspaceSession: (payload) => { calls.push(['adopt', payload]); return { ok: true }; },
     deleteProject: (payload) => { calls.push(['delete', payload]); return { ok: true }; },
     chooseProjectRoot: (payload) => { calls.push(['choose', payload]); return { ok: true }; },
+    createProjectFromFolder: (payload) => { calls.push(['createFromFolder', payload]); return { ok: true }; },
     revealProjectFolder: (payload) => { calls.push(['reveal', payload]); return { ok: true }; },
     getPermissionReviewState: () => ({ pending_count: 0, pending: [], history: [] }),
     resolvePermissionReview: (payload) => { calls.push(['resolve', payload]); return { ok: true }; },
@@ -187,6 +190,40 @@ test('projects.chooseRoot opens the folder picker in main and hands the applicat
   assert.deepEqual(dialogCalls[0][1].properties, ['openDirectory']);
   assert.equal(dialogCalls[0][1].defaultPath, 'D:/Projects');
   assert.equal(typeof dialogCalls[0][1].title, 'string');
+});
+
+test('row 251: projects.createFromFolder opens the folder picker in main; an untrusted sender never reaches it', async () => {
+  const handlers = new Map();
+  const received = [];
+  const dialogCalls = [];
+  registerSessionRuntimeIpcHandlers({ handle: (channel, handler) => handlers.set(channel, handler) }, {
+    applicationService: {
+      listProjects: () => ({ ok: true, projects: [] }),
+      async createProjectFromFolder(payload, { pickFolder }) {
+        received.push(payload);
+        return { ok: true, picked: await pickFolder({}) };
+      },
+    },
+    dialog: {
+      showOpenDialog: async (window, options) => {
+        dialogCalls.push(options);
+        return { canceled: false, filePaths: ['D:/Home/Kitchen renovation'] };
+      },
+    },
+    getMainWindow: () => ({ id: 'main-window' }),
+    authorization: {
+      authorize: (event) => event?.trusted === true,
+      unauthorizedResult: () => ({ ok: false, authorized: false, code: 'ipc_sender_unauthorized' }),
+    },
+  });
+  assert.equal(getBridgeChannel('projects.createFromFolder'), 'projects:create-from-folder');
+  const create = handlers.get('projects:create-from-folder');
+  assert.equal((await create({ trusted: false }, {})).authorized, false);
+  assert.deepEqual(received, []);
+  const result = await create({ trusted: true }, {});
+  assert.deepEqual(received, [{}]);
+  assert.deepEqual(result.picked, { canceled: false, path: 'D:/Home/Kitchen renovation' });
+  assert.deepEqual(dialogCalls[0].properties, ['openDirectory']);
 });
 
 test('projects.list prefers the status-bearing async list when the application offers it', async () => {

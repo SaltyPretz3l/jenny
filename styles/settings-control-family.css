@@ -4,9 +4,12 @@
  * and one hover; every control shows the same keyboard-only focus ring; a switch
  * has a 28 px target and an off edge that reads. Loaded after settings-rows.css. */
 
-/* The Models services drawer mounts on <body>: same scope note as settings-rows.css. */
+/* The Models services drawer mounts on <body>, and the Team project page lays out the same rows outside
+   .settings-view: without the tokens there a row's dropdown and segmented control lose their edge, corner
+   and surface (a white square box, a white dropdown list). */
 .settings-view,
-#modelServicesDrawer {
+#modelServicesDrawer,
+.team-page {
   /* Follows the text-size setting, like the control widths in settings-rows.css. */
   --settings-control-height: calc(34px * var(--font-scale, 1.2) / 1.2);
   --settings-control-radius: var(--radius-base);
@@ -21,7 +24,7 @@
   padding-block: 0;
   border-color: var(--settings-control-border);
   border-radius: var(--settings-control-radius);
-  background-color: var(--settings-control-bg);
+  background-color: var(--inv-select-surface);
   transition: border-color var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
@@ -37,6 +40,14 @@
 .settings-field--row:not([data-state="error"]) .inv-select-field-control:hover:not(:disabled),
 .settings-field:not([data-state="error"]) .settings-field-number .inv-number-input-control:hover:not(:has(:disabled)) {
   border-color: var(--settings-control-border-hover);
+}
+
+/* Row 255: an open dropdown list draws an accent edge (the recessed field, styles/components/inventory-fields.css). */
+@supports (appearance: base-select) {
+  .settings-field--row:not([data-state="error"]) .inv-select-field-control:open,
+  .team-set-inline > .inv-select-field .inv-select-field-control:open {
+    border-color: color-mix(in srgb, var(--accent) 65%, var(--settings-control-border));
+  }
 }
 
 /* The ring is for the keyboard: a mouse click on a dropdown shows none. */

@@ -384,6 +384,14 @@ function convertToolResultToProviderMessage(message) {
   // and the local date the call ran: history rows carry no time otherwise.
   if (metadata && typeof metadata === 'object' && !Array.isArray(metadata)) {
     if (metadata.approval === 'approved') providerMessage.tool_envelope.approval = 'approved';
+    // The shell probe's observed facts, so a replayed row frames like the live one.
+    if (typeof metadata.workspace_changed === 'boolean') {
+      providerMessage.tool_envelope.workspace_changed = metadata.workspace_changed;
+    }
+    if (typeof metadata.git_head_moved_to === 'string'
+      && /^[0-9a-f]{7,64}$/.test(metadata.git_head_moved_to)) {
+      providerMessage.tool_envelope.git_head_moved_to = metadata.git_head_moved_to;
+    }
     if (metadata.status === 'refused' && tr.is_error !== true) {
       const reason = typeof metadata.reason === 'string' ? metadata.reason.trim() : '';
       providerMessage.tool_envelope.refused_reason = reason || 'refused';

@@ -342,8 +342,6 @@
   animation: none;
   color: var(--text-secondary);
 }
-/* The app's caret, turned the way every other open row turns it. */
-.chat-timeline[data-transcript-view="thinking"] .turn-activity-row.now-line[aria-expanded="true"] .tool-call-disclosure { transform: rotate(-135deg); }
 
 /* Separate thinking slot (.now-thought-shell): sits below Thinking while live, and
    above the live tool/wait row once settled (owner pick D1 A, 2026-12-10). */
@@ -404,7 +402,6 @@
 }
 .chat-timeline[data-transcript-view="thinking"] .now-thought-header[aria-expanded="true"] .now-thought-header-preview { display: none; }
 .chat-timeline[data-transcript-view="thinking"] .now-thought-header .tool-call-disclosure { margin-inline-start: var(--space-1); }
-.chat-timeline[data-transcript-view="thinking"] .now-thought-header[aria-expanded="true"] .tool-call-disclosure { transform: rotate(-135deg); }
 
 /* Soft quiet tray, flush left edge, full chat column width (--content-column-width), compact
    auto height capped at 6 lines (PO reviews 2026-12-10, 2026-12-11 F2). */

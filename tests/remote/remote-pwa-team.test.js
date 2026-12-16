@@ -218,7 +218,7 @@ test('the message field says exactly what it is for and nothing else is added be
   const placeholder = (r) => r.q('[data-role="field"] .inv-text-field-control').placeholder;
   const project = await mountRoom(PROJECT_ROOM);
   assert.equal(placeholder(project), 'Message the project, or @Jenny');
-  assert.equal(placeholder(await mountRoom(CHANNEL_ROOM)), 'Message the project, or @Jenny');
+  assert.equal(placeholder(await mountRoom(CHANNEL_ROOM)), 'Message #team, or @Jenny');
   assert.equal(placeholder(await mountRoom(DM_ROOM)), 'Message Ana');
   const composer = project.q('[data-role="composer"]');
   const copy = composer.cloneNode(true);

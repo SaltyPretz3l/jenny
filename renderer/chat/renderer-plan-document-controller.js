@@ -27,6 +27,8 @@
     // Keyed by approval ref; a row re-render rebuilds the DOM from the plan document.
     const sectionFolds = new Map();
     const drafts = new Map();
+    // Keep planning's field per approval ref: { open, text }, so a redraw or a Cancel keeps the words.
+    const feedbackDrafts = new Map();
     let editSequence = 0;
 
     function remember(map, key, value) {
@@ -112,8 +114,8 @@
     function editStep(host, state, index) {
       const text = host.querySelector(`[data-plan-step-index="${index}"] [data-plan-step-text]`);
       const previous = state.working.steps[index] || '';
-      beginInputEdit(text, previous, 300, (rawValue) => {
-        const next = rawValue == null ? previous : String(rawValue).trim().slice(0, 300);
+      beginInputEdit(text, previous, 400, (rawValue) => {
+        const next = rawValue == null ? previous : String(rawValue).trim().slice(0, 400);
         if (!next && state.working.steps.length > 1) state.working.steps.splice(index, 1);
         else state.working.steps[index] = next || previous;
         renderSteps(host, state);
@@ -245,6 +247,7 @@
         .then((accepted) => {
           if (!accepted) throw new Error('Plan decision was already resolved.');
           drafts.delete(ref);
+          feedbackDrafts.delete(ref);
           return true;
         })
         .catch((error) => {
@@ -278,30 +281,74 @@
       }
       planStates.set(host, state);
       const removeEditing = installPlanEditing(host, state);
-      actions.innerHTML = '<span class="plan-document__actions-group">'
-        + button({ label: jt('chat.planDocument.keepPlanning', 'Keep planning'), variant: 'ghost', size: 'sm', dataset: { 'plan-decision': 'feedback' } })
-        + button({ label: jt('chat.planDocument.looksGoodNotYet', 'Looks good, not yet'), variant: 'ghost', size: 'sm', dataset: { 'plan-decision': 'accepted' } })
-        + '</span><span class="plan-document__actions-group">'
-        + button({ label: jt('chat.planDocument.buildWithoutAsking', 'Build it, auto mode'), variant: 'secondary', size: 'sm', dataset: { 'plan-decision': 'approved_auto' } })
-        + button({ label: jt('chat.planDocument.buildIt', 'Build it'), variant: 'primary', size: 'sm', dataset: { 'plan-decision': 'approved' } })
-        + '</span>';
-      const onClick = (event) => {
-        const target = event.target.closest('[data-plan-decision]');
-        if (!target || !actions.contains(target) || host.dataset.planSubmitting === 'true') return;
-        const decision = target.dataset.planDecision;
-        if (decision === 'feedback') {
-          actions.innerHTML = field({ id: `plan-feedback-${String(host.dataset.approvalRef || 'plan').replace(/[^A-Za-z0-9_-]/g, '-')}`,
+      const showDecisions = (focus) => {
+        actions.innerHTML = '<span class="plan-document__actions-group">'
+          + button({ label: jt('chat.planDocument.keepPlanning', 'Keep planning'), variant: 'ghost', size: 'sm', dataset: { 'plan-decision': 'feedback' } })
+          + button({ label: jt('chat.planDocument.looksGoodNotYet', 'Looks good, not yet'), variant: 'ghost', size: 'sm', dataset: { 'plan-decision': 'accepted' } })
+          + '</span><span class="plan-document__actions-group">'
+          + button({ label: jt('chat.planDocument.buildWithoutAsking', 'Build it, auto mode'), variant: 'secondary', size: 'sm', dataset: { 'plan-decision': 'approved_auto' } })
+          + button({ label: jt('chat.planDocument.buildIt', 'Build it'), variant: 'primary', size: 'sm', dataset: { 'plan-decision': 'approved' } })
+          + '</span>';
+        if (focus) actions.querySelector('[data-plan-decision="feedback"]')?.focus();
+      };
+      // Keep planning's field: Cancel or Escape goes back; what was typed is kept until the plan is decided,
+      // and, like a step draft, applies only to the plan it was typed for (models can reuse tool call ids).
+      const planKey = JSON.stringify(state.original);
+      const ownFeedback = () => (ref && feedbackDrafts.get(ref)?.plan === planKey ? feedbackDrafts.get(ref) : null);
+      const keepFeedback = (patch) => { if (ref) remember(feedbackDrafts, ref, { open: false, text: '', ...ownFeedback(), ...patch, plan: planKey }); };
+      const showFeedback = (focus) => {
+        const kept = ownFeedback()?.text || '';
+        actions.innerHTML = '<div class="plan-document__feedback">'
+          + field({ id: `plan-feedback-${(ref || 'plan').replace(/[^A-Za-z0-9_-]/g, '-')}`,
             label: jt('chat.planDocument.feedbackLabel', 'What should change?'), placeholder: jt('chat.planDocument.feedbackPlaceholder', 'Optional feedback'), maxLength: 800,
-            dataset: { 'plan-feedback': '' } })
-            + button({ label: jt('chat.planDocument.keepPlanning', 'Keep planning'), variant: 'primary', size: 'sm', dataset: { 'plan-decision': 'rejected' } });
-          actions.querySelector('[data-plan-feedback]')?.focus();
-          return;
+            multiline: true, rows: 2, value: kept, dataset: { 'plan-feedback': '' } })
+          + '<span class="plan-document__actions-group plan-document__feedback-actions">'
+          + button({ label: jt('common.cancel', 'Cancel'), variant: 'ghost', size: 'sm', dataset: { 'plan-decision': 'cancel' } })
+          + button({ label: jt('chat.planDocument.keepPlanning', 'Keep planning'), variant: 'primary', size: 'sm', dataset: { 'plan-decision': 'rejected' } })
+          + '</span></div>';
+        keepFeedback({ open: true });
+        const input = actions.querySelector('[data-plan-feedback]');
+        if (focus && input) {
+          input.focus();
+          input.setSelectionRange?.(input.value.length, input.value.length);
         }
+      };
+      const closeFeedback = () => {
+        keepFeedback({ open: false });
+        showDecisions(true);
+      };
+      const decide = (decision) => {
         const feedback = actions.querySelector('[data-plan-feedback]')?.value || '';
         // Only a revision carries the placeholder.
         void settle(host, decision, feedback.trim() || (decision === 'rejected' ? '<no feedback given>' : ''));
       };
+      if (ownFeedback()?.open) showFeedback(false);
+      else showDecisions(false);
+      const onClick = (event) => {
+        const target = event.target.closest('[data-plan-decision]');
+        if (!target || !actions.contains(target) || host.dataset.planSubmitting === 'true') return;
+        const decision = target.dataset.planDecision;
+        if (decision === 'feedback') showFeedback(true);
+        else if (decision === 'cancel') closeFeedback();
+        else decide(decision);
+      };
+      const onFeedbackInput = (event) => {
+        if (event.target.matches?.('[data-plan-feedback]')) keepFeedback({ text: String(event.target.value || '').slice(0, 800) });
+      };
+      const onFeedbackKeydown = (event) => {
+        if (!event.target.matches?.('[data-plan-feedback]') || host.dataset.planSubmitting === 'true' || event.isComposing) return;
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          event.stopPropagation();
+          closeFeedback();
+        } else if (event.key === 'Enter' && !event.repeat && !event.shiftKey && !event.ctrlKey && !event.altKey && !event.metaKey) {
+          event.preventDefault();
+          decide('rejected');
+        }
+      };
       actions.addEventListener('click', onClick);
+      actions.addEventListener('input', onFeedbackInput);
+      actions.addEventListener('keydown', onFeedbackKeydown);
       const saved = ref ? sectionFolds.get(ref) : null;
       if (saved) {
         host.querySelectorAll('details[data-plan-section]').forEach((details) => {
@@ -319,6 +366,8 @@
         // A removed input never blurs: commit an open edit.
         host.querySelectorAll('.plan-document__edit-input').forEach((input) => input.dispatchEvent(new win.Event('blur')));
         actions.removeEventListener('click', onClick);
+        actions.removeEventListener('input', onFeedbackInput);
+        actions.removeEventListener('keydown', onFeedbackKeydown);
         host.removeEventListener('toggle', onSectionToggle, true);
         removeEditing();
         planStates.delete(host);
@@ -396,6 +445,7 @@
         focusedProposalRefs.clear();
         sectionFolds.clear();
         drafts.clear();
+        feedbackDrafts.clear();
       },
     };
   }

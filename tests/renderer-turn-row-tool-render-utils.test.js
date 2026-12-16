@@ -3,7 +3,6 @@ const assert = require('node:assert/strict');
 
 const {
   createTurnRowToolRenderUtils,
-  getToolStatusLabel,
   setToolRowExpansion,
   getToolRowExpansion,
   clearToolRowExpansionOverrides,
@@ -84,10 +83,10 @@ function buildMermaidResultRow(overrides = {}) {
   };
 }
 
-test('turn row tool renderer formats tool status labels', () => {
-  assert.equal(getToolStatusLabel('running'), 'Running');
-  assert.equal(getToolStatusLabel('awaiting_approval'), 'Awaiting approval');
-  assert.equal(getToolStatusLabel('custom_state'), 'custom_state');
+test('turn row tool renderer formats tool status labels (tool-call-utils owns them, row 249 review)', () => {
+  assert.equal(toolCallUtils.getStatusLabel('running'), 'Running');
+  assert.equal(toolCallUtils.getStatusLabel('awaiting_approval'), 'Awaiting approval');
+  assert.equal(toolCallUtils.getStatusLabel('custom_state'), 'custom_state');
 });
 
 test('settled-success badge is a11y-only; other states keep a visible word', () => {
@@ -892,4 +891,46 @@ test('turn row tool renderer builds error result rows and degrades missing appro
   // the card is labelled exactly like the tool row it sits above.
   assert.match(approvalHtml, /Write:Allow edit\?/);
   assert.equal(noApprovalRenderer.buildApprovalGapMarkup({ payload: { approval_id: 'ap' } }), '');
+});
+
+test('finished test run_command puts Files in the header status cluster for multi-cell runs and omits it for 1-cell runs', () => {
+  const renderer = createToolRenderer();
+  const buildFor = (gridStates) => renderer.buildToolCallRowMarkup(
+    { payload: { tool_call_id: 'call-test', tool_name: 'run_command', state: 'completed', input: { command: 'node scripts/run-node-tests-safe.js tests/a.test.js' } } },
+    [{ id: 'msg-res', tool_result: { call_id: 'call-test', tool_name: 'run_command', metadata: {
+      test_summary: { runner: 'node_safe', unit: 'order', total: gridStates.length, total_unit: 'files',
+        tests: gridStates.length, passed: gridStates.length, failed: 0, skipped: 0, failures: [],
+        grid: { count: gridStates.length, group: 1, px: 6, states: gridStates } },
+    } } }],
+    { pairedToolResultRow: { primary_message_id: 'msg-res', payload: { tool_call_id: 'call-test', state: 'completed' } } }
+  );
+
+  const single = buildFor('p');
+  assert.doesNotMatch(single, /data-test-progress-action="grid"/);
+  assert.doesNotMatch(single, /class="tool-test-progress"/);
+  assert.match(single, /class="tool-call-meta">1 passed</);
+
+  const multi = buildFor('ppp');
+  assert.match(multi, /<span class="tool-call-status-cluster">[\s\S]*data-test-progress-action="grid"[\s\S]*3 passed/);
+  assert.match(multi, /data-grid-only="true"/);
+  assert.doesNotMatch(multi, /tool-test-progress-line/);
+});
+
+test('Review changes button renders to the right of diff line counts in the tool row status cluster', () => {
+  const { buildToolHeaderInner } = require('../renderer/chat/tool-call-utils');
+  const { renderReviewChangesAffordance } = require('../renderer/chat/renderer-code-review-affordance');
+  const html = buildToolHeaderInner({
+    displayToolName: 'Edit',
+    summary: 'tests/a.test.js',
+    status: 'completed',
+    statusLabel: 'Done',
+    lineCounts: { additions: 1, deletions: 0 },
+    reviewableChange: { scope: 'change', turnId: 'turn-1', changeId: 'chg-1', fileKey: 'tests/a.test.js' },
+  }, {
+    escapeHtml: (value) => String(value == null ? '' : value),
+    renderReviewChangesAffordance: (change) => renderReviewChangesAffordance(change),
+  });
+  const countsPos = html.indexOf('tool-call-line-counts');
+  const reviewPos = html.indexOf('jenny-code-review-affordance');
+  assert.ok(countsPos > 0 && reviewPos > countsPos, 'diff counts precede the Review changes button');
 });

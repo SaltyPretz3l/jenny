@@ -8,7 +8,9 @@
  * Keep planning (H21.2) opens a small field with Send and Cancel; Escape in the field cancels too, back to the three decisions with the
  * focus on Keep planning. What was typed is kept by approval until the plan is decided: a refusal, a redraw and a Cancel keep it.
  * Plan mode switches with Shift+Tab or Alt+P from the message box, as the local composer's run mode does (renderer-plan-mode-shortcut.js):
- * not on a repeat, with Ctrl or Meta, and Shift+Tab with Alt is the browser's. */
+ * not on a repeat, with Ctrl or Meta, and Shift+Tab with Alt is the browser's. Audit X3: nor during an IME composition, for a reader, or
+ * while a list or popover of the box is open (`o.popOpen()`); a switch is said in the polite region (`o.announce(text)`); Escape in the
+ * field (no popover open) lets the next Shift+Tab move the focus back, once; any other key or leaving the field ends that. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
     module.exports = factory(require('./renderer-team-project-column'), require('./renderer-team-turn-adapter'), require('../features/renderer-plan-document'));
@@ -26,9 +28,9 @@
 
   const KINDS = new Set(['approved', 'accepted', 'rejected']);
   const DECISION = { 'plan-build': 'approved', 'plan-accept': 'accepted', 'plan-send': 'rejected' };
-  const EDIT_HOOKS = ['data-plan-title', 'data-plan-step-text', 'data-plan-step-raw', 'role', 'tabindex', 'draggable', 'aria-label'];
   const FEEDBACK_MAX = 800;
-  const ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5 4h8M5 8h8M5 12h8M2.5 4h.01M2.5 8h.01M2.5 12h.01"/></svg>';
+  const ICON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h8M5 8h8M5 12h8M2.5 4h.01M2.5 8h.01M2.5 12h.01"/></svg>';
+  const MODIFIERS = new Set(['Shift', 'Control', 'Alt', 'Meta', 'AltGraph']);
   const isPlanApproval = (a) => Boolean(a) && a.tool_name === 'exit_plan_mode';
   const isPlanMessage = (m) => Boolean(m) && m.kind === 'plan_document';
   const who = (text) => '<p class="tool-approval-who" dir="auto">' + escapeHtml(text) + '</p>';
@@ -47,6 +49,7 @@
     let pairing = { rev: -1, held: null, list: [] };
     let overlay = null; // { base, on }: what the host accepted, until the next snapshot
     let rev = 0;
+    let passBack = false; // X3: Escape was pressed in the field; the next Shift+Tab is the browser's
     const bump = () => { rev += 1; };
     const redraw = () => { bump(); o.redraw(); };
 
@@ -111,15 +114,10 @@
     }
     async function toggle() {
       if (gate()) return;
-      await setPlan(!on());
+      if (await setPlan(!on()) && typeof o.announce === 'function') o.announce(on() ? jt('team.plan.announceOn', 'Plan mode on') : jt('team.plan.announceOff', 'Plan mode off'));
       redraw();
     }
 
-    function parse(html) {
-      const holder = o.doc.createElement('template');
-      holder.innerHTML = html;
-      return holder.content.firstElementChild;
-    }
     function decisionsHtml(id) {
       const button = (action, label, variant) => column.button(action, label, { variant, disabled: busy.has(id), dataset: { 'approval-id': id } });
       const keep = jt('team.plan.keepPlanning', 'Keep planning');
@@ -139,22 +137,13 @@
     function pendingHtml(a, doc) {
       const reader = !mayDecide();
       const base = doc ? doc.plan : { title: column.plain(a.summary, 120), steps: [] };
-      const section = parse(planDocs.fullDocumentMarkup({ ...base, state: 'pending', approval_id: a.approval_id, tool_call_id: a.call_id || '' }, { escapeHtml }));
-      for (const el of section.querySelectorAll('[data-plan-title], [data-plan-step-text], [draggable]')) for (const name of EDIT_HOOKS) el.removeAttribute(name);
-      const bar = section.querySelector('.plan-document__decision');
-      const actions = section.querySelector('[data-plan-actions]');
-      if (reader && bar) bar.remove(); else if (actions) actions.innerHTML = decisionsHtml(a.approval_id);
+      // Row 249: read-only from the document's own options (no editing hooks; the decisions are Team's), never patched after.
       const note = lost.get(a.approval_id);
-      section.insertAdjacentHTML('beforeend', whoLine(a.prompter_member_id, reader) + (note ? '<p class="team-set-note" role="status">' + escapeHtml(note) + '</p>' : ''));
-      return section.outerHTML;
+      const tailHtml = whoLine(a.prompter_member_id, reader) + (note ? '<p class="team-set-note" role="status">' + escapeHtml(note) + '</p>' : '');
+      return planDocs.fullDocumentMarkup({ ...base, state: 'pending', approval_id: a.approval_id, tool_call_id: a.call_id || '' },
+        { escapeHtml, readOnly: true, actions: reader ? false : decisionsHtml(a.approval_id), tailHtml });
     }
-    function receiptHtml(plan, label) {
-      const receipt = parse(planDocs.collapsedReceiptMarkup(plan, { escapeHtml }));
-      const state = receipt.querySelector('.plan-document-receipt__state');
-      if (state && label) state.textContent = label;
-      for (const slot of receipt.querySelectorAll('[data-plan-build-accepted]')) slot.remove();
-      return receipt.outerHTML;
-    }
+    const receiptHtml = (plan, label) => planDocs.collapsedReceiptMarkup(plan, { escapeHtml, stateLabel: label, buildSlot: false });
     function labelOf(state, rec) {
       if (!rec || !rec.at) return '';
       const p = { name: column.clean(o.nameOf(rec.by), 64), time: rec.at };
@@ -266,9 +255,13 @@
     function key(event, field) {
       const feedback = event.target && event.target.dataset ? event.target.dataset.planFeedback : '';
       if (feedback && (event.key === 'Escape' || event.key === 'Esc')) { event.preventDefault(); event.stopPropagation(); cancel(feedback); return true; }
-      if (event.target !== field || event.repeat || event.defaultPrevented || event.ctrlKey || event.metaKey) return false;
+      if (event.target !== field) return false;
+      const popOpen = () => typeof o.popOpen === 'function' && o.popOpen(); // a query of the box: asked only for the keys that need it
+      if (event.key === 'Escape' || event.key === 'Esc') { passBack = !popOpen(); return false; }
       const tab = event.key === 'Tab' && event.shiftKey && !event.altKey;
-      if (!(tab || (event.altKey && String(event.key).toLowerCase() === 'p')) || gate()) return false;
+      if (!MODIFIERS.has(event.key) && passBack) { passBack = false; if (tab) return false; }
+      if (!(tab || (event.altKey && String(event.key).toLowerCase() === 'p'))) return false;
+      if (event.repeat || event.defaultPrevented || event.ctrlKey || event.metaKey || event.isComposing || event.keyCode === 229 || popOpen() || gate()) return false;
       event.preventDefault();
       void toggle();
       return true;
@@ -285,6 +278,7 @@
 
     return {
       visible, blank, on, click, key, input, decided,
+      blur(event) { if (event && event.target && event.target.matches && event.target.matches('[data-project-input="prompt"]')) passBack = false; },
       version: () => { visible(o.snapshot()); return rev + ':' + (on() ? sendBlock() : ''); }, // Build it's reason is part of the row
       footHtml: (item) => inItem(item, false),
       popHtml: (item) => inItem(item, true),

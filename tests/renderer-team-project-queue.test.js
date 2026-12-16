@@ -201,7 +201,7 @@ test('staged: refused before an upload (type, empty, too large), a failed upload
   s.add([{ name: HOSTILE, type: 'image/webp', bytes: bytes(3) }]);
   const chip = parse(s.trayHtml());
   assert.equal(chip.querySelector('img'), null);
-  assert.equal(chip.querySelector('.attachment-chip-name').textContent, HOSTILE);
+  assert.equal(chip.querySelector('.attachment-chip-name .team-staged__sr').textContent, HOSTILE, 'the whole name is the accessible text (the shown one is cut in the middle)');
   assert.equal(chip.querySelector('.attachment-chip-remove').getAttribute('aria-label'), 'Remove ' + HOSTILE);
   s.remove(uploads[0].file.upload_id);
   assert.deepEqual(cancelled, [uploads[0].file.upload_id]);

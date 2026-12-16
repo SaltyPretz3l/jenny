@@ -97,7 +97,7 @@ test('no team: the You group, Host a team with Deploy, and Join a team', async (
   await flush();
   assert.deepEqual(h.headings(), ['You', 'Host a team', 'Join a team']);
   assert.ok(h.q('#teamYourName') && h.q('#teamPcName') && h.q('#teamNewName') && h.q('#teamInviteCode'));
-  assert.ok(h.q('[data-team-action="deploy"]'));
+  assert.equal(h.q('[data-team-action="deploy"]').textContent.trim(), 'Start the team', 'one hosting verb with the Team tab');
   assert.ok(h.q('[data-team-action="join"]'));
   assert.equal(h.q('.settings-page-status'), null, 'no status line before a team exists');
   assert.deepEqual(h.calls.map((call) => call.method).sort(), ['hostStatus', 'status']);

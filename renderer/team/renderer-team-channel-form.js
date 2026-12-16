@@ -37,7 +37,7 @@
     const nameHint = () => (project ? jt('team.psub.form.nameHint', 'Up to {count} characters. Unique within {project}.', { count: menu.NAME_MAX, project: projectLabel(project) })
       : jt('team.channels.form.nameHint', 'Up to {count} characters. Spaces are fine. Names are unique in the team.', { count: menu.NAME_MAX }));
     const who = () => (project ? jt('team.psub.form.who', 'Everyone in {project} can read it, people added to the project later included. Its readers can read but not post. You or a project admin can rename or archive it; only an admin deletes it.', { project: projectLabel(project) })
-      : jt('team.channels.form.who', 'Everyone on this team can read and post in it, people who join later included. Read-only members can read it. You can rename or archive it later; the owner can too.'));
+      : jt('team.channels.form.whoRead', 'Everyone on the team can read this channel, including future members. Members with write access can post. You can rename or archive it later; the owner can too.'));
     let busy = false;
     let error = null; // { field: 'name' | 'topic', text }
     let disposed = false;
@@ -45,7 +45,7 @@
 
     root.innerHTML = '<div class="team-newchan"><div class="team-newchan__form">'
       + field('name', { label: jt('team.channels.form.name', 'Name'), placeholder: jt('team.channels.form.namePlaceholder', 'e.g. design'), maxLength: menu.NAME_MAX * 2, hint: nameHint(), className: 'team-newchan__field team-newchan__field--name' })
-      + field('topic', { label: jt('team.channels.form.topic', 'Topic (optional)'), placeholder: jt('team.channels.form.topicPlaceholder', 'What this channel is for'), multiline: true, rows: 2, maxLength: menu.TOPIC_MAX, hint: topicHint(), className: 'team-newchan__field' })
+      + field('topic', { label: jt('team.channels.form.topic', 'Topic (optional)'), placeholder: jt('team.channels.form.topicPlaceholder', 'What this channel is for'), maxLength: menu.TOPIC_MAX, hint: topicHint(), className: 'team-newchan__field' })
       + '<p class="team-newchan__who">' + escapeHtml(who()) + '</p>'
       + '<div class="team-newchan__bar">' + inv().actionButton({ label: jt('team.channels.form.create', 'Create channel'), variant: 'primary', size: 'sm', dataset: { 'chan-form': 'create' }, disabled: true })
       + inv().actionButton({ label: jt('team.channels.form.cancel', 'Cancel'), size: 'sm', dataset: { 'chan-form': 'cancel' } }) + '</div></div></div>';
@@ -103,11 +103,21 @@
       if (event.key === 'Escape') { event.preventDefault(); close(); return; }
       if (event.key === 'Enter' && !event.isComposing && !event.shiftKey && (event.target === nameEl || event.target === topicEl)) { event.preventDefault(); void submit(); }
     }
+    // The topic is one line: pasted line breaks become spaces (a field would drop them and glue the words).
+    function onPaste(event) {
+      const text = event.clipboardData && typeof event.clipboardData.getData === 'function' ? event.clipboardData.getData('text') : '';
+      if (event.target !== topicEl || !/[\r\n]/.test(text)) return;
+      event.preventDefault();
+      const room = Math.max(0, menu.TOPIC_MAX - (topicEl.value.length - (topicEl.selectionEnd - topicEl.selectionStart))); // setRangeText skips maxLength
+      topicEl.setRangeText(text.replace(/\s*[\r\n]+\s*/g, ' ').slice(0, room), topicEl.selectionStart, topicEl.selectionEnd, 'end');
+      topicEl.dispatchEvent(new (root.ownerDocument.defaultView.Event)('input', { bubbles: true }));
+    }
     // Typing clears a refusal: it was about what was there before.
     function onInput(event) { if (event.target === nameEl || event.target === topicEl) { error = null; draw(); } }
     root.addEventListener('click', onClick);
     root.addEventListener('keydown', onKeydown);
     root.addEventListener('input', onInput);
+    root.addEventListener('paste', onPaste);
     draw();
 
     return {
@@ -119,6 +129,7 @@
         root.removeEventListener('click', onClick);
         root.removeEventListener('keydown', onKeydown);
         root.removeEventListener('input', onInput);
+        root.removeEventListener('paste', onPaste);
       },
     };
   }

@@ -17,6 +17,11 @@ from sidecar.ai.error_codes import (
 from sidecar.ai.tools.argument_coercion import bounded_int as _bounded_int
 from sidecar.ai.tools.builtins.file_state import is_binary_extension
 from sidecar.ai.tools.builtins.filesystem_common import SensitiveWalkFilter, workspace_relative_path
+from sidecar.ai.tools.builtins.filesystem_external import (
+    external_scope,
+    is_external_folder,
+    is_not_local,
+)
 from sidecar.ai.tools.builtins.grep_search_client import (
     REGEX_SEARCH_TIMEOUT_SECONDS,
     _RegexSearchWorker,
@@ -26,13 +31,13 @@ from sidecar.ai.tools.builtins.grep_search_file import (
     CONTEXT_SEPARATOR,
     MATCH_SUMMARY_OP,  # noqa: F401 - re-export for knowledge search
     MAX_BRACE_EXPANSIONS,
-    MAX_RENDERED_LINE_CHARS,
     BraceExpansionLimitError,
     FileSearchResult,
     expand_brace_patterns,
     iter_candidate_files,
     matches_relative_glob,
 )
+from sidecar.ai.tools.builtins.grep_search_notes import partial_coverage_line, scan_notes
 from sidecar.ai.tools.builtins.grep_search_query import (
     MAX_UNSHOWN_FILES_LISTED,  # noqa: F401 - re-export
     candidate_tier,
@@ -54,7 +59,6 @@ from sidecar.ai.tools.builtins.grep_search_worker import (
 )
 from sidecar.ai.tools.builtins.search_ignore import (
     SearchIgnoreFilter,
-    ignored_directories_note,
     load_search_ignore_filter,
 )
 from sidecar.ai.tools.builtins.settings import (
@@ -97,6 +101,8 @@ DEFINITIONS_IGNORED_NOTE = (
 FILE_SHARE_OF_RESULTS = 5
 
 def grep_search_tool(arguments: dict[str, object], workspace: WorkspaceGuard) -> ToolHandlerResult:
+    arguments, workspace = external_scope(arguments, workspace, refuse_outside=True)
+    external = is_external_folder(workspace)
     query = compile_query(arguments)
     compiled = query.compiled
     search_root = _resolve_search_root(arguments, workspace)
@@ -118,6 +124,14 @@ def grep_search_tool(arguments: dict[str, object], workspace: WorkspaceGuard) ->
         searched_root=search_root.relative_to(workspace.require_root()).as_posix(),
         grouped=bool(_SEARCH_SETTINGS["grouped_output"]),
     )
+    if external:
+        # Row 252 checkpoint 2: a folder outside the project that a rule allows. Matches stay
+        # named below that folder, and the heading says how to name one in a read.
+        search_state.searched_root = search_root.as_posix()
+        search_state.root_note = (
+            "outside the project folder, allowed in Settings; file paths below are relative "
+            f"to {workspace.require_root().as_posix()}, so read one by its full path"
+        )
     search_state.definitions = query.definitions
     search_state.definitions_ignored = query.definitions_ignored
     grouped = search_state.grouped
@@ -130,6 +144,9 @@ def grep_search_tool(arguments: dict[str, object], workspace: WorkspaceGuard) ->
             context_separator=CONTEXT_SEPARATOR if grouped else "",
         )
     search_state.context_lines_clamped = _context_lines_over_limit(arguments)
+    search_state.pdf_ocr_allowed = search_root.is_file() or any(
+        ".pdf" in pattern.lower() for pattern in include_patterns or ()
+    )
     started_at = _monotonic_seconds()
     worker = _RegexSearchWorker()
     worker.prestart()  # its start overlaps the git ignore inventory and the walk
@@ -248,6 +265,10 @@ class _CandidateScan:
     def _run_segment(self, segment: list[Path]) -> bool:
         binary = [is_binary_extension(path) for path in segment]
         text_files = [path for path, skip in zip(segment, binary, strict=True) if not skip]
+        if is_external_folder(self.workspace):
+            # Row 252: a cloud file that is only online would be downloaded by reading it. Only
+            # files about to be read pay for the check.
+            text_files = [path for path in text_files if not is_not_local(path)]
         outcomes = _scan_text_batches(
             self.worker,
             text_files,
@@ -449,8 +470,11 @@ class _SearchState:
         self.output_bytes_used = 0
         self.large_file_message: str | None = None
         self.searched_root = searched_root
+        self.root_note = "workspace-relative"
         self.ignored_directories_skipped = 0
         self.context_lines_clamped = False
+        # OCR runs only when the search targets PDFs (one file, or a *.pdf glob).
+        self.pdf_ocr_allowed = True
 
     @property
     def remaining_output_matches(self) -> int:
@@ -546,6 +570,10 @@ def _search_pdf_candidate(
     started_at: float,
 ) -> bool:
     """Search one PDF by page text; False when the whole scan must stop."""
+    if is_external_folder(workspace):
+        # Outside the project only text is read (row 252).
+        state.skipped_binary_files += 1
+        return True
 
     # Lazy: the PDF stack stays out of the sidecar.server import graph.
     from sidecar.ai.tools.builtins import grep_search_pdf
@@ -574,6 +602,7 @@ def _search_pdf_candidate(
         send=lambda request: worker.request(
             {**request, **grouped_fields}, REGEX_SEARCH_TIMEOUT_SECONDS
         ),
+        allow_ocr=state.pdf_ocr_allowed,
     )
     if outcome is None:
         # No PDF reading add-on, or a PDF PyMuPDF cannot read: the old binary skip.
@@ -723,6 +752,9 @@ def _build_result(*, pattern: str, state: _SearchState) -> ToolHandlerResult:
         "aborted_by_runtime_budget": state.aborted_by_runtime_budget,
         "aborted_by_timeout_cap": state.aborted_by_timeout_cap,
         "scan_complete": scan_complete,
+        # "files_scanned"/"files_candidates" count only files the walk reached:
+        # on a stopped scan they can be equal while an unknown number were never
+        # reached. The PARTIAL SEARCH line says so to the model.
         "files_scanned": state.selected_files,
         "files_candidates": state.candidate_files,
         "files_remaining": None if not scan_complete else 0,
@@ -776,9 +808,16 @@ def _build_result(*, pattern: str, state: _SearchState) -> ToolHandlerResult:
         )
         body = "\n".join(state.lines).rstrip()
         notes = _result_notes(state)
-        output = "\n".join(part for part in [heading, body, notes] if part)
+        coverage = (
+            partial_coverage_line(
+                state, narrowing_hint, budget_seconds=MAX_TOTAL_RUNTIME_SECONDS
+            )
+            if not scan_complete
+            else ""
+        )
+        output = "\n".join(part for part in [coverage, heading, body, notes] if part)
         return ToolHandlerResult(
-            output=f"path: {state.searched_root} (workspace-relative)\n\n{output}",
+            output=f"path: {state.searched_root} ({state.root_note})\n\n{output}",
             metadata=metadata,
         )
 
@@ -796,6 +835,11 @@ def _build_result(*, pattern: str, state: _SearchState) -> ToolHandlerResult:
     output = "\n".join(
         part
         for part in [
+            partial_coverage_line(
+                state, narrowing_hint, budget_seconds=MAX_TOTAL_RUNTIME_SECONDS
+            )
+            if not scan_complete
+            else "",
             f"No matches found for pattern '{pattern}'.",
             NO_DEFINITION_NOTE if state.definitions else "",
             _result_notes(state),
@@ -803,7 +847,7 @@ def _build_result(*, pattern: str, state: _SearchState) -> ToolHandlerResult:
         if part
     )
     return ToolHandlerResult(
-        output=f"path: {state.searched_root} (workspace-relative)\n\n{output}",
+        output=f"path: {state.searched_root} ({state.root_note})\n\n{output}",
         metadata=metadata,
     )
 
@@ -817,63 +861,13 @@ def _context_lines_over_limit(arguments: dict[str, object]) -> bool:
 def _result_notes(state: _SearchState) -> str:
     clamp_note = f"context_lines clamped to {MAX_CONTEXT_LINES} (maximum)."
     notes = (
-        _scan_notes(state),
+        scan_notes(
+            state, max_output_bytes=MAX_OUTPUT_BYTES, max_file_bytes=_max_search_file_bytes()
+        ),
         clamp_note if state.context_lines_clamped else "",
         DEFINITIONS_IGNORED_NOTE if state.definitions_ignored else "",
     )
     return "\n".join(part for part in notes if part)
-
-
-def _scan_notes(state: _SearchState) -> str:
-    notes: list[str] = []
-    if state.total_match_count > state.returned_match_count:
-        notes.append(
-            f"Displayed {state.returned_match_count} of {state.total_match_count} matches."
-        )
-        notes.extend(_unshown_files_note(state))
-    if state.truncated_by_bytes:
-        notes.append(f"Output truncated at {MAX_OUTPUT_BYTES} bytes.")
-    if state.truncated_by_line_length:
-        notes.append(
-            f"Lines longer than {MAX_RENDERED_LINE_CHARS} characters were trimmed to a window "
-            "around the first match; [col N] gives the window's first column."
-        )
-    if state.timed_out_files:
-        notes.append(f"Skipped {state.timed_out_files} file(s) because the regex timed out.")
-    if state.aborted_by_timeout_cap:
-        notes.append("Search stopped because too many files timed out.")
-    if state.aborted_by_runtime_budget:
-        notes.append("Search stopped because the total runtime budget was exhausted.")
-    if state.skipped_binary_files:
-        notes.append(f"Skipped {state.skipped_binary_files} binary file(s).")
-    if state.skipped_large_files:
-        notes.append(
-            f"Skipped {state.skipped_large_files} file(s) larger than "
-            f"{_max_search_file_bytes()} bytes."
-        )
-    if state.skipped_unreadable_files:
-        notes.append(f"Skipped {state.skipped_unreadable_files} file(s) that could not be read.")
-    if state.ignored_directories_skipped and (not state.total_match_count or state.truncated):
-        notes.append(ignored_directories_note(state.ignored_directories_skipped))
-    if state.skipped_pdf_pages:
-        notes.append(
-            f"Skipped {state.skipped_pdf_pages} PDF page(s) (uncached scanned pages, or the "
-            "tail of a long PDF) to stay within the per-PDF time budget, so they were not "
-            "searched. Retry grep_search to cover more of them, or read them with read_file; "
-            "extracted pages are cached for later searches."
-        )
-    return "\n".join(notes)
-
-
-def _unshown_files_note(state: _SearchState) -> list[str]:
-    """Files whose matches were all cut, so the model can narrow to one of them."""
-    if not state.unshown_files:
-        return []
-    listed = most_matches(state.unshown_files)
-    more = state.unshown_file_count - len(listed)
-    names = ", ".join(f"{path} ({count})" for path, count in listed)
-    tail = f", and {more} more file(s)" if more else ""
-    return [f"Files with matches not shown: {names}{tail}. Narrow path to see them."]
 
 
 def _log_timeout(path: Path) -> None:

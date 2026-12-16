@@ -221,7 +221,7 @@
   function detailsHtml(key, label, lines, openDetails) {
     if (!lines.length) return '';
     const open = openDetails && openDetails.has(key) ? ' open' : '';
-    return `<details class="session-rail-perf-details" data-rail-perf-details="${escapeHtml(key)}"${open}><summary>${escapeHtml(label)}</summary>`
+    return `<details class="session-rail-perf-details inv-disclosure" data-rail-perf-details="${escapeHtml(key)}"${open}><summary>${escapeHtml(label)}</summary>`
       + lines.map((line) => `<p class="session-rail-perf-detail-line">${escapeHtml(line)}</p>`).join('') + '</details>';
   }
 

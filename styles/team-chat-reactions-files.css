@@ -128,7 +128,8 @@ button.team-seen:disabled {
   color: var(--text-decorative);
 }
 
-.team-icon-btn:disabled {
+.team-icon-btn:disabled,
+.team-icon-btn[aria-disabled="true"] {
   color: var(--text-decorative);
   cursor: not-allowed;
   background: transparent;
@@ -502,4 +503,67 @@ button.team-seen:disabled {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+}
+
+/* Audit R1 and R3 (2026-12-14): an unavailable paperclip keeps its name and carries its reason as text beside it (shown on hover and
+   focus, always in the page for aria-describedby); a long file name is cut in the middle by renderer-team-attach-chip.js, the whole
+   name stays for a screen reader. Specificity (0,2,0) beats .inv-chip and .btn--sm where these load before styles.css. */
+.team-composer .team-attach {
+  position: relative;
+  display: inline-flex;
+}
+
+.team-composer .team-attach__reason {
+  position: absolute;
+  inset-block-end: calc(100% + 4px);
+  inset-inline-start: 0;
+  z-index: var(--z-popover);
+  box-sizing: border-box;
+  inline-size: max-content;
+  max-inline-size: min(260px, 70vw);
+  padding: 6px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-soft);
+  color: var(--text-secondary);
+  font-size: var(--font-size-caption);
+  line-height: 1.4;
+  pointer-events: none;
+  visibility: hidden;
+}
+
+.team-composer .team-attach__reason:empty {
+  display: none;
+}
+
+.team-composer .team-attach:hover .team-attach__reason,
+.team-composer .team-attach:focus-within .team-attach__reason {
+  visibility: visible;
+}
+
+.team-staged .attachment-chip-meta[data-tone="danger"] {
+  overflow-wrap: anywhere;
+}
+
+/* A reason's text sits beside the greyed control. A long member name wraps inside its line (or, on a button, is cut with an ellipsis)
+   instead of pushing the card's actions off the row. */
+.team-brief__off {
+  margin-inline-start: 6px;
+  font-size: var(--font-size-caption);
+  color: var(--text-muted);
+}
+
+.team-brief__off,
+.tool-approval-fact,
+.tool-approval-parked-note,
+.team-approval-ask__lead {
+  overflow-wrap: anywhere;
+}
+
+.team-approval-ask .btn {
+  max-inline-size: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

@@ -141,18 +141,10 @@
   height: 12px;
 }
 
+/* The 16 px shared chevron keeps a footprint inside the 10 px the squeezed pill's floor was built on. */
 .composer-settings-summary-caret {
+  margin-inline: calc(var(--space-2) * -1);
   color: var(--text-muted);
-  transition: transform var(--motion-duration-fast) var(--motion-ease-standard);
-}
-
-.composer-settings-summary-caret svg {
-  width: 10px;
-  height: 10px;
-}
-
-.composer-settings-summary[aria-expanded="true"] .composer-settings-summary-caret {
-  transform: rotate(180deg);
 }
 
 /* Folded and closed, the group is not a box: its slots sit on the rail and
@@ -315,8 +307,8 @@
 }
 
 /* Run mode: the cycling chip stays on the toolbar; the list shows a
-   segmented Ask | Auto | Plan (the model picker's Thinking segments). */
-.composer-run-mode-segments {
+   shared segmented control (row 250; the model picker's Thinking segments). */
+.composer-run-mode-segments.inv-segmented {
   display: none;
 }
 
@@ -341,72 +333,29 @@
   display: none;
 }
 
-.composer[data-toolbar-compact][data-settings-open] :is(#composerSettingsGroup, .composer-settings-group) .composer-run-mode-segments {
+.composer[data-toolbar-compact][data-settings-open] :is(#composerSettingsGroup, .composer-settings-group) .composer-run-mode-segments.inv-segmented {
   display: inline-flex;
   flex-wrap: wrap;
   flex: 0 1 auto;
   min-width: 0;
   max-width: 100%;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  overflow: hidden;
 }
 
-.composer-run-mode-segment {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-1) var(--space-3);
-  border: 0;
-  background: transparent;
-  color: var(--text-secondary);
-  font: inherit;
-  font-size: var(--font-size-body);
-  cursor: pointer;
-}
-
-.composer-run-mode-segment.is-active {
-  background: var(--surface-popover-row);
-  color: var(--text-primary);
-  font-weight: 500;
-}
-
-.composer-run-mode-segment:hover:not(.is-active):not(:disabled) {
-  color: var(--text-primary);
-}
-
-.composer-run-mode-segment:disabled {
-  opacity: 0.55;
-  cursor: default;
-}
-
-.composer-run-mode-segment:focus-visible {
-  outline: 2px solid var(--focus-outline);
-  outline-offset: -2px;
-}
-
-.composer-run-mode-segments .composer-run-mode-segment {
+/* The options share the row evenly (basis 0) but none is narrower than its longest word:
+   no clipping, no ellipsis, no fixed width, so a label wraps only between words. */
+.composer-run-mode-segments .inv-segmented-option {
   flex: 1 1 0;
-  justify-content: center;
-}
-
-.composer-run-mode-segment-label {
+  max-width: none;
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
   line-height: 1.2;
   text-align: center;
 }
 
-.composer-run-mode-segment-icon {
-  display: inline-flex;
-  flex: none;
-}
-
-.composer-run-mode-segment-icon svg {
+.composer-run-mode-segments .inv-segmented-icon svg {
   width: 12px;
   height: 12px;
-}
-
-.composer-run-mode-segment.is-active:not(.composer-run-mode-segment--ask) .composer-run-mode-segment-icon {
-  color: var(--accent-amber);
 }
 
 /* Context and plan usage: a bar and a percent instead of the 18px ring
@@ -507,8 +456,3 @@
   min-width: max(100%, min(300px, var(--settings-max-inline, 300px)));
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .composer-settings-summary-caret {
-    transition: none;
-  }
-}

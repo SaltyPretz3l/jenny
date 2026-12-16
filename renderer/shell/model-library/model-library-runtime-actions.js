@@ -37,6 +37,27 @@
   var MODEL_LOAD_HARD_TIMEOUT_MS = 1200000;
   var MODEL_UNLOAD_HARD_TIMEOUT_MS = 120000;
 
+  // Under a provider, models.unload would clear the primary. Only stop the
+  // separately running server Jenny owns, and recheck the displayed alias first.
+  function cloudLlamaAlias(runtime, server) {
+    if (!runtime || server?.state !== 'ready' || server.reused !== false) return '';
+    var facts = globalThis.rendererHealthPillFacts || require('../renderer-health-pill-facts');
+    var status = runtime.engine ? runtime : { ...runtime, engine: runtime.engine_type };
+    return facts.readModelResidency(status).isProvider ? String(server.alias || '').trim() : '';
+  }
+
+  async function unloadCloudLlama(bridge, alias) {
+    if (!bridge?.getStatus || !bridge.stop) throw new Error(jt('models.library.runtime.controlsUnavailable', 'Model lifecycle controls are unavailable right now.'));
+    var current = await bridge.getStatus();
+    if (!alias || current?.ok !== true || current.state !== 'ready' || current.reused !== false || current.alias !== alias) {
+      throw new Error(jt('models.library.runtime.loadedModelChangedRefreshing', 'The loaded model changed. Refreshing the model library.'));
+    }
+    var result = await bridge.stop();
+    if (result?.ok !== true || result.state !== 'stopped' || result.lastError || result.identityRetained) {
+      throw new Error(jt('models.library.runtime.unloadFailed', 'Could not unload the model.'));
+    }
+  }
+
   function createModelLibraryRuntimeActions(deps) {
     var d = deps || {};
     var windowRef = d.windowRef;
@@ -281,21 +302,21 @@
       });
     }
 
-    function handleUnload(tag) {
+    function handleUnload(tag, localOnly) {
       var modelId = String(tag || '').trim();
       if (!modelId) return;
       if (activation.status === 'running') {
         setStatusMessage(jt('models.library.runtime.stillSwitching', 'Still switching models.'));
         return;
       }
-      if (canonicalOllamaTag(activeModel()) !== canonicalOllamaTag(modelId)) {
+      if (localOnly ? d.localHelper() !== modelId : canonicalOllamaTag(activeModel()) !== canonicalOllamaTag(modelId)) {
         var staleOperationId = runtimeOperationId;
         setStatusMessage(jt('models.library.runtime.loadedModelChangedRefreshing', 'The loaded model changed. Refreshing the model library.'));
         void resyncThen(staleOperationId, jt('models.library.runtime.loadedModelChangedRefreshed', 'The loaded model changed. Refreshed the model library.'))
           .catch(function () {});
         return;
       }
-      var unload = windowRef.jennyShell?.models?.unload;
+      var unload = localOnly ? () => unloadCloudLlama(windowRef.jennyShell?.llamaServer, modelId) : windowRef.jennyShell?.models?.unload;
       if (typeof unload !== 'function') {
         setStatusMessage(jt('models.library.runtime.controlsUnavailable', 'Model lifecycle controls are unavailable right now.'));
         return;
@@ -304,6 +325,7 @@
       var key = model ? model.key : canonicalOllamaTag(modelId);
       var operationId = ++runtimeOperationId;
       activation = { status: 'running', key: key, message: '' };
+      if (localOnly) activation.unloadingHelper = true;
       setStatusMessage('Unloading "' + modelId + '"…');
       render();
       invokeRuntimeAction(
@@ -421,5 +443,5 @@
     }
     return { handle: handle };
   }
-  return { createModelLibraryRuntimeActions: createModelLibraryRuntimeActions, createModelLibraryRecoveryActions: createModelLibraryRecoveryActions };
+  return { cloudLlamaAlias, unloadCloudLlama, createModelLibraryRuntimeActions, createModelLibraryRecoveryActions };
 });

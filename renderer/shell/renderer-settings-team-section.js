@@ -201,6 +201,8 @@
       lastHtml = html;
       refocus();
     }
+    const landed = view.landOnRestore(target); // the Team tab's Restore / picture link opens the page on that button
+    if (landed) live.folds.add(landed); // a fold it opened stays open across redraws
     pairing.after(gpuContext); // a code to fetch, the countdown's timer: after the page is written
   }
 

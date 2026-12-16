@@ -40,10 +40,12 @@ test('the thinking row wraps so no effort choice is cut off', () => {
   const css = loadCascade();
 
   assertDeclares(css, '.composer-model-picker-thinking', { 'flex-wrap': 'wrap' }, SHELL);
-  assertDeclares(css, '.composer-model-picker-segments', { 'flex-wrap': 'wrap', 'max-width': '100%' }, SHELL);
-  assertDeclares(css, '.composer-model-picker-segment', { 'white-space': 'nowrap' }, SHELL);
-  assertDeclares(css, '.composer-model-picker-segments:has(> :nth-child(6))', { flex: '1 1 100%' }, SHELL);
-  assertDeclares(css, '.composer-model-picker-segments:has(> :nth-child(7)) .composer-model-picker-segment', { 'padding-inline': 'var(--space-2)' }, SHELL);
+  // The row is the shared segmented control (row 250); the option keeps its nowrap from inventory-segmented.css.
+  assertDeclares(css, '.composer-model-picker-segments.inv-segmented', { 'flex-wrap': 'wrap', 'max-width': '100%' }, SHELL);
+  assertDeclares(css, '.inv-segmented-option', { 'white-space': 'nowrap' });
+  assertDeclares(css, '.composer-model-picker-segments:has(> .inv-segmented-option:nth-of-type(6))', { flex: '1 1 100%' }, SHELL);
+  assertDeclares(css, '.composer-model-picker-segments:has(> .inv-segmented-option:nth-of-type(7)) .inv-segmented-option', { 'padding-inline': 'var(--space-2)' }, SHELL);
+  assert.deepEqual(css.rulesMatching(/\.composer-model-picker-segment(?!s)/).map((rule) => rule.selector), [], 'no private segment styling is left');
 });
 
 test('composer model popover contains the picker before hidden select carriers', () => {
@@ -87,11 +89,11 @@ async function openModelMenu(browser, { width, height }) {
       + '<div class="composer-model-picker-group-note">The host and the answering PC can read your prompts, so keep private work on your own models.</div>'
       + Array.from({ length: count }, (_, index) => option(`${title} ${index}`)).join('');
     const efforts = ['Default', 'Off', 'Minimal', 'Low', 'Medium', 'High', 'Max']
-      .map((name) => `<button type="button" class="composer-model-picker-segment">${name}</button>`).join('');
+      .map((name) => `<button type="button" role="radio" class="inv-segmented-option">${name}</button>`).join('');
     document.querySelector('[data-composer-model-picker]').innerHTML = '<div class="composer-model-picker-search">'
       + '<input type="search" id="probeSearch" class="composer-model-picker-search-field" placeholder="Search models"></div>'
       + `<div class="composer-model-picker-list" role="listbox">${option('Default')}${group('On this PC', 8)}${group('From your teams', 6)}${group('Cloud', 6)}</div>`
-      + `<div class="composer-model-picker-thinking"><span class="composer-model-picker-thinking-label">Thinking</span><div class="composer-model-picker-segments">${efforts}</div></div>`
+      + `<div class="composer-model-picker-thinking"><span class="composer-model-picker-thinking-label">Thinking</span><div class="inv-segmented composer-model-picker-segments" role="radiogroup">${efforts}</div></div>`
       + '<div class="inv-popover-footer">Applies to this chat. Defaults live in Settings.</div>';
     document.getElementById('composerModelPopover').hidden = false;
   });
@@ -173,5 +175,45 @@ test('a taller composer foot: the measured room keeps the model menu below the t
       return [window.rendererComposerModelPickerUtils.fitMenuRoom(menu), menu.style.getPropertyValue('--composer-model-popover-room')];
     });
     assert.deepEqual(cleared, [0, '']);
+  });
+});
+
+// Row 255: inset rounded choices, the saved one marked by its check alone, a reserved check slot, one hairline per
+// later group, and the shared slim scrollbar on the list.
+test('choice rows: inset, rounded, no fill on the saved row, the same hover and press on every enabled row', () => {
+  const css = loadCascade();
+  assert.deepEqual(css.values('.composer-model-picker-list', 'margin', SHELL), [], 'the list no longer bleeds past the popover padding');
+  assertDeclares(css, '.composer-model-picker-option', { 'border-radius': 'var(--radius-sm)', 'min-height': '34px', 'padding-inline': 'var(--space-5) calc(var(--space-5) + 16px + var(--space-3))' }, SHELL);
+  assertDeclares(css, '.composer-model-picker-option + .composer-model-picker-option', { 'margin-top': 'var(--space-1)' }, SHELL);
+  assertDeclares(css, '.composer-model-picker-option:hover:not(:disabled)', { background: 'color-mix(in srgb, var(--text-primary) 7%, transparent)' }, SHELL);
+  assertDeclares(css, '.composer-model-picker-option:active:not(:disabled)', { background: 'color-mix(in srgb, var(--text-primary) 16%, transparent)' }, SHELL);
+  assert.deepEqual(css.rulesFor('.composer-model-picker-option.is-active', SHELL), [], 'no persistent fill on the saved row');
+  assertDeclares(css, '.composer-model-picker-check', { position: 'absolute', 'inset-inline-end': 'var(--space-5)', width: '16px' }, SHELL);
+  assertDeclares(css, '.composer-model-picker-option:focus-visible', { 'outline-offset': '-2px' }, SHELL);
+  assertDeclares(css, '.composer-model-picker-group--divided::before', { inset: '0 7px auto', 'border-top': '1px solid var(--border-strong)' }, SHELL);
+});
+
+test('a long name, its metadata, the check and the scrollbar fit in one row', { skip: SKIP }, async () => {
+  await withSharedBrowser(async (browser) => {
+    const page = await openModelMenu(browser, { width: 1024, height: 720 });
+    const m = await page.evaluate(() => {
+      const row = document.querySelector('.composer-model-picker-list .composer-model-picker-option:nth-of-type(3)');
+      row.classList.add('is-active');
+      row.querySelector('.composer-model-picker-family').textContent = 'an-extremely-long-model-family-name-for-the-check';
+      row.insertAdjacentHTML('beforeend', '<span class="composer-model-picker-meta"><span class="composer-model-picker-size">19.4 GB</span>'
+        + '<span class="composer-model-picker-check" aria-hidden="true">&#10003;</span></span>');
+      const box = (el) => el.getBoundingClientRect();
+      const name = box(row.querySelector('.composer-model-picker-name'));
+      const size = box(row.querySelector('.composer-model-picker-size'));
+      const check = box(row.querySelector('.composer-model-picker-check'));
+      const rowBox = box(row);
+      return { nameRight: name.right, sizeLeft: size.left, sizeRight: size.right, checkLeft: check.left, checkRight: check.right, rowRight: rowBox.right,
+        height: rowBox.height, ellipsis: getComputedStyle(row.querySelector('.composer-model-picker-name')).textOverflow,
+        background: getComputedStyle(row).backgroundColor };
+    });
+    assert.ok(m.nameRight <= m.sizeLeft && m.sizeRight <= m.checkLeft && m.checkRight <= m.rowRight, JSON.stringify(m));
+    assert.equal(m.ellipsis, 'ellipsis');
+    assert.ok(m.height >= 34);
+    assert.equal(m.background, 'rgba(0, 0, 0, 0)', 'the saved row has no fill at rest');
   });
 });

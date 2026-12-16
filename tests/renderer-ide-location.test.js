@@ -457,6 +457,7 @@ test('while opening, the container tool’s lines show under Show log, as text, 
   api.pushLog(HOSTILE);
   const details = doc.querySelector('.ide-location-menu details');
   assert.equal(details.querySelector('summary').textContent, 'Show log');
+  assert.ok(details.classList.contains('inv-disclosure'), 'the shared chevron replaces the native marker');
   const log = details.querySelector('pre');
   assert.equal(log.querySelector('img'), null);
   assert.equal(log.textContent, `Step 1/3\n${HOSTILE}`);

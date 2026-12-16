@@ -126,7 +126,7 @@
           + '<p>' + escapeHtml(jt('settings.transfer.counts', "{messages} messages · {attachments} available attachments", { messages: preview.messageCount, attachments: preview.attachmentCount })) + '</p>'
           + '<ul>' + preview.warnings.map((warning) => '<li>' + escapeHtml(disclosure(warning)) + '</li>').join('') + '</ul>';
         const dialogue = preview.dialogue.map((row) => row.role + ': ' + row.content).join('\n\n');
-        content += '<details><summary>' + escapeHtml(jt('settings.transfer.dialogue', "Dialogue preview")) + '</summary><pre class="settings-copy" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:20rem;overflow:auto">'
+        content += '<details class="inv-disclosure"><summary>' + escapeHtml(jt('settings.transfer.dialogue', "Dialogue preview")) + '</summary><pre class="settings-copy" style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:20rem;overflow:auto">'
           + escapeHtml(dialogue.slice(0, 16000)) + '</pre>'
           + (dialogue.length > 16000 ? '<p>' + escapeHtml(jt('settings.transfer.shortened', "Preview shortened; all reported messages are copied.")) + '</p>' : '') + '</details>';
         content += button('copy', receipt?.state === 'completed' ? jt('settings.transfer.existing', "Open existing copy") : jt('settings.transfer.copy', "Copy conversation"));

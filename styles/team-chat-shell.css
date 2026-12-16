@@ -47,6 +47,17 @@
   display: none;
 }
 
+/* Audit N1: "Back to #channel" leads the list screen of a narrow window (shown by team-chat-previews-channels.css); wider, the channel is beside it. */
+.team-panel .team-search__back {
+  display: none;
+  margin: var(--space-2) var(--space-4);
+  max-width: calc(100% - 2 * var(--space-4));
+  overflow: hidden;
+  justify-content: flex-start;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .team-results {
   display: flex;
   flex-direction: column;
@@ -108,7 +119,7 @@
 }
 
 .team-result mark {
-  background: color-mix(in srgb, var(--accent-amber) 34%, transparent);
+  background: var(--find-match-bg);
   color: inherit;
   border-radius: 2px;
   padding: 0 1px;
@@ -257,13 +268,22 @@
 }
 
 .team-row--link[aria-current="true"] {
-  background: var(--rail-active-bg, var(--rail-hover-bg));
+  background: var(--rail-current-bg);
   color: var(--text-primary);
+  font-weight: 600;
 }
 
 .team-row--link:focus-visible {
   outline: var(--focus-ring-width) solid var(--focus-outline);
   outline-offset: -2px;
+}
+
+/* Forced colours drop the fill, so the current channel is outlined instead. */
+@media (forced-colors: active) {
+  .team-row--link[aria-current="true"]:not(:focus-visible) {
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
+  }
 }
 
 .team-row__glyph {
@@ -323,6 +343,24 @@
 .team-dot[data-p="offline"] {
   background: transparent;
   box-shadow: inset 0 0 0 1.5px var(--text-decorative);
+}
+
+/* Audit N3: the states differ in shape too, not colour alone: a disc, a diamond, a ring, a dash. */
+.team-dot[data-p="away"] {
+  width: 6px;
+  height: 6px;
+  border-radius: 1px;
+  rotate: 45deg;
+}
+
+.team-dot[data-p="unknown"] {
+  height: 2px;
+  border-radius: 1px;
+}
+
+/* Audit N2: the narrow header's one line: team, then how many can read the channel (shown by team-chat-previews-channels.css). */
+.team-head__compact {
+  display: none;
 }
 
 /* ---- channel header additions ---- */

@@ -123,3 +123,25 @@ test('pauses the 1 s timer when document is hidden and resumes on visibilitychan
  t.mock.timers.tick(1000);await flush();
  assert.ok(contextReads>beforeHide+1,'interval resumes after visible');
 });
+
+test('the activity scope switch is the shared segmented control and a pick changes the scope',async t=>{
+ const dom=new JSDOM('<div id="host"></div>');
+ const queries=[];
+ const api={onChanged:()=>()=>{},subscribe:async query=>{queries.push(query.scope);return {schema_version:1,available:true,epoch:'e',revision:1,items:[]};}};
+ const view=createActivityView({api,getMountEl:()=>dom.window.document.getElementById('host'),getContext:()=>({sessionId:'s1',projectId:'p1'}),defaultScope:'project',isVisible:()=>true});
+ t.after(()=>{view.dispose();dom.window.close();});
+ view.bind();await flush();
+ const group=()=>dom.window.document.querySelector('[data-inv-segmented="activity-scope"]');
+ assert.equal(group().getAttribute('role'),'radiogroup');
+ assert.equal(group().getAttribute('aria-label'),'Activity scope');
+ assert.deepEqual([...group().querySelectorAll('[role="radio"]')].map(o=>o.dataset.value),['session','project','all']);
+ assert.equal(group().querySelector('[aria-checked="true"]').dataset.value,'project');
+ group().querySelector('[data-value="all"]').click();await flush();
+ assert.deepEqual(queries.at(-1),{kind:'all'});
+ assert.equal(group().querySelector('[aria-checked="true"]').dataset.value,'all');
+ group().querySelector('[data-value="all"]').focus();
+ dom.window.document.activeElement.dispatchEvent(new dom.window.KeyboardEvent('keydown',{key:'Home',bubbles:true}));await flush();
+ assert.equal(group().querySelector('[aria-checked="true"]').dataset.value,'session');
+ assert.deepEqual(queries.at(-1),{kind:'session',session_id:'s1'});
+ assert.equal(dom.window.document.activeElement.dataset.value,'session','focus stays in the switch across the redraw');
+});

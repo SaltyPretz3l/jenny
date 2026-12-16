@@ -562,13 +562,6 @@
         void retryLoad();
         return;
       }
-      const viewToggle = event.target?.closest?.('[data-cal-view]');
-      if (viewToggle) {
-        preserveFormValues(body);
-        preserveQuickAdd(body);
-        setViewMode(viewToggle.dataset.calView, ctx);
-        return;
-      }
       if (event.target?.closest?.('[data-cal-quickadd-expand]')) {
         quickAddExpanded = true;
         pendingFocusSelector = '[data-cal-quickadd-input]';
@@ -769,6 +762,12 @@
             }
           }
         }
+      });
+      toolbarModule?.bindViewSwitch?.(body, (next, focusSelector) => {
+        preserveFormValues(body);
+        preserveQuickAdd(body);
+        pendingFocusSelector = focusSelector;
+        setViewMode(next, lastCtx || ctx);
       });
       body.addEventListener('inv-toggle-change', (event) => {
         if (form && event.detail?.id === 'calFormAllDay') {

@@ -267,34 +267,3 @@
 .ide-viewmode-bar.hidden {
   display: none;
 }
-
-.ide-viewmode-seg {
-  display: inline-flex;
-  border: 1px solid var(--line);
-  border-radius: 7px;
-  overflow: hidden;
-}
-
-.ide-viewmode-seg-btn {
-  padding: 3px 12px;
-  border: none;
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: var(--font-size-body);
-  cursor: pointer;
-  transition: background var(--transition-fast), color var(--transition-fast);
-}
-
-.ide-viewmode-seg-btn + .ide-viewmode-seg-btn {
-  border-inline-start: 1px solid var(--line);
-}
-
-.ide-viewmode-seg-btn:hover {
-  color: var(--text-primary);
-  background: color-mix(in srgb, var(--accent) 10%, transparent);
-}
-
-.ide-viewmode-seg-btn.is-active {
-  color: var(--text-primary);
-  background: color-mix(in srgb, var(--accent) 20%, transparent);
-}

@@ -8,7 +8,7 @@
     const api=deps.api||globalThis.jennyShell?.activity;
     const tests=deps.testApi||globalThis.jennyShell?.workspaceTestRunner;
     let scope=deps.defaultScope||'project', snapshot=null, stale=false, loading=true, error='';
-    let bound=false,disposed=false,host=null,unsubscribe=null,timer=null,request=0,fetching=false,dirty=false,visDoc=null;
+    let bound=false,disposed=false,host=null,uninstallSegmented=null,unsubscribe=null,timer=null,request=0,fetching=false,dirty=false,visDoc=null;
     let wanted=null,contextKey='',markup='',pending=true,formatter=null,formatterTag;const expanded=new Set();
     const context=()=>deps.getContext?.()||{};
     function scopeQuery(){
@@ -37,18 +37,18 @@
       if(disposed)return;
       const target=deps.isVisible?.()===false?null:deps.getMountEl?.();if(!target){pending=true;return;}
       pending=false;
-      if(host!==target){host?.removeEventListener('click',click);host=target;host.addEventListener('click',click);markup='';}
+      if(host!==target){unbindHost();host=target;host.addEventListener('click',click);host.addEventListener('inv-segmented-change',picked);installSegmented();markup='';}
       const next=list.render({items:snapshot?.items||[],scope,context:context(),expanded,stale,loading,error,historyCoverage:snapshot?.history_coverage});
       host.setAttribute('aria-busy',String(loading));
       const replaced=next!==markup;
       if(replaced){
         const focused=host.ownerDocument.activeElement;
         const focusId=focused?.closest?.('[data-activity-id]')?.dataset.activityId;
-        const focusAction=focused?.dataset.activityAction,focusScope=focused?.dataset.activityScope;
+        const focusAction=focused?.dataset.activityAction,focusScope=focused?.closest?.(scopeGroup)?focused.dataset.value:undefined;
         const scroll=host.scrollTop;host.innerHTML=next;markup=next;host.scrollTop=scroll;
         if(focusId||focusScope){
           const buttons=[...host.querySelectorAll('button')];
-          buttons.find(button=>focusScope?button.dataset.activityScope===focusScope:button.dataset.activityAction===focusAction&&button.closest('[data-activity-id]')?.dataset.activityId===focusId)?.focus({preventScroll:true});
+          buttons.find(button=>focusScope?button.closest(scopeGroup)&&button.dataset.value===focusScope:button.dataset.activityAction===focusAction&&button.closest('[data-activity-id]')?.dataset.activityId===focusId)?.focus({preventScroll:true});
         }
       }
       tick(replaced);
@@ -71,10 +71,21 @@
       }catch{if(!disposed&&generation===request){stale=true;loading=false;}}
       finally{fetching=false;if(!disposed){render();if(dirty){dirty=false;void refresh();}}}
     }
+    const scopeGroup='[data-inv-segmented="activity-scope"]';
+    const segmentedOf=()=>globalThis.inventory?.segmentedControl||globalThis.inventorySegmentedControl||(typeof require==='function'?require('../inventory/segmented-control'):null);
+    // The page installs the shared handlers once on its document; a host rendered without it (tests) installs its own.
+    function installSegmented(){
+      const doc=host.ownerDocument;
+      if(!doc.__invSegmentedHandlersInstalled)uninstallSegmented=segmentedOf()?.initSegmentedHandlers?.(host)||null;
+    }
+    function unbindHost(){
+      host?.removeEventListener('click',click);host?.removeEventListener('inv-segmented-change',picked);
+      uninstallSegmented?.();uninstallSegmented=null;
+    }
+    function picked(event){if(event.detail?.id==='activity-scope')changeScope(event.detail.value);}
     function changeScope(next){scope=next;request++;snapshot=null;expanded.clear();loading=true;stale=false;error='';markup='';render();void refresh();}
     async function click(event){
       const button=event.target.closest('button');if(!button||button.disabled)return;
-      if(button.dataset.activityScope){changeScope(button.dataset.activityScope);return;}
       const action=button.dataset.activityAction;
       if(action==='diagnostics'){deps.onDiagnostics?.();return;}
       const id=button.closest('[data-activity-id]')?.dataset.activityId;
@@ -130,7 +141,7 @@
       if(visDoc?.visibilityState!=='hidden')startTimer();
     }
     return {bind,render,refresh,getSnapshot:()=>snapshot,setScope:changeScope,
-      dispose(){disposed=true;request++;unsubscribe?.();stopTimer();visDoc?.removeEventListener?.('visibilitychange',onVisibility);visDoc=null;host?.removeEventListener('click',click);host=null;}};
+      dispose(){disposed=true;request++;unsubscribe?.();stopTimer();visDoc?.removeEventListener?.('visibilitychange',onVisibility);visDoc=null;unbindHost();host=null;}};
   }
   return {createActivityView};
 });

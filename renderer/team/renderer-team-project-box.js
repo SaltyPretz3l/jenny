@@ -6,7 +6,7 @@
  * the text asks Jenny. It comes in parts (`boxParts`) so the text field, built once by `composerFieldHtml`, is never in
  * compared markup: typing, the caret, an IME composition and undo survive redraws. A member who can only read gets the
  * read-only sentence in the field's place (`locked`). A picked model that went offline puts its line above the box and
- * holds both buttons.
+ * holds Ask Jenny only; what each button may do is renderer-team-project-send-state.js's one decision (audit 4a).
  *
  * The approval card is the app's own builder (renderer/chat/renderer-approval-block.js, `oneOffOnly`: Allow and Deny)
  * with a caret joined to Allow (row 123 layout D1) whose menu holds the always choice: "Always allow edits in this project" for the
@@ -17,17 +17,17 @@
  * (`exact_approval`, row 175 F5: every reader of the conversation sees them, only a writer can press Allow and Deny); one
  * the host marked too large shows the card's note and withholds Allow; a host that sent none (an older one) keeps the
  * summary card. The summary is bounded (600 characters), bidi and zero-width characters
- * removed. While the team is not online (`connection`, row 175 F7, D3) the hint says when Send works, Send waits with
- * that reason and the text stays; nothing fires on reconnect. Two or more approvals waiting in one turn give a writer
+ * removed. While the team is not online (`connection`, row 175 F7, D3; audit X1) the rule says the draft is here to send on
+ * reconnect, both buttons wait with that reason and the text stays; nothing fires on reconnect. Two or more approvals waiting in one turn give a writer
  * the batch banner (`batch`, item 15: "Allow all N" and "Deny all"; a reader gets none; "Allow all N" waits until each card was shown in the dock). Receipts name who answered at the time this client heard it, whose turn when another member answered, and
  * an always that did not land; a withdrawal names nobody. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('../chat/renderer-approval-block'), require('./renderer-team-project-column'), require('./renderer-team-approval-review'));
+    module.exports = factory(require('../chat/renderer-approval-block'), require('./renderer-team-project-column'), require('./renderer-team-approval-review'), require('./renderer-team-project-send-state'));
     return;
   }
-  root.rendererTeamProjectBox = factory(root.rendererApprovalBlock, root.rendererTeamProjectColumn, root.rendererTeamApprovalReview);
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (approvalBlock, column, review) {
+  root.rendererTeamProjectBox = factory(root.rendererApprovalBlock, root.rendererTeamProjectColumn, root.rendererTeamApprovalReview, root.rendererTeamProjectSendState);
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (approvalBlock, column, review, sendState) {
   'use strict';
 
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
@@ -37,7 +37,8 @@
 
   const ALWAYS_TOOLS = new Set(['write_file', 'edit_file']);
   const BOX_ID = 'teamConversationInput';
-  const HINT_ID = 'teamConversationHint'; // the sentence beside Send, when there is one: the box's description
+  const HINT_ID = 'teamConversationHint'; // the rule under the box (beside Send on the Board's column): the box's description
+  const KEYS_ID = 'teamConversationKeys'; // X3: the Plan shortcut and the way back, a visually hidden description of the field
   const PROMPT_MAX = 100_000;
   const SUMMARY_MAX = 600;
 
@@ -47,6 +48,9 @@
   const CODE_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 4.5L2 8l3.5 3.5M10.5 4.5L14 8l-3.5 3.5"/></svg>';
   const CLIP_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13 7.6 8.1 12.5a3.2 3.2 0 0 1-4.6-4.6l5.3-5.3a2.1 2.1 0 0 1 3 3L6.6 10.8a1.1 1.1 0 0 1-1.5-1.5l4.6-4.6"/></svg>';
   const HASH_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6.5 2.5l-1 11M10.5 2.5l-1 11M3 6h10.5M2.5 10H13"/></svg>'; // the channel composer's # (renderer-team-composer-refs.js)
+  // Composer spec C5: Ask Jenny's four-point sparkle, drawn in strokes.
+  // Ask Jenny's sparkle: one drawing for the channel and Project Chat boxes (renderer-team-composer-bar.js, loaded before this file).
+  const sparkHtml = () => (globalThis.rendererTeamComposerBar || (typeof require === 'function' ? require('./renderer-team-composer-bar') : null)).sparkHtml();
 
   const button = column.button;
   const inv = () => globalThis.inventory || {};
@@ -87,8 +91,10 @@
   function composerFieldHtml(title = '', prefix = '') {
     const label = placeholderOf(title);
     return '<textarea class="team-composer__input" id="' + escapeHtml(prefix + BOX_ID) + '" dir="auto" rows="1" spellcheck="true" maxlength="' + PROMPT_MAX + '" aria-label="' + escapeHtml(label)
-      + '" placeholder="' + escapeHtml(label) + '" aria-describedby="' + escapeHtml(prefix + HINT_ID) + '" data-project-input="prompt" data-dictation-target="team-box"></textarea>';
+      + '" placeholder="' + escapeHtml(label) + '" aria-describedby="' + escapeHtml(prefix + HINT_ID + ' ' + prefix + KEYS_ID) + '" data-project-input="prompt" data-dictation-target="team-box"></textarea>';
   }
+  // X3: what the field's second description says (a visually hidden element of the shell, `keysHtml`), never the visible rule.
+  const keysHtml = (prefix = '') => '<span class="sr-only" id="' + escapeHtml(prefix + KEYS_ID) + '">' + escapeHtml(jt('team.plan.keysHelp', 'Shift+Tab switches Plan mode. Press Escape first to move back.')) + '</span>';
   // Item 16: the composer's mic (its icon and title) on the dictation controller's generic target; greyed with its reason while dictation is off.
   function micHtml() {
     const on = globalThis.rendererDictationLive?.isEnabled?.() === true;
@@ -99,9 +105,6 @@
 
   const icon = (action, label, title, svg, disabled) => inv().actionButton({ plain: true, className: 'team-icon-btn', ariaLabel: label, title, disabled,
     dataset: action ? { 'project-action': action } : {}, trustedHtml: svg });
-
-  // The channel composer's words (renderer-team-composer.js): the host is down, or the connection is coming back.
-  const offlineHint = (connection) => (connection === 'offline' ? jt('team.composer.hintOffline', 'Sends when the host is back') : jt('team.composer.hintReconnecting', 'Sends when reconnected'));
 
   // The approvals of one turn waiting together (row 175 item 15): how many, and the two answers for all of them. "Allow all N" counts
   // the cards that offer Allow; with fewer than two it waits with its reason, and so it does while a card has not yet been the one
@@ -118,23 +121,38 @@
       + button('deny-all', jt('approval.batch.denyAll', 'Deny all'), { disabled: Boolean(b.busy) }) + '</span></div>';
   }
 
-  // The hint beside the icons (row 223 D1 A): the one rule always visible. The Board's line on the Board; while files are
-  // staged, that they go to Jenny; with `@Jenny` in the text, that Enter asks her; while her turn runs, that asking joins
-  // Next up; in Plan mode, that nothing changes yet; else how Enter and Ctrl+Enter send. On the Board's column Send asks Jenny.
-  function hintHtml(s) {
-    const span = (inner) => '<span class="team-composer__hint" id="' + escapeHtml((s.idPrefix || '') + HINT_ID) + '" dir="auto">' + escapeHtml(inner) + '</span>';
-    if (s.connection) return span(offlineHint(s.connection));
-    if (s.refsHint) return span(s.refsHint); // row 223 Phase 7: a link refused, kept for the next team message, or a Board chip's board gone
-    if (s.boardHint) return span(s.boardHint);
-    if (s.jenny || (s.board && !s.running && !s.planOn)) return span(jt('team.conv.hintAsks', 'Enter asks Jenny'));
-    if (s.staged && !s.board) return span(jt('team.conv.hintFiles', 'Files go to Jenny · Ctrl+Enter asks Jenny'));
-    if (s.running) return span(jt('team.conv.hintNextUp', 'Asking Jenny now joins Next up'));
-    if (s.planOn) return span(jt('team.plan.hint', 'Plan mode · nothing changes until a plan is accepted'));
-    return span(jt('team.conv.hintRule', 'Enter sends · Ctrl+Enter asks Jenny'));
+  // The rule (row 223 D1 A; audit X7 order): under the box outside the Board, in the bar on the Board's column. The team not online
+  // (X1: the draft stays, nothing is sent later); a reason that holds the primary action; a link refused or the Board's line; files
+  // staged (they go to Jenny); Next up while her turn runs; then the keyboard rule for the draft's destination, or Plan mode's.
+  function ruleText(s, d) {
+    if (s.connection) return sendState.connectionWhy(s.connection);
+    const blocked = s.board ? '' : sendState.footerReason(d);
+    if (blocked) return blocked;
+    if (s.refsHint) return s.refsHint; // row 223 Phase 7: a link refused, kept for the next team message, or a Board chip's board gone
+    if (s.boardHint) return s.boardHint;
+    if (s.board && !s.running && !s.planOn) return jt('team.conv.hintAsks', 'Enter asks Jenny');
+    if (s.staged && !s.board && !s.jenny) return jt('team.conv.hintFiles', 'Files go to Jenny · Ctrl+Enter asks Jenny');
+    if (s.running) return jt('team.conv.hintNextUp', 'Asking Jenny now joins Next up');
+    if (s.jenny) return jt('team.conv.hintAsks', 'Enter asks Jenny');
+    if (s.planOn) return jt('team.plan.hint', 'Plan mode · nothing changes until a plan is accepted');
+    return jt('team.conv.hintRule', 'Enter sends · Ctrl+Enter asks Jenny');
   }
 
-  // Ask Jenny's title: while her turn runs, that the ask joins Next up.
+  // X2: the primary action names Enter, the secondary Ctrl+Enter; while her turn runs, that the ask joins Next up.
   const askTitle = (running) => (running ? jt('team.conv.askTitleRunning', 'Ask Jenny (Ctrl+Enter). Her turn is running, so this joins Next up.') : jt('team.conv.askTitle', 'Ask Jenny (Ctrl+Enter)'));
+  const askEnterTitle = (running) => (running ? jt('team.conv.askEnterRunning', 'Ask Jenny (Enter). Her turn is running, so this joins Next up.') : jt('team.conv.askEnter', 'Ask Jenny (Enter)'));
+  // Ask Jenny with its sparkle (C5): `team-ask-btn` beside Send, `team-ask-primary` (solid) when the draft names @Jenny. The label is a child of its own.
+  function askButton(action, primary, st, title) {
+    const label = jt('team.conv.ask', 'Ask Jenny');
+    return inv().actionButton({ variant: primary ? 'primary' : 'secondary', size: 'sm', className: primary ? 'team-ask-primary' : 'team-ask-btn', title: st.reason || title, disabled: !st.enabled,
+      ...(st.reason ? { ariaDescription: st.reason } : {}), dataset: { 'project-action': action },
+      trustedHtml: sparkHtml() + '<span class="team-ask-btn__label">' + escapeHtml(label) + '</span>' });
+  }
+  // X7: what is staged, each group under where it goes for the action that takes it. Links go with Send; files only with Ask Jenny.
+  function stagedHtml(refsHtml, filesHtml) {
+    const dest = (text) => '<span class="team-staged__dest" dir="auto">' + escapeHtml(text) + '</span>';
+    return (refsHtml ? dest(jt('team.conv.withSend', 'With Send')) + refsHtml : '') + (filesHtml ? dest(jt('team.conv.withAsk', 'With Ask Jenny')) + filesHtml : '');
+  }
 
   // The paperclip: files for Jenny (renderer-team-project-queue.js `createStaged`), greyed with its reason while the team is not
   // online or eight files wait. The Board's column keeps it greyed: what is staged goes only with the Team tab's Ask Jenny.
@@ -147,38 +165,38 @@
 
   // `s`: boxParts's state, plus `idPrefix` (the conversation's, for the hint's id), `files` (item 13: the host serves files), `board`
   // (the Board's column, where the chip may scroll away), `jenny` (the text names `@Jenny`), `staged` (files waiting for Jenny),
-  // `stagedWhy` (why they cannot go yet, or '') and `canStop` (the running turn's prompter or a project admin). Same output as
-  // boxParts: the reader's sentence is boxParts's own; the field state is the #team composer's bar (code, @, attach, the hint), then
-  // Ask Jenny and Send (row 223 D1 A). On the Board's column one Send asks Jenny, with Stop beside it.
+  // `stagedWhy` (why they cannot go yet, or ''), `canStop` (the running turn's prompter or a project admin), and the send decision's
+  // inputs (renderer-team-project-send-state.js: `empty`). Same output as boxParts, plus `rule` (the footer's words, ''
+  // on the Board) and `asking` (the draft targets @Jenny). C4: `left` is the insert icons, a divider and Jenny's chips; `bar` is the
+  // model pill, Ask Jenny and Send (row 223 D1 A). On the Board's column one Send asks Jenny, with Stop beside it, and the rule stays in the bar.
   function composerParts(s) {
     const parts = boxParts(s);
     const batch = s.role === 'reader' ? '' : batchHtml(s.batch);
-    // A reader: the two controls stay, disabled, with their reason in their popovers.
-    if (!parts.composer) return s.prefs ? { ...parts, above: parts.above + batch + s.prefs.above, toolbar: true, left: s.prefs.tools + '<span class="team-composer__hint"></span>' + s.prefs.model } : { ...parts, above: parts.above + batch };
+    const tools = (s.prefs && s.prefs.tools) || '';
+    const model = (s.prefs && s.prefs.model) || '';
+    const above = parts.above + batch + ((s.prefs && s.prefs.above) || '');
+    // A reader: the controls stay, disabled, with their reason in their popovers.
+    if (!parts.composer) return s.prefs ? { ...parts, above, toolbar: true, left: tools, bar: model, rule: '', asking: false } : { ...parts, above: parts.above + batch, rule: '', asking: false };
+    const d = sendState.decide(s);
     const at = s.board
       ? icon('', jt('team.composer.mention', 'Mention someone'), jt('team.conv.mentionOff', 'Mentions are not sent to Jenny'), AT_ICON, true)
       : icon('at-file', jt('team.conv.mention', 'Mention or insert a file'), jt('team.conv.mentionTitle', 'Mention a teammate, Jenny or a project file (or type @)'), AT_ICON, false);
     const link = jt('team.refs.button', 'Link a chat, a board or a decision (or type #)');
     const hash = s.board ? '' : icon('ref-open', link, link, HASH_ICON, false); // row 223 Phase 7 (C12): the `#` list, beside @ (not on the Board's column)
+    const rule = ruleText(s, d);
+    const hint = s.board ? '<span class="team-composer__hint" id="' + escapeHtml((s.idPrefix || '') + HINT_ID) + '" dir="auto">' + escapeHtml(rule) + '</span>' : '';
     const left = at + hash + icon('code', jt('team.composer.code', 'Code block'), jt('team.composer.code', 'Code block'), CODE_ICON, false) + attachIcon(s) + micHtml()
-      + (s.prefs ? s.prefs.tools : '') + hintHtml(s) + (s.prefs ? s.prefs.model : '');
+      + (tools ? '<span class="team-composer__sep" aria-hidden="true"></span>' + tools : '') + hint;
     const stop = s.running && s.canStop && s.board
       ? icon('stop', jt('team.conv.stopTitle', 'Stop this turn'), jt('team.conv.stopTitle', 'Stop this turn'), STOP_ICON, s.busy) : '';
-    const waits = s.connection ? offlineHint(s.connection) : '';
-    const held = Boolean(s.busy || waits || (s.prefs && s.prefs.offline));
+    const why = (st) => (st.reason ? { ariaDescription: st.reason } : {});
     if (s.board) {
-      const send = button('send', jt('team.conv.send', 'Send'), { variant: 'primary', title: waits || askTitle(s.running), ariaDescription: waits, disabled: held });
-      return { ...parts, above: parts.above + batch + (s.prefs ? s.prefs.above : ''), left, bar: stop + send };
+      const send = button('send', jt('team.conv.send', 'Send'), { variant: 'primary', title: d.ask.reason || askEnterTitle(s.running), ...why(d.ask), disabled: !d.ask.enabled });
+      return { ...parts, above, left, bar: model + stop + send, rule: '', asking: false };
     }
-    const asks = askTitle(s.running);
-    const askWhy = s.stagedWhy || '';
-    const ask = s.jenny ? '' : button('ask', jt('team.conv.ask', 'Ask Jenny'), { title: waits || askWhy || asks, ariaDescription: waits || askWhy, disabled: held || Boolean(askWhy) });
-    // Files go only with an ask: a plain Send waits while they are staged, with what to do instead.
-    const filesWhy = s.staged && !s.jenny ? jt('team.conv.sendFiles', 'Files go to Jenny. Use Ask Jenny (Ctrl+Enter).') : '';
-    const why = s.jenny ? askWhy : filesWhy;
-    const send = button('send', s.jenny ? jt('team.conv.ask', 'Ask Jenny') : jt('team.conv.send', 'Send'), { variant: 'primary',
-      title: waits || why || (s.jenny ? asks : jt('team.conv.sendTeamTitle', 'Send to the team (Enter)')), ariaDescription: waits || why, disabled: held || Boolean(why) });
-    return { ...parts, above: parts.above + batch + (s.prefs ? s.prefs.above : ''), left, bar: ask + send };
+    if (s.jenny) return { ...parts, above, left, bar: model + askButton('send', true, d.ask, askEnterTitle(s.running)), rule, asking: true };
+    const send = button('send', jt('team.conv.send', 'Send'), { variant: 'primary', title: d.send.reason || jt('team.conv.sendTeamTitle', 'Send to the team (Enter)'), ...why(d.send), disabled: !d.send.enabled });
+    return { ...parts, above, left, bar: model + askButton('ask', false, d.ask, askTitle(s.running)) + send, rule, asking: false };
   }
 
   // Whose turn asked, from the approval's prompter: "{Name}'s turn asked. …"; a reader's line says who can answer instead.
@@ -272,5 +290,5 @@
     return Boolean(a.exact_approval) && typeof a.exact_approval === 'object' && a.exact_approval.too_large !== true;
   }
 
-  return { boxParts, composerParts, placeholderOf, composerFieldHtml, cardHtml, receiptHtml, outcomeHtml, offersAllow, BOX_ID, PROMPT_MAX, ALWAYS_TOOLS };
+  return { boxParts, composerParts, stagedHtml, keysHtml, placeholderOf, composerFieldHtml, cardHtml, receiptHtml, outcomeHtml, offersAllow, BOX_ID, HINT_ID, PROMPT_MAX, ALWAYS_TOOLS };
 });

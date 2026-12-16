@@ -24,7 +24,7 @@
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  padding-inline-start: 5px;
+  padding-inline-start: 2px;
 }
 
 .team-proj__head .team-row {
@@ -35,13 +35,14 @@
 
 .team-proj__gap {
   flex: none;
-  inline-size: 18px;
+  inline-size: 24px;
 }
 
+/* P4: a 24 by 24 target (it was 18); the glyph keeps its 12px size and its place. */
 .team-proj__chev {
   flex: none;
-  inline-size: 18px;
-  block-size: 18px;
+  inline-size: 24px;
+  block-size: 24px;
   display: inline-grid;
   place-items: center;
   border: 0;
@@ -57,23 +58,10 @@
   outline-offset: -2px;
 }
 
-.team-proj__chev svg {
-  inline-size: 12px;
-  block-size: 12px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.6;
-  transition: transform var(--motion-duration-fast, 120ms);
-}
-
-.team-proj[data-open="false"] .team-proj__chev svg {
-  transform: rotate(-90deg);
-}
-
 .team-proj__kids {
   display: flex;
   flex-direction: column;
-  padding-inline-start: 23px;
+  padding-inline-start: 26px;
 }
 
 .team-proj[data-open="false"] .team-proj__kids {
@@ -87,6 +75,11 @@
 /* Row 223 Phase 3: a project's sub-channels sit one step in from its channel, with no bar. */
 .team-proj__kids .team-row--sub {
   padding-inline-start: calc(var(--space-4) + var(--space-5));
+}
+
+/* P3: a bare button centres its text, so a row that is not a link (the channel still loading) keeps its name beside its #. */
+.team-proj .team-row {
+  text-align: start;
 }
 
 .team-proj .team-row__name {
@@ -250,63 +243,6 @@
   color: var(--text-muted);
 }
 
-/* Row 225: the import and update preview: the page's confirm block, with a short list of counts. */
-.team-import {
-  max-inline-size: 640px;
-  margin-block-start: var(--space-5);
-}
-
-.team-import__counts {
-  display: grid;
-  grid-template-columns: max-content 1fr;
-  column-gap: var(--space-5);
-  row-gap: var(--space-1);
-  margin: 0 0 var(--space-4);
-  font-size: var(--font-size-footnote);
-  color: var(--text-secondary);
-}
-
-.team-import__counts dt {
-  color: var(--text-primary);
-  font-variant-numeric: tabular-nums;
-  text-align: end;
-}
-
-.team-import__counts dd {
-  margin: 0;
-}
-
-.team-import .inv-toggle {
-  margin-block-end: var(--space-4);
-}
-
-/* The linked folder: one quiet line under the actions. */
-.team-link-line {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--space-2) var(--space-4);
-  margin: var(--space-4) 0 0;
-  font-size: var(--font-size-footnote);
-  color: var(--text-secondary);
-}
-
-/* Update and Unlink wrap as one pair, so Unlink never drops to a row of its own. */
-.team-link-line__actions {
-  display: inline-flex;
-  flex-wrap: nowrap;
-  align-items: baseline;
-  gap: var(--space-2);
-}
-
-.team-link-line__path {
-  color: var(--text-primary);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-inline-size: 36ch;
-}
-
 .team-note-line {
   margin: 0;
   padding-block: var(--space-5);
@@ -338,6 +274,27 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* The project page's own header (renderer-team-project-page.js): the shared `.team-head__sub { flex: 1 }` (team-tab.css)
+ * would push the Home | Settings switch to the window's right edge. Here the sub-line keeps its content width, the name
+ * takes the slack, and the header ends at the page's 760px column, so the switch sits just beside the project name. */
+.team-project-root .team-head__sub {
+  flex: 0 1 auto;
+}
+
+.team-project-root .team-head__name {
+  flex: 0 1 auto;
+  min-inline-size: 0;
+}
+
+/* The shared `margin-inline-start: auto` (team-chat-threads-dm.css) would push the actions to the capped header's end. */
+.team-project-root .team-head__actions {
+  margin-inline-start: 0;
+}
+
+.team-project-root .team-head {
+  max-inline-size: 760px;
 }
 
 .team-head__sub b {
@@ -492,8 +449,8 @@
 /* Above the box: "Nobody is sharing a GPU": in the unified column, no rule across the page. */
 .team-conv__box .team-note-line,
 .team-conv__box .team-drive--above {
-  inline-size: min(var(--team-col-max, calc(var(--chat-measure-cap) + 42px)), calc(100% - 36px));
-  max-inline-size: var(--team-col-max, calc(var(--chat-measure-cap) + 42px));
+  inline-size: min(var(--team-composer-col-max, calc(var(--composer-measure-cap) + 42px)), calc(100% - 36px));
+  max-inline-size: var(--team-composer-col-max, calc(var(--composer-measure-cap) + 42px));
   margin-inline: auto;
   box-sizing: border-box;
   border: 0;
@@ -506,8 +463,8 @@
   align-items: center;
   flex-wrap: wrap;
   gap: var(--space-5);
-  inline-size: min(var(--team-col-max, calc(var(--chat-measure-cap) + 42px)), calc(100% - 36px));
-  max-inline-size: var(--team-col-max, calc(var(--chat-measure-cap) + 42px));
+  inline-size: min(var(--team-composer-col-max, calc(var(--composer-measure-cap) + 42px)), calc(100% - 36px));
+  max-inline-size: var(--team-composer-col-max, calc(var(--composer-measure-cap) + 42px));
   margin-inline: auto;
   margin-block-end: var(--space-3);
   padding-block: var(--space-3);

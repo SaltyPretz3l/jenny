@@ -427,7 +427,7 @@ test('markdown generated artifacts open in the reader and can edit source throug
     assert.equal(scroller.scrollTop, 0);
     assert.equal(fullDocument.querySelector('[data-artifact-document-outline-target="scratch-plan"]').getAttribute('aria-current'), 'true');
 
-    doc.querySelector('[data-artifact-document-view="source"]').click();
+    doc.querySelector('[data-inv-segmented="artifact-view"] [data-value="code"]').click();
     await waitForUi(window, 20);
 
     const sourceDocument = doc.querySelector('#artifactReviewPreviewContent .artifact-document');

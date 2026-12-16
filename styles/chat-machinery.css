@@ -317,33 +317,18 @@
   color: var(--text-muted);
 }
 
-/* Caret: one chevron treatment for every machinery row. */
+/* Machinery carets are the shared trailing chevron, turned here: their toggle is not the direct parent. */
 .reasoning-row-caret,
-.tool-call-disclosure {
-  flex: none;
-  display: inline-block;
-  width: 7px;
-  height: 7px;
-  margin-block: 0 2px;
-  /* The rotated chevron overhangs its 7px box, so the cluster gap alone
-     left only ~3px between a status word and the caret. */
-  margin-inline-start: var(--space-1);
-  margin-inline-end: var(--space-1);
-  border-right: 1.5px solid var(--text-muted); /* rtl:physical */
-  border-bottom: 1.5px solid var(--text-muted);
-  transform: rotate(45deg);
-  transition: transform var(--transition-fast);
-}
+.tool-call-disclosure { color: var(--text-muted); }
 
-.reasoning-row-block.expanded .reasoning-row-caret {
-  transform: rotate(-135deg);
-}
-.tool-call-header[aria-expanded="true"] .tool-call-disclosure {
-  transform: rotate(-135deg);
-}
+.reasoning-row-block.expanded .reasoning-row-caret,
+.subagent-transcript-thought[aria-expanded="true"] .reasoning-row-caret,
+.turn-activity-row.now-line[aria-expanded="true"] .tool-call-disclosure,
+.now-thought-header[aria-expanded="true"] .tool-call-disclosure,
+.tool-call-header[aria-expanded="true"] .tool-call-disclosure,
 .tool-call-row--minimal .tool-call-row-toggle[aria-expanded="true"] .tool-call-disclosure,
 .tool-run-toggle[aria-expanded="true"] .tool-call-disclosure {
-  transform: rotate(-135deg);
+  transform: rotate(-90deg);
 }
 
 /* Answers tool run summary (renderer-turn-row-list-utils): the one-liner
@@ -652,8 +637,6 @@
   /* Reserve the gutter from the first token: the thumb appearing at the cap
    * would otherwise narrow and rewrap the text mid-stream. */
   scrollbar-gutter: stable;
-  scrollbar-width: thin;
-  scrollbar-color: var(--widget-scrollbar-color) transparent;
 }
 /* Inside the box a unit lands without the lift: a translated child extends
  * the scroller's scrollable overflow, so every arrival grew scrollHeight by
@@ -827,8 +810,6 @@
   .tool-run-toggle,
   .tool-run-summary,
   .tool-run-row .tool-result-duration,
-  .reasoning-row-caret,
-  .tool-call-disclosure,
   .reasoning-row-panel {
     transition: none;
   }
@@ -850,6 +831,7 @@
    handlers). Mirrors the tool-row .tool-path-chip hover affordance; prose stays
    quiet at rest, where a step's chip reads as a link. */
 .chat-inline-path {
+  font-family: var(--font-family-body);
   cursor: pointer;
   text-decoration: underline dotted transparent;
   text-underline-offset: 2px;
@@ -864,6 +846,15 @@
 .chat-inline-path:focus-visible {
   outline: 1px solid var(--accent, currentColor);
   outline-offset: 1px;
+}
+
+/* Row 253: a file reference is a name, so it takes the interface font and the prose size; the inline-code
+   wash and padding stay as the link cue. Plain inline code keeps the mono face and code size. These selectors
+   outrank the inline-code rules `.chat-bubble-markdown code:not(pre code)` and `.team-msg__text code:not(pre code)`. */
+.chat-bubble-markdown code.chat-inline-path,
+.team-msg__text code.chat-inline-path {
+  font-family: var(--font-family-body);
+  font-size: inherit;
 }
 
 /* CMP-TOOL-0047 "Set up PDF reading": a quiet link under the failed row's header. */

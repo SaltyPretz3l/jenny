@@ -88,7 +88,8 @@
       const totals = answer && answer.ok === true ? totalsFor(entry.change.hunks, answer.total_lines) : null;
       if (totals) Object.assign(entry, totals, { state: 'ready', html: '', innerHtml: '' });
       else entry.state = answer && answer.ok === false && answer.reason === 'file_changed' ? 'changed' : 'none';
-      notify();
+      if (typeof deps.onProbe !== 'function') notify();
+      else if (entry.state !== 'none') deps.onProbe(entry.change);
     }
 
     function start(key, change, sessionId, hash) {

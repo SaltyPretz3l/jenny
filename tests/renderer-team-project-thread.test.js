@@ -543,3 +543,34 @@ test('dispose removes the listeners and ignores a late answer', async () => {
   key(m, m.host.querySelector('textarea'), 'Enter');
   assert.deepEqual([m.state.shown.length, m.calls.length], [0, 1], 'no listener answers after dispose');
 });
+
+// S3 (Team UI audit): the reply log is its own scroller. Drawn again for the same thread it keeps its place (at the end it stays at
+// the end, so a new reply shows); another thread, or the list and back, starts at the top and never inherits the last one's offset.
+function stubLog(window, { height = 500, view = 100 } = {}) {
+  for (const [name, value] of [['scrollHeight', height], ['clientHeight', view]]) {
+    Object.defineProperty(window.HTMLElement.prototype, name, { configurable: true, get() { return this.classList.contains('team-col-thread__scroll') ? value : 0; } });
+  }
+}
+test('S3: a redraw of the open thread keeps the reply log where it was, or at its end; another thread starts at the top', async () => {
+  const m = mount();
+  stubLog(m.window);
+  m.roots.m_other = { what: 'Dot’s message', text: 'Another root' };
+  m.answers.conversationThreadRead = (p) => (p.root_id === ROOT ? threadAnswer([reply('r1', MAYA, 'One'), reply('r2', DOT, 'Two'), reply('r3', MAYA, 'Three')])
+    : { ...threadAnswer([reply('r4', MAYA, 'Four')]), thread: { ...threadAnswer([reply('r4', MAYA, 'Four')]).thread, root_id: 'm_other' } });
+  m.panel.open(ROOT, 'message');
+  await flush();
+  const log = () => m.host.querySelector('.team-col-thread__scroll');
+  log().scrollTop = 120; // reading earlier replies
+  m.panel.refresh();
+  assert.equal(log().scrollTop, 120, 'the same thread drawn again: the same place');
+  log().scrollTop = 400; // the end (500 - 100)
+  m.panel.refresh();
+  assert.equal(log().scrollTop, 500, 'at the end it stays at the end, so the next reply shows');
+  m.panel.open('m_other', 'message');
+  await flush();
+  assert.equal(log().scrollTop, 0, 'another thread starts at the top');
+  m.panel.list();
+  m.panel.open(ROOT, 'message');
+  await flush();
+  assert.equal(log().scrollTop, 0, 'closing to the list and back does not carry an offset over');
+});

@@ -660,7 +660,7 @@ test('the widget defaults to the agenda console with a collapsed quick-add and m
   assert.equal(body.querySelector('[data-cal-quickadd-input]'), null);
   assert.ok(body.querySelectorAll('.cal-rail-month__day').length >= 35, 'mini-month rail present');
   // The Agenda toggle reads as pressed.
-  assert.equal(body.querySelector('[data-cal-view="agenda"]').getAttribute('aria-pressed'), 'true');
+  assert.equal(body.querySelector('[data-inv-segmented="cal-view"] [data-value="agenda"]').getAttribute('aria-checked'), 'true');
 });
 
 test('week mode swaps the mini-month for the week summary', () => {
@@ -683,11 +683,11 @@ test('the view toggle switches to the week grid and persists the choice', async 
   const { dom, body, widget, ctx, appliedConfigs } = createHarness({ shell });
   widget.render(body, ctx);
 
-  click(dom, body.querySelector('[data-cal-view="week"]'));
+  click(dom, body.querySelector('[data-inv-segmented="cal-view"] [data-value="week"]'));
   // Optimistic swap: the week grid renders immediately, before the persist.
   assert.ok(body.querySelector('.cal-week'));
   assert.equal(body.querySelector('.cal-agenda'), null);
-  assert.equal(body.querySelector('[data-cal-view="week"]').getAttribute('aria-pressed'), 'true');
+  assert.equal(body.querySelector('[data-inv-segmented="cal-view"] [data-value="week"]').getAttribute('aria-checked'), 'true');
 
   await flush();
   assert.equal(calls.length, 1);
@@ -711,7 +711,7 @@ test('month mode renders the continuous-scroll grid with empty cells and no agen
   const empty = body.querySelector('[data-cal-month-day="2026-06-20"]');
   assert.ok(empty);
   assert.equal(empty.querySelectorAll('.cal-month__event').length, 0);
-  assert.equal(body.querySelector('[data-cal-view="month"]').getAttribute('aria-pressed'), 'true');
+  assert.equal(body.querySelector('[data-inv-segmented="cal-view"] [data-value="month"]').getAttribute('aria-checked'), 'true');
 });
 
 test('the view toggle switches to the month grid and persists the choice', async () => {
@@ -724,10 +724,10 @@ test('the view toggle switches to the month grid and persists the choice', async
   const { dom, body, widget, ctx, appliedConfigs } = createHarness({ shell });
   widget.render(body, ctx);
 
-  click(dom, body.querySelector('[data-cal-view="month"]'));
+  click(dom, body.querySelector('[data-inv-segmented="cal-view"] [data-value="month"]'));
   assert.ok(body.querySelector('.cal-month'), 'month grid renders optimistically');
   assert.equal(body.querySelector('.cal-agenda'), null);
-  assert.equal(body.querySelector('[data-cal-view="month"]').getAttribute('aria-pressed'), 'true');
+  assert.equal(body.querySelector('[data-inv-segmented="cal-view"] [data-value="month"]').getAttribute('aria-checked'), 'true');
 
   await flush();
   assert.equal(calls.length, 1);

@@ -255,6 +255,26 @@ test('while a message streams its last sketch block waits; a reasoning panel nev
   assert.equal(reasoning.document.querySelector('iframe'), null);
 });
 
+test('where live text is marked, a finished sketch draws in a live turn and only the marked one waits', (t) => {
+  // A turn parked on a plan: its finished reply is last, and nothing streams (the timeline still says isStreaming).
+  const parked = setup(t, fence(SOURCE));
+  parked.host.renderInline(parked.container, { isStreaming: true, liveTextMarked: true });
+  assert.equal(parked.container.querySelectorAll('iframe').length, 1, 'the finished sketch draws');
+
+  // The bubble being written waits, whichever block is last, and whether or not the surface says it marks.
+  for (const liveTextMarked of [true, false]) {
+    const ctx = setup(t, fence(SOURCE));
+    ctx.container.classList.add('chat-bubble-streaming');
+    ctx.container.setAttribute('data-streaming-bubble', 'true');
+    ctx.host.renderInline(ctx.container, { isStreaming: false, liveTextMarked });
+    assert.equal(ctx.container.querySelector('iframe'), null, `marked live text waits (liveTextMarked ${liveTextMarked})`);
+    ctx.container.classList.remove('chat-bubble-streaming');
+    ctx.container.removeAttribute('data-streaming-bubble');
+    ctx.host.renderInline(ctx.container, { isStreaming: false, liveTextMarked });
+    assert.equal(ctx.container.querySelectorAll('iframe').length, 1, 'and draws once it settles');
+  }
+});
+
 test('a block rebuilt from a string starts again with one frame', (t) => {
   const ctx = drawOne(t);
   say(ctx.dom, ctx.frameWindow, { type: 'rendered', requestId: ctx.request.requestId, ok: true, height: 200, problems: [{ code: 'prose_node', line: 1 }] });

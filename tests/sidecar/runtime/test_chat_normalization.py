@@ -505,6 +505,12 @@ def test_approved_plan_from_params_normalizes_bounded_flat_plan() -> None:
     }
 
 
+def test_approved_plan_from_params_keeps_a_400_character_step() -> None:
+    # A plan step folded from "Heading:" and its item may run to 400 characters.
+    plan = approved_plan_from_params({"approved_plan": {"title": "Build", "steps": ["s" * 400]}})
+    assert plan is not None and plan["steps"] == ["s" * 400]
+
+
 @pytest.mark.parametrize(
     "approved_plan",
     [
@@ -512,6 +518,7 @@ def test_approved_plan_from_params_normalizes_bounded_flat_plan() -> None:
         {"title": "Build", "steps": ["A"], "summary": {"not": "text"}},
         {"title": "Build", "steps": ["A"], "unknown": True},
         {"title": "x" * 121, "steps": ["A"]},
+        {"title": "Build", "steps": ["s" * 401]},
     ],
 )
 def test_approved_plan_from_params_rejects_malformed_contract(approved_plan: object) -> None:
@@ -805,9 +812,10 @@ def test_normalize_context_blocks_keeps_every_allowlisted_kind_in_order() -> Non
         {"kind": "board", "content": "## Board\nBoard now:\nboard Plan"},
         {"kind": "team", "content": "## Team Conversation\nThis turn:\nTeam: Crew"},
         {"kind": "chat_tool_notes", "content": "The computer tool is off in this chat."},
+        {"kind": "session_evidence", "content": "[Session evidence summary]\n#1 grep_search ok"},
     ]
     assert normalize_context_blocks(blocks) == blocks
-    assert len(blocks) == len(CONTEXT_BLOCK_KINDS) == MAX_CONTEXT_BLOCKS == 10
+    assert len(blocks) == len(CONTEXT_BLOCK_KINDS) == MAX_CONTEXT_BLOCKS == 11
 
 
 def test_session_role_is_a_closed_enum_or_absent() -> None:

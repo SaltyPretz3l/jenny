@@ -236,7 +236,7 @@ test('phase 7: the mermaid shell header emits the status-dot and call-id data ho
   /* Header carries the call-id so the toggle handler can persist state. */
   assert.match(html, /data-call-id="phase7_bash_call"/);
   /* Disclosure chevron is present for the click affordance. */
-  assert.match(html, /class="tool-call-disclosure"/);
+  assert.match(html, /class="tool-call-disclosure inv-disclosure-chevron inv-disclosure-chevron--trailing"/);
 });
 
 test('phase 7: a running mermaid shell renders the active dot regardless of stored status', (t) => {

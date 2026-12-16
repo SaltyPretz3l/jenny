@@ -84,7 +84,8 @@
         optional: source.optional === true,
         options,
         multiSelect,
-        allowOther: options.length > 0 && (multiSelect ? source.allow_other === true : source.allow_other !== false),
+        // Every question with options offers an own answer, whatever the model sent (owner, 2026-12-15).
+        allowOther: options.length > 0,
       };
     });
   }
@@ -143,6 +144,11 @@
       const toggle = row.querySelector('[data-user-question-other-toggle]');
       const input = row.querySelector('[data-user-question-other-input]');
       const focused = Boolean(row.ownerDocument && row.contains(row.ownerDocument.activeElement));
+      // The open field keeps the trigger's number, so typed text lines up with the labels.
+      // Markup (renderOtherRow): [trigger label: input, key, body], [field: key, input].
+      const triggerKey = row.firstElementChild && row.firstElementChild.children[1];
+      const fieldKey = row.lastElementChild && row.lastElementChild.firstElementChild;
+      if (triggerKey && fieldKey) setText(fieldKey, triggerKey.textContent);
       if (toggle?.checked) setAttr(row, 'data-open', 'true');
       else if (!focused && row.getAttribute('data-open') === 'true') setAttr(row, 'data-open', 'false');
     });
@@ -235,7 +241,7 @@
       + `<span class="user-questions-key" aria-hidden="true">${key}</span>`
       + `<span class="user-questions-option-body"><span class="user-questions-option-line">`
       + `<span class="user-questions-option-label">${escapeHtml(jt('chat.questions.otherTrigger', 'Other…'))}</span></span></span></label>`
-      + `<div class="user-questions-other">`
+      + `<div class="user-questions-other"><span class="user-questions-key" aria-hidden="true">${key}</span>`
       + radioGroup.textInput({
         className: 'user-questions-other-input',
         spellcheck: true,
@@ -344,7 +350,7 @@
 
   function stampMarkup(toolCallId, lead, chips, panel, escapeHtml) {
     return `<details class="user-questions-stamp user-questions-receipt" data-tool-call-id="${escapeHtml(toolCallId)}">`
-      + `<summary class="user-questions-stamp-btn">${lead}${chips}<span class="user-questions-stamp-caret" aria-hidden="true">▸</span></summary>`
+      + `<summary class="user-questions-stamp-btn">${lead}${chips}<span class="user-questions-stamp-caret inv-disclosure-chevron inv-disclosure-chevron--trailing" aria-hidden="true"></span></summary>`
       + `<div class="user-questions-stamp-panel">${panel}</div></details>`;
   }
 
@@ -407,5 +413,5 @@
     return stampMarkup(toolCallId, lead(true, jt('chat.questions.answeredStamp', 'Answered')), chips, panel, escapeHtml);
   }
 
-  return { renderUserQuestionsBlock, renderUserQuestionsReceipt, syncUserQuestionsState, isQuestionAnswered };
+  return { LIMITS, renderUserQuestionsBlock, renderUserQuestionsReceipt, syncUserQuestionsState, isQuestionAnswered };
 });

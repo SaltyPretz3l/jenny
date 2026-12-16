@@ -207,8 +207,6 @@
   padding: var(--space-6) var(--side-panel-gutter, 16px) var(--space-10);
   overflow-x: hidden;
   overflow-y: auto;
-  scrollbar-width: thin;
-  scrollbar-color: var(--widget-scrollbar-color) transparent;
 }
 
 .subagent-monitor-footer {

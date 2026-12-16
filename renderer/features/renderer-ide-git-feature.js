@@ -256,11 +256,27 @@
         const count = Array.isArray(paths) ? paths.length : 0;
         const verb = action === 'unstage' ? 'unstage' : 'stage';
         scmToast(
-          jtn('ide.git.selectedFilesMutationFailed', count, { action: verb, count }, 'Could not {action} the selected file. The file may be locked or in use.', 'Could not {action} the selected files. The file may be locked or in use.'),
+          mutationFailureText(result, verb, count),
           `ide:${action}:${count === 1 ? paths[0] : 'batch'}`,
         );
       }
       return result;
+    }
+
+    // Spec C2: say why a stage/unstage failed when the backend knows, and fall
+    // back to the locked-file guess only when it does not.
+    function mutationFailureText(result, verb, count) {
+      const reason = String((result && result.reason) || '');
+      const message = String((result && result.message) || '').replace(/\s+/g, ' ').trim();
+      if (reason === 'lock_held' || /index\.lock|another git process/i.test(message)) {
+        return jt('ide.git.mutationLockHeld', 'Another Git process is using this repository. Wait a moment and try again.');
+      }
+      if (reason === 'timed_out') return jt('ide.git.mutationTimedOut', 'Git took too long to respond. Try again.');
+      if (reason === 'not_repo_toplevel') return jt('ide.git.mutationNotToplevel', 'Open the repository root folder to stage or unstage files.');
+      if (message) {
+        return jtn('ide.git.selectedFilesMutationFailedReason', count, { action: verb, count, reason: message.slice(0, 300) }, 'Could not {action} the selected file: {reason}', 'Could not {action} the selected files: {reason}');
+      }
+      return jtn('ide.git.selectedFilesMutationFailed', count, { action: verb, count }, 'Could not {action} the selected file. The file may be locked or in use.', 'Could not {action} the selected files. The file may be locked or in use.');
     }
 
     // The STAGED diff (index-vs-HEAD: the changes that WILL be committed) for
@@ -408,7 +424,23 @@
       // The commit-history factory is resolved here (like actionButton/textField)
       // and threaded down so the panel needs no sibling-module resolver of its own.
       createCommitHistory: historyUtils.createIdeCommitHistory,
+      // Spec C4: the header's branch button, Refresh and More menu. The branch
+      // switcher is built after this feature, so it is reached lazily.
+      headerActions: headerActions(),
     };
+    function headerActions() {
+      const switcher = typeof options.getBranchSwitcher === 'function' ? () => options.getBranchSwitcher() : null;
+      const out = { refresh: () => (store ? store.refreshNow() : Promise.resolve()) };
+      if (switcher) {
+        out.switchBranch = () => switcher()?.open?.();
+        out.undoLastCommit = () => switcher()?.undoLastCommit?.();
+        out.shelve = () => switcher()?.shelveChanges?.();
+        out.restoreShelved = () => switcher()?.restoreShelved?.();
+      }
+      if (actions?.quickpicks?.openDeleteBranchPicker) out.deleteBranch = () => actions.quickpicks.openDeleteBranchPicker();
+      return out;
+    }
+
     const panel = panelUtils.createIdeSourceControlPanel
       ? panelUtils.createIdeSourceControlPanel(scmPanelDeps)
       : null;
@@ -491,6 +523,8 @@
       },
       getBranch: () => (store && store.getBranch()) || '',
       getDirtyCount: () => (store && store.getDirtyCount()) || 0,
+      // Staged + unstaged: the Git tab badge (getDirtyCount stays the switch guard).
+      getUncommittedCount: () => (store && store.getUncommittedCount?.()) || 0,
       // Unsaved editor buffers: the branch-switch guard counts them with the
       // git dirty count (a checkout would otherwise strand them silently).
       getUnsavedCount: () => {

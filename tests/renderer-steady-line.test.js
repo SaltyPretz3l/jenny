@@ -9,56 +9,13 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { JSDOM } = require('jsdom');
 
-const { createTurnRowListUtils } = require('../renderer/chat/renderer-turn-row-list-utils');
-const { createTurnWordsClock, STEADY_HOLD_MS, readingHoldMs } = require('../renderer/chat/renderer-turn-words-clock');
+const { STEADY_HOLD_MS, readingHoldMs } = require('../renderer/chat/renderer-turn-words-clock');
 const { createStreamActivityRow } = require('../renderer/chat/renderer-stream-activity-row');
 const { describeTypedWords } = require('../renderer/chat/renderer-stream-activity-typed');
 const steadyModule = require('../renderer/chat/renderer-steady-line');
+const { createRig, createList } = require('./helpers/steady-line-rig');
 
 const { createSteadyLine, lastWholeSentence, WINDOW_MAX_CHARS } = steadyModule;
-
-// A hand-cranked clock: time moves only when the test says so, and due timers fire in order.
-function createRig() {
-  let nowMs = 100000;
-  let nextId = 1;
-  const timers = new Map();
-  const clock = createTurnWordsClock({
-    now: () => nowMs,
-    setTimeoutFn: (fn, ms) => { const id = nextId; nextId += 1; timers.set(id, { fn, at: nowMs + ms }); return id; },
-    clearTimeoutFn: (id) => timers.delete(id),
-  });
-  function advance(ms) {
-    const target = nowMs + ms;
-    for (;;) {
-      const next = [...timers.entries()].filter(([, timer]) => timer.at <= target).sort((a, b) => a[1].at - b[1].at)[0];
-      if (!next) break;
-      timers.delete(next[0]);
-      nowMs = next[1].at;
-      next[1].fn();
-    }
-    nowMs = target;
-  }
-  return { clock, timers, advance, now: () => nowMs };
-}
-
-function createList() {
-  return createTurnRowListUtils({
-    buildRowId: (row) => `${row.turn_id}:${row.kind}:${row.tool_call_id || row.row_id}`,
-    isStreamingRow: (row) => row.streaming === true,
-    buildRowBodyMarkup(row) {
-      if (row.kind === 'assistant_text') return `<p>${row.payload.text}</p>`;
-      if (row.kind === 'reasoning') {
-        const live = row.streaming === true;
-        const text = (row.payload.entries || []).map((entry) => entry.text).join('\n\n');
-        return `<div class="reasoning-row-stack"><div class="reasoning-row-block"${live ? ' data-reasoning-live-tail="true"' : ''}`
-          + ` data-reasoning-status="${live ? 'streaming' : 'complete'}"><div class="reasoning-row-panel" hidden>`
-          + `<div class="reasoning-row-panel-body"><p>${text}</p></div></div></div></div>`;
-      }
-      if (row.kind === 'plan_document') return '<div class="plan-document">The plan</div>';
-      return `<div class="tool-call-row tool-call-row--minimal" data-tool-status="${row.payload.state}" data-is-error="false">${row.payload.tool_name}</div>`;
-    },
-  });
-}
 
 let turn = 'turn-1';
 const think = (id, text, streaming = false) => ({
@@ -330,6 +287,29 @@ test('the window follows a thought the patch lane writes between renders, and sh
   // The thought settles; the patch lane's last write was behind the stored entries.
   p0.paint([think('a', 'The user wants three demos. First the catalogue.'), tool('c1', 'todo_write', 'running')]);
   assert.equal(p0.window().textContent, 'The user wants three demos. First the catalogue.', 'a settled thought is shown whole');
+});
+
+test('Last thought moves on to thoughts that began and ended between two renders', (t) => {
+  // 2026-12-15 (sess_1797343585466_ec918492de43): iterations 16-27 each thought for 1-4 ms; no render saw
+  // one live, so Last thought stayed on iteration 15 while the transcript showed the newer ones.
+  turn = 'turn-1';
+  const { rig, pane } = createPanes(t);
+  const p0 = pane(0, 's1');
+  p0.paint([think('t15', 'Iteration 15.', true)]);
+  assert.equal(p0.window().textContent, 'Iteration 15.');
+  rig.advance(700);
+  const rows = [think('t15', 'Iteration 15.'), tool('c15', 'read_file', 'running', { path: 'a.js' })];
+  p0.paint(rows);
+  assert.equal(p0.window().textContent, 'Iteration 15.', 'settled, still the last thought');
+  rig.advance(700);
+  // Several thoughts start and finish between renders; none is ever drawn live.
+  const quick = [16, 17, 18].flatMap((n) => [think(`t${n}`, `Iteration ${n}.`), tool(`c${n}`, 'read_file', 'completed', { path: 'a.js' })]);
+  p0.paint([think('t15', 'Iteration 15.'), tool('c15', 'read_file', 'completed'), ...quick, tool('c19', 'read_file', 'running', { path: 'b.js' })]);
+  assert.equal(p0.window().textContent, 'Iteration 18.', 'the newest settled thought, not the last one seen live');
+  assert.ok(p0.window().hasAttribute('data-settled'));
+  rig.advance(700);
+  p0.paint([think('t15', 'Iteration 15.'), ...quick, think('t29', 'Iteration 29.', true)]);
+  assert.equal(p0.window().textContent, 'Iteration 29.', 'a live thought still takes over');
 });
 
 test('a checklist being written says which item it is writing', (t) => {

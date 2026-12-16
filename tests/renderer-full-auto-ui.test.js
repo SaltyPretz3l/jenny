@@ -12,6 +12,7 @@ const { createIdeConfirmDialog } = require('../renderer/features/renderer-ide-co
 const composerRender = require('../renderer/chat/renderer-composer-v2-render');
 const composerState = require('../renderer/chat/renderer-composer-v2-state');
 const actionButton = require('../renderer/inventory/action-button');
+const segmentedControl = require('../renderer/inventory/segmented-control');
 const { createRunModeHarness, restoreGlobal } = require('./helpers/run-mode-harness');
 
 const flush = async () => { for (let i = 0; i < 6; i += 1) await new Promise((resolve) => setImmediate(resolve)); };
@@ -198,13 +199,14 @@ function fullAutoHarness(t, { status = 'offered', runMode = 'auto', sessionId = 
   t.after(() => { for (const key of Object.keys(previous)) restoreGlobal(key, previous[key]); });
 
   const harness = createRunModeHarness(t, { switcher: true, runMode, currentSessionId: sessionId, withDialog: false });
+  t.after(segmentedControl.initSegmentedHandlers(harness.doc)); // the app installs this on document at boot
   const accepts = [];
   answerWarning = (config) => { accepts.push(config); return Promise.resolve(accept); };
   globalThis.rendererIdeConfirmDialog = { createIdeConfirmDialog: () => warningDialog };
   const sync = () => harness.switcher.sync();
   sync();
   const chip = harness.doc.getElementById('composerRunModeChip');
-  const segment = (option) => harness.runModeSlot.querySelector(`[data-run-mode-option="${option}"]`);
+  const segment = (option) => harness.runModeSlot.querySelector(`[data-inv-segmented="composer-run-mode"] [data-value="${option}"]`);
   return { ...harness, accepts, chip, menus, segment, store, sync };
 }
 
@@ -213,8 +215,8 @@ test('an armed Jenny chat shows the Full auto chip and pressed segment', (t) => 
   assert.ok(h.chip.classList.contains('composer-run-mode-full_auto'));
   assert.equal(h.chip.classList.contains('composer-run-mode-auto'), false);
   assert.match(h.chip.textContent, /Full auto/);
-  assert.equal(h.segment('full_auto').getAttribute('aria-pressed'), 'true');
-  assert.equal(h.segment('auto').getAttribute('aria-pressed'), 'false');
+  assert.equal(h.segment('full_auto').getAttribute('aria-checked'), 'true');
+  assert.equal(h.segment('auto').getAttribute('aria-checked'), 'false');
 });
 
 test('turning it off puts the plain Auto chip back without a remount', (t) => {
@@ -223,8 +225,8 @@ test('turning it off puts the plain Auto chip back without a remount', (t) => {
   h.sync();
   assert.ok(h.chip.classList.contains('composer-run-mode-auto'));
   assert.equal(h.chip.classList.contains('composer-run-mode-full_auto'), false);
-  assert.equal(h.segment('auto').getAttribute('aria-pressed'), 'true');
-  assert.equal(h.segment('full_auto').getAttribute('aria-pressed'), 'false');
+  assert.equal(h.segment('auto').getAttribute('aria-checked'), 'true');
+  assert.equal(h.segment('full_auto').getAttribute('aria-checked'), 'false');
 });
 
 test('armed state never relabels a chat that has left Auto', (t) => {
@@ -235,7 +237,7 @@ test('armed state never relabels a chat that has left Auto', (t) => {
 test('any other chat keeps the plain four segments and no Full auto chip', (t) => {
   const h = fullAutoHarness(t, { sessionId: 'someone-else' });
   assert.equal(h.segment('full_auto'), null);
-  assert.equal(h.runModeSlot.querySelectorAll('[data-run-mode-option]').length, 4);
+  assert.equal(h.runModeSlot.querySelectorAll('[data-inv-segmented="composer-run-mode"] .inv-segmented-option').length, 4);
   assert.ok(h.chip.classList.contains('composer-run-mode-auto'));
 });
 
@@ -288,6 +290,8 @@ test('declining the warning arms nothing and leaves the run mode alone', async (
   assert.equal(h.accepts.length, 1);
   assert.deepEqual(h.store.calls, []);
   assert.equal(h.prefs.runMode, 'ask');
+  assert.equal(h.segment('ask').getAttribute('aria-checked'), 'true', 'the declined pick is put back on the mode in force');
+  assert.equal(h.segment('full_auto').getAttribute('aria-checked'), 'false');
 });
 
 test('a chat that changed while the warning was up is not armed', async (t) => {
@@ -305,6 +309,9 @@ test('accepting from Ask moves to Auto first, then arms', async (t) => {
   assert.equal(h.prefs.runMode, 'auto');
   assert.deepEqual(h.store.calls, ['arm']);
   assert.equal(h.calls.errors.length, 0);
+  h.sync();
+  assert.equal(h.segment('full_auto').getAttribute('aria-checked'), 'true', 'armed: the Full auto segment is the selected one');
+  assert.equal(h.segment('auto').getAttribute('aria-checked'), 'false');
 });
 
 test('a refused arm reports the failure and never claims Full auto', async (t) => {

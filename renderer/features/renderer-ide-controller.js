@@ -465,6 +465,7 @@
       // F8 (row 40 W6): rows Jenny changed carry a marker that opens her turn in Changes.
       getJennyChange: (path) => gitLinks?.jennyChangeFor(path) || null,
       onOpenJennyChange: ({ turnId, fileKey }) => ideChatDock?.openChanges?.({ turnId, fileKey }),
+      getBranchSwitcher: () => branchSwitcher, // built just below; read lazily by the panel header
       // Single Source Control view; its host + active-gate follow the panel's
       // location like the other panels.
       ...panelDeps('source-control'),

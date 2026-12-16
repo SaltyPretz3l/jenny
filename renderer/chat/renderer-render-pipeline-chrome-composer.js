@@ -489,14 +489,6 @@
       globalRef.rendererComposerModelPicker?.instance?.renderIfOpen?.();
       composerV2Render.syncRunModeChip(runModeProjection.runMode, documentRef);
       syncComposerTurnTimer();
-      // Row 192 C11: one status line under the box while a reply runs (not for a send held behind another chat).
-      composerV2Render.syncComposerStatusLine(documentRef, composerV2Render.describeComposerStatus({
-        running: showStopButton && !pluginSessionReadOnly && state.streamWaits?.isWaitingStream?.(state.activeStreamId) !== true,
-        waiting: activeApprovalPending,
-        question: questionsWaiting ? { picks: questionPicks, hasText: Boolean(String(chatInput.value || '').trim()) } : null,
-        queueHint: queueState && hasComposerDraft,
-        runModeLabel,
-      }));
       const runModeChip = documentRef?.getElementById?.('composerRunModeChip');
       if (runModeChip) {
         runModeChip.disabled = pluginSessionReadOnly;

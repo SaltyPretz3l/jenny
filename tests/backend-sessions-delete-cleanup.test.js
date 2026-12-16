@@ -259,3 +259,29 @@ test('chat delete leaves turn diagnostics to one deferred sweep and never degrad
   assert.equal(fs.existsSync(path.join(diagnostics, 'theirs.json')), true);
   assert.equal(fs.existsSync(path.join(diagnostics, 'broken.json')), true);
 });
+
+test('JB-028: chat delete removes the chat\'s saved tool results from the folder captured before the record went', async (t) => {
+  const fixture = createFixture(t);
+  assert.ok(fixture.sessionStore.createSessionWithId('sess_spill', { title: 'Spill chat' }));
+  const worktree = path.join(fixture.userDataPath, 'wt');
+  const tag = crypto.createHash('sha256').update('sess_spill', 'utf8').digest('hex').slice(0, 12);
+  const spill = path.join(worktree, '.jenny', 'tool-results', `tool-s${tag}-0123456789abcdef.txt`);
+  const other = path.join(worktree, '.jenny', 'tool-results', 'tool-0123456789abcdef.txt');
+  fs.mkdirSync(path.dirname(spill), { recursive: true });
+  fs.writeFileSync(spill, 'full result');
+  fs.writeFileSync(other, 'untagged');
+  const captured = [];
+  fixture.service.projectAuthority = {
+    captureSession(sessionId) {
+      captured.push(fixture.sessionStore.getSessionSummary?.(sessionId) ? 'present' : 'gone');
+      return { project_id: 'p', root_path: worktree };
+    },
+  };
+
+  const result = await deleteSession(fixture.service, 'sess_spill');
+
+  assert.equal(result.cleanup_status, 'complete');
+  assert.deepEqual(captured, ['present']);
+  assert.equal(fs.existsSync(spill), false);
+  assert.equal(fs.existsSync(other), true);
+});

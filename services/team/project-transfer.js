@@ -20,6 +20,8 @@
 const path = require('node:path');
 
 const { forceLocalFailure } = require('./force-local-hold');
+const { readGitNote } = require('./link-git-note');
+const { createLinkStatus } = require('./project-link-status');
 const { invalidRequest } = require('./team-errors');
 const { TransferEnd, createReconnectWaiters, progressPusher } = require('./transfer-common');
 const { folderRefusal, runDownload } = require('./transfer-download');
@@ -41,6 +43,10 @@ function createProjectTransfers({
   const running = { upload: null, download: null }; // direction -> { projectId, controller, task }
   const waiters = createReconnectWaiters();
   const single = createSingleUpload({ manager, teamId, log });
+  // Row 256: the quick check of a linked folder (project-link-status.js); it reads with the import's own leave-out seams.
+  const status = createLinkStatus({ manager, teamId, links, busy: () => Boolean(running.upload || running.download), online,
+    say: (level, event, fields) => { try { log(level, event, { team_id: teamId, ...fields }); } catch { /* best effort */ } }, ...(importOptions.git ? { git: importOptions.git } : {}),
+    ...(importOptions.walk ? { walk: importOptions.walk } : {}) });
   let stopped = false;
   let held = null; // row 225: the one import preview kept: { token, projectId, plan, expires }
   const say = (level, event, fields = {}) => { try { log(level, event, { team_id: teamId, ...fields }); } catch { /* best effort */ } };
@@ -181,7 +187,7 @@ function createProjectTransfers({
     const { folderName, leftOut, links: linkCount, unreadable } = kept.plan;
     start('upload', entry, async ({ signal, progress }) => {
       // Wave 2: the folder is remembered on this PC, with the hashes of what was sent, for "Update from my folder".
-      const remember = (base) => Boolean(links?.set(teamId, projectId, { folderPath: kept.root, folder: folderName, leaveOut: leaveOut === true }, base));
+      const remember = (base, notes = {}) => Boolean(links?.set(teamId, projectId, { folderPath: kept.root, folder: folderName, leaveOut: leaveOut === true, ...notes }, base));
       let result;
       try {
         result = await runImport({ ...deps(signal, progress), projectId, folderName,
@@ -191,7 +197,9 @@ function createProjectTransfers({
         if (error?.placed?.files > 0 || error?.landed === true) remember(new Map());
         throw error;
       }
-      return { ...result, linked: remember(new Map(choice.files.map((file) => [file.path, file.sha256]))) };
+      // Finished: what this import sent, and where Git stood (row 256). Sizes and times are what the hashing read.
+      const sent = new Map(choice.files.map((file) => [file.path, { sha256: file.sha256, size: file.size, mtime_ms: file.mtimeMs ?? null }]));
+      return { ...result, linked: remember(sent, { last: { imported: result.files }, git: await readGitNote(kept.root) }) };
     }, { imported: true, folder: folderName });
     return { ok: true, started: true, folder: folderName, files: choice.count, bytes: choice.bytes, left_out: leftOut };
   }
@@ -203,9 +211,13 @@ function createProjectTransfers({
   // ---------------------------------------------------------------- row 225 wave 2: the linked folder
   function projectLink({ project_id: projectId }) {
     const link = links?.get(teamId, projectId) ?? null;
-    return link ? { ok: true, linked: true, path: link.path, folder: link.folder, leave_out: link.leave_out, updated_at: link.updated_at }
+    return link ? { ok: true, linked: true, path: link.path, folder: link.folder, leave_out: link.leave_out, updated_at: link.updated_at,
+      ...(link.last ? { last: { ...link.last } } : {}), ...(link.git ? { git: { ...link.git } } : {}) }
       : { ok: true, linked: false };
   }
+
+  // Row 256: is the folder still what the team holds? The quick check (project-link-status.js); never a file listing.
+  const projectLinkStatus = ({ project_id: projectId }) => status.check(projectId, { carried: carriedOf(projectId) });
 
   function projectUnlink({ project_id: projectId }) {
     if (held?.projectId === projectId) held = null;
@@ -221,19 +233,24 @@ function createProjectTransfers({
     try {
       const settings = await manager.command('team.project.settings.get', { project_id: projectId }).catch(() => null);
       const planned = await planUpdate({ ...updateOptions, manager, projectId, link, base: links.readBase(teamId, projectId),
-        signal: entry.controller.signal, protectedPaths: settings?.ok === true ? settings.settings?.protected_paths : [], carried: carriedOf(projectId) })
+        signal: entry.controller.signal, protectedPaths: settings?.ok === true ? settings.settings?.protected_paths : [], carried: carriedOf(projectId),
+        caps: importCaps(projectId) })
         .catch((error) => ({ ok: false, reason: error instanceof TransferEnd ? error.reason : 'team_upload_unreadable' }));
       const late = interrupted(entry); if (late) return late;
       // The host builds one listing a minute for a member: said as a wait, not as an upload limit.
       if (!planned.ok) return invalidRequest({ aborted: 'team_transfer_failed', team_upload_limit: 'team_update_wait' }[planned.reason] || planned.reason);
       const sends = planned.add.length + planned.replace.length;
-      // Nothing to send: what is equal on both sides is the base now.
-      if (sends === 0) links.writeBase(teamId, projectId, new Map([...links.readBase(teamId, projectId), ...planned.base]));
+      // Nothing to send: what is equal on both sides is the base now, and the folder was just confirmed to match (the time moves).
+      if (sends === 0 && links.get(teamId, projectId)) {
+        links.set(teamId, projectId, { folderPath: link.path, folder: link.folder, leaveOut: link.leave_out }, new Map([...links.readBase(teamId, projectId), ...planned.base]));
+      }
       held = sends === 0 ? null : { token: randomToken(), projectId, update: planned, link, expires: clock() + IMPORT_PLAN_MS };
       return { ok: true, started: false, ...(held ? { token: held.token } : {}), folder: link.folder, path: link.path,
         add: planned.add.length, replace: planned.replace.length, later: planned.later, team_changed: planned.teamChanged,
         conflict: planned.conflict, gone: planned.gone, same: planned.same, protected_files: planned.protectedFiles,
-        bytes: [...planned.add, ...planned.replace].reduce((sum, file) => sum + file.size, 0) };
+        bytes: [...planned.add, ...planned.replace].reduce((sum, file) => sum + file.size, 0),
+        add_paths: planned.paths.add, replace_paths: planned.paths.replace, team_paths: planned.paths.team,
+        conflict_paths: planned.paths.conflict, gone_paths: planned.paths.gone, ...(planned.room ? { room: planned.room } : {}) };
     } finally {
       unclaim('upload', entry);
     }
@@ -251,13 +268,21 @@ function createProjectTransfers({
     // The base as it stands plus what this run lands, written whatever way the run ends.
     update.base = new Map([...links.readBase(teamId, projectId), ...update.base]);
     start('upload', entry, async ({ signal, progress }) => {
+      let result;
       try {
-        return await runUpdate({ ...updateOptions, ...deps(signal, progress), projectId, folderName: link.folder, plan: update,
+        result = await runUpdate({ ...updateOptions, ...deps(signal, progress), projectId, folderName: link.folder, plan: update,
           leftOut: update.leftOut, links: update.links, unreadable: update.unreadable, discard: discardUpload(projectId) });
-      } finally {
-        // Unlinked while this ran: it stays unlinked.
-        if (links.get(teamId, projectId)) links.set(teamId, projectId, { folderPath: link.path, folder: link.folder, leaveOut: link.leave_out }, update.base);
+      } catch (error) {
+        // Failed or stopped: what landed is the base now; the link's time, last and git stay as they were (row 256).
+        if (links.get(teamId, projectId)) links.writeBase(teamId, projectId, update.base);
+        throw error;
       }
+      // Finished: the time moves, with what this update sent and where Git stands. Unlinked while this ran: it stays unlinked.
+      if (links.get(teamId, projectId)) {
+        links.set(teamId, projectId, { folderPath: link.path, folder: link.folder, leaveOut: link.leave_out,
+          last: { added: result.added, replaced: result.replaced }, git: await readGitNote(link.path) }, update.base);
+      }
+      return result;
     }, { updated: true, folder: link.folder });
     return { ok: true, started: true, folder: link.folder, files: update.add.length + update.replace.length };
   }
@@ -294,6 +319,7 @@ function createProjectTransfers({
     if (method === 'uploadCancel') return cancel('upload');
     if (method === 'downloadCancel') return cancel('download');
     if (method === 'projectLink') return projectLink(value); // local: what this PC remembers
+    if (method === 'projectLinkStatus') return projectLinkStatus(value); // local side offline; the team's side only when online
     if (method === 'projectUnlink') return projectUnlink(value);
     if (!online()) return invalidRequest('team_not_connected');
     if (method === 'uploadFolder') return uploadFolder(value);
@@ -311,6 +337,7 @@ function createProjectTransfers({
     stopped = true;
     held = null;
     single.stop();
+    status.stop();
     for (const entry of Object.values(running)) entry?.controller.abort();
   }
 

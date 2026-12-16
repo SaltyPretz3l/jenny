@@ -155,9 +155,13 @@
      timeline, --composer-width for the composer) is built from it in
      chat-panes.css. --chat-card-max-width caps the standalone cards that sit
      inside the column but do not stretch to it (slash output, proactive
-     suggestions, interactive recap). */
+     suggestions, interactive recap). --composer-measure-cap is the composer's
+     own cap: the transcript's in Narrow and Standard, never wider than
+     120ch in Wide (owner, 2026-12-15; 92ch read too narrow), so a draft stays
+     readable on a wide pane while the transcript fills it. */
   --chat-measure-cap-ch: 68;
   --chat-measure-cap: calc(var(--chat-measure-cap-ch) * 1ch * (var(--font-size-prose) / 1em));
+  --composer-measure-cap: var(--chat-measure-cap);
   --chat-user-bubble-max-width: clamp(410px, 34vw, 560px);
   --chat-card-max-width: 760px;
   /* Page widths. Diagnostics lays out groups: the page stops at --page-shell-max; groups flow in
@@ -195,6 +199,7 @@
   /* Brand mark face for the "J" glyphs (sprite + hero avatar), shared with the site. */
   --font-family-brand: "Anastasia", "Fraunces", serif;
   --motion-duration-fast: 140ms;
+  --motion-duration-press: 120ms; /* row 250: press recovery and disclosure turns */
   --motion-duration-regular: 220ms;
   --motion-duration-emphasis: 360ms;
   --motion-ease-standard: ease;
@@ -481,6 +486,11 @@
      controller contracts while consuming the same quiet interaction surfaces. */
   --rail-divider: color-mix(in srgb, var(--border-default) 76%, transparent);
   --rail-hover-bg: color-mix(in srgb, var(--text-primary) 5%, transparent);
+  --rail-current-bg: color-mix(in srgb, var(--accent) 14%, transparent);
+  /* Find (row 250): every match, and the current one, on every palette; selection stays separate. */
+  --find-match-bg: color-mix(in srgb, #f2b33d 20%, transparent);
+  --find-current-bg: #f2b33d;
+  --find-current-fg: #1b1404;
   --rail-selected-bg: color-mix(in srgb, var(--text-primary) 8%, transparent);
   --rail-search-height: 40px;
   --rail-search-bg: transparent;
@@ -491,7 +501,6 @@
 
   /* ── Compact session row tokens (nav overhaul) ── */
   --session-row-height: 40px;
-  --session-row-selected-bg: color-mix(in srgb, var(--text-primary) 15%, transparent);
   --session-row-pad-inline: var(--space-5);
   --session-row-radius: var(--radius-base);
   --session-row-gap: var(--space-4);
@@ -522,7 +531,6 @@
   --settings-shell-field-border: color-mix(in srgb, var(--border-default) 70%, transparent);
   --settings-shell-badge-color: var(--accent);
   --settings-shell-badge-border: color-mix(in srgb, var(--accent) 18%, transparent);
-  --settings-shell-nav-item-active-bg: var(--rail-selected-bg);
 
   /* ── Homepage v2 foundation tokens ── */
 
@@ -616,11 +624,18 @@
   --font-family-body: "Bahnschrift", "Segoe UI Variable Text", "Segoe UI", "Yu Gothic UI", "Malgun Gothic", "Microsoft YaHei UI", "Microsoft JhengHei UI", "Nirmala UI", "Segoe UI Historic", sans-serif;
   --font-family-display: "Bahnschrift", "Segoe UI Variable Text", "Segoe UI", "Yu Gothic UI", "Malgun Gothic", "Microsoft YaHei UI", "Microsoft JhengHei UI", "Nirmala UI", "Segoe UI Historic", sans-serif;
   --font-family-mono: "Cascadia Code", ui-monospace, Consolas, monospace;
+  --btn-label-shift: 0.06em; /* Bahnschrift's capitals sit 0.06em above a centred line box (OS/2 typo metrics) */
 }
 
 /* The cap is a length computed where it is declared (:root), so `ch` and the
    prose-size ratio resolve against the document font once, not per consumer. */
 @property --chat-measure-cap {
+  syntax: "<length>";
+  inherits: true;
+  initial-value: 640px;
+}
+
+@property --composer-measure-cap {
   syntax: "<length>";
   inherits: true;
   initial-value: 640px;
@@ -642,10 +657,13 @@
    pane-relative formula in chat-panes.css then resolves to the pane minus its
    gutter (3%, 16-40px, or the utility clearance), so split panes, the docked
    session rail and the measure lock keep working unchanged, and the composer
-   keeps the column's edges. Cards fill the column; user bubbles stay a share of
-   it. At (0,2,0) this outranks the ultra-wide card cap in chat-media-queries.css. */
+   keeps the column's centre but stops at 120ch (a step past Standard's 92ch,
+   owner 2026-12-15), so a long draft keeps a readable line. Cards fill
+   the column; user bubbles stay a share of it. At (0,2,0) this outranks the
+   ultra-wide card cap in chat-media-queries.css. */
 :root[data-chat-width="full"] {
   --chat-measure-cap-ch: 100000;
+  --composer-measure-cap: calc(120 * 1ch * (var(--font-size-prose) / 1em));
   --chat-user-bubble-max-width: min(72%, 1200px);
   --chat-card-max-width: 100%;
 }
@@ -957,8 +975,3 @@ button {
   transform: scaleX(-1);
 }
 
-/* Text twisties (U+25B8) have no bidi-mirroring property; the expanded glyph is symmetric. */
-[dir="rtl"] :is(.ide-tree-twisty, .ide-search-file-twisty) {
-  display: inline-block;
-  transform: scaleX(-1);
-}

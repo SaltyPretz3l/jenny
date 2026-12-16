@@ -438,6 +438,13 @@
           return null;
         }
         if (picks.pickCount > 0) setUserQuestionsDraftBusy?.(picks.block, false);
+        // JB-024: the owner switched chats during the round trip; the box is the new chat's, so the text goes back to its own chat.
+        if (String(settings.sessionIdOverride || getCurrentSessionId() || '').trim() !== requestedSessionId) {
+          if (sessionQueue.setDraftIfEmpty(state, requestedSessionId, draft) && typeof CustomEvent === 'function') {
+            globalThis.document?.dispatchEvent?.(new CustomEvent('jenny:composer-draft-returned', { detail: { sessionId: requestedSessionId } }));
+          }
+          return reject('session_changed', requestedSessionId);
+        }
         if (!String(chatInput.value || '').trim()) { chatInput.value = draft; syncComposerInputHeight(); syncComposerVisualState(); }
       }
       const attachmentBudget = buildAttachmentBudget(usesReplayImageAttachments ? settings.replayImageAttachments : queuedForSend);
@@ -604,6 +611,7 @@
         recordFailedPayload: settings.recordFailedPayload !== false && !isEditRegenerate,
         failedPayloadId: retryPayloadId,
       });
+      settings.onSendBegun?.(); // the composer's double-Send latch: the box is cleared from here
       if (!sendReceipt) return null; deps.promptCommands?.consume(promptBlock); // the receipt's Retry payload carries it; a restored draft does not
       if (!requestedSessionBusy && !isOutboxDispatch && requestedSessionId === previousSessionId) { try { thinkingController.resumeAutoScroll(); setFollowLatest(true); } catch (_e) { /* cosmetic */ } }
       if (durableEligible) {

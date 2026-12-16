@@ -535,6 +535,16 @@
           active: activeSection === 'permissions',
         });
       }
+      // Permissions > File access (row 252): its own group inside the card, read over IPC only while that section shows.
+      globalThis.rendererSettingsFileAccess?.renderFileAccess?.({
+        card: permissionsSettingsSection,
+        api: (typeof window !== 'undefined' && window.jennyShell?.tools) || null,
+        projectsApi: (typeof window !== 'undefined' && window.jennyShell?.projects) || null,
+        activeProjectId: String(getActiveSession?.()?.project_id || ''),
+        escapeHtml,
+        showToast: deps.callbacks.showToastMessage,
+        active: activeSection === 'permissions',
+      });
       renderSurfaceEffectCopy({
         descriptionEl: surfaceEffectMount?.querySelector('.settings-field-help') || null,
         metaEl: appearanceSurfaceEffectMeta,

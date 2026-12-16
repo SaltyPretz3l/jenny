@@ -351,7 +351,7 @@ test('where the picture module cannot load, the button gives way to a sentence a
 test('the join box: one field and a picture button, the copy, and the digits grouped in threes as they are typed (at most fifteen)', async (t) => {
   const h = joiner(t);
   await flush();
-  assert.equal(text(h.q('[data-team-group="join"] .settings-group-copy')), 'Type the code someone read to you, paste an invite, or drop a picture of one. The team’s owner then lets you in.');
+  assert.equal(text(h.q('[data-team-group="join"] .settings-group-copy')), 'Type the code someone read to you, paste an invite, or drop a picture of one. The team owner reviews your request.');
   const field = h.q('#teamInviteCode');
   assert.equal(field.getAttribute('placeholder'), 'Code or invite');
   assert.equal(field.getAttribute('aria-label'), 'Code or invite');

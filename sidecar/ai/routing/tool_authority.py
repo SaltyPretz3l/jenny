@@ -53,6 +53,14 @@ def admit_scoped_tool_call(  # noqa: PLR0913
             retryable=False,
         )
     if inject_trusted_envelope and getattr(descriptor, "server_name", "") == builtin_server_name:
+        # The chat's tag, so the tool process names its cut-output files for this chat and deleting
+        # the chat removes them (JB-038). Only the tag crosses, never the chat id.
+        # Loaded on first use: not on the sidecar's start-up path (import-cost test).
+        from sidecar.ai.tools.tool_result_files import session_spill_tag
+
+        tag = session_spill_tag(getattr(request_context, "session_id", None))
+        if tag:
+            trusted_envelope = {**trusted_envelope, "spill_tag": tag}
         tool_arguments["_jenny_execution_context"] = trusted_envelope
         tool_arguments["_jenny_operation_id"] = operation_id
 

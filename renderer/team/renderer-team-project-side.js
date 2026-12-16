@@ -103,6 +103,7 @@
     const t = o.threads || {};
     let tab = ''; // '' (closed) | 'work' | 'files' | 'thread'
     let opener = null;
+    let workFrom = null; // row 249 D2: { stepId } of the step line that opened the work panel's turn, else null ("Details")
     let extra = null;
     let seenThreads = null;
     let stripSig = '';
@@ -126,6 +127,8 @@
     const pane = (name) => host.querySelector('[data-col-pane="' + name + '"]');
     const strip = host.querySelector('[data-col-part="strip"]');
     const detailsFor = (id) => Array.from(root.querySelectorAll('.team-steps__more')).find((el) => el.dataset.turnId === id) || null;
+    const stepLineFor = (id, stepId) => Array.from(root.querySelectorAll('.team-steps__body:not([hidden]) [data-project-action="turn-step"]'))
+      .find((el) => el.dataset.turnId === id && el.dataset.stepId === stepId) || null;
     // Keyed on the snapshot's `threads` list: a copy of the snapshot (a rename, a turn's end) keeps the list and so keeps
     // the counts events moved since. A new list draws the log again (its reply footers).
     const marks = Marks && t.me ? Marks.createMarks({ teamId: o.teamId, me: () => t.me(), sessionId: o.sessionId, persist: !board }) : null; // what this PC has read of each thread
@@ -153,7 +156,8 @@
         if (!left) return;
       }
       announceOpen();
-      if (from && !host.contains(from)) opener = from;
+      // Row 249 D2: Work never returns the focus to a control another tab (Files, Changes, a thread) was opened from.
+      if (next === 'work') opener = null; else { if (from && !host.contains(from)) opener = from; workFrom = null; }
       tab = next;
       if (!board && next !== 'thread') remember(o.memoryKey, next === 'work' ? null : { tab: next, root: null });
       draw();
@@ -164,11 +168,15 @@
       const back = opener;
       s.popTurn = '';
       tab = '';
+      const from = workFrom ? workFrom.stepId : '';
       opener = null;
+      workFrom = null;
       if (!board) remember(o.memoryKey, null);
       draw();
+      // Row 249 D2: the step line that opened the panel, else its turn's "Details" (also when the steps are folded).
+      const line = from ? stepLineFor(id, from) : null;
       const details = id ? detailsFor(id) : null;
-      const target = back && back.isConnected ? back : details;
+      const target = line || (back && back.isConnected ? back : details);
       if (target) target.focus({ preventScroll: true }); else o.focusBox();
     }
 
@@ -176,7 +184,11 @@
 
     // `keepFocus`: a step from the panel's own button leaves the focus on that button ("Details" moves it in).
     // `stepId`: the tool call whose row the panel opens at (a click on a step's line).
-    function open(id, keepFocus = false, stepId = '') {
+    // `via` (a press in the log): { step } names who opened it, so Escape goes back there. Any way in (the strip, prev/next,
+    // a find) drops an earlier tab's opener; another turn drops the step line. The live turn's saved id keeps it (N2).
+    function open(id, keepFocus = false, stepId = '', via = null) {
+      opener = null;
+      if (via) workFrom = via.step ? { stepId: via.step } : null; else if (id !== s.popTurn) workFrom = null;
       announceOpen();
       s.popTurn = id;
       tab = 'work';
@@ -354,6 +366,36 @@
       keep({ tab: 'thread', root: toRoot(panel.current()) });
     }
 
+    // ---- the strip's scroll (Team UI audit S2): its bar is hidden, so the active option is brought into view after every draw and
+    // resize (by the strip's own scroll offset, so nothing outside it moves), and an edge with more behind it is marked
+    // (`data-more-left` / `data-more-right`, physical sides; the stylesheet fades them).
+    const tabsEl = () => (strip ? strip.querySelector('.team-col__tabs') : null);
+    function stripCues() {
+      const tabs = tabsEl();
+      if (!tabs) return;
+      const max = tabs.scrollWidth - tabs.clientWidth;
+      const view = doc.defaultView;
+      const rtl = (view && view.getComputedStyle(tabs).direction === 'rtl') || Boolean(tabs.closest('[dir="rtl"]'));
+      const fromLeft = rtl ? tabs.scrollLeft + max : tabs.scrollLeft; // the offset runs 0 to negative in a right-to-left strip
+      tabs.toggleAttribute('data-more-left', max > 1 && fromLeft > 1);
+      tabs.toggleAttribute('data-more-right', max > 1 && fromLeft < max - 1);
+    }
+    function revealTab() {
+      const tabs = tabsEl();
+      const on = tabs && tabs.querySelector('.inv-segmented-option[aria-checked="true"]');
+      if (on) {
+        const box = tabs.getBoundingClientRect();
+        const at = on.getBoundingClientRect();
+        if (at.right > box.right) tabs.scrollLeft += at.right - box.right;
+        else if (at.left < box.left) tabs.scrollLeft -= box.left - at.left;
+      }
+      stripCues();
+    }
+    const Observer = doc.defaultView && doc.defaultView.ResizeObserver;
+    const sizer = strip && Observer ? new Observer(revealTab) : null;
+    if (sizer) sizer.observe(strip);
+    if (strip) strip.addEventListener('scroll', stripCues, { capture: true, passive: true }); // a scroll does not bubble
+
     // ---- drawing
 
     function paintStrip(v) {
@@ -364,6 +406,7 @@
       if (sig === stripSig) return;
       stripSig = sig;
       const held = strip.contains(doc.activeElement);
+      const scrolled = tabsEl() ? tabsEl().scrollLeft : 0; // the strip is drawn again: it keeps its place until the choice needs another
       const close = jt('team.turn.close', 'Close (Esc)');
       strip.innerHTML = segmentedHtml({ id: stripId, className: 'inv-segmented--compact team-col__tabs', value: tab, ariaLabel: jt('team.column.label', 'Side panel'), options: [
         { value: 'work', label: jt('team.column.work', 'Work'), disabled: !turns, tooltip: turns ? undefined : jt('team.column.workNone', 'Jenny’s work shows here once she has answered') },
@@ -371,7 +414,9 @@
         { value: 'files', label: jt('team.column.files', 'Files'), disabled: !files, tooltip: files ? undefined : jt('team.column.filesNone', 'This team’s host has no project files') },
         { value: 'thread', label: jt('team.column.thread', 'Thread') }] })
         + actionButton({ plain: true, className: 'team-icon-btn', ariaLabel: close, title: close, dataset: { 'col-action': 'close' }, trustedHtml: msgRow.CLOSE_ICON });
+      if (tabsEl()) tabsEl().scrollLeft = scrolled;
       if (held) { const on = strip.querySelector('.inv-segmented-option[aria-checked="true"]') || strip.querySelector('button'); if (on) on.focus({ preventScroll: true }); }
+      revealTab();
     }
     function paintWork(model) {
       if (model && tab === 'work') {
@@ -438,8 +483,8 @@
       const id = target.dataset.turnId;
       // A fold changes one turn: the log is patched in place (`s.patchLog`), so its other rows keep their nodes.
       if (action === 'steps-toggle') { ch.fold(id, target.getAttribute('aria-expanded') !== 'true'); s.patchLog = true; draw(); s.patchLog = false; return; }
-      if (action === 'turn-step') open(id, false, target.dataset.stepId);
-      else if (s.popTurn === id && tab === 'work') close(); else open(id);
+      if (action === 'turn-step') open(id, false, target.dataset.stepId, { step: target.dataset.stepId || '' });
+      else if (s.popTurn === id && tab === 'work') close(); else open(id, false, '', { step: '' });
     }
     // A row's "N replies" link (#team's `data-team-msg-action="thread"`): true when it was one.
     function threadLink(el) {
@@ -521,7 +566,8 @@
         root.removeEventListener('team:file-preview', onPreview);
         doc.removeEventListener('team:file-preview', onShellPreview);
         if (board) host.removeEventListener('click', onBack);
-        if (strip) { strip.removeEventListener('click', onStripClick); strip.removeEventListener('inv-segmented-change', onStripChange); }
+        if (strip) { strip.removeEventListener('click', onStripClick); strip.removeEventListener('inv-segmented-change', onStripChange); strip.removeEventListener('scroll', stripCues, true); }
+        if (sizer) sizer.disconnect();
         if (typeof offChanges === 'function') offChanges();
         clearTimeout(filesTimer);
         if (!o.tint) tint.clear();

@@ -107,6 +107,11 @@
       isCurrentWorkspaceProject: isCurrentWorkspaceProject,
       getRow: function getRow(sessionId) { return rowById.get(sessionId); },
       setRovingSession: setRovingSession,
+      // Row 251: main offers "New project from a folder" (desktop only; not the hosted browser or Remote Control).
+      canCreateProject: function () {
+        var projects = windowRef.jennyShell && windowRef.jennyShell.projects;
+        return Boolean(projects && typeof projects.createFromFolder === 'function');
+      },
     });
     var renderScopeControl = chrome.renderScopeControl;
     var renderEmpty = chrome.renderEmpty;
@@ -399,6 +404,17 @@
 
     // Clicks on the filter row and the scope slot (the listener sits on each, so a match is inside it).
     function handleFilterControlsClick(event) {
+      var newProject = event.target && event.target.closest && event.target.closest('[data-chats-new-project]');
+      if (newProject) {
+        event.preventDefault();
+        requestProjectSwitcher().then(function (switcher) {
+          if (!switcher || disposed) return;
+          return switcher.createProjectFromFolder({ source: 'sidebar_row' });
+        }).catch(function (error) {
+          callbacks.appendClientLog && callbacks.appendClientLog('WARN', 'sessions.new_project_failed', { message: String(error && error.message || error).slice(0, 120) });
+        });
+        return;
+      }
       var groupBy = event.target && event.target.closest && event.target.closest('[data-chats-group-by]');
       if (groupBy) {
         event.preventDefault();

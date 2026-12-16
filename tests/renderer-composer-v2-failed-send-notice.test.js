@@ -94,6 +94,8 @@ test('notice appears and bubble is tagged when a user message has send_failure',
   const dismiss = harness.noticeNode.querySelector('.composer-failed-send-notice-button--dismiss');
   assert.equal(retry.title, 'Retry sending this message');
   assert.equal(dismiss.title, 'Dismiss this error');
+  assert.deepEqual([...retry.classList].slice(0, 3), ['btn', 'btn--primary', 'btn--sm'], 'Retry is the shared small primary button');
+  assert.deepEqual([...dismiss.classList].slice(0, 2), ['btn', 'btn--sm'], 'Dismiss is the shared small button');
   const tagged = harness.chatThread.querySelector('[data-message-id="m1"] .chat-bubble');
   assert.equal(tagged.getAttribute('data-message-state'), 'failed');
 });

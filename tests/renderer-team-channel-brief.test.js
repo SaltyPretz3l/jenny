@@ -325,6 +325,7 @@ test('the missed line says whose PC was off or busy and when; other reasons use 
   assert.match(item.html, /data-team-tab-action="brief-run"[^>]*>Run now</);
   assert.doesNotMatch(item.html, /disabled/);
   assert.match(miss('pc_off', { online: false }).html, /<button[^>]*disabled[^>]*title="Available when the team is online\."[^>]*>Run now</);
+  assert.match(miss('pc_off', { online: false }).html, /<span[^>]*>Available when the team is online\.<\/span>/, 'and says so in text');
   assert.doesNotMatch(miss('pc_off', { teamRole: 'member' }).html, /Run now/);
   assert.doesNotMatch(miss('pc_off', { kind: 'project', teamRole: 'owner', project: { ...SITE, role: 'writer' } }).html, /Run now/);
   assert.notEqual(miss('pc_off').sig, miss('pc_off', { online: false }).sig, 'the line is drawn again when the team goes offline');
@@ -529,4 +530,31 @@ test('a project whose name already ends in project does not repeat the word, and
   assert.equal(weekend.text('[data-brief-days-note]'), 'Runs Monday–Friday (skips weekends, so it won’t run today). Pick Every day to include weekends.');
   weekend.click(weekend.q('[data-inv-segmented="teamBriefDays"] [data-value="every"]'));
   assert.equal(weekend.text('[data-brief-days-note]'), 'Runs every day, including weekends.');
+});
+
+// ------------------------------------------------------------------ audit R1: reasons beside the controls
+
+test('Run now says why it is greyed in text beside it and is described by it; Save is described by the note under the form', async (t) => {
+  const f = await open(t, env(t));
+  const run = f.act('run');
+  assert.equal(run.title, 'Save first.');
+  assert.equal(f.text('[data-brief-run-why]'), 'Save first.');
+  assert.equal(run.getAttribute('aria-describedby'), 'teamBriefRunWhy');
+  assert.equal(run.hasAttribute('aria-description'), false);
+  f.change(f.cover('channels'), false);
+  assert.equal(f.act('save').getAttribute('aria-describedby'), 'teamBriefNote');
+  assert.equal(f.q('#teamBriefNote').textContent, 'Pick at least one thing to cover.');
+  f.change(f.cover('channels'), true);
+  assert.equal(f.act('save').hasAttribute('aria-describedby'), false);
+});
+
+test('the missed line’s Run now, greyed offline, names its reason in text next to it', () => {
+  const item = noteOf(system({ kind: 'missed', reason: 'pc_off', pc: DOT, time: '09:00', since: null }), ctxOf({ online: false }));
+  const html = new (require('jsdom').JSDOM)('<body>' + item.html + '</body>').window.document;
+  const run = html.querySelector('[data-team-tab-action="brief-run"]');
+  assert.equal(run.disabled, true);
+  const why = html.getElementById(run.getAttribute('aria-describedby'));
+  assert.equal(why.textContent, 'Available when the team is online.');
+  const online = noteOf(system({ kind: 'missed', reason: 'pc_off', pc: DOT, time: '09:00', since: null }), ctxOf());
+  assert.doesNotMatch(online.html, /aria-describedby|Available when/);
 });

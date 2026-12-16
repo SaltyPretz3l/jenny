@@ -115,10 +115,12 @@ function normaliseChord(text) {
 
 function helperTimeoutMs(args) {
   if (args.op === 'input.type') {
-    // The helper's real cost: 6 ms a character, 40 ms after Enter or Tab, and a field check (up to 500 ms) every 32.
+    // The helper's real cost: 6 ms a character, 40 ms after Enter or Tab, and the field check before every
+    // character (JB-036): a few ms to tens of ms of UI Automation on a responsive program. 80 ms a character
+    // covers that with room; a program that keeps UI Automation waiting is refused with focus_unknown instead.
     const text = args.params.text;
     const breaks = (text.match(/[\n\t]/g) || []).length;
-    return HELPER_TIMEOUT_MS + text.length * 20 + breaks * 60 + Math.ceil(text.length / 32) * 600;
+    return HELPER_TIMEOUT_MS + text.length * 80 + breaks * 60;
   }
   if (args.op === 'input.key') return HELPER_TIMEOUT_MS + args.params.hold_ms;
   return HELPER_TIMEOUT_MS;

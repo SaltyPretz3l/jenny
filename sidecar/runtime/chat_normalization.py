@@ -144,9 +144,9 @@ def approved_plan_from_params(params: Any) -> dict[str, Any] | None:
         raise ValueError("chat.send params.approved_plan.steps must contain 1-20 strings")
     normalized_steps: list[str] = []
     for index, step in enumerate(steps):
-        if not isinstance(step, str) or not step.strip() or len(step.strip()) > 300:
+        if not isinstance(step, str) or not step.strip() or len(step.strip()) > 400:
             raise ValueError(
-                f"chat.send params.approved_plan.steps[{index}] must be 1-300 characters"
+                f"chat.send params.approved_plan.steps[{index}] must be 1-400 characters"
             )
         normalized_steps.append(step.strip())
     def optional_text(key: str, limit: int) -> str:
@@ -371,9 +371,13 @@ CONTEXT_BLOCK_KINDS = frozenset(
         # (turn_context.py) so it never reappears inside trailing `## Turn Context`
         # after a turn and looks like a fresh mid-session state change.
         "chat_tool_notes",
+        # One line of closed facts per persisted tool result, only on a turn that
+        # invoked /insight (services/backend/session-evidence-summary.js). Per-turn:
+        # trailing turn context on local engines, never compaction input.
+        "session_evidence",
     }
 )
-MAX_CONTEXT_BLOCKS = 10
+MAX_CONTEXT_BLOCKS = 11
 # Generous by design: Electron already trims these blocks to the model's
 # MEASURED effective window (context-budget-trimmer.js), so these ceilings are a
 # transport-integrity backstop against a runaway block, not a context policy. A

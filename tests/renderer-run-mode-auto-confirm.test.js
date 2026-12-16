@@ -19,6 +19,7 @@ const { settingRow } = require('./helpers/settings-rows');
 const {
   createRunModeSwitcherRenderer,
 } = require('../renderer/chat/renderer-composer-v2-render');
+const segmentedControl = require('../renderer/inventory/segmented-control');
 
 const { deferred } = require('./helpers/deferred');
 
@@ -434,27 +435,33 @@ for (const minutes of [0, 45]) {
 /* Collapsed settings popover (spec 2026-09-26 §4 step 4): a segment click in
  * the run-mode slot sets that exact mode through setRunMode (an unchanged mode
  * is a no-op; Auto asks at send time, not here); the chip click still cycles. */
-const segment = (harness, mode) => harness.runModeSlot.querySelector(`[data-run-mode-option="${mode}"]`);
+const segment = (harness, mode) => harness.runModeSlot.querySelector(`[data-inv-segmented="composer-run-mode"] [data-value="${mode}"]`);
+// The app installs the segmented control's handlers on document at boot; the harness has no inventory barrel.
+const segmentHarness = (t, options) => {
+  const harness = createRunModeHarness(t, options);
+  t.after(segmentedControl.initSegmentedHandlers(harness.doc));
+  return harness;
+};
 const settleRunMode = () => new Promise((resolve) => setImmediate(resolve));
 const clickInside = (harness, node) => node.dispatchEvent(new harness.doc.defaultView.MouseEvent('click', { bubbles: true }));
 
 test('a segment click (on its icon too) sets that exact mode, and the chip click still cycles', async (t) => {
-  const harness = createRunModeHarness(t, { switcher: true });
-  clickInside(harness, segment(harness, 'plan').querySelector('.composer-run-mode-segment-icon svg'));
+  const harness = segmentHarness(t, { switcher: true });
+  clickInside(harness, segment(harness, 'plan').querySelector('.inv-segmented-icon svg'));
   await settleRunMode();
   assert.equal(harness.prefs.runMode, 'plan', 'Plan from Ask, not the cycle step (Auto)');
   assert.equal(harness.calls.confirm.length, 0);
   assert.deepEqual(harness.calls.persistence.map((entry) => [entry.patch, entry.sessionId]), [[{ runMode: 'plan' }, undefined]]);
   harness.switcher.sync();
-  assert.equal(segment(harness, 'plan').getAttribute('aria-pressed'), 'true');
-  assert.equal(segment(harness, 'ask').getAttribute('aria-pressed'), 'false');
+  assert.equal(segment(harness, 'plan').getAttribute('aria-checked'), 'true');
+  assert.equal(segment(harness, 'ask').getAttribute('aria-checked'), 'false');
   harness.doc.getElementById('composerRunModeChip').click();
   await settleRunMode();
   assert.equal(harness.prefs.runMode, 'propose', 'Plan cycles to Propose');
 });
 
 test('an Auto segment click sets Auto without the confirmation dialog (FG-003)', async (t) => {
-  const harness = createRunModeHarness(t, { switcher: true, confirmation: () => Promise.resolve(false) });
+  const harness = segmentHarness(t, { switcher: true, confirmation: () => Promise.resolve(false) });
   segment(harness, 'auto').click();
   await settleRunMode();
   assert.equal(harness.calls.confirm.length, 0, 'switching never asks');
@@ -463,7 +470,7 @@ test('an Auto segment click sets Auto without the confirmation dialog (FG-003)',
 });
 
 test('the pressed segment is a no-op and a disabled chip or segment ignores the click', async (t) => {
-  const harness = createRunModeHarness(t, { switcher: true, runMode: 'plan' });
+  const harness = segmentHarness(t, { switcher: true, runMode: 'plan' });
   segment(harness, 'plan').click();
   await settleRunMode();
   assert.equal(harness.calls.persistence.length, 0, 'unchanged mode writes nothing');
@@ -475,14 +482,14 @@ test('the pressed segment is a no-op and a disabled chip or segment ignores the 
   chip.disabled = false;
   segment(harness, 'ask').disabled = true;
   clickInside(harness, segment(harness, 'ask'));
-  clickInside(harness, segment(harness, 'ask').querySelector('.composer-run-mode-segment-label'));
+  clickInside(harness, segment(harness, 'ask').querySelector('.inv-segmented-option-label'));
   await settleRunMode();
   assert.equal(harness.calls.persistence.length, 0, 'a disabled segment does nothing');
   assert.equal(harness.prefs.runMode, 'plan');
 });
 
 test('a pane rail segment click targets that pane session with its own chip', async (t) => {
-  const harness = createRunModeHarness(t);
+  const harness = segmentHarness(t);
   const paneSlot = harness.doc.body.appendChild(harness.doc.createElement('div'));
   const paneSwitcher = createRunModeSwitcherRenderer({ slot: paneSlot, domId: '', getRunMode: () => 'ask' });
   t.after(() => paneSwitcher.destroy());
@@ -492,12 +499,12 @@ test('a pane rail segment click targets that pane session with its own chip', as
     dom: { composerRunModeSlot: paneSlot },
     getSessionId: () => 'session-b',
   });
-  paneSlot.querySelector('[data-run-mode-option="auto"]').click();
+  paneSlot.querySelector('[data-inv-segmented="composer-run-mode"] [data-value="auto"]').click();
   await settleRunMode();
   assert.equal(harness.calls.confirm.length, 0, 'a pane rail switches to Auto without asking');
   assert.deepEqual(harness.calls.persistence.map((entry) => [entry.patch, entry.sessionId]), [[{ runMode: 'auto' }, 'session-b']]);
   paneSlot.querySelector('[data-inv-chip="composer-run-mode"]').disabled = true;
-  paneSlot.querySelector('[data-run-mode-option="plan"]').click();
+  paneSlot.querySelector('[data-inv-segmented="composer-run-mode"] [data-value="plan"]').click();
   await settleRunMode();
   assert.equal(harness.calls.persistence.length, 1, 'the pane chip disabled state gates its segments');
 });

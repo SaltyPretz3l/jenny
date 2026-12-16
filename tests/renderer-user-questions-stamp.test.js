@@ -40,7 +40,7 @@ test('a (Recommended) suffix becomes the pill; description and tag render only w
   dom.window.close();
 });
 
-test('raw object options (reload path) and the allow_other default are normalized by the renderer', () => {
+test('raw object options (reload path) are normalized, and every question with options offers Other', () => {
   const html = renderUserQuestionsBlock({
     toolCallId: 'c', questionRef: 'r',
     questions: [
@@ -62,7 +62,7 @@ test('raw object options (reload path) and the allow_other default are normalize
   assert.equal(first.querySelector('.user-questions-option-desc').textContent, 'first');
   assert.deepEqual(Array.from(first.querySelectorAll('.user-questions-pill')).map((pill) => pill.textContent), ['Recommended', 'a']);
   const hasOther = (id) => Boolean(doc.querySelector(`[data-user-question-id="${id}"] [data-user-question-other-toggle]`));
-  assert.deepEqual(['single', 'noother', 'multi', 'multiother'].map(hasOther), [true, false, false, true]);
+  assert.deepEqual(['single', 'noother', 'multi', 'multiother'].map(hasOther), [true, true, true, true]);
   const stamp = new JSDOM(`<div>${renderUserQuestionsReceipt({
     toolCallId: 'c', resultKind: 'user_questions_answered',
     questions: [{ id: 'q', prompt: 'Long header here', header: 'H'.repeat(30), options: ['A'] }],
@@ -81,10 +81,10 @@ test('the active question holds the digits and the wait line counts down to Subm
     ],
   });
   const doc = new JSDOM(`<div>${html}</div>`).window.document;
-  const keys = (id) => Array.from(doc.querySelectorAll(`[data-user-question-id="${id}"] .user-questions-key`)).map((key) => key.textContent);
+  const keys = (id) => Array.from(doc.querySelectorAll(`[data-user-question-id="${id}"] .user-questions-option .user-questions-key`)).map((key) => key.textContent);
   assert.deepEqual(keys('a'), ['1', '2', '3']);
   assert.deepEqual(keys('b'), ['', '', ''], 'an inactive question keeps empty slots, Other included');
-  assert.deepEqual(keys('c'), ['1'], 'a multi-select question keeps its numbers');
+  assert.deepEqual(keys('c'), ['1', '2'], 'a multi-select question keeps its numbers, Other included');
   assert.equal(doc.querySelector('[data-user-question-id="a"]').dataset.active, 'true');
   assert.equal(doc.querySelector('[data-user-question-id="b"]').dataset.active, 'false');
   assert.equal(doc.querySelector('.user-questions-progress').textContent, '0 of 2 answered', 'an optional question is not required');
@@ -171,7 +171,7 @@ test('receipt renders skipped and stale lines, lists known prompts on a stale st
   const withPrompts = new JSDOM(`<div>${renderUserQuestionsReceipt({
     toolCallId: 'call-1', stale: true, questions: [{ id: 'a', prompt: 'First?' }, { id: 'b', prompt: 'Second?' }],
   })}</div>`).window.document;
-  assert.equal(withPrompts.querySelector('details.user-questions-stamp summary').textContent.trim(), '– These questions are no longer active▸');
+  assert.equal(withPrompts.querySelector('details.user-questions-stamp summary').textContent.trim(), '– These questions are no longer active');
   assert.deepEqual(Array.from(withPrompts.querySelectorAll('.user-questions-qa-q')).map((node) => node.textContent), ['First?', 'Second?']);
   const noPick = renderUserQuestionsReceipt({ toolCallId: 'c', resultKind: 'user_questions_answered', questions: [{ id: 'a', prompt: 'Q' }], answers: [] });
   assert.match(noPick, /You skipped Jenny&#39;s questions/);

@@ -30,6 +30,8 @@ const HELPER_REFUSALS = Object.freeze({
   unidentified: { status: 'refused', message: 'Jenny cannot tell which program that window belongs to.' },
   wrong_program: { status: 'refused', message: 'That window belongs to a different program than the one granted.' },
   password_field: { status: 'refused', message: 'That is a password field; the owner fills it in.' },
+  focus_unknown: { status: 'refused', message: 'Windows could not say whether the focused field is a password field, so nothing was typed. Try again in a moment, or click into a field first.' },
+  focus_moved: { status: 'refused', message: 'Another window came to the front while the key was held, so it was let go.' },
   refused_chord: { status: 'refused', message: 'That key combination is never sent.' },
   not_front: { status: 'refused', message: 'The window did not come to the front.' },
 });

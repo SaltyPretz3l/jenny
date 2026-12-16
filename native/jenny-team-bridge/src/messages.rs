@@ -149,7 +149,9 @@ fn map_port(fields: &serde_json::Map<String, Value>, direct_port: Option<u16>) -
 }
 
 /// The optional `bind_ip` field: absent or `null` is `None`; otherwise a string holding one IPv4
-/// literal that is not unspecified, broadcast or multicast, and a `direct_port` to bind it on.
+/// literal that is a private (RFC 1918) address, and a `direct_port` to bind it on. The pairing
+/// bridge is for the local network, so a public, loopback or link-local address is invalid, as it
+/// is for the parent that sends it.
 fn bind_ip(
     fields: &serde_json::Map<String, Value>,
     direct_port: Option<u16>,
@@ -158,7 +160,7 @@ fn bind_ip(
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(text)) if direct_port.is_some() => {
             let ip: Ipv4Addr = text.parse().map_err(|_| ())?;
-            if ip.is_unspecified() || ip.is_broadcast() || ip.is_multicast() {
+            if !ip.is_private() {
                 return Err(());
             }
             Ok(Some(ip))

@@ -32,7 +32,7 @@ const refuseSensitive = (name) => ({ ok: false, reason: 'team_project_path_inval
 
 /**
  * The entries under `root`, depth first, never following a link (a link or junction is counted, not entered), with
- * one asynchronous `lstat` per regular file. `onFile(relative, abs, size)` answering false stops the walk at once.
+ * one asynchronous `lstat` per regular file. `onFile(relative, abs, size, mtimeMs)` answering false stops the walk at once.
  * `skipDir(name)` answering true leaves a folder unentered (its entry is still counted against `limit`).
  * Answers { links, unreadable, truncated }; `truncated` when more than `limit` entries were seen.
  */
@@ -55,7 +55,7 @@ async function walkFolder(root, { onFile, limit = LIMITS.walkEntries, skipDir = 
       let stat;
       try { stat = await fs.promises.lstat(abs); } catch { totals.unreadable += 1; continue; }
       if (!stat.isFile()) { totals.unreadable += 1; continue; }
-      if (onFile(child, abs, stat.size) === false) return totals;
+      if (onFile(child, abs, stat.size, stat.mtimeMs) === false) return totals;
     }
   }
   return totals;

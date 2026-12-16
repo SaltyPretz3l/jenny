@@ -49,7 +49,7 @@ WALL_BUDGET_SECONDS = 1.0
 MAX_DIFFS = 20
 MAX_DIFF_METADATA_BYTES = 256 * 1024
 MAX_REVIEW_PATHS = 50
-MAX_NOTE_CHARS = 400
+MAX_NOTE_CHARS = 480
 MAX_NOTE_PATHS = 5
 # ``git show`` output is drained into a bounded buffer (2 MiB per stream).
 MAX_HEAD_BATCH_BYTES = 3 * MAX_FILE_BYTES
@@ -69,10 +69,15 @@ SOURCE_SUFFIXES = frozenset({
     ".py", ".pyi", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".json",
     ".toml", ".cfg", ".ini", ".yaml", ".yml", ".md", ".rst", ".txt",
 })
-_NOTE_PREFIX = "This command changed workspace files outside edit_file/write_file: "
+# The capture compares git status before and after the call: it sees that a
+# file changed during the call, never which process changed it. Another
+# session editing the same checkout shows up here too, so the note claims only
+# what was observed and warns against touching work this call may not own.
+_NOTE_PREFIX = "Workspace files changed while this command ran: "
 _NOTE_SUFFIX = (
-    ". These edits skip the stale-file check and encoding preservation (the "
-    "person can still undo them from Changes); use edit_file/write_file for source edits."
+    ". Another process or session may have made these changes, so do not revert or "
+    "overwrite them unless this command made them. Edits made by commands skip the "
+    "stale-file check and encoding preservation; use edit_file/write_file for source edits."
 )
 _UNSAFE_ID_CHARS = re.compile(r"[^A-Za-z0-9._-]+")
 _OID_HASHES = {40: "sha1", 64: "sha256"}

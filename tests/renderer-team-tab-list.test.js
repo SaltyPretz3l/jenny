@@ -104,7 +104,8 @@ test('People: one heading with N online, one list with online and away first and
   t.after(h.restore);
   const labels = h.view.qa('.team-people .team-panel__label');
   assert.equal(labels.length, 1);
-  assert.equal(labels[0].querySelector('.team-label-fold span').textContent, 'People');
+  assert.equal(labels[0].querySelector('.team-label-fold > span:not(.inv-disclosure-chevron)').textContent, 'People');
+  assert.equal(labels[0].querySelectorAll('.team-label-fold > .inv-disclosure-chevron').length, 1, 'one shared chevron, a direct child of the fold button');
   assert.equal(labels[0].querySelector('.team-panel__fact').textContent, '3 online');
   assert.equal(h.view.qa('.team-people ul').length, 1);
   assert.equal(h.view.q('[data-team-presence]'), null);
@@ -162,7 +163,7 @@ test('People before presence is known: the roster only, the number of people as 
   assert.equal(h.view.q('.team-people .team-panel__fact').textContent, '3');
   assert.equal(h.view.q('.team-people .team-dot'), null);
   assert.equal(h.view.qa('[data-team-people-list] > li').length, 3);
-  assert.equal(personButton(h, ME).getAttribute('aria-label'), 'Message Olive Owner');
+  assert.equal(personButton(h, ME).getAttribute('aria-label'), 'Message Olive Owner, status unknown', 'no presence read yet: said in words');
 });
 
 test('People and the shared GPUs sit together in one aside, drawn with no GPUs too', async (t) => {

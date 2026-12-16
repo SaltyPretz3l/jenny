@@ -388,9 +388,13 @@ test('chat width tokens are a line-length cap resolved once; the measure is pane
   assertDeclares(css, ':root', {
     '--chat-measure-cap-ch': '68',
     '--chat-measure-cap': 'calc(var(--chat-measure-cap-ch) * 1ch * (var(--font-size-prose) / 1em))',
+    // The composer follows the transcript's cap unless Wide overrides it below.
+    '--composer-measure-cap': 'var(--chat-measure-cap)',
   });
-  assert.ok(css.atBlocks('@property').some((block) => block.prelude === '@property --chat-measure-cap'
-    && /syntax:\s*"<length>";[^}]*inherits:\s*true;/.test(block.body)), '--chat-measure-cap is a registered inheriting <length>');
+  for (const token of ['--chat-measure-cap', '--composer-measure-cap']) {
+    assert.ok(css.atBlocks('@property').some((block) => block.prelude === `@property ${token}`
+      && /syntax:\s*"<length>";[^}]*inherits:\s*true;/.test(block.body)), `${token} is a registered inheriting <length>`);
+  }
   // The viewport-based measure math is retired.
   assert.deepEqual(selectorsOf(css.rulesMatching((rule) => usesToken(rule, '--chat-measure-max') || usesToken(rule, '--chat-measure-fit'))), []);
 
@@ -408,7 +412,10 @@ test('chat width tokens are a line-length cap resolved once; the measure is pane
     '--chat-measure-cap-ch': '100000',
     '--chat-card-max-width': '100%',
     '--chat-user-bubble-max-width': 'min(72%, 1200px)',
+    // Owner 2026-12-15: in Wide the composer stops at 120ch (92ch read too narrow).
+    '--composer-measure-cap': 'calc(120 * 1ch * (var(--font-size-prose) / 1em))',
   });
+  assert.deepEqual(css.values(':root[data-chat-width="standard"]', '--composer-measure-cap'), [], 'Standard keeps the composer on the transcript cap');
 
   // The per-pane measure: min(cap, pane - 2 * gutter), gutter = 3% of the pane (16..40px), never
   // narrower than the avatar rail (the utilities sit in the session bar above the stage and reserve
@@ -416,9 +423,9 @@ test('chat width tokens are a line-length cap resolved once; the measure is pane
   // geometry itself is gated in headless Chromium by tests/renderer-chat-reading-layout.test.js.
   // Scoped off the Workspace-hosted pane (.chat-pane.ide-chat-dock-body), whose dock tokens must keep applying.
   const pane = '.chat-pane:not(.ide-chat-dock-body)';
-  for (const [token, whole, share] of [['--content-column-width', '100cqi', '3cqi'], ['--composer-width', '100%', '3%']]) {
+  for (const [token, whole, share, cap] of [['--content-column-width', '100cqi', '3cqi', '--chat-measure-cap'], ['--composer-width', '100%', '3%', '--composer-measure-cap']]) {
     const values = css.values(pane, token);
-    assert.ok(values.some((value) => /^min\(var\(--chat-measure-cap\),/.test(value)), `${token} honours the cap`);
+    assert.ok(values.some((value) => value.startsWith(`min(var(${cap}),`)), `${token} honours ${cap}: ${values}`);
     assert.ok(values.some((value) => value.includes(`calc(${whole} - 2 * max(clamp(var(--chat-gutter-min), ${share}, 40px), var(--chat-sprite-rail-offset))`)), `${token} is pane-relative in ${whole}: ${values}`);
   }
   assertDeclares(css, pane, { '--chat-gutter-min': '16px', '--chat-reading-floor': '320px' });

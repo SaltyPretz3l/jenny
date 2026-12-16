@@ -59,10 +59,6 @@
   gap: var(--space-2);
 }
 
-.board-team-conv__chevron {
-  flex: none;
-}
-
 .board-team-conv__viewers {
   margin: 0;
   padding: var(--space-2) var(--space-8) var(--space-3);

@@ -165,7 +165,6 @@
 
 .ide-mention-results {
   overflow-y: auto;
-  scrollbar-width: thin;
   padding: 4px 0;
 }
 

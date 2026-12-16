@@ -110,6 +110,32 @@ test('a 240-character string option keeps its id equal to its label and can be a
   assert.deepEqual(calls[0].payload, { answers: [{ id: 'depth', value: long }] });
 });
 
+test('every question with options offers Other, even one stored with allow_other false', () => {
+  const calls = [];
+  const backend = {
+    pendingUserQuestions: new Map([['questions_1', {
+      questionRef: 'questions_1', streamId: 'stream_1', sessionId: 'session_1', callId: 'call_2',
+      questions: [
+        { id: 'lane', prompt: 'Which lane?', options: ['Off-screen', 'Headless'], allow_other: false },
+        { id: 'checks', prompt: 'Which checks?', options: ['Unit', 'Lint'], multi_select: true },
+        { id: 'notes', prompt: 'Anything else?', options: [] },
+      ],
+    }]]),
+    answerUserQuestions(ref, payload) { calls.push({ ref, payload }); return true; },
+    declineUserQuestions() { return true; },
+  };
+  const adapter = createDecisionAdapter({ backend });
+  const listed = adapter.listQuestions('session_1', 'stream_1')[0].questions;
+  assert.deepEqual(listed.map(question => question.allow_other), [true, true, false]);
+  assert.deepEqual(adapter.answerQuestions({
+    sessionId: 'session_1', streamId: 'stream_1', questionRef: 'questions_1',
+    answers: [{ question_id: 'lane', answer: '', other: 'Off-screen on port 9333' },
+      { question_id: 'checks', answer: ['Unit'], other: 'Smoke' },
+      { question_id: 'notes', answer: 'None' }],
+  }), { ok: true, question_ref: 'questions_1', answered: true });
+  assert.equal(calls.length, 1);
+});
+
 test('question ids with punctuation and Unicode round-trip through the API and live batch', () => {
   const calls = [];
   const questions = ['build.target', '目標'].map(id => ({ id, prompt: 'Target?', options: ['yes', 'no'] }));

@@ -167,7 +167,7 @@
 
   // The focus across redraws and the view's keys (renderer-team-tab-focus.js).
   const focus = focuser.createTabFocus({ container: () => container, live: () => live, frame: () => frame,
-    openMenu: () => openMenu(), focusSearch: (from) => focusSearch(from) });
+    openMenu: () => openMenu(), focusSearch: (from) => focusSearch(from), isNew: (id) => id === channels.NEW || id === channels.NEW_CHANNEL });
   const captureFocus = () => focus.capture();
   const restoreFocus = (state) => focus.restore(state);
 
@@ -356,7 +356,8 @@
 
   // A row in the column, the New message view, a jump's target, or (`others` given) a conversation Start opened, its
   // composer focused: shown in this team (the frame follows). Closing the New message view focuses the composer too.
-  function showChannel(teamId, channelId, others = null) {
+  function showChannel(teamId, channelId, others = null, from = null) {
+    focus.newView.track(channels.shownOf(teamId), channelId, from); // the control that opened a New view gets the focus back on close
     overviewPage.decide(teamId); // a pick: the solo owner's default no longer applies to this team
     glue.leavePage(teamId);
     channels.select(teamId, channelId, others);
@@ -364,7 +365,7 @@
     render();
     if (others && frame && frame.composer) frame.composer.focus();
   }
-  function closeNew(teamId) { channels.closeNew(teamId); render(); if (frame && frame.composer) frame.composer.focus(); }
+  function closeNew(teamId) { channels.closeNew(teamId); render(); if (!focus.newView.close() && frame && frame.composer) frame.composer.focus(); }
   // A person's row in the column: their conversation when one is listed, else the one chatDmOpen answers (one request per person
   // at a time). The last person asked for wins, and only while the member is still on the page they asked from; a refusal is
   // one sentence in the head's note.
@@ -396,11 +397,13 @@
   }
   // Start: the conversation answered (new or existing) is shown while its New message view still is (closed, left or
   // another team shown meanwhile: nothing moves; its row still arrives in the list). A refusal is the picker's to say.
-  // `still()`: whether the answer is still wanted (by default: while the New message view is shown).
-  async function startDirect(teamId, ids, still = () => channels.shownOf(teamId) === channels.NEW) {
+  // `still()`: whether the answer is still wanted (by default: while the New message view this request was sent from is shown).
+  async function startDirect(teamId, ids, still = null) {
+    const sent = focus.newView.session(); // closing and opening the view again is another session: its answer is not this one's
+    const wanted = still || (() => channels.shownOf(teamId) === channels.NEW && focus.newView.session() === sent);
     const answer = await store().call('chatDmOpen', { team_id: teamId, member_ids: ids });
     const team = container ? selectedTeam() : null;
-    if (answer.ok && team && team.team_id === teamId && still()) showChannel(teamId, answer.channel_id, ids);
+    if (answer.ok && team && team.team_id === teamId && wanted()) showChannel(teamId, answer.channel_id, ids);
     return answer;
   }
   // A search result or chip in #team, a channel, a project channel (OD-8) or a listed conversation of this team: that channel
@@ -509,7 +512,7 @@
       case 'notify': if (live.notifyOpen) closeMenus(true); else notifyMenu.open(); return;
       case 'back': live.screen = 'list'; render(); return;
       case 'overview': if (team) showChannel(team.team_id, channels.OVERVIEW); return;
-      case 'dm-new': if (team) { showChannel(team.team_id, channels.NEW); if (frame && frame.picker) frame.picker.focus(); } return;
+      case 'dm-new': if (team) { showChannel(team.team_id, channels.NEW, null, target); if (frame && frame.picker) frame.picker.focus(); } return;
       case 'dm-close': if (team) closeNew(team.team_id); return;
       case 'search': focusSearch(container.ownerDocument.activeElement); return;
       case 'list-hide': case 'list-show': case 'section-fold': if (team) listAction(teamTabAction, team, target.dataset.section); return;

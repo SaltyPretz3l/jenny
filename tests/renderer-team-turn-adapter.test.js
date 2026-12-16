@@ -279,3 +279,50 @@ test('row 145 C8: each key of the run_command set is checked, and a value of the
   assert.deepEqual(keep({ skipped_protected: ['a', 7, null, 'b'.repeat(300), 'c'] }).skipped_protected, ['a', 'c'], 'strings of at most 200 characters');
   assert.deepEqual(keep({ skipped_protected: 'a' }), {});
 });
+
+// ------------------------------------------------------------------ row 249 review: the content key of a step message
+
+const { stepKeyOf } = require('../renderer/team/renderer-team-turn-adapter');
+
+test('stepKeyOf: equal content gives one key whatever the object; a missing field joins as empty', () => {
+  const use = { id: 'u', role: 'assistant', kind: 'tool_use', status: 'complete', event_seq: 9, finalized_at: 't1', tool_call: { call_id: 'c1', tool_name: 'read_file', status: 'complete', summary: 'Read a', input_json: '{"path":"a"}' } };
+  assert.equal(stepKeyOf(structuredClone(use)), stepKeyOf(use));
+  assert.equal(typeof stepKeyOf(use), 'string');
+  for (const bare of [{}, null, undefined, 'x', []]) assert.equal(stepKeyOf(bare), stepKeyOf({}), 'nothing to read: the same empty key');
+  assert.notEqual(stepKeyOf({ id: 'a' }), stepKeyOf({ id: 'a', status: 'x' }));
+  assert.equal(stepKeyOf({ finalizedAt: 't1' }), stepKeyOf({ finalized_at: 't1' }), 'the allowlist reads either spelling');
+  const big = { id: 'r', tool_result: { call_id: 'c', output_text: 'x'.repeat(64 * 1024) } };
+  assert.ok(stepKeyOf(big).length < 40, 'a digest, not the 64 KB output it covers');
+  assert.notEqual(stepKeyOf(big), stepKeyOf({ id: 'r', tool_result: { call_id: 'c', output_text: 'x'.repeat(64 * 1024 - 1) + 'y' } }), 'one changed character changes it');
+});
+
+test('stepKeyOf: every field the allowlist reads of a tool message changes the key; one it drops does not', () => {
+  const base = () => ({ id: 'm', role: 'tool', kind: 'tool_result', content: '', status: 'complete', turn_id: 't', event_seq: 4, finalized_at: 'f',
+    tool_call: { call_id: 'c1', tool_name: 'run_command', status: 'complete', summary: 's', input_json: '{"command":"npm test"}' },
+    tool_result: { call_id: 'c1', tool_name: 'run_command', is_error: false, error_code: '', duration_ms: 10, output_text: 'ok', metadata: { exit_code: 0, workspace: 'synced', changed_files: 1, timed_out: false, skipped_protected: ['.env'] } } });
+  const key = stepKeyOf(base());
+  const changes = {
+    id: (m) => { m.id = 'n'; }, status: (m) => { m.status = 'error'; }, event_seq: (m) => { m.event_seq = 5; }, finalized_at: (m) => { m.finalized_at = 'g'; },
+    call_id: (m) => { m.tool_call.call_id = 'c2'; }, call_tool: (m) => { m.tool_call.tool_name = 'edit_file'; }, call_status: (m) => { m.tool_call.status = 'running'; },
+    summary: (m) => { m.tool_call.summary = 't'; }, input_json: (m) => { m.tool_call.input_json = '{"command":"npm run x"}'; },
+    result_call_id: (m) => { m.tool_result.call_id = 'c2'; }, result_tool: (m) => { m.tool_result.tool_name = 'read_file'; }, is_error: (m) => { m.tool_result.is_error = true; },
+    error_code: (m) => { m.tool_result.error_code = 'CMP-X-0001'; }, duration_ms: (m) => { m.tool_result.duration_ms = 11; }, output_text: (m) => { m.tool_result.output_text = 'no'; },
+    exit_code: (m) => { m.tool_result.metadata.exit_code = 1; }, workspace: (m) => { m.tool_result.metadata.workspace = 'disposable_copy'; }, changed_files: (m) => { m.tool_result.metadata.changed_files = 2; },
+    timed_out: (m) => { m.tool_result.metadata.timed_out = true; }, skipped: (m) => { m.tool_result.metadata.skipped_protected = ['.env', 'k.pem']; },
+  };
+  for (const [name, change] of Object.entries(changes)) {
+    const m = base();
+    change(m);
+    assert.notEqual(stepKeyOf(m), key, name);
+  }
+  const dropped = base();
+  Object.assign(dropped, { model_used: 'qwen', author: { member_id: 'x' }, attachments: [{ id: 'f' }] });
+  Object.assign(dropped.tool_result, { generated_artifacts: [{ artifact_id: 'a' }], extra: 1 });
+  Object.assign(dropped.tool_result.metadata, { stdout: 'x', host_path: 'D:/p' });
+  assert.equal(stepKeyOf(dropped), key, 'what the allowlist drops never stands in the key');
+  const other = base();
+  other.tool_result.tool_name = 'read_file';
+  const moved = structuredClone(other);
+  moved.tool_result.metadata.exit_code = 7;
+  assert.equal(stepKeyOf(moved), stepKeyOf(other), 'only a command\'s result keeps metadata');
+});

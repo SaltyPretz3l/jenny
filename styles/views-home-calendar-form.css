@@ -162,6 +162,12 @@
   font-size: var(--font-size-body);
 }
 
+/* Row 255: the calendar's dropdowns take the shared recessed surface. */
+.cal-form .inv-select-field-control,
+.cal-feeds .inv-select-field-control {
+  background: var(--inv-select-surface);
+}
+
 .cal-feeds__row {
   display: grid;
   grid-template-columns: minmax(8rem, auto) minmax(0, 1fr) auto auto;

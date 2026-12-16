@@ -12,6 +12,12 @@ from sidecar.ai.tools.command_overlay import (
     CommandOverlay,
     validate_command_overlay,
 )
+from sidecar.ai.tools.external_read_grant import (
+    EXTERNAL_READ_KEY,
+    EXTERNAL_READ_TOOL_KINDS,
+    ExternalReadGrant,
+    validate_external_read,
+)
 from sidecar.protocol import (
     API_VERSION,
     RUNTIME_OPERATION_READ_ONLY_COMMAND_GRANT,
@@ -33,10 +39,11 @@ _MAX_REQUEST_TOKEN_CHARS = 128
 _MAX_OPERATION_TOKEN_CHARS = 256
 _CONTROL_CODE_BOUNDARY = 32
 # Row 224: a granted command may carry the project environment for that one call.
+# Row 252: a granted read_file may carry the one outside file a file access rule allows.
 _RESULT_FIELDS = frozenset(
-    {"schema_version", "status", "operation_id", "error", COMMAND_OVERLAY_KEY}
+    {"schema_version", "status", "operation_id", "error", COMMAND_OVERLAY_KEY, EXTERNAL_READ_KEY}
 )
-_REQUIRED_RESULT_FIELDS = _RESULT_FIELDS - {"error", COMMAND_OVERLAY_KEY}
+_REQUIRED_RESULT_FIELDS = _RESULT_FIELDS - {"error", COMMAND_OVERLAY_KEY, EXTERNAL_READ_KEY}
 _ERROR_FIELDS = frozenset({"code", "reason", "message"})
 
 
@@ -109,6 +116,13 @@ def admit_runtime_operation(
 
     Returns the project environment the grant carries for a command, if any.
     """
+    return admit_runtime_operation_grants(request)[0]
+
+
+def admit_runtime_operation_grants(
+    request: RuntimeOperationRequest,
+) -> tuple[CommandOverlay | None, ExternalReadGrant | None]:
+    """Like ``admit_runtime_operation``, plus what outside the folder a granted read may open."""
 
     if not callable(request.write_message) or not callable(request.response_reader_factory):
         raise MCPError(
@@ -188,7 +202,25 @@ def admit_runtime_operation(
         )
     if result["status"] == "rejected":
         raise _rejection_error(result.get("error"))
-    return _granted_overlay(result)
+    return _granted_overlay(result), _granted_external_read(result, tool_name)
+
+
+def _granted_external_read(result: dict[str, Any], tool_name: str) -> ExternalReadGrant | None:
+    """The validated outside grant of a granted read; a malformed one, or one for a tool or kind
+    that takes none, refuses the call."""
+    if EXTERNAL_READ_KEY not in result:
+        return None
+    try:
+        grant = validate_external_read(result[EXTERNAL_READ_KEY])
+        if grant.kind not in EXTERNAL_READ_TOOL_KINDS.get(tool_name, frozenset()):
+            raise ValueError("external read grant does not apply to this tool")
+        return grant
+    except ValueError as error:
+        raise MCPError(
+            code=CMP_TOOL_EXECUTION_FAILED,
+            message="runtime operation authority response is malformed",
+            retryable=False,
+        ) from error
 
 
 def _granted_overlay(result: dict[str, Any]) -> CommandOverlay | None:
@@ -240,7 +272,7 @@ def build_operation_admission_callback(  # noqa: PLR0913
         timeout_seconds: float | None = None, grant: str | None = None,
     ) -> dict[str, Any]:
         active = current_context[0]
-        overlay = admit_runtime_operation(RuntimeOperationRequest(
+        overlay, external_read = admit_runtime_operation_grants(RuntimeOperationRequest(
             request_id=request_id,
             session_id=str(session_id or ""),
             execution_context=active,
@@ -257,6 +289,9 @@ def build_operation_admission_callback(  # noqa: PLR0913
         if overlay:
             # Held for this call only: never part of the stored execution context.
             wire[COMMAND_OVERLAY_KEY] = overlay.to_wire()
+        if external_read:
+            # Row 252: also held for this call only.
+            wire[EXTERNAL_READ_KEY] = external_read.to_wire()
         return wire
 
     def _acquire_resource(
@@ -300,6 +335,6 @@ def build_operation_admission_callback(  # noqa: PLR0913
 
 
 __all__ = [
-    "RuntimeOperationRequest", "admit_runtime_operation",
+    "RuntimeOperationRequest", "admit_runtime_operation", "admit_runtime_operation_grants",
     "build_operation_admission_callback",
 ]

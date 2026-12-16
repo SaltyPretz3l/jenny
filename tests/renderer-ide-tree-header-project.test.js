@@ -43,7 +43,8 @@ test('with a switcher the header title is a menu button carrying the project nam
   assert.equal(button.getAttribute('aria-haspopup'), 'menu');
   assert.equal(button.getAttribute('aria-label'), 'Switch project, current: Ascend', 'the accessible name carries the current project (D19)');
   assert.equal(button.querySelector('.ide-tree-header-project-name').textContent, 'Ascend');
-  assert.ok(button.querySelector('svg'), 'the chevron is the only added mark');
+  assert.equal(button.querySelectorAll('.inv-disclosure-chevron--trailing').length, 1, 'the shared trailing chevron is the only added mark');
+  assert.equal(button.querySelector('svg'), null);
   assert.equal(panel.querySelector('span.ide-tree-header-title'), null);
 
   button.click();

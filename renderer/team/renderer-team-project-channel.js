@@ -13,7 +13,7 @@
  * canStop() (the running turn's prompter or a project admin, row 223 C4), gpuWait() (row 223: where the running turn waits for a
  * shared GPU, in words, or ''), running(), streamId(), asking(), projectName(), modelName(saved), liveText() (the stream's words last parsed),
  * notes() (row 172: the quiet lines of changes to Jenny's model and tools, in time order; they join the log by time),
- * doc() and sessionKey (the step lines are read with a document), stepNotes(item) (row 221 C6: Map(call id -> note)),
+ * stepNotes(item) (row 221 C6: Map(call id -> note)),
  * exec (row 145 C6, C7: renderer-team-exec-live.js, a running command's live output; optional) }. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
@@ -47,13 +47,13 @@
     const exec = o.exec || { noteMode() {}, mode: () => '', lastLine: () => '', decorate() {} }; // row 145: a command's live output (renderer-team-exec-live.js)
     const grouped = { held: null, active: null, items: [] };
     const leads = new Map(); // turn id -> { sig, model, notes, open, keep, html }
-    const stepMemo = new Map(); // turn id -> { src, tools, running, sig, model }: a turn's steps are read once per change
+    const stepMemo = new Map(); // turn id -> { src, tools, running, sig, model, locals, calls }: a turn's steps are read once per change
     let stepVer = 0; // counts the changes of any turn's drawn step lines (`data-keep`, see `sync`)
     const noteMemo = new Map(); // turn id -> { src, key, map }
     let folds = 0; // a turn's steps were folded or opened by hand: the log is drawn again
     // The log is drawn again only when something it shows changed (a frame of the stream changes the live row only).
     const logMemo = { key: [], html: '' };
-    const popMemo = { src: null, prompt: null, base: [], key: [], list: [] };
+    const popMemo = { src: null, prompt: null, base: [], byId: new Map(), key: [], list: [] }; // byId: id -> { m, json } of the last base
     let rev = 0;
     const pending = () => o.approvals.pending();
 
@@ -108,15 +108,21 @@
       const hit = stepMemo.get(item.id);
       const running = item.status === 'running';
       if (hit && hit.src === item.messages && hit.tools === tools && hit.running === running) return hit.model;
-      const saved = steps.stepMessages(item.messages);
-      const sig = saved.map((m) => [m.id, m.status, m.tool_call ? m.tool_call.status : ''].join(':')).join(',') + '|' + (tools ? tools.map((t) => t.id + ':' + t.state).join(',') : '') + '|' + running;
+      // Row 249: the keys are the calls' content (renderer-team-turn-adapter.js `stepKeyOf`), so a page of fresh objects with
+      // the same content changes nothing; each call's local messages (`locals`) and rows and line (`calls`) are kept while
+      // its key holds, so a long turn is not read again whole as each call arrives.
+      const locals = (hit && hit.locals) || new Map(); // call id -> its local messages (renderer-team-turn-steps.js `localSteps`)
+      const calls = (hit && hit.calls) || new Map(); // call id -> its rows and line (renderer-team-turn-steps.js `read`)
+      const made = steps.localSteps(item.messages, locals);
+      const sig = made.key + '|' + (tools ? tools.map((t) => [t.id, t.name, t.state].join(':')).join(',') : '') + '|' + running;
       let model = hit && hit.sig === sig ? hit.model : null;
       if (!model) {
-        const base = saved.length ? turnPop.toLocalMessages(saved) : [];
-        const live = tools ? adapter.liveToolMessages(tools, base.map((m) => (m.tool_call ? m.tool_call.call_id : '')).filter(Boolean), item.id, adapter.nextEventSeq(base)) : [];
-        model = steps.read({ messages: base.concat(live), doc: o.doc ? o.doc() : null, sessionKey: o.sessionKey, turnId: item.id, live: running });
+        const liveOf = (base) => (tools ? adapter.liveToolMessages(tools, base.map((m) => (m.tool_call ? m.tool_call.call_id : '')).filter(Boolean), item.id, adapter.nextEventSeq(base)) : []);
+        model = steps.read({ messages: made.messages(liveOf), turnId: item.id, live: running, cache: calls });
       }
-      stepMemo.set(item.id, { src: item.messages, tools, running, sig, model });
+      // A turn that is over keeps its model alone: a later change reads it once.
+      const over = !running && !tools;
+      stepMemo.set(item.id, { src: item.messages, tools, running, sig, model, locals: over ? null : locals, calls: over ? null : calls });
       return model;
     }
     // The answers that are notes on this turn's steps (row 221 C6), kept while the host's receipts and the turn stay the same.
@@ -237,8 +243,17 @@
     // The same list while the turn's messages and the stream's words, reasoning, tools and end stay the same: the popover then skips its body.
     function popMessages(t, v) {
       if (popMemo.src !== t.messages || popMemo.prompt !== t.prompt) {
-        const base = turnPop.toLocalMessages(t.prompt ? [t.prompt, ...t.messages] : t.messages);
-        Object.assign(popMemo, { src: t.messages, prompt: t.prompt, base, key: [], list: base });
+        // Built per turn (a result's diff comes from its call's input), then each message equal to the last build's keeps that object:
+        // a saved message landing leaves every other local message its identity, so the panel's row memos hold.
+        const byId = new Map();
+        const base = turnPop.toLocalMessages(t.prompt ? [t.prompt, ...t.messages] : t.messages).map((m) => {
+          const json = JSON.stringify(m);
+          const old = m.id ? popMemo.byId.get(m.id) : null;
+          const kept = old && old.json === json ? old.m : m;
+          if (m.id) byId.set(m.id, { m: kept, json });
+          return kept;
+        });
+        Object.assign(popMemo, { src: t.messages, prompt: t.prompt, base, byId, key: [], list: base });
       }
       const stream = t === v.live ? s.stream : null;
       const key = stream ? [stream.id, stream.text, stream.reasoning, stream.tools, stream.ended, stream.compacted] : [];
@@ -265,8 +280,10 @@
       return { turnId: t.id, title: jt('team.turn.title', 'Jenny’s work'), sub: sub.filter(Boolean).join(' · '), promptBy: by, live: isLive, end,
         canStop: isLive && o.canStop() && Boolean(o.streamId()),
         canPrev: at > 0 || o.history.more(), canNext: at < v.turns.length - 1, messages, decorate: (el) => { steps.applyNotes(el, notesOf(t)); exec.decorate(el, messages); },
-        // The panel never draws an approval card (row 221 C5): while one waits it says so in one line.
-        extraHtml: (t === v.live ? (pending().length ? steps.waitsHtml(waitsFor()) : '') + cardsHtml() : '') + plan.popHtml(t) };
+        // The panel never draws an approval card (row 221 C5) nor a question card (row 249 D4: the one card is in the
+        // conversation's live row): while one waits it says so in one line.
+        extraHtml: (t === v.live ? (pending().length ? steps.waitsHtml(waitsFor()) : '') + (o.asking().length ? steps.asksHtml() : '')
+          + plan.cardsHtml() : '') + plan.popHtml(t) };
     }
 
     // What to say when a turn's state changed since `said` (the last key), or null: working, waiting on a person, how it ended.

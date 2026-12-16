@@ -1,6 +1,6 @@
 {
   "name": "jenny",
-  "version": "1.12.1",
+  "version": "1.13.0",
   "private": true,
   "license": "MIT",
   "author": "Jenny Project",
@@ -94,7 +94,7 @@
     "mermaid": "^12.2.0",
     "monaco-editor": "0.52.0",
     "pdfjs-dist": "6.3.289",
-    "semver": "7.7.4",
+    "semver": "7.8.6",
     "yauzl": "3.4.0"
   },
   "devDependencies": {
@@ -159,7 +159,8 @@
     },
     "minimatch@5.1.9": {
       "brace-expansion": "2.1.8"
-    }
+    },
+    "semver@~7.7.3": "$semver"
   },
   "distribution": true
 }

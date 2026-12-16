@@ -164,7 +164,7 @@
       if (!body) {
         return '';
       }
-      return '<details class="ide-welcome-section ide-welcome-shortcuts">'
+      return '<details class="ide-welcome-section ide-welcome-shortcuts inv-disclosure">'
         + '<summary class="ide-welcome-heading">' + escapeHtml(jt('ide.welcome.keyboardShortcuts', 'Keyboard shortcuts')) + '</summary>'
         + '<div class="ide-welcome-shortcuts-body">' + body + '</div>'
         + '</details>';

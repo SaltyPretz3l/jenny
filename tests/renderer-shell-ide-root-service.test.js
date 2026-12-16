@@ -199,6 +199,7 @@ function createFacadeWithSwitcher(t, { listed, choose }) {
   const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'http://localhost/' });
   const win = dom.window;
   win.rendererProjectMenu = require('../renderer/features/renderer-project-menu');
+  win.rendererProjectCreate = require('../renderer/features/renderer-project-create');
   win.rendererProjectSwitcher = require('../renderer/features/renderer-project-switcher');
   win.jennyShell = { workspaceRoot: {}, projects: { async list() { return { ok: true, projects: listed.slice() }; } } };
   const toasts = [];

@@ -109,19 +109,26 @@
     }
 
     // Shared cache-entry teardown for both eviction loops below. The orphan
-    // purge also drops the postwork marker (the session id is gone from
-    // state.sessions, so no postwork continuation can legitimately finish);
-    // cap eviction keeps it — that session still exists, and a live postwork
-    // window must not be torn down by mere cache pressure.
-    async function evictSessionCacheEntry(sessionId, { clearPostwork = false } = {}) {
+    // purge also drops the postwork marker and the unsent answers to a pending
+    // question (the session id is gone from state.sessions, so neither can be
+    // used again); cap eviction keeps both — that session still exists, a live
+    // postwork window must not be torn down by mere cache pressure, and the
+    // answers are the owner's unsent input (the question itself lives on the
+    // session summary, so reopening finds the draft again). A kept draft is
+    // parked: the 30-minute orphan check skips it until the reopened question
+    // renders and restarts its clock, as a fresh draft's would.
+    async function evictSessionCacheEntry(sessionId, { orphaned = false } = {}) {
       await clearSessionStreamState(sessionId);
       state.messagesBySession.delete(sessionId);
       state.turnEventsBySession?.delete?.(sessionId);
-      state.interactiveDraftsBySession.delete(sessionId);
       state.sessionMessageAccessOrder?.delete(sessionId);
       invalidateSessionArtifacts(sessionId);
-      if (clearPostwork) {
+      if (orphaned) {
+        state.interactiveDraftsBySession.delete(sessionId);
         getMultiStreamController()?.clearTerminalPostwork?.(sessionId);
+      } else {
+        const draft = state.interactiveDraftsBySession.get(sessionId);
+        if (draft) draft.parkedByEviction = true;
       }
     }
 
@@ -137,7 +144,7 @@
         if (!normalizedSessionId || validSessionIds.has(normalizedSessionId)) {
           continue;
         }
-        await evictSessionCacheEntry(normalizedSessionId, { clearPostwork: true });
+        await evictSessionCacheEntry(normalizedSessionId, { orphaned: true });
       }
       const pinnedSessionIds = getPinnedSessionIds();
       while (state.messagesBySession.size > MAX_CACHED_SESSION_MESSAGE_SETS) {

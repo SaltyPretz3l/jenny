@@ -188,7 +188,7 @@ test('CSS: expanded, the settings group is one rail item carrying the break and 
   assertDeclares(css, '.composer[data-toolbar-compact][data-settings-open] .composer-settings-group', { position: 'absolute' });
   assertDeclares(css, '.composer[data-toolbar-compact][data-settings-open] :is(#composerSettingsGroup, .composer-settings-group) > [data-settings-label]:empty', { display: 'none' });
   assert.deepEqual(mentioning(/▾/), [], 'the caret is an SVG span, not a text glyph');
-  assertDeclares(css, '.composer-settings-summary[aria-expanded="true"] .composer-settings-summary-caret', { transform: 'rotate(180deg)' });
+  assert.deepEqual(css.rulesMatching((rule) => rule.selectors.some((selector) => selector.includes('.composer-settings-summary-caret') && selector.includes('aria-expanded'))), [], 'the shared chevron turns itself from the pill\'s aria-expanded');
   const at = (name) => manifest.SHEET_ORDER.indexOf(`styles/${name}`);
   assert.ok(at('chat-composer-shell-v2.css') >= 0, 'the shell sheet is in the cascade');
   assert.equal(at('chat-composer-fit.css'), at('chat-composer-shell-v2.css') + 1, 'imported right after chat-composer-shell-v2.css');
@@ -253,18 +253,20 @@ test('CSS: the open group is a settings list with in-place sub-menus', () => {
   });
   assertDeclares(css, `${G} > [data-settings-label]`, { 'min-height': '36px', position: 'static' });
   assertDeclares(css, `${G} .inv-popover`, { bottom: '0', 'min-width': '100%', 'min-height': '100%' });
-  assertDeclares(css, '.composer-run-mode-segments', { display: 'none' }); // segments exist only inside the open list
+  assertDeclares(css, '.composer-run-mode-segments.inv-segmented', { display: 'none' }); // segments exist only inside the open list
   assertDeclares(css, `${G} .composer-run-mode-chip`, { display: 'none' });
   // Astra review P2: translated segments wrap under the label and may shrink; their labels break, never clip.
   assertDeclares(css, `${G} > .composer-run-mode-slot`, { 'flex-wrap': 'wrap' });
-  assertDeclares(css, `${G} .composer-run-mode-segments`, { 'min-width': '0', 'max-width': '100%' });
-  assert.deepEqual(declared('.composer-run-mode-segment-label', (prop, value) => (prop === 'white-space' && /^nowrap/.test(value)) || prop === 'text-overflow'), []);
+  assertDeclares(css, `${G} .composer-run-mode-segments.inv-segmented`, { 'min-width': '0', 'max-width': '100%' });
+  // The shared control's nowrap, ellipsis and 18ch cap are lifted for these options: a label wraps, never clips.
+  assertDeclares(css, '.composer-run-mode-segments .inv-segmented-option', { 'white-space': 'normal', overflow: 'visible', 'text-overflow': 'clip', 'max-width': 'none' });
   // Gate F4 (2026-09-27): a label wraps only between words (no break-word, no zero floor);
   // segments that still do not fit stack whole.
-  assert.deepEqual(declared('.composer-run-mode-segment-label', (prop, value) => prop === 'overflow-wrap' || prop === 'word-break' || (prop === 'min-width' && value === '0')), []);
-  assert.deepEqual(declared('.composer-run-mode-segments .composer-run-mode-segment', (prop, value) => prop === 'min-width' && value === '0'), []);
-  assertDeclares(css, '.composer-run-mode-segments .composer-run-mode-segment', { flex: '1 1 0' }); // even shares, floored at the longest word
-  assertDeclares(css, `${G} .composer-run-mode-segments`, { 'flex-wrap': 'wrap' });
+  assert.deepEqual(declared('.composer-run-mode-segments .inv-segmented-option', (prop, value) => prop === 'overflow-wrap' || prop === 'word-break' || (prop === 'min-width' && value === '0')), []);
+  assertDeclares(css, '.composer-run-mode-segments .inv-segmented-option', { flex: '1 1 0' }); // even shares, floored at the longest word
+  assertDeclares(css, `${G} .composer-run-mode-segments.inv-segmented`, { 'flex-wrap': 'wrap' });
+  // The private option, selection and hover styling is gone: the shared control paints them.
+  assert.deepEqual(css.rulesMatching(/composer-run-mode-segment(?!s)/).map((rule) => rule.selector), []);
   assertDeclares(css, '.inv-usage-bar', { display: 'none' }); // bar and percent stay off the toolbar
   assertDeclares(css, '.inv-context-ring-percent', { display: 'none' });
   // Review P3s: a General project stays muted (out-specifies the chip stripping); bar, then percent, then chevron.

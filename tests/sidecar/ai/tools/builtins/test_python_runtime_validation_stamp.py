@@ -316,41 +316,30 @@ def _run_tool(
     return result, calls
 
 
-def test_a_missing_runtime_module_invalidates_the_stamp_and_retries_once(
+def test_a_missing_runtime_module_invalidates_the_stamp_but_never_runs_the_code_twice(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # JB-021: the import error came from the code itself, after it may already have
+    # written files, so the run is reported and the next call repairs the runtime.
     fault = {"type": "ModuleNotFoundError", "message": "No module named 'pandas'"}
     first = _payload_result(tmp_path, fault)
-    second = _payload_result(tmp_path, None, returncode=0)
-
-    result, calls = _run_tool(tmp_path, monkeypatch, [first, second])
-
-    assert calls == {"ensure": 2, "execute": 2, "invalidate": 1}
-    assert first.cleaned == [True]
-    assert result.success is True
-
-
-def test_a_fault_that_persists_on_the_retry_is_reported_and_not_retried_again(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    fault = {"type": "ImportError", "message": "No module named 'numpy'"}
 
     result, calls = _run_tool(
-        tmp_path,
-        monkeypatch,
-        [_payload_result(tmp_path, fault), _payload_result(tmp_path, fault)],
+        tmp_path, monkeypatch, [first, _payload_result(tmp_path, None, returncode=0)]
     )
 
-    assert calls == {"ensure": 2, "execute": 2, "invalidate": 1}
+    assert calls == {"ensure": 1, "execute": 1, "invalidate": 1}
     assert result.success is False
-    assert "No module named 'numpy'" in result.output
+    assert "No module named 'pandas'" in result.output
+    assert "repaired" in result.metadata["remediation"]
 
 
 def test_a_wrapper_that_never_produced_a_result_invalidates_and_retries_once(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     broken = RuntimeError(
-        "python runtime wrapper did not produce a result file: ModuleNotFoundError: matplotlib"
+        "python runtime wrapper did not produce a result file before user code started"
+        ": ModuleNotFoundError: matplotlib"
     )
 
     result, calls = _run_tool(
@@ -388,6 +377,10 @@ def test_an_error_of_the_codes_own_neither_invalidates_nor_retries(
         # The code ended its own process (os._exit): a retry would repeat its side effects.
         RuntimeError("python runtime wrapper did not produce a result file"),
         RuntimeError("python runtime wrapper did not produce a result file: exit code 3"),
+        # JB-035: the code started, then a child process put an import error on stderr.
+        RuntimeError(
+            "python runtime wrapper did not produce a result file: ModuleNotFoundError: No module named 'nope'"
+        ),
     ],
 )
 def test_other_failures_of_the_sandbox_are_not_retried(

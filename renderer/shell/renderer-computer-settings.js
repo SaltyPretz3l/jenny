@@ -93,7 +93,7 @@
         + '<div class="settings-field-row-text">' + nameHtml(p, off)
         + '<p class="settings-field-description knowledge-folders-row-path cu-program-path" title="' + escapeHtml(p.path) + '">' + escapeHtml(p.path) + '</p></div>'
         + '<div class="knowledge-folders-row-actions">' + actionButton({
-          plain: true, className: 'settings-secondary knowledge-folders-remove-btn', label: jt('common.remove', 'Remove'),
+          className: 'knowledge-folders-remove-btn', label: jt('common.remove', 'Remove'),
           disabled: off, dataset: { 'cu-action': 'remove', 'cu-path': p.path },
         }) + '</div></div>';
     }
@@ -105,7 +105,7 @@
         + '<p class="settings-group-copy">' + escapeHtml(jt('settings.tools.computer.programs.copy', 'Programs with no Start menu entry, such as your own builds. Jenny may start only these and Start menu programs, and still asks first.')) + '</p>'
         + '<div class="knowledge-folders-list">' + rows + '</div>'
         + '<div class="knowledge-folders-add-row">' + actionButton({
-          plain: true, className: 'settings-primary', label: jt('settings.tools.computer.programs.add', 'Add program…'),
+          variant: 'primary', label: jt('settings.tools.computer.programs.add', 'Add program…'),
           disabled: off || view.busy, dataset: { 'cu-action': 'add' },
         }) + '</div>';
     }

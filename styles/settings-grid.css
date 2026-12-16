@@ -219,78 +219,6 @@
   }
 }
 
-/* Settings buttons use the shared .btn metrics. */
-.settings-primary,
-.settings-secondary,
-.settings-danger {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-4);
-  min-height: 36px;
-  padding: 0 var(--space-7);
-  border-radius: var(--radius-pill);
-  font-size: var(--font-size-body);
-  font-weight: 500;
-  line-height: 1.15;
-  white-space: nowrap;
-  cursor: pointer;
-  box-shadow: none;
-  transition:
-    transform var(--motion-duration-fast) var(--motion-ease-standard),
-    background-color var(--motion-duration-fast) var(--motion-ease-standard),
-    border-color var(--motion-duration-fast) var(--motion-ease-standard),
-    color var(--motion-duration-fast) var(--motion-ease-standard);
-}
-
-.settings-primary {
-  background: var(--widget-button-primary-bg);
-  border: 1px solid color-mix(in srgb, var(--widget-button-primary-shadow) 58%, var(--widget-button-secondary-border));
-  color: var(--widget-button-primary-color);
-}
-
-.settings-secondary {
-  background: color-mix(in srgb, var(--widget-button-secondary-bg) 92%, transparent);
-  border: 1px solid color-mix(in srgb, var(--widget-button-secondary-border) 92%, transparent);
-  color: var(--widget-button-secondary-color);
-}
-
-.settings-danger {
-  background: var(--widget-button-danger-bg);
-  border: 1px solid var(--widget-button-danger-border);
-  color: var(--widget-button-danger-color);
-}
-
-.settings-primary:hover,
-.settings-secondary:hover,
-.settings-danger:hover {
-  transform: translateY(calc(var(--motion-hover-lift) * -1));
-}
-
-.settings-secondary:hover {
-  border-color: color-mix(in srgb, var(--accent) 42%, var(--widget-button-secondary-border));
-  color: var(--text-primary);
-}
-
-.settings-danger:hover {
-  border-color: color-mix(in srgb, var(--state-danger) 48%, var(--widget-button-danger-border));
-}
-
-.settings-primary:focus-visible,
-.settings-secondary:focus-visible,
-.settings-danger:focus-visible {
-  outline: var(--focus-ring-width) solid var(--focus-ring-color);
-  outline-offset: var(--focus-ring-offset);
-}
-
-.settings-primary:disabled,
-.settings-secondary:disabled,
-.settings-danger:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-  transform: none;
-}
-
 /* ── Responsive: collapse the card grid before the nav collapses ───────── */
 @media (max-width: 1280px) {
   .settings-card {
@@ -299,9 +227,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .settings-primary,
-  .settings-secondary,
-  .settings-danger,
   .settings-toggle-list .inv-toggle {
     transition: none !important;
     transform: none !important;

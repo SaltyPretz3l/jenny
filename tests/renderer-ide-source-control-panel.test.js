@@ -244,7 +244,7 @@ test('a failed commit keeps the typed message and surfaces a hint (no silent cle
   panelEl.querySelector('[data-ide-scm-action="commit"]').click();
   await settle();
   assert.deepEqual(calls.commit, ['my hard work'], 'commit was attempted');
-  assert.match(panelEl.textContent, /Could not commit/, 'failure hint shown');
+  assert.match(panelEl.textContent, /Commit failed\. Open Git output below/, 'an untyped failure gets the generic diagnosis');
   assert.equal(
     panelEl.querySelector('[data-ide-scm-input="commit"]').value,
     'my hard work',

@@ -3,14 +3,13 @@
   if (typeof module === 'object' && module.exports) {
     let inv;
     try { inv = require('../inventory/action-button'); } catch (_err) { inv = null; }
-    module.exports = factory(inv, require('../inventory/chip'), require('./renderer-composer-v2-state'));
+    module.exports = factory(inv, require('../inventory/chip'), require('./renderer-composer-v2-state'), require('../inventory/segmented-control'));
     return;
   }
-  root.rendererComposerV2Render = factory(root.inventoryActionButton, root.inventoryChip, root.rendererComposerV2State);
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (inventoryActionButton, inventoryChip, composerState) {
+  root.rendererComposerV2Render = factory(root.inventoryActionButton, root.inventoryChip, root.rendererComposerV2State, root.inventorySegmentedControl);
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (inventoryActionButton, inventoryChip, composerState, segmentedControl) {
   'use strict';
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
-  const jtn = (key, count, params, one, other) => (globalThis.jennyI18n?.tn ? globalThis.jennyI18n.tn(key, count, params, one, other) : jt.call(null, key, count === 1 ? one : other, params));
   const BLOCKED_SEND_REASONS = Object.freeze({
     NO_SESSION: jt('composer.sendBlocked.noSession', 'Start a conversation first.'),
     NOT_AUTHENTICATED: jt('composer.sendBlocked.notAuthenticated', 'Sign in to send messages.'),
@@ -81,7 +80,7 @@
     if (typeof inventoryActionButton !== 'function') {
       throw new Error('mountInventoryButton: inventory action button is required');
     }
-    const html = inventoryActionButton({ ...options, plain: true });
+    const html = inventoryActionButton({ plain: true, ...options }); // plain: false asks for the shared .btn
     container.insertAdjacentHTML('beforeend', html);
     const node = container.lastElementChild;
     const dispatch = handlers || {};
@@ -135,44 +134,27 @@
   // Gate C13 (2026-09-26): an unchanged apply (every focus move) writes nothing.
   const appliedRunModeChips = new WeakMap();
 
-  /* Collapsed settings popover (2026-09-26 spec §4 step 4): an inline
-     Ask | Auto | Plan segmented control rendered beside the cycling chip in
-     the same slot. The stylesheet shows the segments only inside the open
-     popover and hides the chip there; the toolbar keeps the chip. Clicks
-     route through the settings bindings (`data-run-mode-option`). */
+  /* Collapsed settings popover (2026-09-26 spec §4 step 4): the shared segmented
+     control (row 250) beside the cycling chip in the same slot. The stylesheet
+     shows it only inside the open popover and hides the chip there. A pick
+     arrives as `inv-segmented-change` (id composer-run-mode) at the settings
+     bindings; code moves the selection with segmentedControl.sync. */
   const RUN_MODE_SEGMENT_ORDER = Object.freeze(['ask', 'auto', 'plan', 'propose']);
 
-  // Plain inventory action buttons (the raw-primitive policy); '' without the
-  // primitive, and every segment sync below then no-ops.
-  function runModeSegmentMarkup(option, mode, disabled) {
-    const escapeHtml = inventoryActionButton.escapeHtml;
-    const copy = MODE_CHIP_COPY[option];
-    const active = option === mode;
-    return inventoryActionButton({
-      plain: true,
-      className: `composer-run-mode-segment composer-run-mode-segment--${option}${active ? ' is-active' : ''}`,
-      dataset: { 'run-mode-option': option },
-      ariaPressed: active,
-      title: copy.hint,
+  // '' without the primitive, and every segment sync below then no-ops. Row 111: Full auto is a
+  // fifth option only while the chat offers it, so every other chat keeps the plain four.
+  function runModeSegmentsMarkup(mode, disabled, fullAutoOffered) {
+    if (typeof segmentedControl !== 'function') return '';
+    const order = fullAutoOffered ? [...RUN_MODE_SEGMENT_ORDER, 'full_auto'] : RUN_MODE_SEGMENT_ORDER;
+    return segmentedControl({
+      id: 'composer-run-mode',
+      className: 'composer-run-mode-segments',
+      ariaLabel: jt('composer.settingsSummary.rowRunMode', 'Run mode'),
+      value: mode,
       disabled: disabled === true,
-      trustedHtml: '<span class="composer-run-mode-segment-icon" aria-hidden="true">' + copy.icon + '</span>'
-        + '<span class="composer-run-mode-segment-label">' + escapeHtml(copy.label) + '</span>',
+      maxOptions: 5,
+      options: order.map((option) => ({ value: option, label: MODE_CHIP_COPY[option].label, tooltip: MODE_CHIP_COPY[option].hint, iconHtml: MODE_CHIP_COPY[option].icon })),
     });
-  }
-
-  function runModeSegmentsMarkup(mode, disabled) {
-    if (typeof inventoryActionButton !== 'function') return '';
-    const groupLabel = jt('composer.settingsSummary.rowRunMode', 'Run mode');
-    return '<div class="composer-run-mode-segments" role="group" aria-label="' + inventoryActionButton.escapeHtml(groupLabel) + '">'
-      + RUN_MODE_SEGMENT_ORDER.map((option) => runModeSegmentMarkup(option, mode, disabled)).join('')
-      + '</div>';
-  }
-
-  // Row 111: this segment exists only while the chat offers Full auto, so every other chat keeps the plain four.
-  function syncFullAutoSegment(segments, mode, offered) {
-    const existing = segments.querySelector('[data-run-mode-option="full_auto"]');
-    if (offered && !existing) segments.insertAdjacentHTML('beforeend', runModeSegmentMarkup('full_auto', mode, false));
-    else if (!offered && existing) existing.remove();
   }
 
   // The segments group beside a run-mode chip: accepts the slot, the chip, or
@@ -185,15 +167,19 @@
     return slot.querySelector('.composer-run-mode-segments');
   }
 
+  // Returns the group now in the document: a change in whether Full auto is offered redraws it.
   function syncRunModeSegmentsPressed(segments, mode, fullAutoOffered) {
-    if (!segments) return;
-    syncFullAutoSegment(segments, mode, fullAutoOffered);
-    for (const button of segments.querySelectorAll('[data-run-mode-option]')) {
-      const active = button.getAttribute('data-run-mode-option') === mode;
-      const pressed = active ? 'true' : 'false';
-      if (button.getAttribute('aria-pressed') !== pressed) button.setAttribute('aria-pressed', pressed);
-      if (button.classList.contains('is-active') !== active) button.classList.toggle('is-active', active);
+    if (!segments || typeof segmentedControl !== 'function') return segments;
+    if (Boolean(segments.querySelector('[data-value="full_auto"]')) === fullAutoOffered) {
+      segmentedControl.sync(segments, mode);
+      return segments;
     }
+    const focused = segments.contains(segments.ownerDocument.activeElement) ? segments.ownerDocument.activeElement.getAttribute('data-value') : null;
+    segments.insertAdjacentHTML('afterend', runModeSegmentsMarkup(mode, segments.getAttribute('aria-disabled') === 'true', fullAutoOffered));
+    const fresh = segments.nextElementSibling;
+    segments.remove();
+    if (focused) fresh.querySelector(`[data-value="${focused}"]`)?.focus();
+    return fresh;
   }
 
   /* Mirror a disabled run-mode chip onto its segments (plugin read-only
@@ -204,9 +190,13 @@
     const segments = findRunModeSegments(slotOrChip);
     if (!segments) return false;
     const off = disabled === true;
-    for (const button of segments.querySelectorAll('[data-run-mode-option]')) {
-      if (button.disabled !== off) button.disabled = off;
-    }
+    const buttons = [...segments.querySelectorAll('.inv-segmented-option')];
+    if (segments.classList.contains('inv-segmented--disabled') === off && buttons.every((button) => button.disabled === off)) return true;
+    segments.classList.toggle('inv-segmented--disabled', off);
+    if (off) segments.setAttribute('aria-disabled', 'true'); else segments.removeAttribute('aria-disabled');
+    for (const button of buttons) button.disabled = off;
+    // The roving tab stop follows the enabled state (a disabled option cannot hold it).
+    segmentedControl?.sync?.(segments, segments.querySelector('.inv-segmented-option--on')?.getAttribute('data-value') || '');
     return true;
   }
 
@@ -225,7 +215,7 @@
     // Row 63: a click opens the mode menu; Shift+Tab (aria-keyshortcuts) cycles to the next.
     const ariaLabel = jt('composer.runMode.menuAriaLabel', 'Run mode: {mode}. Shift+Tab switches to {nextMode}.', { mode: copy.label, nextMode: nextCopy.label }).replace('{mode}', () => String(copy.label)).replace('{nextMode}', () => String(nextCopy.label)) + ' ' + copy.hint;
     const title = copy.label + ' · ' + copy.hint;
-    const segments = findRunModeSegments(chip);
+    let segments = findRunModeSegments(chip);
     const disabled = chip.disabled === true;
     // The segments (their node and the chip's disabled state) ride the key, so
     // a segments mount or a disabled flip still writes; an unchanged apply not.
@@ -234,7 +224,7 @@
     const modeClass = `composer-run-mode-${mode}`;
     if (applied && applied.key === key && applied.segments === segments
         && RUN_MODE_CLASSES.every((c) => chip.classList.contains(c) === (c === modeClass))) return true;
-    syncRunModeSegmentsPressed(segments, mode, Boolean(fullAuto));
+    segments = syncRunModeSegmentsPressed(segments, mode, Boolean(fullAuto));
     if (segments) syncRunModeSegmentsDisabled(segments, disabled);
     chip.classList.remove(...RUN_MODE_CLASSES, 'inv-chip--on');
     chip.classList.add(modeClass);
@@ -275,8 +265,7 @@
       className: `composer-run-mode-chip composer-run-mode-${initialMode}${initialMode === 'auto' ? ' inv-chip--on' : ''}`,
     }));
     const chip = slot.querySelector('[data-inv-chip="composer-run-mode"]');
-    chip.insertAdjacentHTML('afterend', runModeSegmentsMarkup(initialMode, chip.disabled === true));
-    const segments = findRunModeSegments(slot);
+    chip.insertAdjacentHTML('afterend', runModeSegmentsMarkup(initialMode, chip.disabled === true, false));
     const onCycle = typeof deps.onCycle === 'function' ? deps.onCycle : null;
     if (onCycle) chip.addEventListener('click', onCycle);
     /* Both panes flip `chip.disabled` outside applyRunModeChip (pane 0's render
@@ -286,8 +275,9 @@
     const MutationObserverCtor = (win && win.MutationObserver)
       || (typeof MutationObserver !== 'undefined' ? MutationObserver : null);
     let disabledObserver = null;
-    if (MutationObserverCtor && segments) {
-      disabledObserver = new MutationObserverCtor(() => syncRunModeSegmentsDisabled(segments, chip.disabled === true));
+    if (MutationObserverCtor && findRunModeSegments(slot)) {
+      // Looked up per flip: a Full auto change redraws the group.
+      disabledObserver = new MutationObserverCtor(() => syncRunModeSegmentsDisabled(slot, chip.disabled === true));
       disabledObserver.observe(chip, { attributes: true, attributeFilter: ['disabled'] });
     }
     const sync = () => applyRunModeChip(chip, getRunMode()); sync();
@@ -301,7 +291,7 @@
         }
         if (onCycle) chip.removeEventListener('click', onCycle);
         chip.remove();
-        if (segments) segments.remove();
+        findRunModeSegments(slot)?.remove();
       },
     };
   }
@@ -379,7 +369,6 @@
       if (line) line.remove();
       return null;
     }
-    byName('composerStatusLine')?.remove(); // the loading line keeps priority (row 192)
     if (!line) {
       line = row.ownerDocument.createElement('span');
       if (paneScoped) line.setAttribute('data-chat-node', 'composerLoadingLine');
@@ -417,59 +406,8 @@
     for (const pane of panes) syncComposerLoadingLine(pane, ...resolve(Number(pane.dataset.paneId)));
   }
 
-  /* Row 192 C11 / 206 C7: the status line under the box while a reply runs. It never names the step:
-     the steady line in the chat does. */
+  // Row 192 C11: the queue icon on Send while a reply runs.
   const QUEUE_ICON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 4.5h7M2.5 8h5M2.5 11.5h4"/><path d="M12 13V7.5M9.6 9.7 12 7.3l2.4 2.4"/></svg>';
-
-  // { text, tone } for the line, or null when it has nothing to add. A running reply alone says
-  // nothing here (2026-12-05: "Jenny is working" repeated the steady line, the Stop button and the
-  // jump button); the line speaks only when it tells you something: a draft will queue, or a card
-  // above waits for your answer. `waiting` is a tool approval. A question card waiting in the pane
-  // (`question: { picks, hasText }`) is already told by the card, so its line says only how a typed
-  // message joins the card's picks, and nothing while none are clicked (ask_user overhaul, C11).
-  function describeComposerStatus({ running = false, waiting = false, question = null, queueHint = false, runModeLabel = '' } = {}) {
-    if (!running) return null;
-    if (waiting) return { text: jt('composer.status.waiting', 'Waiting for your answer above.'), tone: 'pending' };
-    if (question) {
-      const count = Math.max(0, Number(question.picks) || 0);
-      if (!count) return null;
-      const params = { count };
-      return { tone: 'pending', text: question.hasText
-        ? jtn('chat.questions.composerMergeSending', count, params, 'Sends with your {count} pick', 'Sends with your {count} picks')
-        : jtn('chat.questions.composerMergeHint', count, params, 'Anything you type is sent with your {count} pick', 'Anything you type is sent with your {count} picks') };
-    }
-    if (!queueHint) return null;
-    return { text: jt('composer.status.enterQueuesAlone', 'Enter queues your message (runs in {runMode})', { runMode: runModeLabel }), tone: 'active' };
-  }
-
-  // Built like the loading line, in the same row before the timer; the loading line wins the row.
-  // Steps change silently (aria-live off on the text); "waiting" is announced once, politely.
-  function syncComposerStatusLine(scope, status) {
-    const { paneScoped, byName } = scopeLookup(scope);
-    const row = byName('composerModeChips');
-    let line = byName('composerStatusLine');
-    if (!row || !status || !status.text || byName('composerLoadingLine')) {
-      line?.remove();
-      return null;
-    }
-    if (!line) {
-      line = row.ownerDocument.createElement('span');
-      if (paneScoped) line.setAttribute('data-chat-node', 'composerStatusLine');
-      else line.id = 'composerStatusLine';
-      line.className = 'composer-loading-line composer-status-line';
-      line.setAttribute('role', 'status');
-      line.innerHTML = '<span class="status-dot" aria-hidden="true"></span><span class="composer-status-line-text"></span>';
-      row.insertBefore(line, byName('composerTurnTimer') || null);
-    }
-    const tone = status.tone === 'pending' ? 'pending' : 'active';
-    const dot = line.firstElementChild;
-    if (dot.className !== `status-dot status-dot--${tone}`) dot.className = `status-dot status-dot--${tone}`;
-    const textEl = line.lastElementChild;
-    if (tone === 'pending') textEl.removeAttribute('aria-live');
-    else if (textEl.getAttribute('aria-live') !== 'off') textEl.setAttribute('aria-live', 'off');
-    if (textEl.textContent !== status.text) textEl.textContent = status.text;
-    return line;
-  }
 
   function createComposerBlockedSendTooltipRenderer(deps) {
     const sendButton = deps && deps.sendButton;
@@ -694,7 +632,7 @@
         : { available: true, reason: '' };
       const retryMount = mountInventoryButton(actionsEl, {
         label: jt('common.retry', 'Retry'),
-        className: 'composer-failed-send-notice-button composer-failed-send-notice-button--retry',
+        plain: false, variant: 'primary', size: 'sm', className: 'composer-failed-send-notice-button--retry',
         dataset: { action: 'retry' },
         disabled: retryState.available === false,
         title: retryState.available === false
@@ -703,7 +641,7 @@
       }, retryState.available === false ? {} : { click: handlers.onRetry });
       const dismissMount = mountInventoryButton(actionsEl, {
         label: jt('common.dismiss', 'Dismiss'),
-        className: 'composer-failed-send-notice-button composer-failed-send-notice-button--dismiss',
+        plain: false, size: 'sm', className: 'composer-failed-send-notice-button--dismiss',
         dataset: { action: 'dismiss' },
         title: jt('composer.failedSend.dismissTitle', 'Dismiss this error'),
       }, { click: handlers.onDismiss });
@@ -842,8 +780,6 @@
     buildModelFailureActions,
     syncComposerLoadingLine,
     syncComposerLoadingLines,
-    describeComposerStatus,
-    syncComposerStatusLine,
     QUEUE_ICON,
     mountInventoryButton,
     applyRunModeChip,

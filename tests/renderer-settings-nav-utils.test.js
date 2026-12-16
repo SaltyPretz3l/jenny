@@ -576,3 +576,15 @@ test('keyboard stepping and the picker skip rail items the search box filtered o
 test('a rail item carrying the hidden attribute is not displayed', () => {
   assertDeclares(navCascade(), '.settings-nav-item[hidden]', { display: /^none\b/ });
 });
+
+// Row 250: the current rail row is one shared accent fill with stronger text; hover stays neutral, focus is its own ring.
+test('the current Settings row uses the shared current-row fill and draws no accent bar', () => {
+  const css = navCascade();
+  assertDeclares(css, '.settings-nav-item.active', { background: 'var(--rail-current-bg)', color: 'var(--text-primary)' });
+  assertDeclares(css, ':root', { '--rail-current-bg': 'color-mix(in srgb, var(--accent) 14%, transparent)' });
+  const bar = css.rulesFor('.settings-nav-item.active').flatMap((rule) => rule.declarations)
+    .filter(([prop, value]) => prop === 'box-shadow' && value !== 'none' || /^border-inline/.test(prop));
+  assert.deepEqual(bar, [], 'no bar');
+  assertDeclares(css, '.settings-nav-item:is(:hover, :focus-visible)', { background: 'var(--rail-hover-bg)' });
+  assertDeclares(css, '.settings-nav-item:focus-visible', { 'box-shadow': '0 0 0 var(--focus-ring-width) var(--focus-ring-color)' });
+});

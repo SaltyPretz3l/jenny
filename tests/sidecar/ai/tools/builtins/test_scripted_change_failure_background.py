@@ -90,7 +90,7 @@ def test_a_raised_failure_carries_the_review_and_diff(tmp_path: Path) -> None:
     assert review["certainty"] == "observed_during_call"
     assert [diff["path"] for diff in evidence["diffs"]] == ["tracked.py"]
     assert error.message.startswith("python execution failed\n")
-    assert "outside edit_file/write_file: tracked.py" in error.message
+    assert "Workspace files changed while this command ran: tracked.py" in error.message
     assert _MARKER not in error.message
     assert "result_metadata" not in error.to_error_data()
     assert "diffs" not in error.to_error_data()

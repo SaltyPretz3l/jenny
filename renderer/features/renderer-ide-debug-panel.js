@@ -342,7 +342,7 @@
       const out = [];
       const budget = { rows: 0, capped: false };
       const indent = (depth) => `ide-debug-depth-${Math.min(depth, MAX_INDENT)}`;
-      const twisty = (ref, expanded) => `<span class="ide-debug-twisty" aria-hidden="true">${ref > 0 ? (expanded ? '\u25BE' : '\u25B8') : ''}</span>`;
+      const twisty = (ref, expanded) => `<span class="ide-debug-twisty" aria-hidden="true">${ref > 0 ? `<span class="inv-disclosure-chevron${expanded ? ' is-open' : ''}" aria-hidden="true"></span>` : ''}</span>`;
 
       function entriesOf(ref, depth, trail) {
         const entry = s.variables.get(ref);

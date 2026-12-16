@@ -8,7 +8,8 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const toolCallUtils = require('../renderer/chat/tool-call-utils');
-const { createTurnRowToolRenderUtils, isRetriedValidationSlip } = require('../renderer/chat/renderer-turn-row-tool-render-utils');
+const { createTurnRowToolRenderUtils } = require('../renderer/chat/renderer-turn-row-tool-render-utils');
+const { isRetriedValidationSlip } = require('../renderer/chat/tool-call-status').toolRowHeaderModel;
 const { createTurnRowListUtils } = require('../renderer/chat/renderer-turn-row-list-utils');
 
 const SLIP = 'CMP-LOOP-0016';

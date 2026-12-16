@@ -70,12 +70,13 @@
   white-space: nowrap;
 }
 
+/* Row 255: the shared recessed dropdown at the header's 32px density. */
 .diagnostics-header-actions .inv-select-field-control {
   min-block-size: 32px;
-  padding: 0 var(--space-8) 0 var(--space-5);
+  padding: 0 var(--space-4) 0 var(--space-5);
   border: 1px solid var(--border-default);
-  border-radius: var(--radius-sm);
-  background: var(--surface-input-background);
+  border-radius: var(--radius-base);
+  background: var(--inv-select-surface);
   color: var(--text-primary);
   font: inherit;
   font-size: var(--font-size-footnote);
@@ -421,30 +422,6 @@
   cursor: pointer;
 }
 
-.diagnostics-issue-tech > summary::-webkit-details-marker {
-  display: none;
-}
-
-/* The disclosure chevron is a glyph: it turns down when open and mirrors in right-to-left. */
-.diagnostics-issue-tech > summary::after {
-  content: "\203A";
-  display: inline-block;
-  margin-inline-start: var(--space-2);
-  transition: transform var(--motion-duration-fast) var(--motion-ease-standard);
-}
-
-.diagnostics-issue-tech[open] > summary::after {
-  transform: rotate(90deg);
-}
-
-[dir="rtl"] .diagnostics-issue-tech > summary::after {
-  transform: scaleX(-1);
-}
-
-[dir="rtl"] .diagnostics-issue-tech[open] > summary::after {
-  transform: rotate(90deg);
-}
-
 .diagnostics-issue-tech > summary:hover,
 .diagnostics-issue-tech[open] > summary {
   color: var(--text-primary);
@@ -610,7 +587,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .diagnostics-issue-tech > summary::after,
   .diagnostics-icon-button {
     transition: none;
   }

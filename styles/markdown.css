@@ -163,15 +163,15 @@
 }
 
 /* —— Code blocks —— */
-:is(.chat-bubble-markdown, .tool-result-body) .markdown-code-block {
-  margin: var(--markdown-block-gap) 0;
+.markdown-code-block, :is(.chat-bubble-markdown, .tool-result-body) .markdown-code-block {
+  margin: var(--markdown-block-gap, 0.8em) 0;
   border: 0;
-  border-radius: var(--markdown-code-block-radius);
-  background: var(--markdown-code-block-bg);
+  border-radius: var(--markdown-code-block-radius, var(--tl-radius-panel));
+  background: var(--markdown-code-block-bg, var(--tl-code-bg));
   overflow: hidden;
 }
 
-:is(.chat-bubble-markdown, .tool-result-body) .markdown-code-header {
+.markdown-code-header.inv-codeblock-toolbar, :is(.chat-bubble-markdown, .tool-result-body) .markdown-code-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -185,7 +185,7 @@
 
 /* Quiet grammar: the language chip is a sentence-case meta label, not an
    uppercase kicker (timeline contract: weights 400/500/600, no tracking). */
-:is(.chat-bubble-markdown, .tool-result-body) .markdown-code-language {
+.markdown-code-language {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
@@ -194,13 +194,13 @@
   font-weight: var(--tl-weight-label);
   letter-spacing: 0;
   text-transform: none;
-  color: var(--markdown-code-header-color);
+  color: var(--markdown-code-header-color, var(--text-secondary));
 }
 
-/* Custom styles for actions inside markdown codeblock headers */
-:is(.chat-bubble-markdown, .tool-result-body) .inv-table-copy,
-:is(.chat-bubble-markdown, .tool-result-body) .inv-codeblock-copy,
-:is(.chat-bubble-markdown, .tool-result-body) .inv-codeblock-wrap-toggle {
+/* Custom styles for actions inside markdown codeblock/table headers */
+.inv-table-copy,
+:is(.markdown-code-block, .tool-result-body) .inv-codeblock-copy,
+:is(.markdown-code-block, .tool-result-body) .inv-codeblock-wrap-toggle {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -223,61 +223,61 @@
   user-select: none;
 }
 
-:is(.chat-bubble-markdown, .tool-result-body) .markdown-table-wrapper:hover .inv-table-copy,
-:is(.chat-bubble-markdown, .tool-result-body) .markdown-code-block:hover .inv-codeblock-copy,
-:is(.chat-bubble-markdown, .tool-result-body) .markdown-code-block:hover .inv-codeblock-wrap-toggle {
+.markdown-table-wrapper:hover .inv-table-copy,
+.markdown-code-block:hover .inv-codeblock-copy,
+.markdown-code-block:hover .inv-codeblock-wrap-toggle {
   opacity: 1;
 }
 
-:is(.chat-bubble-markdown, .tool-result-body) .inv-table-copy:hover,
-:is(.chat-bubble-markdown, .tool-result-body) .inv-codeblock-copy:hover,
-:is(.chat-bubble-markdown, .tool-result-body) .inv-codeblock-wrap-toggle:hover {
+.inv-table-copy:hover,
+:is(.markdown-code-block, .tool-result-body) .inv-codeblock-copy:hover,
+:is(.markdown-code-block, .tool-result-body) .inv-codeblock-wrap-toggle:hover {
   background: var(--widget-action-hover-bg, rgba(255, 255, 255, 0.08));
   color: var(--text-primary);
   border-color: color-mix(in srgb, var(--accent) 30%, var(--border-strong, var(--line)));
 }
 
-:is(.chat-bubble-markdown, .tool-result-body) .inv-table-copy:active,
-:is(.chat-bubble-markdown, .tool-result-body) .inv-codeblock-copy:active,
-:is(.chat-bubble-markdown, .tool-result-body) .inv-codeblock-wrap-toggle:active {
+.inv-table-copy:active,
+:is(.markdown-code-block, .tool-result-body) .inv-codeblock-copy:active,
+:is(.markdown-code-block, .tool-result-body) .inv-codeblock-wrap-toggle:active {
   color: var(--text-secondary);
 }
 
-:is(.chat-bubble-markdown, .tool-result-body) .inv-table-copy:focus-visible,
-:is(.chat-bubble-markdown, .tool-result-body) .inv-codeblock-copy:focus-visible,
-:is(.chat-bubble-markdown, .tool-result-body) .inv-codeblock-wrap-toggle:focus-visible {
+.inv-table-copy:focus-visible,
+:is(.markdown-code-block, .tool-result-body) .inv-codeblock-copy:focus-visible,
+:is(.markdown-code-block, .tool-result-body) .inv-codeblock-wrap-toggle:focus-visible {
   outline: 2px solid var(--focus-outline);
   outline-offset: 1px;
 }
 
-:is(.chat-bubble-markdown, .tool-result-body) .markdown-table-header .inv-table-copy[data-copy-status="copied"],
-:is(.chat-bubble-markdown, .tool-result-body) .markdown-code-header .inv-codeblock-copy[data-copy-status="copied"],
-:is(.chat-bubble-markdown, .tool-result-body) .markdown-code-header .inv-codeblock-wrap-toggle[aria-pressed="true"] {
+.markdown-table-header .inv-table-copy[data-copy-status="copied"],
+.markdown-code-header .inv-codeblock-copy[data-copy-status="copied"],
+.markdown-code-header .inv-codeblock-wrap-toggle[aria-pressed="true"] {
   color: var(--accent-cyan);
   border-color: color-mix(in srgb, var(--accent-cyan) 40%, transparent);
   background: color-mix(in srgb, var(--accent-cyan) 10%, transparent);
 }
 
 /* Collapsible Code Blocks */
-:is(.chat-bubble-markdown, .tool-result-body) .markdown-code-block.collapsible {
+.markdown-code-block.collapsible {
   position: relative;
 }
 
 /* interpolate-size lets 250px ↔ max-content animate; older engines keep the old snap. */
-:is(.chat-bubble-markdown, .tool-result-body) .markdown-code-block.collapsible > pre {
+.markdown-code-block.collapsible > pre, :is(.chat-bubble-markdown, .tool-result-body) .markdown-code-block.collapsible > pre {
   interpolate-size: allow-keywords;
   max-height: max-content;
   overflow-y: hidden; /* no scrollbar flash while the height interpolates */
   transition: max-height var(--motion-duration-regular) var(--motion-ease-standard);
 }
 
-:is(.chat-bubble-markdown, .tool-result-body) .markdown-code-block.collapsible.collapsed > pre {
+.markdown-code-block.collapsible.collapsed > pre, :is(.chat-bubble-markdown, .tool-result-body) .markdown-code-block.collapsible.collapsed > pre {
   max-height: 250px;
   overflow: hidden;
   padding-bottom: 24px;
 }
 
-:is(.chat-bubble-markdown, .tool-result-body) .markdown-code-expand-overlay {
+.markdown-code-expand-overlay {
   position: absolute;
   bottom: 0;
   left: 0; /* rtl:physical */
@@ -297,17 +297,17 @@
   transition: 
     background var(--motion-duration-regular) var(--motion-ease-standard),
     height var(--motion-duration-regular) var(--motion-ease-standard);
-  border-bottom-left-radius: var(--markdown-code-block-radius); /* rtl:physical */
-  border-bottom-right-radius: var(--markdown-code-block-radius); /* rtl:physical */
+  border-bottom-left-radius: var(--markdown-code-block-radius, var(--tl-radius-panel)); /* rtl:physical */
+  border-bottom-right-radius: var(--markdown-code-block-radius, var(--tl-radius-panel)); /* rtl:physical */
 }
 
-:is(.chat-bubble-markdown, .tool-result-body) .markdown-code-block.collapsible:not(.collapsed) .markdown-code-expand-overlay {
+.markdown-code-block.collapsible:not(.collapsed) .markdown-code-expand-overlay {
   position: relative;
   height: 32px;
   padding: 4px 0;
   align-items: center;
   background: transparent;
-  border-top: 1px solid var(--markdown-code-header-border);
+  border-top: 1px solid var(--markdown-code-header-border, color-mix(in srgb, var(--line-strong) 72%, transparent));
 }
 
 /* Code inside thinking: one plain block in the text, no toolbar, colouring or
@@ -342,7 +342,7 @@
 .reasoning-row-panel-body.chat-bubble-markdown .inv-table-copy:focus-visible { opacity: 1; }
 
 /* Quiet grammar: the Show-more chip is a sentence-case pill, no shout. */
-:is(.chat-bubble-markdown, .tool-result-body) .markdown-code-expand-overlay span {
+.markdown-code-expand-overlay span, :is(.chat-bubble-markdown, .tool-result-body) .markdown-code-expand-overlay span {
   font-family: var(--font-family-body);
   font-size: var(--tl-font-meta);
   font-weight: var(--tl-weight-label);
@@ -360,17 +360,17 @@
   user-select: none;
 }
 
-:is(.chat-bubble-markdown, .tool-result-body) .markdown-code-expand-overlay:hover span {
+.markdown-code-expand-overlay:hover span {
   background-color: transparent;
   color: var(--text-primary);
   box-shadow: none;
 }
 
-:is(.chat-bubble-markdown, .tool-result-body) .markdown-code-expand-overlay:focus-visible {
+.markdown-code-expand-overlay:focus-visible, :is(.chat-bubble-markdown, .tool-result-body) .markdown-code-expand-overlay:focus-visible {
   outline: none;
 }
 
-:is(.chat-bubble-markdown, .tool-result-body) .markdown-code-expand-overlay:focus-visible span {
+.markdown-code-expand-overlay:focus-visible span {
   outline: 2px solid var(--focus-outline);
   outline-offset: 2px;
 }
@@ -384,22 +384,17 @@
   border-radius: var(--tl-radius-panel);
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
-  scrollbar-width: thin;
-  scrollbar-color: var(--widget-scrollbar-color) transparent;
 }
 
-:is(.chat-bubble-markdown, .tool-result-body) .markdown-code-block > pre {
-  margin: 0;
-  background: transparent;
-  border: 0;
-  border-radius: 0;
+.markdown-code-block > pre {
+  margin: 0; padding: var(--markdown-code-padding-block, 14px) var(--markdown-code-padding-inline, 16px);
+  background: transparent; border: 0; border-radius: 0;
+  overflow-x: auto;
 }
 
-:is(.chat-bubble-markdown, .tool-result-body) pre:last-child {
-  margin-bottom: 0;
-}
+:is(.chat-bubble-markdown, .tool-result-body) pre:last-child { margin-bottom: 0; }
 
-:is(.chat-bubble-markdown, .tool-result-body) pre code {
+.markdown-code-block > pre code, :is(.chat-bubble-markdown, .tool-result-body) pre code {
   background: none;
   padding: 0;
   border-radius: 0;
@@ -420,10 +415,6 @@
   overflow-wrap: anywhere;
   word-break: break-word;
 }
-
-:is(.chat-bubble-markdown, .tool-result-body) pre::-webkit-scrollbar { width: 7px; height: 7px; }
-:is(.chat-bubble-markdown, .tool-result-body) pre::-webkit-scrollbar-thumb { background: var(--widget-scrollbar-color); border-radius: var(--radius-pill); }
-:is(.chat-bubble-markdown, .tool-result-body) pre::-webkit-scrollbar-corner { background: transparent; }
 
 /* —— Blockquotes —— */
 .chat-bubble-markdown blockquote {
@@ -485,34 +476,27 @@
 }
 
 /* —— Tables —— */
+.markdown-table-wrapper,
 .chat-bubble-markdown .markdown-table-wrapper {
   overflow-x: auto;
   max-width: 100%;
-  margin: var(--markdown-block-gap) 0;
-  scrollbar-width: thin;
-  scrollbar-color: var(--widget-scrollbar-color) transparent;
+  margin: var(--markdown-block-gap, 0.8em) 0;
 }
 
-.chat-bubble-markdown .markdown-table-header {
+.markdown-table-header.inv-codeblock-toolbar,
+.markdown-table-header {
   display: flex;
   align-items: center;
   justify-content: flex-end;
   gap: 0.75em;
   min-height: 32px;
-  padding: 0.45em 0.95em;
+  padding: 0.35em 0;
   border: 0;
   border-radius: 0;
   background: transparent;
 }
 
-.chat-bubble-markdown .markdown-table-wrapper::-webkit-scrollbar {
-  height: 6px;
-}
-
-.chat-bubble-markdown .markdown-table-wrapper::-webkit-scrollbar-thumb {
-  background: var(--widget-scrollbar-color, rgba(255, 255, 255, 0.15));
-  border-radius: var(--radius-pill);
-}
+.markdown-table-wrapper > table { margin: 0; }
 
 .chat-bubble-markdown .markdown-table-wrapper table {
   margin: 0;

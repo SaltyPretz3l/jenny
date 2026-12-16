@@ -314,7 +314,9 @@ test('the Board chip: none, after Plan; its list (No board, the boards) walks wi
   const m = mountConv(t);
   await flush();
   const chip = () => boardChip(m);
-  assert.deepEqual([chip().querySelector('.inv-chip-label').textContent, chip().querySelector('.inv-chip-count').textContent, chip().getAttribute('aria-haspopup')], ['Board', 'none', 'listbox']);
+  assert.deepEqual([chip().querySelector('.inv-chip-label').textContent, chip().querySelector('.inv-chip-count'), chip().getAttribute('aria-haspopup')], ['Board', null, 'listbox'], 'idle: the word Board, no value to correct');
+  assert.equal(chip().getAttribute('aria-label'), 'Board for this chat: none', 'the unset state is still announced');
+  assert.equal(chip().getAttribute('data-chip-idle'), 'true');
   assert.equal(chip().title, 'Jenny can read this board and propose changes to it in this chat. A member accepts each proposal.');
   assert.ok(chip().closest('.team-conv-ctl').previousElementSibling.matches('.team-conv-ctl--plan'), 'after Plan');
   click(m, chip());
@@ -330,7 +332,7 @@ test('the Board chip: none, after Plan; its list (No board, the boards) walks wi
   assert.equal(selected(), 'Launch plan');
   key(m, list, 'Enter');
   assert.equal(boardList(m), null);
-  assert.equal(chip().querySelector('.inv-chip-count').textContent, 'Launch plan');
+  assert.equal(chip().querySelector('.inv-chip-label').textContent, 'Launch plan', 'the picked board is the chip\'s name');
   assert.equal(active(m), chip(), 'the focus goes back to the chip');
   type(m, '@Jenny add a card');
   key(m, field(m), 'Enter');
@@ -344,7 +346,7 @@ test('the Board chip: none, after Plan; its list (No board, the boards) walks wi
   await flush();
   key(m, boardList(m), 'Home');
   key(m, boardList(m), 'Enter');
-  assert.equal(chip().querySelector('.inv-chip-count').textContent, 'none');
+  assert.deepEqual([chip().querySelector('.inv-chip-label').textContent, chip().getAttribute('aria-label')], ['Board', 'Board for this chat: none']);
   type(m, '@Jenny again');
   key(m, field(m), 'Enter');
   await flush();
@@ -383,7 +385,7 @@ test('a board deleted while set: the host refuses the ask, the chip returns to n
   type(m, '@Jenny go');
   key(m, field(m), 'Enter');
   await flush();
-  assert.equal(boardChip(m).querySelector('.inv-chip-count').textContent, 'none');
+  assert.deepEqual([boardChip(m).querySelector('.inv-chip-count'), boardChip(m).getAttribute('aria-label'), boardChip(m).getAttribute('data-chip-idle')], [null, 'Board for this chat: none', 'true']);
   assert.equal(hint(m), 'That board is gone or you can no longer read it. Ask again to send without it.');
   assert.equal(field(m).value, '@Jenny go');
   key(m, field(m), 'Enter');
@@ -496,4 +498,22 @@ test('C7: Board chip marks data-chip-idle="true" when none is picked and clears 
   key(m, boardList(m), 'ArrowDown');
   key(m, boardList(m), 'Enter');
   assert.equal(chip().hasAttribute('data-chip-idle'), false, 'selected board is active');
+});
+
+test('C4: the Board chip draws a 16px outline icon; idle it reads Board, selected it reads the board name with the idle mark gone and the name in the accessible label', async (t) => {
+  const m = mountConv(t);
+  await flush();
+  const chip = () => m.q('[data-board-chip]');
+  const svg = () => chip().querySelector('.inv-chip-icon svg');
+  assert.deepEqual(['fill', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin'].map((name) => svg().getAttribute(name)), ['none', 'currentColor', '1.5', 'round', 'round']);
+  assert.ok(svg().querySelector('rect'), 'the board outline');
+  assert.equal(svg().getAttribute('viewBox'), '0 0 16 16');
+  click(m, chip());
+  await flush();
+  key(m, boardList(m), 'ArrowDown');
+  key(m, boardList(m), 'Enter');
+  assert.equal(chip().querySelector('.inv-chip-label').textContent, 'Launch plan');
+  assert.equal(chip().querySelector('.inv-chip-count'), null);
+  assert.equal(chip().getAttribute('aria-label'), 'Board for this chat: Launch plan');
+  assert.equal(chip().hasAttribute('data-chip-idle'), false);
 });

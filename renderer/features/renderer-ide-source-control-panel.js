@@ -24,6 +24,10 @@
   // Row 82 G1: row hover actions, group header actions and the commit options.
   const rowActionsUtils = globalThis.rendererIdeScmRowActions
     || (typeof require === 'function' ? require('./renderer-ide-scm-row-actions') : {});
+  // Spec C5 (WORKSPACE_GIT_PANEL_SPEC_2026-12-15): header, state cards, banners, commit feedback.
+  const statusView = globalThis.rendererIdeScmStatusView
+    || (typeof require === 'function' ? require('./renderer-ide-scm-status-view') : {});
+  const STAGING_ACTIONS = new Set(['stage', 'unstage', 'stage-all', 'unstage-all']);
 
   const STATE_BADGE = {
     modified: 'M',
@@ -120,6 +124,9 @@
     const getJennyChange = typeof options.getJennyChange === 'function' ? options.getJennyChange : null;
     const onOpenJennyChange = typeof options.onOpenJennyChange === 'function' ? options.onOpenJennyChange : noop;
     const onCommit = typeof options.onCommit === 'function' ? options.onCommit : noop;
+    // Header actions (spec C4): refresh, switchBranch, undoLastCommit, shelve,
+    // restoreShelved, deleteBranch; each optional, its control shown only when wired.
+    const headerActions = options.headerActions || {};
     // AI commit message: onGetDiff resolves the staged diff, onWriteMessage runs
     // the one-shot off-transcript local-model generation. The "Write message"
     // button only renders when BOTH are wired (graceful degrade otherwise).
@@ -165,6 +172,14 @@
     // stage/commit) repopulates it; typing does NOT re-render (no focus loss).
     let commitMessage = '';
     let commitHint = '';
+    // Spec C6 commit feedback: the typed failure (its Git output collapsed until
+    // asked) and the success receipt; feedback.clear() also cancels their timers.
+    const feedback = statusView.createCommitFeedback({
+      rerender: () => renderSourceControlPanel(), getHost: getMountEl,
+      copyText: options.gitActions?.copyText, appendClientLog,
+    });
+    let lastCommit = null; // the last view's commit-box inputs (Ctrl+Enter reads it)
+    const menu = statusView.createScmMenuController({ getHost: getMountEl, rerender: () => renderSourceControlPanel() });
     // Root-switch generation: resetForRoot bumps it, and every commit /
     // write-message continuation discards its post-await result when its
     // captured generation went stale (an old root's generated message must
@@ -285,7 +300,20 @@
       return commitHint || (conflictCount > 0 ? conflictUtils.conflictHint(conflictCount) : '');
     }
 
-    function buildCommitMarkup(stagedCount, conflictCount, mergeInProgress) {
+    // The button label/state and the feedback region for one view's commit inputs.
+    function commitState(c) {
+      const amend = rowActions.commitOptions().amend;
+      return {
+        label: statusView.commitButtonLabel({ committing, amend, mergeInProgress: c.mergeInProgress, stagedCount: c.stagedCount }),
+        disabled: commitDisabled(c.stagedCount, c.conflictCount, c.mergeInProgress),
+        feedback: statusView.buildCommitFeedback({
+          ...feedback.state(), committing, hint: effectiveHint(c.conflictCount),
+          stageCue: c.stagedCount === 0 && c.changedCount > 0 && !amend && !c.mergeInProgress && c.conflictCount === 0 && !committing,
+        }, { actionButton, escapeHtml }),
+      };
+    }
+
+    function buildCommitMarkup(c) {
       if (!textField || !actionButton) {
         return '';
       }
@@ -299,11 +327,15 @@
         className: 'ide-scm-commit-field',
         dataset: { 'ide-scm-input': 'commit' },
       });
+      const state = commitState(c);
+      c.state = state; // reused by the in-place patch of this same view
       const commitButton = actionButton({
-        label: jt('ide.sourceControl.commit', 'Commit'),
+        label: state.label,
         variant: 'primary',
         className: 'ide-scm-commit-button',
-        disabled: commitDisabled(stagedCount, conflictCount, mergeInProgress),
+        disabled: state.disabled,
+        ariaBusy: committing,
+        title: jt('ide.sourceControl.commitShortcutTitle', 'Commit (Ctrl+Enter)'),
         dataset: { 'ide-scm-action': 'commit' },
       });
       const writeButton = writeMessageEnabled
@@ -314,61 +346,20 @@
           domId: 'ideScmWriteMessage',
           title: jt('ide.sourceControl.writeMessageTitle', 'Write a commit message from the staged changes — a one-shot request to your configured model, kept out of the chat transcript'),
           ariaLabel: jt('ide.sourceControl.writeMessageLabel', 'Write commit message with AI'),
-          disabled: stagedCount === 0 || writingMessage,
+          disabled: c.stagedCount === 0 || writingMessage,
           dataset: { 'ide-scm-action': 'write-message' },
           trustedHtml: SPARKLE_ICON
             + `<span class="ide-scm-write-label">${escapeHtml(writeLabelText())}</span>`,
         })
         : '';
-      const hintText = effectiveHint(conflictCount);
-      const hint = hintText
-        ? `<div class="ide-scm-commit-hint" role="status">${escapeHtml(hintText)}</div>`
-        : '';
-      return `<div class="ide-scm-commit">${field}${rowActions.commitOptionsMarkup()}${hint}<div class="ide-scm-commit-actions">${writeButton}${commitButton}</div></div>`;
+      return `<div class="ide-scm-commit">${field}${rowActions.commitOptionsMarkup({ unborn: c.unborn })}`
+        + `<div class="ide-scm-commit-feedback">${state.feedback}</div><div class="ide-scm-commit-actions">${writeButton}${commitButton}</div></div>`;
     }
 
     // An amend may reword with nothing staged (row 82 G1), and a merge whose
     // resolutions all match HEAD stages nothing yet still commits (MERGE_HEAD).
     function commitDisabled(stagedCount, conflictCount, mergeInProgress) {
       return (stagedCount === 0 && !rowActions.allowsEmptyCommit() && !mergeInProgress) || conflictCount > 0 || committing;
-    }
-
-    // The branch header distinguishes three HEAD states the status store already
-    // carries. A detached HEAD is risky (new commits land on no branch and can be
-    // GC'd) so it reads as a warning; an unborn repo (no commits yet) is benign
-    // and reads as an informational note — neither collapses to "(no branch)".
-    function buildBranchLine(snapshot) {
-      if (snapshot.detached === true) {
-        return '<div class="ide-scm-branch ide-scm-branch--detached" data-git-head="detached"'
-          + ' title="' + escapeHtml(jt('ide.sourceControl.detachedHeadTitle', 'Detached HEAD — new commits aren’t on any branch and can be lost. Create a branch to keep your work.')) + '">'
-          + escapeHtml(jt('ide.sourceControl.detachedHead', '⚠ Detached HEAD')) + '</div>';
-      }
-      if (snapshot.unborn === true) {
-        return '<div class="ide-scm-branch ide-scm-branch--unborn" data-git-head="unborn"'
-          + ' title="' + escapeHtml(jt('ide.sourceControl.noCommitsTitle', 'No commits yet — your first commit will start the history.')) + '">'
-          + escapeHtml(jt('ide.sourceControl.noCommitsOnBranch', 'No commits yet on {branch}', { branch: snapshot.branch || jt('ide.sourceControl.thisBranch', 'this branch') })) + '</div>';
-      }
-      return `<div class="ide-scm-branch" title="${escapeHtml(jt('ide.sourceControl.currentBranch', 'Current branch'))}">${escapeHtml(snapshot.branch || jt('ide.sourceControl.noBranch', '(no branch)'))}</div>`;
-    }
-
-    // Backend truncation and panel-list capping must show persistent notices so
-    // partial data is never presented as complete.
-    function buildTruncationNotice(snapshot) {
-      if (snapshot.truncated !== true) {
-        return '';
-      }
-      return '<div class="ide-scm-partial-notice" role="status">'
-        + escapeHtml(jt('ide.sourceControl.statusTruncated', 'Status was truncated for a very large working tree — some files may be missing until it’s resolved.'))
-        + '</div>';
-    }
-
-    function buildOmittedNotice(omitted) {
-      if (!omitted) {
-        return '';
-      }
-      return '<div class="ide-scm-partial-notice" role="status">'
-        + escapeHtml(jtn('ide.sourceControl.omittedChangedFiles', omitted, { count: omitted }, '{count} more changed file not shown — stage or commit some changes to see the rest.', '{count} more changed files not shown — stage or commit some changes to see the rest.'))
-        + '</div>';
     }
 
     // The panel view: `markup` is the full panel (also the host content-hash
@@ -383,6 +374,10 @@
       } catch (error) {
         appendClientLog('WARN', 'ide.scm_snapshot_failed', { message: String((error && error.message) || error || '') });
         snapshot = null;
+      }
+      const stateCard = snapshot ? statusView.buildStateCard(snapshot, { actionButton, escapeHtml }) : '';
+      if (stateCard) {
+        return { markup: `<div class="ide-scm">${stateCard}</div>` };
       }
       if (!snapshot || !snapshot.available) {
         return { markup: '<div class="ide-scm"><div class="ide-scm-empty">' + escapeHtml(jt('ide.sourceControl.unavailable', 'Source control isn’t available for this workspace.')) + '</div></div>' };
@@ -406,11 +401,14 @@
         resolveConfirm && resolveConfirm.path === file.path ? resolveConfirm.count : 0, snapshot.operation === 'rebase',
         isConflictTooLarge(file.path));
       const mergeInProgress = snapshot.operation === 'merge';
-      const branchLine = buildBranchLine(snapshot);
-      const notices = buildTruncationNotice(snapshot) + buildOmittedNotice(omitted);
-      let body;
+      const header = statusView.buildHeaderMarkup(snapshot, { menuOpen: menu.isOpen(), actions: headerActions, actionButton, escapeHtml });
+      const notices = statusView.buildRefreshFailedBanner(snapshot, { actionButton, escapeHtml })
+        + statusView.buildPartialNotices(snapshot, omitted, escapeHtml)
+        + statusView.buildOperationBanner(snapshot, conflicts.length, escapeHtml);
+      let body = '';
       if (!files.length) {
-        body = '<div class="ide-scm-empty">' + escapeHtml(jt('ide.sourceControl.workingTreeClean', 'Nothing to commit — your working tree is clean.')) + '</div>';
+        // F4: a merge resolved to HEAD has no files yet still needs its commit.
+        if (!snapshot.operation) body = '<div class="ide-scm-empty">' + escapeHtml(jt('ide.sourceControl.workingTreeClean', 'Nothing to commit — your working tree is clean.')) + '</div>';
       } else {
         body = buildGroupMarkup(jt('ide.sourceControl.needsResolving', 'Needs resolving'), conflicts, { rowMarkup: conflictRow })
           + buildGroupMarkup(jt('ide.sourceControl.readyToCommit', 'Ready to commit'), staged, { kind: 'staged' })
@@ -420,15 +418,14 @@
       // it after this markup is written (kept empty here so a panel re-render
       // and a History refresh stay independent).
       const historyMount = history ? '<div class="ide-scm-history" data-ide-scm-history></div>' : '';
-      const listMarkup = `${branchLine}${notices}${body}`;
-      const commitMarkup = buildCommitMarkup(staged.length, conflicts.length, mergeInProgress);
+      const listMarkup = `${header}${notices}${body}`;
+      const commit = { stagedCount: staged.length, conflictCount: conflicts.length, mergeInProgress, changedCount: changed.length, unborn: snapshot.unborn === true };
+      const commitMarkup = buildCommitMarkup(commit);
       return {
         markup: `<div class="ide-scm">${listMarkup}${commitMarkup}${historyMount}</div>`,
         listMarkup: commitMarkup ? listMarkup : null,
-        stagedCount: staged.length,
-        conflictCount: conflicts.length,
+        commit,
         conflictPaths: conflicts.map((file) => file.path),
-        mergeInProgress,
       };
     }
 
@@ -436,23 +433,27 @@
     // value is written only when it differs from the draft (generated message,
     // commit clear, root reset) and never mid-composition; typing keeps them
     // equal, so the caret is untouched.
-    function patchCommitBox(commitEl, stagedCount, conflictCount, mergeInProgress) {
+    function patchCommitBox(commitEl, c) {
       const input = commitEl.querySelector('[data-ide-scm-input="commit"]');
       if (input && !composing && input.value !== commitMessage) input.value = commitMessage;
-      const hintText = effectiveHint(conflictCount);
-      let hintEl = commitEl.querySelector('.ide-scm-commit-hint');
-      if (hintText && !hintEl) {
-        commitEl.querySelector('.ide-scm-commit-actions')?.insertAdjacentHTML('beforebegin', '<div class="ide-scm-commit-hint" role="status"></div>');
-        hintEl = commitEl.querySelector('.ide-scm-commit-hint');
+      const state = c.state || commitState(c);
+      // Replaced only when its markup changed (it holds no input; a toggle's focus is restored by its handler).
+      const feedbackEl = commitEl.querySelector('.ide-scm-commit-feedback');
+      if (feedbackEl && feedbackEl.__jennyScmFeedback !== state.feedback) {
+        feedbackEl.innerHTML = state.feedback;
+        feedbackEl.__jennyScmFeedback = state.feedback;
       }
-      if (hintEl && !hintText) hintEl.remove();
-      else if (hintEl && hintEl.textContent !== hintText) hintEl.textContent = hintText;
       const commitButton = commitEl.querySelector('[data-ide-scm-action="commit"]');
-      if (commitButton) commitButton.disabled = commitDisabled(stagedCount, conflictCount, mergeInProgress);
-      rowActions.syncCommitOptions(commitEl);
+      if (commitButton) {
+        commitButton.disabled = state.disabled;
+        if (commitButton.textContent !== state.label) commitButton.textContent = state.label;
+        if (committing) commitButton.setAttribute('aria-busy', 'true');
+        else commitButton.removeAttribute('aria-busy');
+      }
+      rowActions.syncCommitOptions(commitEl, { unborn: c.unborn });
       const writeButton = commitEl.querySelector('[data-ide-scm-action="write-message"]');
       if (!writeButton) return;
-      writeButton.disabled = stagedCount === 0 || writingMessage;
+      writeButton.disabled = c.stagedCount === 0 || writingMessage;
       const label = writeButton.querySelector('.ide-scm-write-label');
       const text = writeLabelText();
       if (label && label.textContent !== text) label.textContent = text;
@@ -464,6 +465,7 @@
         return;
       }
       const view = buildPanelView();
+      lastCommit = view.commit || null;
       const markup = view.markup;
       if (view.conflictPaths && view.conflictPaths.length) onProbeConflicts(view.conflictPaths, renderSourceControlPanel);
       if (panel.__jennyIdeRailMarkup === markup) {
@@ -481,10 +483,12 @@
           commitEl.insertAdjacentHTML('beforebegin', view.listMarkup);
           paintedList = view.listMarkup;
         }
-        patchCommitBox(commitEl, view.stagedCount, view.conflictCount, view.mergeInProgress);
+        patchCommitBox(commitEl, view.commit);
       } else {
         panel.innerHTML = markup;
         paintedRoot = typeof view.listMarkup === 'string' ? panel.firstElementChild : null;
+        const feedbackEl = paintedRoot?.querySelector('.ide-scm-commit-feedback');
+        if (feedbackEl) feedbackEl.__jennyScmFeedback = view.commit?.state?.feedback;
         paintedList = view.listMarkup || '';
       }
       rowActions.reinject(panel);
@@ -538,14 +542,17 @@
       commitMessage = message;
       committing = true;
       commitHint = '';
+      feedback.clear();
       const commitGeneration = operationGeneration;
       renderSourceControlPanel();
       let result;
+      let thrown = '';
       try {
         result = await onCommit(message, rowActions.commitOptions());
       } catch (error) {
+        thrown = String((error && error.message) || error || '');
         try {
-          appendClientLog('WARN', 'ide.scm_commit_failed', { message: String((error && error.message) || error || '') });
+          appendClientLog('WARN', 'ide.scm_commit_failed', { message: thrown });
         } catch (_logError) {
           /* best-effort diagnostics */
         }
@@ -558,18 +565,16 @@
         return;
       }
       // Only a committed:true result is success. Anything else - nothing_to_commit,
-      // or a git failure that degrades to { ok:false } (no committed field, e.g.
-      // CMP-GIT-0040 when git identity isn't configured) - KEEPS the typed
-      // message and surfaces a hint rather than silently clearing it.
+      // or a git failure that degrades to { ok:false } - KEEPS the typed message
+      // and shows the typed diagnosis (F1) with Git's own output on demand.
       if (!result || result.committed !== true) {
-        commitHint = result && result.reason === 'nothing_to_commit'
-          ? jt('ide.sourceControl.nothingStaged', 'Nothing staged to commit yet.')
-          : jt('ide.sourceControl.commitFailed', 'Could not commit — check your staged changes and git identity.');
+        feedback.fail(result || { message: thrown });
         renderSourceControlPanel();
         return;
       }
       commitMessage = '';
       commitHint = '';
+      feedback.succeed(result);
       rowActions.reset({ keepSignoff: true });
       renderSourceControlPanel();
       // A renderer-driven commit moves HEAD, so re-pull the log to surface the
@@ -577,47 +582,6 @@
       if (history) {
         history.refresh();
       }
-    }
-
-    // onWriteMessage may resolve a plain string or a { ok, message } shape; a
-    // non-ok shape (model unavailable / failure) yields no message.
-    function extractGeneratedMessage(result) {
-      if (typeof result === 'string') {
-        return result.trim();
-      }
-      if (result && typeof result.message === 'string' && result.ok !== false) {
-        return result.message.trim();
-      }
-      return '';
-    }
-
-    // When the staged diff overflowed the model's input cap, the backend
-    // forwards a deterministic truncation summary. Surface it as an
-    // informational hint so the user knows the message was written from a
-    // partial view (some files were never shown) and should be reviewed.
-    function truncationNotice(result) {
-      if (!result || result.truncated !== true) {
-        return '';
-      }
-      const omitted = Number(result.omittedFiles) || 0;
-      if (omitted > 0) {
-        return jtn('ide.sourceControl.stagedDiffOmittedFiles', omitted, { count: omitted }, 'Heads up: the staged diff was large — {count} file not shown to the model. Review the generated message.', 'Heads up: the staged diff was large — {count} files not shown to the model. Review the generated message.');
-      }
-      return jt('ide.sourceControl.stagedDiffTruncated', 'Heads up: the staged diff was large and was truncated before the model saw it. Review the generated message.');
-    }
-
-    // Map a no-message outcome to a hint the user can act on. The backend
-    // returns a structured { ok:false, reason } — an empty model response is
-    // NOT the same as an unloaded model, so they get distinct guidance.
-    function hintForFailure(result) {
-      const reason = result && typeof result.reason === 'string' ? result.reason : '';
-      if (reason === 'empty_message') {
-        return jt('ide.sourceControl.emptyGeneratedMessage', 'The model returned an empty message — try again.');
-      }
-      if (reason === 'model_not_loaded' || reason === 'sidecar_not_ready' || reason === 'sidecar_unavailable') {
-        return jt('ide.sourceControl.modelUnavailable', 'Could not write a message — is the local model loaded?');
-      }
-      return jt('ide.sourceControl.writeMessageFailed', 'Could not write a message — please try again.');
     }
 
     async function runWriteMessage() {
@@ -652,7 +616,7 @@
       let writeResult = null;
       try {
         writeResult = await onWriteMessage(diffText);
-        generated = extractGeneratedMessage(writeResult);
+        generated = statusView.extractGeneratedMessage(writeResult);
       } catch (error) {
         appendClientLog('WARN', 'ide.scm_write_message_failed', { message: String((error && error.message) || error || '') });
       }
@@ -661,7 +625,7 @@
       }
       writingMessage = false;
       if (!generated) {
-        commitHint = hintForFailure(writeResult);
+        commitHint = statusView.writeFailureHint(writeResult);
         renderSourceControlPanel();
         return;
       }
@@ -670,7 +634,7 @@
       // is editable, and a failure/empty-diff preserves the draft — see the
       // asymmetry above). This conscious contract is locked by a panel test.
       commitMessage = generated;
-      commitHint = truncationNotice(writeResult);
+      commitHint = statusView.writeTruncationNotice(writeResult);
       renderSourceControlPanel();
     }
 
@@ -684,6 +648,8 @@
         return;
       }
       const action = actionEl.dataset.ideScmAction;
+      if (STAGING_ACTIONS.has(action) && feedback.hasSuccess()) feedback.clearSuccess();
+      if (handleStatusAction(action)) return;
       if (rowActions.handleClick(action, actionEl, pathFor(target))
         || (action.startsWith('history-') && history?.handleAction?.(action, actionEl))) {
         return;
@@ -744,6 +710,35 @@
       }
     }
 
+    // The header, menu, state-card and commit-feedback actions (spec C4-C6).
+    function handleStatusAction(action) {
+      const run = (key) => {
+        menu.close();
+        try {
+          headerActions[key]?.();
+        } catch (error) {
+          appendClientLog('WARN', 'ide.scm_header_action_failed', { action: key, message: String((error && error.message) || error || '') });
+        }
+      };
+      switch (action) {
+        case 'toggle-scm-menu': menu.toggle(); return true;
+        case 'open-branches': run('switchBranch'); return true;
+        case 'scm-undo-commit': run('undoLastCommit'); return true;
+        case 'scm-shelve': run('shelve'); return true;
+        case 'scm-restore-shelved': run('restoreShelved'); return true;
+        case 'scm-delete-branch': run('deleteBranch'); return true;
+        case 'refresh-scm':
+        case 'retry-status':
+          run('refresh');
+          history?.refresh();
+          return true;
+        case 'toggle-error-details': feedback.toggleDetails(); return true;
+        case 'copy-error-detail': feedback.copy(); return true;
+        default:
+          return false;
+      }
+    }
+
     // Mark resolved asks the feature, which stages unless conflict markers
     // remain, in which case the row's confirm opens. A both-deleted entry
     // takes the same path: `git add` clears it without deleting anything.
@@ -766,8 +761,10 @@
       const target = event.target;
       if (target && target.dataset && target.dataset.ideScmInput === 'commit') {
         commitMessage = String(target.value || '');
-        if (commitHint) {
+        if (commitHint || feedback.hasSuccess()) {
           commitHint = '';
+          feedback.clearSuccess();
+          renderSourceControlPanel();
         }
       }
     }
@@ -790,6 +787,12 @@
       }
       const target = event.target;
       if (!target || typeof target.closest !== 'function') {
+        return;
+      }
+      // F7: Ctrl+Enter (Cmd+Enter on macOS) commits from the message box when Commit is enabled.
+      if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !composing && target.dataset?.ideScmInput === 'commit') {
+        event.preventDefault();
+        if (lastCommit && !commitDisabled(lastCommit.stagedCount, lastCommit.conflictCount, lastCommit.mergeInProgress)) runCommit();
         return;
       }
       const card = target.closest('[data-ide-scm-action="history-open"]');
@@ -819,6 +822,8 @@
 
     function dispose() {
       history?.dispose?.();
+      menu.dispose();
+      feedback.clear();
       if (boundHost) {
         for (const [type, handler, capture] of HOST_EVENTS) boundHost.removeEventListener(type, handler, capture === true);
       }
@@ -855,6 +860,8 @@
       operationGeneration += 1;
       commitMessage = '';
       commitHint = '';
+      feedback.clear();
+      menu.dispose();
       committing = false;
       writingMessage = false;
       composing = false;

@@ -175,7 +175,7 @@ def test_a_raised_python_execute_failure_carries_its_review_to_the_failed_outcom
     assert "observed_changes" not in metadata
     model_text = _tool_messages(engine)
     assert "python execution failed" in model_text
-    assert "changed workspace files outside edit_file/write_file: base.py" in model_text
+    assert "Workspace files changed while this command ran: base.py" in model_text
     assert _MARKER not in model_text
     assert _MARKER not in caplog.text
     for record in caplog.records:

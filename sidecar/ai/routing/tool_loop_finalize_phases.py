@@ -34,8 +34,12 @@ def wind_down_empty_post_tool(loop: _Loop, result: Any, iteration: int) -> Any:
     import sidecar.ai.routing.tool_loop as _tl_hub
 
     recovery = _tl_hub.tool_loop_recovery
-    if tool_cap_result := recovery.maybe_wind_down_tool_cap_final(loop, result):
-        return tool_cap_result
+    # After a checklist closeout an empty completion ends on the reply it set aside.
+    if decided := (
+        _tl_hub.pending_todos.finish_with_set_aside_reply(loop, result)
+        or recovery.maybe_wind_down_tool_cap_final(loop, result)
+    ):
+        return decided
     if (
         not loop.outcomes or str(result.content or "").strip()
         or loop._defers_empty_final(result)

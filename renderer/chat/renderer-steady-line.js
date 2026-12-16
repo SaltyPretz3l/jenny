@@ -393,18 +393,26 @@
         if (!info.thought || info.thought.key !== moment.thought.key) info.thought = { ...moment.thought, text: '', entriesText: moment.thought.text };
         else info.thought.entriesText = moment.thought.text;
         info.thought.live = true;
-      } else if (info.thought) {
-        info.thought.live = false;
-        // Settled: its stored entries are whole now (the window shows them).
-        const settled = (entries || []).find((entry) => entry && entry.row && normalizeId(entry.row.kind) === 'reasoning'
-          && thoughtKey(entry, readMarkupAttribute) === info.thought.key);
-        if (settled && thoughtText(settled)) info.thought.entriesText = thoughtText(settled);
+      } else {
+        // Settled: the newest stored thought is the last one, even when it began and ended between two renders
+        // and was never seen live; its stored entries are whole now (the window shows them).
+        const newest = [...(entries || [])].reverse().find((entry) => entry && entry.row
+          && normalizeId(entry.row.kind) === 'reasoning' && thoughtText(entry));
+        const newestKey = newest ? thoughtKey(newest, readMarkupAttribute) : '';
+        if (newest && newestKey && (!info.thought || info.thought.key !== newestKey)) {
+          info.thought = { key: newestKey, thinkingId: normalizeId(newest.row.payload && newest.row.payload.thinking_id), text: '', entriesText: thoughtText(newest) };
+        } else if (info.thought) {
+          const settled = (entries || []).find((entry) => entry && entry.row && normalizeId(entry.row.kind) === 'reasoning'
+            && thoughtKey(entry, readMarkupAttribute) === info.thought.key);
+          if (settled && thoughtText(settled)) info.thought.entriesText = thoughtText(settled);
+        }
+        if (info.thought) info.thought.live = false;
       }
       info.base = moment;
       const words = resolve(info, effectiveWords(info), !info.emitted);
       info.emitted = true;
       scheduleMount();
-      const heldThoughtRowId = words.kind !== 'thinking' && info.thought && !info.thought.live && motionModule()?.hasThought?.(info.thought) ? (info.thought.key || '') : '';
+      const heldThoughtRowId = info.thought && !info.thought.live && motionModule()?.hasThought?.(info.thought) ? (info.thought.key || '') : '';
       // A pending plan card: the settled thought is its own row, drawn above the plan (the line stays last).
       const planEntry = moment.card === 'plan' && words.kind === 'card' && heldThoughtRowId && (entries || []).includes(moment.planEntry) ? moment.planEntry : null;
       const rowId = `${turnId}:${ROW_KIND}`;

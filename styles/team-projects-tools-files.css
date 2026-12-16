@@ -7,33 +7,11 @@
   display: inline-flex;
 }
 
-.team-conv-ctl .inv-chip {
-  block-size: var(--composer-secondary-control-size, 26px);
-}
-
-.team-conv-ctl--tools {
-  margin-inline-start: var(--space-3);
-}
-
-.team-conv-ctl--model {
-  margin-inline-end: var(--space-4);
-}
-
-/* Row 223 Phase 7: the Board chip of a Project Chat (which board Jenny reads and proposes to); its list has the reference list's look. */
-.team-conv-ctl--board {
-  margin-inline-start: var(--space-2);
-}
+/* The chip, button and spacing rhythm of the bar (one 30px height, the two groups) is styles/team-composer.css. */
 
 /* A Project Chat's file peek is a div: the hidden attribute must win over .team-peek's display. */
 .team-peek[hidden] {
   display: none;
-}
-
-.team-board-chip {
-  max-inline-size: 22ch;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .team-conv-ctl .composer-chat-panel {
@@ -49,17 +27,6 @@
 }
 
 .team-conv-ctl .inv-chip[aria-disabled="true"] { opacity: 0.55; cursor: default; }
-
-/* Row 240 F6: subdued idle chips (off Plan, Board none, off Tools) so active chips stand out cleanly. */
-.team-conv-ctl .inv-chip[data-chip-idle="true"] {
-  color: var(--text-muted);
-  border-color: var(--line);
-  background: transparent;
-}
-.team-conv-ctl .inv-chip[data-chip-idle="true"]:hover {
-  color: var(--text-secondary);
-  border-color: var(--line-strong);
-}
 
 .team-conv-ctl .composer-model-pill .inv-chip-label {
   max-inline-size: 18ch;
@@ -421,10 +388,6 @@
 /* Row 175 item 7, D14: plan mode in a project conversation (renderer-team-project-plan.js). The Plan chip is the Tools chip's sibling and,
  * on, takes the local composer's Plan colour; the plan is the local .plan-document and its receipt (styles/chat-plan-document.css) at the
  * row's text measure, read-only (no title or step editing in Team). */
-.team-conv-ctl--plan {
-  margin-inline-start: var(--space-2);
-}
-
 .team-conv-ctl .composer-plan-chip.inv-chip--on {
   color: var(--accent-amber);
   border-color: color-mix(in srgb, var(--accent-amber) 60%, var(--border-strong));
@@ -435,26 +398,17 @@
   background: color-mix(in srgb, var(--accent-amber) 24%, transparent);
 }
 
-/* Row 240 F6: right-align shortcut hint next to actions and wrap gracefully on narrower bars. */
-.team-conv--channel .team-conv__box .team-composer__bar {
-  flex-wrap: nowrap;
-  gap: 4px;
-  padding-block: 4px 8px;
-  padding-inline: 8px;
-}
+/* Row 240 F6: the Board column keeps its shortcut hint in the bar, at the end beside the actions (a Project Chat's is the footer rule, styles/team-composer.css). */
 .team-conv--channel .team-conv__box .team-composer__bar .team-composer__hint {
   flex: 1 1 0;
   min-inline-size: 0;
   text-align: end;
   padding-inline-end: 6px;
 }
-@container teambar (max-width: 720px) {
-  .team-conv--channel .team-conv__box .team-composer__bar { flex-wrap: wrap; row-gap: var(--space-2); }
-}
 
 .team-msg__body .plan-document {
   margin-block: var(--space-4) 0;
-  padding-block: var(--space-3) 0;
+  padding: var(--space-5) var(--space-6);
   gap: var(--space-6);
   max-inline-size: 72ch;
 }

@@ -62,6 +62,8 @@ test('the block shows counts, one row per finding, the first open, and escapes m
   const rows = block.querySelectorAll('[data-review-finding]');
   assert.equal(rows.length, 3);
   assert.equal(rows[0].getAttribute('data-open'), 'true');
+  assert.equal(rows[1].querySelectorAll('[data-review-finding-action="toggle"] > .inv-disclosure-chevron').length, 1, 'one shared chevron in the toggle');
+  assert.equal(rows[1].querySelector('svg'), null, 'no private SVG chevron');
   assert.equal(rows[1].getAttribute('data-open'), 'false');
   assert.equal(rows[1].querySelector('.review-finding-body').hidden, true);
   assert.equal(rows[1].querySelector('.review-finding-title').textContent, 'totalIn <reads> rates early');

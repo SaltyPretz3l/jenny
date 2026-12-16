@@ -624,34 +624,55 @@
   font-size: var(--font-size-body);
 }
 
+/* Row 255: the rows sit inside the popover's padding as rounded choices; the scrollbar is the shared slim one
+ * (.inv-scroll-slim in renderer/inventory/inventory.css). */
 .composer-model-picker-list {
   flex: 1 1 auto;
   min-block-size: 0;
   max-height: 320px;
   overflow-y: auto;
-  margin: 0 calc(-1 * var(--space-4));
 }
 
 .composer-model-picker-group {
-  padding: var(--space-3) var(--space-4) var(--space-1);
+  padding: var(--space-4) var(--space-5) var(--space-2);
   font-size: var(--font-size-caption);
   color: var(--text-muted);
   font-weight: 500;
 }
 
+/* One hairline between two visible groups, on the later group's heading (the picker passes the visible index);
+ * the first group shown, the Default row and a retained row never draw one. */
+.composer-model-picker-group--divided {
+  position: relative;
+  margin-top: var(--space-2);
+  padding-top: var(--space-6);
+}
+
+.composer-model-picker-group--divided::before {
+  position: absolute;
+  inset: 0 7px auto;
+  border-top: 1px solid var(--border-strong);
+  content: "";
+}
+
 .composer-model-picker-group-note {
-  padding: 0 var(--space-4) var(--space-2);
+  padding: 0 var(--space-5) var(--space-2);
   font-size: var(--font-size-caption);
   color: var(--text-muted);
   white-space: normal;
 }
 
+/* The saved choice is marked by its check alone (no fill); the check keeps a slot at the end so every row's text
+ * lines up, and a checked row takes the same transient hover and press as the others. */
 .composer-model-picker-option {
+  position: relative;
   display: flex;
   align-items: center;
   width: 100%;
+  min-height: 34px;
   gap: var(--space-3);
-  padding: var(--space-2) var(--space-4);
+  padding-block: var(--space-3);
+  padding-inline: var(--space-5) calc(var(--space-5) + 16px + var(--space-3));
   border: 0;
   background: transparent;
   color: var(--text-primary);
@@ -659,15 +680,21 @@
   font-size: var(--font-size-body);
   text-align: start;
   cursor: pointer;
-  border-radius: 0;
+  border-radius: var(--radius-sm);
+  transition: background-color var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
-.composer-model-picker-option:hover {
-  background: var(--surface-popover-row-hover);
+.composer-model-picker-option + .composer-model-picker-option {
+  margin-top: var(--space-1);
 }
 
-.composer-model-picker-option.is-active {
-  background: var(--surface-popover-row);
+.composer-model-picker-option:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text-primary) 7%, transparent);
+}
+
+.composer-model-picker-option:active:not(:disabled) {
+  background: color-mix(in srgb, var(--text-primary) 16%, transparent);
+  transition: none;
 }
 
 .composer-model-picker-option.is-unavailable {
@@ -675,14 +702,9 @@
   cursor: default;
 }
 
-.composer-model-picker-option.is-unavailable:hover {
-  background: transparent;
-}
-
 /* Inset: the list is a scroll container and the segment group clips, so an
  * outward ring would be cut off on the first/last row and segment edges. */
-.composer-model-picker-option:focus-visible,
-.composer-model-picker-segment:focus-visible {
+.composer-model-picker-option:focus-visible {
   outline: 2px solid var(--focus-outline);
   outline-offset: -2px;
 }
@@ -728,11 +750,17 @@
 }
 
 .composer-model-picker-check {
-  color: var(--text-primary);
+  position: absolute;
+  inset-inline-end: var(--space-5);
+  top: 50%;
+  width: 16px;
+  transform: translateY(-50%);
+  color: var(--accent);
+  text-align: center;
 }
 
 .composer-model-picker-empty {
-  padding: var(--space-3) var(--space-4);
+  padding: var(--space-3) var(--space-5);
   color: var(--text-muted);
   font-size: var(--font-size-footnote);
 }
@@ -753,46 +781,26 @@
   color: var(--text-secondary);
 }
 
-.composer-model-picker-segments {
-  display: flex;
+/* The shared segmented control (row 250); only its fit in the popover is set here. */
+.composer-model-picker-segments.inv-segmented {
   flex-wrap: wrap;
   max-width: 100%;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  overflow: hidden;
 }
 
-.composer-model-picker-segment {
+.composer-model-picker-segments .inv-segmented-option {
   flex: 1 1 auto;
-  padding: var(--space-1) var(--space-3);
-  white-space: nowrap;
-  border: 0;
-  background: transparent;
-  color: var(--text-secondary);
-  font: inherit;
-  font-size: var(--font-size-body);
-  cursor: pointer;
+  padding-inline: var(--space-3);
 }
 
 /* Six choices never fit beside the label: the group takes the full line. Seven
  * (a Claude model) need the tighter fit to stay on one line at the popover's width. */
-.composer-model-picker-segments:has(> :nth-child(6)) {
+.composer-model-picker-segments:has(> .inv-segmented-option:nth-of-type(6)) {
   flex: 1 1 100%;
 }
 
-.composer-model-picker-segments:has(> :nth-child(7)) .composer-model-picker-segment {
+.composer-model-picker-segments:has(> .inv-segmented-option:nth-of-type(7)) .inv-segmented-option {
   padding-inline: var(--space-2);
   font-size: var(--font-size-footnote);
-}
-
-.composer-model-picker-segment.is-active {
-  background: var(--surface-popover-row);
-  color: var(--text-primary);
-  font-weight: 500;
-}
-
-.composer-model-picker-segment:hover:not(.is-active) {
-  color: var(--text-primary);
 }
 
 .composer-model-popover .inv-popover-footer {

@@ -121,26 +121,22 @@
   stroke-linejoin: round;
 }
 
+/* The shared chevron (inventory-disclosure.css); the group's aria-expanded sits two levels up, so the
+   open turn is stated here. The mark is 16 pixels; the pointer's target is 24 (the keyboard has Left and Right). */
 .board-outline__caret {
   position: relative;
-  flex: none;
-  width: 8px;
-  height: 8px;
-  border-inline-end: 1.5px solid var(--text-muted);
-  border-block-end: 1.5px solid var(--text-muted);
-  transform: rotate(-45deg);
+  color: var(--text-muted);
   cursor: pointer;
 }
 
 .board-outline__item[aria-expanded="true"] > .board-outline__row > .board-outline__caret {
-  transform: rotate(45deg);
+  transform: rotate(90deg);
 }
 
-/* The mark is 8 pixels; the pointer's target is 24 (the keyboard has Left and Right). */
 .board-outline__caret::before {
   content: "";
   position: absolute;
-  inset: -8px;
+  inset: -4px;
 }
 
 .board-outline__label {
@@ -296,7 +292,7 @@
   }
 
   .board-outline__item[aria-selected="true"] > .board-outline__row > .board-outline__caret {
-    border-color: HighlightText;
+    color: HighlightText;
   }
 
   .board-outline__item:focus-visible > .board-outline__row {

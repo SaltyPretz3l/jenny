@@ -51,7 +51,7 @@
   const TONES = { online: 'success', connecting: 'warning', reconnecting: 'warning', offline: 'danger' };
   const PANEL_ID = 'teamTabPanel';
   const SVG = (paths) => '<svg viewBox="0 0 16 16" aria-hidden="true">' + paths + '</svg>';
-  const CHEVRON = projectColumn.CHEVRON;
+  const { FOLD, PICK } = projectColumn;
   const BACK = SVG('<path d="M9.5 3.5L5 8l4.5 4.5"/>');
   const SEARCH = SVG('<circle cx="7" cy="7" r="4"/><path d="M10 10l3.5 3.5"/>');
   const BELL = SVG('<path d="M4 11V7.5a4 4 0 0 1 8 0V11l1 1.5H3zM6.5 14h3"/>');
@@ -124,7 +124,7 @@
       plain: true, className: 'team-switch', domId: 'teamTabSwitch', title: online ? jt('team.tab.switchState', 'Switch team · {state}', { state }) : jt('team.tab.switch', 'Switch team'),
       ariaLabel: online ? jt('team.tab.switchLabelState', '{team}, {state}, switch team', { team: name, state }) : jt('team.tab.switchLabel', '{team}, switch team', { team: name }),
       ariaHaspopup: 'menu', ariaExpanded: vm.menuOpen === true,
-      dataset: { 'team-tab-action': 'switch' }, trustedHtml: '<span class="team-panel__title">' + escapeHtml(name) + '</span>' + CHEVRON,
+      dataset: { 'team-tab-action': 'switch' }, trustedHtml: '<span class="team-panel__title">' + escapeHtml(name) + '</span>' + PICK,
     }) + (online ? '' : inv().statusRow({ tone: TONES[vm.team.state], message: state, compact: true, className: 'team-panel__host' }))
       + (framed ? rail.hideHtml() : '') + '</div>';
   }
@@ -211,7 +211,7 @@
     const gone = vm.archived || [];
     const open = Boolean(vm.channelUi && vm.channelUi.foldOpen);
     const fold = gone.length ? inv().actionButton({ plain: true, className: 'team-arch-fold', ariaExpanded: open, title: jt('team.channels.archivedTitle', 'Show or hide archived channels'), dataset: { 'team-tab-action': 'archived-fold' },
-      trustedHtml: CHEVRON + '<span>' + escapeHtml(jt('team.channels.archivedFold', 'Archived · {count}', { count: gone.length })) + '</span>' })
+      trustedHtml: FOLD + '<span>' + escapeHtml(jt('team.channels.archivedFold', 'Archived · {count}', { count: gone.length })) + '</span>' })
       + (open ? gone.map((channel) => channelRow(vm, channel, { className: ' team-row--archived',
         title: jt('team.channels.row.archived', '{channel}, archived', { channel: '#' + vm.channelName(channel.channel_id) }) })).join('') : '') : '';
     const folded = vm.listFolds.channels;
@@ -225,20 +225,29 @@
   }
 
   const live = (member) => member.state === 'online' || member.state === 'away';
+  // The dot's state (audit N3): the three the host sends; anything else, or no presence read yet, is not known.
+  const stateOf = (member) => (member.state === 'online' || member.state === 'away' || member.state === 'offline' ? member.state : 'unknown');
+
+  // A person's state in words for assistive technology, after the name ("Dot, online"). Away is said by the visible fact already.
+  function stateWords(vm, member, known) {
+    if (!known) return jt('team.people.statusUnknown', 'status unknown');
+    return stateOf(member) === 'unknown' ? jt('team.people.statusUnknown', 'status unknown') : channels.presenceText(member, vm.lastSeen);
+  }
+  const stateText = (vm, member, known) => (known && member.state === 'away' ? '' : '<span class="sr-only">, ' + escapeHtml(stateWords(vm, member, known)) + '</span>');
 
   // The dot (once presence is read), the name and the one quiet fact: away in words, when an offline person was last seen,
   // else a role that is not Member. `known`: the chat's member list is in (the roster before it has no presence).
-  function personInner(vm, member, known) {
+  function personInner(vm, member, known, withState = false) {
     let fact = member.role === 'member' ? '' : words.roleText(member.role);
     if (known && member.state === 'away') fact = jt('team.chat.presence.away', 'away');
     else if (known && member.state === 'offline' && member.last_seen_at) fact = vm.lastSeen(member.last_seen_at) || fact;
-    return (known ? '<span class="team-dot" data-p="' + (live(member) ? member.state : 'offline') + '" aria-hidden="true"></span>' : '')
-      + '<span class="team-row__name" dir="auto">' + escapeHtml(personName(vm, member)) + '</span><span class="team-row__meta">' + escapeHtml(fact) + '</span>';
+    return (known ? '<span class="team-dot" data-p="' + stateOf(member) + '" aria-hidden="true"></span>' : '')
+      + '<span class="team-row__name" dir="auto">' + escapeHtml(personName(vm, member)) + '</span><span class="team-row__meta">' + escapeHtml(fact) + '</span>' + (withState ? stateText(vm, member, known) : '');
   }
 
   // A person's plain row (the Overview's, and this member's own); offline names are muted by `data-off`.
   function personRow(vm, member, known) {
-    return '<li class="team-row team-row--member"' + (known && !live(member) ? ' data-off="true"' : '') + '>' + personInner(vm, member, known) + '</li>';
+    return '<li class="team-row team-row--member"' + (known && !live(member) ? ' data-off="true"' : '') + '>' + personInner(vm, member, known, true) + '</li>';
   }
 
   // The column's row for someone else: a button that opens the conversation with them. A member who may not start one
@@ -248,7 +257,7 @@
     const message = jt('team.people.message', 'Message {name}', { name: member.display_name });
     const why = jt('team.people.messageBlocked', 'Read-only members cannot start a direct message.');
     // The name says the presence, and the reason when the row is greyed (a tooltip alone is not read out).
-    const named = blocked ? projectColumn.withFacts(message, why) : known ? projectColumn.withFacts(message, channels.presenceText(member, vm.lastSeen)) : message;
+    const named = blocked ? projectColumn.withFacts(message, why) : projectColumn.withFacts(message, stateWords(vm, member, known));
     return inv().actionButton({
       plain: true, className: 'team-row team-row--link team-row--member', ariaLabel: named, disabled: blocked,
       title: blocked ? why : message,
@@ -395,6 +404,18 @@
     return parts.join(' · ');
   }
 
+  // The narrow header's one line (audit N2): which team (and project) this channel is in, and how many can read it.
+  function compactLine(vm) {
+    const row = vm.row;
+    const project = vm.channelProject;
+    const scoped = Boolean(project && project.name && row && Array.isArray(row.audience));
+    const team = scoped ? words.teamName(vm.team) + ' · ' + project.name : words.teamName(vm.team);
+    const count = scoped ? row.audience.length : vm.memberCount;
+    if (count === 1 && !scoped) return jt('team.chat.compactOnlyYou', '{team} · only you so far', { team });
+    if (!count) return team;
+    return jtn('team.chat.compactPeople', count, { team }, '{team} · {count} person', '{team} · {count} people');
+  }
+
   // The shown channel's name, or a direct conversation's: the dot for one person, the names (cut, the full list in
   // the tooltip) and the standing line in the sub line's place, shown at every width. A rename or topic edit that is open
   // takes the name's or the sub line's place.
@@ -402,7 +423,7 @@
     if (!vm.direct) {
       const editing = channelMenu.editHtml(vm.channelUi && vm.channelUi.edit);
       return (editing && editing.name ? editing.name : '<h2 class="team-head__name" dir="auto">#' + escapeHtml(vm.channelName(vm.channelId)) + '</h2>')
-        + (editing ? editing.sub : '<span class="team-head__sub">' + channelSub(vm) + '</span>');
+        + (editing ? editing.sub : '<span class="team-head__sub">' + channelSub(vm) + '</span><span class="team-head__compact" dir="auto">' + escapeHtml(compactLine(vm)) + '</span>');
     }
     const names = vm.titleOf(vm.channelId);
     return personDot(vm, vm.direct, true) + '<h2 class="team-head__name" dir="auto" title="' + escapeHtml(names) + '">' + escapeHtml(names) + '</h2>'

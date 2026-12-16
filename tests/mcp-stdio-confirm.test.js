@@ -53,3 +53,28 @@ test('a command too long to show in full is not run (correctness review of JB-00
   assert.deepEqual(shown[0].options.buttons, ['OK']);
   assert.match(shown[0].options.message, /too long/);
 });
+
+test('JB-023: line breaks, bidi controls and invisible characters are shown escaped', async () => {
+  const { shown, dialogImpl } = dialogAnswering(1);
+  const confirm = createMcpStdioConfirm({ dialogImpl });
+  await confirm({
+    name: 'do\u202Ecs',
+    command: 'node\u200B',
+    args: ['a\nSAFE=1', 'b\u2066c\u2028'],
+    env: { TOKEN_DIR: 'x\u202Ey\r' },
+  });
+  const { message, detail } = shown[0].options;
+  assert.equal(detail.split('\n\n')[0].split('\n').length, 2, 'one command line and one ENV line');
+  assert.doesNotMatch(`${message}${detail}`, /[\u200B\u202E\u2066\u2028\r]/u);
+  assert.match(detail, /^node\\u\{200B\} a\\u\{A\}SAFE=1 b\\u\{2066\}c\\u\{2028\}\nTOKEN_DIR=x\\u\{202E\}y\\u\{D\}/);
+  assert.match(message, /do\\u\{202E\}cs/);
+});
+
+test('JB-023 review: blank letters, combining marks and a literal backslash-u are shown escaped too', async () => {
+  const { shown, dialogImpl } = dialogAnswering(1);
+  await createMcpStdioConfirm({ dialogImpl })({
+    name: 'x', command: 'node', args: ['server\u3164.js', 'x\u2800y', 'a\u034Fb', 'p\uFE0Fq', 'C:\\tools', 'lit\\u{A}'],
+  });
+  const line = shown[0].options.detail.split('\n')[0];
+  assert.equal(line, 'node server\\u{3164}.js x\\u{2800}y a\\u{34F}b p\\u{FE0F}q C:\\tools lit\\\\u{A}');
+});

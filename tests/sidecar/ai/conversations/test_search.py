@@ -263,13 +263,13 @@ def test_vector_ranking_matches_the_pre_change_order(
 
 def _count_vector_reads(db: ConversationStore, monkeypatch: pytest.MonkeyPatch) -> list[tuple]:
     reads: list[tuple] = []
-    real = db.vector_rows
+    real = db.scan_vectors
 
     def spy(*args, **kwargs):
         reads.append(args)
         return real(*args, **kwargs)
 
-    monkeypatch.setattr(db, "vector_rows", spy)
+    monkeypatch.setattr(db, "scan_vectors", spy)
     return reads
 
 

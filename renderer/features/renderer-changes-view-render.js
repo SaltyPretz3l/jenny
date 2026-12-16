@@ -237,6 +237,14 @@
       return notes;
     }
 
+    // Keep the requested toggle focusable immediately. Reserve the remaining headers' height
+    // so revealing an older turn doesn't jump as earlier rows arrive.
+    function panelRow(file, turn, view) {
+      if (!view.pendingRows || view.focusKey === `${turn.turnId}::${file.fileKey}`) return buildPanelFileHtml(file, turn, view);
+      view.pendingRows.push(() => buildPanelFileHtml(file, turn, { ...view, pendingRows: null }));
+      return '<div class="changes-row-loading" aria-hidden="true"></div>';
+    }
+
     function buildPanelFileHtml(file, turn, view) {
       if (typeof fileDiffView.buildFileDiffMarkup !== 'function') return buildFileHtml(file, turn, view);
       const key = `${turn.turnId}::${file.fileKey}`;
@@ -248,19 +256,25 @@
       const expanded = Boolean(view.expandedKeys && typeof view.expandedKeys.has === 'function' && view.expandedKeys.has(key));
       const languageId = codeHighlight.getLanguageId ? codeHighlight.getLanguageId(file.path) || '' : '';
       let bodyHtml;
-      if (expanded) {
+      const body = () => {
         const diff = activeChange && renderDiffBody
           ? renderDiffBody(activeChange, { isEarlierEdit: edits.length > 1 && activeIndex < edits.length - 1 })
           : '';
         const diffPart = diff || `<div class="changes-wt-note" role="listitem">${escape(jt('changes.detail.noDiff', 'This change has no line-by-line view.'))}</div>`;
-        bodyHtml = buildEditBarHtml(key, edits, activeIndex) + diffPart;
-      }
+        return buildEditBarHtml(key, edits, activeIndex) + diffPart;
+      };
       const hasLineDiff = edits.some((edit) => Array.isArray(edit && edit.hunks) && edit.hunks.length > 0)
         || Boolean(activeChange && Array.isArray(activeChange.hunks) && activeChange.hunks.length > 0);
       const isTruncated = !hasLineDiff && Boolean(
         (activeChange && activeChange.truncated === true)
         || (file.sensitive && !file.additions && !file.deletions)
       );
+      if (expanded && !isTruncated) {
+        if (view.pendingRows) {
+          view.pendingRows.push(body);
+          bodyHtml = `<div class="changes-diff-loading changes-wt-note" role="status">${escape(jt('chat.changesDetail.loadingDiff', 'Loading the diff…'))}</div>`;
+        } else bodyHtml = body();
+      }
       const openDataset = view.canOpenInWorkspace
         ? { 'changes-open-workspace': (activeChange && activeChange.changeId) || '', 'changes-file-path': file.path }
         : undefined;
@@ -353,7 +367,7 @@
       const undone = Boolean(undoState && undoState.status === 'undone');
       const panel = view.host === 'panel';
       const filesMarkup = panel
-        ? `<div class="file-diff-list" role="group" aria-labelledby="${titleId}">${turn.files.map((file) => buildPanelFileHtml(file, turn, view)).join('')}</div>`
+        ? `<div class="file-diff-list" role="group" aria-labelledby="${titleId}">${turn.files.map((file) => panelRow(file, turn, view)).join('')}</div>`
         : `<ul class="changes-history-files" role="listbox" aria-labelledby="${titleId}">${turn.files.map((file) => buildFileHtml(file, turn, view)).join('')}</ul>`;
       return `<section class="changes-history-turn${undone ? ' changes-history-turn--undone' : ''}" data-changes-turn-block="${escape(turn.turnId)}" aria-labelledby="${titleId}">`
         + '<div class="changes-history-turn-head">'

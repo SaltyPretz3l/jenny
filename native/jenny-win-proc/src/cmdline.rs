@@ -127,6 +127,18 @@ pub fn push_quoted_msvc(out: &mut String, arg: &str) {
     out.push('"');
 }
 
+/// Characters `cmd` reads as syntax in a script path.
+pub const CMD_PATH_REFUSED: &[char] = &['"', '%', '^', '&', '|', '<', '>', '!', '(', ')'];
+
+/// `^[A-Za-z0-9_.:=,/\\+-]+$`: the only arguments safe to hand a batch file, since
+/// `cmd` has no reliable quoting.
+pub fn cmd_safe_arg(arg: &str) -> bool {
+    !arg.is_empty()
+        && arg
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "_.:=,/\\+-".contains(c))
+}
+
 /// Build a command line using Microsoft C runtime quoting: program first, then
 /// each argument separated by a single space.
 pub fn command_line_msvc(program: &str, args: &[String]) -> String {
@@ -139,10 +151,29 @@ pub fn command_line_msvc(program: &str, args: &[String]) -> String {
     line
 }
 
-/// Build a UTF-16 environment block sorted case-insensitively by key as
-/// `CreateProcessW` expects, ended by a double NUL. Returns `None` when a key
-/// is empty or contains `=` after its first character, any text holds a NUL,
-/// or two keys differ only in case.
+/// Fold one environment key the way Windows compares them: per UTF-16 code unit,
+/// with simple one-to-one uppercasing. A character whose full uppercase is more
+/// than one character (`\u{df}` becomes `SS`) or changes its UTF-16 length stays as
+/// it is, so `STRASSE` and `stra\u{df}e` remain different keys.
+fn fold_env_key(key: &str) -> Vec<u16> {
+    let mut folded = Vec::with_capacity(key.len());
+    for c in key.chars() {
+        let mut upper = c.to_uppercase();
+        let mapped = match (upper.next(), upper.next()) {
+            (Some(u), None) if u.len_utf16() == c.len_utf16() => u,
+            _ => c,
+        };
+        let mut units = [0u16; 2];
+        folded.extend_from_slice(mapped.encode_utf16(&mut units));
+    }
+    folded
+}
+
+/// Build a UTF-16 environment block sorted by key as `CreateProcessW` expects,
+/// ended by a double NUL. Keys compare case-insensitively per UTF-16 code unit
+/// with simple one-to-one uppercasing (see `fold_env_key`); the keys themselves
+/// are written unchanged. Returns `None` when a key is empty or contains `=`
+/// after its first character, any text holds a NUL, or two keys compare equal.
 pub fn env_block_sorted(pairs: &[(String, String)]) -> Option<Vec<u16>> {
     let mut sorted: Vec<(Vec<u16>, &(String, String))> = Vec::with_capacity(pairs.len());
     for pair in pairs {
@@ -151,7 +182,7 @@ pub fn env_block_sorted(pairs: &[(String, String)]) -> Option<Vec<u16>> {
         if !key_ok || key.contains('\0') || value.contains('\0') {
             return None;
         }
-        sorted.push((key.to_uppercase().encode_utf16().collect(), pair));
+        sorted.push((fold_env_key(key), pair));
     }
     sorted.sort_by(|a, b| a.0.cmp(&b.0));
     if sorted
@@ -235,6 +266,44 @@ mod tests {
             ("PATH".to_owned(), "b".to_owned()),
         ])
         .is_none());
+    }
+
+    #[test]
+    fn env_keys_compare_per_code_unit_not_by_full_unicode_uppercase() {
+        let pair = |k: &str, v: &str| (k.to_owned(), v.to_owned());
+        let block = env_block_sorted(&[pair("STRASSE", "1"), pair("stra\u{df}e", "2")]).unwrap();
+        assert_eq!(
+            String::from_utf16(&block).unwrap(),
+            "STRASSE=1\0stra\u{df}e=2\0\0"
+        );
+        assert!(env_block_sorted(&[pair("Path", "a"), pair("PATH", "b")]).is_none());
+        assert!(
+            env_block_sorted(&[pair("\u{e9}t\u{e9}", "a"), pair("\u{c9}T\u{c9}", "b")]).is_none()
+        );
+        let sorted = env_block_sorted(&[
+            pair("\u{e9}t\u{e9}", "5"),
+            pair("_under", "4"),
+            pair("zeta", "3"),
+            pair("beta", "2"),
+            pair("Alpha", "1"),
+        ])
+        .unwrap();
+        assert_eq!(
+            String::from_utf16(&sorted).unwrap(),
+            "Alpha=1\0beta=2\0zeta=3\0_under=4\0\u{e9}t\u{e9}=5\0\0"
+        );
+    }
+
+    #[test]
+    fn cmd_safe_arg_allows_only_the_plain_set() {
+        for ok in ["--release", "out/dir", r"C:\x\y", "a=b,c+d-e_f.g:h"] {
+            assert!(cmd_safe_arg(ok), "{ok}");
+        }
+        for bad in [
+            "", "a&b", "%PATH%", "x y", "a^b", "a|b", "\"q\"", "a!b", "(a)", "<a>",
+        ] {
+            assert!(!cmd_safe_arg(bad), "{bad}");
+        }
     }
 
     fn msvc_line(program: &str, args: &[&str]) -> String {

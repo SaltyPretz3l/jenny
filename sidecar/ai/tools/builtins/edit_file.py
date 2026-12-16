@@ -64,6 +64,9 @@ def edit_file_tool(arguments: dict[str, object], workspace: WorkspaceGuard) -> T
             retryable=False,
         )
     edits, is_batch = _validated_edits(arguments)
+    unencodable = _unencodable_refusal(file_path, edits)
+    if unencodable is not None:
+        return unencodable
 
     root = workspace.require_root()
     try:
@@ -181,6 +184,23 @@ def _validated_edits(arguments: dict[str, object]) -> tuple[tuple[EditSpec, ...]
             raise _invalid_edit_item(index, "replace_all must be a boolean")
         validated.append((old_string, new_string, replace_all))
     return tuple(validated), True
+
+
+def _unencodable_refusal(file_path: str, edits: tuple[EditSpec, ...]) -> ToolHandlerResult | None:
+    """JB-022: refused before the file is read, so a lone surrogate cannot reveal a match."""
+    try:
+        "".join(part for old, new, _replace_all in edits for part in (old, new)).encode("utf-8")
+    except UnicodeEncodeError:
+        path = file_path.strip().replace("\\", "/")
+        return failure_result(
+            message=(
+                f"Could not edit {path}: old_string or new_string contains invalid Unicode "
+                "text that cannot be encoded as UTF-8. Nothing was written."
+            ),
+            error_code=CMP_TOOL_EXECUTION_FAILED,
+            metadata={"path": path},
+        )
+    return None
 
 
 def _restatement_refusal(
@@ -316,7 +336,9 @@ def _edit_locked(  # noqa: PLR0913
         normalize_bom=normalize_bom,
     )
     if isinstance(encoded, ToolHandlerResult):
-        return encoded
+        # JB-022: on a credential file the byte cap and an edit that changes nothing
+        # answer like a miss, or they would say a guess matched.
+        return _uniform_failure(relative_path, encoded, hidden=hidden)
     journal = workspace.mutation_journal
     recovery = _prepare_edit_recovery(
         journal=journal,

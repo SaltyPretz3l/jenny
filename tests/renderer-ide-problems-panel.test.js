@@ -157,6 +157,7 @@ test('clicking a file header toggles its group instead of revealing', () => {
     marker('src/app.js', 4, 9, 'warn'),
     marker('src/app.js', 8, 2, 'err'),
   ]);
+  assert.equal(panelEl.querySelectorAll('.ide-prb-file > .inv-disclosure-chevron').length, 1, 'one shared chevron on the header, turned by its aria-expanded');
   panelEl.querySelector('.ide-prb-file').click();
   assert.deepEqual(calls.reveal, []);
   assert.equal(panelEl.querySelectorAll('.ide-prb-row').length, 0, 'group collapsed');

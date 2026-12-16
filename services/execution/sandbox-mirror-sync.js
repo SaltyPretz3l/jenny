@@ -66,7 +66,7 @@ async function scanFolder({ root, policy, limits, signal, omitSensitive = false 
       if (foldName(name) === '.git' && info.isFile() && !info.isSymbolicLink() && info.size <= GITFILE_LIMIT) gitfiles.push(relative);
       if (isSyncExcluded(relative, policy)) continue;
       // Not an entry, so a mirror that already holds one has it deleted by the next delta.
-      if (omitSensitive && isOmittedEntry(info.isDirectory(), name, relative)) { skipped.push({ path: relative, reason: 'sensitive' }); continue; }
+      if (omitSensitive && isOmittedEntry(info.isDirectory(), relative)) { skipped.push({ path: relative, reason: 'sensitive' }); continue; }
       if (info.isSymbolicLink()) { skipped.push({ path: relative, reason: 'link' }); continue; }
       if (info.isDirectory()) {
         // A mount point or other directory reparse point resolves somewhere else: never entered.

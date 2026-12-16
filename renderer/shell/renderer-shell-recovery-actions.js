@@ -248,6 +248,11 @@
         openSettingsSection('tools', { source: 'pdf_addon_tool_row', focusId: 'toolsPdfAddonHost' });
         return;
       }
+      if (action === 'open_file_access_settings') {
+        // Row 252: the active chat's project is preselected there; no path is carried over.
+        openSettingsSection('permissions', { source: 'file_access_tool_row', focusId: 'permissionsFileAccessGroup' });
+        return;
+      }
       if (isNewSessionRecoveryAction(action)) {
         await handleCreateSessionWithWorkspace();
         return;

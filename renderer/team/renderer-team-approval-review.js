@@ -75,6 +75,8 @@
   // ------------------------------------------------------------ the guidance box (D1 A) and the ask form
 
   const guidanceHint = (n) => jt('team.review.guidanceHint', 'Optional. Jenny reads it with your name and carries on. {n} of 800 characters.', { n });
+  // The DOM id of a card's reason text, which its greyed controls are described by (audit R1: a reason is text on the card, not a tooltip alone).
+  const reasonId = (kind, a) => 'review-' + kind + '-' + String((a && a.approval_id) || '').replace(/[^A-Za-z0-9_-]/g, '');
   const blankWhy = () => jt('team.review.guidanceBlank', 'Write what Jenny should do instead, or use Deny without a note.');
   const sendTitle = () => jt('team.review.guidanceSendTitle', 'Deny this change and give Jenny your note');
 
@@ -87,8 +89,10 @@
     return '<div class="team-approval-guidance" role="group" data-approval-id="' + escapeHtml(id) + '" aria-label="' + escapeHtml(jt('team.review.guidanceLabel', 'Tell Jenny what to do instead')) + '">'
       + textField({ className: 'team-approval-guidance__field', multiline: true, rows: 3, maxLength: GUIDANCE_MAX, value: text, disabled: busy, spellcheck: true, label: jt('team.review.guidanceLabel', 'Tell Jenny what to do instead'),
         hint: guidanceHint(count(text)), dataset: { 'review-field': 'guidance', ...data } })
+      + '<p class="tool-approval-parked-note" id="' + escapeHtml(reasonId('guidance', a)) + '" data-review-note="guidance-blank" dir="auto"' + (blank ? '' : ' hidden') + '>' + (blank ? escapeHtml(blankWhy()) : '') + '</p>'
       + '<div class="tool-approval-actions">'
-      + button('guidance-send', jt('team.review.guidanceSend', 'Deny and tell Jenny'), blank ? blankWhy() : sendTitle(), { plain: true, className: 'tool-deny-btn', disabled: busy || blank, ariaDescription: blank ? blankWhy() : '' })
+      + button('guidance-send', jt('team.review.guidanceSend', 'Deny and tell Jenny'), blank ? blankWhy() : sendTitle(), { plain: true, className: 'tool-deny-btn', disabled: busy || blank,
+        attrs: blank ? { 'aria-describedby': reasonId('guidance', a) } : {} })
       + button('guidance-plain', jt('team.review.guidancePlain', 'Deny without a note'), jt('team.review.guidancePlainTitle', 'Deny this change without telling Jenny anything. The turn ends.'), { plain: true, className: 'tool-deny-btn', disabled: busy })
       + button('guidance-cancel', jt('team.projects.cancel', 'Cancel'), jt('team.review.guidanceCancelTitle', 'Go back to the card’s buttons'), { variant: 'ghost', disabled: busy })
       + '</div></div>';
@@ -102,7 +106,9 @@
     const blank = !String(text || '').trim();
     send.disabled = blank;
     send.title = blank ? blankWhy() : sendTitle();
-    if (blank) send.setAttribute('aria-description', blankWhy()); else send.removeAttribute('aria-description');
+    const why = boxEl.querySelector('[data-review-note="guidance-blank"]');
+    if (why) { why.textContent = blank ? blankWhy() : ''; why.hidden = !blank; }
+    if (blank && why && why.id) send.setAttribute('aria-describedby', why.id); else send.removeAttribute('aria-describedby');
   }
 
   const askHint = (n) => jt('team.review.askHint', 'Optional. {n} of 200 characters.', { n });
@@ -125,7 +131,8 @@
 
   // ------------------------------------------------------------ editing the card's nodes
 
-  const off = (el, why) => { el.disabled = true; el.title = why; el.setAttribute('aria-description', why); };
+  // Greyed with its reason: the tooltip, and `by` (the id of the reason's text on the card) as its description.
+  const off = (el, why, by) => { el.disabled = true; el.title = why; if (by) el.setAttribute('aria-describedby', by); else el.setAttribute('aria-description', why); };
   function make(doc, tag, className, content, attrs = {}) {
     const el = doc.createElement(tag);
     el.className = className;
@@ -140,7 +147,7 @@
     if (mark && dot) mark.className = 'status-dot status-dot--' + dot + ' tool-approval-dot';
   }
   function who(block, text) { const line = block.querySelector('.tool-approval-who'); if (line && text) line.textContent = text; }
-  function fact(block, key, text) {
+  function fact(block, key, text, id) {
     const doc = block.ownerDocument;
     let list = block.querySelector('.tool-approval-facts');
     if (!list) {
@@ -148,9 +155,9 @@
       const anchor = block.querySelector('.tool-approval-actions');
       if (anchor) anchor.before(list); else block.append(list);
     }
-    list.append(make(doc, 'li', 'tool-approval-fact', text, { 'data-review-fact': key }));
+    list.append(make(doc, 'li', 'tool-approval-fact', text, { 'data-review-fact': key, ...(id ? { id } : {}) }));
   }
-  const note = (block, key, text) => make(block.ownerDocument, 'p', 'tool-approval-parked-note', text, { 'data-review-note': key });
+  const note = (block, key, text, id) => make(block.ownerDocument, 'p', 'tool-approval-parked-note', text, { 'data-review-note': key, ...(id ? { id } : {}) });
   const nameOf = (s, id) => (s.nameOf || String)(id);
   const youOr = (s, id) => (id && id === s.me ? jt('team.review.you', 'you') : nameOf(s, id));
 
@@ -162,7 +169,7 @@
       if (r.note) fact(block, 'requested', toMe ? jt('team.review.askedYou', '{by} asked you to review this · “{note}”', params) : jt('team.review.requestedFrom', 'Review requested from {name} · “{note}”', params));
       else fact(block, 'requested', toMe ? jt('team.review.askedYouBare', '{by} asked you to review this', params) : jt('team.review.requestedFromBare', 'Review requested from {name}', params));
     }
-    if (a.protected_path) fact(block, 'protected', jt('team.review.protectedFact', 'Protected path: {path}. No rule ever allows it; a person always decides.', { path: a.protected_path }));
+    if (a.protected_path) fact(block, 'protected', jt('team.review.protectedFact', 'Protected path: {path}. No rule ever allows it; a person always decides.', { path: a.protected_path }), reasonId('protected', a));
     collision(block, a.collision, s);
   }
 
@@ -249,11 +256,12 @@
       : jt('team.review.waitingWhoNone', 'A turn asked. Anyone who can write in this project can answer, now or later, even after the host restarts.'));
   }
 
-  function lock(block, kind, s, tool) {
-    const why = lockWhy(kind, s.projectName || '', tool);
-    for (const b of block.querySelectorAll('.tool-approve-btn')) off(b, why);
+  function lock(block, kind, s, a) {
+    const why = lockWhy(kind, s.projectName || '', a.tool_name);
+    const id = reasonId('lock', a);
+    for (const b of block.querySelectorAll('.tool-approve-btn')) off(b, why, id);
     const actions = block.querySelector('.tool-approval-actions');
-    if (actions) actions.after(note(block, 'lock', why));
+    if (actions) actions.after(note(block, 'lock', why, id));
     who(block, kind === 'single_writer' ? jt('team.review.singleWho', 'Your turn asked. Nobody else can allow it yet; you can still deny it.')
       : jt('team.review.secondEyesWho', 'Your turn asked. Another writer or an admin of {project} must allow it; you can still deny it.', { project: s.projectName || '' }));
   }
@@ -264,11 +272,13 @@
     const by = a.decision && a.decision.by;
     head(block, jt('team.review.gpuHead', 'Allowed by {name}', { name: youOr(s, by) }), 'pending');
     const why = reader ? jt('team.conv.askedReadOnly', 'Only members who can write in this project can answer.') : '';
-    const resume = actionButton({ id: 'resume', label: jt('team.review.resume', 'Resume now'), size: 'sm', disabled: Boolean(why || s.busy), ariaBusy: Boolean(s.busy), ariaDescription: why,
+    const whyId = reasonId('reader', a);
+    const described = why ? { 'aria-describedby': whyId } : {};
+    const resume = actionButton({ id: 'resume', label: jt('team.review.resume', 'Resume now'), size: 'sm', disabled: Boolean(why || s.busy), ariaBusy: Boolean(s.busy), attrs: described,
       title: why || jt('team.review.resumeTitle', 'Check for a team GPU now and carry on if one can run this chat'), dataset: { 'approval-id': String(a.approval_id || '') } });
     // The Allow can still be withdrawn: a stale or mistaken Allow is denied here (the turn ends, nothing runs).
     const deny = actionButton({ id: 'deny', label: jt('team.review.gpuDeny', 'Deny'), size: 'sm', plain: true, className: 'tool-deny-btn', disabled: Boolean(why || s.busy),
-      ariaDescription: why, title: why || jt('team.review.gpuDenyTitle', 'Withdraw this Allow and end the turn. Nothing runs.'), dataset: { 'approval-id': String(a.approval_id || '') } });
+      attrs: described, title: why || jt('team.review.gpuDenyTitle', 'Withdraw this Allow and end the turn. Nothing runs.'), dataset: { 'approval-id': String(a.approval_id || '') } });
     const holder = make(doc, 'div', 'team-approval-gpu', '', { 'data-review-state': 'gpu' });
     const line = make(doc, 'p', '');
     const dot = make(doc, 'span', '', '', { 'aria-hidden': 'true' });
@@ -278,6 +288,7 @@
     const row = make(doc, 'div', 'tool-approval-actions');
     row.innerHTML = resume + deny;
     holder.append(line, row);
+    if (why) holder.append(note(block, 'reader', why, whyId)); // the reason is on the card, beside the greyed buttons
     const actions = block.querySelector('.tool-approval-actions');
     if (actions) actions.replaceWith(holder);
     for (const el of block.querySelectorAll('.team-conv-ask, .team-approval-ask')) el.remove();
@@ -310,8 +321,8 @@
     const caret = block.querySelector('.tool-approve-caret');
     if (a.parked) { waiting(block, a, s); if (caret) caret.remove(); }
     const kind = reader ? '' : lockOf(a, s.review, s.me);
-    if (kind) lock(block, kind, s, a.tool_name);
-    else if (caret && a.protected_path && !a.parked) off(caret, jt('team.review.protectedCaret', 'Protected paths are never always allowed.'));
+    if (kind) lock(block, kind, s, a);
+    else if (caret && a.protected_path && !a.parked) off(caret, jt('team.review.protectedCaret', 'Protected paths are never always allowed.'), reasonId('protected', a));
     const deny = block.querySelector('.tool-deny-btn');
     if (reader || !deny) return;
     deny.textContent = jt('team.review.denyMore', 'Deny…');

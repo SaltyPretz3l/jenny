@@ -1,7 +1,9 @@
 //! The owner's watch: one thread that does nothing but hold the low-level keyboard and mouse hooks and the
 //! Stop chord, and a notifier thread that does the slow work. The hook callbacks only read the event, set
 //! atomics and signal an event object, then always pass the event on: Windows silently removes a hook that
-//! takes about a second, so they never lock, write, allocate or wait.
+//! takes about a second, so they never lock, write, allocate or wait. Only the helper's own input, which
+//! carries its mark, is ignored: input injected by anything else (a software KVM, the on-screen keyboard)
+//! is the owner's hand and counts like real input.
 
 use std::cell::RefCell;
 use std::ffi::c_void;
@@ -118,7 +120,8 @@ unsafe extern "system" fn keyboard_hook(code: i32, wparam: WPARAM, lparam: LPARA
     if code == HC_ACTION as i32 && lparam != 0 {
         // SAFETY: for HC_ACTION Windows passes a pointer to a KBDLLHOOKSTRUCT valid during this call.
         let info = unsafe { &*(lparam as *const KBDLLHOOKSTRUCT) };
-        if info.flags & LLKHF_INJECTED == 0 {
+        let own = inject::is_own(info.flags & LLKHF_INJECTED != 0, info.dwExtraInfo);
+        if !own {
             stamp();
             let message = wparam as u32;
             if message == WM_KEYDOWN || message == WM_SYSKEYDOWN {
@@ -135,8 +138,9 @@ unsafe extern "system" fn mouse_hook(code: i32, wparam: WPARAM, lparam: LPARAM) 
         // SAFETY: for HC_ACTION Windows passes a pointer to an MSLLHOOKSTRUCT valid during this call.
         let info = unsafe { &*(lparam as *const MSLLHOOKSTRUCT) };
         let message = wparam as u32;
-        if info.flags & LLMHF_INJECTED != 0 {
-            // The pointer jumped by injected input: earlier real positions say nothing about the hand.
+        let own = inject::is_own(info.flags & LLMHF_INJECTED != 0, info.dwExtraInfo);
+        if own {
+            // The pointer jumped by the helper's input: earlier real positions say nothing about the hand.
             if message == WM_MOUSEMOVE {
                 let _ = TRACK.try_with(|t| t.try_borrow_mut().map(|mut t| t.clear()));
             }
@@ -288,6 +292,8 @@ pub struct Watch {
 impl Watch {
     /// Start the watch. The latch keeps its value; the last real input is forgotten.
     pub fn start(emitter: Emitter, settings: &WatchSettings) -> Result<Self, ProtoError> {
+        // Settle the mark before any hook runs, so a hook never does its one-time setup.
+        let _ = inject::own_mark();
         let chord = &settings.stop_chord;
         let vk = virtual_key(chord.key)
             .map(u32::from)

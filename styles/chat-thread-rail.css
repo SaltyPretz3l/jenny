@@ -381,11 +381,11 @@
   margin-block-start: var(--tl-cluster-gap);
 }
 
-/* 2026-12-14: two machinery lines are never ledger members, so the rule above gave them the 16px prose break
-   (the live "Thinking 0:16" line, a "Background job ... finished" receipt): they keep the machinery gap, and the
-   receipt takes a machinery row's height so it sits on the same 32px pitch as the steps around it. */
+/* 2026-12-14/15: non-ledger machinery rows (now_line, job receipt) keep --tl-row-gap and --tl-row-h;
+   row-directed so align-items centers vertically instead of horizontally inside .chat-row's column flex. */
 .turn-row-list .chat-row[data-row-kind="system_notice"]:has(.chat-job-receipt) {
   display: flex;
+  flex-direction: row;
   align-items: center;
   min-block-size: var(--tl-row-h);
   padding-block: 0;

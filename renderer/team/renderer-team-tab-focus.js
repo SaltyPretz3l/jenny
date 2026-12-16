@@ -6,13 +6,17 @@
  *   before a redraw, `restore` after: the control that had the focus keeps it; one that is busy gets it back when its
  *   answer is in; one that is gone hands it to the switcher, so the focus never drops to the page. The timeline, the
  *   composer and the project region are never replaced by a render and keep their own focus.
+ * - The New message / New channel view (`newView`): `track` (before a view is shown) notes the control that opened it and counts a
+ *   session; `close` hands the focus back to that control (found again by its key if a redraw replaced it), else to the Direct
+ *   messages heading's toggle, the Back control or the switcher: never the page. `session()` tells a started request whether the
+ *   view it was sent from is still the one open.
  * - Keys: F6 and Shift+F6 cycle the column, the notice, the timeline, the composer, the picker, an open thread and the
  *   project region (skipping a region that is not shown); Ctrl+F focuses search; Alt+Up/Down moves between column
  *   rows, over the rows of a folded project; the arrow keys on the switcher open its menu. In an open project conversation
  *   Ctrl+F opens that conversation's find instead (row 175 item 8).
  *
- * `createTabFocus(deps)`: `container()`, `live()` (the tab's page state: `owedFocus`, `menuOpen`), `frame()`, and the
- * tab's own `openMenu` and `focusSearch`. SWITCH_ID and CONTROLS are the tab's too (one copy, here). */
+ * `createTabFocus(deps)`: `container()`, `live()` (the tab's page state: `owedFocus`, `menuOpen`), `frame()`, `isNew(id)` (a
+ * channel id that is one of the two New views) and the tab's own `openMenu` and `focusSearch`. SWITCH_ID and CONTROLS are the tab's too (one copy, here). */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
     module.exports = factory();
@@ -26,7 +30,9 @@
   const CONTROLS = '[data-team-action], [data-team-tab-action], [data-team-channel], [data-team-notice]';
   const FRAME_REGIONS = '[data-team-region="timeline"], [data-team-region="composer"], [data-team-region="thread"], [data-team-region="search"], [data-team-region="picker"], [data-team-region="project"]';
 
-  function createTabFocus({ container, live, frame, openMenu, focusSearch }) {
+  const LAUNCH_FALLBACKS = ['[data-team-tab-action="section-fold"][data-section="directs"]', '[data-team-tab-action="back"]', '#' + SWITCH_ID];
+
+  function createTabFocus({ container, live, frame, openMenu, focusSearch, isNew = () => false }) {
     function keyOf(el) {
       const d = el.dataset || {};
       return { action: d.teamAction || '', tab: d.teamTabAction || '', member: d.memberId || '', team: d.teamId || '', channel: d.teamChannel || '', notice: d.teamNotice || '',
@@ -71,6 +77,33 @@
       const next = again || root.querySelector('#' + SWITCH_ID) || root.querySelector('button:not([disabled])');
       if (next && typeof next.focus === 'function') next.focus({ preventScroll: true });
     }
+
+    // ---- the New views: where they were opened from, and whether the one a request came from is still open
+    let launcher = null;
+    let session = 0;
+    const usable = (el) => Boolean(el && el.isConnected && !el.disabled && (typeof el.checkVisibility !== 'function' || el.checkVisibility()));
+    function launcherOf(from) {
+      const root = container();
+      const el = from || root.ownerDocument.activeElement;
+      if (!el || el === root.ownerDocument.body || !root.contains(el) || el.closest('[data-team-region="picker"]')) return null;
+      return { el, key: el.matches(CONTROLS) ? focusKey(el) : null };
+    }
+    const newView = {
+      track(was, next, from = null) { if (isNew(next) && next !== was) { session += 1; launcher = launcherOf(from) || (isNew(was) ? launcher : null); } },
+      session: () => session,
+      // True when the focus was placed.
+      close() {
+        session += 1;
+        const root = container();
+        const from = launcher;
+        launcher = null;
+        const again = from && from.key ? findControl(from.key) : null;
+        const next = [again, from && from.el, ...LAUNCH_FALLBACKS.map((selector) => root.querySelector(selector))].find(usable);
+        if (!next) return false;
+        next.focus({ preventScroll: true });
+        return true;
+      },
+    };
 
     function cycleRegions(back) {
       const f = frame();
@@ -125,7 +158,7 @@
       openMenu();
     }
 
-    return { capture, restore, onKeydown };
+    return { capture, restore, onKeydown, newView };
   }
 
   return { createTabFocus, SWITCH_ID, CONTROLS };

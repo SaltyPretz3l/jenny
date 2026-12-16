@@ -51,6 +51,11 @@
       || null;
   }
 
+  function resolveCreateFlow() {
+    return (root && root.rendererProjectCreate)
+      || (typeof require === 'function' ? require('./renderer-project-create') : null);
+  }
+
   function noop() {}
 
   function errorText(error) {
@@ -570,6 +575,15 @@
       return created;
     }
 
+    // ---- New project from a folder (Chats sidebar, row 251): renderer-project-create.js ----
+    const createFlow = resolveCreateFlow().createProjectFromFolderFlow({
+      windowRef, jt, jtn, getProjectsApi, workspaceRootService, showToast, showError, appendClientLog,
+      refresh, projectById, labelFor, currentProject, openProjectAsWorkspace, newChatInProject,
+      moveSessionsToProject: (...args) => moveSessionsToProject(...args), emitChanged,
+      isDisposed: () => disposed, uniqueIds,
+    });
+    const { canCreateFromFolder, createProjectFromFolder } = createFlow;
+
     // ---- Move engine (composer pill, chat row menu, Chats bulk bar) ----------------
 
     // Mirrors the nudge / Settings idle rule: no live turn, stream, queued
@@ -676,16 +690,19 @@
         showError(jt('projects.switcher.moveFailed', 'Could not move this chat: {message}', { message: outcome.failed[0].message }));
       }
       if (moved) {
-        const message = (ids.length === 1
+        // options.lead(moved): the sentence that replaces "Moved…" (a new project's own toast, row 251).
+        const lead = typeof o.lead === 'function' ? o.lead(moved) : '';
+        const message = (lead || (ids.length === 1
           ? jt('projects.move.movedOne', 'Moved this chat to {name}.', { name })
-          : jtn('projects.move.movedMany', moved, { count: moved, name }, 'Moved {count} chat to {name}.', 'Moved {count} chats to {name}.'))
+          : jtn('projects.move.movedMany', moved, { count: moved, name }, 'Moved {count} chat to {name}.', 'Moved {count} chats to {name}.')))
           + skippedSuffix(skipped);
+        const undoAction = undo.length
+          ? [{ id: 'undo-move', kind: 'secondary', label: jt('projects.move.undo', 'Undo'), onClick: () => undoMove(undo).catch(noop) }]
+          : [];
         showToast(message, {
           tone: 'success',
           dedupeKey: 'projects:moved',
-          actions: undo.length
-            ? [{ id: 'undo-move', kind: 'secondary', label: jt('projects.move.undo', 'Undo'), onClick: () => undoMove(undo).catch(noop) }]
-            : [],
+          actions: undoAction.concat(Array.isArray(o.extraActions) ? o.extraActions : []),
         });
       } else if (skipped) {
         showError(ids.length === 1
@@ -737,7 +754,16 @@
         disabled: busy || generalHere,
         reason: generalHere ? hereNow : busyReason,
       });
-      rows.push(manageRow(true));
+      if (canCreateFromFolder()) {
+        rows.push({
+          id: '__create', kind: 'action', separatorBefore: true,
+          label: jt('projects.move.newFromFolder', 'New project from folder…'),
+          disabled: busy, reason: busyReason,
+        });
+        rows.push(manageRow(false));
+      } else {
+        rows.push(manageRow(true));
+      }
       return rows;
     }
 
@@ -768,8 +794,10 @@
         onClose: o.onClose,
         onPick: (row) => {
           if (row.id === '__manage') { openSettingsSection('runtime'); return; }
-          Promise.resolve(moveSessionsToProject(ids, row.id, { source: o.source || 'menu' }))
-            .then((result) => { if (typeof o.onMoved === 'function' && result && result.moved.length) o.onMoved(result); })
+          const run = row.id === '__create'
+            ? Promise.resolve(createProjectFromFolder({ sessionIds: ids, source: o.source || 'menu' })).then((result) => result && result.moveOutcome)
+            : Promise.resolve(moveSessionsToProject(ids, row.id, { source: o.source || 'menu' }));
+          run.then((result) => { if (typeof o.onMoved === 'function' && result && result.moved.length) o.onMoved(result); })
             .catch(noop);
         },
       });
@@ -832,6 +860,8 @@
       // Open project.
       switcherRows, openSwitcher, openProjectAsWorkspace, switchToProject: openProjectAsWorkspace,
       newProjectFromFolder, clearWorkspace, locateProjectFolder, newChatInProject, followWorkspaceChat,
+      // New project from the Chats sidebar (row 251).
+      canCreateFromFolder, createProjectFromFolder,
       captureBaseline, afterTransition,
       // Move engine.
       moveRows, openMoveMenu, moveSessionsToProject, isSessionIdle,

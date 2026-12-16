@@ -63,7 +63,7 @@
 .new-chat-button {
   --btn-radius: var(--rail-item-radius);
   --btn-min-height: 30px;
-  --btn-padding-block: 0;
+  --btn-padding-block: 0px;
   --btn-padding-inline: var(--space-3);
   --btn-font-size: var(--font-size-body);
   --btn-bg: transparent;
@@ -74,20 +74,10 @@
   --btn-hover-color: var(--accent);
   --btn-active-bg: var(--rail-hover-bg);
   --btn-active-border: transparent;
-  --btn-shadow: none;
-  --btn-hover-shadow: none;
+  --btn-active-color: var(--accent);
 
   gap: var(--space-3);
   font-weight: 500;
-}
-
-.new-chat-button:is(:hover, :active, :focus-visible) {
-  transform: none;
-  border-color: transparent;
-  background: var(--rail-hover-bg);
-  color: var(--accent);
-  box-shadow: none;
-  filter: none;
 }
 
 .new-chat-icon {
@@ -216,6 +206,10 @@
   color: var(--text-primary);
 }
 
+.chats-scope-slot .chats-scope-control .inv-segmented-fill {
+  display: none;
+}
+
 .chats-scope-slot .chats-scope-control .inv-segmented-option--on {
   border-color: transparent;
   background: transparent;
@@ -242,21 +236,6 @@
   min-block-size: 176px; /* three session rows, border-box: 16px end padding + the group kicker + 3 x 42px; the pinned sections above yield by their lists */
   overflow-y: auto;
   padding: 0 var(--space-4) var(--space-8);
-  scrollbar-width: thin;
-  scrollbar-color: var(--rail-scrollbar-color) transparent;
-}
-
-.conversation-groups::-webkit-scrollbar {
-  width: 6px;
-}
-
-.conversation-groups::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.conversation-groups::-webkit-scrollbar-thumb {
-  border-radius: var(--radius-pill);
-  background: var(--rail-scrollbar-color);
 }
 
 .conversation-group + .conversation-group {
@@ -313,7 +292,7 @@
 
 .session-row.active,
 .session-row.active:is(:hover, :focus-within) {
-  background: var(--session-row-selected-bg);
+  background: var(--rail-current-bg);
 }
 
 .session-row__open {

@@ -217,7 +217,7 @@ test('Second Eyes greys Allow on your own turn’s write, says why, and offers A
   await flush();
   const why = 'Second Eyes is on in jenny-site: someone other than you must allow your turn’s changes.';
   const allow = q(m, '.tool-approve-btn[data-approval-scope="once"]');
-  assert.deepEqual([allow.disabled, allow.title, allow.getAttribute('aria-description')], [true, why, why]);
+  assert.deepEqual([allow.disabled, allow.title, allow.getAttribute('aria-describedby')], [true, why, 'review-lock-appr_1']);
   assert.equal(text(m, '[data-review-note="lock"]'), why);
   assert.equal(text(m, '.tool-approval-who'), 'Your turn asked. Another writer or an admin of jenny-site must allow it; you can still deny it.');
   assert.equal(q(m, '.tool-deny-btn').disabled, false, 'you can still deny it');
@@ -551,7 +551,7 @@ test('Second Eyes on your own command greys Allow and says a command, while an e
   const run = await openCommand(t, command(exec(), { prompter_member_id: DOT }), second);
   const why = 'Second Eyes is on in jenny-site: someone other than you must allow a command your turn asks for.';
   const allow = q(run, '.tool-approve-btn[data-approval-scope="once"]');
-  assert.deepEqual([allow.disabled, allow.title, allow.getAttribute('aria-description')], [true, why, why]);
+  assert.deepEqual([allow.disabled, allow.title, allow.getAttribute('aria-describedby')], [true, why, 'review-lock-appr_1']);
   assert.equal(text(run, '[data-review-note="lock"]'), why);
   assert.equal(text(run, '.tool-approval-who'), 'Your turn asked. Another writer or an admin of jenny-site must allow it; you can still deny it.');
   assert.equal(q(run, '.tool-deny-btn').disabled, false);

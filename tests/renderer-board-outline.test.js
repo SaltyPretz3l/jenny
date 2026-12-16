@@ -132,6 +132,8 @@ test('it is a tree for assistive technology with one tab stop', (t) => {
   assert.equal(h.tree.getAttribute('aria-multiselectable'), 'true');
   h.rows().forEach((li) => assert.ok(li.getAttribute('aria-label'), 'every row has a name a screen reader can read'));
   assert.equal(h.row('g1').getAttribute('aria-expanded'), 'true');
+  const caret = h.row('g1').querySelector('.board-outline__row > .board-outline__caret');
+  assert.ok(caret.classList.contains('inv-disclosure-chevron') && caret.hasAttribute('data-outline-toggle'), 'the group mark is the shared chevron and still the toggle target');
   assert.equal(h.row('n1').hasAttribute('aria-expanded'), false);
   assert.equal(h.row('g1').querySelector(':scope > ul').getAttribute('role'), 'group');
   assert.equal(h.row('n1').getAttribute('aria-label').startsWith('Note'), true);

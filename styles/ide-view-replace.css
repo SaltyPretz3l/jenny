@@ -35,11 +35,7 @@
   cursor: pointer;
 }
 
-.ide-search-file-twisty {
-  flex-shrink: 0;
-  width: 12px;
-  text-align: center;
-  font-size: var(--font-size-caption);
+.ide-search-file-activate > .inv-disclosure-chevron {
   color: var(--text-muted);
 }
 

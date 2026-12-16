@@ -62,7 +62,7 @@
         variant: 'secondary',
       }),
       '</div>',
-      '<details class="settings-overflow"><summary>' + defaultEscapeHtml(jt('imageViewer.more', 'More')) + '</summary>'
+      '<details class="settings-overflow inv-disclosure--trailing"><summary>' + defaultEscapeHtml(jt('imageViewer.more', 'More')) + '</summary>'
         + '<div class="settings-actions">'
         + actionButton({
           id: 'settingsOpenFactoryReset',
@@ -78,8 +78,8 @@
   // --- Settings > Tools > Approval rules -------------------------------------
   // The user's saved approval decisions: per-tool policies ("Always allow" on a
   // call without a path target, or a per-tool deny) and path-scoped auto rules
-  // ("Always allow" on a path-bearing call). Removing a row makes Jenny ask
-  // again next time. Rows come from tools.getPermissions on demand rather than
+  // ("Always allow" on a path-bearing call). Removing a row hands the tool
+  // back to its default. Rows come from tools.getPermissions on demand rather than
   // renderer state, cached briefly so a Settings repaint is not an IPC round
   // trip; a removal forces a refetch.
   const APPROVAL_RULES_CACHE_MS = 5000;
@@ -113,25 +113,35 @@
     return toolName;
   }
 
+  // The bare tool id: a per-action id such as "write_file:create" looks up as "write_file".
+  const approvalBareTool = (toolName) => String(toolName || '').split(':')[0];
+
   function buildApprovalRuleRows(saved, projects) {
     const source = saved && typeof saved === 'object' ? saved : {};
     const policies = source.policies && typeof source.policies === 'object' ? source.policies : {};
+    // Per-tool policies and rules apply in every project; only a scoped grant names one.
+    const everyProject = ' · ' + jt('settings.shell.approvalScopeEveryProject', 'Every project');
     const rows = Object.entries(policies).map(([toolName, decision]) => ({
       kind: 'tool',
       key: toolName,
       decision,
+      toolName: approvalBareTool(toolName),
+      subject: toolName,
       label: `${APPROVAL_DECISION_LABELS[decision] || decision}: ${toolName}`,
-      detail: jt('settings.shell.approvalRulesEveryCall', 'every call'),
+      detail: jt('settings.shell.approvalRulesEveryCall', 'every call') + everyProject,
     }));
     for (const rule of Array.isArray(source.rules) ? source.rules : []) {
       if (!rule || typeof rule !== 'object' || !rule.id) continue;
       const match = rule.match && typeof rule.match === 'object' ? rule.match : {};
+      const subject = approvalRuleSubject(match.tool_id || jt('settings.tools.approvalRules.anyTool', 'any tool'), match);
       rows.push({
         kind: 'rule',
         key: String(rule.id),
         decision: rule.decision,
-        label: `${APPROVAL_DECISION_LABELS[rule.decision] || rule.decision}: ${approvalRuleSubject(match.tool_id || jt('settings.tools.approvalRules.anyTool', 'any tool'), match)}`,
-        detail: approvalMatchDetail(match),
+        toolName: approvalBareTool(match.tool_id),
+        subject,
+        label: `${APPROVAL_DECISION_LABELS[rule.decision] || rule.decision}: ${subject}`,
+        detail: approvalMatchDetail(match) + everyProject,
       });
     }
     for (const grant of Array.isArray(source.scoped_grants) ? source.scoped_grants : []) {
@@ -139,8 +149,10 @@
       // The project's name, not its id; the folder; then the match in words.
       const project = (Array.isArray(projects) ? projects : []).find((entry) => entry?.id === grant.authority.project_id);
       const match = { path_prefix: grant.path_prefix, ...(grant.match && typeof grant.match === 'object' ? grant.match : {}) };
+      const subject = approvalRuleSubject(grant.tool_name, match);
       rows.push({ kind: 'rule', key: String(grant.id), decision: 'auto',
-        label: `${APPROVAL_DECISION_LABELS.auto}: ${approvalRuleSubject(grant.tool_name, match)}`,
+        toolName: approvalBareTool(grant.tool_name), subject,
+        label: `${APPROVAL_DECISION_LABELS.auto}: ${subject}`,
         detail: [project?.name || grant.authority.project_id, grant.authority.root_path,
           approvalMatchDetail(match)].filter(Boolean).join(' · ') });
     }
@@ -155,11 +167,22 @@
     return typeof candidate === 'function' ? candidate : null;
   }
 
+  // What Jenny does once the row is gone, from the tool's own default (saved.default_decisions).
+  function approvalRuleConfirmText(row) {
+    const fallback = jt('settings.shell.removeRuleConfirmDefault', "Jenny goes back to this tool's default.");
+    const toolDefault = row.toolName ? approvalRulesCache.saved?.default_decisions?.[row.toolName] : null;
+    if (toolDefault === 'ask') return jt('settings.shell.removeRuleConfirm', 'Jenny will ask again next time this comes up.');
+    if (toolDefault !== 'auto') return fallback;
+    return row.decision === 'auto'
+      ? jt('settings.shell.removeRuleConfirmStillAuto', 'Jenny still uses {tool} without asking, its default.', { tool: row.subject })
+      : jt('settings.shell.removeRuleConfirmDefaultAuto', 'Jenny then uses {tool} without asking, its default.', { tool: row.subject });
+  }
+
   // A removed rule cannot be restored from here (the tools API only clears), so Remove asks first, in a strip under the row.
   function approvalRuleConfirmMarkup(row, escapeHtml, actionButton) {
     const data = { 'rule-kind': row.kind, 'rule-key': row.key };
     return '<div class="projects-confirm" role="group" aria-label="' + escapeHtml(jt('settings.shell.removeRuleConfirmTitle', 'Remove this saved rule?')) + '">'
-      + '<p>' + escapeHtml(jt('settings.shell.removeRuleConfirm', 'Jenny will ask again next time this comes up.')) + '</p><div class="settings-actions">'
+      + '<p>' + escapeHtml(approvalRuleConfirmText(row)) + '</p><div class="settings-actions">'
       + actionButton({ id: APPROVAL_RULE_CONFIRM_ACTION, label: jt('common.remove', 'Remove'), variant: 'danger', size: 'sm', dataset: data })
       + actionButton({ id: APPROVAL_RULE_CANCEL_ACTION, label: jt('common.cancel', 'Cancel'), variant: 'ghost', size: 'sm', dataset: data })
       + '</div></div>';
@@ -301,7 +324,7 @@
           ...(record.path_prefix ? { path_prefix: record.path_prefix } : {}) };
         markup += `<div class="tools-approval-rule"><div class="tools-approval-rule-text">`
           + `<span class="tools-approval-rule-label">${escapeHtml(record.tool_name)}</span>`
-          + `<span class="tools-approval-rule-detail">${escapeHtml(JSON.stringify(match))}</span></div>`;
+          + `<span class="tools-approval-rule-detail">${escapeHtml(approvalMatchDetail(match))}</span></div>`;
         for (const decision of ['auto', 'ask', 'deny', 'dismiss']) {
           const label = decision === 'auto'
             ? jt('settings.permissionReview.allow', 'Always allow for this project')

@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const {
   deriveApprovedPlanContext,
   buildApprovedPlanOverlay,
+  normalizeApprovedPlan,
 } = require('../services/backend/approved-plan-context');
 const {
   recordPendingPlanDocument,
@@ -37,6 +38,12 @@ function fakeService() {
     messages,
   };
 }
+
+test('the approved plan keeps a 400-character step whole', () => {
+  const step = `Cap the width: ${'x'.repeat(385)}`;
+  assert.equal(normalizeApprovedPlan({ title: 'Build', steps: [step, 'y'.repeat(450)] }).steps[0], step);
+  assert.equal(normalizeApprovedPlan({ title: 'Build', steps: ['y'.repeat(450)] }).steps[0].length, 400);
+});
 
 test('rejected proposal can be superseded by one revised proposal in the same turn', () => {
   const service = fakeService();

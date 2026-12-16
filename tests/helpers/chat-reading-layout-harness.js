@@ -17,6 +17,10 @@
  *             font of an assistant paragraph, with `1ch` read from a probe span.
  *             Wide (`full`, row 92) has no cap: the measure is the pane minus
  *             its gutter.
+ *   composer  centred under the measure and min(measure, composer cap) wide; the
+ *             composer cap is the measure's in Narrow and Standard and 120ch in
+ *             Wide (owner, 2026-12-15), so in Wide it is narrower than the
+ *             measure whenever the pane holds more than 120ch.
  */
 
 const fs = require('node:fs');
@@ -28,6 +32,7 @@ const GUTTER_MAX_PX = 40;
 const FONT_SCALE_IDS = ['default', 'large'];
 const CHAT_WIDTH_IDS = ['narrow', 'standard', 'full'];
 const CAP_CH = { narrow: 68, standard: 92, full: Infinity };
+const COMPOSER_CAP_CH = { narrow: 68, standard: 92, full: 120 };
 
 const PROSE = [
   'The reading column is the one place Jenny asks the person to stay for more than a glance, so its line length has to be a deliberate choice rather than whatever a window happens to leave over. A line that runs past ninety characters loses the eye on the return sweep, and a line that is squeezed under forty turns every sentence into a stutter.',
@@ -263,6 +268,17 @@ function checkToolbarOneLine(collector, label, { composer, controls }) {
   }
 }
 
+/* Assertion 2: the composer is centred under the measure and min(measure, composer cap) wide, so in
+   Narrow and Standard its edges are the measure's edges. */
+function checkComposerUnderMeasure(collector, label, { composer, measure, ch, chatWidth }) {
+  const capPx = COMPOSER_CAP_CH[chatWidth] * ch;
+  const want = Math.min(measure.width, capPx);
+  const width = composer.right - composer.left;
+  const centre = (box) => (box.left + box.right) / 2;
+  collector.ok(Math.abs(width - want) <= 1, `${label}: composer ${fmt(width)}px wide is min(measure ${fmt(measure.width)}, ${COMPOSER_CAP_CH[chatWidth]}ch ${fmt(capPx)}) = ${fmt(want)}px`);
+  collector.ok(Math.abs(centre(composer) - centre(measure)) <= 1, `${label}: composer [${fmt(composer.left)}, ${fmt(composer.right)}] is centred under the measure [${fmt(measure.left)}, ${fmt(measure.right)}]`);
+}
+
 /* Assertions 1 to 3 and 5 for one pane at one appearance. */
 function checkPaneReadingLayout(collector, label, pane, { chatWidth, viewportWidth, single, fontScale, narrowFloor = true }) {
   const cap = CAP_CH[chatWidth] * pane.ch;
@@ -274,10 +290,7 @@ function checkPaneReadingLayout(collector, label, pane, { chatWidth, viewportWid
   collector.ok(measure.width <= cap + 1, `${label}: measure ${fmt(measure.width)}px is within the ${CAP_CH[chatWidth]}ch cap ${fmt(cap)}px (ch ${fmt(pane.ch)}px, ${pane.proseFont.split(',')[0]})`);
   collector.ok(measure.width >= lowerBound, `${label}: measure ${fmt(measure.width)}px follows the pane (${fmt(stage.width)}px wide), at least min(cap ${fmt(cap)}, pane - 2 x ${fmt(gutter)}) - 1 = ${fmt(lowerBound)}px`);
   collector.ok(measure.left >= stage.left - 0.5 && measure.right <= stage.right + 0.5, `${label}: measure [${fmt(measure.left)}, ${fmt(measure.right)}] stays inside its pane [${fmt(stage.left)}, ${fmt(stage.right)}]`);
-  if (composer) {
-    collector.ok(Math.abs(composer.left - measure.left) <= 1, `${label}: composer start ${fmt(composer.left)} lines up with the measure start ${fmt(measure.left)} (delta ${fmt(composer.left - measure.left)})`);
-    collector.ok(Math.abs(composer.right - measure.right) <= 1, `${label}: composer end ${fmt(composer.right)} lines up with the measure end ${fmt(measure.right)} (delta ${fmt(composer.right - measure.right)})`);
-  }
+  if (composer) checkComposerUnderMeasure(collector, label, { composer, measure, ch: pane.ch, chatWidth });
   collector.ok(pane.threadScroll.scrollWidth <= pane.threadScroll.clientWidth + 1, `${label}: the thread scroller has no horizontal scroll (${pane.threadScroll.scrollWidth} > ${pane.threadScroll.clientWidth})`);
   if (pane.paneScroll) {
     collector.ok(pane.paneScroll.scrollWidth <= pane.paneScroll.clientWidth + 1, `${label}: the pane has no horizontal scroll (${pane.paneScroll.scrollWidth} > ${pane.paneScroll.clientWidth})`);
@@ -319,5 +332,6 @@ module.exports = {
   createCollector,
   checkToolbarOneLine,
   checkPaneReadingLayout,
+  checkComposerUnderMeasure,
   fmt,
 };

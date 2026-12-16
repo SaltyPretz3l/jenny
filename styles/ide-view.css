@@ -209,10 +209,14 @@
   color: var(--text-primary);
 }
 
+/* The disclosure slot: a 16px box that holds the shared chevron (directories), the symlink arrow, or
+   nothing (files keep it so names align). */
 .ide-tree-twisty {
-  flex-shrink: 0;
-  width: 12px;
-  text-align: center;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
   font-size: var(--font-size-caption);
   color: var(--text-muted);
 }
@@ -225,7 +229,7 @@
 }
 
 .ide-tree-status {
-  padding-block: 4px; padding-inline-end: 8px; padding-inline-start: calc(22px + var(--ide-tree-depth, 0) * 14px);
+  padding-block: 4px; padding-inline-end: 8px; padding-inline-start: calc(26px + var(--ide-tree-depth, 0) * 14px);
   color: var(--text-muted);
   font-size: var(--font-size-caption);
   font-style: italic;
@@ -310,7 +314,8 @@
 /* Search result-row and replace-action styles live in styles/ide-view-replace.css. */
 
 .ide-search-hit {
-  color: var(--accent);
+  background: var(--find-match-bg);
+  color: inherit;
   font-weight: 500;
 }
 

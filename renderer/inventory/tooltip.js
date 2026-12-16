@@ -37,6 +37,10 @@
   var _showTimer = 0;
   var _currentAnchor = null;
   var _pinnedAnchor = null;
+  /* An anchor just activated by click: its tooltip stays away until the pointer
+   * leaves it or keyboard focus returns to it (audit M2: a + tooltip lingered
+   * over the view it had just opened). */
+  var _dismissedAnchor = null;
 
   function _ensureTooltipEl(doc) {
     if (_tooltipEl && _tooltipEl.ownerDocument === doc) return _tooltipEl;
@@ -215,6 +219,7 @@
    * visible tooltip is dropped on the next delegated event. A pinned anchor
    * keeps its pin (Escape and click-away still unpin it). */
   function _dropDetachedAnchor() {
+    if (_dismissedAnchor && _dismissedAnchor.isConnected === false) _dismissedAnchor = null;
     if (_currentAnchor && _currentAnchor !== _pinnedAnchor && _currentAnchor.isConnected === false) hide();
   }
 
@@ -234,7 +239,7 @@
        * runs, so the label is read when the tip shows, not when it was armed. */
       _migrateTitle(target);
       var text = target.getAttribute('data-tooltip');
-      if (text && !_suppressed(target)) show(target, text);
+      if (text && !_suppressed(target) && target !== _dismissedAnchor) show(target, text);
     }, SHOW_DELAY_MS);
   }
 
@@ -267,13 +272,14 @@
         return;
       }
       if (_pinnedAnchor) return;
-      if (_suppressed(target)) { hide(); return; }
+      if (_suppressed(target) || target === _dismissedAnchor) { hide(); return; }
       _scheduleShow(target);
     }, true);
 
     rootEl.addEventListener('mouseleave', function (e) {
       var target = _findTooltipTarget(e.target);
       if (!target) return;
+      if (target === _dismissedAnchor && e.target === target) _dismissedAnchor = null;
       hide();
     }, true);
 
@@ -288,6 +294,7 @@
       /* Pointer-driven focus (a dropped view's tab, a click) is not keyboard focus:
        * the hover path owns those tooltips, so one does not linger after the drop. */
       if (_isPointerFocus(e.target)) return;
+      if (target === _dismissedAnchor) _dismissedAnchor = null;
       _migrateTitle(target);
       var text = target.getAttribute('data-tooltip');
       if (!text) {
@@ -318,7 +325,16 @@
         return;
       }
       if (_pinnedAnchor) unpin();
+      if (target) { _dismissedAnchor = target; hide(); }
     }, true);
+
+    /* Scrolling moves the anchor out from under its tooltip: drop an unpinned one. */
+    rootEl.addEventListener('scroll', function (e) {
+      if (_pinnedAnchor || !(_currentAnchor || _showTimer)) return;
+      var scroller = e.target && e.target.nodeType === 9 ? e.target.documentElement : e.target;
+      if (_currentAnchor && scroller && typeof scroller.contains === 'function' && !scroller.contains(_currentAnchor)) return;
+      hide();
+    }, { capture: true, passive: true });
 
     rootEl.addEventListener('keydown', function (e) {
       if (e.key !== 'Escape') return;

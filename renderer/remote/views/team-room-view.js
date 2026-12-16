@@ -5,20 +5,28 @@
 // placeholder and nothing else; a reader sees "You can read this project." in its place. A project chat also shows Next
 // up, the team approval tray (Deny and Allow once, bound to the ids the row carried) and the links to side threads.
 // The host decides every write: its refusal is shown as it came. Team text lives in this closure and the DOM only; the
-// scroll place of a conversation is kept in memory (never stored) while its side thread is open.
+// scroll place of a conversation is kept in memory (never stored) while its side thread is open, and so is an unsent
+// draft (team-room-drafts.js).
 const {
-  el, clear, button, field,
+  el, clear, button,
 } = require('../remote-dom');
 const { renderMarkdown } = require('../remote-markdown');
 const { icon } = require('../remote-icons');
-const { refusalText, noticeText } = require('./inbox-view');
+const { noticeText } = require('./inbox-view');
+const {
+  teamProblem, readerText, buildComposer, startSubmission, restoreDraft,
+} = require('./team-room-composer');
+const { allowBlocked, approvalTitle } = require('./team-room-approvals');
+const {
+  draftKey, keepDraftOnLeave, forgetDraft, forgetTeamDrafts, clearDrafts, unsealDrafts,
+} = require('./team-room-drafts');
+const {
+  teamRow, teamAccessible, createWriteAccess, placeholderFor, subLineFor, dmHostNote,
+} = require('./team-room-access');
 
 const PAGE = 30;
-const MAX_FIELD_PX = 144;
 const NEAR_BOTTOM_PX = 80;
 const SCROLL_MEMORY_MAX = 24;
-// Commands and file changes are allowed from here only over their whole exact text.
-const COMMAND_TOOLS = new Set(['run_command', 'run_temp_script', 'python_execute', 'monitor', 'terminal_run', 'edit_file', 'write_file']);
 // The server's own rule for typing her name: at a word start, not inside an address or a longer name.
 const TYPED_JENNY = /(?<![\p{L}\p{N}_@])@jenny(?![\p{L}\p{N}_])/iu;
 const scrollMemory = new Map();
@@ -33,9 +41,10 @@ function rememberScroll(key, top) {
   while (scrollMemory.size > SCROLL_MEMORY_MAX) scrollMemory.delete(scrollMemory.keys().next().value);
 }
 
-// Sign-out empties it, so no conversation id outlives the pairing.
+// Sign-out empties it, and the unsent drafts with it, so no conversation id or text outlives the pairing.
 function clearScrollMemory() {
   scrollMemory.clear();
+  clearDrafts();
 }
 
 function takeScroll(key) {
@@ -43,55 +52,6 @@ function takeScroll(key) {
   const top = scrollMemory.get(key);
   scrollMemory.delete(key);
   return top;
-}
-
-// The server's refusal, said plainly. A team refusal is not "answer it on your PC".
-function teamProblem(error, jt) {
-  const reason = (error && error.reason) || '';
-  const detail = (error && error.detail) || '';
-  if (reason === 'desktop_only') {
-    return detail === 'team_read_only'
-      ? jt('remote.pwa.team.readOnlyRefusal', 'You can read here, not write.')
-      : jt('remote.pwa.team.refused', 'The team did not allow that.');
-  }
-  if (reason === 'team_unavailable') return jt('remote.pwa.team.unreachable', 'Your PC cannot reach the team right now.');
-  if (reason === 'force_local') return jt('remote.pwa.team.forceLocal', 'Team is paused while Force local is on.');
-  return refusalText(reason, jt);
-}
-
-function readerText(kind, jt) {
-  if (kind === 'project') return jt('remote.pwa.team.readProject', 'You can read this project.');
-  if (kind === 'dm') return jt('remote.pwa.team.readConversation', 'You can read this conversation.');
-  return jt('remote.pwa.team.readChannel', 'You can read this channel.');
-}
-
-// The message field and its one line of trouble. Nothing else sits beside it.
-function buildComposer(doc, jt, placeholder, { onInput, onSubmit } = {}) {
-  const input = field(doc, {
-    id: 'rp-team-message', ariaLabel: jt('remote.pwa.team.message', 'Message'), placeholder, multiline: true, rows: 1,
-  });
-  const send = button(doc, {
-    id: 'send', plain: true, className: 'rp-round rp-round--go', ariaLabel: jt('remote.pwa.team.send', 'Send'), children: [icon(doc, 'send')],
-  });
-  const problem = el(doc, 'p', { className: 'rp-note rp-notice', data: { role: 'field-error' }, attrs: { role: 'status' } });
-  const row = el(doc, 'div', { className: 'rp-field', data: { role: 'field' } }, [input.root, send]);
-  const control = input.control;
-  control.addEventListener('input', () => {
-    control.style.height = '';
-    if (control.value && control.scrollHeight > 0) {
-      control.style.height = `${Math.min(control.scrollHeight, MAX_FIELD_PX)}px`;
-    }
-    if (onInput) onInput();
-  });
-  control.addEventListener('keydown', (event) => {
-    if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && onSubmit) {
-      event.preventDefault();
-      onSubmit();
-    }
-  });
-  return {
-    node: el(doc, 'div', { className: 'rp-composer', data: { role: 'composer' } }, [problem, row]), control, send, problem,
-  };
 }
 
 function initialOf(name) {
@@ -137,31 +97,6 @@ function repliesText(count, jt) {
     : jt('remote.pwa.team.replies', '{count} replies in a side thread ›', { count });
 }
 
-function toolWords(name) {
-  return String(name || '').replace(/_/g, ' ').trim();
-}
-
-function baseName(path) {
-  const parts = String(path || '').split(/[\\/]/).filter(Boolean);
-  return parts.length ? parts[parts.length - 1] : '';
-}
-
-// What Jenny wants: the file when the row names one, else the tool in words.
-function approvalTitle(row, jt) {
-  const pathField = row.exact && Array.isArray(row.exact.fields) && row.exact.fields.find((item) => item.name === 'path');
-  const file = pathField ? baseName(pathField.text) : '';
-  if (row.tool_name === 'run_command') return jt('remote.pwa.inbox.runCommand', 'Run a command');
-  if (row.tool_name === 'edit_file') return file ? jt('remote.pwa.inbox.editFile', 'Edit {file}', { file }) : jt('remote.pwa.inbox.editAFile', 'Edit a file');
-  if (row.tool_name === 'write_file') return file ? jt('remote.pwa.inbox.writeFile', 'Write {file}', { file }) : jt('remote.pwa.inbox.writeAFile', 'Write a file');
-  return jt('remote.pwa.inbox.useTool', 'Use {tool}', { tool: toolWords(row.tool_name) });
-}
-
-// Allow once is offered only over text shown whole; a command with no exact text is never allowed from here.
-function allowBlocked(row) {
-  if (row.exact) return row.exact.complete !== true;
-  return COMMAND_TOOLS.has(row.tool_name);
-}
-
 function createTeamRoomView({
   state, transport, nav, jt,
 }) {
@@ -187,12 +122,19 @@ function createTeamRoomView({
   let pendingScroll = null;
   let composerMode = '';
   let lastConnection = 'open';
+  // A new mount of this view is a new room: a send that started in an earlier one must not touch this one's field.
+  let mountToken = 0;
+  let access = () => true;
+  let lastWritable = true;
+  let lastHeader = '';
+  let discardDraft = false;
   const answering = new Set();
 
   const project = () => params.kind === 'project';
   const connected = () => state.get().connection === 'open';
   const conversationKey = () => `${params.team_id}\n${project() ? params.session_id : params.channel_id}`;
-  const readerNow = () => params.can_write === false || (project() && snap !== null && snap.role === 'reader');
+  // The live team row decides for a channel or a direct message; a project chat adds the role its last read carried.
+  const readerNow = () => !access() || (project() && snap !== null && snap.role === 'reader');
   const room = () => ({
     team_id: params.team_id,
     project_id: params.project_id || (snap && snap.session && snap.session.project_id) || '',
@@ -278,13 +220,16 @@ function createTeamRoomView({
       team_id: params.team_id,
       name: params.name || '',
       can_write: !readerNow(),
+      room_kind: params.kind,
       backTo: { route: 'team-room', params },
       root: { author: row.author_name || '', text: row.text || '' },
       root_id: row.message_id,
     };
     nav.go('team-thread', project()
       ? { ...base, kind: 'project', ...room(), root_kind: (entry && entry.root_kind) || 'message' }
-      : { ...base, kind: 'channel', channel_id: params.channel_id });
+      : {
+        ...base, kind: 'channel', channel_id: params.channel_id, ...(params.channel_kind ? { channel_kind: params.channel_kind } : {}),
+      });
   }
 
   function renderMessages(keepScroll = false) {
@@ -441,7 +386,12 @@ function createTeamRoomView({
         nodes.composerHost.appendChild(el(doc, 'p', { className: 'rp-note rp-notice rp-team__readnote', data: { role: mode }, text }));
       }
     }
-    if (mode !== 'field') return;
+    if (mode !== 'field') {
+      // A field that is no longer for writing keeps its text out of reach, and nothing it dispatches goes anywhere.
+      nodes.composer.control.disabled = true;
+      nodes.composer.send.disabled = true;
+      return;
+    }
     const on = connected();
     const typed = Boolean(nodes.composer.control.value.trim());
     nodes.composer.control.disabled = false;
@@ -449,8 +399,12 @@ function createTeamRoomView({
   }
 
   async function deliver() {
-    const text = nodes.composer.control.value.trim();
+    const composer = nodes.composer;
+    const text = composer.control.value.trim();
     if (!text || sending || !connected() || readerNow() || closed) return;
+    const mine = mountToken;
+    const here = () => alive && mine === mountToken;
+    const submission = startSubmission(composer, draftKey(params), text, here);
     sending = true;
     setProblem('');
     syncComposer();
@@ -462,15 +416,17 @@ function createTeamRoomView({
       } else {
         await transport.command('team.project.message.post', { ...room(), text });
       }
-      if (!alive) return;
-      nodes.composer.control.value = '';
-      nodes.composer.control.style.height = '';
-      void requestRead();
+      // Only the text that was sent, still unedited in this room's own field, is cleared.
+      submission.succeeded();
+      if (here()) void requestRead();
     } catch (error) {
-      if (alive) setProblem(teamProblem(error, jt));
+      submission.failed();
+      if (here()) setProblem(teamProblem(error, jt));
     } finally {
-      sending = false;
-      syncComposer();
+      if (mine === mountToken) {
+        sending = false;
+        syncComposer();
+      }
     }
   }
 
@@ -484,7 +440,13 @@ function createTeamRoomView({
     if (data.team_id !== params.team_id) return;
     if (project()) {
       if (data.session_id !== params.session_id) return;
-      if (event.type === 'team_conversation_closed') { closed = true; syncComposer(); return; }
+      if (event.type === 'team_conversation_closed') {
+        closed = true;
+        discardDraft = true;
+        forgetDraft(draftKey(params));
+        syncComposer();
+        return;
+      }
       if (event.type === 'team_conversation' || event.type === 'team_activity') void requestRead();
       return;
     }
@@ -516,7 +478,18 @@ function createTeamRoomView({
       nodes.body.scrollTop = pendingScroll;
       pendingScroll = null;
     }
-    nav.setHeader({ title: params.name || (snap && snap.session && snap.session.title) || jt('remote.pwa.team.conversation', 'Conversation'), sub: '' });
+    lastHeader = '';
+    updateHeader();
+  }
+
+  // The room's name and, under it, the team and who the room reaches. It follows the team's name as the page hears it.
+  function updateHeader() {
+    const title = params.name || (snap && snap.session && snap.session.title) || jt('remote.pwa.team.conversation', 'Conversation');
+    const sub = subLineFor(params, teamRow(state, params.team_id), jt);
+    const signature = `${title}\n${sub}`;
+    if (signature === lastHeader) return;
+    lastHeader = signature;
+    nav.setHeader({ title, sub });
   }
 
   function build() {
@@ -537,10 +510,12 @@ function createTeamRoomView({
       nodes.body.scrollTop = nodes.body.scrollHeight;
       updateJumpPill();
     });
-    const placeholder = params.kind === 'dm'
-      ? jt('remote.pwa.team.messageDm', 'Message {name}', { name: params.name || '' })
-      : jt('remote.pwa.team.messageProject', 'Message the project, or @Jenny');
-    nodes.composer = buildComposer(doc, jt, placeholder, {
+    // The host reads direct messages: the line stays above the field whatever is typed.
+    const note = params.kind === 'dm'
+      ? el(doc, 'p', { className: 'rp-note rp-notice rp-team__dmnote', data: { role: 'dm-host-note' }, text: dmHostNote(jt) })
+      : null;
+    nodes.composer = buildComposer(doc, jt, placeholderFor(params, jt), {
+      note,
       onInput: () => syncComposer(),
       onSubmit: () => { void deliver(); },
     });
@@ -556,16 +531,39 @@ function createTeamRoomView({
     doc = host.ownerDocument;
     params = given;
     alive = true;
+    mountToken += 1;
+    // A view mounted again is a new room: nothing of the last one carries over.
+    sending = false;
+    discardDraft = false;
+    composerMode = '';
+    closed = false;
+    loaded = false;
+    failed = false;
+    messages = [];
+    snap = null;
+    hasMore = false;
+    cursor = '';
+    jennyBusy = false;
+    unsealDrafts();
     clear(host);
+    access = createWriteAccess(state, params.team_id, params.can_write);
+    lastWritable = access();
     build();
+    if (teamAccessible(state, params.team_id)) restoreDraft(nodes.composer, draftKey(params), syncComposer);
+    else forgetTeamDrafts(params.team_id);
     pendingScroll = takeScroll(conversationKey());
     lastConnection = state.get().connection;
     unsubscribe = state.subscribe((next) => {
-      if (!alive || !container || next.connection === lastConnection) return;
+      if (!alive || !container) return;
+      if (!teamAccessible(state, params.team_id)) forgetTeamDrafts(params.team_id);
       const back = lastConnection !== 'open' && next.connection === 'open';
       lastConnection = next.connection;
+      const writableNow = access();
+      const changed = writableNow !== lastWritable;
+      lastWritable = writableNow;
       syncComposer();
-      if (back) { jennyBusy = false; void requestRead(); }
+      updateHeader();
+      if (back) { jennyBusy = false; void requestRead(); } else if (changed && project()) void requestRead();
     });
     renderAll();
     void requestRead();
@@ -573,6 +571,12 @@ function createTeamRoomView({
 
   function unmount() {
     alive = false;
+    // The unsent text waits for this room's next mount, unless the room or the team is gone.
+    if (nodes.composer) {
+      if (!teamAccessible(state, params.team_id)) forgetTeamDrafts(params.team_id);
+      else if (discardDraft) forgetDraft(draftKey(params));
+      else keepDraftOnLeave(draftKey(params), nodes.composer.control.value);
+    }
     if (unsubscribe) unsubscribe();
     unsubscribe = null;
     if (container) clear(container);

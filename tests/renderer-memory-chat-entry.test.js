@@ -199,3 +199,14 @@ test('dispose stops the click delegate', async () => {
   await flush();
   assert.deepEqual(ctx.calls.undo, []);
 });
+
+test('row 250: the "Jenny took N notes" fold carries the shared chevron as a direct child of its trigger', () => {
+  const { buildMemoryNotesMarkup } = require('../renderer/features/renderer-memory-chat-entry');
+  const collapsible = require('../renderer/inventory/collapsible');
+  const html = buildMemoryNotesMarkup([memoryMetadata(), memoryMetadata({ operation_id: 'op-2', text_preview: 'Second' })], { actionButton, escapeHtml, collapsible });
+  const doc = new JSDOM(`<body>${html}</body>`).window.document;
+  const trigger = doc.querySelector('.notes-chat__group-header');
+  assert.ok(trigger, 'two notes fold under one row');
+  assert.ok(trigger.querySelector(':scope > .notes-chat__caret.inv-disclosure-chevron'), 'the trigger\'s aria-expanded turns it');
+  assert.equal(trigger.querySelectorAll('.notes-chat__caret svg').length, 0, 'no private chevron svg');
+});

@@ -34,7 +34,7 @@ function createRenderer(overrides = {}) {
       return `
         <div class="chat-error-card chat-error-card--danger" data-error-code="${code}">
           <div class="chat-error-card-title">${escapeHtml(message.stream_error || '')}</div>
-          <details class="chat-error-card-details">
+          <details class="chat-error-card-details inv-disclosure">
             <summary class="chat-error-card-details-summary">Details</summary>
             <pre class="chat-error-card-raw">Code: ${code}${suppressedLines ? '\n' + suppressedLines : ''}</pre>
           </details>

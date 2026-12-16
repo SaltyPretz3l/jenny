@@ -34,18 +34,29 @@
    * Render just the <option> list. Split out so a caller that repopulates a
    * LIVE select in place (rather than rebuilding the whole field) produces
    * byte-identical markup to the initial render.
+   *
+   * Row 255: the list opens with the customizable-select trigger (Chromium's
+   * appearance: base-select), whose <selectedcontent> mirrors the chosen option,
+   * so a long label ellipsizes beside the shared chevron. A parser without
+   * customizable select drops it as a parse error and keeps the options.
    * @param {Array<{value:string,label:string,disabled?:boolean}>} options
    * @param {string} current - The selected value
    * @returns {string} HTML string
    */
+  var TRIGGER = '<button class="inv-select-field-trigger"><selectedcontent></selectedcontent></button>';
+
   function optionsMarkup(options, current) {
+    return TRIGGER + listMarkup(options, current);
+  }
+
+  function listMarkup(options, current) {
     var list = Array.isArray(options) ? options : [];
     var selected = String(current == null ? '' : current);
     var rendered = '';
     for (var j = 0; j < list.length; j += 1) {
       var opt = list[j] || {};
       if (Array.isArray(opt.options)) {
-        rendered += '<optgroup label="' + escapeHtml(opt.label || '') + '">' + optionsMarkup(opt.options, selected) + '</optgroup>';
+        rendered += '<optgroup label="' + escapeHtml(opt.label || '') + '">' + listMarkup(opt.options, selected) + '</optgroup>';
         continue;
       }
       var optValue = String(opt.value == null ? '' : opt.value);

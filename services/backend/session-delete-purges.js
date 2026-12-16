@@ -1,5 +1,6 @@
 'use strict';
 
+const { createHash } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { boundedReason, removeContained, resolveContained } = require('../fs-contained');
@@ -86,6 +87,55 @@ async function purgeJobOutputs(service, sessionId, tally) {
     }
   }
   if (failed) throw new Error('some job output could not be removed');
+}
+
+// A cut tool result saved for a chat is `.jenny/tool-results/<tool>-s<tag>-<16 hex>.txt`
+// (sidecar/ai/tools/tool_result_files.py); the tag is the first 12 hex of the chat id's
+// SHA-256, so the chat's files are found by name and no other chat's are touched.
+const SPILL_TAG_CHARS = 12;
+
+function sessionSpillTag(sessionId) {
+  if (typeof sessionId !== 'string' || !sessionId) return '';
+  return createHash('sha256').update(sessionId, 'utf8').digest('hex').slice(0, SPILL_TAG_CHARS);
+}
+
+// Removes one spill file through the shared containment (no link followed);
+// counted only if it is gone afterwards.
+async function removeContainedSpill(root, name) {
+  const segments = ['.jenny', 'tool-results', name];
+  const resolved = resolveContained(root, segments);
+  if (!resolved?.stat.isFile()) return EMPTY;
+  await removeContained(root, segments);
+  return (await lstatOrNull(resolved.path)) ? EMPTY : { files: 1, bytes: resolved.stat.size };
+}
+
+// The chat's saved full tool results: top level of `.jenny/tool-results` in the chat's own
+// folder (its worktree included), captured by backend-sessions.js before the record went;
+// files only, so job folders and other chats' files are never matched. Only that folder is
+// read: a scan of every project would stall the main process on an offline share.
+async function purgeSessionSpills(service, sessionId, tally, { spillRoots = [] } = {}) {
+  const tag = sessionSpillTag(sessionId);
+  if (!tag) return;
+  const spillName = new RegExp(`^[a-z0-9_-]{1,40}-s${tag}-[0-9a-f]{16}\\.txt$`);
+  let failed = 0;
+  const roots = new Set((Array.isArray(spillRoots) ? spillRoots : []).filter((root) => typeof root === 'string' && path.isAbsolute(root)));
+  for (const root of roots) {
+    try {
+      const folder = resolveContained(root, ['.jenny', 'tool-results']);
+      if (!folder?.stat.isDirectory()) continue;
+      for (const entry of await fs.promises.readdir(folder.path, { withFileTypes: true })) {
+        if (!entry.isFile() || !spillName.test(entry.name)) continue;
+        try {
+          tally.add(await removeContainedSpill(root, entry.name));
+        } catch (_error) {
+          failed += 1;
+        }
+      }
+    } catch (_error) {
+      failed += 1;
+    }
+  }
+  if (failed) throw new Error('some tool result files could not be removed');
 }
 
 async function sessionIdOfDiagnostic(filePath) {
@@ -272,14 +322,15 @@ function purgeParkedApprovals(service, sessionId) {
 
 // `runStep` is cleanupDeletedSession's runDeleteCleanupStep (passed in so this
 // module does not import backend-sessions).
-async function runSessionPurges(service, sessionId, cleanupErrors, runStep, tally) {
+async function runSessionPurges(service, sessionId, cleanupErrors, runStep, tally, context = {}) {
   const steps = [
     ['repo_anchors', purgeRepoAnchors],
     ['job_outputs', purgeJobOutputs],
+    ['tool_result_files', purgeSessionSpills],
     ['parked_approvals', purgeParkedApprovals],
   ];
   for (const [step, purge] of steps) {
-    await runStep(service, sessionId, cleanupErrors, step, () => purge(service, sessionId, tally));
+    await runStep(service, sessionId, cleanupErrors, step, () => purge(service, sessionId, tally, context));
   }
   scheduleTurnDiagnosticsPurge(service, sessionId);
 }
@@ -290,6 +341,8 @@ module.exports = {
   isRuntimeSessionId,
   purgeJobOutputs,
   purgeRepoAnchors,
+  purgeSessionSpills,
   runSessionPurges,
   scheduleTurnDiagnosticsPurge,
+  sessionSpillTag,
 };

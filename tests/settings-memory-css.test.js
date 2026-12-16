@@ -16,10 +16,11 @@ test('Memory Settings styles use flat hairline rows and load after the shared se
   const css = loadCascade({ sheets: ['styles/settings-memory.css'] });
 
   // Memory loads after every shared settings layer; only per-section sheets
-  // (Projects v2, 2026-09-20) may follow it.
+  // (Projects v2, 2026-09-20) may follow it. Permissions' file access (row 252) loads with the Settings group instead.
   const memoryIndex = imports.indexOf('@import url("./settings-memory.css");');
   assert.ok(memoryIndex > imports.indexOf('@import url("./settings-affordances.css");'));
-  assert.deepEqual(imports.slice(memoryIndex + 1), ['@import url("./settings-projects.css");']);
+  assert.deepEqual(imports.slice(memoryIndex + 1),
+    ['@import url("./settings-projects.css");']);
   const baseRecord = css.rulesFor('.memory-record', { at: null });
   assert.ok(baseRecord.length > 0);
   const baseProps = baseRecord.flatMap((rule) => rule.declarations.map(([prop]) => prop));

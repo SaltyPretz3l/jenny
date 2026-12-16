@@ -3,7 +3,6 @@ const assert = require('node:assert/strict');
 
 const {
   createTurnRowToolRenderUtils,
-  getToolStatusLabel,
   setToolRowExpansion,
   getToolRowExpansion,
   clearToolRowExpansionOverrides,

@@ -6,11 +6,14 @@ from __future__ import annotations
 
 import os
 import random
+import sqlite3
 from collections.abc import Iterator, Sequence
+from contextlib import closing
 from pathlib import Path
 
 import pytest
 
+import sidecar.ai.semantic.store as store_module
 import sidecar.ai.semantic.vectors as vectors_module
 from sidecar.ai.semantic.catalog import SemanticCatalog
 from sidecar.ai.semantic.evidence import root_key_for
@@ -157,6 +160,49 @@ def test_ranking_without_numpy_matches_the_pre_change_scores(seeded, no_numpy) -
     assert _hits(catalog, root, accept=_even_documents) == EXPECTED_EVEN
 
 
+@pytest.mark.parametrize(("cap", "pages", "partial"), [
+    (1_000, [100, 100, 100, 20], False),
+    (320, [100, 100, 100, 20], False),
+    (250, [100, 100, 50], True),
+    (200, [100, 100], True),
+])
+def test_a_vector_scan_counts_first_then_feeds_capped_pages(
+    seeded, monkeypatch, cap: int, pages: list[int], partial: bool
+) -> None:
+    _catalog, store, root = seeded
+    monkeypatch.setattr(store_module, "_VECTOR_FETCH_PAGE", 100)
+    seen: list[object] = []
+    cut = store.scan_vectors(
+        MODEL, [root_key_for(str(root))], dim=DIM, cap=cap, expired=lambda: False,
+        sink=lambda page: seen.append(len(page)), size=lambda count: seen.append(("size", count)),
+    )
+    assert cut is partial
+    assert seen == [("size", min(cap, DOCUMENTS * CHUNKS_PER_DOCUMENT)), *pages]
+    rows, rows_partial = store.vector_rows(
+        MODEL, [root_key_for(str(root))], dim=DIM, cap=cap, expired=lambda: False)
+    assert rows_partial is partial and len(rows) == sum(pages)
+
+
+def test_a_commit_between_the_count_and_the_read_cannot_change_the_rows(seeded) -> None:
+    _catalog, store, root = seeded
+    delivered: list[int] = []
+
+    def delete_some(count: int) -> None:  # another connection commits right after the count
+        delivered.append(count)
+        with closing(sqlite3.connect(store._db_path, timeout=5.0)) as other:
+            other.execute("DELETE FROM vectors WHERE chunk_id IN (SELECT chunk_id FROM vectors LIMIT 10)")
+            other.commit()
+
+    cut = store.scan_vectors(MODEL, [root_key_for(str(root))], dim=DIM, cap=1_000,
+                             expired=lambda: False, sink=lambda page: delivered.append(len(page)),
+                             size=delete_some)
+    assert cut is False
+    assert delivered == [DOCUMENTS * CHUNKS_PER_DOCUMENT, DOCUMENTS * CHUNKS_PER_DOCUMENT]
+    rows, _partial = store.vector_rows(MODEL, [root_key_for(str(root))], dim=DIM, cap=1_000,
+                                       expired=lambda: False)
+    assert len(rows) == DOCUMENTS * CHUNKS_PER_DOCUMENT - 10, "the next read sees the commit"
+
+
 def test_vector_rows_scan_carries_no_chunk_text(seeded) -> None:
     _catalog, store, root = seeded
     rows, partial = store.vector_rows(
@@ -197,7 +243,7 @@ def test_hydration_reads_only_the_winning_chunks(seeded, monkeypatch, cache_on) 
 
 def test_a_warm_search_reuses_the_float32_matrix_until_a_write(seeded, monkeypatch, cache_on):
     catalog, store, root = seeded
-    vector_rows = _Spy(monkeypatch, store, "vector_rows")
+    vector_rows = _Spy(monkeypatch, store, "scan_vectors")
     assert _hits(catalog, root) == EXPECTED_ALL
     assert _hits(catalog, root, accept=_even_documents) == EXPECTED_EVEN
     assert len(vector_rows.calls) == 1, "the second search scored the cached matrix"
@@ -214,7 +260,7 @@ def test_a_warm_search_reuses_the_float32_matrix_until_a_write(seeded, monkeypat
 def test_the_cache_flag_off_scores_straight_from_sqlite(seeded, monkeypatch, cache_on) -> None:
     catalog, store, root = seeded
     vectors_module.configure_vector_matrix_cache({"vector_matrix_cache": False})
-    vector_rows = _Spy(monkeypatch, store, "vector_rows")
+    vector_rows = _Spy(monkeypatch, store, "scan_vectors")
     assert _hits(catalog, root) == EXPECTED_ALL
     assert _hits(catalog, root, accept=_even_documents) == EXPECTED_EVEN
     assert len(vector_rows.calls) == 2
@@ -223,13 +269,15 @@ def test_the_cache_flag_off_scores_straight_from_sqlite(seeded, monkeypatch, cac
 
 def test_a_deadline_cut_read_is_scored_but_never_cached(seeded, monkeypatch, cache_on) -> None:
     catalog, store, root = seeded
-    real = store.vector_rows
+    real = store.scan_vectors
 
-    def cut_short(*args: object, **kwargs: object):
-        rows, _partial = real(*args, **kwargs)
-        return rows[:10], True
+    def cut_short(*args: object, sink, **kwargs: object) -> bool:
+        rows: list = []
+        real(*args, sink=rows.extend, **kwargs)  # kwargs carry size=: room is reserved for every row
+        sink(rows[:10])
+        return True
 
-    monkeypatch.setattr(store, "vector_rows", cut_short)
+    monkeypatch.setattr(store, "scan_vectors", cut_short)
     found = catalog.search("q", root_paths=[str(root)], limit=5)
     assert found.partial is True and len(found.hits) == 5
     key = (store.cache_token, MODEL, DIM, (root_key_for(str(root)),), store.revision_key())

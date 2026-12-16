@@ -9,6 +9,51 @@ const {
 } = require('./helpers/model-library-section-harness');
 
 
+test('Running now unloads the local llama-server beside a cloud model and keeps the provider selected', async t => {
+  const current = state();
+  current.features.featureFlags.llama_server_acceleration = true;
+  current.status = { engine: 'api-provider', model: 'cloud-model' };
+  let stops = 0;
+  const server = { alias: 'local-gguf', state: 'ready', reused: false, port: 8080 };
+  const manager = {
+    getStatus: () => ({ ...server }),
+    stop: async () => { stops++; server.state = 'stopped'; return { ...server }; },
+  };
+  const { runManagedEngineAction } = require('../services/backend/managed-engine-actions');
+  const backend = {
+    currentEngineType: 'api-provider', currentModel: 'cloud-model', activeStreams: new Map(),
+    options: { getLlamaServerManager: () => manager },
+    runManagedEngineAction: request => runManagedEngineAction(backend, request),
+  };
+  const handlers = new Map();
+  const { getBridgeChannel } = require('../services/ipc-contract');
+  require('../services/main/llama-server-ipc-handlers').registerLlamaServerIpcHandlers(
+    { handle: (channel, handler) => handlers.set(channel, handler), on() {} },
+    { getManager: () => manager, getBackendService: () => backend },
+  );
+  const invoke = method => handlers.get(getBridgeChannel(method, 'invoke'))({});
+  const h = harness(t, { state: current, llamaServer: {
+    getStatus: () => invoke('llamaServer.getStatus'),
+    stop: () => invoke('llamaServer.stop'),
+  } });
+  h.controller.bind();
+  await flush();
+  const running = h.document.getElementById('modelRunningHost');
+  assert.equal(running.querySelector('.mm-name').textContent, 'local-gguf');
+  const unload = running.querySelector('[data-local-helper]');
+  assert.equal(unload.dataset.modelTag, 'local-gguf');
+  click(h.windowRef, unload);
+  assert.equal(running.querySelector('[data-local-helper]').disabled, true);
+  await flush();
+  assert.equal(stops, 1);
+  assert.equal(backend.currentEngineType, 'api-provider');
+  assert.equal(backend.currentModel, 'cloud-model');
+  assert.equal(h.calls.some(([method]) => method === 'unload'), false);
+  assert.equal(h.state.status.model, 'cloud-model');
+  assert.equal(running.querySelector('[data-local-helper]'), null);
+  assert.equal(running.querySelector('.mm-name').textContent, 'cloud-model');
+});
+
 test('the library toolbar is one search line with scope chips and a sort; no Recommended chip exists', async (t) => {
   const h = harness(t);
   h.controller.bind();

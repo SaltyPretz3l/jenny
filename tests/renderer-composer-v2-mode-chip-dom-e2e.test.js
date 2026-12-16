@@ -58,15 +58,15 @@ test('dom-e2e: the mode row lays out unconditionally — no collapse guard survi
 });
 
 
-test('dom-e2e: the rail slot also carries the Ask | Auto | Plan segments; refresh syncs aria-pressed, a disabled chip disables them', async (t) => {
+test('dom-e2e: the rail slot also carries the Ask | Auto | Plan segments; refresh syncs aria-checked, a disabled chip disables them', async (t) => {
   const h = buildHarness(t, { runMode: 'auto' });
   const doc = h.container.ownerDocument;
   const slot = doc.getElementById('composerRunModeSlot');
   const chip = doc.getElementById('composerRunModeChip');
-  const group = slot.querySelector('.composer-run-mode-segments[role="group"]');
+  const group = slot.querySelector('.composer-run-mode-segments[role="radiogroup"][data-inv-segmented="composer-run-mode"]');
   assert.ok(group, 'segments mounted beside the chip');
   assert.equal(chip.nextElementSibling, group);
-  const pressed = () => Array.from(group.querySelectorAll('[aria-pressed="true"]')).map((b) => b.dataset.runModeOption);
+  const pressed = () => Array.from(group.querySelectorAll('[aria-checked="true"]')).map((b) => b.dataset.value);
   assert.deepEqual(pressed(), ['auto']);
   h.mode.current = 'plan';
   h.renderer.refresh();

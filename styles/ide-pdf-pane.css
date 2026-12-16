@@ -265,13 +265,10 @@
 
 .ide-pdf-outline-twisty {
   display: inline-flex;
-  flex: 0 0 12px;
+  flex: 0 0 16px;
+  align-self: center;
   justify-content: center;
   color: var(--text-muted);
-}
-
-.ide-pdf-outline-twisty--open svg {
-  transform: rotate(90deg);
 }
 
 .ide-pdf-outline-title {

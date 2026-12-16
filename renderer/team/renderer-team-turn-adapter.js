@@ -136,6 +136,30 @@
     return Object.keys(out).length ? out : null;
   }
 
+  // Row 249 review: the content key of one host tool message, so a cache can tell a message that changed in place from a
+  // fresh object with the same content. It joins what `localMessage`, `toolCallOf` and `toolResultOf` read of the message
+  // (as strings; missing fields are empty), and of a command's result the keys `commandMetadata` reads. Keep it in step
+  // with those three.
+  const KEY_SEP = '\u0001';
+  const part = (v) => (typeof v === 'string' || typeof v === 'number' ? String(v) : '');
+  // The key is kept per call for a turn's life, so it is a digest of the joined fields (its length and two FNV-1a passes with
+  // different seeds, 64 bits), not the fields themselves (a result's output alone may be 64 KB).
+  function digest(text) {
+    let a = 2166136261; let b = 0x811c9dc5 ^ 0x5bd1e995;
+    for (let i = 0; i < text.length; i += 1) { const c = text.charCodeAt(i); a = Math.imul(a ^ c, 16777619); b = Math.imul(b ^ c, 0x01000193) ^ (b >>> 13); }
+    return text.length.toString(36) + '.' + (a >>> 0).toString(36) + '.' + (b >>> 0).toString(36);
+  }
+  function stepKeyOf(message) {
+    const m = obj(message);
+    const c = obj(m.tool_call);
+    const r = obj(m.tool_result);
+    const exec = clean(r.tool_name, 80) === 'run_command' ? commandMetadata(r.metadata) : null;
+    return digest([m.id, m.role, m.kind, str(m.content).slice(0, LIMITS.content), m.status, m.terminal_subcode, m.timestamp, m.turn_id, m.parent_stream_id,
+      Number.isInteger(m.event_seq) && m.event_seq >= 0 ? m.event_seq : '', m.finalized_at || m.finalizedAt,
+      c.call_id, c.tool_name, c.status, c.summary, str(c.input_json).slice(0, LIMITS.inputJson),
+      r.call_id, r.tool_name, r.is_error === true ? '1' : '', r.error_code, r.duration_ms, str(r.output_text).slice(0, LIMITS.output), exec ? JSON.stringify(exec) : ''].map(part).join(KEY_SEP));
+  }
+
   // ---------------------------------------------------------- Jenny's edits as diffs (row 175, item 3)
 
   // The lines of a text as a diff reads them: no empty last line for a final newline, no carriage return.
@@ -253,7 +277,7 @@
     const list = (v, n, max, one) => (Array.isArray(v) ? v.slice(0, 100).map((x) => plainText(one(x), max)).filter(Boolean).slice(0, n) : []);
     const state = clean(p.transition || p.state || p.status, 40).toLowerCase();
     return { id: id(m.id), turn_id: id(m.turn_id), plan: { plan_id: id(p.plan_id), tool_call_id: id(p.tool_call_id), approval_id: id(p.approval_id),
-      title: plainText(p.title || p.summary, 120), summary: plainText(p.summary, 1200), steps: list(p.steps, 20, 300, (x) => (typeof x === 'string' ? x : obj(x).summary)),
+      title: plainText(p.title || p.summary, 120), summary: plainText(p.summary, 1200), steps: list(p.steps, 20, 400, (x) => (typeof x === 'string' ? x : obj(x).summary)),
       notes: plainText(p.notes, 4000), verification: plainText(typeof p.verification === 'string' ? p.verification : obj(p.verification).summary, 1200),
       feedback: plainText(p.feedback, 800), plan_edited: p.plan_edited === true, files_read: list(p.files_read, 20, 300, (x) => x),
       state: PLAN_STATES.has(state) ? state : 'pending', decided_by: id(p.decided_by), decided_at: clean(p.decided_at, 64) } };
@@ -319,5 +343,5 @@
     return out;
   }
 
-  return { toLocalMessages, planOf, liveMessage, liveToolMessages, nextEventSeq, clean, DROPPED_KINDS, STRIPPED_KEYS, LIMITS };
+  return { toLocalMessages, stepKeyOf, planOf, liveMessage, liveToolMessages, nextEventSeq, clean, DROPPED_KINDS, STRIPPED_KEYS, LIMITS };
 });

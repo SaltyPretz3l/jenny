@@ -449,7 +449,8 @@ test('the Models services drawer carries the Settings row and control tokens it 
   // The drawer is appended to <body>, outside .settings-view: without these its
   // dropdowns (the Add a provider preset list) lost height, border, fill and width.
   for (const file of ['styles/settings-rows.css', 'styles/settings-control-family.css']) {
-    assert.match(readRepoFile(file), /\.settings-view,\s*\n#modelServicesDrawer \{/, file);
+    // Row 250 may add other hosts of the same rows (.team-page) after the drawer in the same selector list.
+    assert.match(readRepoFile(file), /\.settings-view,\s*\n#modelServicesDrawer(?:,\s*\n[^{]+)? \{/, file);
   }
   assert.match(readRepoFile('renderer/shell/model-library/model-library-services.js'), /DRAWER_ID = 'modelServicesDrawer'/);
 });

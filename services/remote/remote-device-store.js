@@ -143,18 +143,19 @@ function createRemoteDeviceStore({ getSecureStore, now = Date.now, randomBytes =
   // JB-011: a revoke or Forget All whose write failed still holds here, until a
   // write succeeds. Every read filters by them, so the old cookie stays refused.
   const revokedPending = new Set();
-  let forgottenBefore = 0;
+  // A Forget All whose delete failed and whose devices could not be read either: every device
+  // stored now is held as forgotten until a write succeeds.
+  let forgetEveryStored = false;
 
   const readyStore = () => readyRemoteStore(getSecureStore);
 
   function pending() {
-    return revokedPending.size > 0 || forgottenBefore > 0;
+    return revokedPending.size > 0 || forgetEveryStored;
   }
 
-  // A device paired after a failed Forget All (a newer created_at) is kept.
+  // A device paired after a failed Forget All is kept: the hold names devices, not a time (JB-033).
   function withoutPending(record) {
-    const devices = record.devices.filter((device) => !revokedPending.has(device.device_id)
-      && !(forgottenBefore > 0 && device.created_at <= forgottenBefore));
+    const devices = forgetEveryStored ? [] : record.devices.filter((device) => !revokedPending.has(device.device_id));
     return devices.length === record.devices.length ? record : { schema: RECORD_SCHEMA, devices };
   }
 
@@ -184,7 +185,7 @@ function createRemoteDeviceStore({ getSecureStore, now = Date.now, randomBytes =
     }
     // Every record saved came through load(), which filtered the pending removals: they are on disk now.
     revokedPending.clear();
-    forgottenBefore = 0;
+    forgetEveryStored = false;
     cached = record;
   }
 
@@ -344,6 +345,8 @@ function createRemoteDeviceStore({ getSecureStore, now = Date.now, randomBytes =
   }
 
   function forgetAll() {
+    let known = null;
+    try { known = load().devices.map((device) => device.device_id); } catch { /* unreadable: hold every stored device */ }
     generation += 1;
     epochs.clear();
     cached = null;
@@ -352,12 +355,13 @@ function createRemoteDeviceStore({ getSecureStore, now = Date.now, randomBytes =
     } catch {
       // Not forgotten on disk: every device paired until now stays forgotten in
       // memory, and every open stream and request in flight is cut.
-      forgottenBefore = Math.max(now(), 1);
+      if (known) known.forEach((deviceId) => revokedPending.add(deviceId));
+      else forgetEveryStored = true;
       emit({ type: 'forgot_all' });
       throw remoteError('not_reachable', 'secure_store');
     }
     revokedPending.clear();
-    forgottenBefore = 0;
+    forgetEveryStored = false;
     cached = { schema: RECORD_SCHEMA, devices: [] };
     emit({ type: 'forgot_all' });
   }

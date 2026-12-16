@@ -115,7 +115,7 @@ impl Fake {
             windows,
             hits,
             foreground: Some(GAME),
-            password: None,
+            password: Some(false),
         }
     }
 
@@ -406,6 +406,8 @@ fn keys_go_only_to_the_granted_program_in_front_and_never_into_a_password_field(
     s.password = Some(true);
     assert_eq!(reason(check_keyboard(OPEN, &s, &e)), "password_field");
     s.password = None;
+    assert_eq!(reason(check_keyboard(OPEN, &s, &e)), "focus_unknown");
+    s.password = Some(false);
     s.foreground = Some(JENNY);
     assert_eq!(reason(check_keyboard(OPEN, &s, &e)), "denied");
     s.foreground = Some(OTHER);

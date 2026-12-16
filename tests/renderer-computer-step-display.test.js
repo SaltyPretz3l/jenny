@@ -48,6 +48,7 @@ test('a refused step names a short reason, and an unknown or missing reason read
     elevated: 'runs as administrator', window_gone: 'the window closed', wrong_program: 'a different program',
     secure_desktop: 'the screen is locked', never: "Jenny can't use that program", view_only: 'view only',
     too_many: 'too many programs', unanswerable: 'no one to ask',
+    focus_unknown: 'field not recognised', focus_moved: 'another window came up',
   };
   for (const [code, text] of Object.entries(reasons)) {
     assert.equal(display.computerStepDisplay(meta('refused', { refusal_reason: code })).failureSummary, `Didn't work: ${text}`, code);

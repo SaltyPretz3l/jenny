@@ -18,7 +18,6 @@
   const PREFS_KEY = 'jenny.idePdfSidebar.v1';
   // Bounds a hostile outline the same way MAX_PDF_PAGES bounds page views.
   const MAX_OUTLINE_NODES = 2000;
-  const CHEVRON = '<svg viewBox="0 0 16 16" width="10" height="10" aria-hidden="true"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>';
 
   function resolveModule(globalName, requirePath) {
     if (globalRef[globalName]) return globalRef[globalName];
@@ -191,7 +190,7 @@
           // A heading without a destination still opens and closes its children.
           disabled: !node.dest && !hasChildren,
           dataset: { 'ide-pdf-outline': node.id },
-          trustedHtml: `<span class="ide-pdf-outline-twisty${open ? ' ide-pdf-outline-twisty--open' : ''}" data-ide-pdf-twisty="${node.id}">${hasChildren ? CHEVRON : ''}</span>`
+          trustedHtml: `<span class="ide-pdf-outline-twisty" data-ide-pdf-twisty="${node.id}">${hasChildren ? `<span class="inv-disclosure-chevron${open ? ' is-open' : ''}" aria-hidden="true"></span>` : ''}</span>`
             + `<span class="ide-pdf-outline-title">${escapeHtml(title)}</span>`
             + `<span class="ide-pdf-outline-page">${node.page ? escapeHtml(labelOf(entry, node.page)) : ''}</span>`,
         });

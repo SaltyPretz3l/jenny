@@ -177,19 +177,46 @@ test('Readiness, all well: one status line, no chips, the checks inside a closed
   assert.equal(doc.querySelectorAll('.settings-control-tower-row').length, 6, 'no check sits outside the fold');
 });
 
-test('Readiness fold keeps its open state across a re-render', () => {
+test('Readiness fold keeps its open state across a re-render of the same kind, and a new kind starts closed', () => {
   const doc = new JSDOM('<!doctype html><body><div id="host"></div></body>').window.document;
   const host = doc.getElementById('host');
-  const model = buildSettingsControlTowerModel({ state: READY_STATE });
-  const paint = () => { host.innerHTML = renderSettingsControlTowerMarkup(model, { statusRow, actionButton, documentRef: doc }); };
-  paint();
-  assert.equal(host.querySelector('details').open, false);
-  host.querySelector('details').open = true;
-  paint();
-  assert.equal(host.querySelector('details').open, true, 'opened by the person, still open after the poll');
-  host.querySelector('details').open = false;
-  paint();
-  assert.equal(host.querySelector('details').open, false);
+  const ready = buildSettingsControlTowerModel({ state: READY_STATE });
+  const attention = buildSettingsControlTowerModel({ state: { ...READY_STATE, models: { status: { currentModel: '' } } } });
+  const paint = (model) => { host.innerHTML = renderSettingsControlTowerMarkup(model, { statusRow, actionButton, documentRef: doc }); };
+  const fold = () => host.querySelector('details');
+  for (const [model, kind] of [[ready, 'details'], [attention, 'ready']]) {
+    paint(model);
+    assert.equal(fold().dataset.readinessFold, kind);
+    assert.equal(fold().open, false, `${kind}: closed by default`);
+    fold().open = true;
+    paint(model);
+    assert.equal(fold().open, true, `${kind}: opened by the person, still open after the poll`);
+    fold().open = false;
+    paint(model);
+    assert.equal(fold().open, false, `${kind}: closed again stays closed`);
+  }
+  fold().open = true;
+  paint(ready);
+  assert.equal(fold().open, false, 'an open "Show what is ready" does not open "Show details"');
+  fold().open = true;
+  paint(attention);
+  assert.equal(fold().open, false, 'and the other way round');
+});
+
+test('Readiness fold summary carries the shared chevron, never a text glyph, and keeps the count apart', () => {
+  for (const model of [
+    buildSettingsControlTowerModel({ state: READY_STATE }),
+    buildSettingsControlTowerModel({ state: { ...READY_STATE, models: { status: { currentModel: '' } } } }),
+  ]) {
+    const doc = new JSDOM(renderSettingsControlTowerMarkup(model, { statusRow, actionButton })).window.document;
+    const fold = doc.querySelector('details.settings-readiness-fold');
+    assert.ok(fold.classList.contains('inv-disclosure'), 'opted in to the shared leading chevron');
+    assert.equal(doc.querySelectorAll('details').length, 1, 'one fold, so one chevron');
+    const summary = fold.querySelector('summary');
+    assert.doesNotMatch(summary.textContent, /[\u25B6-\u25BF\u2039\u203A\u276F\u2304\u02C5]/, 'no literal triangle or chevron glyph');
+    assert.equal(summary.querySelectorAll('.inv-disclosure-chevron').length, 0, 'the mark is the summary pseudo-element, not a span');
+    assert.match(summary.querySelector('.settings-fold-count').textContent, /^\d+ checks?$/);
+  }
 });
 
 test('Readiness, attention: only the attention items sit outside the fold, with a singular and plural line', () => {

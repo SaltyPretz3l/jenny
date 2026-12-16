@@ -160,6 +160,7 @@
   // The engine action in flight (D4 A): the word the badge shows and the label the button shows.
   function busyWords(action) {
     switch (action) {
+      case 'unload-llama':
       case 'unload-model': return { word: jt('healthPill.engine.busyUnloading', 'Unloading'), label: jt('healthPill.engine.unloadingLabel', 'Unloading…') };
       case 'load-default': return { word: jt('healthPill.engine.busyStarting', 'Starting'), label: jt('healthPill.engine.startingLabel', 'Starting…') };
       case 'retry-model': return { word: jt('healthPill.engine.busyRetrying', 'Retrying'), label: jt('healthPill.engine.retryingLabel', 'Retrying…') };
@@ -282,13 +283,13 @@
         tone: row.busy ? 'pending' : (state.toneLabel.tone || 'muted'),
         ariaLabel: jt('healthPill.engine.ariaLabel', 'Engine and graphics memory'),
         regions: {
-          head: buildEngineHead(engine, row.busy ? { tone: 'pending', text: row.busy.word } : engine.badge),
+          head: buildEngineHead(engine, row.busy && ex.busy !== 'unload-llama' ? { tone: 'pending', text: row.busy.word } : engine.badge),
           hint: hintLine(engine.hint),
           actions: row.html,
           memory: buildMemoryRegion(engine.memory),
           facts: facts.buildRemoteRegion(), // row 229 C7: the one Phones line, visible without opening Technical details
           ...shared,
-          tech: '<details class="workbench-health-popover-tech"><summary>' + escapeHtml(jt('healthPill.engine.tech', 'Technical details')) + '</summary>' + tech + '</details>',
+          tech: '<details class="workbench-health-popover-tech inv-disclosure"><summary>' + escapeHtml(jt('healthPill.engine.tech', 'Technical details')) + '</summary>' + tech + '</details>',
         },
       };
     }

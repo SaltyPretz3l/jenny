@@ -31,14 +31,14 @@ test('directional glyphs rendered by the chat chrome carry the RTL mirror class'
   assert.ok(skip.querySelector('svg.icon-mirror-rtl'), 'the error card skip arrow mirrors');
 
   const diff = fragment(fileDiffView.buildFileDiffMarkup({ path: 'src/a.js', diffId: 'diff-1', expandable: true }));
-  assert.ok(diff.querySelector('.file-diff-chevron.icon-mirror-rtl'), 'the file diff chevron mirrors');
+  assert.ok(diff.querySelector('.file-diff-chevron.inv-disclosure-chevron'), 'the file diff chevron is the shared span, which mirrors itself in RTL');
 
   const parsed = reviewFindings.parseReviewFindings(JSON.stringify({
     kind: 'review_findings', version: 1, scope: 'working tree', summary: '', counts: { high: 1, medium: 0, low: 0 }, dropped: 0, note: '',
     findings: [{ index: 1, severity: 'high', title: 'subtotal skips the first item', body: 'The loop starts at 1.', file: 'src/a.js', line: 7, end_line: 7, excerpt: null }],
   }));
   const block = fragment(reviewFindings.buildReviewFindingsBlockMarkup(parsed, { escapeHtml, toolCallId: 'call-1', sessionId: 'session-1' }));
-  assert.ok(block.querySelector('.review-finding-chevron.icon-mirror-rtl'), 'the review finding chevron mirrors');
+  assert.ok(block.querySelector('.review-finding-chevron.inv-disclosure-chevron'), 'the review finding chevron is the shared span, which mirrors itself in RTL');
 });
 
 test('the static chat textarea carries automatic direction', () => {

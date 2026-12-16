@@ -201,7 +201,9 @@ where
     let start = match tokio::time::timeout(options.start_timeout, reader.next_line()).await {
         Err(_) => return fail(&out, Reason::StartTimeout).await,
         Ok(LineRead::Eof) => return 0,
-        Ok(LineRead::TooLong) => return fail(&out, Reason::ProtocolInvalid).await,
+        Ok(LineRead::TooLong | LineRead::Error) => {
+            return fail(&out, Reason::ProtocolInvalid).await
+        }
         Ok(LineRead::Line(line)) => match parse_host_start(&line) {
             Ok(start) => start,
             Err(reason) => return fail(&out, reason).await,

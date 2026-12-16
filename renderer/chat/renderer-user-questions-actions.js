@@ -114,11 +114,11 @@
       userQuestionsRenderer?.syncUserQuestionsState?.(block);
     }
 
-    function markUserQuestionsStale(block) {
+    // sessionId is the chat that asked: the owner may be elsewhere when the refusal arrives (JB-027).
+    function markUserQuestionsStale(block, sessionId) {
       if (!block || block.dataset?.userQuestionsStale === 'true') {
         return;
       }
-      const sessionId = String(state?.currentSessionId || '').trim();
       const questionRef = String(block.dataset?.questionRef || '').trim();
       streamToolHandlers?.markUserQuestionsStale?.(sessionId, questionRef, {
         getSessionMessages,
@@ -172,7 +172,7 @@
             // window answered/declined, approval timeout). The stale receipt
             // is passive — also raise the explicit failure surface so the
             // user knows their answers were NOT delivered.
-            markUserQuestionsStale(block);
+            markUserQuestionsStale(block, originSessionId);
             showComposerActionError(
               new Error('These questions were already resolved or are no longer active.'),
               decline ? jt('chat.questions.declineFailedTitle', 'Decline Failed') : jt('chat.questions.submitFailedTitle', 'Submit Failed')
@@ -229,7 +229,7 @@
             && block.isConnected
             && originSessionId === currentSessionId
           ) {
-            markUserQuestionsStale(block);
+            markUserQuestionsStale(block, originSessionId);
           }
         })
         .catch(() => {

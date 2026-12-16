@@ -16,7 +16,11 @@ const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
 
-const { getGitContextForChat } = require('../services/backend/git-context-utils');
+const {
+  getGitContextForChat,
+  summarizePorcelainStatus,
+  porcelainLines,
+} = require('../services/backend/git-context-utils');
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -158,6 +162,51 @@ describe('getGitContextForChat — clean repo', () => {
   test('returns null when there are no changes', async () => {
     const result = await getGitContextForChat(tempDir);
     assert.equal(result, null);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Porcelain columns survive parsing (session review 2026-12-15)
+// ---------------------------------------------------------------------------
+
+describe('summarizePorcelainStatus keeps the leading status column', () => {
+  test('unstaged-only output counts nothing as staged', () => {
+    const lines = porcelainLines(' M a.css\n M b.css\n');
+    assert.equal(summarizePorcelainStatus(lines), '2 unstaged');
+  });
+
+  test('mixed output splits index and worktree columns', () => {
+    const lines = porcelainLines(' M a.css\r\nM  b.css\r\nMM c.css\r\n?? d.txt\r\n');
+    assert.equal(summarizePorcelainStatus(lines), '2 staged, 2 unstaged, 1 untracked');
+  });
+
+  test('empty output summarizes to nothing', () => {
+    assert.equal(summarizePorcelainStatus(porcelainLines('')), '');
+  });
+});
+
+describe('getGitContextForChat — unstaged-only repo', () => {
+  let tempDir;
+
+  before(() => {
+    tempDir = makeTempDir('unstaged');
+    gitInit(tempDir);
+    writeFile(tempDir, 'a.css', 'a {}\n');
+    writeFile(tempDir, 'b.css', 'b {}\n');
+    git(['add', '.'], tempDir);
+    git(['commit', '-m', 'initial'], tempDir);
+    writeFile(tempDir, 'a.css', 'a { color: red; }\n');
+    writeFile(tempDir, 'b.css', 'b { color: red; }\n');
+  });
+
+  after(() => {
+    removeTempDir(tempDir);
+  });
+
+  test('reports 2 unstaged and no staged file', async () => {
+    const result = await getGitContextForChat(tempDir);
+    assert.match(result, /Working tree: 2 unstaged$/m);
+    assert.ok(!result.includes('staged,'), `unexpected staged count:\n${result}`);
   });
 });
 

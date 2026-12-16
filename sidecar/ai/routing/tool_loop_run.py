@@ -238,6 +238,14 @@ class _ToolLoopRun(
         self._promise_nudged = False
         self._propose_nudged = False
         self._write_progress: Any | None = None
+        # pending_todos: the stale-checklist reminder and the end-of-turn closeout.
+        # A resumed leg seeds the reminder mark at the outcomes it carries.
+        self._checklist_reminders_sent = 0
+        self._checklist_reminder_mark = len(self.outcomes)
+        self._checklist_closeout_done = False
+        self._checklist_gate_next = False
+        self._checklist_set_aside_reply = ""
+        self._checklist_set_aside_mark = 0
         self._jenny_mutation_kernel: Any | None = None
         self._jenny_mutation_attribution: Any | None = None
         self._jenny_mutation_context_token: Any | None = None

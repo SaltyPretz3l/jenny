@@ -107,6 +107,7 @@ TAXONOMY: Mapping[str, str] = {
     # Policy, approval, mode, and containment refusals.
     error_codes.CMP_TOOL_APPROVAL_DENIED: "denied",
     error_codes.CMP_TOOL_OUTSIDE_WORKSPACE: "denied",
+    error_codes.CMP_TOOL_OUTSIDE_PROJECT_FILE: "denied",
     error_codes.CMP_TOOL_COMMAND_BLOCKED: "denied",
     error_codes.CMP_TOOL_SUBAGENT_DEPTH_LIMIT: "denied",
     error_codes.CMP_TOOL_SUBAGENT_MUTATING_REQUIRES_WORKTREE: "denied",

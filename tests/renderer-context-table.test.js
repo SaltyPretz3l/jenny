@@ -90,6 +90,8 @@ test('the open section: segmented bar, auto-compact line, the table, the rule wi
   const fold = host.querySelector('[data-context-fold="system_tools"]');
   assert.equal(fold.tagName, 'BUTTON');
   assert.equal(fold.getAttribute('aria-expanded'), 'false');
+  assert.equal(fold.querySelectorAll(':scope > .inv-disclosure-chevron').length, 1, 'one shared chevron, a direct child of the fold button');
+  assert.equal(host.querySelector('svg'), null, 'no private SVG chevron or caret');
   assert.ok(host.querySelector(`#${fold.getAttribute('aria-controls')}`).hidden, 'a closed row lists nothing');
   assert.match(host.querySelector('[data-row-key="context:row:not_loaded"]').textContent, /—/);
   const idle = dom(table.sessionBodyHtml(sessionRow(PREVIEW))).host.textContent;

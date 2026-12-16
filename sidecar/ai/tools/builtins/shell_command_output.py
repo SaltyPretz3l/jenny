@@ -21,6 +21,7 @@ from sidecar.ai.tools.distill import (
     select_filter,
 )
 from sidecar.ai.tools.sanitization import sanitize_tool_output_no_truncate
+from sidecar.ai.tools.tool_result_files import spill_name
 from sidecar.ai.tools.workspace_store import (
     GuardedWorkspaceStore,
     StoredObject,
@@ -48,7 +49,6 @@ def _redacted_streams(raw_stdout: str, raw_stderr: str) -> tuple[str, str]:
 def _persist_large_output(
     workspace: WorkspaceGuard,
     output: str,
-    job_id: str,
     *,
     force: bool = False,
     redacted: bool = False,
@@ -65,7 +65,9 @@ def _persist_large_output(
     if not force and len(safe_output) <= MAX_OUTPUT_CHARS:
         return None
     store = GuardedWorkspaceStore(workspace.require_root())
-    output_ref = store.resolve(WorkspaceStoreKind.TOOL_RESULTS, f"{job_id}.txt")
+    # Named like every other spill, so it carries the chat's tag and chat deletion
+    # removes it (JB-038).
+    output_ref = store.resolve(WorkspaceStoreKind.TOOL_RESULTS, spill_name("run"))
     try:
         return store.write_text_atomic(output_ref, safe_output)
     except ToolExecutionFailure:
@@ -165,7 +167,7 @@ def _prepare_command_output(  # noqa: PLR0913 - one call site per result shape.
         else (raw_stdout, raw_stderr, False)
     )
     full_path = _persist_large_output(
-        workspace, combined, output_id, force=distilled, redacted=True,
+        workspace, combined, force=distilled, redacted=True,
     )
     if not distilled:
         return payload_stdout, payload_stderr, full_path

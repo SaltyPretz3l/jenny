@@ -447,15 +447,19 @@ def attach_spill_note(  # noqa: PLR0913 - keyword-only
     tool_name: str,
     sanitized_output: str,
     truncated: bool,
+    session_id: str | None = None,
 ) -> None:
-    """Note a cut result saved in full; any note a tool's own metadata carried is dropped."""
+    """Note a cut result saved in full; any note a tool's own metadata carried is dropped.
+
+    No root (none bound, or a read-only or Plan turn) saves nothing and notes nothing.
+    """
     metadata.pop(SPILL_NOTE_KEY, None)
     if not truncated or not root:
         return
     # Only a cut result pays for the spill path, so it stays off the sidecar's start.
     from sidecar.ai.routing.tool_result_spill import save_cut_result
 
-    path = save_cut_result(root, result, tool_name, sanitized_output)
+    path = save_cut_result(root, result, tool_name, sanitized_output, session_id=session_id)
     if path is not None:
         metadata[SPILL_NOTE_KEY] = f"[full result saved to {path} (read it with read_file)]"
 
@@ -512,6 +516,8 @@ def tool_result_message(
             # resolve_current_date calendar), so the replayed row stays byte-identical to the
             # live one and the next turn's prompt cache still hits.
             ran_on=date.today().isoformat(),
+            workspace_changed=metadata.get("workspace_changed"),  # type: ignore[arg-type]
+            git_head_moved_to=metadata.get("git_head_moved_to"),  # type: ignore[arg-type]
         )
     else:
         framed_content = (

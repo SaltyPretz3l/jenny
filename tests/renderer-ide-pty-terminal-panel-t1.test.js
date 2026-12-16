@@ -291,6 +291,23 @@ test('T1: the theme maps the ANSI palette and selection tokens only when they re
   assert.equal(term.createOptions.minimumContrastRatio, 4.5, 'the contrast floor stays');
 });
 
+test('T1: a terminal started while the Workspace is hidden takes the palette and mono font when hosted in the chat', async (t) => {
+  const harness = createHarness();
+  t.after(() => harness.dispose());
+  const { panel, term, win } = buildT1Panel(harness);
+  let tokens = {}; // the hidden Workspace host resolves no tokens: xterm keeps its black default
+  win.getComputedStyle = () => ({ getPropertyValue: (name) => tokens[name] || '' });
+  panel.renderTerminalPanel();
+  await panel.startSession();
+  assert.equal(term.options.theme, undefined);
+  tokens = { '--bg-base': '#0f1925', '--text-secondary': '#c0c8d4', '--font-family-mono': '"Cascadia Code", monospace' };
+  const chatMount = win.document.createElement('div');
+  win.document.body.appendChild(chatMount);
+  assert.equal(panel.hostIn(chatMount), true);
+  assert.deepEqual(term.options.theme, { background: '#0f1925', foreground: '#c0c8d4' });
+  assert.equal(term.options.fontFamily, '"Cascadia Code", monospace');
+});
+
 test('T1: terminalScrollback is an integer clamped to 500..25000 in the renderer state (D1)', () => {
   const state = require('../renderer/features/renderer-ide-state');
   const scrollbackOf = (value) => state.applyPersistedState(state.createIdeUiState(), { terminalScrollback: value }).terminalScrollback;

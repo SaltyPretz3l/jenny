@@ -55,7 +55,10 @@
     return null;
   }
 
-  function renderAction(action) {
+  // Dialog actions are the shared .btn (owner 2026-12-15); the inv-step-modal-action classes stay as hooks.
+  // A danger dialog's primary action takes the shared danger variant.
+  var BTN_VARIANTS = { primary: true, secondary: true, ghost: true, danger: true };
+  function renderAction(action, tone) {
     var source = action && typeof action === 'object' ? action : {};
     var id = sanitizeToken(source.id, 'action');
     var label = String(source.label || '').trim();
@@ -63,7 +66,10 @@
       return '';
     }
     var variant = sanitizeToken(source.variant, 'secondary');
-    var className = 'inv-step-modal-action inv-step-modal-action--' + variant;
+    var look = BTN_VARIANTS[variant] ? variant : 'secondary';
+    if (tone === 'danger' && look === 'primary') look = 'danger';
+    var className = 'btn' + (look === 'secondary' ? '' : ' btn--' + look)
+      + ' inv-step-modal-action inv-step-modal-action--' + variant;
     var extraClassName = sanitizeClassName(source.className);
     if (extraClassName) {
       className += ' ' + extraClassName;
@@ -106,7 +112,7 @@
     var opts = options && typeof options === 'object' ? options : {};
     var id = sanitizeToken(opts.id, 'step-modal');
     var tone = sanitizeToken(opts.tone, 'default');
-    var actions = Array.isArray(opts.actions) ? opts.actions.map(renderAction).filter(Boolean) : [];
+    var actions = Array.isArray(opts.actions) ? opts.actions.map(function (action) { return renderAction(action, tone); }).filter(Boolean) : [];
     var status = String(opts.status || '').trim();
     var sectionClasses = sanitizeSectionClasses(opts.className);
     var footerLead = String(opts.footerLeadHtml || '');

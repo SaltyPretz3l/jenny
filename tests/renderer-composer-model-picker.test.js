@@ -230,7 +230,7 @@ test('thinking segments reflect support and drive the effort carrier', (t) => {
 
   harness.effortSelect.dataset.reasoningSupported = 'true';
   harness.picker.render();
-  const segments = [...harness.host.querySelectorAll('[data-picker-effort]')];
+  const segments = [...harness.host.querySelectorAll('[data-inv-segmented="pickerEffort"] .inv-segmented-option')];
   assert.deepEqual(segments.map((segment) => segment.textContent), ['Default', 'Off']);
   assert.deepEqual(segments.map((segment) => segment.getAttribute('aria-checked')), ['true', 'false']);
   assert.equal(segments[0].title, 'Model default (High)');
@@ -244,7 +244,7 @@ test('thinking segments reflect support and drive the effort carrier', (t) => {
   assert.equal(harness.popoverEl.hidden, false, 'segment click must not read as click-away');
   assert.equal(harness.document.activeElement, segments[1], 'focus stays on the clicked segment');
   assert.deepEqual(
-    [...harness.host.querySelectorAll('[data-picker-effort]')]
+    [...harness.host.querySelectorAll('[data-inv-segmented="pickerEffort"] .inv-segmented-option')]
       .map((segment) => segment.getAttribute('aria-checked')),
     ['false', 'true'],
   );
@@ -386,12 +386,12 @@ test('an effort-only lock disables the segments and drops clicks', (t) => {
     ],
   });
   openPicker(harness);
-  assert.ok(harness.host.querySelectorAll('[data-picker-effort]:not([disabled])').length === 2);
+  assert.ok(harness.host.querySelectorAll('[data-inv-segmented="pickerEffort"] .inv-segmented-option:not([disabled])').length === 2);
 
   // A save in flight locks only the effort carrier; the model stays unlocked.
   harness.effortSelect.setAttribute('aria-disabled', 'true');
   harness.picker.render();
-  const segments = [...harness.host.querySelectorAll('[data-picker-effort]')];
+  const segments = [...harness.host.querySelectorAll('[data-inv-segmented="pickerEffort"] .inv-segmented-option')];
   assert.ok(segments.every((segment) => segment.disabled));
   let changes = 0;
   harness.effortSelect.addEventListener('change', () => { changes += 1; });

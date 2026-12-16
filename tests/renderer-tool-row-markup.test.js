@@ -3,9 +3,9 @@ const assert = require('node:assert/strict');
 
 const {
   createTurnRowToolRenderUtils,
-  getToolStatusLabel,
   getToolStatusSeverity,
 } = require('../renderer/chat/renderer-turn-row-tool-render-utils');
+const toolCallUtils = require('../renderer/chat/tool-call-utils');
 const {
   createProjectionContextPipeline,
 } = require('../renderer/chat/renderer-render-pipeline-projection-context');
@@ -70,12 +70,12 @@ function buildResultRow(payloadOverrides = {}) {
 test('tool status labels delegate to the canonical tool-call-utils set', () => {
   // One label vocabulary across both tool-row families (quiet-timeline
   // overhaul): 'Error'/'Success'/'No result', never 'Errored'/'Completed'.
-  assert.equal(getToolStatusLabel('interrupted'), 'Interrupted');
-  assert.equal(getToolStatusLabel('abandoned'), 'No result');
-  assert.equal(getToolStatusLabel('errored'), 'Error');
-  assert.equal(getToolStatusLabel('completed'), 'Success');
-  assert.equal(getToolStatusLabel('blocked'), 'Blocked');
-  assert.equal(getToolStatusLabel('timed_out'), 'Timed out');
+  assert.equal(toolCallUtils.getStatusLabel('interrupted'), 'Interrupted');
+  assert.equal(toolCallUtils.getStatusLabel('abandoned'), 'No result');
+  assert.equal(toolCallUtils.getStatusLabel('errored'), 'Error');
+  assert.equal(toolCallUtils.getStatusLabel('completed'), 'Success');
+  assert.equal(toolCallUtils.getStatusLabel('blocked'), 'Blocked');
+  assert.equal(toolCallUtils.getStatusLabel('timed_out'), 'Timed out');
 });
 
 test('tool status severity splits danger, caution, and calm states', () => {
@@ -325,6 +325,7 @@ test('the minimal tool row puts the path after the verb in every view (row 221 C
   assert.deepEqual(parts.map((part) => part.className), ['tool-call-name', 'tool-call-status-cluster'],
     'the toggle holds the verb before the status cluster');
   assert.equal(toggle.querySelector('.tool-call-status-cluster .tool-call-disclosure') !== null, true, 'the caret closes the cluster');
+  assert.equal(toggle.querySelectorAll('.tool-call-disclosure.inv-disclosure-chevron--trailing').length, 1, 'one shared trailing chevron');
 
   // Layout: the rules are found by selector in the cascade, wherever their sheet is.
   const css = loadCascade();

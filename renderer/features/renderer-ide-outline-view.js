@@ -240,7 +240,7 @@
       rows.push(`<div class="${classes.join(' ')}" role="treeitem" aria-level="${depth + 1}"`
         + (hasChildren ? ` aria-expanded="${expanded ? 'true' : 'false'}"` : '')
         + ` data-ide-outline-key="${escapeHtml(symbol.key)}" style="--ide-tree-depth:${depth}" tabindex="-1" title="${escapeHtml(title)}">`
-        + `<span class="ide-tree-twisty" aria-hidden="true">${hasChildren ? (expanded ? '▾' : '▸') : ''}</span>`
+        + `<span class="ide-tree-twisty" aria-hidden="true">${hasChildren ? `<span class="inv-disclosure-chevron${expanded ? ' is-open' : ''}" aria-hidden="true"></span>` : ''}</span>`
         + `<span class="ide-tree-name">${escapeHtml(symbol.name)}</span></div>`);
       byKey.set(symbol.key, symbol);
       if (expanded) for (const child of symbol.children) rowMarkup(child, depth + 1, collapsed, rows, nav);

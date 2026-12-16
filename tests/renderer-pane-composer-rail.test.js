@@ -143,6 +143,7 @@ test('pane 0 keeps today\'s settings listener order with the rail listeners insi
     'composerModelSelect:change',
     'composerEffortSelect:change',
     'composerRunModeSlot:click',
+    'composerRunModeSlot:inv-segmented-change',
   ]);
 });
 
@@ -174,7 +175,8 @@ test('one pane: pane 0\'s carriers and run-mode slot render byte-identically (pi
   assert.equal(slot.firstElementChild.querySelector('.inv-chip-label').textContent, 'Ask');
   const segments = slot.lastElementChild;
   assert.equal(segments.classList.contains('composer-run-mode-segments'), true);
-  assert.deepEqual([...segments.querySelectorAll('[data-run-mode-option]')].map((node) => [node.getAttribute('data-run-mode-option'), node.getAttribute('aria-pressed')]),
+  assert.equal(segments.getAttribute('data-inv-segmented'), 'composer-run-mode');
+  assert.deepEqual([...segments.querySelectorAll('.inv-segmented-option')].map((node) => [node.getAttribute('data-value'), node.getAttribute('aria-checked')]),
     [['ask', 'true'], ['auto', 'false'], ['plan', 'false'], ['propose', 'false']]);
 });
 

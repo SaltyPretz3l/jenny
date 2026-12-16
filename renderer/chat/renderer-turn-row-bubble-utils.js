@@ -240,8 +240,7 @@
       }
       const text = String(payload.discard_text || '');
       const reasoning = String(payload.discard_reasoning_text || '');
-      return '<details class="chat-discarded-draft"><summary>'
-        + '<span class="chat-discarded-draft-chevron" aria-hidden="true">&#9654;</span>'
+      return '<details class="chat-discarded-draft inv-disclosure"><summary>'
         + `<span class="chat-discarded-draft-what">${escapeHtml(jt('chat.discardedDraft.summary', 'Draft discarded'))}</span>`
         + `<span class="chat-discarded-draft-reason">\u00b7 ${escapeHtml(discardReasonPhrase(payload.discard_reason))}</span>`
         + '</summary><div class="chat-discarded-draft-body">'

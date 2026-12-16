@@ -45,6 +45,7 @@
   };
   const PROJECT_SWITCHER_SCRIPTS = Object.freeze([
     ['renderer/features/renderer-project-menu.js', 'rendererProjectMenu'],
+    ['renderer/features/renderer-project-create.js', 'rendererProjectCreate'],
     ['renderer/features/renderer-project-switcher.js', 'rendererProjectSwitcher'],
   ]);
 
@@ -415,9 +416,7 @@
 
     // The shared project menu + switcher glue load on first use (no startup
     // <script> slot) and live once per window; every surface reaches them here.
-    function peekProjectSwitcher() {
-      return projectSwitcher;
-    }
+    function peekProjectSwitcher() { return projectSwitcher; }
 
     async function getProjectSwitcher() {
       if (projectSwitcher) return projectSwitcher;

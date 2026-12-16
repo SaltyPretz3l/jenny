@@ -66,6 +66,41 @@ async function neutralizedConfigArgs(cwd) {
 }
 
 /**
+ * Non-empty `git status --porcelain` (v1) lines with their leading status
+ * column intact.
+ *
+ * @param {string} text
+ * @returns {string[]}
+ */
+function porcelainLines(text) {
+  return String(text || '').split(/\r?\n/).filter((line) => line.length > 0);
+}
+
+/**
+ * "N staged, N unstaged, N untracked" for porcelain v1 lines (column X is the
+ * index, column Y the worktree). A file both staged and edited again counts in
+ * both. Returns '' when nothing applies.
+ *
+ * @param {string[]} lines
+ * @returns {string}
+ */
+function summarizePorcelainStatus(lines) {
+  let staged = 0;
+  let unstaged = 0;
+  let untracked = 0;
+  for (const line of lines) {
+    if (line.startsWith('??')) { untracked += 1; continue; }
+    if (/^[MADRCTU]/.test(line)) { staged += 1; }
+    if (/^.[MADRCTU]/.test(line)) { unstaged += 1; }
+  }
+  const parts = [];
+  if (staged) { parts.push(`${staged} staged`); }
+  if (unstaged) { parts.push(`${unstaged} unstaged`); }
+  if (untracked) { parts.push(`${untracked} untracked`); }
+  return parts.join(', ');
+}
+
+/**
  * Retrieve a compact git workspace context string suitable for
  * injection as a system message in chat context assembly.
  *
@@ -101,9 +136,15 @@ async function getGitContextForChat(workspaceRoot) {
     return null;
   }
 
-  const [branch, statusLines, diffStat, diffContent] = gitResults.map((value) => value.trim());
+  // Porcelain status keeps its leading column: " M x" is unstaged, "M  x" is
+  // staged. Trimming the whole output turned the first unstaged line into a
+  // staged one (session review 2026-12-15), so only line endings come off it.
+  const [rawBranch, rawStatus, rawDiffStat, rawDiffContent] = gitResults;
+  const [branch, diffStat, diffContent] = [rawBranch, rawDiffStat, rawDiffContent]
+    .map((value) => value.trim());
+  const statusLines = porcelainLines(rawStatus);
 
-  if (!statusLines && !diffStat && !diffContent) {
+  if (!statusLines.length && !diffStat && !diffContent) {
     return null;
   }
 
@@ -112,18 +153,9 @@ async function getGitContextForChat(workspaceRoot) {
     sections.push(`Branch: ${branch}`);
   }
 
-  if (statusLines) {
-    const lines = statusLines.split('\n');
-    const staged = lines.filter((l) => /^[MADRC]/.test(l)).length;
-    const unstaged = lines.filter((l) => /^.[MADRC]/.test(l)).length;
-    const untracked = lines.filter((l) => l.startsWith('??')).length;
-    const parts = [];
-    if (staged) { parts.push(`${staged} staged`); }
-    if (unstaged) { parts.push(`${unstaged} unstaged`); }
-    if (untracked) { parts.push(`${untracked} untracked`); }
-    if (parts.length) {
-      sections.push(`Working tree: ${parts.join(', ')}`);
-    }
+  const workingTree = summarizePorcelainStatus(statusLines);
+  if (workingTree) {
+    sections.push(`Working tree: ${workingTree}`);
   }
 
   if (diffStat) {
@@ -142,4 +174,6 @@ async function getGitContextForChat(workspaceRoot) {
 
 module.exports = {
   getGitContextForChat,
+  summarizePorcelainStatus,
+  porcelainLines,
 };

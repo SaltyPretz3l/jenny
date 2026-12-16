@@ -106,7 +106,7 @@ test('the pill shows the pinned model and a quiet Pinned, even before the sessio
 test('Thinking stays operable while the model list is locked', (t) => {
   const h = harness(t);
   h.open();
-  const high = h.host.querySelector('[data-picker-effort="high"]');
+  const high = h.host.querySelector('[data-inv-segmented="pickerEffort"] [data-value="high"]');
   assert.equal(high.disabled, false);
   high.click();
   assert.deepEqual(h.changes, ['high']);
@@ -190,7 +190,7 @@ test('an API model shows its plain name on the Default row and Min for its lowes
     'Default \u00b7 claude-haiku-5-5',
   );
   assert.deepEqual(
-    [...h.host.querySelectorAll('[data-picker-effort]')].map((segment) => segment.textContent),
+    [...h.host.querySelectorAll('[data-inv-segmented="pickerEffort"] .inv-segmented-option')].map((segment) => segment.textContent),
     ['Default', 'Min', 'Max'],
   );
 });
@@ -283,4 +283,51 @@ test('a team that is the only group still shows the notice, and a search that le
   again.value = 'loc1';
   again.dispatchEvent(new h.dom.window.Event('input', { bubbles: true }));
   assert.equal(h.host.querySelectorAll('.composer-model-picker-group-note').length, 0, 'no team row listed, no note');
+});
+
+// Row 255 (not a pin case: the main picker test file is at its line cap). One hairline between two visible groups,
+// carried by the later group's heading, whether it is a plain heading or a team's labelled group.
+const divided = (h) => [...h.host.querySelectorAll('.composer-model-picker-group--divided')].map((heading) => heading.textContent);
+const search = (h, query) => {
+  const field = h.host.querySelector('[data-picker-search]');
+  field.value = query;
+  field.dispatchEvent(new h.dom.window.Event('input', { bubbles: true }));
+};
+
+test('group hairlines: three groups draw two, two draw one, one group or no match draws none', (t) => {
+  const catalog = [...Array.from({ length: 4 }, (_, i) => ({ id: `qwen-loc${i}:7b`, engine_type: 'ollama' })),
+    ...Array.from({ length: 3 }, (_, i) => ({ id: `srv${i}:8b`, engine_type: 'vllm' })),
+    teamModel('Studio', 'qwen-zed:1b', 'team_s'), teamModel('Studio', 'yak:2b', 'team_s'), { id: 'zed-odd', engine_type: 'mock' }];
+  const h = harness(t, { pin: '', sessionId: 'other', preferred: 'gone:70b', catalog: [...catalog] });
+  h.modelSelect.append(new h.dom.window.Option('gone:70b', 'gone:70b'));
+  h.modelSelect.value = 'gone:70b';
+  h.open();
+  assert.deepEqual(divided(h), ['vLLM', 'Studio', 'Other'], 'every group after the first, the team inside its labelled group');
+  const list = h.host.querySelector('.composer-model-picker-list');
+  const firstHeading = list.querySelector('.composer-model-picker-group');
+  assert.equal(firstHeading.classList.contains('composer-model-picker-group--divided'), false, 'none before the first catalog group');
+  assert.deepEqual(optionIds(h).slice(0, 2), ['', 'gone:70b'], 'the Default and retained rows come first and draw none');
+  const team = list.querySelector('[role="group"]');
+  assert.ok(team.querySelector(':scope > .composer-model-picker-group--divided'), 'the team heading carries it inside its group');
+  assert.equal(team.querySelectorAll('.composer-model-picker-group-note').length, 1, 'the notice stays once');
+  search(h, 'qwen');
+  assert.deepEqual(divided(h), ['Studio'], 'two groups shown, the team later: one');
+  search(h, 'zed');
+  assert.deepEqual(divided(h), ['Other'], 'the team first: the hairline moves to the group after it');
+  assert.equal(h.host.querySelectorAll('.composer-model-picker-group-note').length, 1);
+  search(h, 'srv');
+  assert.deepEqual(divided(h), [], 'one group shown');
+  search(h, 'no-such-model');
+  assert.deepEqual(divided(h), [], 'no match');
+  search(h, '');
+  assert.deepEqual(divided(h), ['vLLM', 'Studio', 'Other'], 'clearing the search brings them back');
+  assert.equal(h.modelSelect.value, 'gone:70b', 'searching never changes the saved model');
+});
+
+test('a pinned model list keeps the same hairlines and its one active row', (t) => {
+  const h = harness(t, { pin: 'qwen3:27b', preferred: 'qwen3:27b', catalog: CLOUD_CATALOG });
+  h.open();
+  assert.deepEqual(divided(h), ['OpenRouter', 'Studio']);
+  assert.deepEqual([...h.host.querySelectorAll('.composer-model-picker-option.is-active')].map((row) => row.dataset.pickerModel), ['qwen3:27b']);
+  assert.equal(h.host.querySelectorAll('.composer-model-picker-check').length, 1, 'one check, on the saved model');
 });

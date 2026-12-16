@@ -3,16 +3,16 @@
  * (renderer-team-turn-pop.js) beside the chat, one quiet line per step under the heading, and one live line while the
  * turn runs. A line never opens in place: a click on it opens the panel at that step.
  *
- * The lines are other machines' output (a node's, a model's). They are not built here from that text: `read` runs the
- * turn's tool messages, already through the panel's whitelist (renderer-team-turn-adapter.js `toLocalMessages`),
- * through the panel's own body builder (`turnBodyHtml`: the local chat's row chain, then the panel's affordance sweep),
- * and keeps of each swept row only its header: the verb, the file's name as plain text, the words, the counts and the
- * status. No body, no caret, no link, no attribute of the row's toggle. A row's lazy details are dropped at once (a
- * line has nothing to open), so the local chat's bounded store of them is not spent on rows that never open.
+ * The lines are other machines' output (a node's, a model's). `read` takes the turn's tool messages, already through
+ * the panel's whitelist (renderer-team-turn-adapter.js `toLocalMessages`), projects each call with the local chat's
+ * own pure projector (renderer-team-turn-pop.js `turnRowsOf`) and draws each line's header from Local Chat's own header
+ * model (renderer/chat/tool-call-status.js toolRowHeaderModel, row 249) through tool-call-utils.js `buildToolHeaderInner`: the verb,
+ * the file's name as plain text, the words, the counts and the status. No body, no caret, no link, no row key, and no
+ * Local markup is rendered or queried, so a change to Local's row markup cannot erase a line. No lazy details are kept.
  *
  * An answered approval is a note on its step (`noteHtml`: Local Chat's `.tool-call-approval-note`, with who and when),
- * in the turn's lines (`workHtml`) and on the panel's rows (`applyNotes`). Pure markup builders apart from `read`,
- * which needs a document; no conversation state lives here (which turn is open, the panel): the controller owns it. */
+ * in the turn's lines (`workHtml`) and on the panel's rows (`applyNotes`). Pure markup builders and pure data (`read`
+ * needs no document); no conversation state lives here (which turn is open, the panel): the controller owns it. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
     module.exports = factory(require('./renderer-team-turn-pop'));
@@ -36,36 +36,28 @@
   let nodeButton;
   const actionButton = (o) => ((globalThis.inventory || 0).actionButton || nodeButton || (nodeButton = require('../inventory/action-button')))(o);
   const tools = () => load('toolCallUtils', '../chat/tool-call-utils');
+  const stepKey = (m) => { const a = load('rendererTeamTurnAdapter', './renderer-team-turn-adapter'); return a ? a.stepKeyOf(m) : ''; };
   const receipts = () => load('rendererApprovalReceipts', '../chat/renderer-approval-receipts');
 
   const str = (v) => (typeof v === 'string' ? v : '');
   const cut = (text, max) => (text.length <= max ? text : Array.from(text).slice(0, max).join(''));
   const STEP_KINDS = new Set(['tool_use', 'tool_result']);
-  const KEY_SUFFIX = '|steps'; // the lines' own row keys: never the panel's, whose rows do open
+  const SEP = '\u0002';
   const NOTE = '<!--note-->';
   const ANSWERED = 'data-team-answered';
   const LIMITS = Object.freeze({ rows: 200, path: 255, words: 240 });
-  const CHEVRON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 6.5 3.5 3.5 3.5-3.5"/></svg>';
+  const CHEVRON = '<span class="inv-disclosure-chevron" aria-hidden="true"></span>';
   const STOP_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="4.5" y="4.5" width="7" height="7" rx="1"/></svg>';
   const DOTS = Object.freeze({ live: 'active', asks: 'pending', failed: 'error' });
   const EMPTY = Object.freeze({ count: 0, sentence: '', lines: null, failed: 0, notRun: null, rows: Object.freeze([]) });
 
   /** The tool messages among a turn's local-shape messages (the adapter's): what `read` draws. */
   const stepMessages = (messages) => (Array.isArray(messages) ? messages : []).filter((m) => m && STEP_KINDS.has(m.kind));
-
-  // "+12" or "−3" (U+2212) as a count, or null.
-  function countOf(node) {
-    const digits = node ? str(node.textContent).replace(/\D/g, '') : '';
-    return digits && digits.length <= 9 ? Number(digits) : null;
-  }
-  function linesOf(row) {
-    const additions = countOf(row.querySelector('.tool-call-line-add'));
-    const deletions = countOf(row.querySelector('.tool-call-line-remove'));
-    return additions === null || deletions === null ? null : { additions, deletions };
-  }
+  const plain = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
+  const callIdOf = (m) => str((plain(m.tool_call) || plain(m.tool_result) || {}).call_id);
 
   // Row 145 C8: what a finished command's step says besides the command: its box (a copy nothing was kept of) or the files it
-  // changed in the project. `facts`: call id -> the result's closed metadata. No workspace known: the command alone.
+  // changed in the project (the result's closed metadata, renderer-team-turn-adapter.js `commandMetadata`). No workspace known: the command alone.
   function commandWords(words, meta) {
     const base = words.replace(/\s*\(exit -?\d+\)$/, '');
     if (meta.workspace === 'disposable_copy') return jt('team.conv.stepRunCopy', '{words} · isolated copy, nothing kept', { words: base });
@@ -73,67 +65,143 @@
     return meta.changed_files === 0 ? jt('team.conv.stepRunSyncedNone', '{words} · changed no files', { words: base })
       : jtn('team.conv.stepRunSynced', meta.changed_files, { words: base }, '{words} · changed {count} file', '{words} · changed {count} files');
   }
-  // The closed metadata of each finished command in the turn's local-shape messages (renderer-team-turn-adapter.js `commandMetadata`).
-  function commandFacts(list) {
-    const facts = new Map();
+
+  // A turn's tool messages by call: [{ id, use, result }] in the order each call first appears.
+  function groupsOf(list) {
+    const groups = new Map();
     for (const m of list) {
-      const r = m && m.tool_result;
-      if (r && r.tool_name === 'run_command' && r.metadata && r.call_id) facts.set(r.call_id, r.metadata);
+      const id = callIdOf(m);
+      if (!id) continue;
+      const g = groups.get(id) || { id, use: null, result: null };
+      if (m.tool_call && !g.use) g.use = m; else if (m.tool_result && !g.result) g.result = m;
+      groups.set(id, g);
     }
-    return facts;
+    return Array.from(groups.values());
   }
 
-  // One swept row as a line: { id, html } with the note's place marked, and the run member the heading counts.
-  function lineOf(row, doc, names, facts) {
-    const header = row.querySelector('.tool-call-row-header');
-    const toggle = header ? header.querySelector('.tool-call-row-toggle') : null;
-    if (!toggle) return null;
-    const id = cut(str(row.getAttribute('data-tool-call-id')), 200);
-    const status = cut(str(row.getAttribute('data-tool-status')), 40);
-    const isError = row.getAttribute('data-is-error') === 'true';
-    const inner = toggle.cloneNode(true);
-    inner.querySelectorAll('.tool-call-disclosure').forEach((node) => node.remove());
-    // The file's name: what the sweep left beside the toggle, as text.
-    const path = cut(Array.from(header.children).filter((el) => el !== toggle).map((el) => str(el.textContent).trim()).filter(Boolean).join(' '), LIMITS.path);
-    const verb = inner.querySelector('.tool-call-name');
-    if (path && verb) { // "Write Cargo.toml": the name follows the verb (row 221 D3 A)
-      const span = doc.createElement('span');
-      span.className = 'team-step__path';
-      span.setAttribute('dir', 'auto');
-      span.textContent = path;
-      verb.after(span);
-    }
-    const cluster = inner.querySelector('.tool-call-status-cluster');
-    const mark = doc.createComment('note');
-    if (cluster) cluster.prepend(mark); else inner.append(mark);
-    const meta = facts.get(id);
-    const said = meta ? inner.querySelector('.tool-call-row-summary') : null;
-    if (said) said.textContent = commandWords(str(said.textContent), meta);
-    const name = cut(str((inner.querySelector('.tool-call-name') || {}).textContent).trim(), 80);
-    const api = tools();
-    const tool = names.get(id) || name;
-    const lines = api && typeof api.toolRunMemberLines === 'function' ? api.toolRunMemberLines(tool, status, isError, linesOf(row)) : null;
-    return { id, inner: inner.innerHTML, className: str(row.getAttribute('class')), status, isError,
-      member: { tool, toolLabel: name, label: path ? name + ' ' + path : name, status, isError, lines } };
+  /** The host's tool messages of one turn, each call (its use and its result) through the panel's whitelist once:
+   * { key, messages(liveOf) }. `key` joins the calls' content keys (renderer-team-turn-adapter.js `stepKeyOf`), so it
+   * changes when a message changed in place and not when a page brings fresh objects of the same content. `messages`
+   * returns the local-shape messages: `cache` (a Map the caller keeps per turn: call id -> { use, result, key, local })
+   * hands back the same objects while a call's key holds, so `read`'s per-call cache holds across a long turn's
+   * updates. `liveOf(saved)`: the running tools with no saved row (local-shape, fresh objects each time); a call's key
+   * is its id, tool, event_seq and state, so they hold too. A call no longer in the turn leaves the cache. */
+  function localSteps(hostMessages, cache) {
+    const entries = cache instanceof Map ? cache : new Map();
+    const calls = groupsOf(stepMessages(hostMessages)).map((g) => {
+      const e = entries.get(g.id);
+      return { g, key: e && !e.live && e.use === g.use && e.result === g.result ? e.key : [g.use, g.result].map((m) => (m ? stepKey(m) : '')).join(SEP) };
+    });
+    return { key: calls.map((c) => c.key).join(SEP + SEP), messages(liveOf) {
+      const out = [];
+      const seen = new Set();
+      const take = (id, key, make, extra) => {
+        seen.add(id);
+        let e = entries.get(id);
+        if (e && e.key === key && Boolean(e.live) === Boolean(extra.live)) Object.assign(e, extra);
+        else entries.set(id, e = { key, ...extra, local: make() });
+        out.push(...e.local);
+      };
+      for (const { g, key } of calls) take(g.id, key, () => turnPop.toLocalMessages([g.use, g.result].filter(Boolean)), { use: g.use, result: g.result });
+      for (const m of typeof liveOf === 'function' ? liveOf(out) : []) {
+        const c = plain(m.tool_call) || {};
+        take(callIdOf(m), ['live', c.tool_name, c.status, m.event_seq].join(SEP), () => [m], { live: true });
+      }
+      for (const id of Array.from(entries.keys())) if (!seen.has(id)) entries.delete(id);
+      return out;
+    } };
+  }
+
+  const seqOf = (g) => (g.use || g.result).event_seq;
+  // The turn's call and result rows by call id, built once per read for a retried-slip check (tool-call-status.js `isRetriedValidationSlip`).
+  function slipIndex(rows) {
+    const index = new Map();
+    rows.forEach((row, at) => {
+      if (!row || !row.payload) return;
+      const id = row.tool_call_id || row.payload.tool_call_id;
+      const e = index.get(id) || { callRow: null, resultRow: null, at: -1 };
+      if (/^tool_(call|step)$/.test(row.kind)) e.callRow = e.callRow || row;
+      else if (row.kind === 'tool_result' && !e.resultRow) Object.assign(e, { resultRow: row, at });
+      index.set(id, e);
+    });
+    return index;
+  }
+
+  // One call's rows and header models, from its own messages only (no other call's, no markup).
+  function projectCall(g, turnId, live, hm) {
+    const projected = turnPop.turnRowsOf({ messages: [g.use, g.result].filter(Boolean), turnId, live });
+    const rows = projected ? projected.rows : [];
+    const local = projected ? projected.local : [];
+    const { pairedResultRowByCallRow, consumedResultRows } = hm.pairToolResultRows(rows);
+    const handoff = load('rendererTurnRowInteractiveCards', '../chat/renderer-turn-row-interactive-cards');
+    const calls = rows.filter((row) => /^tool_(call|step)$/.test(str(row && row.kind)) && !consumedResultRows.has(row)
+      && !(handoff && handoff.isHiddenHandoffRow(row, pairedResultRowByCallRow.get(row) || null)));
+    return { rows, local, calls: calls.map((row) => ({ row, paired: pairedResultRowByCallRow.get(row) || null })) };
+  }
+
+  // One step as a line: { id, inner (with the note's place marked), className, status, isError, member }.
+  function lineOf(model, api, hm) {
+    const parts = hm.summaryPartsOf(model);
+    const path = cut(parts.path.trim(), LIMITS.path);
+    const meta = model.rawToolName === 'run_command' ? plain(model.canonicalResult && model.canonicalResult.metadata) : null;
+    const words = meta ? commandWords(parts.words, meta) : parts.words;
+    const inner = api.buildToolHeaderInner(hm.headerInnerFields(model), { escapeHtml, disclosure: false,
+      renderReviewChangesAffordance: () => NOTE, // the note's place: the cluster's affordance slot (after any line counts)
+      ...hm.headerInnerHelpers(model, escapeHtml),
+      // "Write Cargo.toml": the file's name follows the verb (row 221 D3 A), as text.
+      renderSummary: (summary) => (path ? '<span class="team-step__path" dir="auto">' + escapeHtml(path) + '</span>' : '')
+        + (summary ? '<span class="tool-call-summary tool-call-row-summary">' + escapeHtml(words) + '</span>' : ''),
+    });
+    const member = hm.runMemberOf({ toolName: model.rawToolName, payload: model.payload, status: model.shownStatus, isError: model.isError, metadata: model.metadata,
+      durationMs: model.resultPayload && model.resultPayload.duration_ms, startedAtMs: api.isToolRunLiveStatus(model.shownStatus) && model.liveElapsed ? model.liveElapsed.startedAtMs : 0 }, api);
+    return { id: cut(str(model.callId), 200), inner, className: model.rowClassName, status: cut(str(model.shownStatus), 40), isError: model.isError, member };
   }
 
   /** A turn's steps, read once per change: { count, sentence, lines ({ additions, deletions } | null), failed, notRun,
    * rows: [{ id, inner, className, status, isError }] }. `messages`: the turn's local-shape tool messages
-   * (`stepMessages`); `live`: the turn is running. Without a document, or with nothing the chain could draw, no rows. */
-  function read({ messages, doc, sessionKey, turnId, live = false } = {}) {
+   * (`stepMessages`); `live`: the turn is running. Row 249: built from structured data alone (tool-call-status.js toolRowHeaderModel),
+   * never from the panel's markup, and no lazy details are kept. `cache` (a Map the caller keeps per turn): each call's
+   * rows and line, reused while its messages are the same objects (a call with its result also when `live` changes), so a
+   * long turn is not projected again per new call. Calls sort by event_seq when every one has it, else as they first appear. */
+  function read({ messages, turnId, live = false, cache = null } = {}) {
     const list = stepMessages(messages);
-    if (!list.length || !doc || typeof doc.createElement !== 'function' || !turnPop) return EMPTY;
+    const hm = load('toolCallStatus', '../chat/tool-call-status').toolRowHeaderModel;
+    const api = tools();
+    if (!list.length || !hm || !api || !turnPop || typeof turnPop.turnRowsOf !== 'function') return EMPTY;
     let found;
     try {
-      const holder = doc.createElement('template');
-      holder.innerHTML = turnPop.turnBodyHtml({ messages: list, doc, sessionKey: str(sessionKey) + KEY_SUFFIX, turnId, live, skipLazyDetailRegistration: true });
-      const names = new Map(list.filter((m) => m.tool_call).map((m) => [str(m.tool_call.call_id), str(m.tool_call.tool_name)]));
-      const facts = commandFacts(list);
-      found = Array.from(holder.content.querySelectorAll('.tool-call-row')).slice(0, LIMITS.rows).map((row) => lineOf(row, doc, names, facts)).filter(Boolean);
+      const groups = groupsOf(list);
+      if (groups.every((g) => Number.isInteger(seqOf(g)))) groups.sort((a, b) => seqOf(a) - seqOf(b));
+      const memo = cache instanceof Map ? cache : new Map();
+      const seen = new Set();
+      const projected = groups.map((g) => {
+        seen.add(g.id);
+        const hit = memo.get(g.id);
+        if (hit && hit.use === g.use && hit.result === g.result && (g.result || hit.live === live)) return hit;
+        const next = { use: g.use, result: g.result, live, ...projectCall(g, turnId, live, hm), lines: null };
+        memo.set(g.id, next);
+        return next;
+      });
+      for (const id of Array.from(memo.keys())) if (!seen.has(id)) memo.delete(id);
+      const turnRows = projected.flatMap((p) => p.rows);
+      found = [];
+      let index = null;
+      for (const p of projected) {
+        // A CMP-LOOP-0016 slip reads by the calls after it (the turn's rows), so its line is never kept.
+        const slip = p.calls.some((c) => hm.isValidationSlip(c.paired));
+        if (!p.lines || slip) {
+          if (slip && !index) index = slipIndex(turnRows);
+          const messageById = new Map(p.local.map((m) => [m.id, m]));
+          p.lines = p.calls.map((c) => hm.resolveToolCallHeaderModel(c.row, p.local, { pairedToolResultRow: c.paired, messageById, turnRows, slipIndex: index }, { toolCallUtils: api }))
+            .filter(Boolean).map((model) => lineOf(model, api, hm));
+        }
+        found.push(...p.lines);
+        if (found.length >= LIMITS.rows) break;
+      }
+      found = found.slice(0, LIMITS.rows);
     } catch (_error) { found = []; }
     if (!found.length) return EMPTY;
-    const api = tools();
-    const sum = api && typeof api.summarizeToolRun === 'function' ? api.summarizeToolRun(found.map((line) => line.member), 'ledger') : null;
+    const sum = typeof api.summarizeToolRun === 'function' ? api.summarizeToolRun(found.map((line) => line.member), 'ledger') : null;
     const sentence = sum ? str(sum.sentence) || (sum.live ? str(sum.liveLabel) : '') : '';
     return { count: found.length, sentence: cut(sentence, LIMITS.words), lines: sum && sum.lines ? sum.lines : null, failed: sum ? sum.failedCount : 0,
       notRun: sum && sum.notRunCount > 0 ? sum.notRun : null, rows: found.map(({ id, inner, className, status, isError }) => ({ id, inner, className, status, isError })) };
@@ -213,6 +281,11 @@
     return '<p class="team-pop-waits" role="status"><span class="status-dot status-dot--pending" aria-hidden="true"></span><span dir="auto">'
       + escapeHtml(jt('team.conv.panelWaits', 'Waiting for approval · {what}. Answer it above the message box.', { what: words })) + '</span></p>';
   }
+  /** Row 249 D4: the panel's one line while Jenny's questions wait; the one card that answers them is in the conversation. */
+  function asksHtml() {
+    return '<p class="team-pop-waits" role="status"><span class="status-dot status-dot--pending" aria-hidden="true"></span><span dir="auto">'
+      + escapeHtml(jt('team.conv.panelAsks', 'Waiting for an answer to Jenny\u2019s questions. Answer them in the conversation.')) + '</span></p>';
+  }
 
   /** The notes on the panel's own rows (`rootNode`: its scroller), after each of its draws: the row of each call id in
    * `notes` gets its note as the last child of its header (a line of its own under the step: the panel is narrow, and
@@ -236,5 +309,5 @@
     }
   }
 
-  return { stepMessages, read, noteHtml, detailsHtml, workHtml, liveLineHtml, waitsHtml, applyNotes };
+  return { stepMessages, localSteps, slipIndex, read, noteHtml, detailsHtml, workHtml, liveLineHtml, waitsHtml, asksHtml, applyNotes };
 });

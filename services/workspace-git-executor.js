@@ -14,6 +14,9 @@ const { maskTokensInText } = require('./backend/sanitize-spawn-env');
 const { WORKSPACE_GIT_ERROR_CODES, workspaceGitError } = require('./workspace-git-errors');
 
 const WORKSPACE_GIT_TIMEOUT_MS = 10000;
+// A commit runs the repository's hooks (a pre-commit check can take tens of
+// seconds), so it gets its own budget instead of the quick-read timeout.
+const WORKSPACE_GIT_COMMIT_TIMEOUT_MS = 60_000;
 // getDiff/getLog can be large; bound generously here and char-truncate in the
 // service rather than risk an ENOBUFS on a big working-tree diff.
 const WORKSPACE_GIT_MAXBUFFER_BYTES = 8 * 1024 * 1024;
@@ -56,10 +59,33 @@ function buildPathspecCommand(args, paths) {
   };
 }
 
+// A failed commit, most specific first. Hook names come last: a hook's own
+// output may mention a lock or identity, and git's own text for those wins.
+const COMMIT_FAILURE_PATTERNS = [
+  ['nothing_to_amend', /nothing to amend|you have nothing to amend/i],
+  ['identity_missing', /author identity unknown|please tell me who you are|unable to auto-detect email|empty ident name/i],
+  ['lock_held', /index\.lock|another git process seems to be running/i],
+  ['signing_failed', /gpg failed to sign|failed to write commit object|error: ssh-keygen/i],
+  ['hook_failed', /pre-commit|commit-msg|prepare-commit-msg|hook declined|husky/i],
+];
+
+function classifyCommitFailure(result, text) {
+  if (result?.reason === 'timed_out') return 'timed_out';
+  if (result?.reason === 'aborted') return '';
+  for (const [reason, pattern] of COMMIT_FAILURE_PATTERNS) {
+    if (pattern.test(text)) return reason;
+  }
+  return '';
+}
+
 function classifyExpectedOutcome(op, result) {
   const text = `${result?.stdout || ''}\n${result?.stderr || ''}\n${result?.message || ''}`.slice(0, 16_000);
   if (op === 'commit' && /nothing to commit|no changes added|nothing added to commit/i.test(text)) {
     return 'nothing_to_commit';
+  }
+  if (op === 'commit') {
+    const failure = classifyCommitFailure(result, text);
+    if (failure) return failure;
   }
   if (op === 'stash' && /no local changes to save/i.test(text)) return 'nothing_to_stash';
   if (op === 'stash' && /no stash entries|no stash found/i.test(text)) return 'nothing_to_pop';
@@ -95,11 +121,17 @@ async function runWorkspaceGit(cwd, args, {
   // filters can detach descendants, so callback/close or a root-tree kill is
   // not a containment receipt. Resource-admitted production callers use the
   // contained Git runner instead.
-  return { ...result, message: maskTokensInText(result.message), cleanupConfirmed: false };
+  return {
+    ...result,
+    message: maskTokensInText(result.message),
+    ...(typeof result.detail === 'string' ? { detail: maskTokensInText(result.detail) } : {}),
+    cleanupConfirmed: false,
+  };
 }
 
 module.exports = {
   runWorkspaceGit,
+  WORKSPACE_GIT_COMMIT_TIMEOUT_MS,
   MAX_COMMIT_MESSAGE_CHARS,
   MAX_STASH_MESSAGE_CHARS,
   buildPathspecCommand,

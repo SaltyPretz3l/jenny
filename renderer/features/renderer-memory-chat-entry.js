@@ -13,7 +13,6 @@
   // saved or pending write, with Undo while the operation can still be undone.
   // The memory text never enters the markup; only the tool's bounded text_preview does.
   const MEMORY_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.5 2.5h7v11L8 11l-3.5 2.5z"/></svg>';
-  const CARET_ICON = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 4 4 4-4 4"/></svg>';
   const RENDERED_STATUSES = new Set(['saved', 'pending_approval']);
   const RENDERED_ACTIONS = new Set(['remember', 'update', 'forget']);
   // An undo the store refuses for these reasons can never succeed: the memory changed since.
@@ -157,7 +156,7 @@
     const header = `<span class="notes-chat__icon" aria-hidden="true">${MEMORY_ICON}</span>`
       + `<span class="notes-chat__title">${escapeHtml(title)}</span>`
       + `<span class="notes-chat__meta">${escapeHtml(previews)}</span>`
-      + `<span class="notes-chat__caret" aria-hidden="true">${CARET_ICON}</span>`;
+      + '<span class="notes-chat__caret inv-disclosure-chevron" aria-hidden="true"></span>';
     return `<div class="notes-chat__group" data-memory-notes-group="${escapeHtml(groupId)}"${sessionAttr}>`
       + collapsible.trigger({ id: groupId, open, className: 'notes-chat__row notes-chat__row--memory notes-chat__group-header', children: header })
       + collapsible.content({ id: groupId, open, className: 'notes-chat__group-rows', children: list.map((entry) => entry.markup).join('') })

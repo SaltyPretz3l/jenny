@@ -1,7 +1,8 @@
 /* Header markup for the Home dashboard calendar widget. Pure function: the
- * live region, range label, Agenda|Week|Month view toggle, navigation, New,
+ * live region, range label, Agenda|Week|Month view switch, navigation, New,
  * and overflow popover — HTML string out, no state, no IPC, no
- * listeners (the controller owns delegation via the data-* hooks). Split out of
+ * listeners (the controller owns delegation via the data-* hooks, and the
+ * view switch's change event through bindViewSwitch). Split out of
  * the controller to keep it under the per-file line ceiling. Interactive nodes
  * are inventory action-buttons (raw form controls are forbidden here).
  */
@@ -18,6 +19,14 @@
   const windowRef = typeof globalThis !== 'undefined' ? globalThis : {};
   const escapeHtml = ((typeof globalThis !== 'undefined' && globalThis.stringUtils)
     || (typeof require === 'function' ? require('../../shared/string-utils') : null)).escapeHtml;
+
+  // The Agenda | Week | Month switch is the shared segmented control, resolved on use so script order does not matter.
+  function resolveSegmented(deps) {
+    return deps?.segmentedControl
+      || windowRef.inventory?.segmentedControl
+      || windowRef.inventorySegmentedControl
+      || (typeof require === 'function' ? require('../inventory/segmented-control') : null);
+  }
 
   function resolveActionButton(deps) {
     if (typeof deps?.actionButton === 'function') {
@@ -38,11 +47,12 @@
     return gridModule ? gridModule.formatWeekRangeLabel(weekStart) : '';
   }
 
-  function buildToolbarMarkup({ weekStart, feeds, mode, now, actionButton, popover: popoverOverride, gridModule, monthModule } = {}) {
+  function buildToolbarMarkup({ weekStart, feeds, mode, now, actionButton, popover: popoverOverride, gridModule, monthModule, segmentedControl } = {}) {
     const button = resolveActionButton({ actionButton });
+    const segmented = resolveSegmented({ segmentedControl });
     const popover = popoverOverride
       || (typeof windowRef.inventoryPopover === 'function' ? windowRef.inventoryPopover : null);
-    if (!button || !gridModule || !popover) {
+    if (!button || !gridModule || !popover || !segmented) {
       return '';
     }
     const safeFeeds = Array.isArray(feeds) ? feeds : [];
@@ -61,21 +71,18 @@
       + `<span class="cal-toolbar__range">${escapeHtml(rangeLabel({ weekStart, now, mode, gridModule, monthModule }))}</span>`
       + '</div>'
       + '<div class="cal-toolbar__actions">'
-      // Segmented Agenda | Week | Month toggle (aria-pressed marks the active view).
-      + '<div class="cal-toolbar__views" role="group" aria-label="' + escapeHtml(jt('dashboard.calendar.toolbar.viewLabel', 'Calendar view')) + '">'
-      + button({
-        variant: 'ghost', size: 'sm', label: jt('dashboard.calendar.toolbar.agenda', 'Agenda'), className: 'cal-toolbar__view',
-        ariaPressed: mode === 'agenda', dataset: { 'cal-view': 'agenda' },
+      // Agenda | Week | Month: a pick arrives as inv-segmented-change (id cal-view); the controller applies it.
+      + segmented({
+        id: 'cal-view',
+        className: 'inv-segmented--compact cal-toolbar__views',
+        ariaLabel: jt('dashboard.calendar.toolbar.viewLabel', 'Calendar view'),
+        value: mode,
+        options: [
+          { value: 'agenda', label: jt('dashboard.calendar.toolbar.agenda', 'Agenda') },
+          { value: 'week', label: jt('dashboard.calendar.toolbar.week', 'Week') },
+          { value: 'month', label: jt('dashboard.calendar.toolbar.month', 'Month') },
+        ],
       })
-      + button({
-        variant: 'ghost', size: 'sm', label: jt('dashboard.calendar.toolbar.week', 'Week'), className: 'cal-toolbar__view',
-        ariaPressed: mode === 'week', dataset: { 'cal-view': 'week' },
-      })
-      + button({
-        variant: 'ghost', size: 'sm', label: jt('dashboard.calendar.toolbar.month', 'Month'), className: 'cal-toolbar__view',
-        ariaPressed: mode === 'month', dataset: { 'cal-view': 'month' },
-      })
-      + '</div>'
       + button({ variant: 'ghost', size: 'sm', label: jt('dashboard.calendar.toolbar.today', 'Today'), ariaLabel: mode === 'month' ? jt('dashboard.calendar.toolbar.jumpToday', 'Jump to today') : jt('dashboard.calendar.toolbar.jumpWeek', 'Jump to this week'), className: 'cal-toolbar__today', dataset: { 'cal-nav': 'today' } })
       + button({ variant: 'ghost', size: 'sm', label: '‹', ariaLabel: mode === 'month' ? jt('dashboard.calendar.toolbar.scrollBack', 'Scroll back') : jt('dashboard.calendar.toolbar.previousWeek', 'Previous week'), className: 'cal-toolbar__nav-btn', dataset: { 'cal-nav': 'prev' } })
       + button({ variant: 'ghost', size: 'sm', label: '›', ariaLabel: mode === 'month' ? jt('dashboard.calendar.toolbar.scrollForward', 'Scroll forward') : jt('dashboard.calendar.toolbar.nextWeek', 'Next week'), className: 'cal-toolbar__nav-btn', dataset: { 'cal-nav': 'next' } })
@@ -109,5 +116,17 @@
       ;
   }
 
-  return { buildToolbarMarkup };
+  // A pick on the view switch arrives as inv-segmented-change (id cal-view). The switch is redrawn with the
+  // view, so the picked option's selector is handed on to keep the keyboard on it. Delegated handlers are
+  // installed on the document when the page has not done so (tests render without the inventory barrel).
+  const VIEWS = ['agenda', 'week', 'month'];
+  function bindViewSwitch(body, onPick, deps) {
+    resolveSegmented(deps)?.initSegmentedHandlers?.(body.ownerDocument || windowRef.document);
+    body.addEventListener('inv-segmented-change', (event) => {
+      const { id, value } = event.detail || {};
+      if (id === 'cal-view' && VIEWS.includes(value)) onPick(value, `[data-inv-segmented="cal-view"] [data-value="${value}"]`);
+    });
+  }
+
+  return { buildToolbarMarkup, bindViewSwitch };
 });

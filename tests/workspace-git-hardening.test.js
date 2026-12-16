@@ -64,11 +64,17 @@ test('wide-037: warning stderr cannot mask typed no-op outcomes from stdout', as
 });
 
 test('wide-037: commit messages are bounded before process execution', async () => {
-  const exec = async (_cwd, args) => scopeResult(args) || { success: true, stdout: '' };
-  await assert.rejects(
-    () => createService(exec).commit({ message: 'x'.repeat(10_001) }),
-    /cannot exceed 10000 characters/
-  );
+  const commits = [];
+  const exec = async (_cwd, args) => {
+    if (args.includes('commit')) commits.push(args);
+    return scopeResult(args) || { success: true, stdout: '' };
+  };
+  // A typed refusal the Git panel can explain (WORKSPACE_GIT_PANEL_SPEC C1); git never runs.
+  const res = await createService(exec).commit({ message: 'x'.repeat(10_001) });
+  assert.equal(res.ok, false);
+  assert.equal(res.reason, 'message_too_long');
+  assert.match(res.message, /cannot exceed 10000 characters/);
+  assert.deepEqual(commits, []);
 });
 
 test('wide-037: stash messages reject oversize input instead of silently truncating it', async () => {

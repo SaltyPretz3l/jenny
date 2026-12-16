@@ -210,20 +210,6 @@
   font: inherit;
   font-size: var(--font-size-body);
   line-height: 1.5;
-  /* Match the app's slim dark scrollbar instead of the default OS chrome. */
-  scrollbar-width: thin;
-  scrollbar-color: var(--widget-scrollbar-color) transparent;
-}
-
-.dashboard-scratchpad .inv-text-field-control::-webkit-scrollbar {
-  width: 10px;
-}
-
-.dashboard-scratchpad .inv-text-field-control::-webkit-scrollbar-thumb {
-  background: var(--widget-scrollbar-color);
-  border: 3px solid transparent;
-  border-radius: var(--radius-pill);
-  background-clip: padding-box;
 }
 
 .dashboard-scratchpad .inv-text-field-control:focus-visible {
@@ -258,8 +244,6 @@
   gap: var(--space-2);
   overflow-x: auto;
   padding-bottom: 2px;
-  scrollbar-width: thin;
-  scrollbar-color: var(--widget-scrollbar-color) transparent;
 }
 
 /* Note tabs follow the IDE bottom-panel tab idiom exactly: a squared,

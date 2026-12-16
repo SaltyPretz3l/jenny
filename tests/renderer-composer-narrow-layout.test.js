@@ -54,8 +54,8 @@ function splitMinimumPaneWidth() {
 function readSegments(page) {
   return page.evaluate(() => {
     const group = document.querySelector('#chatPane0 .composer-settings-group').getBoundingClientRect();
-    return [...document.querySelectorAll('#chatPane0 .composer-run-mode-segment')].map((segment) => {
-      const label = segment.querySelector('.composer-run-mode-segment-label');
+    return [...document.querySelectorAll('#chatPane0 .composer-run-mode-segments .inv-segmented-option')].map((segment) => {
+      const label = segment.querySelector('.inv-segmented-option-label');
       const text = label.firstChild;
       const split = [];
       const pattern = /\S+/g;

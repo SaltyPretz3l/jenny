@@ -136,7 +136,9 @@
 
 .ide-debug-twisty {
   flex: none;
-  inline-size: 12px;
+  display: inline-flex;
+  align-self: center;
+  inline-size: 16px;
   color: var(--text-muted);
 }
 

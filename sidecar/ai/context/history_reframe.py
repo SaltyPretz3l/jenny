@@ -81,6 +81,8 @@ def reframe_tool_history_messages(
                 if message.get("is_error") is not True else None
             ),
             ran_on=_string_field(envelope.get("ran_on")),
+            workspace_changed=envelope.get("workspace_changed"),  # type: ignore[arg-type]
+            git_head_moved_to=_string_field(envelope.get("git_head_moved_to")),
         )
         prepared.append(row)
     return prepared

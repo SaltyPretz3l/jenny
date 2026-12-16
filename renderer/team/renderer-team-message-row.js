@@ -338,11 +338,22 @@
   // dropped row. The last message takes the tab stop when none has it.
   function patchRows(scroll, nodes, items, fill, onDrop) {
     const keep = new Set(items.map((item) => item.key));
+    // Audit M3: the focus was on a row (or in it) that goes: it moves to the nearest message that stays, else the log.
+    const doc = scroll.ownerDocument;
+    const focused = doc.activeElement && scroll.contains(doc.activeElement) ? doc.activeElement : null;
+    let order = null; // the rows in order, copied only when the focused one goes
+    let lost = -1;
     for (const [key, el] of nodes) {
       if (keep.has(key)) continue;
+      if (focused && el.contains(focused)) { order = [...scroll.children]; lost = order.indexOf(el); }
       el.remove();
       nodes.delete(key);
       onDrop(key);
+    }
+    if (lost >= 0) {
+      const stays = (el) => el.isConnected && el.classList.contains('team-msg');
+      const near = order.slice(lost + 1).find(stays) || order.slice(0, lost).reverse().find(stays) || null;
+      if (near) { for (const row of scroll.querySelectorAll('.team-msg[tabindex="0"]')) row.tabIndex = -1; near.tabIndex = 0; near.focus(); } else scroll.focus();
     }
     let ref = scroll.firstElementChild;
     for (const item of items) {

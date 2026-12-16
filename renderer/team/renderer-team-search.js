@@ -36,6 +36,10 @@
  *   a row clears.
  *   Clearing (Esc or X) brings the lists back as they were and the focus to
  *   where it was before the search began, else to the field.
+ * - Audit N1 (narrow window, where the search is a screen of its own): "Back to #channel" leads the screen; Esc or X
+ *   clears the text and keeps the focus in the field, Esc on an empty field (and Back) shows the channel again, its
+ *   scroll position as it was, with the focus on the header's search button. A wide window: Esc on an empty field
+ *   puts the focus on that button.
  * - Row 223 Phase 7 (C11, spec 3.3): outside a direct conversation the box asks the host's `search` (limit 20, `kinds` only
  *   for a kind other than All, `before` for Load more): channel messages, Project Chat messages, decisions, the brief and
  *   file names, newest first, files after the dated rows. The kinds control (All | Messages | Chats | Decisions | Files)
@@ -93,7 +97,8 @@
   function createSearch({ root, lists, panel, ctx, call, hostWords, onJump, onState, names, teamId }) {
     const doc = root.ownerDocument;
     const placeholder = jt('team.search.placeholderAll', 'Search names and messages');
-    root.innerHTML = textField({ className: 'search-shell rail-search-field team-search', placeholder, ariaLabel: placeholder, spellcheck: false })
+    root.innerHTML = inv().actionButton({ size: 'sm', className: 'team-search__back', dataset: { 'team-search': 'back' }, label: '…' })
+      + textField({ className: 'search-shell rail-search-field team-search', placeholder, ariaLabel: placeholder, spellcheck: false })
       + '<div class="team-results" role="region" aria-label="' + escapeHtml(jt('team.search.results', 'Search results')) + '">'
       + '<div class="team-results__goto"></div><div class="team-results__rows"></div><p class="team-results__note" aria-live="polite"></p><div class="team-results__foot"></div></div>';
     const input = root.querySelector('.inv-text-field-control');
@@ -103,6 +108,7 @@
     label.insertAdjacentHTML('beforeend', inv().actionButton({ plain: true, className: 'team-icon-btn team-search__clear', title: jt('team.search.clear', 'Clear the search (Esc)'),
       ariaLabel: jt('team.search.clearLabel', 'Clear the search'), dataset: { 'team-search': 'clear' }, trustedHtml: CLEAR }));
     const clearButton = root.querySelector('.team-search__clear');
+    const backButton = root.querySelector('.team-search__back');
     const region = root.querySelector('.team-results');
     const rowsBox = root.querySelector('.team-results__rows');
     const gotoBox = root.querySelector('.team-results__goto');
@@ -129,6 +135,7 @@
     let wasOnline = Boolean(ctx().online);
     let wasDirect = Boolean(ctx().direct);
     let disposed = false;
+    let seen = null; // { log, channelId, top }: the shown channel's log, as last scrolled while it was on screen (N1)
     let drawnRows = '';
     let drawnGoto = '';
 
@@ -224,6 +231,56 @@
       const more = footHtml();
       if (foot.innerHTML !== more) foot.innerHTML = more;
       if (status === 'searching' && found) region.dataset.busy = 'true'; else delete region.dataset.busy;
+    }
+
+    // ---- N1: back to the channel
+    const shell = () => root.closest('.team-shell');
+    const logOf = (box) => box && box.querySelector('.team-main [data-team-region="timeline"] .team-scroll');
+    // The channel Back names: the shown one when it is a channel or conversation of this team's list, else none.
+    function backTarget() {
+      const c = ctx();
+      return c && c.channelId && (c.direct || (typeof c.listed === 'function' && c.listed(c.channelId))) ? { id: c.channelId, title: c.channelTitle } : null;
+    }
+    function drawBack() {
+      const target = backTarget();
+      backButton.hidden = !target;
+      const label = target ? jt('team.search.backTo', 'Back to {channel}', { channel: target.title }) : '';
+      if (backButton.textContent !== label) backButton.textContent = label;
+    }
+    // The search is a screen of its own: the window is narrow (Back is on screen, so is the list screen).
+    function narrow() {
+      const box = shell();
+      return Boolean(box && box.dataset.screen === 'list' && !backButton.hidden && typeof backButton.checkVisibility === 'function' && backButton.checkVisibility());
+    }
+    function onScrolled(event) {
+      const log = event.target;
+      if (disposed || !log || !log.classList || !log.classList.contains('team-scroll')) return;
+      // A channel's log is built with its frame (renderer-team-tab-frame.js), so its channel is read once per log, not per scroll.
+      if (seen && seen.log === log) { seen.top = log.scrollTop; return; }
+      if (log.clientHeight > 0 && log.closest('.team-main')) seen = { log, channelId: ctx().channelId, top: log.scrollTop };
+    }
+    function triggerButton() { return root.ownerDocument.querySelector('.team-shell [data-team-region="head"] [data-team-tab-action="search"]'); }
+    // Ends the search and shows the channel again (`screen`: from the list screen), with its scroll and the focus on the search button.
+    function goBack(screen) {
+      const target = backTarget();
+      const trigger = triggerButton();
+      if (!screen && !trigger) return false;
+      before = null;
+      input.value = '';
+      drop();
+      if (screen && target) {
+        const go = inv().actionButton.createElement(doc, { plain: true }); // the tab's own control for a channel: it shows the channel screen
+        go.hidden = true;
+        go.dataset.teamChannel = target.id;
+        root.appendChild(go);
+        go.click();
+        go.remove();
+        const log = logOf(shell());
+        if (seen && seen.channelId === target.id && log && log.clientHeight > 0 && log.scrollTop !== seen.top) log.scrollTop = seen.top;
+      }
+      const again = triggerButton();
+      if (again && !again.disabled) again.focus();
+      return true;
     }
 
     // Shows or hides the list in place of the lists, keeping the column's scroll for when they come back.
@@ -339,10 +396,11 @@
 
     function clear() {
       const back = before;
+      const stay = narrow(); // the search is the screen: the field keeps the focus, a second Esc leaves
       before = null;
       input.value = '';
       drop();
-      if (back && back.isConnected && !root.contains(back) && typeof back.focus === 'function') back.focus(); else input.focus();
+      if (!stay && back && back.isConnected && !root.contains(back) && typeof back.focus === 'function') back.focus(); else input.focus();
     }
 
     // A channel message jumps as it always did (its match); the others hand the tab a plain intent (renderer-team-search-rows.js).
@@ -368,6 +426,7 @@
       if (target.classList.contains('team-result')) { choose(target); return; }
       const action = target.dataset.teamSearch;
       if (action === 'clear') clear();
+      else if (action === 'back') goBack(true);
       else if (action === 'more' && found && found.next) ask(found.query, { cursor: found.next, force: true });
       else if (action === 'retry' && lastFailed && wanted) ask(wanted, { cursor: lastFailed.cursor, force: true });
     }
@@ -378,7 +437,8 @@
       const result = row && row.classList.contains('team-result') ? row : null;
       if (event.target !== input && !row) return;
       if (event.key === 'Escape') {
-        if (!chatWrites.isCloseKey(event) || (!row && !input.value)) return;
+        if (!chatWrites.isCloseKey(event)) return;
+        if (!row && !input.value) { if (goBack(narrow())) event.preventDefault(); return; }
         event.preventDefault();
         clear();
         return;
@@ -407,12 +467,16 @@
     root.addEventListener('click', onClick);
     root.addEventListener('keydown', onKeydown);
     root.addEventListener('inv-segmented-change', onKinds);
+    const box = shell();
+    if (box) box.addEventListener('scroll', onScrolled, { capture: true, passive: true });
+    drawBack();
 
     return {
       active,
       // Ctrl+F and the header button: the field focused with its text selected; `from` had the focus.
       focus(from) {
         if (disposed) return;
+        drawBack();
         if (!active() && from && from !== doc.body && !root.contains(from)) before = from;
         input.focus();
         input.select();
@@ -426,6 +490,7 @@
       // A chat change for this frame's team: `cleared` resets; connected again asks an offline search once.
       update(change) {
         if (disposed) return;
+        drawBack();
         if (change && change.type === 'cleared') { input.value = ''; before = null; drop(); return; }
         const direct = Boolean(ctx().direct);
         if (direct !== wasDirect) { // the scope changed: the results are cleared and the query is asked again
@@ -449,6 +514,7 @@
         root.removeEventListener('click', onClick);
         root.removeEventListener('keydown', onKeydown);
         root.removeEventListener('inv-segmented-change', onKinds);
+        if (box) box.removeEventListener('scroll', onScrolled, true);
       },
     };
   }

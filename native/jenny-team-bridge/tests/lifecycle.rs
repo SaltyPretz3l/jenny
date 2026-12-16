@@ -5,9 +5,11 @@ mod common;
 use std::time::Duration;
 
 use common::*;
-use jenny_team_bridge::RunOptions;
+use jenny_team_bridge::{run_host_with, run_member_with, RunOptions};
 use serde_json::json;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use std::pin::Pin;
+use std::task::{Context, Poll};
+use tokio::io::{AsyncBufRead, AsyncRead, AsyncReadExt, AsyncWriteExt, ReadBuf};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn stop_closes_everything_and_stopped_is_last() {
@@ -84,6 +86,44 @@ async fn end_of_input_before_start_exits_zero_silently() {
         let (code, rest) = bridge.finish().await;
         assert_eq!(code, 0);
         assert!(rest.is_empty());
+    }
+}
+
+/// An input whose reads fail.
+struct Failing;
+
+impl AsyncRead for Failing {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        _: &mut Context<'_>,
+        _: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        Poll::Ready(Err(std::io::Error::other("broken pipe")))
+    }
+}
+
+impl AsyncBufRead for Failing {
+    fn poll_fill_buf(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<std::io::Result<&[u8]>> {
+        Poll::Ready(Err(std::io::Error::other("broken pipe")))
+    }
+
+    fn consume(self: Pin<&mut Self>, _: usize) {}
+}
+
+/// A failing input before `start` is a protocol failure, not a quiet end of input.
+#[tokio::test]
+async fn an_input_error_before_start_fails_with_protocol_invalid() {
+    for host in [true, false] {
+        let (tx, mut lines) = tokio::sync::mpsc::channel(8);
+        let code = if host {
+            run_host_with(Failing, tx, options()).await
+        } else {
+            run_member_with(Failing, tx, options()).await
+        };
+        assert_eq!(code, 2, "host: {host}");
+        let line = lines.recv().await.expect("an error line");
+        let line: serde_json::Value = serde_json::from_str(&line).expect("JSON");
+        assert_eq!(line, json!({ "t": "error", "reason": "protocol_invalid" }));
     }
 }
 

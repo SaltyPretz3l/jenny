@@ -649,8 +649,8 @@ test('shared palette semantics keep the Home orbit-field and Settings shell wire
     'reasoning row styling should not hardcode motion durations in transition/animation usages');
   // The nav rail is a flush column (no panel surface); its theme wiring is the
   // active-item surface token and the shared rail divider between groups.
-  assertUses(settings, '.settings-nav-item.active', 'background', /var\(--settings-shell-nav-item-active-bg\)/,
-    'active settings nav item should consume the shared nav active surface token');
+  assertUses(settings, '.settings-nav-item.active', 'background', /var\(--rail-current-bg\)/,
+    'active settings nav item should consume the shared current-row token');
   assertUses(settings, '.settings-nav-group + .settings-nav-group', 'border-top', /var\(--rail-divider\)/,
     'settings nav groups should be separated by the shared rail divider token');
   // 2026-07 open-sections polish: section cards are flush (no panel surface);
@@ -764,14 +764,14 @@ test('Chats and Settings share a flat rail visual contract without reviving acti
   ]) {
     assertToken(foundation, `--${token}`, /./, `foundation exposes --${token}`);
   }
-  assertToken(foundation, '--settings-shell-nav-item-active-bg', 'var(--rail-selected-bg)', 'Settings aliases active navigation to the shared neutral selection token');
+  assertToken(foundation, '--rail-current-bg', /var\(--accent\) 14%/, 'Settings, Chats and Team share the accent current-row fill (row 250)');
   assert.ok(shellChrome.rulesFor('.rail-search-field').length > 0);
   assert.ok(mentions(shellChrome, /renderer\/inventory\/assets\/search\.svg/).length > 0);
-  assertUses(settingsNav, '.settings-nav-item.active', 'background', /var\(--settings-shell-nav-item-active-bg\)/);
+  assertUses(settingsNav, '.settings-nav-item.active', 'background', /var\(--rail-current-bg\)/);
 
   const selectedRules = chats.rulesFor('.session-row.active').filter((rule) => rule.selectors.includes('.session-row.active:is(:hover, :focus-within)'));
   assert.ok(selectedRules.length > 0, 'the selected row shares one rule with its hover form');
-  assert.ok(selectedRules.some((rule) => new Map(rule.declarations).get('background')?.includes('var(--session-row-selected-bg)')));
+  assert.ok(selectedRules.some((rule) => new Map(rule.declarations).get('background')?.includes('var(--rail-current-bg)')));
   assert.deepEqual(selectedRules.flatMap((rule) => rule.declarations).filter(([prop, value]) => /border-left|box-shadow|glow|sidebar-active-rail/.test(`${prop}: ${value}`)), []);
   assert.deepEqual(mentions(chats, /--sidebar-active-rail|\.conversation-state-badge/), []);
   assertToken(foundation, '--font-size-2xl', 'var(--font-size-title)', 'title alias');

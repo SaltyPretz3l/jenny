@@ -1,26 +1,24 @@
-/* renderer/inventory/inventory-segmented.css
-   Segmented control (pill group for closed 2-4 enums). Calm treatment:
-   soft accent fill on the selected segment, no solid-accent text surfaces,
-   so the 9-palette sweep only has to vet one low-risk color pair. */
+/* Segmented control: 8 px track and ONE 6 px fill that segmented-control.js slides under the
+   selection. Until it has measured (first paint, a hidden group) the selected option paints it. */
 
 .inv-segmented {
+  --inv-segmented-fill-bg: color-mix(in srgb, var(--accent) 16%, transparent);
+  --inv-segmented-fill-border: color-mix(in srgb, var(--accent) 42%, var(--border-default));
+  position: relative;
   display: inline-flex;
   align-items: stretch;
   gap: 2px;
   padding: 2px;
   border: 1px solid var(--border-strong);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-base);
   background: var(--widget-action-bg);
 }
 
-.inv-segmented--disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
 .inv-segmented-option {
+  position: relative;
+  z-index: 1;
   border: 1px solid transparent;
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-sm);
   background: transparent;
   padding: var(--space-1) var(--space-4);
   font-size: var(--font-size-body);
@@ -36,17 +34,52 @@
     color var(--motion-duration-fast) var(--motion-ease-standard);
 }
 
+/* An option's icon sits before its label (the composer's run modes). */
+.inv-segmented-icon {
+  display: inline-flex;
+  vertical-align: middle;
+  margin-inline-end: var(--space-2);
+}
+
+/* Reserves the bold width: the selected weight never shifts a neighbour. */
+.inv-segmented-option::after {
+  content: attr(data-label);
+  display: block;
+  height: 0;
+  visibility: hidden;
+  font-weight: 600;
+}
+
 .inv-segmented-option:hover:not(:disabled):not(.inv-segmented-option--on) {
   color: var(--text-primary);
   background: color-mix(in srgb, var(--text-primary) 6%, transparent);
 }
 
 .inv-segmented-option--on {
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
-  border-color: color-mix(in srgb, var(--accent) 42%, var(--border-default));
+  background: var(--inv-segmented-fill-bg);
+  border-color: var(--inv-segmented-fill-border);
   color: var(--text-primary);
+  font-weight: 600;
 }
 
+/* The one fill; paint only, the value has already committed. */
+.inv-segmented-fill {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  box-sizing: border-box;
+  border: 1px solid var(--inv-segmented-fill-border);
+  border-radius: var(--radius-sm);
+  background: var(--inv-segmented-fill-bg);
+  transition: 220ms cubic-bezier(.3, 0, .15, 1);
+}
+
+.inv-segmented--fill .inv-segmented-option--on {
+  background: transparent;
+  border-color: transparent;
+}
+
+.inv-segmented--disabled,
 .inv-segmented-option:disabled {
   opacity: 0.45;
   cursor: not-allowed;
@@ -57,25 +90,18 @@
   outline-offset: 1px;
 }
 
+/* Compact is a size only: the selection is the same accent fill and edge as the full control (row 250). */
 .inv-segmented--compact {
   min-height: 24px;
-  border-radius: var(--radius-sm);
 }
 
 .inv-segmented--compact .inv-segmented-option {
   padding: 2px 9px;
-  border-radius: var(--radius-xs);
   font-size: var(--font-size-footnote);
   line-height: 1.35;
 }
 
-.inv-segmented--compact .inv-segmented-option--on {
-  border-color: transparent;
-  background: var(--rail-selected-bg);
-}
-
-/* Swatch mode (palette picker): a row of colour dots, no track. Each option's
-   aria-label and title carry its name. */
+/* Swatch mode (palette picker): colour dots, no track; aria-label and title carry the name. */
 .inv-segmented--swatch {
   display: flex;
   flex-wrap: wrap;
@@ -86,7 +112,6 @@
 }
 
 .inv-segmented--swatch .inv-segmented-option {
-  position: relative;
   box-sizing: border-box;
   width: 22px;
   height: 22px;
@@ -132,7 +157,7 @@
 }
 
 @media (forced-colors: active) {
-  .inv-segmented--compact .inv-segmented-option--on {
+  .inv-segmented:not(.inv-segmented--swatch) .inv-segmented-option--on {
     border-color: Highlight;
     background: Highlight;
     color: HighlightText;
@@ -141,5 +166,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .inv-segmented-option { transition: none; }
+  .inv-segmented-option,
+  .inv-segmented-fill { transition: none; }
 }

@@ -5,6 +5,7 @@
       require('./renderer-monitor-tool-utils'),
       require('./renderer-error-recovery-utils'),
       require('../inventory/codeblock'),
+      require('../inventory/badge'),
       require('../inventory/action-button'),
       require('./renderer-file-diff-view'),
       require('./renderer-file-diff-bindings'),
@@ -17,6 +18,7 @@
     root.rendererMonitorToolUtils || {},
     root.rendererErrorRecoveryUtils || {},
     root.inventoryCodeBlock || {},
+    root.inventoryBadge || null,
     root.inventoryActionButton || null,
     root.rendererFileDiffView || {},
     root.rendererFileDiffBindings || {},
@@ -27,6 +29,7 @@
   monitorToolUtils,
   errorRecoveryUtils,
   inventoryCodeBlock,
+  inventoryBadge,
   inventoryActionButton,
   fileDiffView,
   fileDiffBindings,
@@ -495,8 +498,11 @@
         }));
       }
       if (exitCode != null || timedOut) {
-      const label = exitCode != null ? (timedOut ? jt('chat.toolDetail.exitTimedOut', 'exit {code} (timed out)', { code: Number(exitCode) }) : jt('chat.toolDetail.exitCode', 'exit {code}', { code: Number(exitCode) })) : jt('chat.toolDetail.timedOut', 'timed out');
-        parts.push(`<div class="bash-exit-badge ${Number(exitCode) === 0 && !timedOut ? 'bash-exit-success' : 'bash-exit-error'}">${escapeHtml(label)}</div>`);
+        const label = exitCode != null ? (timedOut ? jt('chat.toolDetail.exitTimedOut', 'exit {code} (timed out)', { code: Number(exitCode) }) : jt('chat.toolDetail.exitCode', 'exit {code}', { code: Number(exitCode) })) : jt('chat.toolDetail.timedOut', 'timed out');
+        const tone = Number(exitCode) === 0 && !timedOut ? 'success' : 'danger';
+        parts.push(typeof inventoryBadge === 'function'
+          ? inventoryBadge({ tone, size: 'sm', text: label, className: 'bash-exit-badge' })
+          : `<span class="inv-badge inv-badge--sm inv-badge--${tone} bash-exit-badge">${escapeHtml(label)}</span>`);
       }
       return parts.join('');
     }

@@ -837,3 +837,76 @@ test('actionButton marks a running action with aria-busy only when asked (row 21
   assert.ok(!actionButton({ label: 'Unload' }).includes('aria-busy'));
   assert.ok(!actionButton({ label: 'Unload', ariaBusy: false }).includes('aria-busy'));
 });
+
+/* ── Shared button feedback (row 250 slice 3): shapes, stationary press, reduced motion ── */
+
+test('.btn owns the 8px label and 6px icon corners, and its press feedback never moves the box', () => {
+  const { loadCascade, assertDeclares } = require('./helpers/css-cascade');
+  const css = loadCascade({ sheets: ['styles/components/buttons.css'] });
+  assertDeclares(css, '.btn', { '--btn-radius': 'var(--radius-base)', 'border-radius': 'var(--btn-radius)' });
+  assertDeclares(css, '.btn--icon', { '--btn-radius': 'var(--radius-sm)' });
+  assertDeclares(css, '.btn--sm', { '--btn-min-height': '32px' });
+  assertDeclares(css, '.btn--lg', { '--btn-min-height': '44px' });
+  for (const selector of ['.btn', '.btn:hover', '.btn:active']) {
+    assert.deepEqual(css.values(selector, 'transform'), [], `${selector} must not move or scale the box`);
+  }
+  assert.ok(css.values('.btn', 'transition').every((value) => !/transform/.test(value)), 'no transform transition on the box');
+  assert.ok(css.rulesFor('.btn').every((rule) => rule.declarations.every(([prop]) => !/^border(-\w+)*-width$/.test(prop))), 'no border-width change');
+  // Primary hover is an inset lower edge, press an inset upper shadow; the label (padding) moves down 1px, immediately.
+  assertDeclares(css, '.btn--primary', { '--btn-hover-shadow': /^inset 0 -\dpx 0 /, '--btn-active-shadow': /^inset 0 \dpx / });
+  assertDeclares(css, '.btn:active', { 'box-shadow': 'var(--btn-active-shadow)', 'padding-block-start': /\+ 1px/, transition: 'none' });
+  assertDeclares(css, '.btn:active', { 'padding-block-end': /- 1px/ });
+  assertDeclares(css, '.btn[aria-pressed="true"]', { 'box-shadow': 'var(--btn-active-shadow)' });
+});
+
+test('.btn centres its label on the capitals: a typeface that sits high shifts it at rest, pressed and disabled', () => {
+  const { loadCascade, assertDeclares } = require('./helpers/css-cascade');
+  const css = loadCascade({ sheets: ['styles/components/buttons.css'] });
+  const shifted = /^calc\(var\(--btn-padding-block\) \+ var\(--btn-label-shift, 0px\)\) max\(0px, calc\(var\(--btn-padding-block\) - var\(--btn-label-shift, 0px\)\)\)$/;
+  assertDeclares(css, '.btn', { 'padding-block': shifted });
+  assertDeclares(css, '.btn:disabled', { 'padding-block': shifted });
+  assertDeclares(css, '.btn:active', { 'padding-block-start': /var\(--btn-label-shift, 0px\) \+ 1px/, 'padding-block-end': /var\(--btn-label-shift, 0px\) - 1px/ });
+  // Bahnschrift (Technical) puts its capitals 0.06em above a centred line box; the default Segoe UI needs no shift.
+  const foundation = loadCascade({ sheets: ['styles/foundation.css'] });
+  assertDeclares(foundation, ':root[data-typography="technical"]', { '--btn-label-shift': '0.06em' });
+  assert.deepEqual(foundation.values(':root', '--btn-label-shift'), []);
+});
+
+test('.inv-recessed-card is a passive inset: token spacing, one neutral edge, a fill below the page, and no interaction of its own', () => {
+  const { loadCascade, assertDeclares } = require('./helpers/css-cascade');
+  // The sheet alone, with no Team selector and no Team script: the class stands on its own tokens.
+  const css = loadCascade({ sheets: ['renderer/inventory/inventory.css'] });
+  assertDeclares(css, '.inv-recessed-card', {
+    'box-sizing': 'border-box',
+    'min-inline-size': '0',
+    'padding-block': 'var(--space-5)',
+    'padding-inline': 'var(--space-6)',
+    border: '1px solid var(--border-strong)',
+    'border-radius': 'var(--radius-base)',
+    background: 'color-mix(in srgb, var(--bg-base) 94%, black)',
+  });
+  // Passive: nothing here points at a cursor, waits for a hover, takes a tab stop, moves, or clips a child's focus ring.
+  for (const prop of ['cursor', 'transition', 'animation', 'transform', 'box-shadow', 'outline']) {
+    assert.deepEqual(css.values('.inv-recessed-card', prop), [], `${prop} must not be set on the card`);
+  }
+  assert.deepEqual(css.values('.inv-recessed-card', 'overflow'), [], 'overflow stays visible so a child focus ring is never clipped');
+  assert.deepEqual(css.rulesMatching(/\.inv-recessed-card(:hover|:focus|\[)/), [], 'no hover, focus or state variant of the card');
+  // One neutral edge and a flat fill: no accent, gradient, elevation or palette-specific literal.
+  const rule = css.rulesFor('.inv-recessed-card')[0];
+  const paint = rule.declarations.map(([, value]) => value).join(' ');
+  assert.ok(!/accent|--accent/.test(paint), 'the card carries no accent');
+  assert.ok(!/gradient/.test(paint), 'the card carries no gradient');
+  assert.ok(!/#[0-9a-f]{3,8}\b/i.test(paint), 'the card carries no palette-specific literal');
+  // The shipped segmented control keeps its own styles and motion.
+  const segmented = loadCascade({ sheets: ['renderer/inventory/inventory-segmented.css'] });
+  assert.ok(segmented.rulesFor('.inv-segmented').length > 0, '.inv-segmented is untouched');
+  assert.ok(segmented.rulesFor('.inv-segmented').every((one) => !one.selectors.includes('.inv-recessed-card')), 'the card adds nothing to .inv-segmented');
+});
+
+test('.btn danger colour holds through hover and press, and reduced motion removes every transition', () => {
+  const { loadCascade, assertDeclares } = require('./helpers/css-cascade');
+  const css = loadCascade({ sheets: ['styles/components/buttons.css'] });
+  assertDeclares(css, '.btn--danger', { '--btn-hover-color': 'var(--widget-button-danger-color)', '--btn-active-color': 'var(--widget-button-danger-color)', '--btn-active-bg': /danger/ });
+  assertDeclares(css, '.btn:active', { color: 'var(--btn-active-color)' });
+  assertDeclares(css, '.btn', { transition: 'none' }, { at: 'prefers-reduced-motion: reduce' });
+});

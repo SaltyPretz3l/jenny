@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -129,6 +129,10 @@ def _scope_sql(project_id: str | None, exclude: Sequence[str]) -> str:
 
 def _scope_params(project_id: str | None, exclude: Sequence[str]) -> tuple[str, ...]:
     return (*(() if project_id is None else (project_id,)), *exclude)
+
+
+# Rows per fetch while scanning vectors, so a search never holds every blob at once.
+_VECTOR_FETCH_PAGE = 512
 
 
 class ConversationStore:
@@ -334,19 +338,52 @@ class ConversationStore:
         cap: int,
     ) -> list[tuple[int, bytes, float, str]]:
         """Newest-first ``(message rowid, blob, norm, session_id)`` in scope, at most ``cap``."""
-        sql = (
-            "SELECT v.message_rowid, v.blob, v.norm, m.session_id FROM message_vectors v"
+        rows: list[tuple[int, bytes, float, str]] = []
+        self.scan_vectors(model_key, dim, project_id, exclude, cap=cap, sink=rows.extend)
+        return rows
+
+    def scan_vectors(  # noqa: PLR0913 - vector_rows' scope plus the page hooks.
+        self, model_key: str, dim: int, project_id: str | None, exclude: Sequence[str], *,
+        cap: int,
+        sink: Callable[[list[tuple[int, bytes, float, str]]], object],
+        size: Callable[[int], object] | None = None,
+    ) -> bool:
+        """``vector_rows`` a page at a time: ``sink`` gets each page, at most ``cap`` rows in all.
+
+        ``size``, when given, first gets the bounded count of rows the read can
+        deliver (at most ``cap``), so a caller can preallocate. Returns whether a
+        row past ``cap`` exists.
+        """
+        scope = (
+            " FROM message_vectors v"
             " JOIN messages m ON m.id = v.message_rowid"
             " JOIN sessions s ON s.session_id = m.session_id"
             f" WHERE v.model_key = ? AND v.dim = ?{_scope_sql(project_id, exclude)}"
-            " ORDER BY v.message_rowid DESC LIMIT ?"
         )
-        with self._lock:
-            rows = self._connection.execute(
-                sql, (model_key, dim, *_scope_params(project_id, exclude), int(cap))
-            ).fetchall()
-        return [(int(rowid), bytes(blob), float(norm), str(session_id))
-                for rowid, blob, norm, session_id in rows]
+        params = (model_key, dim, *_scope_params(project_id, exclude), cap + 1)
+        delivered = 0
+        with self._lock, sqlite_store.read_snapshot(self._connection):  # count and read agree
+            if size is not None:
+                (count,) = self._connection.execute(
+                    f"SELECT COUNT(*) FROM (SELECT 1{scope} LIMIT ?)", params).fetchone()
+                size(min(count, cap))
+            cursor = self._connection.execute(
+                f"SELECT v.message_rowid, v.blob, v.norm, m.session_id{scope}"
+                " ORDER BY v.message_rowid DESC LIMIT ?", params)
+            try:
+                while page := cursor.fetchmany(_VECTOR_FETCH_PAGE):
+                    over = delivered + len(page) > cap
+                    if over:
+                        page = page[:cap - delivered]
+                    if page:
+                        sink([(int(rowid), bytes(blob), float(norm), str(session_id))
+                              for rowid, blob, norm, session_id in page])
+                    delivered += len(page)
+                    if over:
+                        return True
+            finally:
+                cursor.close()
+        return False
 
     def message_rows(self, rowids: Sequence[int]) -> dict[int, MessageRow]:
         if not rowids:

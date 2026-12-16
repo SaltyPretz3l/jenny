@@ -32,7 +32,6 @@
   cursor: pointer;
 }
 .cp-toggle .file-diff-chevron { align-self: center; }
-.cp[data-expanded="true"] .file-diff-chevron { transform: rotate(90deg); }
 .cp-toggle:focus-visible {
   outline: var(--focus-ring-width) solid var(--focus-ring-color);
   outline-offset: calc(-1 * var(--focus-ring-width));

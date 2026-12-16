@@ -314,26 +314,13 @@
   }
 
   /**
-   * Mirror the segmented-control primitive's selected-state DOM contract.
-   * Written here rather than calling `select()` because the derived "custom"
-   * voice is deliberately NOT an option: reverting to it must clear every
-   * aria-checked without leaving the group unreachable by Tab.
+   * Mirror a voice into the segmented control through the primitive's own
+   * `sync()`, which dispatches no change event and moves the sliding fill.
+   * The derived "custom" voice is deliberately NOT an option: reverting to it
+   * clears every aria-checked without leaving the group unreachable by Tab.
    */
   function syncVoiceSelection(groupEl, voice) {
-    if (!groupEl || typeof groupEl.querySelectorAll !== 'function') return;
-    var buttons = Array.prototype.slice.call(groupEl.querySelectorAll('.inv-segmented-option'));
-    var matched = false;
-    var firstEnabled = null;
-    for (var i = 0; i < buttons.length; i += 1) {
-      var button = buttons[i];
-      var isMatch = button.getAttribute('data-value') === voice;
-      if (isMatch) matched = true;
-      if (!firstEnabled && !button.disabled) firstEnabled = button;
-      button.setAttribute('aria-checked', isMatch ? 'true' : 'false');
-      button.setAttribute('tabindex', isMatch ? '0' : '-1');
-      if (button.classList) button.classList.toggle('inv-segmented-option--on', isMatch);
-    }
-    if (!matched && firstEnabled) firstEnabled.setAttribute('tabindex', '0');
+    if (groupEl && segmentedControl && typeof segmentedControl.sync === 'function') segmentedControl.sync(groupEl, voice);
   }
 
   /**

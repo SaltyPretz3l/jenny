@@ -97,8 +97,8 @@ function publicQuestions(questions) {
       id,
       prompt,
       options,
-      // Explicit both ways: the card offers Other on a single-choice question unless told false.
-      allow_other: question.allow_other === true,
+      // Every question with options offers Other, even one stored with false before 2026-12-15.
+      allow_other: options.length > 0,
       ...(question.multi_select === true ? { multi_select: true } : {}),
     } : null;
   }).filter(Boolean) : [];
@@ -243,7 +243,7 @@ function createDecisionAdapter({ backend, exactApprovals = false } = {}) {
       if ((Array.isArray(answer.answer) && !question.multi_select)
         || values.some((value) => typeof value !== 'string' || value.length > 8000)
         || new Set(values).size !== values.length || values.length > 8
-        || (other && (!question.allow_other || other.length > 8000))
+        || (other && (!question.options.length || other.length > 8000))
         || (question.options.length && values.some((value) => value !== ''
           && !question.options.some((option) => option.id === value)))) {
         return { ok: false, reason: 'question_answer_invalid' };

@@ -2,9 +2,6 @@
  *
  * Shared button primitive (homepage v2 foundation).
  *
- * Legacy .page-button styles remain in the compatibility section; new surfaces
- * use .btn directly.
- *
  * Variants: --primary | --secondary (default) | --ghost | --danger
  * Sizes:    --sm | --md (default) | --lg
  * States:   :hover | :active | :focus-visible | :disabled | [aria-busy]
@@ -15,7 +12,7 @@
  */
 
 .btn {
-  --btn-radius: var(--radius-pill);
+  --btn-radius: var(--radius-base);
   --btn-padding-block: 10px;
   --btn-padding-inline: 14px;
   --btn-min-height: 40px;
@@ -28,15 +25,16 @@
   --btn-hover-color: var(--text-primary);
   --btn-active-bg: color-mix(in srgb, var(--widget-item-active-bg) 82%, var(--widget-button-secondary-bg));
   --btn-active-border: color-mix(in srgb, var(--widget-item-active-border) 92%, var(--widget-button-secondary-border));
-  --btn-shadow: none;
-  --btn-hover-shadow: none;
+  --btn-active-color: var(--text-primary);
 
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: var(--space-4);
   min-height: var(--btn-min-height);
-  padding: var(--btn-padding-block) var(--btn-padding-inline);
+  /* --btn-label-shift: a typeface whose capitals sit off the line box's centre sets it (foundation.css). */
+  padding-block: calc(var(--btn-padding-block) + var(--btn-label-shift, 0px)) max(0px, calc(var(--btn-padding-block) - var(--btn-label-shift, 0px)));
+  padding-inline: var(--btn-padding-inline);
   border: 1px solid var(--btn-border);
   border-radius: var(--btn-radius);
   background: var(--btn-bg);
@@ -45,12 +43,12 @@
   font-weight: 500;
   line-height: 1.15;
   cursor: pointer;
-  box-shadow: var(--btn-shadow);
   transition:
-    transform var(--motion-duration-fast) var(--motion-ease-standard),
-    border-color var(--motion-duration-fast) var(--motion-ease-standard),
-    background var(--motion-duration-fast) var(--motion-ease-standard),
-    box-shadow var(--motion-duration-fast) var(--motion-ease-standard);
+    padding-block var(--motion-duration-press) var(--motion-ease-standard),
+    color var(--motion-duration-press) var(--motion-ease-standard),
+    border-color var(--motion-duration-press) var(--motion-ease-standard),
+    background var(--motion-duration-press) var(--motion-ease-standard),
+    box-shadow var(--motion-duration-press) var(--motion-ease-standard);
 }
 
 /* `hidden` must win over the .btn display, or a toggle hidden by script keeps
@@ -60,17 +58,21 @@
 }
 
 .btn:hover {
-  transform: translateY(calc(var(--motion-hover-lift) * -1));
   background: var(--btn-hover-bg);
   border-color: var(--btn-hover-border);
   color: var(--btn-hover-color);
   box-shadow: var(--btn-hover-shadow);
 }
 
+/* Press: the label drops 1px; the box keeps its size. */
 .btn:active {
+  padding-block-start: calc(var(--btn-padding-block) + var(--btn-label-shift, 0px) + 1px);
+  padding-block-end: max(0px, calc(var(--btn-padding-block) - var(--btn-label-shift, 0px) - 1px));
   background: var(--btn-active-bg);
   border-color: var(--btn-active-border);
-  color: var(--text-primary);
+  color: var(--btn-active-color);
+  box-shadow: var(--btn-active-shadow);
+  transition: none;
 }
 
 .btn:focus-visible {
@@ -80,9 +82,9 @@
 
 .btn:disabled,
 .btn[aria-disabled="true"] {
+  padding-block: calc(var(--btn-padding-block) + var(--btn-label-shift, 0px)) max(0px, calc(var(--btn-padding-block) - var(--btn-label-shift, 0px)));
   opacity: 0.5;
   cursor: not-allowed;
-  transform: none;
   box-shadow: none;
 }
 
@@ -90,6 +92,7 @@
   background: var(--widget-item-active-bg);
   border-color: var(--btn-active-border);
   color: var(--text-primary);
+  box-shadow: var(--btn-active-shadow);
 }
 
 /* aria-busy renders as a faint loading state without inserting a spinner —
@@ -113,7 +116,10 @@
   --btn-min-height: 44px;
   --btn-padding-block: 12px;
   --btn-padding-inline: 18px;
-  --btn-font-size: var(--font-size-body);
+}
+
+.btn--icon {
+  --btn-radius: var(--radius-sm);
 }
 
 /* ── Variants ── */
@@ -124,9 +130,14 @@
   --btn-color: var(--widget-button-primary-color);
   --btn-hover-border: color-mix(in srgb, var(--widget-button-primary-shadow) 74%, var(--widget-button-secondary-border));
   --btn-hover-color: var(--widget-button-primary-color);
-  /* No glow: the legacy drop shadow read as a halo on dense surfaces. */
-  --btn-shadow: none;
-  --btn-hover-shadow: none;
+  /* Edge, recess and tint follow the label's lightness, over a gradient fill too. */
+  --btn-shade: oklch(from var(--btn-color) calc(l * 0.3) c h / 0.4);
+  --btn-tint: oklch(from var(--btn-color) calc(1 - l) 0 0 / 0.1);
+  --btn-hover-bg: linear-gradient(var(--btn-tint), var(--btn-tint)), var(--widget-button-primary-bg);
+  --btn-active-bg: var(--btn-hover-bg);
+  --btn-active-color: var(--btn-color);
+  --btn-hover-shadow: inset 0 -2px 0 var(--btn-shade);
+  --btn-active-shadow: inset 0 2px 4px var(--btn-shade);
 }
 
 .btn--ghost {
@@ -142,19 +153,14 @@
   --btn-border: var(--widget-button-danger-border);
   --btn-color: var(--widget-button-danger-color);
   --btn-hover-border: color-mix(in srgb, var(--state-danger) 48%, var(--widget-button-danger-border));
+  --btn-hover-color: var(--widget-button-danger-color);
+  --btn-active-color: var(--widget-button-danger-color);
+  --btn-active-bg: color-mix(in srgb, var(--state-danger) 20%, var(--widget-button-danger-bg));
+  --btn-active-border: color-mix(in srgb, var(--state-danger) 62%, var(--widget-button-danger-border));
 }
 
-/* Legacy compatibility — this class co-exists with .btn on the same element,
-   so only semantic overrides are needed; the .btn baseline already applies. */
-
-.page-button {
-  --btn-radius: 10px;
-  --btn-bg: color-mix(in srgb, var(--surface-input-background) 84%, transparent);
-  --btn-color: color-mix(in srgb, var(--text-primary) 88%, transparent);
-  --btn-hover-bg: color-mix(in srgb, var(--accent) 10%, var(--surface-input-background));
-  --btn-hover-border: color-mix(in srgb, var(--accent) 32%, var(--widget-button-secondary-border));
-}
-
-.page-button:focus-visible {
-  outline-color: var(--widget-input-focus-border);
+@media (prefers-reduced-motion: reduce) {
+  .btn {
+    transition: none;
+  }
 }

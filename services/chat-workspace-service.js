@@ -41,6 +41,7 @@ const {
 } = require('./chat-workspace-summary-sections');
 const { createWorkspaceGitBranchCompare, registryBaseRef } = require('./workspace-git-branch-compare');
 const { createWorkspaceGitChangeSummary } = require('./workspace-git-change-summary');
+const { isChange } = require('./run-view/restart-after-changes');
 
 const CHANGES_FRESH_MS = 2000;
 const CHANGES_BUDGET_MS = 1500;
@@ -252,9 +253,12 @@ class ChatWorkspaceService {
     if (TERMINAL_STREAM_TYPES.has(type)) {
       this._expireChanges(sessionId);
       this._notifier.notify(sessionId);
-    } else if (type === 'tool_result' && Array.isArray(event.generatedArtifacts) && event.generatedArtifacts.length) {
-      this._outputs.delete(sessionId);
-      this._notifier.notify(sessionId);
+    } else if (type === 'tool_result') { // a write, edit, patch or command with changed paths moves Changes mid-turn
+      const artifacts = Array.isArray(event.generatedArtifacts) && event.generatedArtifacts.length > 0;
+      const changed = isChange({ toolName: event.toolName, success: event.isError !== true, metadata: event.metadata });
+      if (artifacts) this._outputs.delete(sessionId);
+      if (changed) this._expireChanges(sessionId);
+      if (artifacts || changed) this._notifier.notify(sessionId);
     }
   }
 

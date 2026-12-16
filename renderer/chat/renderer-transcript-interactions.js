@@ -221,7 +221,7 @@
             aria-expanded="${expanded ? 'true' : 'false'}"
             aria-controls="${escapeHtml(panelId)}"
           >
-            <span class="interactive-recap-caret" aria-hidden="true"></span>
+            <span class="interactive-recap-caret inv-disclosure-chevron inv-disclosure-chevron--trailing" aria-hidden="true"></span>
             <span class="interactive-recap-label">${escapeHtml(summaryLabel)}</span>
             ${
               recapModel.isPartial
@@ -258,8 +258,7 @@
             ${
               promptSuggestion
                 ? ((typeof globalThis !== 'undefined' && globalThis.inventoryActionButton) || require('../inventory/action-button'))({
-                  plain: true,
-                  className: 'settings-secondary proactive-suggestion-action',
+                  className: 'proactive-suggestion-action',
                   dataset: { 'message-action': 'use-suggestion', 'message-id': message.id },
                   title: jt('chat.proactiveSuggestion.copyTitle', 'Copy this suggestion into the composer'),
                   ariaLabel: jt('chat.proactiveSuggestion.usePromptAriaLabel', 'Use suggested prompt'),
@@ -268,16 +267,14 @@
                 : ''
             }
             ${((typeof globalThis !== 'undefined' && globalThis.inventoryActionButton) || require('../inventory/action-button'))({
-              plain: true,
-              className: 'settings-secondary proactive-suggestion-action',
+              className: 'proactive-suggestion-action',
               dataset: { 'message-action': 'save-suggestion', 'message-id': message.id },
               title: jt('chat.proactiveSuggestion.saveTitle', 'Save this suggestion as an open loop'),
               ariaLabel: jt('chat.proactiveSuggestion.saveAriaLabel', 'Save to open loops'),
               label: jt('common.save', 'Save'),
             })}
             ${((typeof globalThis !== 'undefined' && globalThis.inventoryActionButton) || require('../inventory/action-button'))({
-              plain: true,
-              className: 'settings-secondary proactive-suggestion-action',
+              className: 'proactive-suggestion-action',
               dataset: { 'message-action': 'later-suggestion', 'message-id': message.id },
               title: jt('chat.proactiveSuggestion.deferTitle', 'Defer this suggestion into open loops'),
               ariaLabel: jt('chat.proactiveSuggestion.laterAriaLabel', 'Save for later'),

@@ -291,3 +291,21 @@ test('an unknown preset key is a no-op, not a blanked note', () => {
     dom.window.close();
   }
 });
+
+test('restoring the voice moves the selection without a change event, and a custom voice clears it', () => {
+  const { dom, host } = mount(personalityForm.render({ agentName: 'Jenny', personality: '' }, { idPrefix: 'settings-personality' }));
+  try {
+    const group = host.querySelector('[data-inv-segmented="settings-personality-voice"]');
+    const seen = [];
+    host.addEventListener('inv-segmented-change', (event) => seen.push(event.detail.value));
+    personalityForm.syncVoiceSelection(group, 'mentor');
+    assert.equal(group.querySelector('[aria-checked="true"]').dataset.value, 'mentor');
+    assert.equal(group.querySelector('.inv-segmented-option--on').dataset.value, 'mentor');
+    personalityForm.syncVoiceSelection(group, 'custom');
+    assert.equal(group.querySelectorAll('[aria-checked="true"]').length, 0, 'the derived custom voice is no option');
+    assert.equal(group.querySelectorAll('[tabindex="0"]').length, 1, 'the group stays reachable by Tab');
+    assert.deepEqual(seen, [], 'a programmatic sync never dispatches the change event');
+  } finally {
+    dom.window.close();
+  }
+});

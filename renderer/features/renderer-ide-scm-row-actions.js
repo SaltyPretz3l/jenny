@@ -106,15 +106,29 @@
       return inner ? `<span class="ide-scm-group-actions">${inner}</span>` : '';
     }
 
-    function commitOptionsMarkup() {
+    // An unborn repo has no commit to amend: the option stays visible, disabled
+    // with its reason, and can never be ticked (spec C7).
+    function guardUnborn(unborn) {
+      if (unborn === true && amend) {
+        amend = false;
+        prefilled = '';
+        generation += 1;
+      }
+    }
+
+    function commitOptionsMarkup({ unborn = false } = {}) {
       if (!checkbox) return '';
+      guardUnborn(unborn);
+      const amendBox = checkbox({
+        label: jt('ide.scmRowActions.amend', 'Amend last commit'),
+        checked: amend,
+        disabled: unborn === true,
+        className: 'ide-scm-commit-option',
+        dataset: { 'ide-scm-action': 'commit-amend' },
+      });
+      const noAmendTitle = jt('ide.scmRowActions.noCommitToAmend', 'No commit to amend yet');
       return '<div class="ide-scm-commit-options">'
-        + checkbox({
-          label: jt('ide.scmRowActions.amend', 'Amend last commit'),
-          checked: amend,
-          className: 'ide-scm-commit-option',
-          dataset: { 'ide-scm-action': 'commit-amend' },
-        })
+        + `<span class="ide-scm-commit-option-wrap"${unborn === true ? ` title="${noAmendTitle.replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[ch])}"` : ''}>${amendBox}</span>`
         + checkbox({
           label: jt('ide.scmRowActions.signoff', 'Sign off'),
           checked: signoff,
@@ -125,14 +139,21 @@
     }
 
     // The commit box is patched in place (never re-created), so the boxes follow state here.
-    function syncCommitOptions(commitEl) {
+    function syncCommitOptions(commitEl, { unborn = false } = {}) {
       if (!commitEl || typeof commitEl.querySelector !== 'function') return;
+      guardUnborn(unborn);
       for (const [action, value] of [['commit-amend', amend], ['commit-signoff', signoff]]) {
         const input = commitEl.querySelector(`[data-ide-scm-action="${action}"]`);
         if (!input) continue;
         input.checked = value;
         input.closest?.('.inv-checkbox')?.classList.toggle('inv-checkbox--on', value);
       }
+      const amendInput = commitEl.querySelector('[data-ide-scm-action="commit-amend"]');
+      if (!amendInput) return;
+      amendInput.disabled = unborn === true;
+      const wrap = amendInput.closest?.('.ide-scm-commit-option-wrap');
+      if (wrap && unborn === true) wrap.setAttribute('title', jt('ide.scmRowActions.noCommitToAmend', 'No commit to amend yet'));
+      else wrap?.removeAttribute('title');
     }
 
     async function prefillFromLastCommit() {

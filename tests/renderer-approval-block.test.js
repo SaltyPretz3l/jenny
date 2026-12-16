@@ -420,6 +420,7 @@ test('a multi-line payload folds behind a disclosure; a one-liner stays visible'
   assert.equal(foldedRoot.querySelector('.tool-approval-disclosure > summary').textContent,
     'Show all 2 lines of Python');
   assert.ok(foldedRoot.querySelector('.tool-approval-disclosure .tool-approval-command'));
+  assert.ok(foldedRoot.querySelector('details.tool-approval-disclosure').classList.contains('inv-disclosure'), 'the shared leading chevron replaces the native marker');
 
   const inlineOne = renderApprovalBlock({
     toolCallId: 'call_one', toolName: 'run_command', prompt: 'Approve Bash?',

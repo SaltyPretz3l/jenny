@@ -35,6 +35,14 @@
   const CHANGES_SHOWN = 3;
   const DECISIONS_SHOWN = 3;
   const BOARDS_MAX = 20;
+  // Row 256: the quick check of a linked folder against the team runs at most once a minute per project, however often Home is drawn or the window is focused.
+  const STATUS_EVERY_MS = 60_000;
+  const checkedAt = new Map();
+  function rememberChecked(key, at) {
+    checkedAt.delete(key);
+    checkedAt.set(key, at);
+    if (checkedAt.size > 64) checkedAt.delete(checkedAt.keys().next().value);
+  }
   const CHAT_CHANGES = new Set(['channels', 'team', 'messages']);
 
   function inv() { return globalThis.inventory || {}; }
@@ -67,14 +75,14 @@
   function createHome({ teamId, projectId, store, ctx, reader, call, role, name, onChange, onShow, openAt, open = openIntent }) {
     const ids = { team_id: teamId, project_id: projectId };
     const live = { brain: null, brainOff: false, rev: null, changes: null, boards: null, readingBoards: false, readingChanges: false, againChanges: false, readingBrain: false, againBrain: false,
-      busy: new Set(), note: '', boardNote: '', rowKey: '', places: '', disposed: false, plan: null, link: null, update: null, ended: '' };
+      busy: new Set(), note: '', boardNote: '', rowKey: '', places: '', disposed: false, plan: null, link: null, update: null, ended: '', status: null, statusReading: false, statusAgain: false };
     const state = () => store.team(teamId);
     const row = () => store.project(teamId, projectId);
     const writes = () => role() === 'admin' || role() === 'writer';
     const project = () => column.clean(name());
     const chatsOf = () => ((state() || {}).conversations || []).filter((c) => c.project_id === projectId);
     const changed = () => { if (!live.disposed) onChange(); };
-    const { leftAlone, planHtml, linkHtml, updateHtml, transferLine } = transferModule.createTransferMarkup({ projectId, live, ctx, state, project, writes, filesWhy, note, number });
+    const { leftAlone, planHtml, linkHtml, updateHtml, transferLine } = transferModule.createTransferMarkup({ projectId, live, ctx, state, project, writes, filesWhy, downloadWhy, note, number });
 
     // ------------------------------------------------------------ reads
 
@@ -175,16 +183,49 @@
     }
 
     // Wave 2: the folder on this PC the project was imported from (this PC's own record; it works offline).
-    function readLink() {
+    // A link whose path or time moved has a new base: its last quick check no longer describes it. `force` asks for a new check at once.
+    function readLink(force = false) {
       if (live.disposed) return;
       void Promise.resolve(store.call('projectLink', ids)).then((answer) => {
         if (live.disposed) return;
         const next = answer && answer.ok === true && answer.linked === true && typeof answer.path === 'string' ? answer : null;
-        if (JSON.stringify(next) === JSON.stringify(live.link)) return;
-        live.link = next;
-        changed();
+        if (JSON.stringify(next) !== JSON.stringify(live.link)) {
+          if (!next || !live.link || next.path !== live.link.path || next.updated_at !== live.link.updated_at) live.status = null;
+          live.link = next;
+          changed();
+        }
+        if (next) readStatus({ force });
       });
     }
+    const transferActive = () => {
+      const s = state();
+      return Boolean(s && s.transfer && ACTIVE.has(s.transfer.state)) || live.busy.has('upload') || live.busy.has('download');
+    };
+    // Row 256: where the folder and the team stand, from main's quick check (sizes and times, and the team's change list; nothing is hashed or sent).
+    // The last answer stays on screen while a new one runs; an answer for a link that moved, was unlinked or whose Home is gone is dropped.
+    function readStatus({ force = false } = {}) {
+      const link = live.link;
+      if (live.disposed || !link || transferActive()) return;
+      if (live.statusReading) { if (force) live.statusAgain = true; return; }
+      const key = teamId + ':' + projectId;
+      const now = Date.now();
+      if (!force && now - (checkedAt.get(key) || 0) < STATUS_EVERY_MS) return;
+      rememberChecked(key, now);
+      live.statusReading = true;
+      if (!live.status) changed();
+      void Promise.resolve(store.call('projectLinkStatus', ids)).catch(() => null).then((answer) => { // a refused call leaves the last answer
+        live.statusReading = false;
+        if (live.disposed) return;
+        const before = JSON.stringify(live.status);
+        const current = live.link;
+        if (current && current.path === link.path && current.updated_at === link.updated_at && answer && answer.ok === true && answer.linked === true) live.status = answer;
+        if (live.statusAgain) { live.statusAgain = false; readStatus({ force: true }); }
+        if (before !== JSON.stringify(live.status) || !live.status) changed();
+      });
+    }
+    const onFocus = () => { if (!live.disposed && live.link) readStatus(); };
+    const win = globalThis.window;
+    if (win && typeof win.addEventListener === 'function') win.addEventListener('focus', onFocus);
     async function unlink() {
       if (live.busy.has('link') || live.disposed) return;
       live.busy.add('link');
@@ -192,6 +233,7 @@
       if (live.disposed) return;
       live.busy.delete('link');
       live.update = null;
+      live.status = null;
       if (answer && answer.ok) { live.link = null; live.note = jt('team.link.unlinked', 'Unlinked. The files on the team and the folder on this PC are both as they were.'); }
       else live.note = ctx().errorText(answer && answer.error);
       changed();
@@ -208,7 +250,10 @@
       live.busy.delete('upload');
       if (!answer.ok) live.note = ctx().errorText(answer.error);
       else if (typeof answer.token === 'string') live.update = answer;
-      else live.note = jt('team.update.nothing', 'Nothing to send: the team already has everything that changed in {folder}.', { folder: column.clean(answer.folder || '') }) + leftAlone(answer);
+      else {
+        live.note = jt('team.update.nothing', 'Nothing to send: the team already has everything that changed in {folder}.', { folder: column.clean(answer.folder || '') }) + leftAlone(answer);
+        readLink(true); // main moved the link's time: the folder was just confirmed
+      }
       changed();
     }
     async function updateStart() {
@@ -255,6 +300,14 @@
         : jt('team.projects.transferElsewhere', 'Another upload or download for this team is still running.');
     }
     const fresh = () => state().created.has(projectId) && chatsOf().length === 0;
+    // Why the Upload files button is off, and why a download cannot start (the Download a copy item of its menu and the card's button share this).
+    const uploadWhy = () => (!state().filesSupported ? jt('team.projects.filesUnsupported',
+      'This team’s host cannot give Jenny confined access to files yet, so Jenny can talk in this project but cannot read, change, upload or download its files. Conversations and the channel work.')
+      : !writes() ? jt('team.home.uploadReader', 'Only writers can add files to {project}.', { project: project() }) : '');
+    function downloadWhy() {
+      const idle = live.busy.has('upload') || live.busy.has('download');
+      return uploadWhy() || filesWhy() || (fresh() ? jt('team.projects.downloadNothing', 'Nothing to download yet.') : '') || (idle ? jt('team.home.busy', 'One moment…') : '');
+    }
 
     function actionsSection() {
       const s = state();
@@ -263,15 +316,13 @@
       const deleting = s.deleting.has(projectId);
       const newWhy = !writes() ? jt('team.home.newReader', 'Only writers can start a Project Chat in {project}.', { project: project() })
         : deleting ? jt('team.projects.deletingShort', 'This project is being deleted.') : making ? jt('team.projects.creatingConversation', 'A conversation is being created.') : '';
-      const uploadWhy = !s.filesSupported ? jt('team.projects.filesUnsupported',
-        'This team’s host cannot give Jenny confined access to files yet, so Jenny can talk in this project but cannot read, change, upload or download its files. Conversations and the channel work.')
-        : !writes() ? jt('team.home.uploadReader', 'Only writers can add files to {project}.', { project: project() }) : '';
+      const noUpload = uploadWhy();
       const channelWhy = channel ? '' : jt('team.projects.channelLoading', 'This channel is still loading.');
-      const channelLabel = jt('team.home.openChannel', 'Open #{channel}', { channel: project() });
-      const acts = column.button('conv-new', jt('team.home.newChat', 'New Project Chat'), { variant: 'primary', disabled: Boolean(newWhy),
-        title: newWhy || jt('team.projects.newConversationIn', 'New conversation in {project}', { project: project() }) })
-        + inv().actionButton({ label: jt('team.home.uploadFiles', 'Upload files'), size: 'sm', disabled: Boolean(uploadWhy), ariaHaspopup: 'menu', ariaDescription: uploadWhy,
-          title: uploadWhy || jt('team.home.uploadTitle', 'Add files to {project}, or download a copy', { project: project() }), dataset: { 'project-action': 'upload-menu' } })
+      const channelLabel = jt('team.home.openGeneral', 'Open #general in {project}', { project: project() });
+      const newIn = jt('team.projects.newChatIn', 'New Project Chat in {project}', { project: project() });
+      const acts = column.button('conv-new', jt('team.home.newChat', 'New Project Chat'), { variant: 'primary', disabled: Boolean(newWhy), title: newWhy || newIn, ariaLabel: newIn, ariaDescription: newWhy })
+        + inv().actionButton({ label: jt('team.home.uploadFiles', 'Upload files'), size: 'sm', disabled: Boolean(noUpload), ariaHaspopup: 'menu', ariaDescription: noUpload,
+          title: noUpload || jt('team.home.uploadTitle', 'Add files to {project}, or download a copy', { project: project() }), dataset: { 'project-action': 'upload-menu' } })
         + column.button('channel-open', channelLabel, { disabled: Boolean(channelWhy), title: channelWhy || channelLabel, dataset: { 'channel-id': 'chan_' + projectId } });
       return '<section data-team-project-section="home-actions" aria-label="' + escapeHtml(jt('team.home.actions', 'Actions')) + '"><div class="team-page__acts">' + acts + '</div>'
         + linkHtml() + planHtml() + updateHtml() + transferLine(s.transfer) + note(live.note) + '</section>';
@@ -294,7 +345,7 @@
       const list = openChats();
       const rows = list.map(({ c, at }) => homeRow('home-chat', { label: oneLine(c.title, column.TITLE_MAX) || jt('team.projects.untitled', 'Untitled conversation'), notes: chatNote(c),
         when: at ? ctx().timeText(at) : '', whenAt: at, dataset: { 'session-id': c.session_id } })).join('');
-      const body = rows || '<p class="team-page__fact">' + escapeHtml(jt('team.home.noChats', 'No open chats. Start one with New Project Chat.')) + '</p>';
+      const body = rows || '<p class="team-page__fact">' + escapeHtml(jt('team.home.noChats', 'No open chats. Start one with New Project Chat.') + ' ' + jt('team.home.noChatsAsk', 'Your team talks there, and Jenny replies only when someone asks her.')) + '</p>';
       return section('home-chats', jt('team.home.chats', 'Project Chats'), body, jt('team.home.chatsOpen', '{n} open', { n: number(list.length) }));
     }
 
@@ -332,7 +383,7 @@
         .sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), tag(), { sensitivity: 'base', numeric: true }));
       const channelRow = (r, label, notes, id) => homeRow('home-channel', { label, notes: [notes, r ? unreadNote(r) : ''].filter(Boolean).join(' · '), dataset: { 'channel-id': id },
         disabled: !r, why: r ? '' : jt('team.projects.channelLoading', 'This channel is still loading.') });
-      const channels = [channelRow(main, '#' + project(), jt('team.home.projectChannel', 'The project’s channel'), 'chan_' + projectId)]
+      const channels = [channelRow(main, '#' + jt('team.projects.defaultChannel', 'general'), jt('team.home.projectChannel', 'The project’s channel'), 'chan_' + projectId)]
         .concat(subs.map((r) => channelRow(r, '#' + oneLine(r.name, column.TITLE_MAX), jt('team.home.channel', 'Channel'), r.channel_id)));
       const offline = ctx().team.state === 'online' ? '' : jt('team.projects.boardsOffline', 'Boards open when the team is online.');
       const boards = !live.boards || !live.boards.length || globalThis.rendererTopNavShellController?.openBoardView?.({ dry: true }) !== true ? []
@@ -401,6 +452,7 @@
         case 'import-cancel': live.plan = null; changed(); return true;
         case 'link-update': void updatePick(); return true;
         case 'link-unlink': void unlink(); return true;
+        case 'link-download': void run('download', 'downloadProject'); return true;
         case 'update-start': void updateStart(); return true;
         case 'update-cancel': live.update = null; changed(); return true;
         case 'download-cancel': void run('cancel', 'downloadCancel'); return true;
@@ -426,7 +478,7 @@
         // An import or an update that ended here changes what this PC remembers: read the link once per end.
         const tr = (state() || {}).transfer;
         const key = tr && tr.project_id === projectId && tr.direction === 'upload' && !ACTIVE.has(tr.state) ? tr.state + ':' + (tr.files || 0) + ':' + (tr.bytes || 0) : '';
-        if (key !== live.ended) { live.ended = key; if (key) readLink(); }
+        if (key !== live.ended) { live.ended = key; if (key) readLink(true); }
       }
       else if (change.type === 'projects') {
         const key = JSON.stringify(row());
@@ -451,7 +503,9 @@
     return { html, onClick, update, dispose() {
       live.disposed = true;
       if (typeof stopHearing === 'function') stopHearing();
+      if (win && typeof win.removeEventListener === 'function') win.removeEventListener('focus', onFocus);
       live.brain = live.changes = live.boards = null;
+      live.status = null;
     } };
   }
 

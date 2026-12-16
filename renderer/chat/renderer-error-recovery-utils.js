@@ -772,7 +772,7 @@
             'class="inv-error-action chat-error-card-details-action'
           ) + '</div>'
         : '';
-      detailsMarkup = '<details class="chat-error-card-details">'
+      detailsMarkup = '<details class="chat-error-card-details inv-disclosure">'
         + '<summary class="chat-error-card-details-summary">Details</summary>'
         + '<pre class="chat-error-card-raw">' + escapeHtml(rawDetailText) + '</pre>'
         + demotedActionsMarkup

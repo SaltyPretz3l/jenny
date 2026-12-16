@@ -9,6 +9,7 @@ after it. Every step is fail-soft: evidence never alters the tool outcome."""
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Callable, TypeVar
 
@@ -43,6 +44,8 @@ from sidecar.ai.tools.contracts import (
 )
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from sidecar.ai.tools.builtins.worktree_change_tracking import WorktreeSnapshot
     from sidecar.ai.tools.workspace import WorkspaceGuard
 
@@ -50,6 +53,8 @@ if TYPE_CHECKING:
 # which also captures user-only diffs and a ``scripted_change_review`` record.
 _SHELL_EVIDENCE_TOOLS = frozenset({"run_command", "run_temp_script", "python_execute"})
 _T = TypeVar("_T")
+# `git`, `git.exe`, `"git"`; not "digit", ".gitignore" or "github".
+_GIT_WORD_RE = re.compile(r"(?<![\w.])git(?![\w-])")
 
 
 @dataclass(frozen=True)
@@ -63,6 +68,10 @@ class _ShellProbe:
     diff_id_prefix: str = "scripted:call"
     # The turn's restore point routing handed this call (row 34 S5), if any.
     restore_point: dict[str, str] | None = None
+    # A call whose text names git resolves HEAD on both sides; None before is an
+    # unborn branch (or a failed read), so a first commit still reports its HEAD.
+    watch_head: bool = False
+    head_before: str | None = None
 
 
 def run_with_worktree_observation(  # noqa: PLR0913 - dispatch context is explicit.
@@ -170,7 +179,26 @@ def _shell_probe_state(
         before,
         preimages=_capture_preimages_fail_soft(before, workspace),
         diff_id_prefix=diff_id_prefix_for(arguments),
+        watch_head=(watch := _names_git(arguments)),
+        head_before=_head_fail_soft(before.repo_root, workspace) if watch else None,
     )
+
+
+def _names_git(arguments: dict[str, object]) -> bool:
+    """Only a call that names git pays for resolving HEAD (one rev-parse each side)."""
+    return any(
+        isinstance(value := arguments.get(key), str) and _GIT_WORD_RE.search(value) is not None
+        for key in ("command", "script", "code")
+    )
+
+
+def _head_fail_soft(repo_root: Path, workspace: WorkspaceGuard) -> str | None:
+    try:
+        head = _run_git_raw(["rev-parse", "--verify", "-q", "HEAD"], cwd=repo_root,
+                            workspace=workspace).strip()
+    except Exception:  # noqa: BLE001 - an unborn branch or a git failure: no HEAD fact.
+        return None
+    return head or None
 
 
 def _probe_failure(error: Exception) -> tuple[str, str]:
@@ -241,6 +269,12 @@ def _finish_shell_change_probe(
         "workspace_changed": bool(changed),
         "source_changed": bool(source_paths),
     }
+    if probe.watch_head:
+        # HEAD moved while the call ran: the one git fact the model may read as a
+        # commit (session review 2026-12-15). Another process may have moved it.
+        head_after = _head_fail_soft(before.repo_root, workspace)
+        if head_after and head_after != probe.head_before:
+            evidence["git_head_moved_to"] = head_after[:12]
     if diffs.diffs:
         evidence["diffs"] = diffs.diffs
     evidence["scripted_change_review"] = scripted.build_review(

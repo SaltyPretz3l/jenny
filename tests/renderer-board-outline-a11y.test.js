@@ -527,7 +527,7 @@ test('the controls on a row are at least 24 by 24 CSS pixels', () => {
   assert.ok(pixels(css, '.board-outline__act--more', 'width', outside) >= 24);
   assert.ok(pixels(css, '.board-outline__act--more', 'height', outside) >= 24);
   assert.ok(pixels(loadCascade(), '.btn--sm', '--btn-min-height') >= 24, 'the Rename, Ungroup and Remove buttons');
-  const mark = pixels(css, '.board-outline__caret', 'width', outside);
+  const mark = pixels(loadCascade({ sheets: ['renderer/inventory/inventory-disclosure.css'] }), '.inv-disclosure-chevron', 'width', outside); // the shared chevron's box
   const reach = -pixels(css, '.board-outline__caret::before', 'inset', outside);
   assert.ok(mark + 2 * reach >= 24, 'the open/close mark has a 24 pixel target');
 });

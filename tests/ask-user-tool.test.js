@@ -439,7 +439,7 @@ test('a tag over 32 characters is dropped and a header over 24 characters is dro
   assert.equal('optional' in second, false, 'optional is present only when true');
 });
 
-test('allow_other defaults on for single-choice questions with options and off elsewhere', () => {
+test('allow_other is on for every question with options, whatever the model sent', () => {
   const options = ['A', 'B'];
   const allowOther = (...questions) => (
     tool.normalizeQuestions({ questions }).map((question) => question.allow_other)
@@ -449,13 +449,13 @@ test('allow_other defaults on for single-choice questions with options and off e
     { prompt: 'One?', options, allow_other: false },
     { prompt: 'One?', options, allow_other: true },
     { prompt: 'Many?', options, multi_select: true },
-  ), [true, false, true, false]);
+  ), [true, true, true, true]);
   assert.deepEqual(allowOther(
     { prompt: 'Many?', options, multi_select: true, allow_other: true },
     { prompt: 'Many?', options, multi_select: true, allow_other: false },
     { prompt: 'Why?' },
     { prompt: 'Why?', allow_other: true },
-  ), [true, false, false, false]);
+  ), [true, true, false, false]);
   assert.deepEqual(allowOther({ prompt: 'Why?', options: ['  '] }), [false],
     'a question whose options were all blank is free text');
 });

@@ -187,7 +187,8 @@
             + `${GIT_TREE_BADGE[gitState] || 'M'}</span>`;
         }
       }
-      const twisty = isDir ? (expanded ? '▾' : '▸') : entry.kind === 'symlink' ? '↗' : '';
+      // Tree items nest, so the chevron turns by its own .is-open, never by an ancestor's aria-expanded.
+      const twisty = isDir ? `<span class="inv-disclosure-chevron${expanded ? ' is-open' : ''}" aria-hidden="true"></span>` : entry.kind === 'symlink' ? '↗' : '';
       const icon = ideIcons.fileIconMarkup?.(entry.name, entry.kind, { expanded }) || '';
       return `<div class="${classes.join(' ')}" role="treeitem" aria-level="${depth + 1}"`
         + (isDir ? ` aria-expanded="${expanded ? 'true' : 'false'}"` : '')
@@ -269,7 +270,6 @@
       const buttonMarkup = (getRootNeedsChoose() ? [] : buttons)
         .map((options) => actionButton({ plain: true, className: 'ide-tree-header-button', ...options }))
         .join('');
-      const chevronSvg = `${svgOpen}<path d="m4.5 6.5 3.5 3.5 3.5-3.5"/></svg>`;
       const titleMarkup = getProjectTitle
         ? actionButton({
           plain: true,
@@ -278,7 +278,8 @@
           ariaLabel: jt('projects.switcher.switchCurrentAria', 'Switch project, current: {name}', { name: getProjectTitle() }),
           title: jt('ide.tree.switchProject', 'Switch project'),
           dataset: { 'ide-tree-action': 'project-menu' },
-          trustedHtml: `<span class="ide-tree-header-project-name">${escapeHtml(getProjectTitle())}</span>${chevronSvg}`,
+          trustedHtml: `<span class="ide-tree-header-project-name">${escapeHtml(getProjectTitle())}</span>`
+            + '<span class="inv-disclosure-chevron inv-disclosure-chevron--trailing" aria-hidden="true"></span>',
         })
         : `<span class="ide-tree-header-title">${escapeHtml(jt('ide.tree.explorer', 'Explorer'))}</span>`;
       return '<div class="ide-tree-header">'

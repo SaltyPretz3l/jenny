@@ -25,6 +25,12 @@
   outline-offset: -2px;
 }
 
+/* Audit S1: the message log's scrollbar is the personal chat's: the shared slim scrollbar (row 255,
+ * .inv-scroll-slim in renderer/inventory/inventory.css) in a stable gutter. Keyboard scrolling is unchanged. */
+.team-scroll {
+  scrollbar-gutter: stable;
+}
+
 .team-jump {
   position: absolute;
   inset-block-end: var(--space-5);
@@ -210,6 +216,9 @@
  * Avatar (30px) + gap (12px) adds 42px so the prose block matches Local Chat's --chat-measure-cap while trays & composer align. */
 .team-main--chat {
   --team-col-max: calc(var(--chat-measure-cap) + 42px);
+  /* The composer and the trays around it follow Local Chat's composer cap: the same column in Narrow and
+     Standard, never wider than Standard's in Wide (foundation.css --composer-measure-cap). */
+  --team-composer-col-max: calc(var(--composer-measure-cap) + 42px);
 }
 
 .team-main--chat .team-scroll > :is(.team-day, .team-new, .team-msg, .team-conv-note, .team-pruned, .team-chan-event, .team-timeline-error) {
@@ -455,7 +464,7 @@
 
 .team-main--chat .team-composer-root > :is(.team-typing, .team-composer__scope, .team-composer) {
   box-sizing: border-box;
-  inline-size: min(var(--team-col-max), 100%);
+  inline-size: min(var(--team-composer-col-max), 100%);
   margin-inline: auto;
 }
 

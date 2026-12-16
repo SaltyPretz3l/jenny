@@ -104,17 +104,6 @@
   min-height: 0;
   overflow-y: auto;
   padding: 20px;
-  scrollbar-width: thin;
-  scrollbar-color: var(--widget-scrollbar-color) transparent;
-}
-
-.artifact-review-scroll::-webkit-scrollbar {
-  width: 6px;
-}
-
-.artifact-review-scroll::-webkit-scrollbar-thumb {
-  background: var(--widget-scrollbar-color);
-  border-radius: var(--radius-pill);
 }
 
 .artifact-review-detail-panel {
@@ -128,10 +117,7 @@
    ghost icon buttons. No cards, badges, shadows or hover lift. */
 .context-panel-scroll {
   flex: 1; min-height: 0; overflow-y: auto; padding: var(--space-7) var(--space-5);
-  scrollbar-width: thin; scrollbar-color: var(--widget-scrollbar-color) transparent;
 }
-.context-panel-scroll::-webkit-scrollbar { width: 6px; }
-.context-panel-scroll::-webkit-scrollbar-thumb { background: var(--widget-scrollbar-color); border-radius: var(--radius-pill); }
 
 /* The artifact review rail's detail sections still use the boxed empty state. */
 .context-empty-state {

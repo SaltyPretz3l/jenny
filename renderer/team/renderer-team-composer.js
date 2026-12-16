@@ -41,9 +41,10 @@
  * - Links (row 223 Phase 7, renderer-team-composer-refs.js): typing `#` at a word start, or the `#` button, opens the list of chats, boards and
  *   decisions; a pick is a chip above the text (at most 8, kept per channel for this run, never in the draft) and the post carries them as `refs`. In a
  *   project's channel a Board chip of that project is what @Jenny reads: the scope line says so. Chips alone are not a message.
- * - Row 226 (renderer-team-channel-controls.js): where the frame hands the composer the team's GPU list (`pool`), a channel's bar is mention,
- *   link, code, attach, the Tools chip, the hint, the model pill, Ask Jenny and Send (never in a direct conversation): the Project Chat's
- *   own chip, pill and line above the box, acting on the channel's settings. The hint reads "Enter sends · Ctrl+Enter asks Jenny", "Enter asks
+ * - Row 226 (renderer-team-channel-controls.js): where the frame hands the composer the team's GPU list (`pool`), a channel's bar is a left group
+ *   (mention, link, code, attach, a divider, the Tools chip) and a right group (the model pill, Ask Jenny and Send; the Jenny parts never in a direct
+ *   conversation): the Project Chat's own chip, pill and line above the box, acting on the channel's settings (renderer-team-composer-bar.js).
+ *   The hint is the footer rule under the box (audit C1: its words wrap, never cut), and the box wears an accent while the draft asks. The hint reads "Enter sends · Ctrl+Enter asks Jenny", "Enter asks
  *   Jenny" while the draft asks, "Pick a model to ask Jenny" while the team default is offered by no ready PC and the channel has no pick.
  *   A draft asks when it holds her token or `@Jenny` typed by hand (`asksJenny`; the post then carries her token in its place); then Send
  *   reads Ask Jenny and the separate button goes. Ask Jenny and Ctrl+Enter (Cmd+Enter) send the draft as an ask, token first. Where she
@@ -52,11 +53,11 @@
  * picked name is inserted as text, never as markup. */
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory(require('./renderer-team-chat-store'), require('./renderer-team-chat-writes'), require('./renderer-team-attach'), require('./renderer-team-channel-menu'), require('./renderer-team-composer-refs'));
+    module.exports = factory(require('./renderer-team-chat-store'), require('./renderer-team-chat-writes'), require('./renderer-team-attach'), require('./renderer-team-channel-menu'), require('./renderer-team-composer-refs'), require('./renderer-team-composer-bar'));
     return;
   }
-  root.rendererTeamComposer = factory(root.rendererTeamChatStore, root.rendererTeamChatWrites, root.rendererTeamAttach, root.rendererTeamChannelMenu, root.rendererTeamComposerRefs);
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (chatStore, chatWrites, attachModule, channelMenu, composerRefs) {
+  root.rendererTeamComposer = factory(root.rendererTeamChatStore, root.rendererTeamChatWrites, root.rendererTeamAttach, root.rendererTeamChannelMenu, root.rendererTeamComposerRefs, root.rendererTeamComposerBar);
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (chatStore, chatWrites, attachModule, channelMenu, composerRefs, barModule) {
   'use strict';
 
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
@@ -88,6 +89,7 @@
   // `pool()`: the team's GPU list (renderer-team-channel-controls.js `poolRead`); given, a channel's box has the Tools chip, model pill and Ask Jenny.
   function createComposer({ root, chat, teamId, channelId, ctx, writes, onEditLast, onAsked = null, threadRootId = null, listen = null, pool = null }) {
     const id = 'teamComposer' + (seq += 1);
+    const hintId = id + '-hint'; // the rule under the box: one per composer, and what the text area is described by
     let mode = '';
     let input = null;
     let error = '';
@@ -103,8 +105,7 @@
     const refsBox = composerRefs.createComposerRefs({ teamId, channelId, threadRootId, ctx, input: () => input, host: () => root.closest('.team-thread') || root.closest('.team-main') || root,
       say: (text) => { error = text; refresh(); }, changed: () => { if (!disposed && mode === 'write') refresh(); }, edited: () => onInput() });
     let box = null; // the channel's Tools chip, model pill and line above the box (renderer-team-channel-controls.js), made when first drawn
-    let slotSigs = {};
-    const SLOTS = ['tools', 'model', 'ask', 'above'];
+    const bar = barModule.createBar(root);
     const brain = jenny() ? jenny().createBrain({ call: (method, payload) => writes.call(method, payload), listen, onChange: () => { if (!disposed && mode === 'write') refresh(); } }) : null;
 
     const q = (selector) => root.querySelector(selector);
@@ -114,7 +115,6 @@
 
     // ------------------------------------------------------------ the channel box (row 226)
 
-    const slot = (name) => q('[data-team-box="' + name + '"]');
     function boxOf(c) {
       if (typeof pool !== 'function' || !jenny() || !jenny().mentionOption(c)) return null;
       const controls = globalThis.rendererTeamChannelControls || (typeof require === 'function' ? require('./renderer-team-channel-controls') : null);
@@ -126,36 +126,10 @@
       }
       return box;
     }
-    function dropBox() { if (box) box.dispose(); box = null; slotSigs = {}; }
-    // The bar's places for the controls, beside the hint: made when the box has them, gone when it has not (a direct conversation).
-    function ensureSlots(on) {
-      const has = Boolean(slot('tools'));
-      if (on === has) return;
-      slotSigs = {};
-      if (!on) { for (const name of SLOTS) { const el = slot(name); if (el) el.remove(); } return; }
-      const span = (name) => '<span class="team-composer__slot" data-team-box="' + name + '"></span>';
-      q('.team-composer__hint').insertAdjacentHTML('beforebegin', span('tools'));
-      q('.team-composer__hint').insertAdjacentHTML('afterend', span('model') + span('ask'));
-      q('.team-composer__scope').insertAdjacentHTML('beforebegin', '<div data-team-box="above"></div>'); // above the scope line, which stays next to the box
-    }
-    // Redraws a place only when its markup changed; an open popover keeps its focus across it.
-    function drawSlot(name, html) {
-      const el = slot(name);
-      if (!el || slotSigs[name] === html) return;
-      slotSigs[name] = html;
-      const active = root.ownerDocument.activeElement;
-      const held = active && active !== el && el.contains(active) ? active.id : '';
-      el.innerHTML = html;
-      const again = held ? el.querySelector('[id="' + held + '"]') : null;
-      if (again) again.focus({ preventScroll: true });
-    }
-    // Ask Jenny's button, or nothing while the draft asks (Send reads Ask Jenny then). `why`: the reason it is greyed, or ''.
-    function askHtml(why, plain) {
-      if (!plain) return '';
-      return inv().actionButton({ label: jt('team.channelBox.ask', 'Ask Jenny'), size: 'sm', disabled: Boolean(why), ariaDescription: why || undefined,
-        title: why ? jt('team.channelBox.askBlocked', 'Ask Jenny. {reason}', { reason: why }) : jt('team.channelBox.askTitle', 'Ask Jenny (Ctrl+Enter)'), dataset: { 'team-composer': 'ask' } });
-    }
-
+    // Ask Jenny's button (nothing is drawn while the draft asks: Send reads Ask Jenny then). `why`: the reason it is greyed, or ''.
+    const askHtml = (why) => barModule.askHtml(jt('team.channelBox.ask', 'Ask Jenny'), { why,
+      title: why ? jt('team.channelBox.askBlocked', 'Ask Jenny. {reason}', { reason: why }) : jt('team.channelBox.askTitle', 'Ask Jenny (Ctrl+Enter)') });
+    function dropBox() { if (box) box.dispose(); box = null; bar.reset(); }
     // ------------------------------------------------------------ markup
 
     function writeHtml(c) {
@@ -165,16 +139,14 @@
       const code = jt('team.composer.code', 'Code block');
       return '<div class="team-typing" aria-live="polite"></div><p class="team-composer__scope" role="status" hidden></p><div class="team-composer">' + refsBox.html() + attach.trayHtml()
         + '<textarea class="team-composer__input" rows="1" dir="auto" aria-label="' + escapeHtml(label) + '" placeholder="' + escapeHtml(label)
-        + '" aria-autocomplete="list" aria-controls="' + id + '-list"></textarea>'
+        + '" aria-autocomplete="list" aria-controls="' + id + '-list" aria-describedby="' + hintId + '"></textarea>'
         + '<div class="team-menu team-menu--mention" id="' + id + '-list" role="listbox" aria-label="' + escapeHtml(jt('team.composer.mentionList', 'People to mention')) + '" hidden></div>'
-        + '<div class="team-composer__bar">'
-        + inv().actionButton({ plain: true, className: 'team-icon-btn', ariaLabel: mention, title: mention, ariaHaspopup: 'listbox', ariaExpanded: false, dataset: { 'team-composer': 'mention' }, trustedHtml: AT })
-        + refsBox.buttonHtml()
-        + inv().actionButton({ plain: true, className: 'team-icon-btn', ariaLabel: code, title: code, dataset: { 'team-composer': 'code' }, trustedHtml: CODE })
-        + attach.buttonHtml(c)
-        + '<span class="team-composer__hint" role="status"></span>'
-        + inv().actionButton({ label: jt('team.composer.send', 'Send'), variant: 'primary', size: 'sm', dataset: { 'team-composer': 'send' } })
-        + '</div></div>';
+        + '<div class="team-composer__bar">' + barModule.groupsHtml(
+          inv().actionButton({ plain: true, className: 'team-icon-btn', ariaLabel: mention, title: mention, ariaHaspopup: 'listbox', ariaExpanded: false, dataset: { 'team-composer': 'mention' }, trustedHtml: AT })
+          + refsBox.buttonHtml()
+          + inv().actionButton({ plain: true, className: 'team-icon-btn', ariaLabel: code, title: code, dataset: { 'team-composer': 'code' }, trustedHtml: CODE })
+          + attach.buttonHtml(c),
+          barModule.sendHtml(jt('team.composer.send', 'Send'))) + '</div></div>' + barModule.footHtml(hintId);
     }
 
     function readText(c) {
@@ -228,7 +200,7 @@
         // Cheap first: the draft is turned into its wire form only when it names her at all (this runs on every store change).
         const asks = Boolean(jenny() && /@jenny/i.test(input.value) && jenny().asksJenny(input.value, names, c));
         const channelBox = boxOf(c);
-        ensureSlots(Boolean(channelBox));
+        bar.ensureSlots(Boolean(channelBox));
         const parts = channelBox ? channelBox.parts(c) : null;
         setText(hint, error || reason || hintText(c, parts ? { parts, asks } : null));
         if (hint) { if (reason && !error) hint.dataset.tone = 'blocked'; else delete hint.dataset.tone; }
@@ -251,13 +223,14 @@
             button.disabled = Boolean(why);
             button.title = why ? jt('team.attach.sendTitle', 'Send. {reason}', { reason: why }) : jt('team.composer.sendTitle', 'Send (Enter)');
           }
-          setText(button, parts && asks ? jt('team.channelBox.ask', 'Ask Jenny') : jt('team.composer.send', 'Send'));
+          bar.setSend(button, parts && asks ? jt('team.channelBox.ask', 'Ask Jenny') : jt('team.composer.send', 'Send'), Boolean(parts && asks));
         }
+        bar.setAsking(q('.team-composer'), Boolean(parts && asks));
         if (parts) {
-          drawSlot('tools', parts.tools);
-          drawSlot('model', parts.model);
-          drawSlot('above', parts.above);
-          drawSlot('ask', askHtml(reason || parts.whyNot || empty || parts.hold, !asks));
+          bar.drawSlot('tools', parts.tools);
+          bar.drawSlot('model', parts.model);
+          bar.drawSlot('above', parts.above);
+          bar.drawSlot('ask', asks ? '' : askHtml(reason || parts.whyNot || empty || parts.hold));
         }
         attach.refresh();
       }

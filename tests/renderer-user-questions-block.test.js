@@ -128,8 +128,12 @@ test('renders escaped bounded editorial questions with native controls and funct
   assert.equal(freeText.tagName, 'TEXTAREA');
   assert.equal(freeText.getAttribute('placeholder'), 'Type your answer');
   assert.equal(freeText.getAttribute('rows'), '2');
-  const keys = Array.from(doc.querySelectorAll('[data-user-question-id="single"] .user-questions-key')).map((key) => key.textContent);
+  const keys = Array.from(doc.querySelectorAll('[data-user-question-id="single"] .user-questions-option .user-questions-key')).map((key) => key.textContent);
   assert.deepEqual(keys, ['1', '2', '3', '4', '5', '6', '7', '8', '9'], 'eight options plus Other are numbered 1 to 9');
+  assert.equal(doc.querySelector('[data-user-question-id="single"] .user-questions-other > .user-questions-key').textContent, '9',
+    'the open Other field keeps its row number so typed text lines up with the labels');
+  assert.ok(doc.querySelector('[data-user-question-id="multi"] .user-questions-other-trigger'),
+    'a multi-select question offers Other even when the model sent allow_other: false');
   assert.equal(doc.querySelector('[data-user-question-id="single"] [data-user-question-option]').value, '<b>Alpha</b>');
   assert.equal(doc.querySelector('.user-questions-kicker').textContent, 'Jenny is asking0 of 4 answered');
   assert.ok(doc.querySelector('.user-questions-kicker .user-questions-dot[aria-hidden="true"]'));
@@ -339,6 +343,24 @@ test('a resolution-requiring current session id stamps stale through session-mes
   assert.equal(notifications[0][0], 'session-1');
 });
 
+// JB-027: the stale mark belongs to the chat that asked, wherever the owner is when the refusal arrives.
+test('a refused answer marks the asking chat\'s ask_user row even after the owner switched chats', async (t) => {
+  const dom = new JSDOM(`<!doctype html><body><input id="chatInput"><div id="chatTimeline">${renderCard()}</div></body>`);
+  const harness = bindCard(dom, { answer: [], decline: [] }, { showComposerActionError() {} });
+  t.after(harness.cleanup);
+  harness.state.messagesBySession.set('session-2', []);
+  dom.window.jennyShell.chat.answerUserQuestions = async () => { harness.state.currentSessionId = 'session-2'; return false; };
+
+  harness.chatTimeline.querySelector('[data-user-question-option]').click();
+  harness.chatTimeline.querySelector('.user-questions-submit-btn').click();
+  await new Promise((resolve) => setImmediate(resolve));
+
+  const call = harness.state.messagesBySession.get('session-1')[0].tool_call;
+  assert.equal(call.user_questions_stale, true);
+  assert.notEqual(call.status, 'pending_user_input');
+  assert.deepEqual(harness.state.messagesBySession.get('session-2'), [], 'the chat now showing is untouched');
+});
+
 test('lazy and initial liveness checks stale dead cards while an absent IPC is a no-op', async (t) => {
   const pointerDom = new JSDOM('<!doctype html><body><input id="chatInput"><div id="chatTimeline"></div></body>');
   const pointerCalls = { answer: [], decline: [], liveness: 0 };
@@ -532,4 +554,10 @@ test('a host without key bindings (keyboard: false) draws no number keys and no 
   assert.deepEqual(Array.from(doc.querySelectorAll('.user-questions-key')).map((key) => key.textContent).filter(Boolean), []);
   assert.equal(doc.querySelector('.user-questions-enter-hint').textContent, '');
   assert.equal(doc.querySelector('.user-questions-block').getAttribute('data-keys'), 'false');
+});
+
+test('the card exports its caps, frozen, for the Team timeline to share', () => {
+  const { LIMITS } = require('../renderer/chat/renderer-user-questions-block');
+  assert.ok(Object.isFrozen(LIMITS));
+  assert.deepEqual([LIMITS.questions, LIMITS.options, LIMITS.prompt], [4, 8, 500]);
 });

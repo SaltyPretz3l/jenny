@@ -70,3 +70,25 @@ def test_scoped_dispatch_fails_closed_for_a_malformed_admission_envelope() -> No
             builtin_server_name="jenny_builtin",
             timeout_seconds=None,
         )
+
+
+def test_a_builtin_call_carries_the_chats_spill_tag_never_its_id() -> None:
+    from sidecar.ai.tools.tool_result_files import session_spill_tag
+
+    envelope = {"schema_version": 1, "authority_revision": "rev_1"}
+    runtime = SimpleNamespace(
+        request_context=SimpleNamespace(execution_context=object(), session_id="chat-42"),
+        operation_admission=lambda **_kwargs: envelope,
+    )
+    arguments: dict[str, Any] = {}
+    admit_scoped_tool_call(
+        runtime=runtime, call=SimpleNamespace(call_id="c", tool_id="python_execute"),
+        descriptor=SimpleNamespace(server_name="jenny_builtin"), tool_arguments=arguments,
+        visible_arguments={}, builtin_server_name="jenny_builtin", timeout_seconds=5.0,
+    )
+
+    # JB-038: the tool process names its python and command spills for this chat.
+    sent = arguments["_jenny_execution_context"]
+    assert sent == {**envelope, "spill_tag": session_spill_tag("chat-42")}
+    assert "chat-42" not in repr(sent)
+    assert envelope == {"schema_version": 1, "authority_revision": "rev_1"}

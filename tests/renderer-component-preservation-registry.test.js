@@ -147,9 +147,9 @@ test('user-question selections and drafts restore across a rebuilt matching bloc
     Array.from(root.querySelectorAll('[data-user-question-id="multi"] [data-user-question-option]:checked')).map((input) => input.value),
     ['One', 'Two']
   );
-  assert.equal(root.querySelector('[data-user-question-other-toggle]').checked, true);
-  assert.equal(root.querySelector('[data-user-question-other-input]').value, 'Three');
-  assert.equal(root.querySelector('[data-user-question-other-input]').disabled, false);
+  assert.equal(root.querySelector('[data-user-question-id="multi"] [data-user-question-other-toggle]').checked, true);
+  assert.equal(root.querySelector('[data-user-question-id="multi"] [data-user-question-other-input]').value, 'Three');
+  assert.equal(root.querySelector('[data-user-question-id="multi"] [data-user-question-other-input]').disabled, false);
   assert.equal(root.querySelector('[data-user-question-free-text]').value, 'Keep this draft');
   dom.window.close();
 });
@@ -353,7 +353,8 @@ test('an open Other field and its text survive a rebuilt question block', () => 
   registry.restore(root, snapshot);
   assert.equal(row().dataset.open, 'true');
   assert.equal(row().querySelector('[data-user-question-other-input]').value, 'Three');
-  assert.equal(root.querySelector('[data-user-question-id="single"] .user-questions-other-option'), null);
+  assert.equal(root.querySelector('[data-user-question-id="single"] .user-questions-other-option').dataset.open, 'false',
+    'an unused Other row on another question stays folded');
   dom.window.close();
 });
 

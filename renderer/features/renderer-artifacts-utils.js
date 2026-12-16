@@ -289,7 +289,6 @@
       revertSelectedArtifact = () => {},
       saveSelectedArtifact = async () => {},
       setArtifactDocumentViewMode = () => {},
-      setArtifactMermaidViewMode = () => {},
       setArtifactViewMode = () => {},
       getArtifactViewMode = () => 'preview',
       getArtifactDocumentViewMode = () => 'read',
@@ -513,12 +512,6 @@
         restoreReviewFocus();
         return;
       }
-      const mermaidModeButton = event.target.closest('[data-artifact-mermaid-mode]');
-      if (mermaidModeButton) return setArtifactMermaidViewMode(mermaidModeButton.dataset.artifactMermaidMode);
-      const viewModeButton = event.target.closest('[data-artifact-view-kind][data-artifact-view-mode]');
-      if (viewModeButton) return setArtifactViewMode(viewModeButton.dataset.artifactViewKind, viewModeButton.dataset.artifactViewMode);
-      const documentModeButton = event.target.closest('[data-artifact-document-view]');
-      if (documentModeButton) return setArtifactDocumentViewMode('split', documentModeButton.dataset.artifactDocumentView);
       const documentCopyButton = event.target.closest('[data-artifact-document-copy-code]');
       if (documentCopyButton) return copyArtifactDocumentCodeBlock(documentCopyButton).catch(() => {});
       const selectButton = event.target.closest('[data-artifact-select]');

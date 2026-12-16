@@ -177,7 +177,6 @@
   --widget-close-hover-bg: #c2432f;
 
   /* Sidebar & item states */
-  --widget-badge-bg: rgba(240, 228, 204, 0.04);
   --widget-scrollbar-color: rgba(61, 191, 171, 0.28);
   --widget-item-active-bg: linear-gradient(180deg, rgba(232, 100, 26, 0.1), rgba(232, 100, 26, 0.04));
   --widget-item-active-border: rgba(232, 100, 26, 0.16);
@@ -234,7 +233,6 @@
   --widget-select-option-bg: #122a26;
   --widget-select-option-color: #d8f0ec;
   --widget-composer-meta-color: #639a92;
-  --widget-composer-scrollbar-color: rgba(61, 191, 171, 0.52);
 
   /* Interactive mode */
   --widget-interactive-card-border: rgba(61, 191, 171, 0.2);
@@ -268,7 +266,6 @@
 
   /* Activity states */
   --widget-activity-pending-color: #f07228;
-  --widget-activity-pulse-color: rgba(232, 100, 26, 0.14);
 
   /* Attachments */
   --widget-attachment-bg: rgba(16, 40, 36, 0.88);

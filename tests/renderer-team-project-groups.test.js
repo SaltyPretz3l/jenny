@@ -70,3 +70,28 @@ test('the frame holds each group\'s parts in order, hidden, with a head part; a 
   assert.deepEqual([...doc.querySelectorAll('.team-group__heading')].map((el) => [el.id, el.tagName, el.textContent]), [['teamProjectGroup_people', 'H3', 'People'], ['teamProjectGroup_activity', 'H3', 'Activity & more']]);
   assert.deepEqual([...doc.querySelectorAll('.team-group__who')].map((el) => el.textContent), ['Admins change these'], 'no who-line, no paragraph');
 });
+
+// P5 (Team UI audit): at a narrow width "Leave or delete" must not sit alone on a wrapped capsule line. The strip is a stacked
+// list unless the view is wide (the wide-view capsule is an @container rule); the declared rules are read from the parsed cascade.
+test('P5: the strip stacks as a list with Leave or delete last and apart, and the selected group is still marked', () => {
+  const { loadCascade, assertDeclares } = require('./helpers/css-cascade');
+  globalThis.inventory = { segmentedControl: require('../renderer/inventory/segmented-control') };
+  try {
+    const dom = new JSDOM('<!doctype html><body></body>');
+    const { document } = dom.window;
+    document.body.innerHTML = groups.stripHtml({ value: 'people', groups: groups.visible({ admin: true, mayDelete: true }), waiting: 0 });
+    const strip = document.querySelector('.team-group-tabs');
+    const options = [...strip.querySelectorAll('.inv-segmented-option')];
+    assert.equal(options.at(-1).dataset.value, 'leave', 'the danger section is the final one');
+    assert.equal(options.at(-1).textContent.trim(), 'Leave or delete');
+    const css = loadCascade();
+    assertDeclares(css, '.team-group-tabs.inv-segmented', { 'flex-direction': 'column', 'align-self': 'stretch' }, { at: null });
+    assertDeclares(css, '.team-group-tabs.inv-segmented', { 'flex-direction': 'row' }, { at: /min-width: 1100px/ });
+    assertDeclares(css, '.team-group-tabs .inv-segmented-option', { 'justify-content': 'flex-start' }, { at: null });
+    assertDeclares(css, '.team-group-tabs .inv-segmented-option[data-value="leave"]', { 'margin-block-start': /var\(--space-/ }, { at: null });
+    assert.deepEqual(options.map((o) => o.getAttribute('aria-checked')), ['false', 'true', 'false', 'false', 'false', 'false'], 'the selected group stays marked');
+    assert.ok(options[1].classList.contains('inv-segmented-option--on'));
+  } finally {
+    delete globalThis.inventory;
+  }
+});

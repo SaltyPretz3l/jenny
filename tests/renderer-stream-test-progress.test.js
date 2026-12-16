@@ -126,7 +126,7 @@ test('node_safe counts files and tests; time left reads "estimating" before 10%'
   assert.equal(html, '120 of 2,486 files · 1,030 tests · estimating time left');
 });
 
-test('the finished record: header meta, skipped, a folded grid and the failures', () => {
+test('the finished record: header meta, header Files toggle, skipped, a folded grid and the failures', () => {
   const metadata = { test_summary: {
     runner: 'pytest', unit: 'file', total: 16068, total_unit: 'tests', tests: 16068, passed: 15944, failed: 3, skipped: 121, duration_ms: 86_000,
     failures: [{ file: 'a/test_x.py', name: 'test_x', at: 0.2 }],
@@ -135,29 +135,36 @@ test('the finished record: header meta, skipped, a folded grid and the failures'
   assert.equal(summary.headerMeta('run_command', metadata), '3 failed · 15,944 passed');
   assert.equal(summary.headerMeta('read_file', metadata), '');
   assert.equal(summary.headerMeta('run_command', { test_summary: { ...metadata.test_summary, failed: 0, failures: [] } }), '15,944 passed');
-  const dom = new JSDOM(`<body>${summary.renderFinished('run_command', metadata)}</body>`);
-  const block = dom.window.document.querySelector('.tool-test-progress');
+  const gridLinkHtml = summary.headerGridLink('run_command', metadata);
+  assert.match(gridLinkHtml, /data-test-progress-action="grid"/);
+  assert.equal(summary.headerGridLink('read_file', metadata), '');
+  const dom = new JSDOM(`<body><div class="tool-call-row" data-expanded="false"><div class="tool-call-row-header">${gridLinkHtml}</div>${summary.renderFinished('run_command', metadata)}</div></body>`);
+  const row = dom.window.document.querySelector('.tool-call-row');
+  const block = row.querySelector('.tool-test-progress');
   assert.equal(block.getAttribute('data-test-progress-state'), 'finished');
   assert.equal(block.getAttribute('data-grid-open'), 'false');
+  assert.equal(block.querySelector('[data-test-progress-action="grid"]'), null, 'Files lives in the header, not floating on a sub-row');
   assert.match(block.querySelector('.tool-test-progress-line').textContent, /121 skipped/);
   assert.equal(block.querySelector('.tool-test-progress-cell'), null, 'the folded grid builds no cells until Files is clicked');
   summary.installActions(dom.window.document);
-  block.querySelector('[data-test-progress-action="grid"]').click();
+  row.querySelector('[data-test-progress-action="grid"]').click();
   assert.deepEqual([...block.querySelectorAll('.tool-test-progress-grid .tool-test-progress-cell')].map((cell) => cell.getAttribute('data-s')), ['ok', 'bad', 'skip']);
   assert.equal(block.querySelectorAll('.tool-test-progress-fail').length, 1);
   assert.equal(summary.renderFinished('run_command', {}), '');
   dom.window.close();
 });
 
-test('the Files link folds the grid; more than five failures collapse to "+N more"', () => {
+test('the header Files link folds the grid; more than five failures collapse to "+N more"', () => {
   const failures = Array.from({ length: 7 }, (_, index) => ({ file: `t/test_${index}.py`, name: `test_${index}`, at: index / 10 }));
   const metadata = { test_summary: { runner: 'pytest', unit: 'order', total: 7, total_unit: 'tests', tests: 7, passed: 0, failed: 7, skipped: 0, failures, grid: { count: 7, group: 1, px: 6, states: 'fffffff' } } };
-  const dom = new JSDOM(`<body><div class="tool-call-row" data-expanded="false">${summary.renderFinished('run_command', metadata)}</div></body>`);
+  const dom = new JSDOM(`<body><div class="tool-call-row" data-expanded="false"><div class="tool-call-row-header">${summary.headerGridLink('run_command', metadata)}</div>${summary.renderFinished('run_command', metadata)}</div></body>`);
   summary.installActions(dom.window.document);
-  const block = dom.window.document.querySelector('.tool-test-progress');
+  const row = dom.window.document.querySelector('.tool-call-row');
+  const block = row.querySelector('.tool-test-progress');
+  assert.equal(block.querySelector('.tool-test-progress-line'), null, 'no empty sub-row when skipped is 0');
   assert.equal(block.querySelectorAll('.tool-test-progress-fail').length, 5);
   assert.equal(block.querySelector('.tool-test-progress-more').textContent, '+2 more');
-  const link = block.querySelector('[data-test-progress-action="grid"]');
+  const link = row.querySelector('[data-test-progress-action="grid"]');
   link.click();
   assert.equal(block.getAttribute('data-grid-open'), 'true');
   assert.equal(link.textContent, 'Hide files');
@@ -166,6 +173,24 @@ test('the Files link folds the grid; more than five failures collapse to "+N mor
   link.click();
   assert.equal(block.querySelectorAll('.tool-test-progress-grid .tool-test-progress-cell').length, 7, 'reopening does not rebuild or duplicate the cells');
   dom.window.close();
+});
+
+test('a single-cell finished run omits Files and a passing multi-cell run marks its grid-only wrapper', () => {
+  const singlePass = { test_summary: { runner: 'node_safe', unit: 'order', total: 1, total_unit: 'files', tests: 1, passed: 1, failed: 0, skipped: 0, failures: [], grid: { count: 1, group: 1, px: 6, states: 'p' } } };
+  assert.equal(summary.headerGridLink('run_command', singlePass), '');
+  assert.equal(summary.renderFinished('run_command', singlePass), '');
+
+  const singleFail = { test_summary: { runner: 'node_safe', unit: 'order', total: 1, total_unit: 'files', tests: 1, passed: 0, failed: 1, skipped: 0, failures: [{ file: 'tests/a.test.js', name: 'tests/a.test.js', at: 1 }], grid: { count: 1, group: 1, px: 6, states: 'f' } } };
+  assert.equal(summary.headerGridLink('run_command', singleFail), '');
+  const failHtml = summary.renderFinished('run_command', singleFail);
+  assert.doesNotMatch(failHtml, /tool-test-progress-line|tool-test-progress-grid-wrap/);
+  assert.match(failHtml, /tool-test-progress-fails/);
+
+  const multiPass = { test_summary: { runner: 'node_safe', unit: 'file', total: 20, total_unit: 'files', tests: 40, passed: 40, failed: 0, skipped: 0, failures: [], grid: { count: 20, group: 1, px: 6, states: 'p'.repeat(20) } } };
+  assert.match(summary.headerGridLink('run_command', multiPass), /data-test-progress-action="grid"/);
+  const multiHtml = summary.renderFinished('run_command', multiPass);
+  assert.match(multiHtml, /data-grid-only="true"/);
+  assert.doesNotMatch(multiHtml, /tool-test-progress-line/);
 });
 
 test('grouped grids say what a cell is; px 4 grids carry their size', () => {
@@ -330,4 +355,50 @@ test('a run already going at load paints from getState, and another chat\'s job 
   assert.ok(row.querySelector('.tool-test-progress[data-test-progress-state="live"]'), 'painted with no new push');
   progress.dispose();
   window.close();
+});
+
+test('clicking or pressing Enter on a header Files link opens the grid without expanding the tool row', () => {
+  const { createTranscriptEventBindings } = require('../renderer/chat/renderer-chat-event-transcript-bindings');
+  const dom = new JSDOM('<!DOCTYPE html><html><body>'
+    + '<div id="chatTimeline">'
+    + '<div class="tool-call-row tool-call-row--minimal" data-tool-call-id="call-tests" data-expanded="false">'
+    + '<div class="tool-call-row-header"><div class="tool-call-row-toggle" role="button" tabindex="0" data-tool-row-toggle="true" data-tool-call-id="call-tests" aria-expanded="false" aria-controls="body-tests">'
+    + '<span class="tool-call-status-cluster"><span class="tool-call-row-link" role="link" tabindex="0" data-test-progress-action="grid">Files</span></span>'
+    + '</div></div>'
+    + '<div class="tool-test-progress" data-test-progress-state="finished" data-grid-open="false" data-grid-only="true">'
+    + '<div class="tool-test-progress-grid-wrap" data-unit="file" data-total="3" data-group="1" data-px="6" data-states="ppp"></div>'
+    + '</div>'
+    + '<div class="tool-call-row-body" id="body-tests" inert></div>'
+    + '</div></div></body></html>', { pretendToBeVisual: true });
+  const { window } = dom;
+  const chatTimeline = window.document.getElementById('chatTimeline');
+  summary.installActions(window.document);
+
+  const noop = () => {};
+  const bindings = createTranscriptEventBindings({
+    chatTimeline, state: {}, thinkingController: {},
+    handleBranchMessage: noop, handleCopyMessage: noop, handleRegenerateMessage: noop,
+    handleElaborateMessage: noop, handleFollowUpMessage: noop, handleUseProactiveSuggestionMessage: noop,
+    handleSaveProactiveSuggestionMessage: noop, handleLaterProactiveSuggestionMessage: noop,
+    handleErrorRecoveryAction: noop, handleArtifactAction: noop, toggleInteractiveRoundRecap: noop,
+    toggleThreadBranch: noop, setReasoningPhaseExpandedPreference: noop, syncThinkingBlockNode: noop,
+    appendClientLog: noop, showComposerActionError: noop, resolveToolCallId: () => '', toggleToolDetails: noop,
+  });
+  bindings.bindTranscriptEvents((target, eventName, handler, options) => {
+    target.addEventListener(eventName, handler, options);
+  });
+
+  const row = chatTimeline.querySelector('.tool-call-row');
+  const link = row.querySelector('[data-test-progress-action="grid"]');
+  const block = row.querySelector('.tool-test-progress');
+
+  link.dispatchEvent(new window.MouseEvent('click', { bubbles: true, cancelable: true }));
+  assert.equal(row.getAttribute('data-expanded'), 'false', 'click opens the grid, not the tool output');
+  assert.equal(block.getAttribute('data-grid-open'), 'true');
+  assert.equal(link.textContent, 'Hide files');
+
+  link.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+  assert.equal(row.getAttribute('data-expanded'), 'false', 'Enter toggles the grid, not the tool output');
+  assert.equal(block.getAttribute('data-grid-open'), 'false');
+  assert.equal(link.textContent, 'Files');
 });

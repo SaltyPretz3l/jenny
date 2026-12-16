@@ -252,7 +252,7 @@ test('channelShellHtml: every hook the controller uses, the pop host a column of
   const announce = body.querySelector('[data-conv-region="announce"]');
   assert.equal(announce.getAttribute('aria-live'), 'polite');
   assert.ok(announce.classList.contains('sr-only'));
-  for (const name of ['above', 'shell', 'locked', 'composer', 'toolbar', 'left', 'bar', 'below']) assert.ok(body.querySelector(`[data-conv-box="${name}"]`), name);
+  for (const name of ['above', 'shell', 'locked', 'composer', 'toolbar', 'left', 'bar', 'below', 'rule']) assert.ok(body.querySelector(`[data-conv-box="${name}"]`), name);
   assert.ok(body.querySelector('.team-composer-root > .team-composer[data-conv-box="shell"]'));
   assert.ok(body.querySelector('.team-composer__bar[data-conv-box="toolbar"] > [data-conv-box="left"] + [data-conv-box="bar"]'));
   assert.ok(body.querySelector('.team-conv__locked[data-conv-box="locked"]'));
@@ -285,7 +285,8 @@ test('composerFieldHtml: the #team field named after the conversation', () => {
 test('composerParts: a reader keeps the read-only sentence (boxParts\'s own); a writer always has the field, never a driver sentence (row 223 C4)', () => {
   const reader = state({ role: 'reader' });
   assert.equal(box.boxParts(reader).composer, false);
-  assert.deepEqual(box.composerParts(reader), box.boxParts(reader));
+  const { rule, asking, ...readerParts } = box.composerParts(reader);
+  assert.deepEqual([readerParts, rule, asking], [box.boxParts(reader), '', false]);
   assert.equal(parse(box.boxParts(reader).locked).textContent, 'You can read this project. Only its writers and admins can send.');
   for (const s of [state({ running: true }), state({ approval: true }), state({ role: 'admin', running: true }), state({ note: 'Refused.' })]) {
     const p = box.composerParts(s);
@@ -309,9 +310,7 @@ test('composerParts: code, @ and attach, the hint, then Ask Jenny (secondary) an
   assert.equal(icons[0].title, 'Mention a teammate, Jenny or a project file (or type @)');
   assert.equal(icons[3].title, 'Attach files or images');
   assert.deepEqual([icons[4].disabled, icons[4].title], [true, 'Turn on dictation in Settings to use it here.']);
-  const hint = left.querySelector('.team-composer__hint');
-  assert.equal(hint.id, parse(box.composerFieldHtml('x')).querySelector('textarea').getAttribute('aria-describedby'));
-  assert.equal(hint.textContent, 'Enter sends · Ctrl+Enter asks Jenny');
+  assert.deepEqual([left.querySelector('.team-composer__hint'), p.rule], [null, 'Enter sends · Ctrl+Enter asks Jenny'], 'the rule is under the box (composer spec C4)');
   const bar = parse(p.bar);
   const [ask, send] = [...bar.querySelectorAll('button')];
   assert.deepEqual([ask.dataset.projectAction, ask.textContent, ask.title, ask.classList.contains('btn--primary')], ['ask', 'Ask Jenny', 'Ask Jenny (Ctrl+Enter)', false]);
@@ -340,18 +339,19 @@ test('composerParts: the mic follows the live dictation controller, and the fiel
 });
 
 test('composerParts: the hint while Jenny answers, with @Jenny, with files, offline and on the Board; the controls around it', () => {
-  const hintOf = (s) => parse(box.composerParts(s).left).querySelector('.team-composer__hint').textContent;
+  const hintOf = (s) => box.composerParts(s).rule || parse(box.composerParts(s).left).querySelector('.team-composer__hint').textContent;
   assert.equal(hintOf(state({ running: true })), 'Asking Jenny now joins Next up');
   assert.equal(parse(box.composerParts(state({ running: true })).bar).querySelector('[data-project-action="ask"]').title, 'Ask Jenny (Ctrl+Enter). Her turn is running, so this joins Next up.');
-  assert.equal(hintOf(state({ jenny: true, running: true })), 'Enter asks Jenny');
+  assert.equal(hintOf(state({ jenny: true, running: true })), 'Asking Jenny now joins Next up', 'audit X7: Next up before the keyboard rule');
   assert.equal(hintOf(state({ staged: 1 })), 'Files go to Jenny · Ctrl+Enter asks Jenny');
   assert.equal(hintOf(state({ approval: true })), 'Enter sends · Ctrl+Enter asks Jenny', 'no turn runs: nothing waits');
-  assert.equal(hintOf(state({ connection: 'offline' })), 'Sends when the host is back');
+  assert.equal(hintOf(state({ connection: 'offline' })), 'Offline. Your draft is here. Send it when the team reconnects.');
   assert.deepEqual([...parse(box.composerParts(state({ connection: 'offline' })).bar).querySelectorAll('button')].map((b) => b.disabled), [true, true]);
   const prefs = { tools: '<i id="tools"></i>', model: '<i id="pill"></i>', above: '<p id="above"></p>', offline: true };
   const placed = box.composerParts(state({ prefs }));
-  assert.deepEqual([...parse(placed.left).querySelectorAll('.team-icon-btn, i, .team-composer__hint')].map((el) => el.id || el.className.split(' ')[0]).slice(4), ['team-icon-btn', 'tools', 'teamConversationHint', 'pill'], 'the chip follows attach, the pill follows the hint');
-  assert.deepEqual([placed.above.includes('id="above"'), parse(placed.bar).querySelector('[data-project-action="send"]').disabled], [true, true], 'an offline pick: its line above, Send held');
+  assert.deepEqual([...parse(placed.left).querySelectorAll('.team-icon-btn, i')].map((el) => el.id || el.className.split(' ')[0]).slice(4), ['team-icon-btn', 'tools'], 'the chip follows attach');
+  assert.equal(parse(placed.bar).firstElementChild.id, 'pill', 'the pill leads the right group (C4)');
+  assert.deepEqual([placed.above.includes('id="above"'), parse(placed.bar).querySelector('[data-project-action="send"]').disabled], [true, false], 'an offline pick: its line above; a post to people is not held (audit 4a)');
   assert.equal(hintOf(state({ boardHint: 'Shared with jenny-site', board: true, running: true })), 'Shared with jenny-site');
   const board = parse(box.composerParts(state({ boardHint: 'Shared with jenny-site', board: true, running: true, canStop: true })).bar);
   assert.deepEqual([...board.querySelectorAll('button')].map((b) => b.dataset.projectAction), ['stop', 'send'], 'the Board: one Send that asks Jenny, Stop for whoever may stop');
@@ -384,13 +384,13 @@ const savedMessages = () => [
 ];
 // A channel over a held conversation; a test edits `s` (the controller's state) between frames.
 function harness({ messages = savedMessages(), stream = null, running = Boolean(stream), error = '', names = { member_maya: 'Maya' },
-  rows = { html: () => '', keep() {} }, drive = true, doc = null, waiting = [] } = {}) {
+  rows = { html: () => '', keep() {} }, drive = true, waiting = [] } = {}) {
   const held = messages.slice();
   const s = { snapshot: running ? { active_turn: { turn_id: TURN, stream_id: 's1', status: 'running', user_message_id: 'u1' } } : {}, stream, liveTurn: stream ? TURN : '',
     popTurn: TURN, announced: '', thought: new Map(), steps: new Map(), error, closed: false };
   const channel = createChannel({ s, history: { messages: () => held, topHtml: () => '', more: () => false }, approvals: { pending: () => waiting, rowsHtml: () => '', receiptsHtml: () => '' },
     queue: { entries: () => [] }, rows, clock: () => Date.parse(T0) + 20000, me: () => 'member_maya', nameOf: (id) => names[id] || '', role: () => 'writer',
-    mayWrite: () => drive, canStop: () => drive, doc: () => doc, sessionKey: 'k', running: () => running, streamId: () => (stream ? 's1' : ''), asking: () => [], projectName: () => 'P', modelName: (m) => m || '', liveText: () => '', notes: () => [] });
+    mayWrite: () => drive, canStop: () => drive, running: () => running, streamId: () => (stream ? 's1' : ''), asking: () => [], projectName: () => 'P', modelName: (m) => m || '', liveText: () => '', notes: () => [] });
   return { s, channel, model: () => channel.popModel(channel.view()), log: () => channel.logHtml(channel.view()),
     live: () => channel.liveHtml(channel.view()) };
 }
@@ -534,7 +534,6 @@ test('a compaction shows one quiet line per event, in the lead and in the popove
 });
 
 // ------------------------------------------------------------ row 221, wave 2: Jenny's line under her words
-const doc = new JSDOM('<!doctype html><body></body>').window.document;
 const lineOf = (over = {}) => { const h = harness({ rows: leadRows, ...over }); h.s.popTurn = over.pop || ''; return { h, dom: parse(h.log() + h.live()) }; };
 
 test('a running turn has one live line: dot, words, time, Stop and Details; Stop only for whoever may stop it', () => {
@@ -583,7 +582,7 @@ test('a settled turn without steps says its finished words and Details on one li
 });
 
 test('a turn with steps: the heading folds its lines, Details sits beside it; the running turn\u2019s lines are open', () => {
-  const settled = lineOf({ doc });
+  const settled = lineOf();
   const head = settled.dom.querySelector('.team-turn-line > button.team-steps__head[data-project-action="steps-toggle"]');
   assert.deepEqual([head.getAttribute('aria-expanded'), head.dataset.turnId, head.textContent.trim().length > 0], ['false', TURN, true]);
   assert.equal(head.nextElementSibling.className.split(' ')[0], 'team-steps__more', 'Details follows the heading');
@@ -594,7 +593,7 @@ test('a turn with steps: the heading folds its lines, Details sits beside it; th
   assert.equal(opened.querySelector('.team-steps__head').getAttribute('aria-expanded'), 'true');
   const step = opened.querySelector('.team-steps__body:not([hidden]) .team-step .tool-call-row-header > button.tool-call-row-toggle[data-project-action="turn-step"]');
   assert.deepEqual([step.dataset.turnId, step.dataset.stepId, step.querySelector('.tool-call-name').textContent, step.querySelector('.team-step__path').textContent], [TURN, 'call_u', 'Read', 'index.html']);
-  const running = lineOf({ doc, stream: liveStream({ tools: [{ id: 'call_u', name: 'read_file', state: 'running' }] }) }).dom;
+  const running = lineOf({ stream: liveStream({ tools: [{ id: 'call_u', name: 'read_file', state: 'running' }] }) }).dom;
   assert.equal(running.querySelector('.team-steps__head').getAttribute('aria-expanded'), 'true');
   assert.ok(running.querySelector('.team-live-line[data-state="live"]'));
 });

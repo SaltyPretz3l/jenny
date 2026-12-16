@@ -58,24 +58,7 @@
 }
 
 .cal-toolbar__views {
-  display: inline-flex;
-  overflow: hidden;
-  border: 1px solid color-mix(in srgb, var(--border-default) 70%, transparent);
-  border-radius: var(--radius-base);
-}
-
-.cal-toolbar__view {
-  --btn-hover-border: transparent;
-  --btn-active-border: transparent;
-  --motion-hover-lift: 0px;
-  border-radius: 0;
-}
-
-.cal-toolbar__view[aria-pressed="true"] {
-  background: color-mix(in srgb, var(--accent) 12%, var(--bg-surface-2));
-  box-shadow: inset 0 -2px 0 color-mix(in srgb, var(--accent) 70%, transparent);
-  color: var(--text-primary);
-  font-weight: 500;
+  flex: none;
 }
 
 .cal-toolbar__nav-btn {

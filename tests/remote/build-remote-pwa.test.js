@@ -211,6 +211,9 @@ test('the real page builds with its own icons, no catalogues, no fonts and a sma
   assert.match(css, /\.rp-tabs/);
   assert.match(css, /\.btn--primary/);
   assert.match(css, /--bg-base/);
+  assert.match(css, /\.inv-segmented-option--on/, 'the shared segmented control is styled in the phone bundle');
+  const bundle = fs.readFileSync(path.join(outputRoot, 'app.js'), 'utf8');
+  assert.match(bundle, /inv-segmented-change/, 'the shared segmented control is bundled into the phone page');
   const total = directorySize(outputRoot);
   assert.ok(total < SIZE_BUDGET_BYTES, `the page is ${total} bytes`);
 });

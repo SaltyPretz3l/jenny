@@ -174,10 +174,12 @@
   }
 
   // A group's heading, plus (layout D4) a team group's one notice, wrapped as a labelled group the note describes.
+  // `divided` (row 255): the caller's visible group index says this is not the first group shown, so the heading
+  // carries the one hairline between groups, in either structure; it is never inferred from the row above.
   function groupSectionHtml(group, optionsHtml, opts) {
     var esc = opts.escapeHtml;
     var heading = opts.showHeading
-      ? '<div class="composer-model-picker-group" role="presentation" id="' + opts.id + '-h">' + esc(group.label) + '</div>'
+      ? '<div class="composer-model-picker-group' + (opts.divided ? ' composer-model-picker-group--divided' : '') + '" role="presentation" id="' + opts.id + '-h">' + esc(group.label) + '</div>'
       : '';
     if (!/^team:/.test(group.key) || !group.entries.length) return heading + optionsHtml;
     return '<div role="group" aria-label="' + esc(group.label) + '" aria-describedby="' + opts.id + '-n">' + heading

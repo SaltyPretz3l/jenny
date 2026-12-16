@@ -128,11 +128,6 @@ function readHeader(value) {
   return charCount(header) <= LIMITS.header ? header : '';
 }
 
-function readAllowOther(candidate, hasOptions, multiSelect) {
-  if (!hasOptions) return false;
-  return multiSelect ? candidate.allow_other === true : candidate.allow_other !== false;
-}
-
 // `error` names the first option that could not be read; the questions before it are still returned.
 function parseQuestions(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input)
@@ -155,7 +150,9 @@ function parseQuestions(input) {
       id,
       prompt,
       options,
-      allow_other: readAllowOther(candidate, options.length > 0, multiSelect),
+      // Every question with options offers an own answer; a model's allow_other is
+      // accepted for old prompts and ignored (owner, 2026-12-15).
+      allow_other: options.length > 0,
       multi_select: multiSelect,
       ...(header ? { header } : {}),
       ...(candidate.optional === true ? { optional: true } : {}),

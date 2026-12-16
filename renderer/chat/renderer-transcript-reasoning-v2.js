@@ -402,7 +402,7 @@
             <span class="reasoning-row-main${isPhaseStreaming ? ' shimmer-active' : ''}">${escapeHtml(headerLabel)}</span>
             <span class="reasoning-row-status-cluster" aria-hidden="true">
               ${clusterMeta ? `<span class="reasoning-row-meta">${escapeHtml(clusterMeta)}</span>` : ''}
-              <span class="reasoning-row-caret"></span>
+              <span class="reasoning-row-caret inv-disclosure-chevron inv-disclosure-chevron--trailing"></span>
             </span>`,
       });
 

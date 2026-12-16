@@ -100,8 +100,8 @@ test('flag-on + exploded: paints kind cards + a call edge', async (t) => {
   assert.ok(h.hostEl.querySelector('.ide-explode-edge--read'), 'a read edge is drawn');
   // toggle visible + reflecting exploded mode
   assert.ok(!h.barEl.classList.contains('hidden'), 'toggle bar visible for TS/JS');
-  assert.equal(h.barEl.querySelector('[data-viewmode="code"]').title, 'Show file as code');
-  assert.equal(h.barEl.querySelector('[data-viewmode="exploded"]').title, 'Show file as an exploded node graph');
+  assert.equal(h.barEl.querySelector('[data-inv-segmented="ide-viewmode"] [data-value="code"]').title, 'Show file as code');
+  assert.equal(h.barEl.querySelector('[data-inv-segmented="ide-viewmode"] [data-value="exploded"]').title, 'Show file as an exploded node graph');
 });
 
 test('clicking a node flips back to code and reveals the symbol', async (t) => {
@@ -423,4 +423,28 @@ test('switching A -> B -> A mid-build rebuilds A and never paints B over it', as
   await tick(); await tick();
   assert.ok(hostEl.querySelector('[data-map-node="function:alpha@1"]'), 'A is painted');
   assert.equal(hostEl.querySelector('[data-map-node="function:beta@1"]'), null, 'B never paints into A');
+});
+
+test('the view-mode toggle is the shared segmented control and a pick sets the tab mode', async (t) => {
+  const h = harness({});
+  t.after(() => h.controller.dispose());
+  h.controller.syncVisibility('src/foo.ts');
+  await tick();
+  await tick();
+
+  const group = h.barEl.querySelector('[data-inv-segmented="ide-viewmode"]');
+  assert.equal(group.getAttribute('role'), 'radiogroup');
+  const options = [...group.querySelectorAll('[role="radio"]')];
+  assert.deepEqual(options.map((o) => o.dataset.value), ['code', 'exploded']);
+  assert.deepEqual(options.map((o) => o.getAttribute('aria-checked')), ['false', 'true'], 'mirrors the tab mode');
+  assert.equal(h.barEl.querySelector('.ide-viewmode-seg-btn'), null, 'no private segment buttons remain');
+
+  options[0].dispatchEvent(new h.dom.window.MouseEvent('click', { bubbles: true, cancelable: true }));
+  assert.equal(h.ide.mode, 'code', 'a pick runs the same select as the old click');
+  assert.equal(options[0].getAttribute('aria-checked'), 'true');
+
+  h.ide.mode = 'exploded';
+  h.controller.syncVisibility('src/foo.ts');
+  assert.equal(options[1].getAttribute('aria-checked'), 'true', 'a mode set by code reaches the toggle');
+  assert.equal(options[0].getAttribute('aria-checked'), 'false');
 });

@@ -107,3 +107,50 @@ test('getUnsavedCount counts dirty editor buffers for the branch-switch guard', 
   ide.dirtyByPath = { 'a.js': true, 'b.js': false, 'c.js': true };
   assert.equal(feature.getUnsavedCount(), 2);
 });
+
+// ── git panel spec C2/C4 (WORKSPACE_GIT_PANEL_SPEC_2026-12-15) ───────────────
+
+function failingStageStore(result) {
+  const store = fakeStore();
+  store.getSnapshot = () => ({ available: true, isRepo: true, branch: 'main', files: [{ path: 'a.js', state: 'modified', staged: false, worktree: 'M', index: ' ' }] });
+  store.stage = async () => result;
+  store.getUncommittedCount = () => 3;
+  return store;
+}
+
+test('a failed stage says why when the backend knows, else keeps the locked-file guess', async () => {
+  const cases = [
+    [{ ok: false, reason: 'git_failed', message: "fatal: Unable to create '.git/index.lock': File exists." }, /Another Git process is using this repository/],
+    [{ ok: false, reason: 'timed_out', message: 'Git command timed out.' }, /took too long/],
+    [{ ok: false, reason: 'not_repo_toplevel', message: 'x' }, /repository root folder/],
+    [{ ok: false, reason: 'git_failed', message: 'error: pathspec did not match' }, /Could not stage the selected file: error: pathspec did not match/],
+    [{ ok: false }, /may be locked or in use/],
+  ];
+  for (const [result, text] of cases) {
+    const { feature, spies } = buildFeature({ store: failingStageStore(result) });
+    await feature.getActions().stageAll();
+    assert.match(spies.toasts.at(-1).message, text);
+  }
+});
+
+test('getUncommittedCount reads the store; the header reaches the branch switcher lazily', async () => {
+  const { JSDOM } = require('jsdom');
+  const dom = new JSDOM('<!doctype html><body><div id="host"></div></body>');
+  const host = dom.window.document.getElementById('host');
+  const opened = [];
+  let switcher = null;
+  const store = failingStageStore({ ok: true });
+  const feature = createIdeGitFeature({
+    store, getIde: () => ({ railPanel: 'source-control' }), getMountEl: () => host, isActivePanel: () => true,
+    getBranchSwitcher: () => switcher,
+  });
+  assert.equal(feature.getUncommittedCount(), 3);
+  switcher = { open: () => opened.push('open'), shelveChanges: () => opened.push('shelve') };
+  feature.bindEvents();
+  feature.renderPanel();
+  host.querySelector('[data-ide-scm-action="open-branches"]').click();
+  host.querySelector('[data-ide-scm-action="refresh-scm"]').click();
+  assert.deepEqual(opened, ['open']);
+  assert.equal(store.calls.refreshNow, 1, 'Refresh re-reads Git status');
+  feature.dispose();
+});

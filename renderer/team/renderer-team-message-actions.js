@@ -424,8 +424,8 @@
       const items = [];
       if (!message.deleted) items.push({ label: jt('team.message.copyWithSource', 'Copy with source'), value: 'copy-source', action: () => { void copyWithSource(id); } });
       if (!message.deleted && !c.direct && !inThread) items.push(pinItem(message, c));
-      if (canEdit(message, c)) items.push({ label: jt('team.acts.edit', 'Edit'), value: 'edit', action: () => { openEdit(id); } });
-      if (canDelete(message, c)) items.push({ label: jt('team.acts.delete', 'Delete'), value: 'delete', action: () => { askDelete(id); } });
+      if (canEdit(message, c)) items.push({ label: jt('team.acts.edit', 'Edit'), value: 'edit', shortcutHint: 'E', action: () => { openEdit(id); } });
+      if (canDelete(message, c)) items.push({ label: jt('team.acts.delete', 'Delete'), value: 'delete', shortcutHint: 'Del', shortcutKeys: 'Delete', action: () => { askDelete(id); } });
       if (!inThread) items.push({ label: jt('team.acts.unread', 'Mark unread'), value: 'unread', action: () => { void markUnread(id); } });
       const first = marks.menuItems(message);
       if (first.length) { // Save as decision follows Pin (none on a deleted message)
@@ -465,6 +465,9 @@
       menu.show({ ...(point ? { anchorX: point.x, anchorY: point.y } : { anchorEl: anchor }), rootEl: anchor, restoreFocusTo: row, className: 'team-msg-menu',
         ariaLabel: jt('team.acts.label', 'Message actions'), items,
         onHide: () => { menuOpen = false; gone.disconnect(); root.removeEventListener('scroll', close, true); if (anchor.isConnected) anchor.setAttribute('aria-expanded', 'false'); } });
+      // Audit M3: each shown shortcut is also named for assistive technology (the menu draws the hint only).
+      const shown = doc.querySelector('.team-msg-menu');
+      for (const item of items) { const el = shown && item.shortcutHint && item.value ? shown.querySelector('[data-value="' + item.value + '"]') : null; if (!el) continue; el.setAttribute('aria-keyshortcuts', item.shortcutKeys || item.shortcutHint); const hint = el.querySelector('.inv-context-menu-shortcut'); if (hint) hint.setAttribute('aria-hidden', 'true'); }
     }
 
     // A right-click on a message: the message menu, unless it lands where the default menu is the useful one.

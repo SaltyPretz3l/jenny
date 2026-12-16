@@ -92,10 +92,12 @@ from sidecar.ai.tools.catalog import (
 )
 from sidecar.ai.tools.command_overlay import scoped_command_overlay, split_command_overlay
 from sidecar.ai.tools.contracts import ToolExecutionFailure
+from sidecar.ai.tools.external_read_grant import scoped_external_read, split_external_read
 from sidecar.ai.tools.phase_trace import PhaseTrace
 from sidecar.ai.tools.plan_artifact_policy import strip_plan_artifact_write_arg
 from sidecar.ai.tools.registry import build_tool_bindings
 from sidecar.ai.tools.tool_actions import effective_side_effecting
+from sidecar.ai.tools.tool_result_files import bind_spill_tag
 from sidecar.ai.tools.workspace import WorkspaceGuard
 from sidecar.runtime.diagnostics import shutdown_sidecar_logging
 from sidecar.runtime.media_site import activate_optional_sites
@@ -290,6 +292,8 @@ def _run_tool_call(  # noqa: PLR0913 - keyword-only call context.
     trace = state.trace
     # Row 224: the project environment for this one command leaves the envelope here.
     overlay = split_call_overlay(scope_carrier, host_config, split_command_overlay)
+    # Row 252: the one outside file a granted read may open, for this call only.
+    external_read = split_call_overlay(scope_carrier, host_config, split_external_read)
     request_scope = builtin_request_scope(
         scope_carrier,
         legacy_workspace=state.workspace,
@@ -299,7 +303,12 @@ def _run_tool_call(  # noqa: PLR0913 - keyword-only call context.
         state.workspace = request_scope.workspace
     workspace = state.workspace
     scope_binding = request_scope if request_scope is not None else nullcontext()
-    with scope_binding, scoped_command_overlay(overlay), trace:
+    # JB-038: spills written during the call carry the chat's tag the envelope brought.
+    spill_tag = bind_spill_tag(request_scope.spill_tag if request_scope is not None else "")
+    with (
+        scope_binding, spill_tag, scoped_command_overlay(overlay),
+        scoped_external_read(external_read), trace,
+    ):
         raise_if_breaker_open(tool.name)
         with trace.phase("validate"):
             validated_arguments, operation_id, scope = _call_arguments._prepare_call_arguments(

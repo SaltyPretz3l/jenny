@@ -418,9 +418,7 @@
   white-space: nowrap;
 }
 
-.ide-scm-history-chevron {
-  display: inline-flex;
-  flex: 0 0 auto;
+.ide-scm-history-toggle > .inv-disclosure-chevron {
   color: var(--text-muted);
 }
 

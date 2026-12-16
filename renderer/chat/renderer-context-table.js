@@ -37,8 +37,8 @@
   const CHOICES = Object.freeze([70, 75, 80, 85, 90]);
   const MAX_TITLE_CHARS = 200;
   const API_MODEL_PREFIX = 'api-provider/'; // only an API-key chat asks for a spend figure (as the ring does)
-  const CHEVRON = '<svg class="session-context-chevron" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="m6 4 4 4-4 4"></path></svg>';
-  const CARET = '<svg class="session-context-caret" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="m4 6 4 4 4-4"></path></svg>';
+  const CHEVRON = '<span class="session-context-chevron inv-disclosure-chevron" aria-hidden="true"></span>';
+  const CARET = '<span class="session-context-caret inv-disclosure-chevron inv-disclosure-chevron--trailing" aria-hidden="true"></span>';
   const SEP = ' · ';
 
   function label(key) {

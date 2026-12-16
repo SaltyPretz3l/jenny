@@ -107,6 +107,7 @@ describe('runGit — result classification (injected exec)', () => {
     assert.equal(result.reason, 'git_failed');
     assert.equal(/[\r\n]/.test(result.message), false, 'message is single-line');
     assert.match(result.message, /not a git repository/);
+    assert.equal(result.detail, 'fatal: not a git repository\n(line two)', 'detail keeps the output lines');
     assert.equal(typeof result.stdout, 'string');
     assert.equal(typeof result.stderr, 'string');
   });
@@ -119,6 +120,14 @@ describe('runGit — result classification (injected exec)', () => {
     const result = await runGit('/tmp', ['status'], { maxMessageChars: 20, execFileImpl: impl });
     assert.ok(result.message.length <= 20, `message length ${result.message.length} <= 20`);
     assert.ok(result.message.endsWith('...'), 'clipped with ellipsis');
+  });
+
+  test('detail keeps the last 4,000 characters of long multi-line output', async () => {
+    const { impl } = fakeExec({ error: new Error('boom'), stderr: `${'a\r\n'.repeat(3000)}hook says no\r\n` });
+    const result = await runGit('/tmp', ['commit'], { execFileImpl: impl });
+    assert.equal(result.detail.length, 4000);
+    assert.ok(result.detail.startsWith('...'));
+    assert.ok(result.detail.endsWith('a\nhook says no'), 'CRLF folded, tail kept');
   });
 
   test('AbortError from exec is classified as aborted', async () => {
@@ -166,8 +175,8 @@ describe('runGit — result classification (injected exec)', () => {
     fireTimeout();
     const result = await resultPromise;
     assert.deepEqual(result, {
-      success: false, reason: 'git_failed', stdout: '', stderr: '', message: 'Git command timed out.',
-      terminationConfirmed: true,
+      success: false, reason: 'timed_out', stdout: '', stderr: '', message: 'Git command timed out.',
+      detail: 'Git command timed out.', terminationConfirmed: true,
     });
     assert.deepEqual(killCalls, [{
       pid: 4321,
@@ -356,7 +365,7 @@ describe('runGit — termination liveness and receipts', () => {
     });
     fireTimeout();
     const result = await pending;
-    assert.equal(result.reason, 'git_failed');
+    assert.equal(result.reason, 'timed_out', 'still a timeout, with the unconfirmed kill said in the message');
     assert.equal(result.terminationConfirmed, false);
     assert.match(result.message, /could not be confirmed/);
   });

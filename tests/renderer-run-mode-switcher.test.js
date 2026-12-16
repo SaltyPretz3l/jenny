@@ -9,6 +9,7 @@ const {
   syncRunModeChip,
   syncRunModeSegmentsDisabled,
 } = require('../renderer/chat/renderer-composer-v2-render');
+const segmentedControl = require('../renderer/inventory/segmented-control');
 
 const HINT_COPY = {
   ask: 'Jenny asks before running tools that change things.',
@@ -117,9 +118,9 @@ function segmentsOf(doc) {
 }
 
 function pressedModes(doc) {
-  return Array.from(segmentsOf(doc).querySelectorAll('[data-run-mode-option]'))
-    .filter((button) => button.getAttribute('aria-pressed') === 'true')
-    .map((button) => button.getAttribute('data-run-mode-option'));
+  return Array.from(segmentsOf(doc).querySelectorAll('[role="radio"]'))
+    .filter((button) => button.getAttribute('aria-checked') === 'true')
+    .map((button) => button.getAttribute('data-value'));
 }
 
 test('the slot also mounts an Ask | Auto | Plan | Propose segment group after the chip', (t) => {
@@ -129,38 +130,38 @@ test('the slot also mounts an Ask | Auto | Plan | Propose segment group after th
   assert.equal(slot.firstElementChild, chipOf(h.doc), 'the chip stays first');
   const group = segmentsOf(h.doc);
   assert.equal(slot.lastElementChild, group);
-  assert.equal(group.getAttribute('role'), 'group');
+  assert.equal(group.getAttribute('role'), 'radiogroup');
+  assert.equal(group.getAttribute('data-inv-segmented'), 'composer-run-mode');
   assert.equal(group.getAttribute('aria-label'), 'Run mode');
   assert.equal(group.id, '', 'segments get no ids');
-  const buttons = Array.from(group.children);
-  assert.deepEqual(buttons.map((b) => b.getAttribute('data-run-mode-option')), ['ask', 'auto', 'plan', 'propose']);
+  const buttons = Array.from(group.querySelectorAll('.inv-segmented-option'));
+  assert.deepEqual(buttons.map((b) => b.getAttribute('data-value')), ['ask', 'auto', 'plan', 'propose']);
   buttons.forEach((button, index) => {
     const mode = ['ask', 'auto', 'plan', 'propose'][index];
     assert.equal(button.tagName, 'BUTTON');
     assert.equal(button.getAttribute('type'), 'button');
-    assert.ok(button.classList.contains('composer-run-mode-segment'));
-    assert.ok(button.classList.contains(`composer-run-mode-segment--${mode}`));
+    assert.equal(button.getAttribute('role'), 'radio');
     assert.equal(button.getAttribute('title'), HINT_COPY[mode], 'the mode hint copy');
     assert.equal(button.id, '');
-    const icon = button.querySelector('.composer-run-mode-segment-icon');
+    const icon = button.querySelector('.inv-segmented-icon');
     assert.equal(icon.getAttribute('aria-hidden'), 'true');
     assert.ok(icon.querySelector('svg'), 'the mode icon');
-    assert.equal(button.querySelector('.composer-run-mode-segment-label').textContent, ['Ask', 'Auto', 'Plan', 'Propose'][index]);
+    assert.equal(button.querySelector('.inv-segmented-option-label').textContent, ['Ask', 'Auto', 'Plan', 'Propose'][index]);
   });
   assert.deepEqual(pressedModes(h.doc), ['auto']);
-  assert.ok(buttons[1].classList.contains('is-active'));
-  assert.ok(!buttons[0].classList.contains('is-active'));
+  assert.ok(buttons[1].classList.contains('inv-segmented-option--on'));
+  assert.ok(!buttons[0].classList.contains('inv-segmented-option--on'));
   assert.equal(buttons.some((b) => b.disabled), false);
 });
 
-test('segments follow the mode on every sync: aria-pressed and is-active on the current one only', (t) => {
+test('segments follow the mode on every sync: aria-checked and the --on class on the current one only', (t) => {
   const h = buildHarness(t);
   assert.deepEqual(pressedModes(h.doc), ['ask']);
   for (const mode of ['plan', 'auto', 'ask']) {
     h.state.runMode = mode;
     h.renderer.sync();
     assert.deepEqual(pressedModes(h.doc), [mode]);
-    const active = Array.from(segmentsOf(h.doc).querySelectorAll('.is-active')).map((b) => b.dataset.runModeOption);
+    const active = Array.from(segmentsOf(h.doc).querySelectorAll('.inv-segmented-option--on')).map((b) => b.dataset.value);
     assert.deepEqual(active, [mode]);
   }
   // pane 0's pipeline path (syncRunModeChip by id) syncs the same segments
@@ -184,15 +185,20 @@ test('an unchanged apply writes nothing to the segments (gate C13 cache)', (t) =
 test('a disabled chip disables every segment, and re-enabling mirrors back', async (t) => {
   const h = buildHarness(t);
   const chip = chipOf(h.doc);
-  const buttons = () => Array.from(segmentsOf(h.doc).querySelectorAll('[data-run-mode-option]'));
+  const buttons = () => Array.from(segmentsOf(h.doc).querySelectorAll('.inv-segmented-option'));
   const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
   // both panes flip chip.disabled directly (plugin read-only sessions)
   chip.disabled = true;
   await settle();
   assert.deepEqual(buttons().map((b) => b.disabled), [true, true, true, true], 'the observer mirrors a direct flip');
+  assert.ok(segmentsOf(h.doc).classList.contains('inv-segmented--disabled'), 'the group reads disabled');
+  assert.equal(segmentsOf(h.doc).getAttribute('aria-disabled'), 'true');
   chip.disabled = false;
   await settle();
   assert.deepEqual(buttons().map((b) => b.disabled), [false, false, false, false]);
+  assert.ok(!segmentsOf(h.doc).classList.contains('inv-segmented--disabled'));
+  assert.equal(segmentsOf(h.doc).hasAttribute('aria-disabled'), false);
+  assert.deepEqual(buttons().map((b) => b.getAttribute('tabindex')), ['0', '-1', '-1', '-1'], 're-enabling leaves the selected option the tab stop');
   // the exported helper: slot, chip or group; synchronous
   assert.equal(syncRunModeSegmentsDisabled(h.doc.getElementById('composerRunModeSlot'), true), true);
   assert.deepEqual(buttons().map((b) => b.disabled), [true, true, true, true]);
@@ -220,10 +226,16 @@ test('applyRunModeChip mirrors the chip disabled state synchronously (disabled r
   assert.deepEqual(buttons(), [false, false, false, false]);
 });
 
-test('segment clicks do not trigger the chip cycle handler', (t) => {
+test('segment picks do not trigger the chip cycle handler and announce the pick as a change event', (t) => {
   const h = buildHarness(t);
-  segmentsOf(h.doc).querySelector('[data-run-mode-option="plan"]').click();
+  const uninstall = segmentedControl.initSegmentedHandlers(h.doc.body);
+  t.after(uninstall);
+  const picks = [];
+  h.doc.body.addEventListener('inv-segmented-change', (event) => picks.push([event.detail.id, event.detail.value]));
+  segmentsOf(h.doc).querySelector('[data-value="plan"]').click();
   assert.equal(h.calls.cycles, 0);
+  assert.deepEqual(picks, [['composer-run-mode', 'plan']]);
+  assert.deepEqual(pressedModes(h.doc), ['plan'], 'the control itself moved the selection');
 });
 
 test('destroy removes the segments with the chip', (t) => {
@@ -243,6 +255,17 @@ test('a second pane switcher (domId empty) mounts id-less segments that follow i
   assert.equal(slot.querySelectorAll('[id]').length, 0);
   mode.current = 'auto';
   renderer.sync();
-  const pressed = Array.from(slot.querySelectorAll('[aria-pressed="true"]')).map((b) => b.dataset.runModeOption);
+  const pressed = Array.from(slot.querySelectorAll('[aria-checked="true"]')).map((b) => b.dataset.value);
   assert.deepEqual(pressed, ['auto']);
+});
+
+test('the run-mode segments are the shared segmented control with radio options', (t) => {
+  const h = buildHarness(t, { runMode: 'plan' });
+  const group = h.doc.querySelector('[data-inv-segmented="composer-run-mode"]');
+  assert.ok(group, 'the shared control mounts');
+  assert.equal(group, segmentsOf(h.doc), 'it is the same group the slot exposes');
+  assert.equal(group.getAttribute('role'), 'radiogroup');
+  const radios = Array.from(group.querySelectorAll('[role="radio"]'));
+  assert.deepEqual(radios.map((b) => b.getAttribute('data-value')), ['ask', 'auto', 'plan', 'propose']);
+  assert.deepEqual(radios.map((b) => b.getAttribute('aria-checked')), ['false', 'false', 'true', 'false']);
 });

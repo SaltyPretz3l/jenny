@@ -112,14 +112,7 @@
   outline-offset: 1px;
 }
 
-.team-switch svg {
-  flex: none;
-  width: 13px;
-  height: 13px;
-  fill: none;
-  stroke: var(--text-muted);
-  stroke-width: 1.5;
-}
+.team-switch .inv-disclosure-chevron { color: var(--text-muted); }
 
 .team-panel__title {
   overflow: hidden;
@@ -162,9 +155,6 @@
 .team-label-fold { display: inline-flex; align-items: center; gap: var(--space-2); margin-inline-start: -3px; padding: 0; border: 0; border-radius: var(--radius-sm); background: transparent; color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; cursor: pointer; }
 .team-label-fold:hover { color: var(--text-secondary); }
 .team-label-fold:focus-visible { outline: var(--focus-ring-width) solid var(--focus-outline); outline-offset: 2px; }
-.team-label-fold svg { flex: none; inline-size: 12px; block-size: 12px; fill: none; stroke: currentColor; stroke-width: 1.6; }
-.team-label-fold[aria-expanded="false"] svg { transform: rotate(-90deg); }
-[dir="rtl"] .team-label-fold[aria-expanded="false"] svg { transform: rotate(90deg); }
 .team-panel__label > .team-label-fold ~ .team-wait, .team-panel__label > .team-label-fold ~ .team-count { margin-inline-start: var(--space-4); text-transform: none; letter-spacing: 0; }
 .team-panel__fact { margin-inline-start: auto; font-weight: 400; letter-spacing: 0; text-transform: none; font-variant-numeric: tabular-nums; }
 
@@ -299,127 +289,37 @@
 
 /* No team yet (row 168, mockup team-overview): the names once, then Host a team and Join a team side by side.
  * One hairline under the names row is the only rule; no card, no box. 980px is the mockup's measure. */
-.team-start {
-  box-sizing: border-box;
-  width: 100%;
-  flex: 1;
-  min-height: 0;
-  max-width: 980px;
-  margin: 0 auto;
-  padding: var(--space-16) var(--space-10);
-  overflow-y: auto;
-}
-
-.team-start h2 {
-  margin: 0 0 var(--space-3);
-  font-size: var(--font-size-title);
-  font-weight: 600;
-}
-
-.team-start__lede {
-  max-width: 60ch;
-  margin: 0 0 var(--space-8);
-  color: var(--text-secondary);
-}
-
-.team-start__held {
-  margin: 0 0 var(--space-8);
-  color: var(--text-secondary);
-}
-
-.team-start__you,
-.team-start__cols {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0 var(--space-16);
-}
-
-.team-start__you {
-  margin-bottom: var(--space-10);
-  padding-bottom: var(--space-6);
-  border-bottom: 1px solid var(--line);
-}
-
-.team-start__you > p {
-  grid-column: 1 / -1;
-}
-
-.team-start__col h3 {
-  margin: 0 0 var(--space-2);
-  font-size: var(--font-size-heading);
-  font-weight: 600;
-}
-
-.team-start__col > p {
-  margin: 0 0 var(--space-6);
-  color: var(--text-secondary);
-}
-
-.team-start__field {
-  display: block;
-  margin-bottom: var(--space-5);
-}
-
-.team-start__field .inv-text-field-label {
-  display: block;
-  margin-bottom: var(--space-2);
-  color: var(--text-secondary);
-  font-size: var(--font-size-footnote);
-}
-
-.team-start__go {
-  display: flex;
-  align-items: center;
-  gap: var(--space-5);
-  margin-top: var(--space-6);
-}
-
-.team-start .team-start__fine {
-  margin: var(--space-6) 0 0;
-  color: var(--text-muted);
-  font-size: var(--font-size-footnote);
-}
-
-.team-start__you > .team-start__fine {
-  margin: 0;
-}
-
-.team-start .team-start__note {
-  grid-column: 1 / -1;
-  margin: var(--space-3) 0 0;
-}
-
-.team-start__link {
-  margin-top: var(--space-2);
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--accent);
-  font: inherit;
-  font-size: var(--font-size-footnote);
-  text-decoration: underline;
-  cursor: pointer;
-}
-
-.team-start__link:focus-visible {
-  outline: var(--focus-ring-width) solid var(--focus-outline);
-  outline-offset: 1px;
-}
+.team-start { box-sizing: border-box; width: 100%; flex: 1; min-height: 0; max-width: 980px; margin: 0 auto; padding: var(--space-16) var(--space-10); overflow-y: auto; }
+.team-start h2 { margin: 0 0 var(--space-3); font-size: var(--font-size-title); font-weight: 600; }
+.team-start__lede { max-width: 60ch; margin: 0 0 var(--space-8); color: var(--text-secondary); }
+.team-start__held { margin: 0 0 var(--space-8); color: var(--text-secondary); }
+.team-start__you, .team-start__cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 var(--space-16); }
+.team-start__you { margin-bottom: var(--space-10); padding-bottom: var(--space-6); border-bottom: 1px solid var(--line); }
+.team-start__you > p { grid-column: 1 / -1; }
+.team-start__col h3 { margin: 0 0 var(--space-2); font-size: var(--font-size-heading); font-weight: 600; }
+.team-start__col > p { margin: 0 0 var(--space-6); color: var(--text-secondary); }
+.team-start__field { display: block; margin-bottom: var(--space-2); }
+.team-start__cell { margin-bottom: var(--space-5); }
+.team-start .team-start__hint { margin: 0; color: var(--text-muted); font-size: var(--font-size-footnote); }
+.team-start__req { margin-inline-end: var(--space-2); color: var(--text-secondary); font-weight: 600; }
+.team-start .team-start__error { margin: var(--space-2) 0 0; color: var(--state-danger); font-size: var(--font-size-footnote); }
+.team-start .inv-text-field-control[aria-invalid="true"] { border-color: var(--state-danger); }
+.team-start__jump { display: none; margin: 0 0 var(--space-6); color: var(--text-secondary); } /* shown by the narrow rule below */
+.team-start__leave { margin-top: var(--space-4); }
+.team-start__leave p { margin: 0; }
+.team-start__field .inv-text-field-label { display: block; margin-bottom: var(--space-2); color: var(--text-secondary); font-size: var(--font-size-footnote); }
+.team-start__go { display: flex; align-items: center; gap: var(--space-5); margin-top: var(--space-6); }
+.team-start .team-start__fine { margin: var(--space-6) 0 0; color: var(--text-muted); font-size: var(--font-size-footnote); }
+.team-start__you > .team-start__fine { margin: 0; }
+.team-start .team-start__note { grid-column: 1 / -1; margin: var(--space-3) 0 0; }
+.team-start__link { display: inline-flex; align-items: center; min-height: 24px; /* a target the pointer can find (audit J3) */ padding: var(--space-3) 0; border: 0; background: none; color: var(--accent); font: inherit; font-size: var(--font-size-footnote); text-decoration: underline; cursor: pointer; }
+.team-start__link:focus-visible { outline: var(--focus-ring-width) solid var(--focus-outline); outline-offset: 1px; }
 
 @container teamview (max-width: 760px) {
-  .team-start {
-    padding: var(--space-10) var(--space-6);
-  }
-
-  .team-start__you,
-  .team-start__cols {
-    grid-template-columns: minmax(0, 1fr);
-    gap: var(--space-12) 0;
-  }
-
-  .team-start__you {
-    gap: 0;
-  }
+  .team-start { padding: var(--space-10) var(--space-6); }
+  .team-start__you, .team-start__cols { grid-template-columns: minmax(0, 1fr); gap: var(--space-12) 0; }
+  .team-start__you { gap: 0; }
+  .team-start__jump { display: block; }
 }
 
 /* ------------------------------------------------------------ narrow view */
@@ -472,7 +372,10 @@
   opacity: 0;
 }
 
+/* P4: the open or shown project keeps its + in view; the others show it on hover or focus. */
 .team-proj__head:is(:hover, :focus-within) .team-icon-btn.team-proj__add,
+.team-proj[data-open="true"] .team-icon-btn.team-proj__add,
+.team-proj[data-current="true"] .team-icon-btn.team-proj__add,
 .team-icon-btn.team-proj__add[aria-expanded="true"] {
   opacity: 1;
 }

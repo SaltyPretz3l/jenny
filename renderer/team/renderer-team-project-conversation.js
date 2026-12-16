@@ -16,7 +16,8 @@
  * Row 223 Phase 1 (C7-C9): no driver seat. Enter posts to the team (`conversationMessagePost`: the teammates picked from the
  * @ list as mentions, a fresh client id); Ctrl+Enter, Ask Jenny or `@Jenny` asks Jenny (`conversationSend`, with the files
  * staged for her); while her turn runs an ask joins the host's Next up, a tray above the box. Typing, reactions and the GPU
- * wait are renderer-team-project-queue.js's.
+ * wait are renderer-team-project-queue.js's, and so are files pasted or dropped (C3). Every button and key asks one decision
+ * first (renderer-team-project-send-state.js, audit 4a): nothing goes while its button is greyed.
  *
  * Every id this view draws starts with its own prefix (two views in one document never share one); dispose empties the root. The box is
  * the #team composer, built once (the field is never replaced: typing and IME survive); drafts are kept per conversation while the app
@@ -65,7 +66,8 @@
   // Row 175 items 5, 6, 11, F13: the message menu, redo, branch, ask and placed receipts; without it none of them.
   const NO_ACTS = { headHtml: () => '', askHtml: () => '', under: () => '', underKey: () => '', placed: () => false, roleOf: () => '', mentionable: () => [], mark() {}, refresh() {}, dispose() {} };
   // Row 175 item 7: plan mode (the app's global, or under Node the file); without it the Plan chip and the plan row are not drawn.
-  const NO_PLAN = { visible: (x) => x, blank: (x) => x, join: (x) => x, box: () => ({}), on: () => false, version: () => 0, footHtml: () => '', popHtml: () => '', cardsHtml: () => '', click: () => false, key: () => false, decided: () => false };
+  const NO_PLAN = { visible: (x) => x, blank: (x) => x, join: (x) => x, box: () => ({}), on: () => false, version: () => 0, footHtml: () => '', popHtml: () => '', cardsHtml: () => '', click: () => false, key: () => false, blur() {}, decided: () => false };
+  const sendState = teamModule('rendererTeamProjectSendState', './renderer-team-project-send-state');
   // OD-2: whether the project's rules are paused (renderer-team-project-rules.js); without it a card offers no always button.
   const NO_WATCH = { paused: () => true, check() {} };
   let instances = 0; // each view draws its ids under its own prefix
@@ -134,7 +136,7 @@
     const plan = (teamModule('rendererTeamProjectPlan', './renderer-team-project-plan') || { createPlan: () => NO_PLAN }).createPlan({ doc: root.ownerDocument, root, idPrefix, snapshot: () => s.snapshot, messages: () => history.messages(), me, role,
       running: () => running() || s.settling, nameOf: (id) => c().nameOf(id), time: () => msgRow.timeText(clock()), timeText: msgRow.timeText, errorText,
       decide: (payload) => call('conversationDecide', payload), send: (prompt) => ask(prompt, false), redraw: () => draw(), threadFoot: (id) => pop.footHtml(id, 'plan'), approvalFoot: (id) => pop.footHtml(id, 'approval', true), change: (patch) => run('prefs', 'conversationPreferences', patch),
-      blocked: () => connection() || (prefs.offline() ? 'model' : prefs.unanswerable() ? 'nogpu' : '') });
+      blocked: () => connection() || (prefs.offline() ? 'model' : prefs.unanswerable() ? 'nogpu' : ''), popOpen: () => composerPopOpen(), announce: (text) => { regions.announce.textContent = text; } });
     const approvals = approvalParts.createApprovals({ snapshot: () => plan.visible(s.snapshot), send: (payload) => call('conversationDecide', payload), me, mayAnswer: () => mayWrite() && !s.disposed,
       youOr: (id) => (id === me() ? jt('team.conv.you', 'You') : c().nameOf(id)), nameOf: (id) => c().nameOf(id), errorText, timeText: () => msgRow.timeText(clock()), receiptHtml: box.receiptHtml,
       outcomeHtml: box.outcomeHtml, offersAllow: box.offersAllow, acted: () => {}, redraw: () => draw(), clock, receiptFoot: (id) => pop.footHtml(id, 'approval', true), resume: (payload) => call('conversationResume', { project_id: projectId, ...payload }), prefill: (text, append) => { const had = boxEls.field.value; if (had && !append) return false; boxEls.field.value = had ? had + '\n' + text : text; saveDraft(true); drawBox(); return true; }, copy: (el, text) => copier.copy(el, text), say: (text) => { s.note = text; s.noteWait = false; if (text && !s.disposed) draw(); },
@@ -159,7 +161,7 @@
     const execSoon = () => { if (execTimer === null && !s.disposed && !s.closed) execTimer = timers.set(() => { execTimer = null; if (!s.disposed) draw(); }, LIVE_EVERY_MS); };
     const ch = channel.createChannel({ s, history, approvals, rows, clock, me, nameOf: (id) => c().nameOf(id), role, mayWrite, canStop, gpuWait, running, streamId, asking, projectName, modelName, exec: execLive,
       liveText: () => liveCache.text, notes: () => prefs.notes(history.messages()), under: (item, noted) => acts.under(item, noted), underKey: () => acts.underKey(), placed: (id) => acts.placed(id), plan, idPrefix,
-      doc: () => root.ownerDocument, sessionKey: draftKey, stepNotes: (item) => acts.stepNotes(item) });
+      stepNotes: (item) => acts.stepNotes(item) });
 
     // ------------------------------------------------------------ markup
 
@@ -180,18 +182,21 @@
     function boxState() {
       return { connection: connection(), batch: approvals.batch(), role: role(), running: running() || s.settling, busy: s.busy.has('box'), note: s.note,
         boardHint: board && boardNow() ? String(board.hint || '') : '', gpu: gpuState(), board: Boolean(board), prefs: refsUi.join(plan.join(prefs.box())), files: paths.enabled(), idPrefix,
-        jenny: !board && JENNY.test(boxText()), kept: approvals.keptHtml(), staged: staged.count(), stagedWhy: staged.blockReason(), canStop: canStop(), refsHint: refsUi.hint(), ...plan.box() };
+        jenny: !board && JENNY.test(boxText()), kept: approvals.keptHtml(), staged: staged.count(), stagedWhy: staged.blockReason(), canStop: canStop(), refsHint: refsUi.hint(), ...plan.box(),
+        empty: !boxText().trim() };
     }
+    // X3: a list or popover of the box is open (the @ or # list on the field, a chip's popover or the Board list): Shift+Tab and Escape are theirs.
+    const composerPopOpen = () => Boolean(boxEls.field.hasAttribute('aria-controls') || boxEls.field.hasAttribute('aria-activedescendant') || regions.box.querySelector('[aria-expanded="true"], .team-menu:not([hidden])')); // a closed list stays in the box, hidden
 
     // ------------------------------------------------------------ drawing
 
-    root.innerHTML = parts.channelShellHtml({ board, fieldHtml: box.composerFieldHtml(named(), idPrefix), standing: standingText() });
+    root.innerHTML = parts.channelShellHtml({ board, fieldHtml: box.composerFieldHtml(named(), idPrefix), standing: standingText(), hintId: idPrefix + box.HINT_ID, keysHtml: box.keysHtml(idPrefix) });
     const q = (selector) => root.querySelector(selector);
     const part = (name) => q('[data-conv-box="' + name + '"]');
     const region = (name) => q('[data-conv-region="' + name + '"]');
     const regions = { head: region('head'), log: region('log'), live: region('live'), pop: region('pop'), announce: region('announce'), box: region('box') };
     const boxEls = { above: part('above'), next: part('next'), staged: part('staged'), typing: part('typing'), shell: part('shell'), locked: part('locked'), composer: part('composer'),
-      toolbar: part('toolbar'), left: part('left'), bar: part('bar'), below: part('below'), field: q('[id="' + idPrefix + box.BOX_ID + '"]') };
+      toolbar: part('toolbar'), left: part('left'), bar: part('bar'), below: part('below'), rule: part('rule'), field: q('[id="' + idPrefix + box.BOX_ID + '"]') };
     const scroller = q('.team-conv__scroll');
     const jump = q('.chat-jump-latest');
     // Row 221: a waiting approval is answered in the dock directly above the message box (renderer-team-project-approvals.js).
@@ -230,6 +235,8 @@
       call: (method, payload) => call(method, { project_id: projectId, ...payload }), redraw: () => drawBox(), focusBox, say: (text) => { s.note = text; } });
     const typing = room.createTyping({ timers, clock, me, send: () => call('conversationTyping', { project_id: projectId }), changed: () => drawTyping() });
     const staged = room.createStaged({ ...stage, changed: () => drawBox() });
+    const intake = board ? null : staged.intake({ field: boxEls.field, host: q('.team-conv'), overlay: q('.team-conv__stage'), skip: regions.pop, ready: () => mayWrite() && !s.closed && !s.error, online: () => !connection(),
+      offline: () => { s.note = jt('team.attach.dropOffline', 'Files need the team online'); s.noteWait = false; drawBox(); } }); // C3: paste and drop
     jump.toggleAttribute('inert', true);
     const kept = draftStore.createDrafts({ memory: drafts, key: draftKey, cap: CAPS.drafts, timers, call: (method, payload) => store.call(method, { ...ids, ...payload }) });
     boxEls.field.value = kept.text();
@@ -275,7 +282,7 @@
     const drawHead = () => { const had = find.focused(); const html = headHtml(); const fresh = last.head !== html; write('head', html, 'head'); if (fresh) find.attach(regions.head, had); };
     const nextHtml = () => (board || s.error || s.closed ? '' : nextUp.html());
     function drawBox() {
-      const made = s.error || s.closed ? NO_BOX : { ...box.composerParts(boxState()), next: nextHtml(), staged: board ? '' : refsUi.stagedHtml() + staged.trayHtml() };
+      const made = s.error || s.closed ? NO_BOX : { ...box.composerParts(boxState()), next: nextHtml(), staged: board ? '' : box.stagedHtml(refsUi.stagedHtml(), staged.trayHtml()) };
       const had = focusedIn(regions.box);
       let wrote = false;
       for (const name of BOX_WRITES) {
@@ -288,6 +295,7 @@
       const shown = { composer: made.composer, toolbar: made.composer || made.toolbar === true, locked: Boolean(made.locked), shell: made.composer || Boolean(made.locked) };
       for (const name of Object.keys(shown)) if (boxEls[name].hidden === shown[name]) { boxEls[name].hidden = !shown[name]; wrote = true; }
       if (boxEls.shell.dataset.sendLifecycle !== made.lifecycle) boxEls.shell.dataset.sendLifecycle = made.lifecycle;
+      parts.paintRule(boxEls, made);
       const placeholder = box.placeholderOf(named(), plan.on());
       if (boxEls.field.placeholder !== placeholder) { boxEls.field.placeholder = placeholder; boxEls.field.setAttribute('aria-label', placeholder); }
       drawTyping();
@@ -404,12 +412,12 @@
       names = new Map(); approvals.dropKept();
       saveDraft(true);
     }
-    // What blocks any send now (the team not online, the picked model offline), said in the box.
+    // What blocks an ask now (the team not online, the picked model offline), said in the box. A post waits only for the team (audit 4a).
     const held = () => Boolean(prefs.offline() || connection());
     // Enter: a message to the team (row 223 C2). Mentions are the teammates picked from the @ list whose names are still in the text.
     async function post() {
       const text = boxEls.field.value;
-      if (!text.trim() || held() || staged.count() || !mayWrite()) return;
+      if (!text.trim() || connection() || staged.count() || !mayWrite()) return;
       const writes = teamModule('rendererTeamChatWrites', './renderer-team-chat-writes');
       const wire = writes ? writes.toWire(text.trim(), names) : text.trim();
       if (wire.length > MESSAGE_MAX) { s.note = jt('team.conv.tooLong', 'That message is too long to send.'); drawBox(); return; }
@@ -418,25 +426,48 @@
       if (answer && answer.ok) { sent(text); refsUi.sent(); drawBox(); } // the host took the links: their chips go
     }
     // Ask Jenny: the box's text or `prompt` (a failed turn's, Build it's), with the staged files; while she runs it joins Next up (a full one is said, the text stays).
-    async function ask(prompt, fromBox = true) {
+    // Row 249 D3: Send again carries the failed prompt's own files (`files`, its saved attachment records) by id, never the box's.
+    async function ask(prompt, fromBox = true, again = []) {
       const text = fromBox ? boxEls.field.value : String(prompt || '');
       const trimmed = text.trim();
       if (!trimmed || !mayWrite()) return;
       if (held()) { if (!fromBox) { s.note = parts.sendAgainWhy(root.ownerDocument, connection(), prefs.box().above); s.noteWait = true; drawBox(); } return; }
       if (trimmed.length > box.PROMPT_MAX) { s.note = jt('team.conv.tooLong', 'That message is too long to send.'); drawBox(); return; }
       if ((running() || ((s.snapshot && s.snapshot.queue) || []).length) && nextUp.waitsTooLong(trimmed)) { s.note = nextUp.tooLongText(); drawBox(); return; }
-      const files = fromBox && !board ? staged.ids() : [];
+      const files = fromBox ? (board ? [] : staged.ids()) : again.map((f) => f.id);
       if (fromBox && !board && staged.blockReason()) { s.note = staged.blockReason(); drawBox(); return; }
       const answer = await run('box', 'conversationSend', { ...sendPayload(trimmed), ...(files.length ? { attachment_ids: files } : {}) });
-      if (!answer || !answer.ok) { if (answer) { staged.refused(answer.error); if (refsUi.refused(answer.error)) { s.note = ''; drawBox(); } } return; } // a board gone: the chip says why
-      if (files.length) staged.clearSent(files);
+      if (!answer || !answer.ok) {
+        if (answer && !fromBox && again.length && /^attachment_/.test(String((answer.error || {}).reason || ''))) { filesGone(text, again); return; }
+        if (answer) { if (fromBox) staged.refused(answer.error); if (refsUi.refused(answer.error)) { s.note = ''; drawBox(); } }
+        return; // a board gone: the chip says why
+      }
+      if (fromBox && files.length) staged.clearSent(files);
       if (answer.queued) nextUp.mine(answer.queue_id); else s.asked = true;
       if (fromBox) { sent(text); refsUi.askedWithChips(); } // an ask takes no links: they wait for the next team message
       pinned = true;
       draw();
     }
-    // Enter asks Jenny when the text names her, and always on the Board's column.
-    const submit = (askJenny) => (askJenny || board || JENNY.test(boxEls.field.value) ? ask() : post());
+    // Row 249 D3: the host no longer has a failed prompt's files for this device (expired after a day, or sent from another
+    // PC). Nothing is sent without them: the prompt goes into an empty box (never over a draft) and the note names them.
+    const filesOf = (m) => (Array.isArray(m.attachments) ? m.attachments : []).filter((f) => f && typeof f.id === 'string' && f.id).slice(0, 8);
+    function filesGone(text, files) {
+      if (!boxEls.field.value.trim()) { boxEls.field.value = text; saveDraft(true); }
+      const names = files.map((f) => column.clean(f.display_name, 120)).filter(Boolean).join(', ') || jt('team.conv.againFilesSome', 'its files');
+      s.note = jt('team.conv.againFiles', 'Not sent: {files} can no longer be sent from here. Attach them again, then send.', { files: names });
+      s.noteWait = false;
+      drawBox();
+    }
+    // Enter asks Jenny when the text names her, and always on the Board's column; Ctrl+Enter and Ask Jenny ask. The decision the buttons
+    // are drawn from decides first: a held action sends nothing, and a held Ctrl+Enter says why (a held primary's reason is in the rule).
+    function submit(askJenny) {
+      const d = sendState.decide(boxState());
+      const kind = askJenny ? 'ask' : d.primary;
+      if (d[kind].enabled) return kind === 'ask' ? ask() : post();
+      const why = sendState.keyNote(d, kind);
+      if (why) { s.note = why; s.noteWait = false; drawBox(); }
+      return null;
+    }
     function stop() { const stream = streamId(); if (stream) { s.stoppedBy = me(); s.stoppedFor = s.liveTurn; void run('box', 'conversationCancel', { stream_id: stream }); } }
 
     function copyText(id) {
@@ -462,7 +493,7 @@
         case 'rename': if (!s.closed && !s.error) titles.start(); return;
         case 'turn-open': case 'steps-toggle': case 'turn-step': case 'thread-open': case 'thread-reply': case 'changes-open': pop.act(action, target); return;
         case 'reopen': if (target.closest('[data-conv-region="log"]')) void open(); return;
-        case 'send-again': { const t = ch.view().turns.find((one) => one.id === target.dataset.turnId); if (t && t.prompt) void ask(String(t.prompt.content || ''), false); return; }
+        case 'send-again': { const t = ch.view().turns.find((one) => one.id === target.dataset.turnId); if (t && t.prompt) void ask(String(t.prompt.content || ''), false, filesOf(t.prompt)); return; }
         case 'queue-edit': case 'queue-edit-save': case 'queue-edit-cancel': case 'queue-cancel': nextUp.click(action, target.dataset.queueId); return;
         case 'code': channel.fence(boxEls.field); saveDraft(); return;
         case 'copy': { const text = copyText(target.dataset.messageId || ''); if (text) void copier.copy(target, text); return; }
@@ -501,7 +532,7 @@
       tick = null;
     }
 
-    const listeners = [['click', onClick], ['input', onInput], ['change', onInput], ['keydown', onKeydown], ['focusout', (event) => { titles.handle(event); }], ['focusin', (event) => rows.note(event, scroller)],
+    const listeners = [['click', onClick], ['input', onInput], ['change', onInput], ['keydown', onKeydown], ['focusout', (event) => { titles.handle(event); plan.blur(event); }], ['focusin', (event) => rows.note(event, scroller)],
       ['submit', (event) => { event.preventDefault(); }]];
     for (const [type, handler] of listeners) root.addEventListener(type, handler);
     scroller.addEventListener('scroll', onScroll);
@@ -529,7 +560,7 @@
         s.disposed = true;
         stopClock();
         typing.stop();
-        staged.stop();
+        staged.stop(); if (intake) intake.dispose();
         copier.stop();
         titles.close();
         kept.dispose();

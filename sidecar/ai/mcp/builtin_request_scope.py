@@ -26,13 +26,21 @@ _REQUIRED_FIELDS = frozenset({
     "schema_version", "authority_revision", "project_id", "root_path", "root_id",
     "root_revision", "device_id", "inode", "tool_policy_snapshot", "knowledge_roots",
 })
-_OPTIONAL_FIELDS = frozenset({"skills_config"})
+# ``spill_tag``: the chat's 12-hex tag, added by the sidecar after admission so the tool
+# process names its spills for that chat (JB-038); never the chat id itself.
+_OPTIONAL_FIELDS = frozenset({"skills_config", "spill_tag"})
 _MAX_KNOWLEDGE_ROOTS = 32
+_SPILL_TAG_CHARS = 12
 # One journal store per (recovery root, workspace root): its commit hook is bound
 # to that workspace, so a store is never shared across project roots.
 _JOURNAL_STORES: dict[tuple[str, str], Any] = {}
 _JOURNAL_STORES_LOCK = threading.Lock()
 _MAX_JOURNAL_STORES = 32
+
+
+def _is_spill_tag(value: str) -> bool:
+    """12 lowercase hex: the form ``tool_result_files.session_spill_tag`` makes."""
+    return len(value) == _SPILL_TAG_CHARS and all(ch in "0123456789abcdef" for ch in value)
 
 
 def _invalid() -> _contracts.ToolExecutionFailure:
@@ -76,6 +84,8 @@ class BuiltinRequestScope:
     knowledge_roots: tuple[str, ...]
     skills_config: dict[str, Any] | None
     hosted: bool
+    # Bound for the call by builtin_server.py (tool_result_files.bind_spill_tag).
+    spill_tag: str = ""
     _stack: ExitStack = field(default_factory=ExitStack, init=False, repr=False)
 
     def __enter__(self) -> "BuiltinRequestScope":
@@ -241,6 +251,9 @@ def builtin_request_scope(
     skills_config = value.get("skills_config")
     if skills_config is not None and not isinstance(skills_config, dict):
         raise _invalid()
+    spill_tag = value.get("spill_tag", "")
+    if not isinstance(spill_tag, str) or (spill_tag and not _is_spill_tag(spill_tag)):
+        raise _invalid()
     return BuiltinRequestScope(
         workspace=workspace,
         workspace_device_id=device_id,
@@ -248,6 +261,7 @@ def builtin_request_scope(
         knowledge_roots=tuple(item.strip() for item in raw_roots),
         skills_config=dict(skills_config) if isinstance(skills_config, dict) else None,
         hosted=_hosted(host_config),
+        spill_tag=spill_tag,
     )
 
 

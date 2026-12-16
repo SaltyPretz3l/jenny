@@ -254,7 +254,7 @@ test('a bad payload is refused in main with zero host requests', async (t) => {
     ['conversationDecide', { team_id: teamId, session_id: s, stream_id: 'stream_1', approval_id: 'a', decision_revision: 'r', approved: 'yes' }],
     ['conversationAnswer', { team_id: teamId, session_id: s, stream_id: 'stream_1', question_ref: 'q', answers: [1] }],
     ['uploadFolder', { team_id: teamId, project_id: projectId, path: 'C:\\x' }],
-    ['downloadProject', { team_id: teamId, project_id: projectId, folder: '/tmp' }], ...['importPlan', 'projectLink', 'updatePlan'].map((method) => [method, { team_id: teamId, project_id: projectId, path: 'C:\\x' }]), ['importStart', { team_id: teamId, project_id: projectId, token: 'not-a-token', leave_out: true }], ['projectUnlink', { team_id: teamId, project_id: 'nope' }], ['updateStart', { team_id: teamId, project_id: projectId, token: 'not-a-token' }], // row 225
+    ['downloadProject', { team_id: teamId, project_id: projectId, folder: '/tmp' }], ...['importPlan', 'projectLink', 'projectLinkStatus', 'updatePlan'].map((method) => [method, { team_id: teamId, project_id: projectId, path: 'C:\\x' }]), ['importStart', { team_id: teamId, project_id: projectId, token: 'not-a-token', leave_out: true }], ['projectUnlink', { team_id: teamId, project_id: 'nope' }], ['updateStart', { team_id: teamId, project_id: projectId, token: 'not-a-token' }], // row 225
     ['uploadCancel', { team_id: teamId, project_id: projectId }],
     ['projectMembers', { team_id: teamId, project_id: 'project_bad id' }],
     ['projectRemoveMember', { team_id: teamId, project_id: projectId, member_id: 'device_x' }],

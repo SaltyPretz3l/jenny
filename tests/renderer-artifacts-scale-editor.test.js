@@ -144,7 +144,7 @@ test('UIUX-025: editing a generated artifact does not rebuild the review panel p
     doc.querySelector(`[data-inv-artifact-action="panel"][data-artifact-id="${TARGET_ARTIFACT_ID}"]`).click();
     await waitForUi(window, 40);
 
-    const sourceViewButton = doc.querySelector('[data-artifact-document-view="source"]');
+    const sourceViewButton = doc.querySelector('[data-inv-segmented="artifact-view"] [data-value="code"]');
     assert.ok(sourceViewButton, 'expected the markdown source-view toggle');
     sourceViewButton.click();
     await waitForUi(window, 20);

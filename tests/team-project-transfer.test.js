@@ -465,7 +465,9 @@ test('row 225: after an import the folder is linked; an update adds new files, r
   moved.ms += 61_000;
   const update = await f.writer.call('updatePlan', f.ids);
   assert.deepEqual({ ...update, token: typeof update.token }, { ok: true, started: false, token: 'string', folder: 'site', path: root,
-    add: 1, replace: 1, later: 0, team_changed: 1, conflict: 1, gone: 1, same: 1, protected_files: 0, bytes: 'brand new'.length + 'second a.txt'.length });
+    add: 1, replace: 1, later: 0, team_changed: 1, conflict: 1, gone: 1, same: 1, protected_files: 0, bytes: 'brand new'.length + 'second a.txt'.length,
+    add_paths: ['new.txt'], replace_paths: ['a.txt'], team_paths: ['d.txt'], conflict_paths: ['c.txt'], gone_paths: ['b.txt'], // row 256
+    room: { files: 6, bytes: 63, cap_files: 10_000, cap_bytes: 2 * 1024 * 1024 * 1024 } });
   assert.deepEqual(f.seen.slice(before).filter((c) => c.operation.startsWith('team.project.upload')), [], 'a preview sends nothing');
 
   // This fixture does not wire the host's one-file route: it is answered here, on the project folder, with the

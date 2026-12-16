@@ -30,7 +30,7 @@ npm run demo:encode -- --mp4-only
 ```
 
 2. Open any draft issue or PR comment on `SaltyPretz3l/jenny` (no need to submit it), drag-and-drop each `docs/media/demo-*.mp4` file in, and copy the resulting `https://github.com/user-attachments/assets/...` URLs.
-3. Replace each `<!-- DEMO_VIDEO_SLOT: demo-<name>.mp4 ... -->` comment in `scripts/packaging/README.dist.md` with its pasted URL on its own line, and uncomment the `docs/media/hero-workbench.png` image line.
+3. Add each video URL on its own line under the matching demo in this guide. Keep the public README short. If you feature a demo there, place a single clip or screenshot below the download links.
 4. Once the new MP4 URLs are live, remove the legacy `1.8.7` GIF/MP4 files (`demo-streaming-tools.*`, `demo-assistant-edit.*`, `demo-calendar-week.*`, `demo-ide-tour.*`, `demo-palette-reel.*`) from `docs/media/`.
 
 ## Clean raw B-roll export (for the 30s sizzle reel editor)

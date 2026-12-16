@@ -70,12 +70,13 @@ test('asksJenny: her token or the typed word at a word start and end, any case, 
 
 // ------------------------------------------------------------------ the bar, the hint, asking
 
-test('the bar in a channel: mention, link, code, attach, Tools, the hint, the model pill, Ask Jenny, Send; a direct conversation keeps today’s', (t) => {
+test('the bar in a channel: mention, link, code, attach, Tools, the model pill, Ask Jenny, Send, and the hint under the box; a direct conversation keeps today’s', (t) => {
   const h = env(t);
   const b = boxWith(t, h);
-  const order = [...b.root.querySelectorAll('.team-composer__bar [data-team-composer], .team-composer__bar .team-conv-ctl, .team-composer__bar .team-composer__hint')]
+  const order = [...b.root.querySelectorAll('.team-composer__bar [data-team-composer], .team-composer__bar .team-conv-ctl, .team-composer__hint')]
     .map((el) => el.dataset.teamComposer || (el.classList.contains('team-composer__hint') ? 'hint' : el.classList.contains('team-conv-ctl--tools') ? 'tools' : 'model'));
-  assert.deepEqual(order, ['mention', 'refs', 'code', 'attach', 'tools', 'hint', 'model', 'ask', 'send']);
+  assert.deepEqual(order, ['mention', 'refs', 'code', 'attach', 'tools', 'model', 'ask', 'send', 'hint']);
+  assert.equal(b.q('.team-composer__bar .team-composer__hint'), null, 'the hint is not in the bar');
   const dm = boxWith(t, h, { ctx: ctxOf({ direct: true, kind: 'dm', channelId: 'dm_x', channelTitle: 'Maya', othersOf: () => ['member_maya'] }) });
   assert.deepEqual([...dm.root.querySelectorAll('.team-composer__bar [data-team-composer], .team-composer__bar .team-conv-ctl')].map((el) => el.dataset.teamComposer || 'ctl'), ['mention', 'refs', 'code', 'attach', 'send']);
   assert.equal(dm.ask(), null);
@@ -251,7 +252,7 @@ test('thinking: a segment sends reasoning_effort for the channel', async (t) => 
   const h = env(t);
   const b = boxWith(t, h);
   press(h, b.pill());
-  press(h, b.root.querySelector('[data-pref-effort="high"]'));
+  press(h, b.root.querySelector('[data-inv-segmented="teamPrefEffort"] [data-value="high"]')); // row 250: the shared segmented control
   await flush();
   assert.deepEqual(b.prefs(), [{ channel_id: CHAN, reasoning_effort: 'high' }]);
 });
@@ -434,11 +435,9 @@ test('modelWhy: the sentence Catch me up and Ask Jenny share, for a default nobo
 test('CSS: channel and thread composers wrap cleanly and let the model pill shrink; quiet system lines keep left padding under 720px', () => {
   const css = loadCascade();
   assertDeclares(css, '.team-composer', { container: 'teambar / inline-size' });
-  assertDeclares(css, '.team-composer__bar:has(.team-composer__slot)', { 'flex-wrap': 'wrap', 'row-gap': 'var(--space-2)' });
   assertDeclares(css, '.team-composer__bar .team-conv-ctl--model', { flex: '0 1 auto', 'min-inline-size': '0', 'margin-inline-start': 'auto' });
-  assertDeclares(css, '.team-composer__bar:has(.team-composer__slot) .team-composer__hint', { flex: '1 1 140px', 'min-inline-size': '0' });
-  // Gate run 2026-12-12: a wrapped row keeps Ask Jenny and Send at the end; the offline line's button never squeezes into a blob.
-  assertDeclares(css, '.team-composer__bar:has(.team-composer__slot)', { 'justify-content': 'flex-end' });
+  // Gate run 2026-12-12: a wrapped row keeps Ask Jenny and Send at the end (the right group, styles/team-composer.css); the offline line's button never squeezes into a blob.
+  assertDeclares(css, '.team-composer__right-group', { 'margin-inline-start': 'auto' });
   assertDeclares(css, '.team-drive .btn', { flex: 'none', 'white-space': 'nowrap' });
   assertDeclares(css, '.team-drive--above', { 'flex-wrap': 'wrap' });
   assertDeclares(css, '.team-chan-event', { 'padding-inline': '60px 18px' });

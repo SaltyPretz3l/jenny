@@ -66,11 +66,11 @@
     return offered.size === 1 ? [...offered][0] : '';
   }
 
-  // T2: why a failed turn's Send again does nothing now: the team is not online (`connection`: 'offline' or 'reconnecting'), else the
-  // picked model's own line (`aboveHtml`: the controls' line above the box); the box's own words follow the first sentence.
+  // T2: why a failed turn's Send again does nothing now: the team is not online (`connection`: 'offline' or 'reconnecting'; audit X1: no
+  // promise that it goes later), else the picked model's own line (`aboveHtml`: the controls' line above the box).
   function sendAgainWhy(doc, connection, aboveHtml) {
     let why = '';
-    if (connection) why = connection === 'offline' ? jt('team.composer.hintOffline', 'Sends when the host is back') : jt('team.composer.hintReconnecting', 'Sends when reconnected');
+    if (connection) why = connection === 'offline' ? jt('team.conv.againOffline', 'The team is offline. Try again when it reconnects.') : jt('team.conv.againReconnecting', 'Reconnecting. Try again when the team is back.');
     else if (aboveHtml) { const el = doc.createElement('div'); el.innerHTML = aboveHtml; why = ((el.querySelector('span') || {}).textContent || '').trim(); }
     return jt('team.conv.sendAgainBlocked', 'Cannot send again yet.') + (why ? ' ' + why : '');
   }
@@ -82,22 +82,25 @@
   // says a turn's state changes (not its clock); the box is the #team composer, with #team's typing line above it (its height
   // kept, so nothing jumps; row 223 C7), the Next up tray above both (`next`, C8) and the files staged for Jenny above the
   // field; `standing` is the readers' line (E68),
-  // under the box here, and in the head on the Board's column, which has no room there.
-  function channelShellHtml({ board, fieldHtml, standing }) {
+  // under the box here, and in the head on the Board's column, which has no room there. Composer spec C4 (D1 A): outside the Board the
+  // footer under the box holds the rule (`hintId`, the field's description, written by `paintRule`) and the readers' line beside it; the
+  // bar's two groups are the left (insert icons, Jenny's chips) and the right (model, Ask Jenny, Send). `keysHtml`: the field's second description (X3).
+  function channelShellHtml({ board, fieldHtml, standing, hintId = '', keysHtml = '' }) {
     const jump = jt('team.conv.latest', 'Jump to the latest message');
     // Row 221 C5: the work panel's host is a column of the conversation (beside the chat, the dock and the box), not a box over the stage.
     return '<div class="team-conv team-conv--channel" data-board="' + Boolean(board) + '"><div data-conv-region="head"></div><div class="team-conv__stage">'
       + '<div class="team-conv__scroll team-scroll" role="log"><div data-conv-region="log"></div><div data-conv-region="live"></div></div>'
       + inv().actionButton({ plain: true, className: 'chat-jump-latest', ariaLabel: jump, title: jump, dataset: { 'project-action': 'latest', visible: 'false' }, trustedHtml: DOWN })
-      + '</div><div class="sr-only" aria-live="polite" data-conv-region="announce"></div>'
+      + '</div><div class="sr-only" aria-live="polite" data-conv-region="announce"></div>' + keysHtml
       + '<div class="team-conv__box" data-conv-region="box"><div data-conv-box="recap" aria-live="polite"></div><div data-conv-box="above"></div><div data-conv-box="next"></div><div class="team-composer-root">'
       + '<div class="team-typing" aria-live="polite" data-conv-box="typing"></div>'
       + '<div class="team-composer" data-conv-box="shell" data-send-lifecycle="idle" hidden><div data-conv-box="staged"></div>'
       + '<div class="team-conv__locked" data-conv-box="locked" role="status" hidden></div>'
       + '<div class="team-composer__field" data-conv-box="composer" hidden>' + fieldHtml + '</div>'
-      + '<div class="team-composer__bar" data-conv-box="toolbar" hidden><div data-conv-box="left"></div><div data-conv-box="bar"></div></div>'
-      + '</div></div><div data-conv-box="below"></div>'
-      + (board ? '' : '<p class="team-conv__standing" data-standing="true" dir="auto">' + escapeHtml(standing) + '</p>') + '</div>'
+      + '<div class="team-composer__bar" data-conv-box="toolbar" hidden><div class="team-composer__left-group" data-conv-box="left"></div><div class="team-composer__right-group" data-conv-box="bar"></div></div></div>'
+      + (board ? '' : '<div class="team-composer__meta-foot"><span class="team-composer__foot-rule"' + (hintId ? ' id="' + escapeHtml(hintId) + '"' : '') + ' role="status" dir="auto" data-conv-box="rule"></span>'
+        + '<p class="team-conv__standing" data-standing="true" dir="auto">' + escapeHtml(standing) + '</p></div>')
+      + '</div><div data-conv-box="below"></div></div>'
       + '<div class="team-turn-pop-host" data-conv-region="pop"></div></div>';
   }
 
@@ -213,11 +216,14 @@
         tl.syncQuestion(card);
         return true;
       },
-      // Enter in a card submits it (Shift+Enter breaks the line).
+      // Enter in a card submits it, as the local card does (row 243): Shift+Enter, IME composition, Alt or Meta and a
+      // button are left alone, and a typed-answer box keeps plain Enter for a new line and submits on Ctrl+Enter.
       key(event) {
         const card = cardOf(event.target);
         if (!card) return false;
-        const submit = event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.target.tagName !== 'BUTTON' ? card.querySelector('.user-questions-submit-btn') : null;
+        const plainEnter = event.key === 'Enter' && !event.shiftKey && !event.altKey && !event.metaKey && !event.isComposing;
+        const inBox = event.target.tagName === 'TEXTAREA';
+        const submit = plainEnter && event.target.tagName !== 'BUTTON' && (!inBox || event.ctrlKey) ? card.querySelector('.user-questions-submit-btn') : null;
         if (submit && !submit.disabled) { event.preventDefault(); submit.click(); }
         return true;
       },
@@ -375,5 +381,14 @@
       + acts + files + (board ? '<span class="team-head__sub" data-standing="true" dir="auto">' + escapeHtml(standing) + '</span>' : find.html) + '</header>';
   }
 
-  return { RENAME_ID, remember, noteLine, sendAgainWhy, poolNodes, poolRead, oneModel, teamModel, channelShellHtml, createHistory, createQuestions, createTitle, createCopy, createPainter, headHtml };
+  // The parts of the box written as text or state, not markup (C4, C5): the footer rule (`rule`: '' on the Board, which has none) and the
+  // @Jenny cue on the box (`asking`). The field is never touched.
+  function paintRule(els, made) {
+    if (els.rule && els.rule.textContent !== (made.rule || '')) els.rule.textContent = made.rule || '';
+    const shell = els.shell;
+    if (shell.classList.contains('team-composer--asking') !== Boolean(made.asking)) shell.classList.toggle('team-composer--asking', Boolean(made.asking));
+    if (made.asking) { if (shell.dataset.askingJenny !== 'true') shell.dataset.askingJenny = 'true'; } else if (shell.hasAttribute('data-asking-jenny')) shell.removeAttribute('data-asking-jenny');
+  }
+
+  return { RENAME_ID, remember, noteLine, sendAgainWhy, paintRule, poolNodes, poolRead, oneModel, teamModel, channelShellHtml, createHistory, createQuestions, createTitle, createCopy, createPainter, headHtml };
 });

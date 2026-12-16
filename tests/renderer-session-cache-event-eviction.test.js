@@ -120,6 +120,54 @@ describe('cold session event history eviction', () => {
     assert.equal(harness.multiStream.getStreamIdForSession('session-1'), 'stream-session-1');
   });
 
+  test('cap eviction keeps unsent answers to a pending question; an orphan purge drops them', async () => {
+    const harness = createHarness();
+    const draft = { batchId: 'batch-1', selections: { q1: ['a'] }, customTextByQuestionId: { q2: 'typed' } };
+    harness.state.interactiveDraftsBySession.set('session-1', draft);
+    harness.state.interactiveDraftsBySession.set('session-2', { batchId: 'batch-2' });
+
+    await openAllSessions(harness);
+
+    assert.equal(harness.state.messagesBySession.has('session-1'), false, 'the history itself was evicted');
+    assert.equal(harness.state.interactiveDraftsBySession.get('session-1'), draft, 'the unsent answers stay');
+    assert.equal(draft.parkedByEviction, true, 'parked, so the orphan timeout waits for the reopen');
+    harness.state.sessions = harness.state.sessions.filter(({ id }) => id !== 'session-20');
+    harness.state.interactiveDraftsBySession.set('session-20', { batchId: 'batch-20' });
+    await harness.cache.evictColdSessionCaches();
+    assert.equal(harness.state.interactiveDraftsBySession.has('session-20'), false, 'a deleted chat drops its draft');
+    assert.equal(harness.state.interactiveDraftsBySession.get('session-1'), draft);
+  });
+
+  test('a draft parked by cache eviction skips the orphan timeout until its question renders again', async () => {
+    const state = makeState();
+    const batch = {
+      batch_id: 'batch-old',
+      round_index: 1,
+      questions: [{ id: 'question-1', prompt: 'Pick one', options: [{ id: 'option-1', label: 'Option 1' }] }],
+    };
+    state.sessions = [{
+      id: 'session-local', title: 'Local', conversation_mode: 'interactive', pending_question_batch: batch,
+      interactive_sequence_state: 'structured_active', interactive_round_count: 1,
+    }];
+    const stale = Date.now() - (31 * 60 * 1000);
+    const draft = { batchId: 'batch-old', selections: { 'question-1': ['option-1'] }, lastTouchedAtMs: stale, createdAtMs: stale,
+      parkedByEviction: true };
+    state.interactiveDraftsBySession.set('session-local', draft);
+    const manager = createSessionManager({
+      state,
+      constants: { INTERACTIVE_SEQUENCE_IDLE: 'idle', MAX_INTERACTIVE_QUESTIONS: 4, MAX_INTERACTIVE_ROUNDS: 4 },
+      callbacks: { normalizeChatMessages: (messages) => messages, getActiveSession: () => null },
+    });
+
+    assert.equal(await manager.clearStalePendingQuestionBatch('session-local'), false, 'a parked draft is not an orphan');
+    assert.equal(state.sessions[0].pending_question_batch, batch);
+    const reopened = manager.ensureInteractiveDraft(batch, 'session-local');
+    assert.equal(reopened, draft, 'the unsent answers come back');
+    assert.deepEqual(reopened.selections, { 'question-1': ['option-1'] });
+    assert.equal('parkedByEviction' in reopened, false);
+    assert.ok(reopened.lastTouchedAtMs > stale, 'the orphan clock starts again at the reopen');
+  });
+
   test('reopening an evicted session reloads persisted events through the existing lifecycle', async () => {
     const harness = createHarness();
     await openAllSessions(harness);

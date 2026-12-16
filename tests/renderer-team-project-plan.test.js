@@ -140,14 +140,14 @@ test('the Plan chip: beside Tools; a writer turns it on by click and off by Shif
   const m = mount(t, { open: saved('accepted', {}, { plan_mode: false }) });
   await flush();
   const left = [...m.q('[data-conv-box="left"]').children].map((el) => [...el.classList].find((c) => /^team-conv-ctl--/.test(c)) || '').filter(Boolean);
-  assert.deepEqual(left, ['team-conv-ctl--tools', 'team-conv-ctl--plan', 'team-conv-ctl--board', 'team-conv-ctl--model']); // row 223 Phase 7: the Board chip after Plan
+  assert.deepEqual(left, ['team-conv-ctl--tools', 'team-conv-ctl--plan', 'team-conv-ctl--board']); // row 223 Phase 7: the Board chip after Plan; the model leads the right group (C4)
   assert.deepEqual([chip(m).getAttribute('aria-pressed'), chip(m).hasAttribute('aria-disabled'), text(chip(m))], ['false', false, 'Plan']);
   assert.equal(field(m).placeholder, 'Message “Palette loader cleanup”');
   click(m, chip(m));
   await flush();
   assert.deepEqual(m.sent('conversationPreferences'), [{ ...IDS, plan_mode: true }]);
   assert.equal(chip(m).getAttribute('aria-pressed'), 'true');
-  assert.equal(text(m.q('.team-composer__hint')), 'Plan mode · nothing changes until a plan is accepted');
+  assert.equal(text(m.q('.team-composer__foot-rule')), 'Plan mode · nothing changes until a plan is accepted');
   assert.equal(field(m).placeholder, 'Ask Jenny for a plan');
   const tab = new m.window.KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true });
   field(m).dispatchEvent(tab);
@@ -360,4 +360,85 @@ test('C7: Plan chip marks data-chip-idle="true" when off and omits it when on', 
     messages: () => [], role: () => 'writer', nameOf: () => '', timeText: () => '', time: () => 0, me: () => DOT, running: () => false, redraw() {}, change: async () => ({ ok: true }) });
   assert.match(make(false).join({ tools: '' }).tools, /data-chip-idle="true"/, 'off Plan chip is idle');
   assert.doesNotMatch(make(true).join({ tools: '' }).tools, /data-chip-idle="true"/, 'active Plan chip is not idle');
+});
+
+test('C1: the Plan chip\'s icon draws with strokes (unfilled, current colour, 1.5 px, rounded)', () => {
+  const dom = new JSDOM('<!doctype html><body><div id="root"></div></body>');
+  const doc = dom.window.document;
+  const plan = createPlan({ doc, root: doc.getElementById('root'), snapshot: () => snapshot({ session: session({ plan_mode: false }), messages: [] }),
+    messages: () => [], role: () => 'writer', nameOf: () => '', timeText: () => '', time: () => 0, me: () => DOT, running: () => false, redraw() {}, change: async () => ({ ok: true }) });
+  doc.body.innerHTML = plan.join({ tools: '' }).tools;
+  const svg = doc.querySelector('[data-plan-chip] svg');
+  assert.deepEqual(['fill', 'stroke', 'stroke-width', 'stroke-linecap', 'stroke-linejoin'].map((a) => svg.getAttribute(a)), ['none', 'currentColor', '1.5', 'round', 'round']);
+  assert.equal(doc.querySelector('[data-plan-chip]').getAttribute('aria-keyshortcuts'), 'Shift+Tab Alt+P', 'the binding is named on the chip');
+});
+
+test('X3: Shift+Tab does not switch Plan while composing, on a repeat, for a reader or with a popover open; a switch is announced; Escape first lets Shift+Tab move back', async (t) => {
+  const m = mount(t, { open: saved('accepted', {}, { plan_mode: false }), answers: { conversationPreferences: { ok: true } } });
+  await flush();
+  const shiftTab = (extra = {}) => { const e = new m.window.KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true, ...extra }); field(m).dispatchEvent(e); return e; };
+  const press = (k, extra = {}) => field(m).dispatchEvent(new m.window.KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...extra }));
+  const switched = () => m.sent('conversationPreferences').length;
+  for (const extra of [{ isComposing: true }, { keyCode: 229 }, { repeat: true }]) assert.equal(shiftTab(extra).defaultPrevented, false, JSON.stringify(extra));
+  click(m, m.q('[id$="teamConvToolsChip"]'));
+  assert.equal(shiftTab().defaultPrevented, false, 'the Tools popover is open');
+  click(m, m.q('[id$="teamConvToolsChip"]'));
+  await flush();
+  assert.equal(switched(), 0);
+  const keys = m.q('[id="' + field(m).getAttribute('aria-describedby').split(' ')[1] + '"]');
+  assert.equal(keys.textContent, 'Shift+Tab switches Plan mode. Press Escape first to move back.');
+  assert.ok(keys.classList.contains('sr-only'), 'a description, not the visible rule');
+  assert.equal(shiftTab().defaultPrevented, true);
+  await flush();
+  assert.equal(m.q('[data-conv-region="announce"]').textContent, 'Plan mode on');
+  press('Escape');
+  press('Shift', { shiftKey: true });
+  assert.equal(shiftTab().defaultPrevented, false, 'after Escape the next Shift+Tab moves the focus back');
+  assert.equal(shiftTab().defaultPrevented, true, 'one time only');
+  await flush();
+  assert.equal(m.q('[data-conv-region="announce"]').textContent, 'Plan mode off');
+  press('Escape');
+  press('a');
+  assert.equal(shiftTab().defaultPrevented, true, 'another key disarms the pass-through');
+  await flush();
+  press('Escape');
+  field(m).dispatchEvent(new m.window.FocusEvent('focusout', { bubbles: true }));
+  assert.equal(shiftTab().defaultPrevented, true, 'leaving the field disarms it');
+  await flush();
+  assert.equal(switched(), 4);
+  const reader = mount(t, { role: 'reader', open: saved('accepted', {}, { plan_mode: false }) });
+  await flush();
+  const e = new reader.window.KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true });
+  field(reader).dispatchEvent(e);
+  assert.equal(e.defaultPrevented, false, 'a reader\'s Shift+Tab is the browser\'s');
+});
+
+test('X3: a list of the box that was opened and closed (kept hidden) does not stop Shift+Tab from switching Plan', async (t) => {
+  const m = mount(t, { open: saved('accepted', {}, { plan_mode: false }), answers: { conversationPreferences: { ok: true } } });
+  await flush();
+  const menu = m.window.document.createElement('div');
+  menu.className = 'team-menu team-menu--files';
+  field(m).closest('.team-composer').appendChild(menu);
+  const shiftTab = () => { const e = new m.window.KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }); field(m).dispatchEvent(e); return e; };
+  assert.equal(shiftTab().defaultPrevented, false, 'a shown list holds the key');
+  menu.hidden = true;
+  assert.equal(shiftTab().defaultPrevented, true, 'a closed one does not');
+  await flush();
+  assert.equal(m.sent('conversationPreferences').length, 1);
+});
+
+// Row 249 review F15: the plan document's own options carry Team's bar and member line; nothing is patched afterwards.
+test('plan document options: actions false leaves the bar out, a string fills it, and tailHtml sits right before the closing section', () => {
+  const planDocs = require('../renderer/features/renderer-plan-document');
+  const plan = { plan_id: 'p', tool_call_id: 'c', title: 'T', steps: ['A'], state: 'pending' };
+  const barless = planDocs.fullDocumentMarkup(plan, { readOnly: true, actions: false });
+  assert.equal(barless.includes('plan-document__decision'), false, 'no decision bar');
+  assert.equal(barless.includes('data-plan-actions'), false);
+  assert.match(planDocs.fullDocumentMarkup(plan, { readOnly: true, actions: '<b>go</b>' }), /<div data-plan-actions><b>go<\/b><\/div><\/div><\/section>$/);
+  for (const actions of [undefined, null, 5]) assert.match(planDocs.fullDocumentMarkup(plan, { actions }), /<div data-plan-actions><\/div><\/div><\/section>$/, 'any other value is the default bar');
+  const tail = '<p class="x">t</p>';
+  assert.match(planDocs.fullDocumentMarkup(plan, { tailHtml: tail }), /<\/div><p class="x">t<\/p><\/section>$/);
+  assert.match(planDocs.fullDocumentMarkup(plan, { actions: false, tailHtml: tail }), /<div class="plan-document__add-step"[^>]*><\/div><p class="x">t<\/p><\/section>$/);
+  assert.match(planDocs.fullDocumentMarkup({ ...plan, state: 'abandoned' }, { latest: true, tailHtml: tail }), /<\/span><\/div><p class="x">t<\/p><\/section>$/);
+  assert.equal(planDocs.fullDocumentMarkup({ ...plan, state: 'accepted' }, { tailHtml: tail }).includes('class="x"'), false, 'a receipt has no tail');
 });

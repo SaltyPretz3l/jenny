@@ -50,9 +50,6 @@
   var ROW_CLASS = 'attention-inbox__row';
   var ACTION_CLASS = 'attention-inbox__action';
   var TITLE_CLASS = 'attention-inbox__open';
-  /* The kicker's own disclosure marks, as the Chats panel writes them. */
-  var CHEVRON_OPEN = '▾';
-  var CHEVRON_CLOSED = '▸';
 
   function slug(value) {
     return String(value || 'row').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'row';
@@ -474,7 +471,8 @@
         toggle.setAttribute('aria-expanded', String(!readCollapsed()));
         toggle.setAttribute('aria-controls', panel.prefix + 'list');
         toggle.appendChild(element('span', 'attention-inbox__count', String(answerable)));
-        var chevron = element('span', 'attention-inbox__chevron', readCollapsed() ? CHEVRON_CLOSED : CHEVRON_OPEN);
+        var chevron = element('span', 'attention-inbox__chevron'); // the shared chevron; the toggle's aria-expanded turns it
+        chevron.classList.add('inv-disclosure-chevron');
         chevron.setAttribute('aria-hidden', 'true');
         toggle.appendChild(chevron);
       }

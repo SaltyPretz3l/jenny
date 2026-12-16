@@ -51,6 +51,7 @@ describe('Session Rail worktree model & markup (Row 237 Slice 3)', () => {
     const children = Array.from(btn.children);
     assert.equal(children[0].textContent, 'wt/row236-int');
     assert.ok(children[1].classList.contains('session-hub-caret'), 'caret sits directly after branch label');
+    assert.ok(children[1].classList.contains('inv-disclosure-chevron--trailing') && btn.querySelector('svg') === null, 'the caret is the shared trailing chevron');
     assert.ok(children[2].classList.contains('session-hub-branch-tag'), 'worktree tag sits at trailing edge');
     assert.equal(children[2].textContent, 'worktree');
   });

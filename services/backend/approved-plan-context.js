@@ -11,7 +11,7 @@ function normalizeText(value, maxLength) {
 function normalizeSteps(value) {
   if (!Array.isArray(value)) return [];
   return value.slice(0, 20)
-    .map((step) => normalizeText(step, 300))
+    .map((step) => normalizeText(step, 400))
     .filter(Boolean);
 }
 

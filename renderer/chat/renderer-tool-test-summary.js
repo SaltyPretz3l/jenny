@@ -151,22 +151,34 @@
     return `<ul class="tool-test-progress-fails">${shown}${more}</ul>`;
   }
 
+  /* A finished 1-cell grid adds no information past the header count ("1 passed" / "1 failed"). */
+  const hasFinishedGrid = (summary) => Boolean(summary && summary.grid && summary.grid.count > 1);
+
+  /* Finished multi-file/test runs put their Files toggle in the header's status cluster so it
+     never floats alone on an empty sub-row below the command. */
+  function headerGridLink(toolName, metadata) {
+    if (String(toolName || '') !== 'run_command') return '';
+    const summary = fromSummary(metadata);
+    return hasFinishedGrid(summary) ? linkHtml('grid', gridToggleLabel(false)) : '';
+  }
+
   /* The finished record beside a settled test command's header: skipped, the
      folded grid and the failures. Empty for anything that is not a test run. */
   function renderFinished(toolName, metadata) {
     if (String(toolName || '') !== 'run_command') return '';
     const summary = fromSummary(metadata);
     if (!summary) return '';
+    const showGrid = hasFinishedGrid(summary);
     const skipped = summary.skipped
       ? `<span>${escapeHtml(jtn('chat.testProgress.skipped', summary.skipped, { count: count(summary.skipped) }, '{count} skipped', '{count} skipped'))}</span>` : '';
-    const gridLink = summary.grid ? linkHtml('grid', gridToggleLabel(false)) : '';
-    if (!skipped && !gridLink && !summary.failures.length) return '';
-    const line = skipped || gridLink ? `<div class="tool-test-progress-line">${skipped}<span class="tool-test-progress-links">${gridLink}</span></div>` : '';
+    if (!skipped && !showGrid && !summary.failures.length) return '';
+    const line = skipped ? `<div class="tool-test-progress-line">${skipped}</div>` : '';
     // The grid stays folded until Files is clicked, so its cells are built then, not with every render.
-    const grid = summary.grid
+    const grid = showGrid
       ? `<div class="tool-test-progress-grid-wrap" data-unit="${escapeHtml(summary.unit)}" data-total="${Number(summary.total) || 0}" data-group="${summary.grid.group}" data-px="${summary.grid.px}" data-states="${escapeHtml(summary.grid.states)}"></div>`
       : '';
-    return `<div class="tool-test-progress" data-test-progress-state="finished" data-grid-open="false">${line}${grid}${failuresHtml(summary.failures)}</div>`;
+    const gridOnly = !skipped && !summary.failures.length ? ' data-grid-only="true"' : '';
+    return `<div class="tool-test-progress" data-test-progress-state="finished" data-grid-open="false"${gridOnly}>${line}${grid}${failuresHtml(summary.failures)}</div>`;
   }
 
   /* Open the row's output (its live tail while running, its Output panel once
@@ -199,7 +211,8 @@
   }
 
   function activate(target) {
-    const block = target.closest('.tool-test-progress');
+    const block = target.closest('.tool-test-progress')
+      || target.closest('.tool-call-row')?.querySelector(':scope > .tool-test-progress[data-test-progress-state="finished"]');
     if (!block) return false;
     const fail = target.closest('[data-test-progress-fail]');
     if (fail) {
@@ -234,7 +247,7 @@
       if (event.target?.closest) activate(event.target);
     });
     doc.addEventListener('keydown', (event) => {
-      if ((event.key === 'Enter' || event.key === ' ') && event.target?.closest?.('.tool-test-progress [role="link"]')) {
+      if ((event.key === 'Enter' || event.key === ' ') && event.target?.closest?.('.tool-test-progress [role="link"], .tool-call-row [data-test-progress-action][role="link"]')) {
         event.preventDefault();
         activate(event.target);
       }
@@ -244,7 +257,7 @@
   if (typeof document !== 'undefined') installActions(document);
 
   return {
-    CELL_STATES, percentText, headerMeta, barHtml, countsText, linkHtml, gridToggleLabel, outputToggleLabel,
+    CELL_STATES, percentText, headerMeta, headerGridLink, barHtml, countsText, linkHtml, gridToggleLabel, outputToggleLabel,
     gridHtml, failuresHtml, renderFinished, installActions,
   };
 });

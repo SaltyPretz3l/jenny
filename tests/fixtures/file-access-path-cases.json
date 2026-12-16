@@ -1,0 +1,25 @@
+{
+  "about": "Row 252 checkpoint 2: whether a path is a folder rule's folder or inside it, by whole path components. Loaded by tests/file-access-rules.test.js (services/tools/file-access-rules.js isSameOrWithin) and tests/sidecar/ai/tools/builtins/test_read_file_external.py (sidecar/ai/tools/external_read_grant.py is_same_or_within), so both runtimes answer alike.",
+  "cases": [
+    { "platform": "win32", "folder": "D:\\Ref", "path": "D:\\Ref", "inside": true },
+    { "platform": "win32", "folder": "D:\\Ref", "path": "D:\\Ref\\guide.md", "inside": true },
+    { "platform": "win32", "folder": "D:\\Ref", "path": "D:\\Ref\\notes\\deep.md", "inside": true },
+    { "platform": "win32", "folder": "D:\\Ref", "path": "d:\\ref\\GUIDE.md", "inside": true },
+    { "platform": "win32", "folder": "D:\\Ref", "path": "D:/Ref/notes/deep.md", "inside": true },
+    { "platform": "win32", "folder": "D:\\Ref\\", "path": "D:\\Ref\\guide.md", "inside": true },
+    { "platform": "win32", "folder": "D:\\Ref", "path": "D:\\Ref\\..notes.txt", "inside": true },
+    { "platform": "win32", "folder": "D:\\Ref", "path": "D:\\Reference\\guide.md", "inside": false },
+    { "platform": "win32", "folder": "D:\\Ref", "path": "D:\\Ref-old\\guide.md", "inside": false },
+    { "platform": "win32", "folder": "D:\\Ref", "path": "D:\\Ref\\..\\Other\\guide.md", "inside": false },
+    { "platform": "win32", "folder": "D:\\Ref", "path": "D:\\", "inside": false },
+    { "platform": "win32", "folder": "D:\\Ref", "path": "E:\\Ref\\guide.md", "inside": false },
+    { "platform": "win32", "folder": "D:\\Ref", "path": "D:Ref\\guide.md", "inside": false },
+    { "platform": "win32", "folder": "D:\\Ref", "path": "\\\\server\\share\\Ref\\guide.md", "inside": false },
+    { "platform": "win32", "folder": "D:\\Ref", "path": "\\\\?\\D:\\Reference\\guide.md", "inside": false },
+    { "platform": "posix", "folder": "/home/me/ref", "path": "/home/me/ref/guide.md", "inside": true },
+    { "platform": "posix", "folder": "/home/me/ref", "path": "/home/me/ref", "inside": true },
+    { "platform": "posix", "folder": "/home/me/ref", "path": "/home/me/reference/guide.md", "inside": false },
+    { "platform": "posix", "folder": "/home/me/ref", "path": "/home/me/Ref/guide.md", "inside": false },
+    { "platform": "posix", "folder": "/home/me/ref", "path": "/home/me/ref/../other/guide.md", "inside": false }
+  ]
+}

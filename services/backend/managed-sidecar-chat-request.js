@@ -23,6 +23,7 @@ const {
 const { noteRuntimeInferenceSettlement } = require('./managed-sidecar-terminal-cleanup');
 const { invalidateOllamaLiveness, withOllamaLivenessCache } = require('./ollama-lazy-start');
 const { buildManagedSidecarChatSendOptions } = require('./electron-tool-bridge');
+const { withExternalReadGrant } = require('./external-read-grant');
 const {
   createTurnEffectProbe,
   sendManagedChatWithProviderAuthRetry,
@@ -207,14 +208,20 @@ async function sendManagedChatTurnRequest(service, {
         timeoutMs: streamWatchdog.getCeilings().absoluteTimeoutMs
           + CHAT_STREAM_REQUEST_SETTLE_GRACE_MS,
     });
-    const runtimeOperationHandler = (params) => {
+    // Row 252: a granted read of a file outside the folder carries its file access rule's grant.
+    const runtimeOperationHandler = withExternalReadGrant((params) => {
       if (params?.kind === 'continuation' && continuationBoundary) return continuationBoundary.handleOperation(params);
       if (params?.kind === 'helper_worktree') return service.sessionExecutionAuthority.handleHelperWorktree(executionAuthority, params);
       const result = ['inference', 'tool'].includes(params?.kind) && runtimeOperationGateway
         ? runtimeOperationGateway.handle(params)
         : service.sessionExecutionAuthority.checkRuntimeOperation(executionAuthority, params);
       return noteRuntimeInferenceSettlement(params, modelWait.note(params, result), runtimeOnInferenceSettlement);
-    };
+    }, () => ({
+      rules: service.hostMode === 'server' ? null : service.toolPermissionStore?.fileAccessRules || null,
+      captureProject: (projectId) => service.projectAuthority.captureProject(projectId),
+      sessionAuthority: () => service.sessionExecutionAuthority.requireCurrent(executionAuthority),
+      log: service._emitServiceLog?.bind(service),
+    }));
     if (runtimeOperationGateway) {
       (runtimeBudgetRequired ? assertRuntimeBudgetProtocol : assertRuntimeOperationsProtocol)(service.sidecarClient);
       controller._runtimeSettlementUnregister = retainRuntimeSettlementHandler(service.sidecarClient,

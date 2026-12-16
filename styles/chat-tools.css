@@ -450,21 +450,7 @@
   outline-offset: -2px;
 }
 
-.interactive-recap-caret {
-  flex: 0 0 auto;
-  width: 9px;
-  height: 9px;
-  margin-inline-start: var(--space-1);
-  border-right: 1.5px solid currentColor; /* rtl:physical */
-  border-bottom: 1.5px solid currentColor;
-  transform: rotate(45deg);
-  transform-origin: center;
-  transition: transform var(--motion-duration-fast) var(--motion-ease-standard);
-}
-
-.interactive-recap-row.expanded .interactive-recap-caret {
-  transform: rotate(-135deg);
-}
+.interactive-recap-caret { margin-inline-start: var(--space-1); }
 
 .interactive-recap-label {
   min-width: 0;
@@ -564,26 +550,12 @@
 
 /* ───── Bash Tool ───── */
 
-.bash-exit-badge {
-  display: inline-block;
-  padding: var(--space-1) var(--space-5);
+/* The exit badge is the inventory badge (renderer/inventory/inventory.css); only its place in the body is local. */
+.inv-badge.bash-exit-badge {
   margin: var(--space-3) var(--space-6) var(--space-4);
-  font-size: var(--tl-font-meta);
   font-family: var(--font-family-mono);
-  border-radius: var(--tl-radius-chip);
+  font-size: var(--tl-font-meta);
   font-weight: var(--tl-weight-label);
-}
-
-.bash-exit-success {
-  color: var(--widget-tool-success-color, rgba(100, 220, 140, 0.9));
-  background: color-mix(in srgb, var(--widget-tool-success-color, #64dc8c) 12%, transparent);
-  border: 1px solid color-mix(in srgb, var(--widget-tool-success-color, #64dc8c) 22%, transparent);
-}
-
-.bash-exit-error {
-  color: var(--widget-tool-error-color, rgba(255, 110, 110, 0.9));
-  background: color-mix(in srgb, var(--widget-tool-error-color, #ff6e6e) 12%, transparent);
-  border: 1px solid color-mix(in srgb, var(--widget-tool-error-color, #ff6e6e) 22%, transparent);
 }
 
 .tool-call-section-label-error {
@@ -708,8 +680,7 @@
   .tool-approve-btn,
   .tool-deny-btn,
   .interactive-recap-block,
-  .interactive-recap-row,
-  .interactive-recap-caret {
+  .interactive-recap-row {
     transition: none;
   }
 }

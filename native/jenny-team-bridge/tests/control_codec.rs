@@ -113,10 +113,18 @@ fn bind_ip_is_an_optional_ipv4_literal_with_a_direct_port_and_no_internet_or_rel
         parse(&|s| s["bind_ip"] = json!("192.168.1.20")),
         Ok(Some(Ipv4Addr::new(192, 168, 1, 20)))
     );
-    assert_eq!(
-        parse(&|s| s["bind_ip"] = json!("127.0.0.1")),
-        Ok(Some(Ipv4Addr::LOCALHOST))
-    );
+    for private in [
+        ("10.0.0.2", Ipv4Addr::new(10, 0, 0, 2)),
+        ("172.16.0.1", Ipv4Addr::new(172, 16, 0, 1)),
+        ("172.31.255.255", Ipv4Addr::new(172, 31, 255, 255)),
+    ] {
+        assert_eq!(
+            parse(&|s| s["bind_ip"] = json!(private.0)),
+            Ok(Some(private.1)),
+            "{}",
+            private.0
+        );
+    }
     let invalid = Err(Reason::StartInvalid);
     for bad in [
         json!(7),
@@ -136,6 +144,15 @@ fn bind_ip_is_an_optional_ipv4_literal_with_a_direct_port_and_no_internet_or_rel
         json!("255.255.255.255"),
         json!("224.0.0.1"),
         json!("239.255.255.250"),
+        // Only RFC 1918 addresses: the pairing bridge is for the local network.
+        json!("8.8.8.8"),
+        json!("100.64.0.1"),
+        json!("127.0.0.1"),
+        json!("169.254.1.1"),
+        json!("172.15.255.255"),
+        json!("172.32.0.1"),
+        json!("192.0.2.77"),
+        json!("192.169.0.1"),
     ] {
         assert_eq!(parse(&|s| s["bind_ip"] = bad.clone()), invalid, "{bad}");
     }

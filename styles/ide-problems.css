@@ -179,19 +179,8 @@
   text-decoration: underline;
 }
 
-.ide-prb-file-chevron {
-  flex: 0 0 auto;
-  display: inline-flex;
+.ide-prb-file > .inv-disclosure-chevron {
   color: var(--text-muted);
-  transition: transform var(--transition-fast);
-}
-
-.ide-prb-file[aria-expanded="false"] .ide-prb-file-chevron {
-  transform: rotate(-90deg);
-}
-
-:dir(rtl) .ide-prb-file[aria-expanded="false"] .ide-prb-file-chevron {
-  transform: rotate(90deg);
 }
 
 /* Per-file group. */

@@ -114,7 +114,7 @@
       if (onRetry && typeof actionButton === 'function') {
         // Button from the inventory action-button primitive (no raw element).
         const holder = documentRef.createElement('div');
-        holder.innerHTML = actionButton({ plain: true, className: 'ide-viewmode-seg-btn', label: jt('common.retry', 'Retry'), ariaLabel: jt('ide.explode.retryBuild', 'Retry building the exploded view'), title: jt('ide.explode.retryBuild', 'Retry building the exploded view') });
+        holder.innerHTML = actionButton({ size: 'sm', label: jt('common.retry', 'Retry'), ariaLabel: jt('ide.explode.retryBuild', 'Retry building the exploded view'), title: jt('ide.explode.retryBuild', 'Retry building the exploded view') });
         const btn = holder.firstElementChild;
         if (btn) {
           btn.addEventListener('click', () => { if (!disposed) onRetry(); });

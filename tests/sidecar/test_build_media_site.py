@@ -148,7 +148,7 @@ def test_download_command_is_hash_locked_platform_specific_and_allows_sdist_only
         ),
         (
             "macosx_11_0_arm64",
-            ["macosx_14_0_arm64", "macosx_11_0_arm64", "macosx_10_9_universal2"],
+            ["macosx_11_0_arm64", "macosx_10_9_universal2", "macosx_14_0_arm64"],
         ),
     ],
 )

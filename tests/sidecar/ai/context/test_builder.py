@@ -719,7 +719,10 @@ def test_context_builder_falls_back_to_agents_md_only_without_agentj(tmp_path) -
     (workspace / "AGENTS.md").write_text("Run the narrow tests first.", encoding="utf-8")
 
     fallback = ContextBuilder(workspace).build_system_prompt("Base system prompt.")
-    assert "## Workspace Instructions (AGENTS.md)\nRun the narrow tests first." in fallback
+    # JB-032: a repository's AGENTS.md is the project's notes, not the owner's instructions.
+    assert "## Project Notes (AGENTS.md)\nThis file came with the project folder" in fallback
+    assert "win where they conflict.\n\nRun the narrow tests first." in fallback
+    assert "Workspace Instructions (AGENTS.md)" not in fallback
 
     builder = ContextBuilder(workspace)
     builder.build_system_prompt("Base system prompt.")
@@ -758,6 +761,17 @@ def test_context_builder_truncates_agentj_workspace_instructions_to_byte_limit(t
     assert "read_file" in notice and "commit" in notice
 
 
+def test_a_cut_agents_md_asks_for_the_rest_without_a_git_push(tmp_path) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir(parents=True)
+    (workspace / "AGENTS.md").write_text("x" * 9000, encoding="utf-8")
+
+    prompt = ContextBuilder(workspace).build_system_prompt("Base system prompt.")
+
+    assert "of AGENTS.md. Read the rest with read_file whenever its rules may apply.]" in prompt
+    assert "stage, commit, stash" not in prompt
+
+
 def test_context_builder_says_nothing_when_workspace_instructions_fit(tmp_path) -> None:
     workspace = tmp_path / "workspace"
     workspace.mkdir(parents=True)
@@ -765,7 +779,7 @@ def test_context_builder_says_nothing_when_workspace_instructions_fit(tmp_path) 
 
     prompt = ContextBuilder(workspace).build_system_prompt("Base system prompt.")
 
-    assert "## Workspace Instructions (AGENTS.md)\nRules." in prompt
+    assert "## Project Notes (AGENTS.md)\n" in prompt and "\n\nRules." in prompt
     assert "Jenny loaded only" not in prompt
 
 

@@ -86,7 +86,7 @@
   color: var(--text-primary);
 }
 
-/* The shown Chat tab carries the chat's title: ellipsised, with a caret for the picker. */
+/* The shown Chat tab names the chat (ellipsised) and ends in the picker's chevron. */
 .wb-tab[data-wb-tab="chat"] .wb-tab-label {
   display: inline-block;
   max-inline-size: 16em;
@@ -98,10 +98,13 @@
 
 .wb-tab[data-wb-tab="chat"][aria-selected="true"]::after {
   content: "";
-  inline-size: 0;
-  block-size: 0;
-  border-inline: 3.5px solid transparent;
-  border-block-start: 4px solid currentColor;
+  inline-size: 16px;
+  block-size: 16px;
+  margin-inline: -4px;
+  background: currentColor;
+  mask: var(--inv-disclosure-icon) center / 16px no-repeat;
+  transform: rotate(90deg);
+  forced-color-adjust: none;
   opacity: 0.7;
 }
 
@@ -160,6 +163,7 @@
    * room. */
   --chat-thread-offset: var(--space-7);
   --composer-safe-offset: calc(var(--space-7) * 2);
+  --chat-sprite-size: 0px;
 }
 
 .ide-chat-dock-body #chatThreadStage {
@@ -188,10 +192,6 @@
  * free" column stays behind in the hidden #chatView. */
 .ide-chat-dock-body .chat-sprite-layer {
   display: none;
-}
-
-.ide-chat-dock-body {
-  --chat-sprite-size: 0px;
 }
 
 .ide-chat-dock-body .chat-thread-column {

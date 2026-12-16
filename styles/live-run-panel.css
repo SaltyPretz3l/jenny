@@ -7,7 +7,6 @@
 .artifact-review-panel[data-artifact-review-mode="live"] .artifact-preview-content {
   overflow-x: hidden;
   overflow-y: auto;
-  scrollbar-width: thin;
 }
 
 /* The bar: the Browser bar's structure with a spacer that puts Wide beside More. */

@@ -1,0 +1,58 @@
+/* Shared disclosure chevron (row 250). Leading turns down, trailing down to up. A span turns with .is-open,
+   a direct aria-expanded parent or its own open summary, never a farther ancestor (tree items nest). */
+:root {
+  --inv-disclosure-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 4 4 4-4 4'/%3E%3C/svg%3E");
+  --inv-disclosure-turn: var(--motion-duration-press);
+}
+
+.inv-disclosure-chevron,
+:is(.inv-disclosure, .inv-disclosure--trailing) > summary::before {
+  flex: none;
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  vertical-align: middle;
+  background-color: currentColor;
+  -webkit-mask: var(--inv-disclosure-icon) center / 16px no-repeat;
+  mask: var(--inv-disclosure-icon) center / 16px no-repeat;
+  transition: transform var(--inv-disclosure-turn) var(--motion-ease-standard);
+}
+
+:is(.inv-disclosure, .inv-disclosure--trailing) > summary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  list-style: none;
+}
+
+:is(.inv-disclosure, .inv-disclosure--trailing) > summary::before { content: ""; }
+:is(.inv-disclosure, .inv-disclosure--trailing) > summary::-webkit-details-marker { display: none; }
+.inv-disclosure--trailing > summary::before { order: 99; }
+
+.inv-disclosure-chevron:where(:dir(rtl)),
+.inv-disclosure:where(:dir(rtl)) > summary::before { transform: scaleX(-1); }
+
+.inv-disclosure-chevron.is-open,
+[aria-expanded="true"] > .inv-disclosure-chevron,
+details[open] > summary .inv-disclosure-chevron,
+.inv-disclosure[open] > summary::before,
+.inv-disclosure-chevron--trailing,
+.inv-disclosure--trailing > summary::before { transform: rotate(90deg); }
+
+.inv-disclosure-chevron--trailing.is-open,
+[aria-expanded="true"] > .inv-disclosure-chevron--trailing,
+details[open] > summary .inv-disclosure-chevron--trailing,
+.inv-disclosure--trailing[open] > summary::before { transform: rotate(-90deg); }
+
+@media (prefers-reduced-motion: reduce) {
+  .inv-disclosure-chevron,
+  :is(.inv-disclosure, .inv-disclosure--trailing) > summary::before { transition: none; }
+}
+
+@media (forced-colors: active) {
+  .inv-disclosure-chevron,
+  :is(.inv-disclosure, .inv-disclosure--trailing) > summary::before {
+    forced-color-adjust: none;
+    background-color: currentColor;
+  }
+}

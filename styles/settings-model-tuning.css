@@ -316,28 +316,9 @@
 
 /* Advanced sampling: a plain text disclosure, no box. */
 .model-tuning-fold-summary {
-  display: flex;
-  align-items: center;
-  gap: 8px;
   padding: 8px 0;
   color: var(--text-secondary);
-  list-style: none;
   cursor: pointer;
-}
-
-.model-tuning-fold-summary::-webkit-details-marker {
-  display: none;
-}
-
-.model-tuning-fold-summary::before {
-  content: "\203A";
-  display: inline-block;
-  width: 10px;
-  transition: transform var(--motion-duration-fast, 120ms) ease;
-}
-
-.model-tuning-fold[open] > .model-tuning-fold-summary::before {
-  transform: rotate(90deg);
 }
 
 .model-tuning-fold-summary:focus-visible {
@@ -349,12 +330,6 @@
   color: var(--text-link);
   font-size: var(--font-size-caption);
   font-weight: 600;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .model-tuning-fold-summary::before {
-    transition: none;
-  }
 }
 
 /* Footer: the status sits above the buttons so it never squeezes them. */

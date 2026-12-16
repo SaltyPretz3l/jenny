@@ -29,6 +29,12 @@ const {
 const { getTrustedExecutionBinding } = require('./session-execution-authority');
 const { isPrimaryChatTurn } = require('./chat-send-optional-fields');
 const { composeProfileOverviewContextBlock } = require('./profile-overview-block');
+const { buildSessionEvidenceSummary } = require('./session-evidence-summary');
+
+// The bundled harness retrospective (skills/insight/SKILL.md, `command: insight`).
+function isInsightInvocation(skillInvocation) {
+  return String(skillInvocation?.command || '').trim().toLowerCase() === 'insight';
+}
 const { isSensitiveFilePath } = require('../tools/sensitive-paths');
 const { sensitiveGuardEnabled } = require('../tools/sensitive-write-input');
 
@@ -110,6 +116,8 @@ async function assembleContextForChat(service, options) {
     mentionContents,
     executionAuthority,
     boardId = null,
+    sessionMessages = null,
+    skillInvocation = null,
     env = process.env,
   } = options;
   const trustedExecution = getTrustedExecutionBinding(executionAuthority);
@@ -489,6 +497,18 @@ async function assembleContextForChat(service, options) {
     if (boardBlock) {
       appendContextBlock(boardBlock.kind, boardBlock.content);
       promptContributions.board_block = summarizeTextBlock(boardBlock.content);
+    }
+  }
+  // /insight reviews the harness, and most earlier tool results are trimmed or
+  // compacted by the time it runs: hand it the app's closed-fact summary of every
+  // persisted tool row (session review 2026-12-15). Self-bounded, so it bypasses the trimmer.
+  if (isInsightInvocation(skillInvocation)) {
+    const evidence = buildSessionEvidenceSummary(sessionMessages, {
+      toolTrimMark: sessionSummary?.context_usage?.tool_trim_mark || '',
+    });
+    if (evidence) {
+      appendContextBlock('session_evidence', evidence);
+      promptContributions.session_evidence_block = summarizeTextBlock(evidence);
     }
   }
   const normalizedContextBlocks = normalizeContextBlocksForSend(contextBlocks, {

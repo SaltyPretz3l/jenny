@@ -17,6 +17,8 @@
   const TIMELINE_V2_SUMMARY_ATTR_MAX_LENGTH = 160;
   // Every row wrapper opens with this prefix; tool-run stamps are spliced in after it.
   const CHAT_ROW_OPEN_TAG = '<div class="chat-row" ';
+  const headerModel = () => (typeof globalThis !== 'undefined' && globalThis.toolRowHeaderModel)
+    || (typeof require === 'function' ? require('./tool-call-status').toolRowHeaderModel : null);
   const settledRowMemoModule = (typeof globalThis !== 'undefined' && globalThis.rendererToolRowExpansionState)
     || (typeof require === 'function' ? require('./renderer-tool-row-expansion-state') : null);
   // Card placement lives with the card rows (renderer-turn-row-interactive-cards.js, loaded after this file).
@@ -222,36 +224,11 @@
       return `${CHAT_ROW_OPEN_TAG}${attrs.join(' ')}>${bodyMarkup}</div>`;
     }
 
-    // One tool call = ONE timeline card (render-layer only; projector/reducer
-    // row shapes are untouched). Pair each tool_call row with the bucket's
-    // tool_result row that shares its tool_call_id: the call row renders the
-    // combined card (result folded in via options.pairedToolResultRow) and the
-    // consumed result row is skipped. Post-dedup a bucket holds at most one
-    // tool_call and one tool_result per call id, so pairing is unambiguous.
-    // Orphan results (no call row in the bucket) keep their standalone row.
+    // One tool call = ONE timeline card: the call row renders the combined card (its result folded in via
+    // options.pairedToolResultRow) and the consumed result row is skipped; an orphan result keeps its own row.
+    // The pairing is tool-call-status.js toolRowHeaderModel's (row 249), shared with Team Project Chat's step lines.
     function pairToolResultRows(sourceRows, resultCandidates = sourceRows) {
-      const pairedResultRowByCallRow = new Map();
-      const consumedResultRows = new Set();
-      const resultRowByCallId = new Map();
-      for (const row of resultCandidates) {
-        if (normalizeId(row && row.kind) !== 'tool_result') continue;
-        const callId = normalizeId(row && (row.tool_call_id || (row.payload && row.payload.tool_call_id)));
-        if (callId && !resultRowByCallId.has(callId)) {
-          resultRowByCallId.set(callId, row);
-        }
-      }
-      if (resultRowByCallId.size) {
-        for (const row of sourceRows) {
-          if (normalizeId(row && row.kind) !== 'tool_call') continue;
-          const callId = normalizeId(row && (row.tool_call_id || (row.payload && row.payload.tool_call_id)));
-          const resultRow = callId ? resultRowByCallId.get(callId) : null;
-          if (resultRow && !consumedResultRows.has(resultRow)) {
-            pairedResultRowByCallRow.set(row, resultRow);
-            consumedResultRows.add(resultRow);
-          }
-        }
-      }
-      return { pairedResultRowByCallRow, consumedResultRows };
+      return headerModel().pairToolResultRows(sourceRows, resultCandidates);
     }
 
     // Tool runs (NEXT_STEPS row 21). Rows stay flat siblings: members get
@@ -281,13 +258,6 @@
       return markup.slice(markup.lastIndexOf('<', statusAt), markup.indexOf('>', statusAt) + 1);
     }
 
-    function parseToolInput(payload) {
-      if (payload.input && typeof payload.input === 'object' && !Array.isArray(payload.input)) return payload.input;
-      const inputJson = String(payload.input_json || '').trim();
-      if (!inputJson.startsWith('{')) return null;
-      try { return JSON.parse(inputJson); } catch (_error) { return null; }
-    }
-
     // One tool row as a run member, read from its own open tag (status, error
     // and fold stamps) and its paired result (duration).
     function readToolEntry(entry, toolCallUtils, messageById) {
@@ -298,9 +268,9 @@
         const status = readMarkupAttribute(toolTag, 'data-tool-status') || normalizeId(payload.state);
         const resultPayload = entry.pairedToolResultRow && entry.pairedToolResultRow.payload || {};
         // The step's own count of lines changed, read as its own row reads it (the stored result's metadata, refined by the row's).
-        const plain = (value) => (value && typeof value === 'object' && !Array.isArray(value) ? value : null);
+        const hm = headerModel();
         const resultMessage = messageById?.get?.(normalizeId(entry.pairedToolResultRow && entry.pairedToolResultRow.primary_message_id));
-        const metadata = { ...plain(resultMessage?.tool_result?.metadata), ...plain(resultPayload.metadata) };
+        const metadata = { ...hm.plain(resultMessage?.tool_result?.metadata), ...hm.plain(resultPayload.metadata) };
         const isError = readMarkupAttribute(toolTag, 'data-is-error') === 'true';
         return {
           payload, toolTag,
@@ -309,16 +279,11 @@
             approvalRequested: Array.isArray(payload.approval_requests) && payload.approval_requests.length > 0,
             hasOwnContent: toolTag.includes('data-run-foldable="false"'),
           },
-          member: {
-            tool: toolName,
-            toolLabel: toolCallUtils.getToolDisplayName(toolName, payload.tool_display_name),
-            status, isError,
-            lines: toolCallUtils.toolRunMemberLines(toolName, status, isError, toolCallUtils.getToolLineCounts(toolName, metadata, status, isError)),
-            durationMs: Number(resultPayload.duration_ms) || 0,
-            label: toolCallUtils.formatToolCallSummary(toolName, parseToolInput(payload)),
+          member: hm.runMemberOf({
+            toolName, payload, status, isError, metadata, durationMs: resultPayload.duration_ms,
             startedAtMs: toolCallUtils.isToolRunLiveStatus(status)
               ? Number(readMarkupAttribute(entry.markup, 'data-elapsed-started-at')) || 0 : 0,
-          },
+          }, toolCallUtils),
         };
       };
       return settledRowMemo ? settledRowMemo.readCachedToolEntry(entry, toolCallUtils, compute) : compute();
@@ -459,13 +424,20 @@
         ? globalThis.rendererSteadyLine?.buildRow?.(entries, renderOptions, {
           escapeHtml, readMarkupAttribute, messageById, readToolEntry: (entry) => readToolEntry(entry, toolCallUtils, messageById),
         }) : null;
-      if (steadyLine && steadyLine.heldThoughtRowId) {
-        const heldIndex = entries.findIndex((entry) => buildRowId(entry.row) === steadyLine.heldThoughtRowId);
-        if (heldIndex >= 0) stamp(heldIndex, 'data-steady-held="true"');
-      }
       // A pending plan card has the settled thought right above it (renderer-steady-line.js); the line stays last.
       const thoughtRow = steadyLine && steadyLine.thoughtRow;
       const thoughtIndex = thoughtRow ? entries.indexOf(thoughtRow.beforeEntry) : -1;
+      if (steadyLine && steadyLine.heldThoughtRowId) {
+        const heldIndex = entries.findIndex((entry) => buildRowId(entry.row) === steadyLine.heldThoughtRowId);
+        const end = thoughtIndex >= 0 ? thoughtIndex : entries.length;
+        const visibleAfter = heldIndex >= 0 && (entries.slice(heldIndex + 1, end).some((entry, off) => {
+          const idx = heldIndex + 1 + off; const attrs = stampByIndex.get(idx) || '';
+          if (summaryBefore.has(idx) && (!ledger || (ledger.runStamps.get(idx) || '').includes('data-ledger-show="true"'))) return true;
+          return !(attrs.includes('data-ledger-member=') && !attrs.includes('data-ledger-show="true"'))
+            && !entry.markup.slice(0, entry.markup.indexOf('>') + 1).includes('data-row-visually-empty="true"');
+        }) || (!thoughtRow && docked.some((entry) => !entry.markup.slice(0, entry.markup.indexOf('>') + 1).includes('data-row-visually-empty="true"'))));
+        if (heldIndex >= 0 && !visibleAfter) stamp(heldIndex, 'data-steady-held="true"');
+      }
       const body = entries.map((entry, index) => {
         const attrs = stampByIndex.get(index);
         const summaryRow = summaryBefore.get(index) || null;

@@ -65,10 +65,6 @@
   overflow-wrap: anywhere;
 }
 
-.subagent-transcript-thought[aria-expanded="true"] .reasoning-row-caret {
-  transform: rotate(-135deg);
-}
-
 .subagent-transcript-call-detail {
   padding-block: var(--space-2) var(--space-4);
 }

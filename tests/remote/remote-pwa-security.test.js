@@ -106,8 +106,8 @@ test('across a scripted session the page writes only the four preference keys an
     assert.ok(w.doc.querySelector('.rp-tabs'), 'paired');
     w.doc.querySelector('.rp-tabs [data-stop="settings"]').click();
     await settle();
-    w.doc.querySelector('[data-theme-choice="light"]').click();
-    w.doc.querySelector('[data-size-choice="large"]').click();
+    w.doc.querySelector('[data-inv-segmented="rp-theme"] [data-value="light"]').click();
+    w.doc.querySelector('[data-inv-segmented="rp-text-size"] [data-value="large"]').click();
     w.doc.querySelector('.rp-tabs [data-stop="chats"]').click();
     await settle();
     w.doc.querySelector('[data-item-key] .rp-row').click();

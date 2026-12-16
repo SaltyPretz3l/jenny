@@ -172,7 +172,7 @@ test('fix list M2: a typed draft keeps its node, value and selection through a s
 });
 
 test('row 223 C7: Enter posts to the team with a client id; Ctrl+Enter and Ask Jenny ask her; @Jenny relabels Send and Enter asks; a queued ask clears the box', async (t) => {
-  const m = mount(t, { answers: { conversationSend: { ok: true, queued: true, queue_id: 'q_' + '0'.repeat(26), position: 1 } } });
+  const m = mount(t, { gpus: { nodes: [NODE] }, answers: { conversationSend: { ok: true, queued: true, queue_id: 'q_' + '0'.repeat(26), position: 1 } } }); // the GPU list read: Ask Jenny may go
   await flush();
   const enter = (extra = {}) => field(m).dispatchEvent(new m.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...extra }));
   assert.match(box(m), /Enter sends · Ctrl\+Enter asks Jenny/);
@@ -424,7 +424,7 @@ test('fix list M5: New conversation opens with the writer\'s box before any list
   assert.deepEqual(h.sent('conversationOpen').map((c) => c.payload), [{ team_id: OTHER, session_id: NEW }]);
   const composer = region(h).querySelector('[data-conv-box="composer"]');
   assert.equal(composer.hidden, false, 'the box, not the reader\'s line');
-  assert.match(region(h).querySelector('[data-conv-box="left"]').textContent, /Enter sends · Ctrl\+Enter asks Jenny/);
+  assert.match(region(h).querySelector('.team-composer__foot-rule').textContent, /Enter sends · Ctrl\+Enter asks Jenny/);
   assert.match(region(h).querySelector('.team-conv__hero').textContent, /New conversation.*In jenny-site\./, 'an empty conversation says what it is');
 });
 
@@ -489,7 +489,8 @@ test('host shapes: { id, label } options answer by the picked option\'s id, repe
   const m = mount(t, { open: { ok: true, snapshot: snapshot({ active_turn: { stream_id: 'stream_1', status: 'running' }, pending_questions: [twins] }) } });
   await flush();
   const wrap = m.q('.team-conv__question');
-  assert.deepEqual(Array.from(wrap.querySelectorAll('.user-questions-option-label')).map((el) => el.textContent), ['Same', 'Same']);
+  assert.deepEqual(Array.from(wrap.querySelectorAll('.user-questions-option:not(.user-questions-other-trigger) .user-questions-option-label')).map((el) => el.textContent), ['Same', 'Same']);
+  assert.ok(wrap.querySelector('.user-questions-other-trigger'), 'Other is offered even when the host sent allow_other: false');
   const second = wrap.querySelectorAll('[data-user-question-option]')[1];
   second.checked = true;
   second.dispatchEvent(new m.window.Event('change', { bubbles: true }));
@@ -531,7 +532,7 @@ test('no hint while the GPU list is unread, the team is not connected, or a GPU 
     const m = mount(t, options);
     await flush();
     assert.doesNotMatch(box(m), /Nobody is sharing/, JSON.stringify(options));
-    assert.match(box(m), options.teamState ? /Sends when reconnected/ : /Enter sends · Ctrl\+Enter asks Jenny/, 'a team that is not online says when Send works (row 175 F7)');
+    assert.match(box(m), options.teamState ? /Reconnecting\. Your draft is here\./ : /Enter sends · Ctrl\+Enter asks Jenny/, 'a team that is not online says the draft waits (row 175 F7, audit X1)');
     m.restore();
   }
 });

@@ -379,7 +379,7 @@
     if (!count && !paths.length) return '';
     const label = jtn('chat.proposal.fileCount', count, { count }, '{count} file', '{count} files');
     const items = paths.map((path) => `<li><code>${deps.escapeHtml(path)}</code></li>`).join('');
-    return `<details class="proposal-scope"><summary>${deps.escapeHtml(label)}</summary><ul class="proposal-paths">${items}</ul></details>`;
+    return `<details class="proposal-scope inv-disclosure--trailing"><summary>${deps.escapeHtml(label)}</summary><ul class="proposal-paths">${items}</ul></details>`;
   }
 
   const choiceTitle = (actions, name) => {

@@ -440,6 +440,7 @@ class _ToolCallRoundMixin(_ToolCallStateMixin):
 
         self._append_failed_tool_context_if_needed()
         _tl_hub.write_progress.append_write_progress_nudge(self, new_outcomes)  # TR-015 read streak
+        _tl_hub.pending_todos.append_stale_checklist_reminder(self)  # open list left stale
 
         if (
             runtime.streaming

@@ -3,7 +3,8 @@
 
 use std::time::Duration;
 
-use tokio::io::{AsyncWriteExt, BufReader};
+use jenny_ndjson::async_zeroize::ZeroizingStdin;
+use tokio::io::AsyncWriteExt;
 use tokio::sync::mpsc;
 
 enum Mode {
@@ -51,7 +52,7 @@ fn main() {
     let code = runtime.block_on(async move {
         let (tx, rx) = mpsc::channel(256);
         let writer = tokio::spawn(write_lines(rx));
-        let input = BufReader::new(tokio::io::stdin());
+        let input = ZeroizingStdin::new();
         let code = match mode {
             Mode::Host => jenny_team_bridge::run_host(input, tx).await,
             Mode::Member => jenny_team_bridge::run_member(input, tx).await,
@@ -60,6 +61,7 @@ fn main() {
         let _ = tokio::time::timeout(Duration::from_secs(2), writer).await;
         code
     });
-    // Exit without dropping the runtime: the blocking standard-input reader never returns.
+    // Exit without dropping the runtime: the standard-input reader thread blocks and never
+    // returns.
     std::process::exit(code);
 }

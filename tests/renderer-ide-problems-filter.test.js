@@ -60,7 +60,7 @@ test('activeOnly keeps just the active path; clear resets everything; unknown to
 test('exposes the toolbar glyphs', () => {
   assert.match(GLYPHS.collapseAll, /^<svg/);
   assert.match(GLYPHS.expandAll, /^<svg/);
-  assert.match(GLYPHS.chevron, /^<svg/);
+  assert.equal(GLYPHS.chevron, undefined, 'the group chevron is the shared inventory one');
 });
 
 test('groupMarkers groups by file, rows by position, files worst-first then by path, with counts', () => {

@@ -1,14 +1,17 @@
 //! `input.type` and `input.key`. Text goes by character (`KEYEVENTF_UNICODE`), never through the
-//! clipboard, in batches of at most 32 characters, each checked just before it is sent and then sent one
-//! key at a time with a short gap; a line feed is the Enter key and a tab the Tab key. Keys go by hardware
-//! scan code.
+//! clipboard, in batches of at most 32 characters, sent one key at a time with a short gap and each key
+//! checked just before it goes (JB-036: a dialog or another program can take the front mid-batch); a line
+//! feed is the Enter key and a tab the Tab key. Keys go by hardware scan code. A held key is let go as
+//! soon as another window comes to the front (JB-040).
 
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
 use super::args::{parse_hold, text_batches, Mods};
-use super::check::{check_chord, check_keyboard, check_text, parse_chord, parse_expect, Chord};
+use super::check::{
+    check_chord, check_keyboard, check_text, parse_chord, parse_expect, Chord, Screen,
+};
 use super::held::Ev;
 use super::inject::{release_all, send};
 use super::keys::{code_of_key, modifier_codes, presses, releases, KeyCode};
@@ -16,13 +19,18 @@ use super::screen::WinScreen;
 use super::watch::gate;
 use crate::protocol::{ProtoError, Request};
 
-/// How often a held key looks at the owner's latch.
+/// How often a held key looks at the owner's latch and the window in front.
 const HOLD_POLL: Duration = Duration::from_millis(10);
 /// The gap after each typed character. Sent all at once, Windows 11 Notepad repeated the last letter
 /// before a line break (Sitting B), so each key goes in its own call with a short gap.
 const CHAR_GAP: Duration = Duration::from_millis(6);
 /// The longer gap after Enter or Tab, which can move the focus or start a new line.
 const KEY_GAP: Duration = Duration::from_millis(40);
+/// What a typed character may take, its check included, and 60 ms more for Enter or Tab: the host waits
+/// that long (`helperTimeoutMs` in services/computer-use/parse-input.js), so typing stops before the host
+/// gives up rather than going on unseen.
+const CHAR_BUDGET_MS: u64 = 80;
+const BREAK_BUDGET_MS: u64 = 60;
 
 fn text_events(text: &str, enter: KeyCode, tab: KeyCode) -> Vec<Ev> {
     let mut out = Vec::with_capacity(text.len() * 2);
@@ -56,19 +64,23 @@ pub fn type_text(req: &Request) -> Result<Value, ProtoError> {
     let enter = code_of_key("enter")?;
     let tab = code_of_key("tab")?;
     let screen = WinScreen;
+    let breaks = text.chars().filter(|c| matches!(c, '\n' | '\t')).count() as u64;
+    let deadline = Instant::now()
+        + Duration::from_millis(CHAR_BUDGET_MS * typed as u64 + BREAK_BUDGET_MS * breaks);
     for batch in text_batches(text) {
         let events = text_events(batch, enter, tab);
-        check_keyboard(gate(), &screen, &expect)?;
         // Each pair is one key's down and up (a character outside the basic plane is two pairs).
-        let mut moved = false;
         for pair in events.chunks(2) {
-            // Enter or Tab can move the focus (into a password field) or open a window: check again first.
-            if moved {
-                check_keyboard(gate(), &screen, &expect)?;
+            if Instant::now() > deadline {
+                return Err(ProtoError::refused(
+                    "focus_unknown",
+                    "Windows took too long to say whether the focused field is a password field",
+                ));
             }
+            check_keyboard(gate(), &screen, &expect)?;
             send(pair)?;
-            moved = matches!(pair.first(), Some(Ev::Key { .. }));
-            std::thread::sleep(if moved { KEY_GAP } else { CHAR_GAP });
+            let key = matches!(pair.first(), Some(Ev::Key { .. }));
+            std::thread::sleep(if key { KEY_GAP } else { CHAR_GAP });
         }
     }
     Ok(json!({"typed": typed}))
@@ -93,6 +105,7 @@ pub fn key(req: &Request, stop_chord: Option<&Chord>) -> Result<Value, ProtoErro
     let screen = WinScreen;
     check_keyboard(gate(), &screen, &expect)?;
     check_chord(&chord, stop_chord)?;
+    let front = screen.foreground_root();
     send(&batch)?;
     if hold_ms > 0 {
         let end = Instant::now() + Duration::from_millis(hold_ms);
@@ -105,6 +118,15 @@ pub fn key(req: &Request, stop_chord: Option<&Chord>) -> Result<Value, ProtoErro
             if gate().owner_active {
                 release_all();
                 return Err(owner_active());
+            }
+            // No window in front for a moment, as during a switch, is not a change.
+            let now_front = screen.foreground_root();
+            if now_front.is_some() && now_front != front {
+                release_all();
+                return Err(ProtoError::refused(
+                    "focus_moved",
+                    "another window came to the front while the key was held",
+                ));
             }
         }
         release_all();

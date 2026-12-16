@@ -65,7 +65,10 @@
   outline-offset: calc(var(--focus-ring-width) * -1);
 }
 
-.session-rail-chevron {
+.session-rail-chevron { color: var(--text-muted); }
+
+/* A row that goes somewhere keeps its own right-pointing chevron; it is not a disclosure. */
+.session-rail-chevron--end {
   inline-size: 12px;
   block-size: 12px;
   fill: none;
@@ -73,21 +76,10 @@
   stroke-width: 1.5;
   stroke-linecap: round;
   stroke-linejoin: round;
-  color: var(--text-muted);
-  transition: transform var(--motion-duration-fast) var(--motion-ease-standard);
-}
-
-.session-rail-section-head[aria-expanded="false"] .session-rail-chevron,
-.session-rail-divider[aria-expanded="false"] .session-rail-chevron,
-.session-rail-chevron--end {
   transform: rotate(-90deg);
 }
 
-:root[dir="rtl"] .session-rail-section-head[aria-expanded="false"] .session-rail-chevron,
-:root[dir="rtl"] .session-rail-divider[aria-expanded="false"] .session-rail-chevron,
-:root[dir="rtl"] .session-rail-chevron--end {
-  transform: rotate(90deg);
-}
+:root[dir="rtl"] .session-rail-chevron--end { transform: rotate(90deg); }
 
 .session-rail-section-value { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-3); min-inline-size: 0; overflow: hidden; color: var(--text-muted); font-size: var(--font-size-caption); font-weight: 400; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .session-rail-value-text { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -373,6 +365,9 @@ button.session-rail-fact:hover {
 .session-rail-changes-main:hover { background: var(--rail-hover-bg); }
 .session-rail-changes-main .session-rail-section-title { font-weight: 500; }
 .session-rail-changes-main .session-rail-count { font-size: var(--font-size-caption); }
+/* The title (footnote) and the counts (caption) are different sizes, so box-centering left their
+   baselines a pixel apart; the group aligns them on the text baseline while the row centers the group. */
+.session-rail-changes-labels { display: inline-flex; align-items: baseline; gap: var(--space-3); min-inline-size: 0; }
 .session-rail-split { display: inline-flex; flex: none; align-items: stretch; block-size: 24px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); }
 .session-rail-split > button { appearance: none; display: inline-flex; align-items: center; padding-block: 0; padding-inline: var(--space-4); border: 0; background: transparent; color: var(--text-primary); font: inherit; font-size: var(--font-size-caption); cursor: pointer; }
 .session-rail-split > .session-rail-split-caret { padding-inline: var(--space-2); border-inline-start: 1px solid var(--border-strong); color: var(--text-muted); }
@@ -383,7 +378,6 @@ button.session-rail-fact:hover {
     animation: none;
   }
 
-  .session-rail-chevron,
   .session-rail-section-body,
   .session-rail-section-head[aria-expanded="false"] + .session-rail-section-body {
     transition: none;
@@ -432,17 +426,7 @@ button.session-rail-fact:hover {
 
 .session-hub-project { display: flex; flex: 0 1 auto; align-items: center; min-inline-size: 0; padding-block: 0; padding-inline: var(--space-2); margin-inline-start: calc(var(--space-2) * -1); border-color: transparent; text-align: start; }
 
-.session-hub-caret {
-  flex: none;
-  inline-size: 12px;
-  block-size: 12px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.5;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  color: var(--text-muted);
-}
+.session-hub-caret { color: var(--text-muted); }
 
 .session-hub-action {
   padding-block: 0;
@@ -531,8 +515,7 @@ button.session-rail-fact:hover {
 .session-context-choice:hover:not(:disabled) { background: var(--rail-hover-bg); }
 .session-context-choice:disabled { cursor: default; opacity: 0.6; }
 .session-context-choice:focus-visible, .session-context-fold:focus-visible { outline: var(--focus-ring-width) solid var(--focus-ring-color); outline-offset: var(--focus-ring-offset); }
-.session-context-caret, .session-context-chevron { flex: none; inline-size: 12px; block-size: 12px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; color: var(--text-muted); }
-.session-context-fold[aria-expanded="true"] .session-context-chevron { transform: rotate(90deg); }
+.session-context-caret, .session-context-chevron { color: var(--text-muted); }
 .session-context-refusal { color: var(--state-danger); }
 .session-context-caption { margin: 0; padding-block: var(--space-1); padding-inline: var(--space-6); color: var(--text-muted); font-size: var(--font-size-caption); }
 .session-context-table { padding-block-start: var(--space-2); }

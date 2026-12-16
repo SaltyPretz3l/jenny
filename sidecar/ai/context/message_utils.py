@@ -231,7 +231,18 @@ def ensure_tool_result_pairing(messages: list[dict[str, object]]) -> list[dict[s
 _ENVELOPE_TEXT_LIMIT = 240
 _ENVELOPE_JSON_LIMIT = 2000
 _ENVELOPE_EFFECTS_VOCABULARY = frozenset({"none", "committed", "partial", "unknown"})
+_ENVELOPE_HEAD_RE = re.compile(r"[0-9a-f]{7,64}")
 _ENVELOPE_DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+def _admit_observed_changes(source: dict[str, Any], envelope: dict[str, object]) -> None:
+    """The shell probe's observed facts (session review 2026-12-15), closed shapes only."""
+    workspace_changed = source.get("workspace_changed")
+    if type(workspace_changed) is bool:
+        envelope["workspace_changed"] = workspace_changed
+    head = source.get("git_head_moved_to")
+    if isinstance(head, str) and _ENVELOPE_HEAD_RE.fullmatch(head):
+        envelope["git_head_moved_to"] = head
 
 
 def admit_tool_envelope(envelope_value: Any) -> dict[str, object] | None:
@@ -278,6 +289,7 @@ def admit_tool_envelope(envelope_value: Any) -> dict[str, object] | None:
     ran_on = envelope_value.get("ran_on")
     if isinstance(ran_on, str) and _ENVELOPE_DATE_RE.fullmatch(ran_on):
         envelope["ran_on"] = ran_on
+    _admit_observed_changes(envelope_value, envelope)
     elapsed_value = envelope_value.get("elapsed_ms")
     if type(elapsed_value) is int and elapsed_value >= 0:
         envelope["elapsed_ms"] = elapsed_value

@@ -181,7 +181,7 @@
           + `<span class="ide-search-file-activate" role="button" tabindex="0"`
           + ` data-ide-search-file="${escapeHtml(path)}" title="${escapeHtml(path)}"`
           + ` aria-expanded="${collapsed ? 'false' : 'true'}">`
-          + `<span class="ide-search-file-twisty" aria-hidden="true">${collapsed ? '▸' : '▾'}</span>`
+          + '<span class="inv-disclosure-chevron" aria-hidden="true"></span>'
           + `<span class="ide-search-file-name">${escapeHtml(fileNameOf(path))}</span>`
           + (dirHint ? `<span class="ide-search-file-dir">${escapeHtml(dirHint)}</span>` : '')
           + `<span class="ide-search-file-count">${matches.length}</span>`

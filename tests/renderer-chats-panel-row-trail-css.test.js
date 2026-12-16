@@ -209,3 +209,15 @@ test('chats-panel.css stays under the 600-line ratchet', () => {
   const panelCss = fs.readFileSync(path.join(__dirname, '..', 'styles', 'chats-panel.css'), 'utf8');
   assert.ok(panelCss.trimEnd().split('\n').length <= 599);
 });
+
+test('the tree and project chevrons are the shared disclosure span: no private SVG chevron rules remain', () => {
+  const privateRules = css.rulesMatching((rule) => rule.selectors.some((selector) => /(?:session-row__chevron|project-header__chevron)(?:\[[^\]]*\])?\s+svg|project-header__chevron/.test(selector)));
+  assert.deepEqual(privateRules.map((rule) => rule.selector), [], 'the 12 px stroked SVG and its rotate and RTL rules are retired');
+  const projectChevron = '.project-header__icon .inv-disclosure-chevron';
+  assert.equal(declared(projectChevron, 'opacity'), '0', 'the project chevron rests hidden behind the folder');
+  assert.equal(css.rulesMatching((rule) => rule.selectors.some((selector) => selector.includes(`${projectChevron}`)
+    && /:hover/.test(selector)) && hasDecl(rule, 'opacity', /^1$/)).length, 1, 'hover or focus swaps the chevron in');
+  const reduced = css.rulesMatching((rule) => rule.selectors.some((selector) => selector.includes('inv-disclosure-chevron') && selector.includes('project-header__icon')),
+    { at: 'prefers-reduced-motion: reduce' });
+  assert.ok(reduced.length > 0 && reduced.every((rule) => hasDecl(rule, 'transition', /^none$/)), 'reduced motion turns it instantly');
+});

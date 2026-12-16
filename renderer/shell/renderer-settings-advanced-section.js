@@ -113,7 +113,7 @@
         var label = escapeHtml(group.label);
         var rows = group.rows.map(buildRowMarkup).join('');
         if (group.id === 'rare') {
-          return '<details class="settings-fold" data-limits-fold><summary>' + label
+          return '<details class="settings-fold inv-disclosure" data-limits-fold><summary>' + label
             + '<span class="settings-fold-count" hidden></span></summary>' + rows + '</details>';
         }
         return '<div class="settings-group" role="group" aria-labelledby="limitsGroup-' + group.id

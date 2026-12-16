@@ -171,7 +171,7 @@ test('danger card that previously produced 3+ buttons caps top-level actions at 
   assert.match(html, /data-inv-error-action="open_logs"/, 'View in logs present as the second top-level action');
 
   // Demoted action (open_diagnostics) appears inside Details with the demoted class.
-  const detailsMatch = html.match(/<details class="chat-error-card-details">([\s\S]*)<\/details>/);
+  const detailsMatch = html.match(/<details class="chat-error-card-details inv-disclosure">([\s\S]*)<\/details>/);
   assert.ok(detailsMatch, 'details disclosure present');
   assert.match(detailsMatch[1], /chat-error-card-details-actions/, 'demoted actions wrapper present');
   assert.match(detailsMatch[1], /data-inv-error-action="open_diagnostics"/, 'open_diagnostics demoted into details');
@@ -282,7 +282,7 @@ test('CMP-CLOUD-1005 with backend recovery fields: Open Console leads and is pri
 
   assert.deepEqual(actionIdsOf(html), ['open_console', 'open_logs'], 'Open Console first, View in logs once');
   assert.match(html, /class="inv-error-action inv-error-action--primary"[^>]*data-inv-error-action="open_console"|data-inv-error-action="open_console"[^>]*class="inv-error-action inv-error-action--primary"/);
-  const details = html.match(/<details class="chat-error-card-details">([\s\S]*)<\/details>/);
+  const details = html.match(/<details class="chat-error-card-details inv-disclosure">([\s\S]*)<\/details>/);
   assert.ok(details, 'details disclosure present');
   assert.match(details[1], /data-inv-error-action="retry_turn"/, 'Retry is kept, demoted into Details');
   assert.ok(!details[1].includes('data-inv-error-action="open_logs"'), 'View in logs is not duplicated in Details');
@@ -306,7 +306,7 @@ test('CMP-CLOUD-1005 without backend recovery fields: the local fallback gives t
   assert.ok(html.includes(escapeHtml(OUT_OF_CREDIT_MESSAGE)));
   assert.ok(html.includes(escapeHtml(OUT_OF_CREDIT_HINT)));
   assert.match(html, /data-error-class="credit_balance_low"/);
-  const details = html.match(/<details class="chat-error-card-details">([\s\S]*)<\/details>/);
+  const details = html.match(/<details class="chat-error-card-details inv-disclosure">([\s\S]*)<\/details>/);
   assert.match(details[1], /data-inv-error-action="retry"/, 'a re-send stays available, after Open Console');
   assert.equal(errorRecoveryUtils.isRetryable('CMP-CLOUD-1005', 'provider request failed: billing_error'), false);
 });

@@ -16,6 +16,11 @@ module.exports = Object.freeze({
   'tools.getPermissions': invokeMethod('tools:get-permissions'),
   'tools.clearPermission': invokeMethod('tools:clear-permission'),
   'tools.removePermissionRule': invokeMethod('tools:remove-permission-rule'),
+  // Row 252: files outside a project's folder that Settings lets that project read.
+  'tools.listFileAccessRules': invokeMethod('tools:list-file-access-rules'),
+  'tools.pickFileAccessTarget': invokeMethod('tools:pick-file-access-target'),
+  'tools.saveFileAccessRule': invokeMethod('tools:save-file-access-rule'),
+  'tools.removeFileAccessRule': invokeMethod('tools:remove-file-access-rule'),
   // Row 186: approval requests that wait for the owner. Answered by their own id, never through tools.approve.
   'tools.listParked': invokeMethod('tools:list-parked'),
   'tools.answerParked': invokeMethod('tools:answer-parked'),

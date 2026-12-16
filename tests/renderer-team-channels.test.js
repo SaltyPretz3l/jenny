@@ -73,7 +73,7 @@ test('the Channels list: #team, the live channels in order, and a folded Archive
   const h = await open();
   t.after(h.restore);
   assert.deepEqual(names(h), ['team', 'design', 'random']);
-  assert.equal(h.view.q('.team-channels .team-panel__label span').textContent, 'Channels');
+  assert.equal(h.view.q('.team-channels .team-panel__label span:not(.inv-disclosure-chevron)').textContent, 'Channels');
   assert.equal(fold(h).textContent.trim(), 'Archived · 2');
   assert.equal(fold(h).getAttribute('aria-expanded'), 'false');
   assert.equal(h.view.qa('.team-row--archived').length, 0, 'folded by default: no archived row is drawn');
@@ -164,7 +164,13 @@ test('New channel opens in the main area; the name is checked as it is typed and
   assert.equal(head(h).querySelector('.team-head__name').textContent, 'New channel');
   assert.ok(h.view.q('[data-team-region="picker"]'), 'it takes the place of the timeline and composer');
   assert.equal(h.view.q('[data-team-region="timeline"]'), null);
-  assert.match(h.view.q('.team-newchan__who').textContent, /^Everyone on this team can read and post in it, people who join later included\. Read-only members can read it\. You can rename or archive it later; the owner can too\.$/u);
+  assert.equal(h.view.q('.team-newchan__who').textContent, 'Everyone on the team can read this channel, including future members. Members with write access can post. You can rename or archive it later; the owner can too.');
+  assert.equal(field(h, 'topic').tagName, 'INPUT', 'the topic is one line');
+  const paste = new h.window.Event('paste', { bubbles: true, cancelable: true });
+  Object.defineProperty(paste, 'clipboardData', { value: { getData: () => 'where we\r\neat' } });
+  field(h, 'topic').dispatchEvent(paste);
+  assert.equal(field(h, 'topic').value, 'where we eat', 'pasted line breaks become spaces');
+  field(h, 'topic').value = '';
   assert.equal(create(h).disabled, true, 'nothing typed yet');
   const say = (text) => { type(h, text, field(h, 'name')); return help(h); };
   assert.equal(say('Random').textContent, 'There is already a #random.');
@@ -285,8 +291,13 @@ test('the menu for a member who did not make it, #team and an archived channel k
   await show(h, CHAN);
   await openMenu(h);
   assert.equal(itemReason(h, 'topic'), 'Only the owner sets #team’s topic.');
-  assert.equal(itemReason(h, 'rename'), '#team is the team’s own channel: everyone is in it and its name stays.');
-  assert.equal(item(h, 'archive').disabled, true);
+  const why = menu(h).querySelector('.inv-context-menu-footer');
+  assert.equal(why.textContent, 'Everyone belongs to #team. It can’t be renamed, archived or deleted.', 'one description, shown once');
+  for (const value of ['rename', 'archive', 'delete']) {
+    assert.equal(item(h, value).disabled, true, value);
+    assert.equal(item(h, value).getAttribute('aria-describedby'), why.id, value + ' points to it');
+    assert.equal(itemReason(h, value), '', value + ' does not repeat it');
+  }
   key(h, item(h, 'topic'), 'Escape');
   await flush();
   fold(h).click();

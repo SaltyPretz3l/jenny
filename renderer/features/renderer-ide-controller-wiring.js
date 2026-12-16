@@ -79,7 +79,7 @@
             : id === 'test-output' ? p.testOutputPanel?.hasOutput() === true
               : id === 'debug' ? p.debugWiring?.isEnabled() === true : true),
       counts: {
-        'source-control': () => p.gitFeature?.getDirtyCount() || 0,
+        'source-control': () => p.gitFeature?.getUncommittedCount?.() || 0,
         problems: () => p.problemCount(),
         activity: () => p.activityView?.getSnapshot()?.items.filter(row=>row.group !== 'finished').length || 0,
         changes: () => p.ideChatDock?.getChangesWaitingCount?.() || 0,

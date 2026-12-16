@@ -113,3 +113,22 @@ test('fallback lifecycle owns Escape, inert restoration, and disposal when the m
   assert.ok(logs.some((entry) => entry[1] === 'step_modal.overlay_manager_unavailable'));
   dom.window.close();
 });
+
+test('row 250 (owner 2026-12-15): dialog actions are the shared .btn, and a danger dialog\'s primary is the danger variant', () => {
+  const actions = [
+    { id: 'cancel', label: 'Cancel' },
+    { id: 'skip', label: 'Skip', variant: 'ghost' },
+    { id: 'go', label: 'Go', variant: 'primary' },
+  ];
+  const classesOf = (html, id) => html.match(new RegExp(`class="([^"]+)" data-step-modal-action="${id}"`))[1].split(' ');
+  const plain = renderStepModal({ id: 'plain', title: 'T', actions });
+  assert.deepEqual(classesOf(plain, 'cancel').slice(0, 1), ['btn']);
+  assert.deepEqual(classesOf(plain, 'skip').slice(0, 2), ['btn', 'btn--ghost']);
+  assert.deepEqual(classesOf(plain, 'go').slice(0, 2), ['btn', 'btn--primary']);
+  assert.ok(classesOf(plain, 'go').includes('inv-step-modal-action--primary'), 'the hook class stays');
+  const danger = renderStepModal({ id: 'danger', tone: 'danger', title: 'T', actions });
+  assert.deepEqual(classesOf(danger, 'go').slice(0, 2), ['btn', 'btn--danger']);
+  const { loadCascade } = require('./helpers/css-cascade');
+  const css = loadCascade();
+  assert.deepEqual(css.rulesMatching(/\.inv-step-modal-action\b/).map((rule) => rule.selector), [], 'no private action look is left');
+});

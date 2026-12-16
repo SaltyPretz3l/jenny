@@ -183,7 +183,6 @@
 
 .ide-picker-results {
   overflow-y: auto;
-  scrollbar-width: thin;
   padding-bottom: 4px;
 }
 
@@ -340,7 +339,6 @@
   min-height: 0;
   display: flex;
   overflow: auto;
-  scrollbar-width: thin;
   /* Classic transparency checkerboard from palette tokens. */
   --ide-image-check: color-mix(in srgb, var(--text-muted) 12%, transparent);
   background-image:
@@ -456,7 +454,6 @@
   margin: 0;
   padding: 8px 10px;
   overflow-y: auto;
-  scrollbar-width: thin;
   background: var(--bg-base);
   color: var(--text-secondary);
   font-family: var(--font-family-mono);

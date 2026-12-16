@@ -63,7 +63,8 @@ impl<R: AsyncBufRead + Unpin> LineReader<R> {
 /// One item of control input after `start`.
 pub enum Input<C> {
     Command(C),
-    /// A line that is too long, not JSON, or not a known message: `protocol_invalid`.
+    /// A line that is too long, not JSON, or not a known message, or an input that failed:
+    /// `protocol_invalid`.
     Invalid,
     Eof,
 }
@@ -83,7 +84,7 @@ pub async fn read_commands<R, C, F>(
                 Ok(command) => Input::Command(command),
                 Err(_) => Input::Invalid,
             },
-            LineRead::TooLong => Input::Invalid,
+            LineRead::TooLong | LineRead::Error => Input::Invalid,
             LineRead::Eof => Input::Eof,
         };
         let last = !matches!(input, Input::Command(_));

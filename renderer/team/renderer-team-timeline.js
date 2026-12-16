@@ -78,12 +78,19 @@
 
   // `ctx()` answers what the tab knows now about this frame's team: { online, me, nameOf(id), author(author), mentionName(id),
   // channelName, soleOwner, chatLoaded, canWrite, isOwner }. `writes` is the shown channel's writes.
+  let helpSeq = 0;
   function createTimeline({ root, chat, teamId, channelId, ctx, writes, focusComposer = null, onReply = null, onAfterPatch = null }) {
     const doc = root.ownerDocument;
     const win = doc.defaultView;
+    helpSeq += 1;
+    // Audit M3: the keys of a log, said once for the log (not on every message).
     root.innerHTML = '<div class="team-scroll" role="log" aria-live="off" tabindex="-1"></div>'
+      + '<p class="sr-only" data-team-log-help>' + escapeHtml(jt('team.chat.logKeys', 'Arrow keys move between messages. R replies, L copies a link, Shift+F10 opens more actions.')) + '</p>'
       + inv().actionButton({ label: jt('team.chat.jump', 'Jump to latest'), size: 'sm', className: 'team-jump', dataset: { 'team-timeline': 'jump' } });
     const scroll = root.querySelector('.team-scroll');
+    const help = root.querySelector('[data-team-log-help]');
+    help.id = 'teamLogHelp' + helpSeq;
+    scroll.setAttribute('aria-describedby', help.id);
     const jump = root.querySelector('.team-jump');
     jump.hidden = true;
     const nodes = new Map();

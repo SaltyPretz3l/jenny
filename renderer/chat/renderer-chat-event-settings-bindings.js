@@ -5,11 +5,11 @@
   if (typeof module === 'object' && module.exports) {
     let capability;
     try { capability = require('../shared/model-capability-utils'); } catch (_err) { capability = null; }
-    module.exports = factory(capability, require('../shared/async-fence'), require('./renderer-composer-v2-state'), require('../../shared/reasoning-effort-profiles'));
+    module.exports = factory(capability, require('../shared/async-fence'), require('./renderer-composer-v2-state'), require('../../shared/reasoning-effort-profiles'), require('../inventory/segmented-control'));
     return;
   }
-  root.rendererChatEventSettingsBindings = factory(root.modelCapabilityUtils, root.rendererAsyncFence, root.rendererComposerV2State, root.reasoningEffortProfiles);
-})(typeof globalThis !== 'undefined' ? globalThis : this, function (modelCapabilityUtils, asyncFence, composerState, reasoningEffortProfiles) {
+  root.rendererChatEventSettingsBindings = factory(root.modelCapabilityUtils, root.rendererAsyncFence, root.rendererComposerV2State, root.reasoningEffortProfiles, root.inventorySegmentedControl);
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (modelCapabilityUtils, asyncFence, composerState, reasoningEffortProfiles, segmentedControl) {
   const jt = (globalThis.jennyI18n && globalThis.jennyI18n.t) || globalThis.jennyI18nFallback || function (k, d, p) { return p ? String(d).replace(/\{(\w+)\}/g, function (m, n) { return Object.prototype.hasOwnProperty.call(p, n) ? String(p[n]) : m; }) : d; };
   // Acknowledges this warning copy only; backend tool permissions remain separate.
   // One acknowledgement per project (owner, 2026-09-28): v1 was one global key.
@@ -198,22 +198,28 @@
       if (typeof beforeRunMode === 'function') beforeRunMode();
 
       registerListener(runModeSlot, 'click', (event) => {
-        // The collapsed settings popover's Ask | Auto | Plan segments (spec
-        // 2026-09-26 §4 step 4) set that exact mode; setRunMode keeps the Auto
-        // confirmation and the no-op when unchanged. A disabled chip (plugin
-        // read-only session) disables its segments too.
-        const option = event.target.closest('[data-run-mode-option]');
-        if (option) {
-          if (option.disabled) return;
-          const sessionId = sessionOf();
-          const slotChip = runModeSlot.querySelector(sessionId ? '[data-inv-chip="composer-run-mode"]' : '#composerRunModeChip');
-          if (slotChip && slotChip.disabled) return;
-          setRunMode(option.getAttribute('data-run-mode-option'), { source: 'click', ...targetOf(sessionId, slotChip) });
-          return;
-        }
         const chip = event.target.closest(sessionOf() ? '[data-inv-chip="composer-run-mode"]' : '#composerRunModeChip');
         if (!chip || chip.disabled) return;
         openRunModeMenu(chip, sessionOf());
+      }, listenerOptions);
+
+      /* The collapsed settings popover's segments (spec 2026-09-26 §4 step 4) are
+         the shared segmented control: a pick sets that exact mode; setRunMode
+         keeps the confirmations and the no-op when unchanged. A disabled chip
+         (plugin read-only session) disables its segments too. A pick that is
+         refused or cancelled puts the group back on the mode actually in force. */
+      registerListener(runModeSlot, 'inv-segmented-change', (event) => {
+        if (event.detail?.id !== 'composer-run-mode') return;
+        const group = event.target.closest('.inv-segmented');
+        const value = event.detail.value;
+        const sessionId = sessionOf();
+        const slotChip = runModeSlot.querySelector(sessionId ? '[data-inv-chip="composer-run-mode"]' : '#composerRunModeChip');
+        const putBack = (picked) => {
+          if (picked === true || !group?.isConnected || group.querySelector('.inv-segmented-option--on')?.getAttribute('data-value') !== value) return;
+          segmentedControl?.sync?.(group, shownRunMode(sessionId));
+        };
+        if (slotChip && slotChip.disabled) { putBack(false); return; }
+        Promise.resolve(setRunMode(value, { source: 'click', ...targetOf(sessionId, slotChip) })).then(putBack, () => putBack(false));
       }, listenerOptions);
     }
 
@@ -281,6 +287,12 @@
       return composerState.projectRunMode(current.runMode, {
         planModeFallback: current.planMode === true,
       }).runMode;
+    }
+
+    // What the run-mode chip and segments show: Full auto is an armed display state over Auto.
+    function shownRunMode(sessionId) {
+      const mode = currentRunMode(sessionId);
+      return mode === 'auto' && fullAutoStatus(sessionId) === 'armed' ? 'full_auto' : mode;
     }
 
     // A pane's rail hands its own chip; the shortcuts read pane 0's.

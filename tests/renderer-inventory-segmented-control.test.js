@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const { JSDOM } = require('jsdom');
 
 const segmentedControl = require('../renderer/inventory/segmented-control');
+const { assertDeclares, loadCascade } = require('./helpers/css-cascade');
 
 const TWO_OPTIONS = [
   { value: 'a', label: 'Alpha' },
@@ -77,14 +78,14 @@ test('segmentedControl closed-enum guard: fewer than 2 or more than 4 options re
   assert.equal(segmentedControl({ value: '1', options: fiveOptions }), '');
 });
 
-test('segmentedControl maxOptions opts into up to 6 options and is capped there', () => {
+test('segmentedControl maxOptions opts into up to 7 options and is capped there', () => {
   const make = (count) => Array.from({ length: count }, (_, index) => ({ value: String(index + 1), label: 'Opt ' + (index + 1) }));
   const countOptions = (html) => (html.match(/role="radio"/g) || []).length;
   assert.equal(countOptions(segmentedControl({ value: '1', maxOptions: 6, options: make(6) })), 6);
   assert.equal(segmentedControl({ value: '1', options: make(5) }), '', 'without maxOptions five still renders nothing');
   assert.equal(segmentedControl({ value: '1', options: make(6) }), '');
-  assert.equal(countOptions(segmentedControl({ value: '1', maxOptions: 9, options: make(6) })), 6);
-  assert.equal(segmentedControl({ value: '1', maxOptions: 9, options: make(7) }), '', 'maxOptions is capped at 6');
+  assert.equal(countOptions(segmentedControl({ value: '1', maxOptions: 9, options: make(7) })), 7);
+  assert.equal(segmentedControl({ value: '1', maxOptions: 9, options: make(8) }), '', 'maxOptions is capped at 7');
   assert.equal(segmentedControl({ value: '1', maxOptions: 2, options: make(4) }) === '', false, 'maxOptions never lowers the default ceiling of 4');
 });
 
@@ -435,7 +436,7 @@ test('options without swatches render the same markup as before', () => {
   assert.ok(!html.includes('inv-segmented--swatch'));
   assert.ok(!html.includes('aria-label="Alpha"'));
   assert.ok(!html.includes('data-group-start'));
-  assert.ok(html.includes('<button type="button" role="radio" class="inv-segmented-option" data-value="a" aria-checked="false" tabindex="-1"><span class="inv-segmented-option-label">Alpha</span></button>'));
+  assert.ok(html.includes('<button type="button" role="radio" class="inv-segmented-option" data-value="a" data-label="Alpha" aria-checked="false" tabindex="-1"><span class="inv-segmented-option-label">Alpha</span></button>'));
 });
 
 test('swatch options keep arrow-key navigation and the change event', () => {
@@ -458,4 +459,138 @@ test('swatch options keep arrow-key navigation and the change event', () => {
   assert.equal(document.activeElement.getAttribute('data-value'), 'b');
   document.querySelector('[data-value="c"]').click();
   assert.deepEqual(seen, ['b', 'c']);
+});
+
+/* ── The sliding selection fill (row 250) ── */
+
+// JSDOM does no layout: give each option a fixed box so the fill has bounds to follow.
+function lay(group, boxes, clientWidth = 200) {
+  const view = group.ownerDocument.defaultView;
+  Object.defineProperty(group, 'clientWidth', { configurable: true, get: () => clientWidth });
+  for (const [value, [left, width, top = 2, height = 24]] of Object.entries(boxes)) {
+    const option = group.querySelector(`[data-value="${value}"]`);
+    for (const [prop, number] of [['offsetLeft', left], ['offsetWidth', width], ['offsetTop', top], ['offsetHeight', height]]) {
+      Object.defineProperty(option, prop, { configurable: true, get: () => number });
+    }
+  }
+  return view;
+}
+const BOXES = { a: [2, 60], b: [62, 90], c: [152, 46] };
+const fills = (group) => [...group.querySelectorAll('.inv-segmented-fill')];
+
+test('a click slides one fill to the selected option and fires the change event once, at once', () => {
+  const { document, group } = buildDom(THREE_OPTIONS, 'a');
+  lay(group, BOXES);
+  segmentedControl.initSegmentedHandlers(document);
+  const seen = [];
+  document.addEventListener('inv-segmented-change', (event) => seen.push(event.detail.value));
+  group.querySelector('[data-value="b"]').click();
+  assert.deepEqual(seen, ['b'], 'the value commits in the click, not after the slide');
+  assert.equal(fills(group).length, 1, 'one fill element per group');
+  assert.equal(fills(group)[0].getAttribute('aria-hidden'), 'true');
+  assert.equal(fills(group)[0].style.width, '90px');
+  assert.equal(fills(group)[0].style.height, '24px', 'its height follows the option too, so a restyled or wrapped group still lines up');
+  assert.equal(fills(group)[0].style.transform, 'translate(62px, 2px)');
+  group.querySelector('[data-value="c"]').click();
+  assert.equal(fills(group).length, 1, 'reversing or moving on reuses the same fill');
+  assert.equal(fills(group)[0].style.width, '46px', 'unequal labels resize it');
+  assert.equal(fills(group)[0].style.transform, 'translate(152px, 2px)');
+  group.querySelector('[data-value="a"]').click();
+  assert.equal(fills(group)[0].style.transform, 'translate(2px, 2px)', 'a reversal retargets the same fill');
+  assert.deepEqual(seen, ['b', 'c', 'a']);
+});
+
+test('the first fill is placed without an animation from zero and hands the selection paint over', () => {
+  const { group } = buildDom(THREE_OPTIONS, 'a');
+  lay(group, BOXES);
+  segmentedControl.select(group, 'c');
+  const fill = fills(group)[0];
+  assert.ok(group.classList.contains('inv-segmented--fill'), 'the options stop painting their own selection');
+  assert.equal(fill.style.transform, 'translate(152px, 2px)');
+  assert.equal(fill.style.transition, '', 'the no-animation override is released after the first placement');
+});
+
+test('sync() restores a value without a change event and without an option left over', () => {
+  const { group } = buildDom(THREE_OPTIONS, 'a');
+  lay(group, BOXES);
+  const seen = [];
+  group.addEventListener('inv-segmented-change', (event) => seen.push(event.detail));
+  segmentedControl.sync(group, 'b');
+  assert.deepEqual(seen, [], 'a restore is not a change');
+  assert.equal(group.querySelector('[aria-checked="true"]').dataset.value, 'b');
+  assert.equal(fills(group)[0].style.transform, 'translate(62px, 2px)');
+  segmentedControl.sync(group, 'custom');
+  assert.equal(group.querySelectorAll('[aria-checked="true"]').length, 0, 'a value that is no option clears the selection');
+  assert.equal(fills(group)[0].hidden, true, 'and the fill');
+  assert.equal(group.querySelector('[tabindex="0"]').dataset.value, 'a', 'the group stays reachable by Tab');
+  assert.deepEqual(seen, []);
+});
+
+test('RTL: the fill is measured from the inline-start edge', () => {
+  const { group } = buildDom(THREE_OPTIONS, 'a');
+  group.style.direction = 'rtl';
+  lay(group, BOXES);
+  segmentedControl.select(group, 'b');
+  // 200 wide, option b spans 62..152 from the left, so it starts 200 - 152 = 48 from the right edge.
+  assert.equal(fills(group)[0].style.transform, 'translate(-48px, 2px)');
+});
+
+test('a hidden group starts no observer (nothing could drop it), and a shown one is watched until it leaves', () => {
+  const { dom, group } = buildDom(THREE_OPTIONS, 'a');
+  const observers = [];
+  dom.window.ResizeObserver = class { constructor(callback) { this.callback = callback; this.disconnected = false; observers.push(this); } observe() {} disconnect() { this.disconnected = true; } };
+  lay(group, { a: [0, 0], b: [0, 0], c: [0, 0] }, 0);
+  segmentedControl.select(group, 'b');
+  assert.equal(fills(group).length, 0, 'nothing to measure while it is hidden');
+  assert.equal(group.querySelector('[data-value="b"]').classList.contains('inv-segmented-option--on'), true, 'the option still paints its own selection');
+  assert.equal(observers.length, 0, 'no observer for a group without layout');
+  lay(group, BOXES);
+  segmentedControl.select(group, 'c');
+  assert.equal(fills(group)[0].style.transform, 'translate(152px, 2px)');
+  assert.equal(observers.length, 1);
+  group.remove();
+  observers[0].callback();
+  assert.equal(observers[0].disconnected, true);
+});
+
+test('markup written with the value already selected paints it without a fill or an event', () => {
+  const { document, group } = buildDom(THREE_OPTIONS, 'b');
+  const seen = [];
+  document.addEventListener('inv-segmented-change', () => seen.push('change'));
+  document.getElementById('root').innerHTML = segmentedControl({ id: 'view', value: 'c', options: THREE_OPTIONS });
+  assert.deepEqual(seen, [], 'replacing the markup is not a change');
+  assert.equal(document.querySelector('.inv-segmented-option--on').dataset.value, 'c', 'the persisted choice stays selected');
+  assert.equal(fills(group).length, 0);
+  assert.equal(group.querySelector('.inv-segmented-option--on').dataset.value, 'b');
+  assert.equal(group.querySelector('.inv-segmented-option').getAttribute('data-label'), 'Alpha', 'the bold width is reserved from the label');
+});
+
+test('the segmented stylesheet slides one fill in 220 ms with 8 px tracks and 6 px selections', () => {
+  const css = loadCascade({ sheets: ['renderer/inventory/inventory-segmented.css'] });
+  assertDeclares(css, '.inv-segmented', { 'border-radius': 'var(--radius-base)' });
+  assertDeclares(css, '.inv-segmented-option', { 'border-radius': 'var(--radius-sm)' });
+  assertDeclares(css, '.inv-segmented-fill', { 'border-radius': 'var(--radius-sm)', transition: /220ms cubic-bezier\(\.3, ?0, ?\.15, ?1\)/ });
+  assertDeclares(css, '.inv-segmented-fill', { transition: 'none' }, { at: '(prefers-reduced-motion: reduce)' });
+});
+
+test('code that toggles --on itself still moves the fill', async () => {
+  const { dom, group } = buildDom(THREE_OPTIONS, 'a');
+  lay(group, BOXES);
+  segmentedControl.select(group, 'b');
+  assert.equal(fills(group)[0].style.transform, 'translate(62px, 2px)');
+  group.querySelector('[data-value="b"]').classList.remove('inv-segmented-option--on');
+  group.querySelector('[data-value="c"]').classList.add('inv-segmented-option--on');
+  await new Promise((resolve) => dom.window.setTimeout(resolve, 0));
+  assert.equal(fills(group)[0].style.transform, 'translate(152px, 2px)', 'a rolled-back choice does not leave the fill behind');
+  assert.equal(fills(group).length, 1);
+});
+
+test('re-selecting the current value measures nothing (a per-render caller forces no layout)', () => {
+  const { document, group } = buildDom(THREE_OPTIONS, 'a');
+  lay(group, BOXES);
+  segmentedControl.select(group, 'b');
+  lay(group, { b: [70, 99] }); // a re-measure would move the fill; the observers own later size changes
+  segmentedControl.select(group, 'b');
+  assert.equal(fills(group)[0].style.transform, 'translate(62px, 2px)');
+  assert.equal(document.querySelectorAll('.inv-segmented-option--on').length, 1);
 });

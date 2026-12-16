@@ -12,7 +12,9 @@
 //   conflict     changed on both sides, or on the team with no base to compare: left alone;
 //   gone         in the base and on the team, no longer in the folder: left on the team.
 // `runUpdate` sends the adds, then at most REPLACE_MAX replacements (the host keeps the old version of each in
-// Changes), and answers the base to keep. Nothing here logs a path.
+// Changes), and answers the base to keep. A base entry is { sha256, size, mtime_ms } (project-links.js). Row 256: the plan
+// also names the first PATH_LIST paths of each bucket and, given the host's caps, the room the project has after it.
+// Nothing here logs a path.
 
 const fs = require('node:fs');
 
@@ -27,9 +29,12 @@ const { planImport, runImport } = require('./transfer-import');
 const { hashFile } = require('./transfer-upload');
 
 const REPLACE_MAX = 500;
+const PATH_LIST = 50;
 const NO_CAPS = Object.freeze({ files: Number.MAX_SAFE_INTEGER, bytes: Number.MAX_SAFE_INTEGER });
 
 const refuse = (reason) => ({ ok: false, reason });
+// A base entry for a file as it was read (hashed) now.
+const entryOf = (file) => ({ sha256: file.sha256, size: file.size, mtime_ms: Number.isFinite(file.mtimeMs) ? file.mtimeMs : null });
 
 // How many of `paths` (project-relative) lie in a protected path: the path itself or anything under it, compared folded.
 function protectedCount(paths, protectedPaths) {
@@ -40,12 +45,14 @@ function protectedCount(paths, protectedPaths) {
 }
 
 /**
- * deps: { manager, projectId, link: { path, folder, leave_out }, base: Map(path -> sha256), signal, protectedPaths,
- * plan, manifest } (`plan` and `manifest` are test seams for planImport and readManifest). Answers { ok: true, add,
- * replace, later, teamChanged, conflict, gone, same, protectedFiles, base } with `add` and `replace` as file lists
- * ({ path, abs, size, sha256 }; a replacement also `expected`), or a refusal.
+ * deps: { manager, projectId, link: { path, folder, leave_out }, base: Map(path -> { sha256, size, mtime_ms }), signal,
+ * protectedPaths, caps: { files, bytes } | null, plan, manifest } (`plan` and `manifest` are test seams for planImport and
+ * readManifest). Answers { ok: true, add, replace, later, teamChanged, conflict, gone, same, protectedFiles, base, paths,
+ * room } with `add` and `replace` as file lists ({ path, abs, size, sha256 }; a replacement also `expected`), `paths` as
+ * the first PATH_LIST paths of each bucket ({ add, replace, team, conflict, gone }) and `room` as the project's totals after
+ * the update with the caps (absent without caps), or a refusal.
  */
-async function planUpdate({ manager, projectId, link, base, signal, protectedPaths = [], plan = planImport, manifest = readManifest, carried }) {
+async function planUpdate({ manager, projectId, link, base, signal, protectedPaths = [], caps = null, plan = planImport, manifest = readManifest, carried }) {
   if (!ownDirectory(link.path)) return refuse('team_link_folder_missing');
   const planned = await plan(link.path, { caps: NO_CAPS, carried }).catch(() => null);
   if (!planned || !planned.ok || planned.folderName !== link.folder) return refuse(planned && !planned.ok ? planned.reason : 'team_link_folder_missing');
@@ -60,11 +67,14 @@ async function planUpdate({ manager, projectId, link, base, signal, protectedPat
   for (const page of pages) {
     for (const entry of page.entries) {
       if (typeof entry?.path !== 'string' || typeof entry.sha256 !== 'string' || !entry.path.startsWith(prefix)) continue;
-      team.set(foldKey(entry.path.slice(prefix.length)), { path: entry.path.slice(prefix.length), sha256: entry.sha256 });
+      team.set(foldKey(entry.path.slice(prefix.length)), { path: entry.path.slice(prefix.length), sha256: entry.sha256,
+        size: Number.isSafeInteger(entry.size) && entry.size >= 0 ? entry.size : null });
     }
   }
 
   const out = { add: [], replace: [], teamChanged: 0, conflict: 0, gone: 0, same: 0 };
+  const paths = { add: [], replace: [], team: [], conflict: [], gone: [] }; // the first PATH_LIST of each bucket, as named in the folder
+  const note = (bucket, name) => { if (paths[bucket].length < PATH_LIST) paths[bucket].push(name); };
   const keep = new Map(); // the base to keep when nothing is sent: what is already equal on both sides
   const local = new Set();
   for (const file of choice.files) {
@@ -74,25 +84,45 @@ async function planUpdate({ manager, projectId, link, base, signal, protectedPat
     local.add(key);
     const theirs = team.get(key);
     const was = base.get(file.path);
+    const wasSha = was?.sha256;
+    const teamSide = () => { out.teamChanged += 1; note('team', file.path); };
+    const conflict = () => { out.conflict += 1; note('conflict', file.path); };
     if (!theirs && was === undefined) out.add.push(file);
-    else if (!theirs) { keep.set(file.path, was); if (file.sha256 === was) out.teamChanged += 1; else out.conflict += 1; } // deleted on the team: left alone
-    else if (theirs.path !== file.path) out.conflict += 1; // the same name spelled another way
-    else if (theirs.sha256 === file.sha256) { out.same += 1; keep.set(file.path, file.sha256); }
-    else if (was !== undefined && theirs.sha256 === was) out.replace.push({ ...file, expected: theirs.sha256 });
-    else if (was !== undefined && file.sha256 === was) { out.teamChanged += 1; keep.set(file.path, was); }
-    else { out.conflict += 1; if (was !== undefined) keep.set(file.path, was); }
+    else if (!theirs) { // deleted on the team: left alone
+      if (file.sha256 === wasSha) { keep.set(file.path, entryOf(file)); teamSide(); } else { keep.set(file.path, was); conflict(); }
+    } else if (theirs.path !== file.path) conflict(); // the same name spelled another way
+    else if (theirs.sha256 === file.sha256) { out.same += 1; keep.set(file.path, entryOf(file)); }
+    else if (was !== undefined && theirs.sha256 === wasSha) out.replace.push({ ...file, expected: theirs.sha256, theirSize: theirs.size });
+    else if (was !== undefined && file.sha256 === wasSha) { teamSide(); keep.set(file.path, entryOf(file)); }
+    else { conflict(); if (was !== undefined) keep.set(file.path, was); }
   }
+  const gone = [];
   for (const [name] of base) {
     const key = foldKey(name);
-    if (!local.has(key) && team.has(key)) out.gone += 1;
+    if (!local.has(key) && team.has(key)) gone.push(name);
   }
+  out.gone = gone.length;
+  paths.gone = gone.sort().slice(0, PATH_LIST);
   // A file over the one-file route's size cannot be replaced by it: left alone, as a conflict.
   const fits = out.replace.filter((file) => file.size >= 1 && file.size <= COLLAB.SINGLE_FILE_MAX_BYTES);
+  const sendable = new Set(fits);
+  for (const file of out.replace) if (!sendable.has(file)) note('conflict', file.path);
   out.conflict += out.replace.length - fits.length;
   const now = fits.slice(0, REPLACE_MAX);
+  paths.add = out.add.slice(0, PATH_LIST).map((file) => file.path);
+  paths.replace = now.slice(0, PATH_LIST).map((file) => file.path);
   return { ok: true, ...out, replace: now, later: fits.length - now.length,
-    protectedFiles: protectedCount(now.map((file) => prefix + file.path), protectedPaths), base: keep,
+    protectedFiles: protectedCount(now.map((file) => prefix + file.path), protectedPaths), base: keep, paths,
+    ...(caps ? { room: roomAfter(pages[0], out.add, now, caps) } : {}),
     leftOut: planned.leftOut, links: planned.links, unreadable: planned.unreadable };
+}
+
+// The project's totals once the adds and the replacements have landed, with the host's caps (the listing's own totals
+// are the project's, whatever lies outside this folder).
+function roomAfter(first, adds, replaces, caps) {
+  const grown = replaces.reduce((sum, file) => sum + (Number.isSafeInteger(file.theirSize) ? file.size - file.theirSize : 0), 0);
+  return { files: (first?.totalFiles ?? 0) + adds.length, bytes: (first?.totalBytes ?? 0) + adds.reduce((sum, file) => sum + file.size, 0) + grown,
+    cap_files: caps.files, cap_bytes: caps.bytes };
 }
 
 /**
@@ -112,7 +142,7 @@ async function runUpdate({ manager, projectId, folderName, plan, signal, progres
     const addBytes = plan.add.reduce((sum, file) => sum + file.size, 0);
     await sendAdds({ ...deps, manager, projectId, signal, folderName, files: plan.add, bytes: addBytes, mergeAll: true,
       progress: (fields, force) => progress({ ...fields, ...total, imported: undefined, parts: undefined, part: undefined }, force) });
-    for (const file of plan.add) plan.base.set(file.path, file.sha256);
+    for (const file of plan.add) plan.base.set(file.path, entryOf(file));
     done.files += plan.add.length;
     done.bytes += addBytes;
   }
@@ -122,8 +152,9 @@ async function runUpdate({ manager, projectId, folderName, plan, signal, progres
     if (signal.aborted) throw new TransferEnd('aborted');
     report('running', false);
     const answer = await put({ manager, projectId, path: `${folderName}/${file.path}`, file, signal });
-    if (answer.ok === true) { replaced += 1; plan.base.set(file.path, file.sha256); } else if (answer.error?.reason === 'team_change_conflict') {
-      refused += 1; plan.base.set(file.path, file.expected);
+    if (answer.ok === true) { replaced += 1; plan.base.set(file.path, entryOf(file)); } else if (answer.error?.reason === 'team_change_conflict') {
+      refused += 1; // the team's copy is still what the base says: the entry stays as it is
+      if (!plan.base.has(file.path)) plan.base.set(file.path, { sha256: file.expected, size: null, mtime_ms: null });
     } else throw new TransferEnd(answer.error?.reason || 'team_transfer_failed');
     done.files += 1;
     done.bytes += file.size;

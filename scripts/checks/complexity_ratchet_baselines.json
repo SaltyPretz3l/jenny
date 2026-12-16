@@ -12,8 +12,8 @@
     "note": "Lowered 2026-12-10 (row 235 W4.5: migrated all 21 JS files onto inventory; only static index.html 33 remains). Goes down only. History: docs/history/complexity-ratchet-history.md."
   },
   "production_files_over_600": {
-    "baseline": 205,
-    "note": "Lowered 2026-12-11 (row 236 W3-W4 and W2 splits). Goes down only. History: docs/history/complexity-ratchet-history.md."
+    "baseline": 204,
+    "note": "Lowered 2026-12-15 (row 249: the tool row header model left renderer-turn-row-tool-render-utils.js). Goes down only. History: docs/history/complexity-ratchet-history.md."
   },
   "production_files_over_900": {
     "baseline": 39,

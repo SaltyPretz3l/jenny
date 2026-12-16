@@ -15,7 +15,7 @@ const renderUtils = require('../renderer/features/renderer-ide-docx-render');
 const { createIdeDocxPane } = require('../renderer/features/renderer-ide-docx-host');
 
 const FIXTURES = path.join(__dirname, 'fixtures', 'documents');
-const MODE = (name) => `[data-ide-docx-mode="${name}"]`;
+const MODE = (name) => `[data-inv-segmented="ide-docx-mode"] [data-value="${name}"]`;
 
 function fixtureSource(name) {
   const bytes = fs.readFileSync(path.join(FIXTURES, name));
@@ -79,8 +79,8 @@ test('a document opens in Read by default and docx-preview draws it, header incl
   await open(h, 'images-headers.docx');
   const pane = h.host.querySelector('.ide-docx-pane');
   assert.equal(pane.dataset.mode, 'read');
-  assert.equal(h.host.querySelector(MODE('read')).getAttribute('aria-pressed'), 'true');
-  assert.equal(h.host.querySelector(MODE('edit')).getAttribute('aria-pressed'), 'false');
+  assert.equal(h.host.querySelector(MODE('read')).getAttribute('aria-checked'), 'true');
+  assert.equal(h.host.querySelector(MODE('edit')).getAttribute('aria-checked'), 'false');
   await waitFor(() => readText(h).includes('Confidential header'), 'the read view');
   const shadow = readShadow(h);
   assert.ok(shadow.querySelector('.docx-wrapper'), 'docx-preview wrapper');
@@ -118,7 +118,7 @@ test('Edit shows the patch editor and its toolbar and hides the read view', asyn
   await waitFor(() => readText(h).includes('Quarterly summary'), 'the read view');
   click(h, MODE('edit'));
   assert.equal(h.host.querySelector('.ide-docx-pane').dataset.mode, 'edit');
-  assert.equal(h.host.querySelector(MODE('edit')).getAttribute('aria-pressed'), 'true');
+  assert.equal(h.host.querySelector(MODE('edit')).getAttribute('aria-checked'), 'true');
   const editor = h.host.querySelector('.ide-docx-doc:not(.hidden)');
   assert.equal(editor.getAttribute('contenteditable'), 'true');
   assert.ok(h.host.querySelector('.ide-docx-toolbar'));
@@ -402,4 +402,37 @@ test('the mode stays when another document is shown', async (t) => {
   click(h, MODE('edit'));
   h.pane.show('C:/paragraphs.docx');
   assert.equal(h.host.querySelector('.ide-docx-pane').dataset.mode, 'edit');
+});
+
+test('the mode bar is the shared segmented control: radios, a click and the arrow keys change the mode', async (t) => {
+  const h = harness(t);
+  await open(h, 'paragraphs.docx');
+  const group = h.host.querySelector('[data-inv-segmented="ide-docx-mode"]');
+  assert.equal(group.getAttribute('role'), 'radiogroup');
+  assert.equal(group.getAttribute('aria-label'), 'Document view');
+  const options = [...group.querySelectorAll('[role="radio"]')];
+  assert.deepEqual(options.map((o) => o.dataset.value), ['read', 'edit', 'pages']);
+  assert.deepEqual(options.map((o) => o.getAttribute('aria-checked')), ['true', 'false', 'false']);
+  assert.equal(options[2].disabled, true, 'Pages is off without an engine');
+  assert.equal(h.host.querySelector('.ide-docx-mode-button'), null, 'no private mode buttons remain');
+
+  click(h, MODE('edit'));
+  assert.equal(h.host.querySelector('.ide-docx-pane').dataset.mode, 'edit');
+  assert.equal(options[1].classList.contains('inv-segmented-option--on'), true);
+  assert.equal(options[0].getAttribute('aria-checked'), 'false');
+
+  options[1].dispatchEvent(new h.dom.window.KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true }));
+  assert.equal(h.host.querySelector('.ide-docx-pane').dataset.mode, 'read', 'the arrow key picks the neighbour');
+  assert.equal(options[0].getAttribute('aria-checked'), 'true');
+});
+
+test('two open DOCX panes keep their own modes', async (t) => {
+  const first = harness(t);
+  const second = harness(t);
+  await open(first, 'paragraphs.docx');
+  await open(second, 'paragraphs.docx');
+  click(second, MODE('edit'));
+  assert.equal(second.host.querySelector('.ide-docx-pane').dataset.mode, 'edit');
+  assert.equal(first.host.querySelector('.ide-docx-pane').dataset.mode, 'read');
+  assert.equal(first.host.querySelector(MODE('read')).getAttribute('aria-checked'), 'true');
 });

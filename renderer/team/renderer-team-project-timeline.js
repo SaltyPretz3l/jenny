@@ -218,6 +218,10 @@
     const stream = startStream(projection.stream_id || turn.stream_id, now);
     stream.text = str(projection.assistant_text).slice(0, LIMITS.live);
     stream.reasoning = applyReasoning([], projection.reasoning);
+    // Row 249: the running step as the host last saw it. Its `status` is the last thinking_status text (server/backend-events.js),
+    // so any word is a step; a projection's tool_name adds no tool (it has no call id to settle by).
+    const status = str(projection.thinking_status) || str(projection.status);
+    if (status) stream.status = clean(status, LIMITS.status);
     if (stream.text) stream.textAt = now;
     if (reasoningText(stream.reasoning)) { stream.reasonedAt = now; stream.reasonLastAt = now; }
     return stream;
@@ -230,8 +234,26 @@
     if (!held) return projected;
     if (held.ended) return projected || (answered || !held.text ? null : held);
     if (!projected || (projected.id && held.id && projected.id !== held.id)) return projected;
-    if (projected.text.length <= held.text.length) return held;
-    return { ...held, text: projected.text, reasoning: projected.reasoning.length ? projected.reasoning : held.reasoning, textAt: held.textAt || now };
+    // Row 249: reasoning and the running step can move while the words stand still, so each part is taken on its own.
+    const next = { ...held };
+    let changed = false;
+    if (projected.text.length > held.text.length) { next.text = projected.text; next.textAt = held.textAt || now; changed = true; }
+    const reasoning = reasoningAfter(held.reasoning, projected.reasoning);
+    if (reasoning !== held.reasoning) {
+      next.reasoning = reasoning; changed = true;
+      if (!next.reasonedAt) next.reasonedAt = now;
+      next.reasonLastAt = now;
+    }
+    if (projected.status && projected.status !== held.status) { next.status = projected.status; changed = true; }
+    return changed ? next : held;
+  }
+  // The held reasoning with each snapshot entry it lacks, or holds only a shorter start of, taken; the same list when none.
+  function reasoningAfter(held, projected) {
+    const ahead = (Array.isArray(projected) ? projected : []).filter((p) => {
+      const known = held.find((h) => h.id === p.id);
+      return !known || (p.text.length > known.text.length && p.text.startsWith(known.text));
+    });
+    return ahead.length ? applyReasoning(held, ahead) : held;
   }
 
   // ------------------------------------------------------------ the unsaved tail (row 175)
@@ -241,19 +263,36 @@
   // text: each saved segment that continues the text at the cursor moves it to its end (a cumulative `aggregate` after
   // a saved segment, the approval-resume path, then leaves only what follows). A segment from before a reset does not
   // continue the text and is skipped; one longer than the words read so far (the snapshot is ahead) covers them all.
+  // Row 249: a run of whitespace matches any run of whitespace (the host trims and joins segments its own way), and the
+  // cursor only moves forward, so a repeated segment covers its next occurrence, never one already covered.
   function savedTextEnd(text, saved) {
     const words = str(text);
     let end = 0;
     for (const m of Array.isArray(saved) ? saved : []) {
       if (obj(m).role !== 'assistant' || TOOL_KINDS.has(m.kind) || !str(m.content).trim()) continue;
-      let from = end;
-      while (from < words.length && /\s/.test(words[from])) from += 1;
-      const rest = words.slice(from);
-      const seg = [str(m.content), str(m.content).trim()].find((c) => rest.startsWith(c));
-      if (seg) end = from + seg.length;
-      else if (rest && str(m.content).startsWith(rest)) end = words.length;
+      const to = coveredTo(words, end, str(m.content).trim());
+      if (to >= 0) end = to;
     }
     return end;
+  }
+  const SPACE = /\s/;
+  // Where `seg` ends when it continues `words` at `from` (whitespace runs alike), words.length when the words end inside
+  // it, or -1 when it does not continue them.
+  function coveredTo(words, from, seg) {
+    let i = from;
+    while (i < words.length && SPACE.test(words[i])) i += 1;
+    if (words.startsWith(seg, i)) return i + seg.length; // the native path: the words hold the segment as it is
+    if (seg.startsWith(words.slice(i))) return words.length; // the words end inside the segment
+    for (let j = 0; j < seg.length;) {
+      if (i >= words.length) return words.length;
+      if (SPACE.test(seg[j])) {
+        if (!SPACE.test(words[i])) return -1;
+        while (j < seg.length && SPACE.test(seg[j])) j += 1;
+        while (i < words.length && SPACE.test(words[i])) i += 1;
+      } else if (seg[j] !== words[i]) return -1;
+      else { i += 1; j += 1; }
+    }
+    return i;
   }
   // The ids of the live reasoning entries a saved message of the turn already holds (by id, else by the same words).
   function savedReasoningIds(entries, saved) {
@@ -275,6 +314,9 @@
 
   // ------------------------------------------------------------ a question from Jenny
 
+  // Row 243's caps are the question card's own LIMITS (questions, options, prompt), read at use; no card loaded, none shown or sent.
+  const ask = () => (questions || globalThis.rendererUserQuestionsBlock || {}).LIMITS || Object.freeze({ questions: 0, options: 0, prompt: 0 });
+
   function whoLine(mine, prompter, canAnswer) {
     const name = clean(prompter, 64);
     const asked = mine ? jt('team.conv.askedMine', 'Your turn asked.') : name ? jt('team.conv.askedBy', '{name}\u2019s turn asked.', { name }) : '';
@@ -291,31 +333,39 @@
       + '<p class="team-conv__who" dir="auto">' + escapeHtml(whoLine(mine, prompter, canAnswer)) + '</p>'
       + (str(note) ? '<p class="team-composer__hint" role="status">' + esc(note) + '</p>' : '') + '</div>';
   }
-  // The host sends each option as { id, label }; the chat's card draws strings, so it gets the labels. The card keeps
-  // the first 8 and drops blank ones, so the options it draws are these, in this order.
-  const optionOf = (o) => (typeof o === 'string' ? { id: o, label: o } : { id: str(obj(o).id) || str(obj(o).label), label: str(obj(o).label) || str(obj(o).id) });
-  const optionsOf = (q) => (Array.isArray(obj(q).options) ? obj(q).options : []).slice(0, 8).map(optionOf).filter((o) => o.label.trim());
+  // The host sends each option as { id, label }; the chat's card (row 243) draws { label, description, tag, recommended },
+  // so it gets those, and the decoration when an option carries it. The card keeps the first 8 and drops blank ones, so
+  // the options it draws are these, in this order (a picked option maps back to its id by place).
+  const optionOf = (o) => {
+    if (typeof o === 'string') return { id: o, label: o };
+    const v = obj(o);
+    return { id: str(v.id) || str(v.label), label: str(v.label) || str(v.id),
+      ...(typeof v.description === 'string' ? { description: v.description } : {}),
+      ...(typeof v.tag === 'string' ? { tag: v.tag } : {}), ...(v.recommended === true ? { recommended: true } : {}) };
+  };
+  const optionsOf = (q) => (Array.isArray(obj(q).options) ? obj(q).options : []).slice(0, ask().options).map(optionOf).filter((o) => o.label.trim());
   function shownQuestions(list) {
-    return (Array.isArray(list) ? list : []).map((q) => ({ ...obj(q), options: optionsOf(q).map((o) => o.label) }));
+    return (Array.isArray(list) ? list : []).slice(0, ask().questions)
+      .map((q) => ({ ...obj(q), options: optionsOf(q).map(({ id: _id, ...shown }) => shown) }));
   }
   // The card's answers in the host's shape ({ question_id, answer[, other] }, at most 8). A picked option is sent as its
   // id, found by its place on the card (the host checks ids; labels may repeat or be cut).
   function collectAnswers(block, pending) {
     if (!block || typeof block.querySelectorAll !== 'function') return [];
     const asked = Array.isArray(obj(pending).questions) ? obj(pending).questions : [];
-    return Array.from(block.querySelectorAll('[data-user-question-id]')).slice(0, 8).map((node) => {
+    return Array.from(block.querySelectorAll('[data-user-question-id]')).slice(0, ask().questions).map((node) => {
       const questionId = cut(node.getAttribute('data-user-question-id') || '', 240);
       const options = optionsOf(asked.find((q) => str(obj(q).id) === questionId));
       const inputs = Array.from(node.querySelectorAll('[data-user-question-option]'));
       const toId = (el) => { const o = options[inputs.indexOf(el)]; return o ? o.id : cut(String(el.value), 240); };
       const free = node.querySelector('[data-user-question-free-text]');
       const checked = inputs.filter((el) => el.checked).map(toId);
-      const picked = free ? cut(String(free.value || ''), 8000) : node.getAttribute('data-multi-select') === 'true' ? checked : checked[0] || '';
+      const picked = free ? cut(String(free.value || ''), ask().prompt) : node.getAttribute('data-multi-select') === 'true' ? checked : checked[0] || '';
       const entry = { question_id: questionId, answer: picked };
       const toggle = node.querySelector('[data-user-question-other-toggle]');
       const input = node.querySelector('[data-user-question-other-input]');
       const other = toggle && toggle.checked && input ? String(input.value || '').trim() : '';
-      return other ? { ...entry, other: cut(other, 8000) } : entry;
+      return other ? { ...entry, other: cut(other, ask().prompt) } : entry;
     });
   }
   // The card's own count and Submit state, after an edit.

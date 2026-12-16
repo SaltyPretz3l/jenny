@@ -15,6 +15,7 @@
   const globalRef = typeof globalThis !== 'undefined' ? globalThis : {};
 
   const JENNY_MONACO_THEME = 'jenny';
+  const FIND_AMBER = { r: 0xf2, g: 0xb3, b: 0x3d, a: 1 }; // foundation.css --find-current-bg (#f2b33d)
 
   // Semantic slot -> CSS custom property. Sources are plain hex/rgba values
   // in the palette files; tokens that resolve through color-mix()/var()
@@ -160,8 +161,11 @@
     put('editor.selectionBackground', toMonacoHex(accent, 0.3));
     put('editor.inactiveSelectionBackground', toMonacoHex(accent, 0.16));
     put('editor.lineHighlightBackground', toMonacoHex(textPrimary, 0.05));
-    put('editor.findMatchBackground', toMonacoHex(accent, 0.35));
-    put('editor.findMatchHighlightBackground', toMonacoHex(accent, 0.18));
+    // Row 250 find colours (foundation.css --find-*). Monaco cannot recolour matched text, so the current
+    // match keeps syntax colours readable with a lighter amber fill and a solid amber edge, not the solid fill.
+    put('editor.findMatchBackground', toMonacoHex(FIND_AMBER, 0.45));
+    put('editor.findMatchBorder', toMonacoHex(FIND_AMBER));
+    put('editor.findMatchHighlightBackground', toMonacoHex(FIND_AMBER, 0.2));
     put('editorWidget.background', toMonacoHex(panel));
     put('editorWidget.border', toMonacoHex(line));
     put('editorSuggestWidget.background', toMonacoHex(panel));

@@ -127,6 +127,27 @@ test('a terminal event expires the Changes cache and a new artifact result drops
   assert.equal(summary.outputs.data.total_count, 2);
 });
 
+// Row 253 follow-up: the Changes pane listens only to onChanged, so a write mid-turn must invalidate the
+// listing then, not when the turn ends; a read, a failed write and a command that reports no paths stay quiet.
+test('a tool result that changed the project expires the Changes cache and notifies at once', async () => {
+  const { service, events, changes } = makeService({ changesFreshMs: 60_000 });
+  await service.listChanges(req());
+  assert.equal(changes.calls.list, 1);
+  service.handleChatStreamEvent({ type: 'tool_result', sessionId: SESSION, toolName: 'read_file', generatedArtifacts: [] });
+  service.handleChatStreamEvent({ type: 'tool_result', sessionId: SESSION, toolName: 'write_file', isError: true, generatedArtifacts: [] });
+  service.handleChatStreamEvent({ type: 'tool_result', sessionId: SESSION, toolName: 'run_command', metadata: { review: { changed_path_count: 0 } } });
+  assert.equal(events.length, 0);
+  await service.listChanges(req());
+  assert.equal(changes.calls.list, 1, 'no change: the cached listing serves');
+  service.handleChatStreamEvent({ type: 'tool_result', sessionId: SESSION, toolName: 'edit_file', generatedArtifacts: [] });
+  assert.deepEqual(events.map((event) => event.session_id), [SESSION]);
+  await service.listChanges(req());
+  assert.equal(changes.calls.list, 2, 'the edit expired the listing');
+  service.handleChatStreamEvent({ type: 'tool_result', sessionId: SESSION, toolName: 'run_command', metadata: { changed_paths: ['src/a.js'] } });
+  await service.listChanges(req());
+  assert.equal(changes.calls.list, 3, 'a command that reports changed paths expires it too');
+});
+
 test('a change during a Git read leaves that read stale: the session is told again and the next read rescans', async () => {
   let release;
   const gate = new Promise((resolve) => { release = resolve; });

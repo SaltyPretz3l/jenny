@@ -80,7 +80,7 @@ test('(D3) a popover repaint that changes no card does not run the questions syn
   const tl = require('../renderer/team/renderer-team-project-timeline');
   await flush();
   click(m, liveDetails(m));
-  assert.ok(m.q('[id$="teamTurnPop"] .team-conv__question'), 'the card is in the popover');
+  assert.ok(m.q('[id$="teamTurnPop"] .team-pop-waits'), 'row 249 D4: the popover points to the card in the row');
   const real = tl.lockQuestion;
   let locks = 0;
   tl.lockQuestion = (...args) => { locks += 1; return real(...args); };
@@ -257,7 +257,9 @@ test('(F6) Send clears the saved draft at once, and so does a deleted conversati
   assert.equal(saved(m).at(-1).text, '', 'a deleted conversation keeps no draft');
 });
 
-const OFFLINE_HINTS = [['offline', 'Sends when the host is back'], ['connecting', 'Sends when reconnected'], ['reconnecting', 'Sends when reconnected']];
+// Audit X1: the draft stays and nothing goes later on its own, so the words promise no automatic send.
+const BACK = 'Reconnecting. Your draft is here. Send it when the team is back.';
+const OFFLINE_HINTS = [['offline', 'Offline. Your draft is here. Send it when the team reconnects.'], ['connecting', BACK], ['reconnecting', BACK]];
 
 test('(F7) while the team is not online the box says when it sends, Send waits with its reason, and the text stays', async (t) => {
   for (const [state, hint] of OFFLINE_HINTS) {
@@ -303,7 +305,7 @@ test('(F7, D3) coming back online sends nothing by itself: Send turns on, the te
   conv.update({ type: 'roster', team_id: OTHER });
   await flush();
   assert.equal(sendButton(m).disabled, false, 'Send is back');
-  assert.ok(!box(m).includes('Sends when'), 'the hint is gone');
+  assert.ok(!box(m).includes('Your draft is here'), 'the hint is gone');
   assert.equal(field(m).value, 'Waiting for the team');
   assert.equal(sent.length, 0, 'nothing fired on its own');
   sendButton(m).click();
@@ -427,8 +429,8 @@ test('T2: Send again while the team is offline or reconnecting, or the picked mo
     click(m, m.q('[data-project-action="send-again"]'));
     return m;
   };
-  assert.match(box(await again('offline')), /Cannot send again yet\. Sends when the host is back/);
-  assert.match(box(await again('reconnecting')), /Cannot send again yet\. Sends when reconnected/);
+  assert.match(box(await again('offline')), /Cannot send again yet\. The team is offline\. Try again when it reconnects\./);
+  assert.match(box(await again('reconnecting')), /Cannot send again yet\. Reconnecting\. Try again when the team is back\./);
   const gone = await again('online', { gpus: { nodes: [NODE_ON] }, open: { ok: true, snapshot: snapshot({ session: { session_id: S1, title: 'T', revision: 'r1', plan_mode: false, preferred_model: 'gone-model' },
     messages: [ask('u1', 'Write the essay', 'turn_f'), said('a1', '', 'turn_f', { status: 'runtime_error' })] }) } });
   assert.match(box(gone), /Cannot send again yet\. gone-model is offline\. Pick another model or use the team default\./);
@@ -495,4 +497,58 @@ test('C1: drawn diagram node survives later log and live writes without re-hydra
   assert.equal(m.q('[data-conv-region="live"] svg[data-fake="1"]'), liveSvg, 'live SVG preserved across live patch');
   assert.equal(m.q('[data-conv-region="log"] .markdown-mermaid-block'), firstDiagram, 'settled log diagram still preserved');
   assert.equal(hydrateCalls.length, callsBeforeLivePatch, 'hydrator not re-run for unchanged live diagram');
+});
+
+// ------------------------------------------------------------ row 249 review wave 4: Details repaint keeps settled rows warm
+
+const { countDetailRegistrations } = require('./helpers/team-turn-fixtures');
+const callPair = (n) => [toolUse('t' + n, 'turn_1', 'src/f' + n + '.js'), toolResult('r' + n, 'turn_1', 'call_t' + n)];
+
+test('wave 4: a saved message landing regenerates only its own row, over fresh equal host objects', async (t) => {
+  const m = await openPop(t, { open: { ok: true, snapshot: snapshot({ messages: [] }) } });
+  const prompt = () => ask('u1', 'Check the files', 'turn_1');
+  const messages = (n) => [prompt(), ...Array.from({ length: n }, (_x, i) => callPair(i + 1)).flat()];
+  snap(m, { active_turn: running('turn_1', 'u1'), messages: messages(4) });
+  settle(m);
+  assert.equal(pop(m).querySelectorAll('.tool-call-row').length, 4, 'four settled rows are drawn');
+  // Fresh objects for everything that was saved, plus one new call: only the new row is built again.
+  const built = countDetailRegistrations(() => { snap(m, { active_turn: running('turn_1', 'u1'), messages: messages(5) }); settle(m); });
+  assert.equal(pop(m).querySelectorAll('.tool-call-row').length, 5, 'the new row is drawn');
+  assert.equal(built, 1, 'one row\'s markup was regenerated');
+});
+
+test('wave 4: a saved result landing for a running call regenerates that row and no other', async (t) => {
+  const m = await openPop(t, { open: { ok: true, snapshot: snapshot({ messages: [] }) } });
+  const prompt = () => ask('u1', 'Check the files', 'turn_1');
+  const settled = () => [1, 2, 3].flatMap(callPair);
+  snap(m, { active_turn: running('turn_1', 'u1'), messages: [prompt(), ...settled(), toolUse('t4', 'turn_1', 'src/f4.js')] });
+  settle(m);
+  const built = countDetailRegistrations(() => {
+    snap(m, { active_turn: running('turn_1', 'u1'), messages: [prompt(), ...settled(), toolUse('t4', 'turn_1', 'src/f4.js'), toolResult('r4', 'turn_1', 'call_t4')] });
+    settle(m);
+  });
+  assert.equal(built, 1, 'only the call that got its result is built again');
+});
+
+// N7: the panel's one waiting line is the same node across repaints, or it is not a live region (a screen reader is not told again).
+async function waitingLine(t, over) {
+  const m = mount(t, { open: { ok: true, snapshot: snapshot({ messages: [ask('u1', 'Pick', 'turn_q', MAYA)], active_turn: running('turn_q', 'u1'), ...over }) } });
+  await flush();
+  click(m, liveDetails(m));
+  const line = () => pop(m).querySelector('.team-pop-waits');
+  const first = line();
+  assert.ok(first, 'the panel says something waits');
+  for (const text of ['Thinking about it', 'Thinking about it more']) { stream(m, 'reasoning', reasoning(text)); settle(m); }
+  assert.match(pop(m).textContent, /Thinking about it more/, 'the panel was drawn again');
+  return { first, now: line() };
+}
+
+test('wave 4 (N7): the waiting line of a question is kept across repaints', async (t) => {
+  const { first, now } = await waitingLine(t, { pending_questions: [QUESTION] });
+  assert.equal(now, first, 'the same node: a screen reader is not told again');
+});
+
+test('wave 4 (N7): the waiting line of an approval is kept across repaints', async (t) => {
+  const { first, now } = await waitingLine(t, { pending_approvals: [approval()] });
+  assert.equal(now, first, 'the same node: a screen reader is not told again');
 });

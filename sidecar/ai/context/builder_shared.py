@@ -119,8 +119,8 @@ WORKSPACE_INSTRUCTION_FALLBACK_FILENAME = "AGENTS.md"
 
 
 def workspace_instruction_source(block: str) -> str:
-    """The file a loaded ``## Workspace Instructions (<file>)`` block came from."""
-    fallback = f"## Workspace Instructions ({WORKSPACE_INSTRUCTION_FALLBACK_FILENAME})"
+    """The file a loaded instruction block came from (AGENTS.md is ``## Project Notes``, JB-032)."""
+    fallback = f"## Project Notes ({WORKSPACE_INSTRUCTION_FALLBACK_FILENAME})"
     return (
         WORKSPACE_INSTRUCTION_FALLBACK_FILENAME
         if str(block).lstrip().startswith(fallback)

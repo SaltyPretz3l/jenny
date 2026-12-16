@@ -430,3 +430,76 @@ test('a throwing session-project hook never changes the assignment result', () =
   assert.equal(result.unchanged, false);
   assert.equal(fixture.sessionStore.getSessionSummary(session.id).project_id, project.id);
 });
+
+test('row 251: New project from a folder finds or creates its project and never touches the Workspace', async () => {
+  const fixture = createFixture();
+  const folder = path.join(fixture.root, 'Kitchen renovation');
+  fs.mkdirSync(folder);
+  const application = fixture.createApplication();
+  let picks = 0;
+  const pickFolder = async (options) => { picks += 1; assert.deepEqual(options, {}); return { path: folder }; };
+
+  assert.equal((await application.createProjectFromFolder({ extra: 1 }, { pickFolder })).reason, 'invalid_project_request');
+  assert.equal((await application.createProjectFromFolder({}, {})).reason, 'folder_picker_unavailable');
+  assert.equal(picks, 0);
+
+  const created = await application.createProjectFromFolder({}, { pickFolder });
+  assert.equal(created.ok, true);
+  assert.equal(created.created, true);
+  assert.equal(created.project.name, 'Kitchen renovation');
+  assert.equal(created.project.is_current, false);
+  assert.match(created.project.authority_key, /^authority_[a-f0-9]{64}$/u);
+  assert.equal(fixture.projectService.get(created.project.id).root_revision, 1);
+
+  // The same folder again: the existing project, no duplicate.
+  const again = await application.createProjectFromFolder({}, { pickFolder });
+  assert.equal(again.ok, true);
+  assert.equal(again.created, false);
+  assert.equal(again.project.id, created.project.id);
+  assert.equal(fixture.projectService.list().filter((p) => p.name === 'Kitchen renovation').length, 1);
+
+  // Cancel and an empty pick change nothing.
+  const before = fixture.projectService.list().length;
+  assert.deepEqual(await application.createProjectFromFolder({}, { pickFolder: async () => ({ canceled: true }) }),
+    { ok: false, reason: 'canceled' });
+  assert.equal((await application.createProjectFromFolder({}, { pickFolder: async () => ({ path: '  ' }) })).reason, 'canceled');
+  assert.equal(fixture.projectService.list().length, before);
+});
+
+test('row 251: one picker at a time, a throwing picker fails closed, a failed bind leaves no project', async () => {
+  const fixture = createFixture();
+  const folder = path.join(fixture.root, 'Garden');
+  fs.mkdirSync(folder);
+  const application = fixture.createApplication();
+  let release;
+  const slow = application.createProjectFromFolder({}, { pickFolder: () => new Promise((resolve) => { release = resolve; }) });
+  assert.equal((await application.createProjectFromFolder({}, { pickFolder: async () => ({ path: folder }) })).reason,
+    'choose_in_progress');
+  release({ canceled: true });
+  assert.equal((await slow).reason, 'canceled');
+
+  assert.equal((await application.createProjectFromFolder({}, { pickFolder: async () => { throw new Error('boom'); } })).reason,
+    'folder_picker_unavailable');
+
+  const before = fixture.projectService.list().length;
+  const bindRoot = fixture.projectService.bindRoot;
+  fixture.projectService.bindRoot = () => ({ ok: false, reason: 'root_unavailable' });
+  try {
+    const failed = await application.createProjectFromFolder({}, { pickFolder: async () => ({ path: folder }) });
+    assert.equal(failed.ok, false);
+    assert.equal(failed.reason, 'root_unavailable');
+  } finally {
+    fixture.projectService.bindRoot = bindRoot;
+  }
+  assert.equal(fixture.projectService.list().length, before);
+});
+
+test('row 251: a read-only project store refuses before the picker opens', async () => {
+  const fixture = createFixture();
+  const application = fixture.createApplication();
+  fixture.projectStore.getStatus = () => ({ read_only: true, reason: 'newer_schema' });
+  let opened = false;
+  const result = await application.createProjectFromFolder({}, { pickFolder: async () => { opened = true; return { path: fixture.root }; } });
+  assert.equal(result.reason, 'project_store_read_only');
+  assert.equal(opened, false);
+});

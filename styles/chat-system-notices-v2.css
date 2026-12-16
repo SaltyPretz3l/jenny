@@ -377,33 +377,7 @@
   font-size: var(--tl-font-meta);
 }
 
-.chat-discarded-draft summary {
-  display: block;
-  cursor: pointer;
-  list-style: none;
-}
-
-.chat-discarded-draft summary::-webkit-details-marker {
-  display: none;
-}
-
-.chat-discarded-draft summary > span + span {
-  margin-inline-start: var(--space-1);
-}
-
-.chat-discarded-draft-chevron {
-  display: inline-block;
-  font-size: 0.7em;
-  transition: transform 0.15s ease;
-}
-
-[dir="rtl"] .chat-discarded-draft:not([open]) .chat-discarded-draft-chevron {
-  transform: scaleX(-1);
-}
-
-.chat-discarded-draft[open] .chat-discarded-draft-chevron {
-  transform: rotate(90deg);
-}
+.chat-discarded-draft summary { cursor: pointer; }
 
 .chat-discarded-draft-what {
   color: var(--text-primary);
@@ -466,7 +440,6 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .chat-discarded-draft-chevron,
   .origin-chip {
     transition: none;
   }

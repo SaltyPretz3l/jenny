@@ -70,6 +70,7 @@ test('the Git tray: eyebrow, summary, question, paths disclosure and the three a
   assert.equal(dismiss.textContent.trim(), '');
   const details = doc.querySelector('details.proposal-scope');
   assert.equal(details.querySelector('summary').textContent, '6 files');
+  assert.ok(details.classList.contains('inv-disclosure--trailing'), 'the shared trailing chevron replaces the native marker');
   assert.deepEqual([...details.querySelectorAll('li code')].map((node) => node.textContent), ['src/a.js', 'src/<odd>&name.js']);
   assert.equal(statusLine(doc), null, 'a pending tray carries no status of its own');
   assert.equal(card.hasAttribute('aria-busy'), false);

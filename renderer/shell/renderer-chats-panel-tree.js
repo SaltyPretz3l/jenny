@@ -26,7 +26,7 @@
   var MAX_INDENT_DEPTH = 4;
   var VIEW_SCHEMA_VERSION = 1;
   var RELATION_ID_PREFIX = 'session-relation-';
-  var CHEVRON_SVG = '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 4 4 4-4 4" /></svg>';
+  var CHEVRON_MARKUP = '<span class="inv-disclosure-chevron" aria-hidden="true"></span>';
 
   function sessionTimestamp(session) {
     var value = session && (session.updated_at || session.created_at);
@@ -364,7 +364,7 @@
     return '<span class="session-row__branch">' + (node.expanded ? '' : chipMarkup(node, title, button))
       + button({
         plain: true, className: 'session-row__chevron', tabIndex: -1, ariaLabel: label, title: label, ariaExpanded: node.expanded === true,
-        dataset: { 'session-toggle': node.id }, trustedHtml: CHEVRON_SVG,
+        dataset: { 'session-toggle': node.id }, trustedHtml: CHEVRON_MARKUP,
       }) + '</span>';
   }
 

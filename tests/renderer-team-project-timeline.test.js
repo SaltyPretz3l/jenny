@@ -236,11 +236,11 @@ test('collectAnswers adds Other only when ticked with text, and bounds what it r
   multi.querySelector('[data-user-question-other-input]').value = 'o'.repeat(9000);
   const multiAnswer = collectAnswers(block)[1];
   assert.deepEqual(multiAnswer.answer, ['Y']);
-  assert.equal(multiAnswer.other.length, 8000);
+  assert.equal(multiAnswer.other.length, 500, 'row 249: the card\'s own 500-character cap (row 243)');
   node(block, 'free').querySelector('[data-user-question-free-text]').value = 'f'.repeat(9000);
-  assert.equal(collectAnswers(block)[2].answer.length, 8000);
+  assert.equal(collectAnswers(block)[2].answer.length, 500);
   const wide = parse('<div>' + Array.from({ length: 12 }, (_, i) => '<fieldset data-user-question-id="q' + i + '"><textarea data-user-question-free-text></textarea></fieldset>').join('') + '</div>').firstElementChild;
-  assert.equal(collectAnswers(wide).length, 8);
+  assert.equal(collectAnswers(wide).length, 4, 'row 249: the card\'s 4 questions (row 243)');
   const longOption = parse('<div><fieldset data-user-question-id="q" data-multi-select="true"><input type="checkbox" data-user-question-option value="' + 'v'.repeat(500) + '" checked></fieldset></div>').firstElementChild;
   assert.equal(collectAnswers(longOption)[0].answer[0].length, 240);
   for (const missing of [null, undefined, {}, 'str']) assert.deepEqual(collectAnswers(missing), []);

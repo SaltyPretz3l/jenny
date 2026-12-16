@@ -21,7 +21,7 @@
 
   const escapeHtml = stringUtils.escapeHtml;
   const normString = stringUtils.normalizeString;
-  const PROVIDER_ENGINE_RESIDENCY = Object.freeze({ chatgpt: 'remote', 'codex-cli': 'cli' });
+  const PROVIDER_ENGINE_RESIDENCY = Object.freeze({ chatgpt: 'remote', 'api-provider': 'remote', 'codex-cli': 'cli' });
   const SERVER_LABELS = Object.freeze({ ninfer: 'NInfer', strata: 'Strata' });
 
   // An inventory primitive: the barrel's (globalThis.inventory) first, then the module's global, then the injected one.

@@ -68,7 +68,7 @@ test('anchor assistant_text row renders only a closed fold with the reason phras
   const html = createRenderer().buildTurnRowListMarkup(
     [textRow('r1', 'assistant_1', '', anchor({ discard_text: '<script>alert(1)</script>\nsecond line' }))], []
   );
-  assert.match(html, /<details class="chat-discarded-draft">/);
+  assert.match(html, /<details class="chat-discarded-draft inv-disclosure">/);
   assert.ok(!/<details[^>]*\bopen\b/.test(html), 'closed by default');
   assert.match(html, /Draft discarded/);
   assert.match(html, /the engine dropped the reply, so Jenny asked again/);
@@ -199,7 +199,7 @@ test('live reducer: delta -> stream_reset -> delta renders one fold plus the pos
   await rig.handlers.handleDelta(payload({ type: 'delta', content: 'FINAL_ANSWER', aggregate: 'FINAL_ANSWER' }));
 
   const html = createRenderer().buildTurnRowListMarkup(rig.turn().rows, [], { isStreaming: true });
-  assert.equal(count(html, 'class="chat-discarded-draft"'), 1);
+  assert.equal(count(html, 'class="chat-discarded-draft inv-disclosure"'), 1);
   assert.match(html, /DRAFT_TEXT/);
   assert.match(html, /the engine dropped the reply, so Jenny asked again/);
   assert.match(html, /FINAL_ANSWER/);
@@ -228,7 +228,7 @@ test('settle: reconcile drops the live fold and the receipt renders from the per
   assert.ok(staleRows.some((row) => row.payload.discard_anchor === true), 'the fold row is dropped at settle');
   const messages = [{ id: live.primary_message_id, role: 'assistant', discarded_drafts: { count: 1, latest_reason: 'provider_retry' } }];
   const html = createRenderer().buildTurnRowListMarkup(finalRows, messages);
-  assert.equal(count(html, 'class="chat-discarded-draft"'), 0);
+  assert.equal(count(html, 'class="chat-discarded-draft inv-disclosure"'), 0);
   assert.ok(!html.includes('DRAFT_TEXT'), 'discarded text does not survive the settle');
   assert.equal(count(html, 'class="chat-discarded-receipt"'), 1);
   assert.ok(html.indexOf('FINAL_ANSWER') < html.indexOf('1 draft discarded'));

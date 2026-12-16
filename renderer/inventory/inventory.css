@@ -7,15 +7,18 @@
 
 /* ── Badge ── */
 
+/* Borderless, 4 px, non-interactive: a status label, never a control. Each tone sets one colour and the
+   background and text derive from it (the text mixes toward --text-primary, so it reads on light and dark). */
 .inv-badge {
+  --inv-badge-tone: var(--text-secondary);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 0.2rem;
-  border: 1px solid color-mix(in srgb, currentColor 16%, var(--border-default));
-  border-radius: var(--radius-pill);
-  background: color-mix(in srgb, var(--surface-elevated, var(--widget-badge-bg)) 88%, transparent);
-  color: var(--text-secondary);
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: color-mix(in srgb, var(--inv-badge-tone) 14%, transparent);
+  color: color-mix(in srgb, var(--inv-badge-tone) 78%, var(--text-primary));
   font-family: var(--font-family-body);
   font-size: var(--font-size-caption);
   font-weight: 500;
@@ -26,39 +29,26 @@
 }
 
 .inv-badge--sm {
-  font-size: var(--font-size-caption);
   min-height: 0.92rem;
   padding: 0.1rem 0.32rem;
 }
 
-.inv-badge--success {
-  border-color: color-mix(in srgb, var(--widget-tool-success-color) 28%, var(--border-default));
-  background: color-mix(in srgb, var(--widget-tool-success-color) 10%, transparent);
-  color: color-mix(in srgb, var(--widget-tool-success-color) 80%, white 20%);
-}
-
-.inv-badge--pending {
-  border-color: color-mix(in srgb, var(--widget-activity-pending-color, var(--accent)) 28%, var(--border-default));
-  background: color-mix(in srgb, var(--widget-activity-pulse-color, var(--accent)) 10%, transparent);
-  color: color-mix(in srgb, var(--widget-activity-pending-color, var(--accent)) 78%, white 22%);
-}
-
-.inv-badge--warning {
-  border-color: color-mix(in srgb, var(--accent-amber, #ffb547) 30%, var(--border-default));
-  background: color-mix(in srgb, var(--accent-amber, #ffb547) 10%, transparent);
-  color: color-mix(in srgb, var(--accent-amber, #ffb547) 82%, white 18%);
-}
-
-.inv-badge--danger {
-  border-color: color-mix(in srgb, var(--widget-tool-error-color) 28%, var(--border-default));
-  background: color-mix(in srgb, var(--widget-tool-error-color) 10%, transparent);
-  color: color-mix(in srgb, var(--widget-tool-error-color) 82%, white 18%);
-}
+.inv-badge--success { --inv-badge-tone: var(--widget-tool-success-color); }
+.inv-badge--pending { --inv-badge-tone: var(--widget-activity-pending-color); }
+.inv-badge--warning { --inv-badge-tone: var(--accent-amber); }
+.inv-badge--danger { --inv-badge-tone: var(--widget-tool-error-color); }
 
 .inv-badge--muted {
-  border-color: color-mix(in srgb, var(--border-default) 70%, transparent);
-  background: color-mix(in srgb, var(--surface-elevated, var(--widget-badge-bg)) 82%, transparent);
+  --inv-badge-tone: var(--text-muted);
   color: var(--text-muted);
+}
+
+@media (forced-colors: active) {
+  .inv-badge {
+    border: 1px solid CanvasText;
+    background: Canvas;
+    color: CanvasText;
+  }
 }
 
 /* -- Number input -- */
@@ -618,7 +608,6 @@
   overflow: auto;
   padding-right: var(--space-2);
   color: var(--text-secondary);
-  scrollbar-width: thin;
 }
 
 .update-dialog-notes {
@@ -634,66 +623,6 @@
   justify-content: flex-end;
   gap: var(--space-3);
   flex-wrap: wrap;
-}
-
-.inv-step-modal-action {
-  min-height: 36px;
-  padding: 0 var(--space-5);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-xs);
-  background: var(--surface-input-background);
-  color: var(--text-primary);
-  font-family: inherit;
-  font-size: var(--font-size-body);
-  font-weight: 500;
-  cursor: pointer;
-  transition:
-    background-color var(--motion-duration-fast) var(--motion-ease-standard),
-    border-color var(--motion-duration-fast) var(--motion-ease-standard),
-    color var(--motion-duration-fast) var(--motion-ease-standard);
-}
-
-.inv-step-modal-action:hover,
-.inv-step-modal-action:focus-visible {
-  border-color: color-mix(in srgb, var(--accent) 40%, var(--border-default));
-  background: color-mix(in srgb, var(--accent) 12%, var(--surface-input-background));
-  outline: none;
-}
-
-.inv-step-modal-action--primary {
-  border-color: color-mix(in srgb, var(--accent) 44%, var(--border-default));
-  background: color-mix(in srgb, var(--accent) 18%, var(--surface-input-background));
-  color: color-mix(in srgb, var(--accent) 78%, var(--text-primary));
-}
-
-/* Ghost and danger match the shared .btn--ghost / .btn--danger variants. */
-.inv-step-modal-action--ghost {
-  border-color: transparent;
-  background: transparent;
-  color: var(--text-secondary);
-}
-
-.inv-step-modal-action--ghost:hover,
-.inv-step-modal-action--ghost:focus-visible {
-  border-color: color-mix(in srgb, var(--accent) 24%, transparent);
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
-}
-
-.inv-step-modal-action--danger {
-  border-color: var(--widget-button-danger-border);
-  background: var(--widget-button-danger-bg);
-  color: var(--widget-button-danger-color);
-}
-
-.inv-step-modal-action--danger:hover,
-.inv-step-modal-action--danger:focus-visible {
-  border-color: color-mix(in srgb, var(--state-danger) 48%, var(--widget-button-danger-border));
-  background: var(--widget-button-danger-bg);
-}
-
-.inv-step-modal-action:disabled {
-  cursor: not-allowed;
-  opacity: 0.56;
 }
 
 /* ══ Phase D: Toggle Switch ══ */
@@ -814,10 +743,10 @@
   animation: palette-in var(--motion-duration-fast) var(--motion-ease-emphasis);
   position: fixed;
   min-width: 180px;
-  padding: var(--space-2) 0;
-  border-radius: var(--radius-md);
+  padding: 5px; /* row 255: the shared open surface (10px corners, 5px inside, a neutral edge) */
+  border-radius: 10px;
   background: var(--surface-popover-background);
-  border: 1px solid rgba(111, 121, 160, 0.22);
+  border: 1px solid var(--border-strong);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.36);
   z-index: var(--z-popover);
 }
@@ -827,7 +756,9 @@
   align-items: center;
   justify-content: space-between;
   width: 100%;
-  padding: var(--space-3) var(--space-6);
+  min-height: 34px;
+  padding: var(--space-3) var(--space-5);
+  border-radius: var(--radius-sm);
   background: transparent;
   border: none;
   color: var(--text-primary);
@@ -836,7 +767,7 @@
   cursor: pointer;
   text-align: left;
 }
-.inv-context-menu-item:is(:hover, :focus-visible) {
+.inv-context-menu-item:hover:not(:disabled) {
   background: color-mix(in srgb, var(--text-primary) 7%, transparent);
 }
 .inv-context-menu-item:focus-visible {
@@ -847,8 +778,9 @@
   color: var(--text-muted);
   cursor: not-allowed;
 }
-.inv-context-menu-item:disabled:hover {
-  background: transparent;
+.inv-context-menu-item:active:not(:disabled) {
+  background: color-mix(in srgb, var(--text-primary) 16%, transparent);
+  transition: none;
 }
 
 .inv-context-menu-item--danger {
@@ -894,8 +826,8 @@
 }
 .inv-context-menu-separator {
   height: 1px;
-  margin: var(--space-2) var(--space-4);
-  background: rgba(111, 121, 160, 0.18);
+  margin: var(--space-2) 7px;
+  background: var(--border-strong);
 }
 /* ══ Inline title editor (in-place single-line rename) ══ */
 
@@ -937,6 +869,93 @@
   outline: var(--focus-ring-width) solid var(--focus-ring-color);
   outline-offset: 0;
   border-color: transparent;
+}
+
+/* ══ Recessed card (a subordinate group inside a larger view) ══ */
+
+/* One quiet inset: a closely related set of values and the local actions that touch them. The fill sits a few
+ * percent below the surrounding surface, so the group reads as pressed into the page rather than lifted off it.
+ * Tokens only, one neutral edge, no accent, gradient, elevation or selected state. Passive: no cursor, hover,
+ * tab stop, role or motion, and overflow stays visible so a child's focus ring is never clipped. Reserve it for a
+ * subordinate group; do not turn every section into a card. */
+.inv-recessed-card {
+  box-sizing: border-box;
+  min-inline-size: 0;
+  padding-block: var(--space-5);
+  padding-inline: var(--space-6);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-base);
+  background: color-mix(in srgb, var(--bg-base) 94%, black);
+}
+
+/* ══ Slim scrollbar (row 255, owner pick A) ══
+ * A 6px rounded thumb inside a 12px transparent lane (a 3px transparent border on every side still takes the drag),
+ * 32px long at least, on both axes; no trough or arrows. Primary text at 42% at rest, 65% under the pointer and 84%
+ * held (tokens in styles/foundation-widget-tokens.css). Hovering or pressing the pane leaves the thumb at rest.
+ * Opt in with .inv-scroll-slim or by adding an established scroller to the list. A listed scroller sets no
+ * scrollbar-width or scrollbar-color of its own: in Chromium either one, when not auto, turns these pseudo-elements
+ * off (tests/renderer-scroll-menus-css.test.js). Without the pseudo-elements, the thin standard scrollbar; forced
+ * colours keep the system's. Hidden tab strips, the editor and terminal libraries, the image viewer's strip, the
+ * Remote page and third-party content stay out: docs/plans/SCROLLBARS_AND_MENUS_2026-12-15.md. */
+@supports selector(::-webkit-scrollbar) {
+  @media (forced-colors: none) {
+    :is(.inv-scroll-slim, .composer-model-picker-list, .chat-thread-scroll, .team-scroll, .composer-input,
+    .chat-bubble-markdown pre, .tool-result-body pre, .markdown-code-block > pre, .markdown-table-wrapper,
+    .reasoning-row-panel-body, .subagent-monitor-body, .send-outbox__list, .runtime-queue__list,
+    .attention-inbox__list, .conversation-groups, .workspace-linked-list, .settings-nav-scroll,
+    .settings-page-index, .settings-content-scroll, .memory-scope-tabs, .team-page, .team-conv__scroll,
+    .team-col-thread__scroll, .team-turn-pop__scroll, .artifact-review-scroll, .context-panel-scroll,
+    .artifact-panel-v2-scroll, .artifact-output-body, .task-rail-list, .notes-rail__preview,
+    .artifact-preview-content, .wb-view-host, .ide-picker-results, .ide-mention-results, .ide-image-stage,
+    .ide-preview-stage-body, .ide-terminal-scrollback, .ide-scm-error-log,
+    .dashboard-scratchpad .inv-text-field-control, .dashboard-scratchpad__tabs, .inv-step-modal-body) {
+      scrollbar-width: auto;
+      scrollbar-color: auto;
+
+      &::-webkit-scrollbar {
+        width: var(--scrollbar-lane);
+        height: var(--scrollbar-lane);
+        background: transparent;
+      }
+
+      &::-webkit-scrollbar-corner {
+        background: transparent;
+      }
+
+      &::-webkit-scrollbar-thumb {
+        min-width: var(--scrollbar-thumb-min);
+        min-height: var(--scrollbar-thumb-min);
+        border: var(--scrollbar-inset) solid transparent;
+        border-radius: calc(var(--scrollbar-lane) / 2);
+        background-color: color-mix(in srgb, var(--text-primary) var(--scrollbar-thumb-rest), transparent);
+        background-clip: padding-box;
+      }
+
+      &::-webkit-scrollbar-thumb:hover {
+        background-color: color-mix(in srgb, var(--text-primary) var(--scrollbar-thumb-hover), transparent);
+      }
+
+      &::-webkit-scrollbar-thumb:active {
+        background-color: color-mix(in srgb, var(--text-primary) var(--scrollbar-thumb-held), transparent);
+      }
+    }
+  }
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  :is(.inv-scroll-slim, .composer-model-picker-list, .chat-thread-scroll, .team-scroll, .composer-input,
+    .chat-bubble-markdown pre, .tool-result-body pre, .markdown-code-block > pre, .markdown-table-wrapper,
+    .reasoning-row-panel-body, .subagent-monitor-body, .send-outbox__list, .runtime-queue__list,
+    .attention-inbox__list, .conversation-groups, .workspace-linked-list, .settings-nav-scroll,
+    .settings-page-index, .settings-content-scroll, .memory-scope-tabs, .team-page, .team-conv__scroll,
+    .team-col-thread__scroll, .team-turn-pop__scroll, .artifact-review-scroll, .context-panel-scroll,
+    .artifact-panel-v2-scroll, .artifact-output-body, .task-rail-list, .notes-rail__preview,
+    .artifact-preview-content, .wb-view-host, .ide-picker-results, .ide-mention-results, .ide-image-stage,
+    .ide-preview-stage-body, .ide-terminal-scrollback, .ide-scm-error-log,
+    .dashboard-scratchpad .inv-text-field-control, .dashboard-scratchpad__tabs, .inv-step-modal-body) {
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--text-primary) var(--scrollbar-thumb-rest), transparent) transparent;
+  }
 }
 
 /* ══ Reduced motion: Phase B-D additions ══ */

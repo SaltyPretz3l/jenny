@@ -93,8 +93,9 @@ test('minimal-row path chips shrink and truncate without displacing status metad
 
 test('minimal tool rows use the shared trailing disclosure and rotate it in place', () => {
   const css = loadCascade();
-  assertDeclares(css, '.tool-call-disclosure', { transform: 'rotate(45deg)' }, MACHINERY);
-  assertDeclares(css, '.tool-call-row--minimal .tool-call-row-toggle[aria-expanded="true"] .tool-call-disclosure', { transform: 'rotate(-135deg)' }, MACHINERY);
+  assertDeclares(css, '.tool-call-disclosure', { color: 'var(--text-muted)' }, MACHINERY);
+  assert.equal(css.values('.tool-call-disclosure', 'transform', MACHINERY).length, 0, 'the closed turn and the border-drawn caret come from the shared chevron');
+  assertDeclares(css, '.tool-call-row--minimal .tool-call-row-toggle[aria-expanded="true"] .tool-call-disclosure', { transform: 'rotate(-90deg)' }, MACHINERY);
   assert.deepEqual(
     css.rulesMatching((rule) => /tool-call-caret/.test(rule.selector) || rule.declarations.some(([prop, value]) => /tool-call-caret/.test(`${prop} ${value}`)), MACHINERY)
       .map((rule) => rule.selector),

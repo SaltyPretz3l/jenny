@@ -81,8 +81,9 @@ test('Home: Actions, then Project Chats pinned first and newest first, with the 
   const { h, push } = await openPage(P1, { list: listAnswer({ conversations: [...CHATS, conversation(S1 + 'x', P2, 'Elsewhere')] }), answers: { chatOverview: channelsOf() } });
   t.after(h.restore);
   assert.deepEqual(sections(h).slice(0, 2), ['home-actions', 'home-chats']);
-  assert.deepEqual([...pageSection(h, 'home-actions').querySelectorAll('button')].map((b) => b.textContent.trim()), ['New Project Chat', 'Upload files', 'Open #jenny-site']);
+  assert.deepEqual([...pageSection(h, 'home-actions').querySelectorAll('button')].map((b) => b.textContent.trim()), ['New Project Chat', 'Upload files', 'Open #general in jenny-site']);
   assert.equal(act(h, 'conv-new').classList.contains('btn--primary'), true);
+  assert.deepEqual([act(h, 'conv-new').getAttribute('aria-label'), act(h, 'conv-new').title], ['New Project Chat in jenny-site', 'New Project Chat in jenny-site'], 'P2: one noun, named with its project');
   const heading = pageSection(h, 'home-chats').querySelector('h3');
   assert.equal(text(heading), 'Project Chats 4 open');
   const rows = () => [...pageSection(h, 'home-chats').querySelectorAll('.team-home__row')].map((el) => [el.querySelector('.team-row__name').textContent, el.querySelector('.team-row__note').textContent, Boolean(el.querySelector('time'))]);
@@ -101,7 +102,7 @@ test('Home: Actions, then Project Chats pinned first and newest first, with the 
 test('Home: no chats says so; New Project Chat asks the tab; a reader has it greyed with the reason', async (t) => {
   const { h } = await openPage(P1, { list: listAnswer({ conversations: [] }), answers: { conversationCreate: { ok: true, session: { session_id: S1, title: 'New' } } } });
   t.after(h.restore);
-  assert.equal(text(pageSection(h, 'home-chats')), 'Project Chats 0 open No open chats. Start one with New Project Chat.');
+  assert.equal(text(pageSection(h, 'home-chats')), 'Project Chats 0 open No open chats. Start one with New Project Chat. Your team talks there, and Jenny replies only when someone asks her.', 'P2: the first-use hint tells a human chat from asking Jenny');
   assert.equal(act(h, 'conv-new').disabled, false);
   act(h, 'conv-new').click();
   await flush();
@@ -164,7 +165,7 @@ test('Home: Channels and boards list the channel, each live sub-channel with its
   const { h, push } = await openPage(P1, { answers: { chatOverview: channelsOf([subDesign()]), boardList: { ok: true, boards: [{ id: 'board_1', name: 'Launch <b>', rev: 1 }] } } });
   t.after(h.restore);
   const rows = () => [...pageSection(h, 'home-places').querySelectorAll('.team-home__row')].map((el) => [el.querySelector('.team-row__name').textContent, el.querySelector('.team-row__note').textContent]);
-  assert.deepEqual(rows(), [['#jenny-site', 'The project’s channel'], ['#design', 'Channel · 3 unread'], ['Launch <b>', 'Board']]);
+  assert.deepEqual(rows(), [['#general', 'The project’s channel'], ['#design', 'Channel · 3 unread'], ['Launch <b>', 'Board']]);
   pageSection(h, 'home-places').querySelector(`[data-channel-id="${SUB}"]`).click();
   assert.deepEqual(intents.pop(), { kind: 'open', teamId: OTHER, channelId: SUB });
   pageSection(h, 'home-places').querySelector('[data-board-id="board_1"]').click();
@@ -427,7 +428,7 @@ test('linked folder: Home shows the line; Update previews five counts and the pr
   await flush();
   const home = () => pageSection(h, 'home-actions');
   const line = () => home().querySelector('.team-link-line');
-  assert.match(line().textContent, /Linked to\s*D:\/Work\/jenny\s*on this PC · updated /);
+  assert.match(line().textContent, /Linked to\s*jenny\s*on this PC · updated /);
   assert.equal(act(h, 'link-update').disabled, false);
   act(h, 'link-update').click();
   await flush();
@@ -454,6 +455,75 @@ test('linked folder: Home shows the line; Update previews five counts and the pr
   assert.match(home().textContent, /Unlinked\. The files on the team and the folder on this PC are both as they were\./);
 });
 
+test('linked folder: the line is one recessed card, and the card, its path and its previews keep their places', async (t) => {
+  const RAW = 'D:/Work/<b>jenny</b> & "more"';
+  const link = { ok: true, linked: true, path: RAW, folder: 'jenny', leave_out: true };
+  const { h } = await openPage(P1, { answers: { projectLink: link } });
+  t.after(h.restore);
+  await flush();
+  const home = () => pageSection(h, 'home-actions');
+  const cards = () => home().querySelectorAll('.inv-recessed-card');
+  const line = () => home().querySelector('.team-link-line');
+  // One card on the linked line, carrying the class beside the layout class.
+  assert.equal(cards().length, 1, 'exactly one card on the linked line');
+  assert.equal(cards()[0], line(), 'the card is the linked line itself, not a new wrapper');
+  assert.equal(line().classList.contains('team-link-line'), true);
+  assert.equal(line().classList.contains('inv-recessed-card'), true);
+  // The path is literal text, not markup: the markup characters survive as characters in the text and the title.
+  const path = line().querySelector('.team-link-line__path');
+  assert.equal(path.textContent, 'jenny', 'the line names the folder; the long path with markup characters is its tooltip');
+  assert.equal(path.getAttribute('title'), RAW, 'the tooltip keeps the same literal text');
+  assert.equal(path.getAttribute('dir'), 'auto');
+  assert.equal(path.querySelector('b'), null, 'no element is created from the path');
+  const spans = () => [...line().querySelector('.team-link-line__head').children].map((el) => el.textContent);
+  assert.deepEqual(spans().slice(0, 3), ['Linked to', 'jenny', 'on this PC'], 'the three secondary spans read in order, with no update time when the link has none');
+  // The preview and the unlink pair stay where they were: the pair inside the card, the preview outside it.
+  const pair = act(h, 'link-update').parentElement;
+  assert.equal(pair.className, 'team-link-line__actions');
+  assert.equal(pair.parentElement, line().querySelector('.team-link-line__head'), 'the pair is a direct child of the head line, a sibling of the path text');
+  const css = loadCascade();
+  assertDeclares(css, '.team-link-line__actions', { display: 'inline-flex', 'flex-wrap': 'nowrap' });
+  assertDeclares(css, '.team-link-line', { margin: /^var\(--space-6\) 0 0$/ }, { sheet: 'styles/team-projects-transfer.css' });
+  // The card's own fill, edge, radius and padding come from the primitive; the page sheet overrides none of them.
+  assertDeclares(css, '.inv-recessed-card', { 'padding-block': 'var(--space-5)', 'padding-inline': 'var(--space-6)', border: '1px solid var(--border-strong)', 'border-radius': 'var(--radius-base)' });
+  assert.deepEqual(css.rulesFor('.team-link-line').flatMap((rule) => rule.declarations.filter(([prop]) => ['padding', 'padding-block', 'padding-inline', 'border', 'border-radius', 'background'].includes(prop))), [], 'the page sheet leaves the card\u2019s fill, edge, radius and padding to the primitive');
+  // A redraw keeps one card: the page is re-rendered while the link stays.
+  projectRow(h, P1).click();
+  await flush();
+  assert.equal(cards().length, 1, 'no duplication after a redraw');
+  assert.equal(line().querySelector('.team-link-line__path').getAttribute('title'), RAW);
+  // Unlink leaves no card and no empty shell.
+  act(h, 'link-unlink').click();
+  await flush();
+  assert.equal(line(), null);
+  assert.equal(cards().length, 0, 'no card and no empty shell once unlinked');
+});
+
+test('linked folder: the update preview opens below the card and the card survives it unchanged', async (t) => {
+  const link = { ok: true, linked: true, path: 'D:/Work/jenny', folder: 'jenny', leave_out: true, updated_at: Date.now() - 60_000 };
+  const plan = { ok: true, started: false, token: 'c'.repeat(32), folder: 'jenny', path: 'D:/Work/jenny', add: 2, replace: 0, later: 0, team_changed: 0, conflict: 0, gone: 0, same: 90, protected_files: 0, bytes: 1 };
+  const { h } = await openPage(P1, { answers: { projectLink: link, updatePlan: plan } });
+  t.after(h.restore);
+  await flush();
+  const home = () => pageSection(h, 'home-actions');
+  const cards = () => home().querySelectorAll('.inv-recessed-card');
+  const line = () => home().querySelector('.team-link-line');
+  const before = line().textContent;
+  assert.match(line().textContent, /updated /, 'the optional update time reads inside the card');
+  act(h, 'link-update').click();
+  await flush();
+  const block = home().querySelector('.team-import');
+  assert.ok(block, 'the preview opens');
+  assert.equal(block.closest('.inv-recessed-card'), null, 'the preview stays outside the card');
+  assert.ok(line().compareDocumentPosition(block) & 4, 'the preview comes after the card in reading order');
+  assert.equal(cards().length, 1, 'the card is still the only card');
+  act(h, 'update-cancel').click();
+  await flush();
+  assert.equal(home().querySelector('.team-import'), null, 'cancel closes the preview');
+  assert.equal(cards().length, 1, 'one unchanged card remains');
+  assert.equal(line().textContent, before);
+});
+
 // Gate 2026-12-12 (rows 225): at 1455 px "Unlink" wrapped to a row of its own beside nothing; the two buttons wrap as one pair.
 test('linked folder: Update and Unlink are one nowrap pair inside the line, so Unlink never drops alone', async (t) => {
   const link = { ok: true, linked: true, path: 'D:/scratch/gates-1212/t-owner/import-src', folder: 'import-src', leave_out: true, updated_at: Date.now() - 60_000 };
@@ -464,7 +534,7 @@ test('linked folder: Update and Unlink are one nowrap pair inside the line, so U
   const pair = act(h, 'link-update').parentElement;
   assert.equal(act(h, 'link-unlink').parentElement, pair, 'Update and Unlink share one parent');
   assert.equal(pair.className, 'team-link-line__actions');
-  assert.equal(pair.parentElement, line, 'the pair is a direct child of the line, a sibling of the path text');
+  assert.equal(pair.parentElement, line.querySelector('.team-link-line__head'), 'the pair is a direct child of the head line, a sibling of the path text');
   const css = loadCascade();
   assertDeclares(css, '.team-link-line__actions', { display: 'inline-flex', 'flex-wrap': 'nowrap' });
 });

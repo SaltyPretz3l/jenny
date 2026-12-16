@@ -70,6 +70,36 @@ function createChoice(caps) {
   };
 }
 
+// A dependency or build folder the choice-on reading leaves out, Git or not, besides the sensitive ones.
+const leftOutDir = (name, carried) => sensitiveFolder(name, carried) || FALLBACK.has(name.toLowerCase());
+
+/**
+ * What Git listed (`kept`: '/'-separated names under `root`), as the choice-on reading takes it: no sensitive name, none
+ * under a dependency or build folder, and only a file every folder on whose way is a real folder (never through a link, as
+ * the walk). Calls `onFile(name, abs, stat)` for each, in order; `signal` ends it early. Shared by `planImport` and the
+ * linked folder's quick check, so both read one rule.
+ */
+async function eachGitKept(root, kept, { carried, onFile, signal = null }) {
+  const real = new Map([[root, true]]);
+  const realDir = async (dir) => {
+    if (real.has(dir)) return real.get(dir);
+    let ok = false;
+    try { ok = (await fs.promises.lstat(dir)).isDirectory() && await realDir(path.dirname(dir)); } catch { /* gone */ }
+    real.set(dir, ok);
+    return ok;
+  };
+  for (const name of kept) {
+    if (signal?.aborted) return;
+    if (sensitiveName(name, carried) !== null) continue;
+    // Owner D2: the dependency and build folders go too, whether or not a .gitignore names them.
+    if (name.split('/').slice(0, -1).some((part) => FALLBACK.has(part.toLowerCase()))) continue;
+    const abs = path.join(root, ...name.split('/'));
+    let stat = null;
+    try { stat = await realDir(path.dirname(abs)) ? await fs.promises.lstat(abs) : null; } catch { /* listed by Git, gone from disk */ }
+    if (stat?.isFile()) onFile(name, abs, stat);
+  }
+}
+
 /**
  * The picked folder read both ways: { ok: true, folderName, git, on, off, leftOut, links, unreadable } where `on` and
  * `off` are { files, count, bytes, reason } (reason null when that choice can be imported), or a refusal for a folder
@@ -98,26 +128,9 @@ async function planImport(root, { caps = { files: LIMITS.standardFiles, bytes: L
   const kept = await git(root);
   let onTruncated = false;
   if (kept !== null) {
-    // A name Git lists is taken only when every folder on its way is a real folder: never through a link, as the walk.
-    const real = new Map([[root, true]]);
-    const realDir = async (dir) => {
-      if (real.has(dir)) return real.get(dir);
-      let ok = false;
-      try { ok = (await fs.promises.lstat(dir)).isDirectory() && await realDir(path.dirname(dir)); } catch { /* gone */ }
-      real.set(dir, ok);
-      return ok;
-    };
-    for (const name of kept) {
-      if (sensitiveName(name, carried) !== null) continue;
-      // Owner D2: the dependency and build folders go too, whether or not a .gitignore names them.
-      if (name.split('/').slice(0, -1).some((part) => FALLBACK.has(part.toLowerCase()))) continue;
-      const abs = path.join(root, ...name.split('/'));
-      let stat = null;
-      try { stat = await realDir(path.dirname(abs)) ? await fs.promises.lstat(abs) : null; } catch { /* listed by Git, gone from disk */ }
-      if (stat?.isFile()) on.add(name, abs, stat.size);
-    }
+    await eachGitKept(root, kept, { carried, onFile: (name, abs, stat) => on.add(name, abs, stat.size) });
   } else {
-    const walked = await walk(root, { limit: LIMITS.walkEntries, skipDir: (name) => sensitiveFolder(name, carried) || FALLBACK.has(name.toLowerCase()),
+    const walked = await walk(root, { limit: LIMITS.walkEntries, skipDir: (name) => leftOutDir(name, carried),
       onFile: (relative, abs, size) => {
         const name = slashed(relative);
         if (sensitiveName(name, carried) === null) on.add(name, abs, size);
@@ -181,4 +194,4 @@ async function runImport({ folderName, files, bytes, leftOut = [], links = 0, un
   return { ok: true, files: files.length, bytes, left_out: leftOut, parts: parts.length, imported: true };
 }
 
-module.exports = { FALLBACK_NAMES, gitKept, partsOf, planImport, runImport };
+module.exports = { FALLBACK_NAMES, eachGitKept, gitKept, leftOutDir, partsOf, planImport, runImport };
