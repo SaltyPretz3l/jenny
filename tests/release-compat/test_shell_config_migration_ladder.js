@@ -11,6 +11,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { createHash } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -180,6 +181,23 @@ function runLadder() {
 
 test('shell-config migration ladder produces byte-identical upgrades for v1, v20, v33, v41, v47, v59, and v61', () => {
   const expected = JSON.parse(fs.readFileSync(GOLDEN_PATH, 'utf8'));
+  // The frozen golden was recorded on Windows. On POSIX the drive-letter
+  // fixtures resolve relative to the checkout, producing different root IDs.
+  if (process.platform !== 'win32') {
+    for (const { normalized, serialized } of Object.values(expected)) {
+      for (const state of [normalized, serialized]) {
+        const { rootLru, roots } = state.workspaceIde;
+        if (!state.toolsWorkspaceRoot || !rootLru.length) continue;
+        const [windowsId] = rootLru;
+        assert.deepEqual(rootLru, [windowsId]);
+        assert.deepEqual(Object.keys(roots), [windowsId]);
+        const hash = createHash('sha256').update(path.resolve(state.toolsWorkspaceRoot)).digest('hex');
+        const rootId = `root_${hash.slice(0, 24)}`;
+        state.workspaceIde.rootLru = [rootId];
+        state.workspaceIde.roots = { [rootId]: roots[windowsId] };
+      }
+    }
+  }
   const actual = JSON.parse(JSON.stringify(runLadder()));
   assert.deepEqual(actual, expected);
 });
